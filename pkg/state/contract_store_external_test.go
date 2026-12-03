@@ -15,22 +15,56 @@ import (
 // a package declares and converts to, so the 66 Store-sized interfaces this replaced made this
 // test compile peak at 4.9 GB of heap instead of 1.5 GB (ADR-982).
 type contractTestStore interface {
+	state.ExecutionPipelineProgressStore
+	state.ExecutionPipelineCallbackStore
+	state.ExecutionPipelineStore
+	state.ExecutionWorkflowJobStore
+	state.ExecutionStore
+	state.ExecutionWorkflowStore
+	state.RunControlStore
+	state.ExecutionQueueStore
+	state.ExecutionTaskStore
+	state.ExecutionAdmissionStore
 	state.Store // teststorecheck:allow the one Store-sized interface the contracts alias
 	state.RollbackTrafficStore
+	state.SecretGroupStore
+	state.SecretGroupLinkStore
+	state.SecretGroupVersionStore
+	state.SecretVersionStore
+	state.APIConsumerEnvironmentStore
+	state.APIConsumerPlanStore
+	state.APIConsumerTrialStore
+	state.WorkflowRunStartStore
 	cloneFlagFixtureStore
 	projectEnvironmentQualificationStore
 	state.AccountAbuseHoldStore
+	state.AccountAbuseStrikeStore
+	state.AccountSignupFactsStore
+	state.AccountHeldLinkStore
+	state.AccountRiskStore
 	state.AgentClientStore
 	state.OrgAgentStore
 	state.KeyProjectLimitStore
+	state.AgentApprovalStore
+	state.AgentApprovalNotificationStore
+	state.AgentApprovalChannelStore
+	state.AgentActivityStore
+	state.AgentBudgetStore
+	state.AgentUndoStore
+	state.NotificationChannelStore
+	state.AppPrivateNetworkAttachmentStore
 	state.AppWorkPolicyStore
 	state.ObjectStorageCeilingGrantStore
+	state.ObjectStorageOverCeilingStore
+	state.ComplimentaryAccountStore
+	state.CreditDiscountStore
 	state.AuditEventOutboxStore
 	state.ComputeNodeCPUUsageBatcher
 	state.ComputeNodeReadinessStore
 	state.ComputeNodeWakeBreakerStore
 	state.ComputeNodeCPUPressureStore
 	state.ComputeNodeUsageBatcher
+	state.DeferredBuildStore
 	state.DeploymentAliasStore
 	state.DeploymentHostingFailureStore
 	state.DeploymentHostingReceiptStore
@@ -51,6 +85,8 @@ type contractTestStore interface {
 	state.EventStorageUsageStore
 	state.EventSubscriptionControlStore
 	state.EventSubscriptionStore
+	state.EventSubscriptionScopeStore
+	state.EventEnvironmentStore
 	state.EventSubscriptionReconcileStore
 	state.EventSubscriptionActivationStore
 	state.EventWorkBindingStore
@@ -93,6 +129,9 @@ type contractTestStore interface {
 	state.ObjectBucketWriteFenceStore
 	state.ObjectReadAdmissionStore
 	state.ObjectCapacityStore
+	state.ObjectInventoryBacklogStore
+	state.ObjectInventoryQueueStore
+	state.ObjectInventoryVerificationStore
 	state.ObjectInventoryScanStore
 	state.ObjectMultipartCompletionStore
 	state.ObjectMultipartTransferStore
@@ -134,6 +173,20 @@ type contractTestStore interface {
 	state.ProjectEnvironmentCloneValuesStore
 	state.ProjectEnvironmentCloneWorkerLeaseStore
 	state.ProjectEnvironmentCloneWorkloadStore
+	state.ProjectEnvironmentBranchStore
+	state.ProjectEnvironmentBranchDataStore
+	state.ProjectEnvironmentBranchBucketStore
+	state.ObjectBucketOverlayStore
+	state.ObjectBucketOverlayTombstonePrefixStore
+	state.CloneResumeStore
+	state.CloneEventSubscriptionResumeStore
+	state.EnvironmentBranchDeploymentReader
+	state.EnvironmentBranchCaptureStore
+	state.EnvironmentBranchCaptureObjectStore
+	state.EnvironmentBranchEgressStore
+	state.EnvironmentBranchObjectRelayStore
+	state.EnvironmentBranchSeedStore
+	state.RouteSplitStore
 	state.ProjectEnvironmentPromotionFeatureFlagStore
 	state.ProjectEnvironmentPromotionReleaseSetStore
 	state.ProjectEnvironmentPromotionWorkloadSpecStore

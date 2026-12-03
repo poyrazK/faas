@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/markers"
 )
@@ -101,9 +102,21 @@ type Workload struct {
 	Name string // service name; deterministic sort key
 	// AppSlug is control-plane allocation metadata, never a repository declaration.
 	// Name remains the identity used by dependencies, configuration and reconcile.
-	AppSlug    string `json:"-"`
-	RootDir    string // build context relative to repo root; "" = root
-	Dockerfile string // explicit path if declared (relative to RootDir)
+	AppSlug string `json:"-"`
+	// SlugPrefix names a new app <prefix><Name> (Compose
+	// x-gregale-slug-prefix, or `deploy --project --prefix`); an existing
+	// member keeps its slug. reconcile.AllocateAppSlugs applies it.
+	SlugPrefix string `json:"-"`
+	// StartupDeadlineS is the time-to-ready the repository asks for
+	// (Compose x-gregale-startup-deadline, or healthcheck start_period plus
+	// retries × interval); 0 keeps the default. Apply caps it at the plan's
+	// maximum.
+	StartupDeadlineS int `json:"-"`
+	// PublicAuthMode is Compose x-gregale-public-auth (open or bearer); ""
+	// keeps the plan default for a new app and the app's setting otherwise.
+	PublicAuthMode string `json:"-"`
+	RootDir        string // build context relative to repo root; "" = root
+	Dockerfile     string // explicit path if declared (relative to RootDir)
 	// DockerfileBuild carries a source-built Compose service's build.args
 	// and build.target (ADR-20261019142544). Nil builds the final stage with
 	// every ARG at its default.
@@ -153,6 +166,9 @@ type Workload struct {
 	// reconciliation metadata; the signed archive hash still binds the full
 	// project request.
 	SourceSHA256 string
+	// SourceHosts are literals in this workload's source that dial another
+	// service by its Compose name (detectSourceHosts).
+	SourceHosts []api.PlanSourceHost
 	// DependsOn contains service names declared by Compose's depends_on or by
 	// .gregale/project.yaml (ADR-20261025093331). The graph orders admission;
 	// explicit conditions also gate release.
@@ -165,12 +181,19 @@ type Workload struct {
 	// ServiceBindingTransport selects the canonical URL scheme injected for
 	// internal service bindings. Empty preserves the established HTTP contract.
 	ServiceBindingTransport ServiceBindingTransport
+	// Uses are the gregale.yaml `uses:` grants of the service
+	// (ADR-20261122191423); nil when the service declares none.
+	Uses *capgrant.Uses
 	// ServiceReliability is caller-owned timeout and retry policy for declared
 	// depends_on targets.
 	ServiceReliability map[string]api.ServiceReliabilityPolicy
 	// PreviewServiceCallsPolicy controls whether this workload, as a
 	// production target, accepts internal calls from preview apps.
 	PreviewServiceCallsPolicy PreviewServiceCallsPolicy
+	// AppProtocol is the wire protocol a Compose service declares with
+	// x-gregale-app-protocol (http1, http2 or grpc); empty keeps the app's
+	// (ADR-20261105095300).
+	AppProtocol string `json:"app_protocol,omitempty"`
 	// AllowedServiceCallers is the target-side service policy. Nil permits
 	// legacy same-account callers; a non-nil empty list denies every caller.
 	AllowedServiceCallers *[]string
@@ -180,6 +203,17 @@ type Workload struct {
 	// PlatformTenantRequired is an explicit ingress policy declaration.
 	// Nil preserves an existing app's policy during reconciliation.
 	PlatformTenantRequired *bool
+	// Streaming (x-gregale-streaming) and WakeAhead (x-gregale-wake-ahead)
+	// are explicit app settings from Compose. Nil keeps an existing app's
+	// setting and the platform default for a new one.
+	Streaming *bool `json:",omitempty"`
+	WakeAhead *bool `json:",omitempty"`
+	// Access is who may call the service's public URL, declared in
+	// gregale.yaml (project.services.<name>.access) or Compose
+	// (x-gregale-access): "public" (anyone) or "key" (a Gregale API key).
+	// Empty declares nothing: a new app takes the plan default and an
+	// existing one keeps its setting (ADR-20261124090000).
+	Access string `json:",omitempty"`
 	// RenamedFrom is the service's previous name (Compose
 	// x-gregale-renamed-from). A deploy updates that name's app in place
 	// instead of removing it and creating a new one (ADR-20261029090000).
@@ -221,6 +255,10 @@ type Workload struct {
 	// this is the STRUCTURED form a client can branch on without
 	// parsing that string. Populated by mergeByKey.
 	DetectedBy Detection
+
+	// Function is set when the workload deploys as a function app: one
+	// entry of a functions project (ADR-20261108160000).
+	Function *FunctionWorkload `json:",omitempty"`
 }
 
 // ServiceBindingPolicy is the repository declaration consumed by reconcile.
@@ -391,6 +429,15 @@ type ScanOptions struct {
 	// metadata.labels to its workload (ADR-20261031100025 §7, the
 	// resource-labels capability). The zero value drops them, as before.
 	ResourceLabels bool
+	// Functions reads a functions project (gregale.yaml functions: or
+	// functions/<name>/ handlers with config in code) as one function
+	// workload per function, and nothing else (ADR-20261108160000, the
+	// repository-functions capability). The zero value scans as before.
+	Functions bool
+	// withoutProjectConfig leaves the project block (or the legacy
+	// .gregale/project.yaml) off the workloads, so ExplainProjectSetting can
+	// show what detection alone declares.
+	withoutProjectConfig bool
 }
 
 // ScanWithOptions is Scan with opts. Every caller that scans a project for
@@ -404,6 +451,11 @@ func ScanWithOptions(fsys fs.FS, opts ScanOptions) (Result, error) {
 		detectionWarnings []DetectionWarning
 		highestTier       Tier
 	)
+	if opts.Functions {
+		if result, ok, err := scanFunctionsProject(fsys); err != nil || ok {
+			return result, err
+		}
+	}
 
 	// Tier 1 — explicit sources. Each detector is paired with its
 	// detector tag so the merge rule can break ties on detector
@@ -495,8 +547,12 @@ func ScanWithOptions(fsys fs.FS, opts ScanOptions) (Result, error) {
 	if err := attachProcfileReleaseCommand(fsys, workloads); err != nil {
 		return Result{}, err
 	}
-	if err := applyProjectConfig(fsys, workloads); err != nil {
-		return Result{}, err
+	if !opts.withoutProjectConfig {
+		projectWarnings, err := applyProjectConfig(fsys, workloads)
+		if err != nil {
+			return Result{}, err
+		}
+		warnings = append(warnings, projectWarnings...)
 	}
 	if opts.HTTPSTransportUnavailable {
 		for _, w := range workloads {
@@ -516,6 +572,7 @@ func ScanWithOptions(fsys fs.FS, opts ScanOptions) (Result, error) {
 		}
 		workloads[i].SourceSHA256 = digest
 	}
+	detectSourceHosts(fsys, workloads, managed)
 	sortStableByName(workloads)
 	sortManagedByName(managed)
 

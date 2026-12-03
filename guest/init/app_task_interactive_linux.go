@@ -49,6 +49,9 @@ func runAppTaskInteractive(ctx context.Context, session *apptaskproto.Interactiv
 		return *failure, nil
 	}
 	req := session.Request
+	if api.IsAppTaskSQLCommand(req.Command) {
+		return runAppTaskSQL(ctx, session, runtime)
+	}
 	if api.IsAppTaskSessionBuiltin(req.Command) {
 		if !api.ValidAppTaskSessionBuiltin(req.Command, req.CommandShell, req.TTY) {
 			return appTaskInfraFailure("builtin_invalid", "the session built-in was called with invalid arguments", 2), nil
@@ -58,7 +61,18 @@ func runAppTaskInteractive(ctx context.Context, session *apptaskproto.Interactiv
 		}
 		return runAppTaskCopyOut(ctx, session, runtime, req.Command[1])
 	}
-	cmd, credential, failure := prepareAppTaskCommand(session.Request, runtime.manifest, runtime.secrets, runtime.apiEnv)
+	var (
+		cmd        *exec.Cmd
+		credential *syscall.Credential
+	)
+	if api.IsAppTaskDebugCommand(req.Command) {
+		if !api.ValidAppTaskDebugCommand(req.Command, true, req.CommandShell) {
+			return appTaskInfraFailure("builtin_invalid", "the debug session was called with invalid arguments", 2), nil
+		}
+		cmd, credential, failure = prepareAppTaskDebugCommand(req, runtime)
+	} else {
+		cmd, credential, failure = prepareAppTaskCommand(session.Request, runtime.manifest, runtime.secrets, runtime.apiEnv)
+	}
 	if failure != nil {
 		return *failure, nil
 	}
@@ -83,7 +97,7 @@ func runAppTaskTTY(ctx context.Context, session *apptaskproto.InteractiveSession
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	// The slave is the child's fd 0; Setsid + Setctty make it the controlling
 	// terminal of a new session whose process group is the child's pid.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Credential: credential}
+	cmd.SysProcAttr = appTaskProcAttr(cmd, syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}, credential)
 	startErr := cmd.Start()
 	_ = slave.Close()
 	if startErr != nil {
@@ -131,7 +145,7 @@ func runAppTaskPipes(ctx context.Context, session *apptaskproto.InteractiveSessi
 	}
 	cmd.Stdout = session.Stdout
 	cmd.Stderr = session.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: credential}
+	cmd.SysProcAttr = appTaskProcAttr(cmd, syscall.SysProcAttr{Setpgid: true}, credential)
 	if err := cmd.Start(); err != nil {
 		return appTaskStartFailure(err), nil
 	}
@@ -205,15 +219,20 @@ func openAppTaskPTY(credential *syscall.Credential) (*os.File, *os.File, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	fd := int(master.Fd())
-	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		_ = master.Close()
-		return nil, nil, fmt.Errorf("unlock pty: %w", err)
-	}
-	index, err := unix.IoctlGetUint32(fd, unix.TIOCGPTN)
+	var index uint32
+	err = ptyControl(master, func(fd int) error {
+		if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+			return fmt.Errorf("unlock pty: %w", err)
+		}
+		var err error
+		if index, err = unix.IoctlGetUint32(fd, unix.TIOCGPTN); err != nil {
+			return fmt.Errorf("pty index: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		_ = master.Close()
-		return nil, nil, fmt.Errorf("pty index: %w", err)
+		return nil, nil, err
 	}
 	name := fmt.Sprintf("%s/%d", devptsDir, index)
 	if credential != nil {
@@ -245,7 +264,24 @@ func openAppTaskPTYMaster() (*os.File, error) {
 }
 
 func setAppTaskPTYSize(master *os.File, rows, cols uint16) error {
-	return unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+	return ptyControl(master, func(fd int) error {
+		return unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+	})
+}
+
+// ptyControl runs fn on the master's descriptor without File.Fd, which
+// would put the master in blocking mode and so make its read and write
+// deadlines (exec_input's write timeout) silently never fire.
+func ptyControl(master *os.File, fn func(fd int) error) error {
+	raw, err := master.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var opErr error
+	if err := raw.Control(func(fd uintptr) { opErr = fn(int(fd)) }); err != nil { //nolint:gosec // a kernel descriptor fits in int
+		return err
+	}
+	return opErr
 }
 
 func withDefaultTerm(env []string) []string {

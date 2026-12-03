@@ -32,7 +32,7 @@ clean image cannot be promoted when its publisher provenance is unknown. This
 does not replace dependency patching or application review.
 
 When a trusted publisher is removed or its key no longer validates a live
-image, imaged rechecks the active deployment and quarantines the enforce-mode
+image, Gregale rechecks the active deployment and quarantines the enforce-mode
 app instead of grandfathering the old provenance. A fresh image signed by an
 active trusted publisher is required before recovery.
 
@@ -44,8 +44,7 @@ The gateway can rate-limit each client address after hostname routing and
 before consumer-key lookup, JWT verification, body admission, or VM wake.
 
 New apps start with this guard in `observe` mode at 10 requests/s and burst 20
-per source, clamped to the plan's request rate and burst
-([ADR-829](adr/829-default-pre-auth-observe.md)). Observe never rejects a
+per source, clamped to the plan's request rate and burst. Observe never rejects a
 request, so check the recorded would-block traffic before switching to
 `enforce`. `GET /v1/apps/{slug}/pre-auth-observations?range=24h` includes a
 `suggestion` (`ready`, `review`, or `insufficient_data`), also shown on the
@@ -68,8 +67,8 @@ To choose different values, or to opt out with `{"mode":"off"}`, set
 `observe` records requests that would exceed the source limit without
 rejecting them. Change `mode` to `enforce` to return `429` with
 `Retry-After: 1` and `x-faas-rate-limit-scope: pre-auth`. Set `mode` to `off`
-to disable the guard. Apps created before ADR-829 keep their stored setting;
-on those apps the field is absent and the guard is disabled until set.
+to disable the guard. Apps created before the guard existed keep their stored
+setting; on those apps the field is absent and the guard is disabled until set.
 The rate and burst must be positive and no greater than the app plan's
 request rate and burst.
 If the app moves to a lower plan, the gateway clamps an existing setting to
@@ -260,7 +259,7 @@ Your app controls its own security headers. When a response sets one of
 the headers below, directly or through a `kind=headers` edge rule, Gregale
 sends your value unchanged. When it sets none, Gregale adds a default:
 
-| Header | Default on `*.gregale.dev` | Default on your custom domain |
+| Header | Default on `<slug>.gregale.app` | Default on your custom domain |
 |---|---|---|
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | `max-age=31536000` |
 | `X-Content-Type-Options` | `nosniff` | `nosniff` |
@@ -275,9 +274,13 @@ or a `Content-Security-Policy` `frame-ancestors` directive if your pages must
 not be framed, and `Permissions-Policy` to restrict browser features.
 
 ```sh
-gregale edge rule create --app my-api --kind headers --match-host my-api.example.com \
+gregale edge rule create --app my-api --kind headers --match-host @app --match-path '/**' \
   --headers-response-set 'X-Frame-Options:DENY'
 ```
+
+`--match-path '/**'` applies the rule to every path; without it the rule
+matches only the root path `/`. `--match-host @app` covers every host the app
+serves, custom domains included.
 
 Before 2026-10-09 these headers were fixed by the platform, including HSTS
 with `includeSubDomains` on custom domains. Browsers that cached that HSTS
@@ -287,38 +290,103 @@ policy keep it until it expires (up to a year after their last visit).
 
 A `kind=waf` edge rule (Pro and above) checks matched requests against the
 OWASP Core Rule Set for SQL injection, cross-site scripting, path traversal,
-command injection, scanners, and header injection. It works the same on
-`*.gregale.dev` and on your custom domains. `observe`, `warn` and `block` at
+remote file inclusion, command injection, PHP, Node.js and Java injection
+(Log4Shell, Spring4Shell), prototype pollution, SSRF, session fixation,
+disallowed methods, scanners, and header injection. In `warn` and `block`
+these check the URL, query and headers on every request. Protocol
+enforcement (malformed requests) runs only on sampled requests, which under
+`warn` and `block` means requests with a body or whose in-path check was
+skipped, since the edge itself refuses most malformed requests. Methods other
+than GET, HEAD, POST, OPTIONS, PUT, PATCH and DELETE (WebDAV's `PROPFIND`,
+`PURGE`, `QUERY`) score as rule 911100, which `block` refuses: exclude 911100
+on rules for apps that use them. It works the same on
+`*.gregale.app` and on your custom domains. `observe`, `warn` and `block` at
 paranoia level 1 are generally available; paranoia level 2 is in preview and
 runs in `observe` only. Warn and block reach accounts one by one as they
 launch: until they reach yours, creating a rule in either mode, or switching
 one to it, returns `422` with code `edge_feature_unavailable`, and existing
 warn and block rules only observe.
+
+The quickest start is the `inspect-attacks` recipe: one rule on every path
+in `observe` mode, which records detections and never blocks.
+`gregale edge rule suggest` (and the dashboard's "Suggested for this app")
+offers it when your app takes POST, PUT, PATCH or DELETE requests or is being
+probed by scanners. Once a WAF rule has run unchanged for a week, is at least
+14 days old, and its review shows nothing that looks like a false positive,
+the same places offer to switch it to block:
+
+```
+gregale edge rule recipe apply inspect-attacks --app my-site
+gregale edge rule waf review --app my-site
+gregale edge rule suggest --app my-site        # lists "WAF rules ready to block"
+```
+
+Strict inspection reaches accounts one by one too. It covers the in-path
+PHP, Node.js, Java, prototype pollution, session fixation and method checks,
+and URLs over 8 KiB counting as a detection (below). Until it reaches yours,
+`warn` and `block` check SQL injection, cross-site scripting, path traversal,
+remote file inclusion, command injection, scanners and header injection
+in-path, on the first 8 KiB of the URL. The other families are still
+sampled and reported. Once it does, a `block` rule may start refusing long
+URLs and methods it passed before, so check your rule's `observe`
+detections first.
+
 The rule's `mode` decides what happens to a detection:
 
 | Mode | Headers and URL | Request body |
 |---|---|---|
 | `observe` (default) | sampled and reported | sampled and reported |
-| `warn` | checked on every request; a detection adds `X-WAF-Warning: <rule id>` to the response | sampled and reported |
-| `block` | checked on every request; a detection is answered with `403` before your app wakes | sampled and reported |
+| `warn` | checked on every request; a detection adds `X-WAF-Warning: <rule id>` to the response | sampled and reported; with in-path body checks, the first 12 fields are checked like headers |
+| `block` | checked on every request; a detection is answered with `403` before your app wakes | sampled and reported; with in-path body checks, an attack in the first 12 fields is answered with `403` |
 
-Checks include cookies. Apps on a `gregale.dev` host share that domain with
+Checks include cookies. Apps on a `gregale.app` host share that domain with
 every other customer's app, and any of their pages can set a cookie your
 visitors' browsers then send to you, so an attack-shaped cookie planted that
 way is blocked by a `block` rule like any other. A detection found only in
 cookies never puts the client in a penalty box. Apps on a custom domain are
 not affected.
 
-A check scores the whole URL and query, and up to 16 KiB of request headers:
+A check scores up to 8 KiB of URL and query. A check's cost grows faster
+than its input, so a longer one would let a few long requests a second use
+up your app's check budget; `warn` and `block` count a URL over 8 KiB as a
+detection (category `uninspected-uri`) without checking it, and it never puts
+the client in a penalty box. Sampled checks, `observe` included, score its
+first 8 KiB and report the URL as `uninspected-uri` too, so `observe` shows
+what `block` would refuse. If your
+app legitimately receives longer URLs, keep the rule in `observe` for those
+paths, or send the data in a body.
+
+A check also scores up to 16 KiB of request headers:
 each header value up to 4 KiB, and headers in name order until the total is
 reached. Header content past that is not inspected, which keeps one client's
-oversized headers from slowing every other app's checks.
+oversized headers from slowing every other app's checks. Because a client
+could pad its headers to hide an attack past that point, a `warn` or `block`
+rule counts a request with a header value over 4 KiB, or more than 16 KiB of
+headers, as a detection (category `uninspected-headers`). Cookies are measured
+one by one, so a long `Cookie` header made of ordinary cookies is checked, not
+refused: `block` answers
+`403` and `warn` adds `X-WAF-Warning`. Such a request never puts the client in
+a penalty box. If your app legitimately receives larger headers (very large
+cookies or tokens), keep the rule in `observe` for those paths.
 
-Request bodies are never blocked: checking them costs tens to hundreds of
-milliseconds, so they are inspected off the request path, and only a sample
-of them under load. In `warn` and `block`, a request without a body is
-checked in-path only; it is not also sampled. To reject bad bodies, declare their shape with a
-`kind=validate` rule. Checks on headers and the URL take about 1 ms of CPU
+**`block` protects at most the first 12 fields of a request body.** In-path
+body checks reach accounts one by one, after strict inspection. Until they
+reach yours, an attack sent in a JSON or form body (how most API injection
+arrives) reaches your app even under `block`: bodies are inspected off the
+request path, after the request is served, and only a sample of them under
+load, and body detections are reported, never blocked. Once they reach
+yours, `warn` and `block` also check the body before your app wakes: its
+first 12 JSON values or form fields, within its first 2 KiB. Your app still
+receives the whole body. Each checked field costs about 0.05 ms, so the
+bound keeps the check within about 2 ms. Fields past the twelfth, content past
+2 KiB, compressed bodies (`Content-Encoding`),
+gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
+reported. A `block` rule with a penalty can box a client those sampled
+detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
+in your app (parameterized queries, output encoding) and declare their shape
+with a `kind=validate` rule, which the edge enforces on the whole body. In
+`warn` and `block`, a request without a body is checked in-path only; it is
+not also sampled. Checks on headers and the URL take about 1 ms of CPU
 per matched request, and can add several milliseconds when the node is busy.
 A node runs several checks at once, one per processor but one, and a check
 that finds them all busy waits up to 1 ms for a free one. When your app's
@@ -327,7 +395,7 @@ within that wait, the rest pass unchecked and are counted as
 `inline_skipped`; the WAF never slows your app down to keep up.
 
 Start in `observe`, look for false positives, then switch to `block`. Use
-`--match-host @app`: your app is always served at its own `<slug>.gregale.dev`
+`--match-host @app`: your app is always served at its own `<slug>.gregale.app`
 address (and any companion hostnames) as well as its custom domains, and a
 security rule that names one host leaves the others open. The CLI warns when a
 WAF, challenge, IP, geo, JWT or other gate names a single host.
@@ -342,14 +410,24 @@ gregale edge rule update <rule-id> --kind waf --waf-mode block --waf-exclude-rul
 `edge-rules waf-review` groups the last 7 days of detections (your plan's
 event window caps it) by WAF rule, CRS rule and path, with IDs in paths
 grouped together (`/orders/{id}`). Each group says `likely_false_positive`
-(a known false positive from the table below, or several unrelated clients
-flagged on one path), `likely_attack` (clients flagged across many paths, as
-scanners are), `excluded`, or `review` (too few clients to tell), with an
-example request ID to look up. The dashboard's Edge rules page shows the same
-review with an Exclude button. `edge-rules waf-exclude` adds or removes CRS
-rule IDs and keeps the rest of the rule; `edge-rules update --kind waf`
-replaces the whole WAF action, so repeat every setting you want to keep
-(mode, exclusions, thresholds) when you use it.
+(a known false positive from the table below, sent the way real users send
+it: by at least 3 clients on 3 different networks, none of them sending most
+of it, over at least 2 hours, and most of them tripping no other signature),
+`likely_attack` (clients
+flagged across many paths, as scanners are), `excluded`, or `review`. A
+`review` group's reason says when several unrelated clients were flagged on
+one path, which is how a false positive usually looks, but a few addresses
+probing one endpoint look the same, so open its example requests before
+excluding the rule. A known false positive without that evidence is also
+`review`, and its reason says what is missing: one attacker sending SQL
+injection to one endpoint trips the same signatures as a docs search. Each
+group comes with an example request ID to look up. The dashboard's Edge rules
+page shows the same review, with an Exclude button on `likely_false_positive`
+groups only; exclude any other CRS rule with `gregale edge rule waf update`
+after reading its example requests. `edge-rules waf-exclude` adds or removes CRS
+rule IDs and keeps the rest of the rule. `edge-rules update --kind waf`
+changes only the WAF settings whose flags you pass and keeps the rest; pass
+a list flag empty (`--waf-exclude-rules ""`) to clear that list.
 
 Each detection is also a security event, so you can see which request was
 flagged and why. `gregale edge rule events --app my-api --outcome blocked`
@@ -368,13 +446,26 @@ Exclude these rule IDs on rules that match such routes, or narrow the rule's
 | Traffic | CRS rule IDs | Checked |
 |---|---|---|
 | GraphQL query in the URL (`GET /graphql?query={...}`) | 942190 | headers and URL, so `block` rejects it |
-| GraphQL request bodies | 932235, 942290 | body (reported only) |
-| Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 | body (reported only) |
+| GraphQL request bodies | 932235, 942290 | body (reported only, or refused by `block` with in-path body checks) |
+| Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 | body (reported only, or refused by `block` with in-path body checks) |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 | URL and body |
 
+GraphQL endpoints can instead be scored by their values. On `/graphql`,
+`/api/graphql` and any path in the rule's `graphql_paths`
+(`--waf-graphql-paths /query`), the WAF replaces the query text (in the URL,
+a JSON body or an `application/graphql` body) with the string values it
+contains and keeps `variables` as sent, so the query's braces and field
+names no longer score as SQL while an injection in a value still does.
+Query text that is not valid GraphQL (a quote mark, a semicolon, a line
+break inside a string), and a body with anything besides its JSON, are
+scored as sent. The request's path decides, never its `Content-Type`. This is being rolled out per
+account; until it reaches yours, exclude 942190, 932235 and 942290 on
+GraphQL routes.
+
 The WAF accepts any `Content-Type`, or none, and the methods GET, HEAD,
-POST, OPTIONS, PUT, PATCH and DELETE; other methods are reported (rule
-911100).
+POST, OPTIONS, PUT, PATCH and DELETE; other methods score as rule 911100,
+which `warn` and `block` check in-path (exclude it if your app serves
+WebDAV or other methods).
 
 `warn` and `block` run at paranoia level 1. Level 2 detects more and
 produces more false positives; it is available in `observe` only. The
@@ -477,7 +568,8 @@ gregale edge rule events --app my-site --outcome rejected
 
 Attack mode is one switch for when an app is flooded from too many
 addresses for rules to keep up. While it is on, every request to every host
-of the app is challenged the way a `kind=challenge` rule challenges it:
+of the app is challenged the way a `kind=challenge` rule challenges it,
+including requests a `route` rule serves on another app:
 
 - Browsers solve the short check once and continue for an hour.
 - Verified search crawlers and requests with a verified API key, consumer
@@ -522,6 +614,12 @@ differently:
 The edge protection summary (`gregale edge rule summary`, or the Edge
 protection panel) shows how many requests each AI crawler made, whatever
 your rules did with them.
+
+The summary counts requests that reach Gregale. A hosting front that blocks
+crawlers before Gregale can prevent a per-app allow policy from taking effect;
+those requests do not appear in the summary. A Cloudflare 403 without a
+Gregale trace ID should be checked against the front's bot settings by the
+operator.
 
 AI crawler conditions are released account by account: until your
 account is included, creating a rule that tests them returns `422` with
@@ -610,6 +708,16 @@ Some details to know:
   times before its first box.
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
+- A `waf` rule in block mode refuses only what its in-path check sees: with
+  in-path body checks, the first 12 fields of an uncompressed body. Once
+  sampled detections are released to your account (after in-path body
+  checks), an attack the rule let through (past those
+  fields, in a compressed body, or when the check was skipped under load)
+  that the sampled check finds later also counts as a refusal, so a client
+  that keeps sending one is boxed. Its request was already served; the box
+  refuses the ones after it. Only sampled requests are checked, so under
+  load this can take more attempts. Detections only in cookies or in an
+  oversized URL never count.
 - The edge protection summary shows how many clients were boxed and how many
   of their requests were refused.
 - Each box is also an event, from the request that tipped the client in:
@@ -648,7 +756,7 @@ unknown findings. The operation requires deploy-write scope and MFA and emits
 an audit event when the app returns to `active`.
 
 After recovery, enforce-mode apps keep a bounded security-evidence lease. A
-lightweight imaged sweep checks the live deployment between full rescans and
+lightweight sweep checks the live deployment between full rescans and
 parks the app if the evidence expires, the image digest changes, scanner
 metadata becomes invalid, or the result contains a blocking finding. The
 quarantine audit and notification include the specific evidence reason.

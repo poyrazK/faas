@@ -16,13 +16,13 @@ T = TypeVar("T", bound="ReleaseEventRoutingRecoveryRetryRequest")
 class ReleaseEventRoutingRecoveryRetryRequest:
     job_id: UUID
     acceptance_id: str
-    """ Exact receipt acceptance ID as a decimal string. """
+    """Exact receipt acceptance ID as a decimal string."""
     expected_accepted_at: datetime.datetime
-    """ Original acceptance timestamp with its recorded precision. """
+    """Original acceptance timestamp with its recorded precision."""
     expected_generation: str
-    """ Failed routing generation as a decimal string. """
+    """Failed routing generation as a decimal string."""
     defer_on_capacity: bool | Unset = UNSET
-    """ Save the confirmed retry if the active backfill limit is reached. Defaults to false. """
+    """Save the confirmed retry if the active backfill limit is reached. Defaults to false."""
 
     def to_dict(self) -> dict[str, Any]:
         job_id = str(self.job_id)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +21,7 @@ func releaseApprovalPolicyFromRow(r sqlc.AppReleaseApprovalPolicy) ReleaseApprov
 		RequiredApprovals: int(r.RequiredApprovals), AfterStage: int(r.AfterStage), TimeoutMinutes: int(r.TimeoutMinutes),
 		Approvers: r.Approvers, AllowSelfApproval: r.AllowSelfApproval, NotifyChannelIDs: pgUUIDStrings(r.NotifyChannelIds),
 		UpdatedBy: r.UpdatedBy, CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
+		RequirePassingSandboxSuite: &r.RequirePassingSandboxSuite,
 	}
 }
 
@@ -45,6 +47,9 @@ func releaseApprovalEventFromRow(r sqlc.ReleaseApprovalEvent) ReleaseApprovalEve
 		DeploymentID: pgUUIDString(r.DeploymentID), Event: r.Event, ChannelIDs: pgUUIDStrings(r.ChannelIds),
 		Payload: json.RawMessage(r.Payload), State: r.State, Attempts: int(r.Attempts),
 		NextAttemptAt: r.NextAttemptAt.Time.UTC(), LastError: r.LastError, CreatedAt: r.CreatedAt.Time.UTC(),
+	}
+	if key, ok := strings.CutPrefix(r.Event, "cache_refresh_failed:"); ok {
+		e.CachePublicationID, _, _ = strings.Cut(key, ":")
 	}
 	if r.DeliveredAt.Valid {
 		at := r.DeliveredAt.Time.UTC()
@@ -87,6 +92,14 @@ func (s *PgStore) DueReleaseApprovalEvents(ctx context.Context, now time.Time, l
 	return out, nil
 }
 
+func (s *PgStore) ClaimCacheRefreshFailureNotice(ctx context.Context, id string) (bool, error) {
+	claimed, err := sqlc.New().ClaimCacheRefreshFailureNotice(ctx, s.pool, mustPgUUID(id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return claimed, err
+}
+
 func (s *PgStore) FinishReleaseApprovalEvent(ctx context.Context, id string, attempt ReleaseApprovalEventAttempt) error {
 	delivered := pgtype.Timestamptz{}
 	if attempt.State == ReleaseApprovalEventDelivered {
@@ -115,11 +128,16 @@ func releaseApprovalFromRow(r sqlc.DeploymentReleaseApproval) ReleaseApproval {
 }
 
 func (s *PgStore) SetReleaseApprovalPolicy(ctx context.Context, p ReleaseApprovalPolicy, now time.Time) (ReleaseApprovalPolicy, error) {
+	var requirement pgtype.Bool
+	if p.RequirePassingSandboxSuite != nil {
+		requirement = pgtype.Bool{Bool: *p.RequirePassingSandboxSuite, Valid: true}
+	}
 	row, err := sqlc.New().UpsertAppReleaseApprovalPolicy(ctx, s.pool, sqlc.UpsertAppReleaseApprovalPolicyParams{
 		AppID: mustPgUUID(p.AppID), AccountID: mustPgUUID(p.AccountID),
 		RequiredApprovals: int16(p.RequiredApprovals), AfterStage: int16(p.AfterStage), TimeoutMinutes: int32(p.TimeoutMinutes),
 		Approvers: p.Approvers, AllowSelfApproval: p.AllowSelfApproval, NotifyChannelIds: pgUUIDList(p.NotifyChannelIDs),
 		UpdatedBy: p.UpdatedBy, Now: pgTimestamptzUTC(now),
+		RequirePassingSandboxSuite: requirement,
 	})
 	if err != nil {
 		return ReleaseApprovalPolicy{}, mapErr(err)

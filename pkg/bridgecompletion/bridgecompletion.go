@@ -29,6 +29,12 @@ const (
 	// reached the guest and has no completion to wait for, so the caller
 	// fails only that request instead of fencing the bridge.
 	RefusedHeader = "X-Faas-Bridge-Exchange-Refused"
+	// GuestErrorHeader echoes the exchange ID on the 502 the bridge answers
+	// when its connection to the guest failed, as opposed to a 502 the guest
+	// itself returned. vmmd logs it and replaces a bridge whose guest
+	// connection keeps failing. The guest never sees the exchange ID, so it
+	// cannot forge the echo.
+	GuestErrorHeader = "X-Faas-Bridge-Guest-Error"
 )
 
 // exchange is one tracked exchange; done closes when the handler returns.
@@ -41,8 +47,9 @@ type tracker struct {
 	mu      sync.Mutex
 	entries map[string]*exchange
 	// open counts exchanges whose handler has not returned. Only they are
-	// bounded by TrafficBridgeCompletionMaxEntries.
-	open int
+	// bounded, by maxOpen (TrafficBridgeCompletionMaxEntries).
+	open    int
+	maxOpen int
 	// retained holds the most recent completions; the oldest is forgotten
 	// when a new one arrives, so an exchange nobody waits for cannot leak.
 	retained []*exchange
@@ -58,9 +65,16 @@ type tracker struct {
 // a caller that read a retained exchange's response to a clean end of stream
 // already knows it completed and need not wait.
 func Wrap(next http.Handler) http.Handler {
+	return WrapLimit(next, api.TrafficBridgeCompletionMaxEntries)
+}
+
+// WrapLimit is Wrap with at most maxOpen open exchanges. Tests use a small
+// limit; production bridges use Wrap.
+func WrapLimit(next http.Handler, maxOpen int) http.Handler {
 	t := &tracker{
 		entries:  make(map[string]*exchange),
 		retained: make([]*exchange, api.TrafficBridgeCompletionRetained),
+		maxOpen:  maxOpen,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if id := r.Header.Get(WaitHeader); id != "" {
@@ -92,7 +106,7 @@ func (t *tracker) begin(id string) (*exchange, bool) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, exists := t.entries[id]; exists || t.open >= api.TrafficBridgeCompletionMaxEntries {
+	if _, exists := t.entries[id]; exists || t.open >= t.maxOpen {
 		return nil, false
 	}
 	ex := &exchange{id: id, done: make(chan struct{})}

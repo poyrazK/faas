@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CanaryCachePreparation } from './CanaryCachePreparation.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
 import type { ReleaseEventExecutionWatch } from './ReleaseEventExecutionWatch.js';
 import type { ReleaseEventHandlerCheck } from './ReleaseEventHandlerCheck.js';
@@ -14,6 +15,7 @@ import type { ScheduledRelease } from './ScheduledRelease.js';
  * One release's phase and what happened to it.
  */
 export type ReleaseTimeline = {
+  canary_cache_preparation?: CanaryCachePreparation;
   deployment_id: string;
   app: string;
   revision?: number;

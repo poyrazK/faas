@@ -44,6 +44,7 @@ const (
 	adoptionRefusedPrivateNetwork  = "private_network"
 	adoptionRefusedPrepared        = "prepared_network"
 	adoptionRefusedRehearsal       = "rehearsal"
+	adoptionRefusedBranchContained = "environment_branch_contained"
 	adoptionRefusedEgressCircuit   = "egress_circuit"
 	adoptionRefusedProductionFork  = "production_fork"
 	adoptionRefusedFunction        = "function_resources"
@@ -65,11 +66,38 @@ type guestAdopter interface {
 	ResumeVM(ctx context.Context, l Lease) error
 }
 
+// WithFlatTenantCgroups launches every new tenant VM directly under
+// faas-tenant.slice instead of its plan's sub-slice (vmmd.toml
+// flat_tenant_cgroups, ADR-20261109172421 step 6.5), so a busy host shares
+// CPU between all instances by their cpu.weight. VMs already running in a
+// sub-slice stay there until they park. Startup only.
+func (m *Manager) WithFlatTenantCgroups(on bool) *Manager {
+	m.flatTenantCgroups = on
+	return m
+}
+
+// stampCgroupParent records the parent cgroup a new lease's VM launches under.
+func (m *Manager) stampCgroupParent(l *Lease) {
+	if m.flatTenantCgroups && !l.IsBuilder {
+		l.cgroupParent = CgroupMountRoot
+	}
+}
+
 // WithAdoptAdmittedRuntimes lets adoption keep guests booted under an ADR-595
 // runtime-admission receipt (vmmd.toml adopt_admitted_runtimes). Startup
 // only. Off, they are refused, and schedd re-admits them.
 func (m *Manager) WithAdoptAdmittedRuntimes(on bool) *Manager {
 	m.adoptAdmittedRuntimes = on
+	return m
+}
+
+// WithAdoptionDriveBase writes each guest's drive layer key into its
+// adoption block (vmmd.toml adoption_drive_base). Startup only. Every release
+// from this one reads the field; an older vmmd fails to open a journal that
+// holds it, so turn it on only once every compute node and rollback target
+// reads it.
+func (m *Manager) WithAdoptionDriveBase(on bool) *Manager {
+	m.adoptionDriveBase = on
 	return m
 }
 
@@ -134,6 +162,9 @@ func (m *Manager) adoptClassified(ctx context.Context, adopter guestAdopter, c a
 			recorded := v
 			v = m.adoptOne(ctx, adopter, c, v)
 			v.AppID, v.DevPatched = recorded.AppID, recorded.DevPatched
+			if !v.Adoptable && v.Reason != "" {
+				v = m.killRefusedSurvivor(v)
+			}
 		}
 		rep.Verdicts = append(rep.Verdicts, v)
 		if AdoptionEnds(v.Resolved) && !v.Adoptable && v.Reason == "" {
@@ -161,6 +192,38 @@ func (m *Manager) adoptClassified(ctx context.Context, adopter guestAdopter, c a
 	return rep, ctx.Err()
 }
 
+// killRefusedSurvivor ends a guest that passed the adoption proof but that
+// adoption then refused before registering it. Nothing can reach such a
+// guest: schedd fails its row (vmmd_adoption_refused) and the app wakes a
+// new instance, while the old one kept its memory, its slot and its own
+// background work, and failed every later rollout's adoption check until
+// someone killed it by PID (production fsn-2, 2026-11-12). The proof holds
+// its identity, so it is killed through a pidfd that still names it. The
+// refusal stays in the report: a candidate that refuses guests must still
+// fail the rollout. The record stays quarantined; with its process gone,
+// the next restart counts it gone. A guest adoption registered
+// (adopt_incomplete, teardown_failed) is the Manager's to destroy instead.
+func (m *Manager) killRefusedSurvivor(v AdoptionVerdict) AdoptionVerdict {
+	switch v.Reason {
+	case adoptionRefusedAdoptIncomplete, adoptionRefusedTeardownFailed:
+		return v
+	}
+	r, ok, err := m.resourceJournal.lookup(v.Instance)
+	if err != nil || !ok || r.Process == nil {
+		return v
+	}
+	kill := m.killRefused
+	if kill == nil {
+		kill = killProvenGuest
+	}
+	if err := kill(*r.Process); err != nil {
+		slog.Warn("vmmd: refused guest left running", "instance", v.Instance, "reason", v.Reason, "err", err)
+		return v
+	}
+	v.Detail += "; the guest was killed through its pidfd"
+	return v
+}
+
 // adoptionScope names why a proven record is outside what adoption rebuilds,
 // or returns "". chrootRoot is the jail root this vmmd's Firecracker uses for
 // an instance; a candidate binary passes its own.
@@ -173,10 +236,12 @@ func adoptionScope(chrootRoot func(string) string, adoptAdmitted bool, r resourc
 		return adoptionRefusedAdmitted, "the block does not carry the admission receipt"
 	case (a.Network.PrivateNetworkHandleV4 != 0 || a.Network.PrivateNetworkHandleV6 != 0) && a.Network.Private == nil:
 		return adoptionRefusedPrivateNetwork, "private network member recorded before attachments were"
-	case a.Network.StaticEgressIP != "" || a.Network.StaticEgressBlocked:
-		return adoptionRefusedStaticEgress, "static egress SNAT is not rebuilt yet"
+	case (a.Network.StaticEgressIP != "" || a.Network.StaticEgressBlocked) && (a.Instance.AppID == "" || a.Instance.AccountID == ""):
+		return adoptionRefusedStaticEgress, "static egress record lacks its app or account"
 	case a.Network.RehearsalRunID != "":
 		return adoptionRefusedRehearsal, "rehearsal containment and recorder are not rebuilt"
+	case a.Network.EnvironmentBranchContained:
+		return adoptionRefusedBranchContained, "environment branch containment is not rebuilt"
 	case a.Network.EgressCircuits:
 		return adoptionRefusedEgressCircuit, "egress circuit registration is not rebuilt"
 	case r.Lease.Quarantine:
@@ -241,7 +306,7 @@ func (m *Manager) adoptOne(ctx context.Context, adopter guestAdopter, c adoption
 	if private := r.Adoption.Network.Private; m.privateNetworkMemberSource != nil && private != nil && (private.NetworkID == "" || private.AppID == "" || private.AccountID == "") {
 		return refuse(v.Instance, adoptionRefusedPrivateNetwork, "private member predates durable instance identities; replace this guest")
 	}
-	if err := m.adoptGuest(ctx, adopter, r); err != nil {
+	if err := m.adoptGuest(ctx, adopter, r, !AdoptionEnds(v.Resolved)); err != nil {
 		return refuse(v.Instance, adoptionRefusedAdoptFailed, err.Error())
 	}
 	if AdoptionEnds(v.Resolved) {
@@ -278,7 +343,7 @@ func (m *Manager) adoptedAdmission(instance string) *AdoptionAdmission {
 	}
 }
 
-func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resourceJournalRecord) error {
+func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resourceJournalRecord, restoreEgress bool) error {
 	var jails, binds, files, private []resourceAsset
 	var ns, veth resourceAsset
 	for _, a := range r.Assets {
@@ -319,12 +384,28 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 		}
 		m.rememberNamespace(r.Lease.Netns, *anchored)
 		m.rememberLink(id, veth)
+		m.adoptTenantPortFlood(ctx, id, r.Lease.VethHost)
 		for _, a := range private {
 			m.rememberLink(id, a) // Teardown removes the side-link it owns.
 		}
 	}
 	lease := m.beginProcessAttempt(r.Lease)
+	if !lease.IsBuilder {
+		// The record has no parent; pin the one the process was found in
+		// (checkCgroup), flat or the plan's sub-slice.
+		lease.cgroupParent = tenantCgroupParent(lease)
+	}
 	inst := m.adoptedInstance(lease, r.Adoption)
+	if restoreEgress {
+		if err := m.restoreAdoptedEgress(ctx, inst); err != nil {
+			m.alloc.unadopt(id)
+			return fmt.Errorf("restore adopted egress: %w", err)
+		}
+	}
+	if err := m.restoreAdoptedStaticEgress(ctx, inst.AccountID, inst.AppID, r.Adoption); err != nil {
+		m.alloc.unadopt(id)
+		return fmt.Errorf("restore adopted static egress: %w", err)
+	}
 	if inst.Net.PrivateNetworkAddress.IsValid() {
 		if err := m.reservePrivateNetworkAddresses(inst.Net, id); err != nil {
 			return err
@@ -355,6 +436,20 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	return nil
 }
 
+// adoptTenantPortFlood gives a surviving guest's br-tenants port the flags a
+// new port gets at setup (netns.TenantPortFloodOffCommand): a port made by an
+// older vmmd still takes every namespace's broadcast and multicast. A failure
+// costs only that: the guest is adopted either way.
+func (m *Manager) adoptTenantPortFlood(ctx context.Context, instance, vethHost string) {
+	if vethHost == "" {
+		return
+	}
+	if err := m.runCommands(ctx, [][]string{netns.TenantPortFloodOffCommand(vethHost)}); err != nil {
+		m.log.Warn("adopt: tenant port still takes other namespaces' broadcast and multicast",
+			"instance", instance, "veth", vethHost, "err", err)
+	}
+}
+
 // driveHandoffAdopter rebuilds a measured guest's drive handoff
 // (runtime_drive_handoff_adopt.go); JailerVMM implements it.
 type driveHandoffAdopter interface {
@@ -375,9 +470,9 @@ func (m *Manager) adoptDriveHandoff(ctx context.Context, adopter guestAdopter, l
 	}
 }
 
-// adoptedInstance rebuilds the Instance from the record. Network policy that
-// is not recorded (egress allowlist contents, DNS gating sets) is pushed
-// again by the scheduler (slice 3); the per-netns rules themselves survived.
+// adoptedInstance rebuilds the journaled instance identity. restoreAdoptedEgress
+// reads the surviving namespace before publication; schedd re-proves the
+// desired allowlist revision through its ordinary convergence path.
 func (m *Manager) adoptedInstance(l Lease, a *resourceAdoption) *Instance {
 	nc := netns.NewConfig(l.Instance, l.Netns, l.VethHost, l.VethPeer, l.HostIP)
 	nc.TapUID = l.UID
@@ -399,17 +494,21 @@ func (m *Manager) adoptedInstance(l Lease, a *resourceAdoption) *Instance {
 	inst := &Instance{
 		Lease: l, Net: nc, Method: method, Plan: l.Plan,
 		AppID: in.AppID, AccountID: in.AccountID, DeploymentID: in.DeploymentID, WakeID: in.WakeID, NodeID: in.NodeID,
-		Port: in.Port, HealthcheckPath: in.HealthcheckPath, HealthcheckGRPC: in.HealthcheckGRPC, ImageHealthcheckRequired: in.ImageHealthcheckRequired,
-		StartupDeadlineS: in.StartupDeadlineS, ExecutionMode: in.ExecutionMode, Runtime: in.Runtime,
+		Port: in.Port, HealthcheckPath: in.HealthcheckPath, ProbeHost: in.ProbeHost, HealthcheckGRPC: in.HealthcheckGRPC, ImageHealthcheckRequired: in.ImageHealthcheckRequired,
+		HealthcheckGRPCService: in.HealthcheckGRPCService, RoutedPortRawTCP: in.RoutedPortRawTCP,
+		StartupDeadlineS: in.StartupDeadlineS, RequestConcurrency: in.RequestConcurrency, ExecutionMode: in.ExecutionMode, Runtime: in.Runtime,
 		WorkloadNames:          append([]string(nil), in.WorkloadNames...),
 		LivenessProbe:          append([]byte(nil), in.LivenessProbe...),
 		ReadinessProbe:         append([]byte(nil), in.ReadinessProbe...),
 		QuietPauseAfter:        durationMillis(in.QuietPauseAfterMs),
+		IdleLadderEligible:     in.IdleLadderEligible,
+		IdleLadderGuardedPause: in.IdleLadderGuarded,
 		AllowlistHandleV4:      a.Network.AllowlistHandleV4,
 		AllowlistHandleV6:      a.Network.AllowlistHandleV6,
 		PrivateNetworkHandleV4: a.Network.PrivateNetworkHandleV4,
 		PrivateNetworkHandleV6: a.Network.PrivateNetworkHandleV6,
 		StaticEgressExcluded:   a.Network.StaticEgressExcluded,
+		PrivateNetworkExcluded: a.Network.PrivateNetworkExcluded,
 		adoptionVCPUs:          a.Firecracker.VCPUs,
 		adoptionMemSizeMiB:     a.Firecracker.MemoryMiB,
 		devPatched:             in.DevPatched,
@@ -474,6 +573,9 @@ func (m *Manager) restoreAdoptedPolicy(instance, appID string, a *resourceAdopti
 		m.instanceBacking[instance] = *a.Backing
 		m.backingMu.Unlock()
 	}
+	if k, ok := m.vmm.(driveBaseKeeper); ok && a.DriveBase != "" {
+		k.setDriveBaseKey(instance, a.DriveBase)
+	}
 }
 
 // resumeAdoptedGuest re-opens the guest's channels, undoes a quiet pause the
@@ -512,7 +614,7 @@ func (m *Manager) resumeAdoptedGuest(ctx context.Context, adopter guestAdopter, 
 		// says thawed so the scheduler can settle a FROZEN row.
 		m.setFrozenSwap(inst.Lease, false)
 		m.mu.Lock()
-		inst.Frozen, inst.FrozenSince = false, time.Time{}
+		endFrozenLocked(inst, time.Now())
 		m.mu.Unlock()
 	}
 	if inst.Frozen {

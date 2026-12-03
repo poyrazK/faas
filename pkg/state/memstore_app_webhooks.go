@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,6 +35,7 @@ func (m *MemStore) enqueueDeploymentLifecycleWebhooksLocked(dep Deployment) {
 	switch dep.Status {
 	case DeployLive:
 		m.enqueueRoutePolicyChecksLocked(dep.AppID)
+		m.acceptMCPContractCheckLocked(dep)
 		event = AppWebhookEventDeploymentLive
 		payload = api.DeploymentLiveWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployLive),
@@ -149,7 +151,7 @@ func releaseWebhookMatchesSource(hook AppWebhook, app App, event AppWebhookEvent
 
 func appWebhookMatches(filter []string, event AppWebhookEvent) bool {
 	if len(filter) == 0 {
-		return event != AppWebhookEventAppHealthChanged
+		return event != AppWebhookEventAppHealthChanged && event != AppWebhookEventDataAPIChange
 	}
 	for _, candidate := range filter {
 		if candidate == string(event) {
@@ -309,6 +311,10 @@ func (m *MemStore) UpdateAppWebhook(_ context.Context, id string, p UpdateAppWeb
 	if !ok {
 		return AppWebhook{}, ErrNotFound
 	}
+	if strings.HasPrefix(w.TargetURL, api.APISandboxWebhookReceiverPrefix) ||
+		(p.TargetURL != nil && strings.HasPrefix(*p.TargetURL, api.APISandboxWebhookReceiverPrefix)) {
+		return AppWebhook{}, ErrConflict
+	}
 	urlChanged := p.TargetURL != nil && w.TargetURL != *p.TargetURL
 	if p.TargetURL != nil {
 		for otherID, other := range m.appWebhooks {
@@ -348,6 +354,12 @@ func (m *MemStore) UpdateAppWebhook(_ context.Context, id string, p UpdateAppWeb
 	if p.Enabled != nil {
 		w.Enabled = *p.Enabled
 	}
+	if p.DataChange != nil {
+		w.DataChange = p.DataChange
+	}
+	if p.ClearDataChange {
+		w.DataChange = nil
+	}
 	if p.WebhookSecretSealed != nil {
 		cp := make([]byte, len(*p.WebhookSecretSealed))
 		copy(cp, *p.WebhookSecretSealed)
@@ -372,6 +384,18 @@ func (m *MemStore) DeleteAppWebhook(_ context.Context, id string) error {
 		return ErrNotFound
 	}
 	delete(m.appWebhooks, id)
+	// Mirror the PgStore cascade: the webhook's deliveries, and with them
+	// their derived dead-letter events, go too (ChronoLake finding 28).
+	for deliveryID, d := range m.appWebhookDeliveries {
+		if d.WebhookID != id {
+			continue
+		}
+		delete(m.appWebhookDeliveries, deliveryID)
+		delete(m.appWebhookDeliveryAttempts, deliveryID)
+		delete(m.appWebhookDeliverySources, deliveryID)
+		delete(m.appWebhookReplayGenerations, deliveryID)
+		delete(m.deadLetterPurged, unifiedDeadLetterEventID("webhook_delivery", deliveryID))
+	}
 	delete(m.appWebhookPreviousSecrets, id)
 	delete(m.realtimeChannelWebhookFilters, id)
 	delete(m.appWebhookReceiverCooldowns, id)
@@ -405,6 +429,23 @@ func (m *MemStore) ListAppWebhooksForAccount(_ context.Context, accountID string
 	return out, nil
 }
 
+// appWebhookOutboxHeldLocked counts the account's undelivered deliveries and
+// their payload bytes, skipping a deleted app's, which wait unsent until its
+// purge (mirrors checkAppWebhookOutboxAdmissionTx).
+func (m *MemStore) appWebhookOutboxHeldLocked(accountID string) (pending, held int64) {
+	for _, d := range m.appWebhookDeliveries {
+		if d.AccountID != accountID || (d.Status != AppWebhookDeliveryPending && d.Status != AppWebhookDeliveryInFlight) {
+			continue
+		}
+		if app, ok := m.apps[d.AppID]; d.AppID != "" && ok && app.Status == AppDeleted {
+			continue
+		}
+		pending++
+		held += int64(len(d.Payload))
+	}
+	return pending, held
+}
+
 // RecordAppWebhookDelivery stamps the row with a fresh ID + default
 // status='pending' + attempt=0 + next_attempt_at=now if unset. The
 // dispatcher picks it up at next tick.
@@ -414,15 +455,16 @@ func (m *MemStore) RecordAppWebhookDelivery(_ context.Context, in AppWebhookDeli
 	if _, ok := m.appWebhooks[in.WebhookID]; !ok {
 		return AppWebhookDelivery{}, ErrNotFound
 	}
-	if in.AdmissionMaxPending > 0 || in.AdmissionMaxBacklogBytes > 0 {
-		// Mirrors checkAppWebhookOutboxAdmissionTx; m.mu is the lock.
-		var pending, held int64
+	if in.SourceEventID != "" {
 		for _, d := range m.appWebhookDeliveries {
-			if d.AccountID == in.AccountID && (d.Status == AppWebhookDeliveryPending || d.Status == AppWebhookDeliveryInFlight) {
-				pending++
-				held += int64(len(d.Payload))
+			if d.SourceEventID == in.SourceEventID && d.WebhookID == in.WebhookID {
+				return AppWebhookDelivery{}, ErrAppWebhookDeliveryRecorded
 			}
 		}
+	}
+	if in.AdmissionMaxPending > 0 || in.AdmissionMaxBacklogBytes > 0 {
+		// Mirrors checkAppWebhookOutboxAdmissionTx; m.mu is the lock.
+		pending, held := m.appWebhookOutboxHeldLocked(in.AccountID)
 		if err := appWebhookOutboxAdmission(in, pending, held); err != nil {
 			return AppWebhookDelivery{}, err
 		}

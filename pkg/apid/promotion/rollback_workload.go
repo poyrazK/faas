@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/durable"
+	"github.com/onebox-faas/faas/pkg/openapidiff"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -27,7 +29,7 @@ func FallbackMatches(ctx context.Context, store state.Store, appsBySlug map[stri
 		}
 		var weighted []state.Deployment
 		for _, deployment := range deployments {
-			if deployment.Scope == environment && deployment.Status == state.DeployLive && deployment.TrafficPercent > 0 {
+			if state.EnvironmentOwnsScope(environment, deployment.Scope) && deployment.Status == state.DeployLive && deployment.TrafficPercent > 0 {
 				weighted = append(weighted, deployment)
 			}
 		}
@@ -50,7 +52,7 @@ func RollbackWorkload(ctx context.Context, store state.Store, promotion state.Pr
 	}
 	var current state.Deployment
 	for _, deployment := range deployments {
-		if deployment.Scope != promotion.ToEnvironment || deployment.TrafficPercent <= 0 {
+		if !state.EnvironmentOwnsScope(promotion.ToEnvironment, deployment.Scope) || deployment.TrafficPercent <= 0 {
 			continue
 		}
 		if current.ID != "" || deployment.TrafficPercent != 100 {
@@ -68,7 +70,7 @@ func RollbackWorkload(ctx context.Context, store state.Store, promotion state.Pr
 		if currentErr != nil {
 			return "", "", fmt.Errorf("could not load promotion deployment: %w", currentErr)
 		}
-		if candidate.AppID != appID || candidate.Scope != promotion.ToEnvironment || candidate.Reason != marker {
+		if candidate.AppID != appID || !state.EnvironmentOwnsScope(promotion.ToEnvironment, candidate.Scope) || candidate.Reason != marker {
 			return "", "", fmt.Errorf("%w: recorded deployment is not owned by this promotion", state.ErrConflict)
 		}
 	} else if hasCurrent && current.Reason == marker {
@@ -80,7 +82,7 @@ func RollbackWorkload(ctx context.Context, store state.Store, promotion state.Pr
 		if err != nil {
 			return "", "", fmt.Errorf("could not load previous target deployment: %w", err)
 		}
-		if previous.AppID != appID || previous.Scope != promotion.ToEnvironment || previous.DeletedAt != nil {
+		if previous.AppID != appID || !state.EnvironmentOwnsScope(promotion.ToEnvironment, previous.Scope) || previous.DeletedAt != nil {
 			return "", "", fmt.Errorf("%w: previous target deployment is not a restorable target", state.ErrConflict)
 		}
 		if hasCurrent && current.ID == previous.ID {
@@ -91,6 +93,15 @@ func RollbackWorkload(ctx context.Context, store state.Store, promotion state.Pr
 		}
 		if candidate.ID == "" || !hasCurrent || current.ID != candidate.ID || candidate.Status != state.DeployLive {
 			return "", "", fmt.Errorf("%w: target changed after promotion; refusing to overwrite it", state.ErrConflict)
+		}
+		if api.ApiContractDiffEnabled() && openapidiff.IsProductionScope(previous.Scope) {
+			check, err := openapidiff.CheckDeploymentRollback(ctx, store, appID, previous.ID, candidate.ID, previous.Scope)
+			if err != nil && !errors.Is(err, openapidiff.ErrSnapshotBaselineMissing) {
+				return "", "", fmt.Errorf("could not inspect rollback API contract: %w", err)
+			}
+			if check.Diff.Blocking() {
+				return "", "", &openapidiff.GateError{Diff: check.Diff}
+			}
 		}
 		if err := durable.TransferPromotionValidator(ctx, previous, previous.ID); err != nil {
 			return "", "", err
@@ -113,7 +124,7 @@ func RollbackWorkload(ctx context.Context, store state.Store, promotion state.Pr
 	}
 	if !hasCurrent {
 		for _, deployment := range deployments {
-			if deployment.Scope == promotion.ToEnvironment && deployment.ID != candidate.ID {
+			if state.EnvironmentOwnsScope(promotion.ToEnvironment, deployment.Scope) && deployment.ID != candidate.ID {
 				// Failing the candidate can rebalance traffic onto another
 				// dark revision. Leave an operator's staged release alone.
 				return "", "", fmt.Errorf("%w: target changed after promotion; refusing to clear it", state.ErrConflict)
@@ -123,7 +134,11 @@ func RollbackWorkload(ctx context.Context, store state.Store, promotion state.Pr
 	if candidate.ID == "" || hasCurrent && current.ID != candidate.ID || candidate.Status != state.DeployLive {
 		return "", "", fmt.Errorf("%w: target changed after promotion; refusing to clear it", state.ErrConflict)
 	}
-	if err := store.UpdateDeploymentStatus(ctx, candidate.ID, state.DeployFailed, "environment promotion rollback"); err != nil {
+	clear, ok := store.(state.ProjectPromotionClearStore)
+	if !ok {
+		return "", "", fmt.Errorf("guarded project rollback clearing is unavailable")
+	}
+	if err := clear.ClearProjectPromotionDeployment(ctx, appID, candidate.ID, promotion.ID); err != nil {
 		return "", "", fmt.Errorf("could not clear promotion deployment: %w", err)
 	}
 	return "cleared", "", nil

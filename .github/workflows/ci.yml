@@ -49,10 +49,10 @@ permissions:
 env:
   # Pinned to a patch (not a minor) so the govulncheck supply-chain gate
   # and the go.mod toolchain directive resolve to the same Go runtime.
-  # Go 1.26.10 fixes the reachable stdlib advisories reported by the
-  # October 2026 supply-chain gate (latest: GO-2026-6809, crypto/x509).
+  # Go 1.26.11 fixes the reachable stdlib advisories reported by the
+  # supply-chain gate (latest: GO-2026-6859, net/http MaxBytesReader race).
   # Keep all runtime/build pins aligned with the go.mod toolchain directive.
-  GO_VERSION: "1.26.10"
+  GO_VERSION: "1.26.11"
   # Bound cold CLI compilation just as the apid compiler guard below does.
   GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
   # vacuum is the OpenAPI ruleset linter used by `make spec-check`.
@@ -113,6 +113,8 @@ env:
   PROM_VERSION: "2.54.1"
   PROM_TARBALL_SHA256_LINUX_AMD64: "31715ef65e8a898d0f97c8c08c03b6b9afe485ac84e1698bcfec90fc6e62924f"
 
+# GitHub-hosted jobs pin ubuntu-24.04: ubuntu-latest became ubuntu-26.04 in
+# Nov 2026, which has no postgresql-16 package and no Playwright 1.57 Chromium.
 jobs:
   storage-node-starter:
     uses: ./.github/workflows/storage-node-starter.yml
@@ -134,6 +136,10 @@ jobs:
     uses: ./.github/workflows/data-api.yml
     permissions:
       contents: read
+  data-pipelines:
+    uses: ./.github/workflows/data-pipelines.yml
+    permissions:
+      contents: read
   durable-entity-developer-workflow:
     uses: ./.github/workflows/durable-entity-developer-workflow.yml
     permissions:
@@ -150,6 +156,10 @@ jobs:
     uses: ./.github/workflows/function-backends.yml
     permissions:
       contents: read
+  commit-acceptance:
+    uses: ./.github/workflows/commit-acceptance.yml
+    permissions:
+      contents: read
 
   # Three parallel jobs (PR #167) so the long poles — unit tests (~4:20)
   # and spec-check (~3:54) — run in parallel instead of in series. Wall
@@ -162,7 +172,7 @@ jobs:
   # cd-digitalocean.yml still resolves if anyone re-enables it.
   go-lint:
     name: Go lint (shard ${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -221,8 +231,10 @@ jobs:
     name: lint + build
     needs: go-lint
     if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    # go vet ./... alone takes 37-45 min at GOMAXPROCS=2; 60 cancelled two
+    # of three nightly runs on 2026-11-07.
+    timeout-minutes: 90
     steps:
       - name: require all lint shards
         env:
@@ -352,10 +364,20 @@ jobs:
       - name: signed component hotfix controller contracts
         run: bash scripts/ops/request_evidence_hotfix_test.sh
 
+      # Gateway converge handlers hand off instead of cutting long requests
+      # when nothing systemd reads changed (ADR-20261123110000).
+      - name: gateway reload-or-restart helper
+        run: bash deploy/ansible/roles/_shared/files/faas-reload-or-restart_test.sh
+
       # cd-compute and cd-controlplane reuse one cached Ansible toolchain per
       # pin on the fleet runner; a stale or half-built cache must never run.
       - name: CD Ansible toolchain cache
         run: bash scripts/ci/ensure-ansible-toolchain_test.sh
+
+      # The OVH key installer handles production secrets; keep the secret
+      # off command lines and output, and the merge from dropping lines.
+      - name: OVH key installer
+        run: bash deploy/ovh/install-s3-key_test.sh
 
       # The public CLI distribution channels (ADR-172). install.sh runs as
       # `curl | sh` on machines we do not control, so its checksum
@@ -494,7 +516,7 @@ jobs:
           set -euo pipefail
           go test -c -tags metal -o "$RUNNER_TEMP/netns.test" ./pkg/netns
           sudo "$RUNNER_TEMP/netns.test" -test.count=1 -test.v \
-            -test.run '^TestMetal(TenantEgress|AllowlistRuleInstalled|AllowlistV6RuleInstalled|AllowlistSkippedWhenEmpty|HostPolicyStaticEgressIPRules)'
+            -test.run '^TestMetal(TenantEgress|AllowlistRuleInstalled|AllowlistV6RuleInstalled|AllowlistSkippedWhenEmpty|HostPolicyStaticEgressIPRules|StaticEgressPacketFlow)'
 
       - name: systemd hardening gate
         run: make systemd-hardening-check
@@ -505,11 +527,17 @@ jobs:
       - name: canary artifact retention gate
         run: make canary-artifact-retention-test
 
+      - name: go cache retention gate
+        run: make go-cache-retention-test
+
       - name: serving probe gate
         run: make serving-probe-test
 
       - name: cgroup metrics gate
         run: make cgroup-metrics-test
+
+      - name: Notification receiver metrics and receipt validation
+        run: make notification-receiver-metrics-test
 
       - name: observability go/no-go check tests
         run: make obs-gate-test
@@ -655,8 +683,12 @@ jobs:
   # Shard 1 (Postgres-heavy A): pkg/apid/apidserver, migrations, pkg/meter, pkg/db, pkg/alerts,
   # pkg/e2etest (its fixture SQL must run against a real migrated schema)
   unit-tests-pg-1:
-    name: unit tests (pg shard 1 — apid/meter/migrations)
-    runs-on: ubuntu-latest
+    name: unit tests (pg shard 1 — apid/meter/migrations ${{ matrix.part }}/4)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     # Include cold APID race compilation and the full PostgreSQL API suite.
     # Green runs on 2026-10-12/13 took 42-43 minutes; by 2026-10-19/20 they
     # took 58-60, and three of five full runs were cancelled at the old
@@ -669,6 +701,7 @@ jobs:
     # the bounds are 60m and 90 minutes until apidserver gets its own shards.
     # On 2026-11-03 apidserver took 3582 s (18 s under 60m) and the job hit
     # 90 minutes (run 41565131421), so the bounds are now 90m and 120.
+    # Each of the four verified API parts retains those same bounds.
     timeout-minutes: 120
     permissions:
       contents: read
@@ -777,47 +810,84 @@ jobs:
       - name: unit tests (pg shard 1)
         # APID test DWARF generation exceeds hosted-runner memory on cold builds.
         # Omit debug metadata for API and newly instrumented state; keep optimization.
-        # Serialized backends retain the existing memory and test budgets.
+        # Run the complete API inventory in four independent test processes.
+        # Runs 42138115946 and 42149428058 ended with SIGTERM at the same
+        # signup case, without a Go assertion failure or timeout report.
+        # The registered-list guard prevents dropping any test, fuzz seed or
+        # runnable example; TestPGClone* keeps its dedicated jobs below.
+        # Supporting packages run once, serially, on part 1.
+        # GOGC=10 made the API suite several times slower under race/coverage;
+        # retain the same 2 GiB memory and package/job deadlines with less GC
+        # churn, as the isolated clone jobs already do below.
         env:
           GREGALE_OBJECT_STORAGE_E2E_CLI: ${{ runner.temp }}/gregale
           GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/pkg/state=-dwarf=false -c=1"'
           GOMEMLIMIT: 2GiB
-          GOGC: 10
+          GOGC: 50
           GOMAXPROCS: 2
         run: |
           mkdir -p coverage
           PKGS=$(go list ./... | grep -v '/cmd/e2e' | grep -v '/migrations' | grep -E '(cmd/apid|pkg/apid/apidserver|pkg/meter|pkg/db|pkg/alerts|pkg/e2etest)')
-          # Public API/worker contracts also exercise the exact state package.
-          # Preserve every selected package and instrument the shared adapters;
-          # the aggregate still requires every complete state shard below.
+          # Keep the original package inventory and coverage instrumentation
+          # identical across all API parts and the supporting packages.
           STATEPKG=$(go list ./pkg/state)
+          APIDPKG=$(go list ./pkg/apid/apidserver)
           COVERPKGS=$(printf '%s\n' "$PKGS" "$STATEPKG" | sort -u | paste -sd, -)
-          go test -json -race -count=1 -p 4 -timeout=90m -skip '^TestPGClone' -coverpkg="$COVERPKGS" -coverprofile=coverage/cover-shard1.out -covermode=atomic $PKGS
-          python3 scripts/ci/normalize_go_cover_profile.py coverage/cover-shard1.out
+          if [[ '${{ matrix.part }}' == 1 ]]; then
+            SUPPORTPKGS=$(printf '%s\n' "$PKGS" | grep -Fxv "$APIDPKG")
+            test -n "$SUPPORTPKGS"
+            go test -json -race -count=1 -p 1 -timeout=90m -coverpkg="$COVERPKGS" -coverprofile=coverage/cover-shard1.out -covermode=atomic $SUPPORTPKGS
+            python3 scripts/ci/normalize_go_cover_profile.py coverage/cover-shard1.out
+          fi
+          go test -race -p 1 -coverpkg="$COVERPKGS" -covermode=atomic -list . "$APIDPKG" > coverage/api-inventory-${{ matrix.part }}.txt
+          go run ./scripts/ci/e2eshard -package=./pkg/apid/apidserver -all-tests -shards=4 -check -list-file=coverage/api-inventory-${{ matrix.part }}.txt
+          API_RUN=$(go run ./scripts/ci/e2eshard -package=./pkg/apid/apidserver -all-tests -shards=4 -shard=${{ matrix.part }})
+          go test -json -race -count=1 -p 1 -timeout=90m -run="$API_RUN" -skip '^TestPGClone' -coverpkg="$COVERPKGS" -coverprofile=coverage/cover-shard1-api-${{ matrix.part }}.out -covermode=atomic "$APIDPKG"
+          python3 scripts/ci/normalize_go_cover_profile.py coverage/cover-shard1-api-${{ matrix.part }}.out
 
       - name: application-standard ledger recovery tests
+        if: matrix.part == 1
         # This recovery API deliberately refuses TCP, including localhost.
         run: scripts/ci/with-pg16-unix.sh go test -race -count=1 -p 1 -timeout=20m ./pkg/db -run '^TestApplicationStandardLedgerRecovery'
 
       - name: upload public API state-adapter coverage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: coverage-state-api
-          path: coverage/cover-shard1.out
+          name: coverage-state-api-${{ matrix.part }}
+          path: coverage/cover-shard1*.out
           if-no-files-found: error
 
       - name: sdk-check
+        if: matrix.part == 1
         run: make sdk-check
 
       - name: upload to Codecov (pg shard 1)
         uses: codecov/codecov-action@a99c28d3f0da835de33ff2feb2e15691c7b9641f # v7
         with:
-          files: coverage/cover-shard1.out
+          files: coverage/cover-shard1*.out
           flags: unittests
           use_oidc: true
           # Coverage reporting is best-effort; an OIDC/Codecov outage must
           # not turn a passing unit-test shard red.
           fail_ci_if_error: false
+
+  # Keep the historical check name while requiring every API partition.
+  unit-tests-pg-1-gate:
+    name: unit tests (pg shard 1 — apid/meter/migrations)
+    if: always()
+    needs: [unit-tests-pg-1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: require every public API and supporting-package part
+        env:
+          API_RESULT: ${{ needs.unit-tests-pg-1.result }}
+        run: |
+          if [[ "$API_RESULT" != success ]]; then
+            echo "::error::Public API or supporting-package tests did not pass: $API_RESULT"
+            exit 1
+          fi
 
   # pkg/apid/apidserver's environment-clone suite (TestPGClone*, ADR-590)
   # runs here, split four ways by name. Only the apidserver test binary runs
@@ -826,7 +896,7 @@ jobs:
   # tests several times slower under -race and coverage.
   unit-tests-pg-1-pgclone:
     name: unit tests (pg shard 1 — apidserver environment clone ${{ matrix.part }}/4)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -920,18 +990,19 @@ jobs:
   # Go's registered list guards against silently omitting a new test family.
   unit-tests-state:
     name: unit tests (state shard ${{ matrix.shard }})
-    runs-on: ubuntu-latest
-    # Eight shards keep each near 10-15 min of tests: with four, shard 3 alone
+    runs-on: ubuntu-24.04
+    # Ten shards keep each near 10-20 min of tests: with four, shard 3 alone
     # needed ~20 min and hit the 20m go test timeout (runs 39174391154 and
     # 39181126528); with six, shard 5 took 1185 s and then timed out (runs
-    # 40045127593 and 40057341878) as the suite grew. The race+coverage compile of pkg/state adds 3-4 min, and a
+    # 40045127593 and 40057341878) as the suite grew; with eight, shard 4
+    # passed the 30m test timeout (run 45915765307). The race+coverage compile of pkg/state adds 3-4 min, and a
     # slow shared runner has taken 26 min for it alone, so leave room for one
     # without hiding a hung test: the go test -timeout bounds the tests.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     permissions:
       contents: read
       id-token: write
@@ -993,7 +1064,7 @@ jobs:
         run: |
           mkdir -p coverage
           go test -race -coverpkg=./pkg/state -covermode=atomic -list . ./pkg/state > coverage/state-inventory.txt
-          go run ./scripts/ci/e2eshard -package=./pkg/state -all-tests -shards=8 -check -list-file=coverage/state-inventory.txt
+          go run ./scripts/ci/e2eshard -package=./pkg/state -all-tests -shards=10 -check -list-file=coverage/state-inventory.txt
       - name: install PostgreSQL 16 recovery runtime
         run: |
           scripts/ci/use-https-ubuntu-mirrors.sh
@@ -1003,7 +1074,7 @@ jobs:
         run: |
           # Recovery with an actual serving receipt requires local database authority.
           scripts/ci/with-pg16-unix.sh bash -euo pipefail <<'STATE_TESTS'
-          STATE_RUN=$(go run ./scripts/ci/e2eshard -package=./pkg/state -all-tests -shards=8 -shard=${{ matrix.shard }})
+          STATE_RUN=$(go run ./scripts/ci/e2eshard -package=./pkg/state -all-tests -shards=10 -shard=${{ matrix.shard }})
           # 30m: ADR-570's PostgreSQL contracts (#4153) took shards 1 and 4 past
           # 20m on 2026-10-25; the 45-minute job bound still catches a hang.
           go test -race -count=1 -v -p 4 -timeout=30m -run="$STATE_RUN" -coverpkg=./pkg/state -covermode=atomic -coverprofile=coverage/cover-shard-state-${{ matrix.shard }}.out ./pkg/state
@@ -1026,7 +1097,7 @@ jobs:
   # services. The state package itself runs in unit-tests-state above.
   unit-tests-pg-2:
     name: unit tests (pg shard 2${{ matrix.id }} — ${{ matrix.label }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -1039,13 +1110,15 @@ jobs:
             gitops_acceptance: true
             state_coverage: true
             test_timeout: 30m
-            job_timeout_minutes: 45
+            # Tests plus the operation-policy and UDP contract steps took
+            # 31-39 min on the 11-24/25 nightlies and 45 min on a slow runner.
+            job_timeout_minutes: 60
           - id: b
-            label: gregale/gregalectl/daemons
+            label: gregalectl/daemons
             # Packages with pgtest-backed tests must run in a Postgres shard:
             # in the pure shards pgtest skips them, and cmd/githubd shipped a
             # query that failed on every call while its test was never run.
-            package_pattern: '/(cmd/gregale|cmd/gregalectl|cmd/meterd|cmd/schedd|cmd/schema-dump|cmd/githubd|cmd/migrate|cmd/managed-postgres-qualify|pkg/lease|pkg/managedpostgres|pkg/e2etest/postgresprobe|pkg/e2etest/postgresfixture|pkg/mirror|pkg/outbound|pkg/releaseinstall|pkg/releasehistory)(/|$)'
+            package_pattern: '/(cmd/gregalectl|cmd/meterd|cmd/schedd|cmd/schema-dump|cmd/githubd|cmd/migrate|cmd/managed-postgres-qualify|pkg/lease|pkg/managedpostgres|pkg/e2etest/postgresprobe|pkg/e2etest/postgresfixture|pkg/mirror|pkg/outbound|pkg/releaseinstall|pkg/releasehistory)(/|$)'
             coverage_file: cover-shard2b.out
             gitops_acceptance: false
             state_coverage: false
@@ -1053,14 +1126,16 @@ jobs:
             # 2026-10-27, 1243 s on 2026-10-29 and passed the 30m package
             # timeout on 2026-10-30 (run 40995340344); it is 501 s without
             # race or coverage. The job keeps 30 minutes past the package
-            # budget for race compilation and coverage upload.
-            test_timeout: 45m
+            # budget for race compilation and coverage upload. It took 2611 s
+            # and 2702 s on 2026-11-14 and then hit the 45m bound (run
+            # 43569561576), so the bounds are 60m and 90 minutes.
+            test_timeout: 60m
             # Shard b alone runs the PostgreSQL native verdict, starter TLS,
             # fixture and GitOps compilation gates before its tests: about
             # 28 minutes on 2026-10-18 (20 on 2026-10-17), ahead of a ~20
             # minute test step. 45 cancelled it mid-suite. The gates moved to
             # shard c when they reached 36 minutes (run 40420329172).
-            job_timeout_minutes: 75
+            job_timeout_minutes: 90
           - id: c
             label: PostgreSQL native and starter gates
             # Shard b's pre-test gates took 26 minutes on 2026-10-26 and 36 on
@@ -1073,6 +1148,54 @@ jobs:
             gates: true
             test_timeout: 30m
             job_timeout_minutes: 60
+          # cmd/gregale outgrew shard b: under -race and coverage it passed
+          # the 60m package bound on 2026-11-17 and 2026-11-18, and alone on
+          # two CPUs it still passed 60m (run 44367426786). Its ~5,900 tests
+          # split by name. Two halves (A-F, rest) took 2175-3136 s and
+          # 2982-3600+ s on 2026-11-18..24; the second hit the 60m bound on
+          # 2026-11-21 (run 44891844876) and 2026-11-24 (run 45295470659),
+          # so they split into thirds of about equal count (~1,900-2,100).
+          # The D-O third then took 3,370 s and passed 60m on 2026-11-25 (run
+          # 45551154186) while A-C and the rest took ~1,900-2,000 s: D holds
+          # most of the subprocess and multi-second-sleep tests, so D runs
+          # alone and E-O becomes a fourth shard.
+          # The last pattern catches every name the others do not.
+          - id: d1
+            label: gregale CLI 1/4
+            package_pattern: '/cmd/gregale(/|$)'
+            test_run: '^Test[A-C]'
+            coverage_file: cover-shard2d1.out
+            gitops_acceptance: false
+            state_coverage: false
+            test_timeout: 60m
+            job_timeout_minutes: 90
+          - id: d2
+            label: gregale CLI 2/4
+            package_pattern: '/cmd/gregale(/|$)'
+            test_run: '^TestD'
+            coverage_file: cover-shard2d2.out
+            gitops_acceptance: false
+            state_coverage: false
+            test_timeout: 60m
+            job_timeout_minutes: 90
+          - id: d3
+            label: gregale CLI 3/4
+            package_pattern: '/cmd/gregale(/|$)'
+            test_run: '^Test[E-O]'
+            coverage_file: cover-shard2d3.out
+            gitops_acceptance: false
+            state_coverage: false
+            test_timeout: 60m
+            job_timeout_minutes: 90
+          - id: d4
+            label: gregale CLI 4/4
+            package_pattern: '/cmd/gregale(/|$)'
+            test_run: '^(Test[^A-O]|Example|Fuzz)'
+            coverage_file: cover-shard2d4.out
+            gitops_acceptance: false
+            state_coverage: false
+            test_timeout: 60m
+            job_timeout_minutes: 90
     # Keep main's bounded PostgreSQL budgets: 30 minutes for parity and
     # reconciliation, 20 minutes for CLI/daemons. The full state suite runs
     # in its four deterministic shards above.
@@ -1157,7 +1280,7 @@ jobs:
             go-pg-2-${{ matrix.id }}-${{ runner.os }}-go${{ env.GO_VERSION }}-${{ hashFiles('go.sum') }}-
             go-pg-2-${{ matrix.id }}-${{ runner.os }}-go${{ env.GO_VERSION }}-
       - name: Enable TLS for durable SQL credential acceptance
-        if: matrix.id == 'b' || matrix.gates
+        if: matrix.id == 'b' || startsWith(matrix.id, 'd') || matrix.gates
         env:
           POSTGRES_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/ci/enable_postgres_tls.sh "$POSTGRES_SERVICE_CONTAINER"
@@ -1174,18 +1297,28 @@ jobs:
           sh -n scripts/test-managed-service-native.sh
           go test -race -p 1 ./pkg/managedpostgres/guestqualification ./pkg/e2etest/postgresstarter ./pkg/e2etest/queuestarter ./pkg/e2etest/servicestarter ./pkg/e2etest/testdata/helloserver
           go test -race -p 1 ./pkg/e2etest -run '^Test(PostgresGuest|StorageGuest|QueueGuest|ServiceGuest)'
-      - name: scoped PostgreSQL rehearsal fault and recovery (no KVM)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: matrix.id == 'b' || startsWith(matrix.id, 'd') || matrix.gates
+        with:
+          node-version: '22'
+      - name: scoped PostgreSQL rehearsal fault, permissions and recovery (no KVM)
         if: matrix.gates
         env:
           FAAS_REHEARSAL_PG_TEST_ADMIN_URL: postgres://faas:faas@127.0.0.1:5433/gregale_rehearsal_admin?sslmode=disable
-        run: >-
-          go test -race -p 1 -count=1 -v -timeout=5m
-          ./pkg/rehearsalpg/runtime ./pkg/rehearsalwork/acceptance
-          -run 'TestPostgresFault|TestPostgresCollectorFailureAndCleanupFailureCannotPass'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        if: matrix.id == 'b' || matrix.gates
-        with:
-          node-version: '22'
+          FAAS_REHEARSAL_TASK_STARTER_DIR: ${{ runner.temp }}/rehearsal-task-starter
+        run: |
+          cp -R cmd/gregale/templates/mcp-node-tasks "$FAAS_REHEARSAL_TASK_STARTER_DIR"
+          npm ci --ignore-scripts --prefix "$FAAS_REHEARSAL_TASK_STARTER_DIR"
+          node -e '
+            const fs = require("node:fs");
+            const path = process.argv[1];
+            const config = JSON.parse(fs.readFileSync(path, "utf8"));
+            config.tasks.enabled = true;
+            fs.writeFileSync(path, JSON.stringify(config));
+          ' "$FAAS_REHEARSAL_TASK_STARTER_DIR/gregale-mcp.json"
+          go test -race -p 1 -count=1 -v -timeout=5m \
+            ./pkg/rehearsalpg/runtime ./pkg/rehearsalwork/acceptance ./pkg/apid/taskrehearsal \
+            -run 'TestPostgresFault|TestPostgresCollectorFailureAndCleanupFailureCannotPass|TestPostgresRealTask'
       - name: queue worker safe completion canary
         if: matrix.gates
         run: go test -race -p 1 ./cmd/gregale/templates -run '^TestQueueWorkerStarter' -count=1
@@ -1213,7 +1346,7 @@ jobs:
           go test -race -p 1 -tags metal,managed_postgres_native ./pkg/apid/apidserver -run '^TestManagedPostgresFixturePublicRotation$' -count=1 -v -timeout=180s
           go test -race -p 1 -tags metal,managed_postgres_native,object_storage_native,queue_binding_native,managed_service_native -c -o "$RUNNER_TEMP/binding-native.test" ./cmd/e2e
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        if: matrix.id == 'b' || matrix.gates
+        if: matrix.id == 'b' || startsWith(matrix.id, 'd') || matrix.gates
         with:
           python-version: '3.12'
       - name: generated Python PostgreSQL starter TLS recovery
@@ -1249,6 +1382,10 @@ jobs:
           printf '%s\n' "$PKGS"
           COVERARGS=()
           TESTLOGARGS=()
+          RUNARGS=()
+          if [ -n '${{ matrix.test_run }}' ]; then
+            RUNARGS=(-run '${{ matrix.test_run }}')
+          fi
           if [ '${{ matrix.state_coverage }}' = 'true' ]; then
             # Keep named adapter outcomes alongside the complete coverage run.
             TESTLOGARGS=(-v)
@@ -1260,7 +1397,7 @@ jobs:
             COVERPKGS=$(printf '%s\n' "$PKGS" "$STATEPKG" | grep -v '/pkg/state/sqlc$' | sort -u | paste -sd, -)
             COVERARGS=(-coverpkg="$COVERPKGS")
           fi
-          go test -race -count=1 -p 4 -timeout='${{ matrix.test_timeout }}' "${TESTLOGARGS[@]}" "${COVERARGS[@]}" -coverprofile="coverage/${{ matrix.coverage_file }}" -covermode=atomic $PKGS
+          go test -race -count=1 -p 4 -timeout='${{ matrix.test_timeout }}' "${RUNARGS[@]}" "${TESTLOGARGS[@]}" "${COVERARGS[@]}" -coverprofile="coverage/${{ matrix.coverage_file }}" -covermode=atomic $PKGS
           if [ '${{ matrix.state_coverage }}' = 'true' ]; then
             # Credit the union of blocks covered by multiple test binaries.
             python3 scripts/ci/normalize_go_cover_profile.py "coverage/${{ matrix.coverage_file }}"
@@ -1306,7 +1443,7 @@ jobs:
 
       - name: coverage floor (ship-blocking packages)
         # Shard a contributes external state coverage to the aggregate gate.
-        if: matrix.id == 'b'
+        if: matrix.id == 'b' || startsWith(matrix.id, 'd')
         # Validates the ship-blocking package floors via the shared
         # coverage-floor gate (see Makefile). Packages not exercised by
         # this matrix entry's PKGS list print "(no statements — skip)"
@@ -1322,13 +1459,13 @@ jobs:
           use_oidc: true
           fail_ci_if_error: false
 
-  # Require all six compatible profiles, including complete public API contracts.
+  # Require every state, API and environment-clone coverage profile.
   # A partial suite or external-adapter-only profile
   # cannot replace the full exact-package 70% gate.
   state-coverage:
     name: pkg/state coverage gate (all shards)
     needs: [unit-tests-state, unit-tests-pg-2, unit-tests-pg-1, unit-tests-pg-1-pgclone]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1341,7 +1478,7 @@ jobs:
           merge-multiple: true
       - name: exact pkg/state coverage gate
         run: |
-          python3 .claude/ci/coverage_floor.py --state-only coverage/cover-shard-state-1.out coverage/cover-shard-state-2.out coverage/cover-shard-state-3.out coverage/cover-shard-state-4.out coverage/cover-shard-state-5.out coverage/cover-shard-state-6.out coverage/cover-shard-state-7.out coverage/cover-shard-state-8.out coverage/cover-shard2a.out coverage/cover-shard1.out coverage/cover-shard1-pgclone-1.out coverage/cover-shard1-pgclone-2.out coverage/cover-shard1-pgclone-3.out coverage/cover-shard1-pgclone-4.out
+          python3 .claude/ci/coverage_floor.py --state-only coverage/cover-shard-state-1.out coverage/cover-shard-state-2.out coverage/cover-shard-state-3.out coverage/cover-shard-state-4.out coverage/cover-shard-state-5.out coverage/cover-shard-state-6.out coverage/cover-shard-state-7.out coverage/cover-shard-state-8.out coverage/cover-shard2a.out coverage/cover-shard1.out coverage/cover-shard1-api-1.out coverage/cover-shard1-api-2.out coverage/cover-shard1-api-3.out coverage/cover-shard1-api-4.out coverage/cover-shard1-pgclone-1.out coverage/cover-shard1-pgclone-2.out coverage/cover-shard1-pgclone-3.out coverage/cover-shard1-pgclone-4.out
       - name: coverage floor (ship-blocking packages)
         run: make coverage-floor COVERDIR=coverage
 
@@ -1349,7 +1486,7 @@ jobs:
   # and additionally execute all traffic PG requirements against a real store.
   traffic-platform:
     name: traffic platform (unit + PostgreSQL evidence)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
       run:
@@ -1458,7 +1595,7 @@ jobs:
     name: unit tests (pg shard 2a — state/reconcile/reposcan)
     if: always()
     needs: [unit-tests-state, unit-tests-pg-2, state-coverage]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -1478,7 +1615,7 @@ jobs:
   # Shard 3 (pure Go heavy): pkg/sched, pkg/fcvm, pkg/gateway, pkg/imaged, etc. No Postgres needed.
   unit-tests-pure-1:
     name: unit tests (pure Go shard 1 — sched/fcvm/gateway)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Race compilation plus the scheduler suite can consume ten minutes.
     # Leave room for the coverage gate and upload after the tests pass.
     # The memory-bounded pkg/sched compile below roughly doubles that
@@ -1588,7 +1725,7 @@ jobs:
   # Shard 4 (pure Go light): all remaining packages. No Postgres needed.
   unit-tests-pure-2:
     name: unit tests (pure Go shard 2 — light packages)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # This job runs the package shard and property suite sequentially. Each
     # Go command has its own 10-minute test timeout, so the job budget must
     # leave time for both commands plus setup, coverage, and cleanup. The
@@ -1665,7 +1802,19 @@ jobs:
 
   container-contract:
     name: portable container contracts (strict)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: faas
+          POSTGRES_DB: faas
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U faas -d faas"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     # Bounded-memory cold builds reached 14 min before the contracts finished.
     # Whole green runs took 29-34 minutes on 2026-10-12/13, and 41-49 by
     # 2026-11-03 (UDP control-plane and container contract steps 16-24 min
@@ -1681,6 +1830,10 @@ jobs:
       GOMEMLIMIT: 2GiB
       GOGC: 10
       GOMAXPROCS: 2
+      DATABASE_URL: postgres://faas@127.0.0.1:5432/faas?sslmode=disable
+      FAAS_SKIP_PG_TESTS: ""
+      # OpenMigrated's non-template fallback only creates an empty schema.
+      FAAS_PGTEST_TEMPLATE_DATABASE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
@@ -1770,7 +1923,7 @@ jobs:
     # step, unchanged; the former job names are kept as section markers
     # so `git log -S` still finds them.
     name: checks (drift + contract gates)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # The complete cold-run gate sequence can exhaust 30 minutes at the
     # final watchdog rule check. Retain time for every contract and safety
     # gate after bounded APID compilation, SQLC, vulnerability and Ansible.
@@ -1781,7 +1934,7 @@ jobs:
     permissions:
       contents: read
     env:
-      GOVULNCHECK_VERSION: "1.7.0"
+      GOVULNCHECK_VERSION: "1.9.0"
       # Several contract gates compile the APID test package.
       GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
       GOMEMLIMIT: 2GiB
@@ -1823,6 +1976,18 @@ jobs:
         run: make environment-preflight-action-check
       - name: synthetic-canary alert payload tests
         run: make canary-alert-test
+
+      - name: synthetic-canary missing-run heartbeat tests
+        run: make canary-heartbeat-test
+
+      - name: synthetic-canary SSH and notification fallback tests
+        run: make canary-transport-test
+
+      - name: post-deployment monitoring transport and workflow tests
+        run: make post-deployment-monitoring-test
+
+      - name: production monitoring qualification tests
+        run: make monitoring-qualification-test
       # ---- former job `workflow-lint`: workflow YAML lint + native builder toolchain contract ----
       # Per-job-family Go cache. setup-go keys one cache on go.sum for the
       # whole workflow and saves only on a miss, so the first (smallest) job
@@ -2116,6 +2281,7 @@ jobs:
           pip install --quiet 'ansible-core==2.21.2'
           python3 scripts/ci/test_udp_deployment.py
           python3 scripts/ci/test_durable_listeners.py
+          python3 scripts/ci/test_pipeline_deployment.py
           cd deploy/ansible
           COLLECTIONS_PATH="${RUNNER_TEMP}/ansible-collections"
           export ANSIBLE_COLLECTIONS_PATH="${COLLECTIONS_PATH}"
@@ -2181,6 +2347,17 @@ jobs:
       - name: Alertmanager config check
         run: make alertmanager-config-check
 
+      - name: Notification delivery drill
+        run: NOTIFICATION_DRILL_REPORT="$RUNNER_TEMP/notification-drill.json" make notification-delivery-check
+
+      - name: Notification drill evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: notification-drill
+          path: ${{ runner.temp }}/notification-drill.json
+          if-no-files-found: error
+          retention-days: 7
+
   # Every promtool rule fixture, not a hand-picked list: an unlisted fixture
   # (slo_low_traffic) broke unnoticed when an alert changed. Each fixture
   # evaluates the full rule set, so they slow as rules grow: in the checks
@@ -2190,7 +2367,7 @@ jobs:
   # block, and xargs fails the step if any fixture fails.
   promtool-fixtures:
     name: promtool rule fixtures (shard ${{ matrix.shard }}/2)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
@@ -2237,8 +2414,10 @@ jobs:
   # Node SDK gate: gen-check + fakeapid fixture build + smoke + unit tests
   sdk-node:
     name: sdk-node (gen-check + smoke + unit)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    # The suite alone takes ~4 min (1,489 unit tests plus packed-SDK installs);
+    # 5 minutes cancelled nightly runs at 314-316 s on 2026-11-23 and -24.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
@@ -2252,6 +2431,8 @@ jobs:
           node-version: '22.10.0'
           cache: 'npm'
           cache-dependency-path: sdk/node/package-lock.json
+      - name: SDK source selection agrees with CLI
+        run: go test sdk/request-contracts/cli-source-preparation_test.go sdk/request-contracts/project-inspection-cli_test.go
       - name: build fakeapid fixture
         working-directory: sdk/fakeapid
         run: go build -o bin/fakeapid .
@@ -2291,7 +2472,7 @@ jobs:
 
   issue-slack-bridge:
     name: Issues Slack bridge (PostgreSQL receipts + bundle)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -2331,7 +2512,7 @@ jobs:
 
   workflow-operation-starter-browser:
     name: customer Operations starters (Chromium + packed SDK)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -2354,7 +2535,7 @@ jobs:
 
   customer-operation-starters:
     name: customer Operations starters (generated types + packed SDK)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -2392,7 +2573,7 @@ jobs:
   # Required database tests must run; unit-only SDK jobs skip these fixtures.
   operation-sdk-acceptance:
     name: operations (transaction + HTTP recovery + cross-SDK)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -2455,11 +2636,12 @@ jobs:
   # verified customer targeting or refresh after inactivity.
   flags-acceptance:
     name: flags (customer release + request evidence)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Measured 25 min on a green run (2026-10-19) and over 30 min under runner load
     # (run 39345797073): the suite passes but cold compilation of the SDK,
-    # flags and apidserver packages dominates.
-    timeout-minutes: 45
+    # flags and apidserver packages dominates. 37 min green on run 45927419989;
+    # run 45936570897 was still compiling cmd/gregale's tests at 45.
+    timeout-minutes: 60
     permissions:
       contents: read
     services:
@@ -2504,7 +2686,7 @@ jobs:
   # Python SDK gate: gen-check + fakeapid fixture build + smoke + unit tests
   sdk-python:
     name: sdk-python (gen-check + smoke + unit)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # The storage starter acceptance suite alone runs several minutes; the job
     # took 9.4 of 10 minutes on run 39169411988 and was cancelled on the next.
     timeout-minutes: 20
@@ -2529,6 +2711,7 @@ jobs:
         run: |
           python -m pip install 'pip==26.2.2'
           python -m pip install 'ruamel.yaml==0.19.1' 'openapi-python-client==0.29.0' 'pytest==9.2.0' 'pytest-asyncio==1.4.1' 'httpx==0.28.1'
+          python -m pip install 'build==1.6.1' 'mypy==2.4.1' 'poetry-core>=2,<3'
           python -m pip install -e '.[auth]'
           python -m pip install -r ../../cmd/gregale/templates/rest-api-postgres-python/requirements.txt
           python -m pip install -r ../../cmd/gregale/templates/object-storage-python/requirements.txt
@@ -2568,6 +2751,54 @@ jobs:
         run: python -m pytest tests/ --ignore=tests/debug_chain.py -v
 
 
+  outbound-pool-load:
+    name: outbound resilience (deadlines and pool load)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: faas
+          POSTGRES_DB: faas
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U faas -d faas"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: mirror.gcr.io/library/redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      GO_TEST_MEMLIMIT: 3GiB
+      GOMAXPROCS: 2
+      DATABASE_URL: postgres://faas@127.0.0.1:5432/faas?sslmode=disable
+      FAAS_PGTEST_TEMPLATE_DATABASE: "1"
+      FAAS_RESILIENCE_DATABASE_URL: postgres://faas@127.0.0.1:5432/faas?sslmode=disable
+      FAAS_RESILIENCE_REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Check deadlines, pool saturation and recovery
+        run: make test-outbound-resilience
+      - name: Check pool capacity and recovery at both concurrency levels
+        run: |
+          failed=0
+          for concurrency in 32 64; do
+            if ! FAAS_RESILIENCE_CONCURRENCY="$concurrency" make test-outbound-resilience-load; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+
   load:
     # M4 acceptance gate (spec §14 row 2): "1,000 rps to hot app adds < 2 ms p50".
     # Decoupled from the `test` job because (a) it is a load test, not a
@@ -2586,7 +2817,7 @@ jobs:
     # and otherwise queue forever — our org doesn't have them provisioned,
     # so the job sat QUEUED for ~19 h without starting.
     name: load (1k rps hot-path)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Cold module-download retries and race compilation exhausted the former
     # five-minute job budget. Leave room before the unchanged 10m Go test
     # timeout; the 1k rps latency assertions and runner remain unchanged.
@@ -2680,7 +2911,7 @@ jobs:
     env:
       DATABASE_URL: postgres://faas:faas@localhost:5432/faas?sslmode=disable
     name: migration IDs, apply and replay
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       full-suite-needed: ${{ steps.migration-impact.outputs.needed }}
@@ -2850,7 +3081,7 @@ jobs:
     name: migration history (shard ${{ matrix.shard }})
     needs: migration-checks
     if: needs.migration-checks.outputs.full-suite-needed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 70
     strategy:
       fail-fast: false
@@ -2941,7 +3172,7 @@ jobs:
     name: migrations (IDs + apply)
     if: always()
     needs: [migration-checks, migrations-full]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -2970,7 +3201,7 @@ jobs:
     # dedicated job. Keep this separate from the name-sharded e2e jobs so a
     # new TestBootContract_* cannot compile successfully without ever running.
     name: boot-contract (production config)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -3004,18 +3235,23 @@ jobs:
         # dropping back to the runner uid for the test process.
         run: |
           BOOT_CONTRACT_PATH="$PATH"
-          sudo -E setpriv \
+          # The runner's sudo (sudo-rs) ignores -E, so name the environment
+          # the test needs: HOME and the Go paths keep the build cache under
+          # the runner user instead of /root.
+          sudo setpriv \
             --bounding-set=-sys_admin \
             --reuid "$(id -u)" \
             --regid "$(id -g)" \
             --init-groups \
             --no-new-privs \
-            -- env "PATH=$BOOT_CONTRACT_PATH" \
+            -- env "PATH=$BOOT_CONTRACT_PATH" "HOME=$HOME" \
+              "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" "GOPATH=$(go env GOPATH)" \
+              "GOTOOLCHAIN=${GOTOOLCHAIN:-local}" "DATABASE_URL=${DATABASE_URL:-}" "FAAS_SKIP_PG_TESTS=${FAAS_SKIP_PG_TESTS:-}" \
             go test -race -count=1 -timeout=15m -run '^TestBootContract_' ./cmd/e2e/...
 
   e2e-shard1:
     name: e2e (shard 1 — 18 tests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # The test command has a 40m package timeout; leave runner cleanup
     # headroom so slow shared runners fail with the test result instead of
     # being cancelled by the job budget first. The test steps took 10-18
@@ -3114,7 +3350,7 @@ jobs:
 
   e2e-shard2:
     name: e2e (shard 2 — 15 tests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     services:
       postgres:
@@ -3198,7 +3434,7 @@ jobs:
 
   e2e-shard3:
     name: e2e (shard 3 — 24 tests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     services:
       postgres:
@@ -3282,7 +3518,7 @@ jobs:
 
   e2e-shard4:
     name: e2e (shard 4 — 22 tests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     services:
       postgres:

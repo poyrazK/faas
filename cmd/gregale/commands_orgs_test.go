@@ -8,6 +8,7 @@
 package main_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -56,14 +57,12 @@ func TestOrgs_NoTokenExitsOne(t *testing.T) {
 		{"create", "--slug", "acme", "--name", "ACME Co"},
 		{"info", "acme"},
 		{"activity", "--org", "acme"},
-		{"rm", "-q", "acme"},
 		{"members", "list", "acme"},
 		{"members", "invite", "--org", "acme", "--email", "x@y.z"},
 		{"members", "change-role", "--org", "acme", "--user", "u-1", "--role", "admin"},
 		{"members", "rm", "--org", "acme", "--user", "u-1"},
 		{"invitations", "list", "--org", "acme"},
 		{"invitations", "revoke", "--org", "acme", "--invitation", "inv-1"},
-		{"transfer-ownership", "--org", "acme", "--to", "u-2"},
 		{"seat-usage", "--org", "acme"},
 	} {
 		// errAuth returns exit code 2 (auth), not 1 (user error).
@@ -211,20 +210,16 @@ func TestOrgs_Rm_HappyPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_TOKEN", "test")
 
-	var sawMethod, sawPath string
+	// Deleting an organization needs a signed-in browser
+	// (ADR-20261128150000): the CLI opens the page and calls no API.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawMethod = r.Method
-		sawPath = r.URL.Path
-		w.WriteHeader(http.StatusNoContent)
+		t.Errorf("unexpected API call %s %s", r.Method, r.URL.Path)
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
 
 	if code := main.CmdOrgs([]string{"rm", "-q", "acme"}); code != 0 {
 		t.Fatalf("orgs rm -q exit = %d, want 0", code)
-	}
-	if sawMethod != "DELETE" || sawPath != "/v1/orgs/acme" {
-		t.Errorf("route = %s %s, want DELETE /v1/orgs/acme", sawMethod, sawPath)
 	}
 }
 
@@ -236,10 +231,7 @@ func TestOrgs_Rm_JSON(t *testing.T) {
 	(*main.JsonOutput) = true
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete || r.URL.Path != "/v1/orgs/acme" {
-			t.Fatalf("route = %s %s", r.Method, r.URL.Path)
-		}
-		w.WriteHeader(http.StatusNoContent)
+		t.Errorf("unexpected API call %s %s", r.Method, r.URL.Path)
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
@@ -253,7 +245,7 @@ func TestOrgs_Rm_JSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &got); err != nil {
 		t.Fatalf("decode stdout: %v", err)
 	}
-	if got["slug"] != "acme" || got["deleted"] != true {
+	if got["requires_browser"] != true || got["url"] != srv.URL+"/dashboard/orgs/acme/delete" {
 		t.Fatalf("stdout = %#v", got)
 	}
 }
@@ -449,25 +441,15 @@ func TestOrgs_TransferOwnership_HappyPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_TOKEN", "test")
 
-	var sawMethod, sawPath string
-	var sawBody api.TransferOwnershipRequest
+	// Transferring ownership needs a signed-in browser (ADR-20261128150000).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawMethod = r.Method
-		sawPath = r.URL.Path
-		_ = json.NewDecoder(r.Body).Decode(&sawBody)
-		_ = json.NewEncoder(w).Encode(api.OrgResponse{Slug: "acme", Plan: "pro"})
+		t.Errorf("unexpected API call %s %s", r.Method, r.URL.Path)
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
 
 	if code := main.CmdOrgs([]string{"transfer-ownership", "--org", "acme", "--to", "u-2"}); code != 0 {
 		t.Fatalf("orgs transfer-ownership exit = %d, want 0", code)
-	}
-	if sawMethod != "POST" || sawPath != "/v1/orgs/acme/transfer_ownership" {
-		t.Errorf("route = %s %s, want POST /v1/orgs/acme/transfer_ownership", sawMethod, sawPath)
-	}
-	if sawBody.NewOwnerAccountID != "u-2" {
-		t.Errorf("body new_owner_account_id = %q, want u-2", sawBody.NewOwnerAccountID)
 	}
 }
 
@@ -538,16 +520,20 @@ func TestInvitations_Accept_HappyPath(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
+	recorder := main.WithRecorder(t)
 
 	if code := main.CmdInvitations([]string{"accept", "tok-once"}); code != 0 {
 		t.Fatalf("invitations accept exit = %d, want 0", code)
 	}
-	if sawMethod != "POST" || sawPath != "/v1/invitations/tok-once/accept" {
-		t.Errorf("route = %s %s, want POST /v1/invitations/tok-once/accept", sawMethod, sawPath)
+	if sawMethod != "" || sawPath != "" {
+		t.Errorf("invitation handoff sent an API request: %s %s", sawMethod, sawPath)
+	}
+	if urls := *recorder.Urls(); len(urls) != 1 || urls[0] != srv.URL+"/dashboard/invitations/tok-once" {
+		t.Errorf("invitation handoff = %v", urls)
 	}
 }
 
-func TestInvitations_Accept_NoTokenExitsOne(t *testing.T) {
+func TestInvitations_Accept_WithoutCLIKeyOpensBrowser(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_TOKEN", "")
@@ -557,8 +543,36 @@ func TestInvitations_Accept_NoTokenExitsOne(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
+	recorder := main.WithRecorder(t)
 
-	if code := main.CmdInvitations([]string{"accept", "tok-once"}); code != 2 {
-		t.Errorf("invitations accept (no token) exit = %d, want 2 (auth)", code)
+	if code := main.CmdInvitations([]string{"accept", "tok-once"}); code != 0 {
+		t.Errorf("invitations browser handoff exit = %d, want 0", code)
+	}
+	if urls := *recorder.Urls(); len(urls) != 1 || urls[0] != srv.URL+"/dashboard/invitations/tok-once" {
+		t.Errorf("invitation handoff = %v", urls)
+	}
+}
+
+func TestInvitations_Accept_JSONReturnsHandoffWithoutOpeningBrowser(t *testing.T) {
+	main.SetupCLIRegression(t)
+	main.WithResetJSONOutput(t, true)
+	t.Setenv("FAAS_API", "https://api.gregale.dev")
+	recorder := main.WithRecorder(t)
+	var output bytes.Buffer
+	previous := *main.OsStdout
+	*main.OsStdout = &output
+	t.Cleanup(func() { *main.OsStdout = previous })
+	if code := main.CmdInvitations([]string{"accept", "tok-once"}); code != 0 {
+		t.Fatalf("accept exit=%d", code)
+	}
+	var result struct {
+		URL             string `json:"url"`
+		RequiresBrowser bool   `json:"requires_browser"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.URL != "https://api.gregale.dev/dashboard/invitations/tok-once" || !result.RequiresBrowser || len(*recorder.Urls()) != 0 {
+		t.Fatalf("handoff=%+v opened=%v", result, *recorder.Urls())
 	}
 }

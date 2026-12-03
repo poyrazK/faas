@@ -174,3 +174,87 @@ func assertInvocationReaperTerminalStates(t *testing.T, ctx context.Context, sto
 		t.Fatalf("pending row with a past horizon listed for deletion: %v", due)
 	}
 }
+
+// Producer-stamped horizons (async invoke, delayed tasks) are set at enqueue.
+// Failed and dead-lettered rows still keep the failure floor
+// (docs/event-driven.md "Invocation history retention").
+func TestMemInvocationReaperFailureFloor(t *testing.T) {
+	store, ctx, appID, accountID := newDefaultRetentionMem(t)
+	assertInvocationReaperFailureFloor(t, ctx, store, appID, accountID)
+}
+
+func TestPgInvocationReaperFailureFloor(t *testing.T) {
+	store, ctx, appID, accountID := seedInvocationPg(t)
+	assertInvocationReaperFailureFloor(t, ctx, store, appID, accountID)
+}
+
+func assertInvocationReaperFailureFloor(t *testing.T, ctx context.Context, store state.Store, appID, accountID string) {
+	t.Helper()
+	until := time.Now().UTC().Add(time.Hour)
+	enqueue := func(path string) string {
+		t.Helper()
+		inv, err := store.EnqueueInvocation(ctx, state.Invocation{AppID: appID, AccountID: accountID,
+			Source: state.InvocationAsyncInvoke, Method: "POST", Path: path, Payload: json.RawMessage(`{}`),
+			DueAt: time.Now().UTC(), ResultRetentionUntil: &until})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.ClaimInvocation(ctx, inv.ID, "", 30); err != nil {
+			t.Fatal(err)
+		}
+		return inv.ID
+	}
+	completed, dead := enqueue("/ok"), enqueue("/boom")
+	if err := store.CompleteInvocation(ctx, completed, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FailInvocation(ctx, dead, "boom", 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	if inv, err := store.InvocationByID(ctx, dead); err != nil || (inv.State != state.InvocationFailed && inv.State != state.InvocationDeadLetter) {
+		t.Fatalf("failed row = %s, %v; want failed or dead_letter", inv.State, err)
+	}
+	due, err := store.ListExpiredInvocationsForReaper(ctx, until.Add(time.Hour), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(due, completed) || slices.Contains(due, dead) {
+		t.Fatalf("due past the stamped horizon = %v; want completed %s, not dead-lettered %s", due, completed, dead)
+	}
+	due, err = store.ListExpiredInvocationsForReaper(ctx, time.Now().UTC().Add(state.InvocationRetentionFailureFloor+time.Hour), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(due, dead) {
+		t.Fatalf("dead-lettered row not due after the failure floor: %v", due)
+	}
+}
+
+// A stamped window counts from when the row finished, not from enqueue: a
+// row that waited and retried for days keeps its full window after it ends.
+func TestMemInvocationReaperWindowFromCompletion(t *testing.T) {
+	store, ctx, appID, accountID := newDefaultRetentionMem(t)
+	inv, err := store.EnqueueInvocation(ctx, state.Invocation{AppID: appID, AccountID: accountID,
+		Source: state.InvocationAsyncInvoke, Method: "POST", Path: "/slow", Payload: json.RawMessage(`{}`), DueAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	created, finished, until := now.Add(-10*24*time.Hour), now.Add(-time.Hour), now.Add(-9*24*time.Hour)
+	mem := store.(*state.MemStore)
+	row := (*mem.Invocations())[inv.ID]
+	row.State, row.CreatedAt, row.CompletedAt, row.ResultRetentionUntil = state.InvocationCompleted, created, &finished, &until
+	(*mem.Invocations())[inv.ID] = row
+	for _, tc := range []struct {
+		at   time.Time
+		want bool
+	}{{now, false}, {finished.Add(24*time.Hour - time.Minute), false}, {finished.Add(24*time.Hour + time.Minute), true}} {
+		due, err := store.ListExpiredInvocationsForReaper(ctx, tc.at, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(due, inv.ID); got != tc.want {
+			t.Errorf("due %v after completion = %v, want %v (1-day window from completion)", tc.at.Sub(finished), got, tc.want)
+		}
+	}
+}

@@ -72,6 +72,236 @@ service Auth {
   // caller still checks the session row itself. Errors are InvalidArgument
   // (empty cookie) and Unavailable (apid has no session manager).
   rpc VerifySession(VerifySessionRequest) returns (VerifySessionResponse);
+
+  // SandboxTokenKeys returns the public keys that verify sandbox session
+  // tokens (ADR-20261027090013 §3). apid signs them with an Ed25519 key
+  // derived from its session key; a gateway verifies with these and cannot
+  // mint one (ADR-20261102191500). Unavailable: apid has no session key.
+  rpc SandboxTokenKeys(SandboxTokenKeysRequest) returns (SandboxTokenKeysResponse);
+
+  // ResumeSandboxForCall serves a data-plane call whose session token no
+  // longer reaches a VM (ADR-20261122132055 §1, implicit resume): apid
+  // verifies the token it signed, asks a paused persistent session to
+  // resume, and once the session runs again answers a fresh token that
+  // names its new node and instance. A gateway asks again until it gets one
+  // or SandboxResumeWaitSec passes. apid is the only writer of the resume
+  // request. NotFound: the token is not apid's, or the session ended or is
+  // closing. FailedPrecondition: persistent sessions are off.
+  // PermissionDenied: the account's plan has no persistent sessions (a
+  // downgrade); the session stays paused. Unavailable: no sandbox store or
+  // token key.
+  rpc ResumeSandboxForCall(ResumeSandboxForCallRequest) returns (ResumeSandboxForCallResponse);
+
+  // ResumeSandboxForPreview serves a private preview request to a paused
+  // session (ADR-20261122132055 amendment "implicit resume"): apid verifies
+  // the preview token it signed and resumes the session as for a call. It
+  // answers the session's placement once it runs, never a session token: a
+  // preview token grants one port, not the data plane. Public ports do not
+  // resume. Errors as ResumeSandboxForCall.
+  rpc ResumeSandboxForPreview(ResumeSandboxForPreviewRequest) returns (SandboxResumePlacement);
+
+  // ResumeSandboxForFileLink serves a request on a sandbox file link
+  // (ADR-20261027090013 amendment "file links"): apid verifies the link's
+  // token and answers where the session runs, resuming a paused one as for
+  // a call. A gateway asks on each use, since a link names no placement.
+  // Errors as ResumeSandboxForCall.
+  rpc ResumeSandboxForFileLink(ResumeSandboxForFileLinkRequest) returns (SandboxResumePlacement);
+
+  // DecideAgentRequest runs the agent approval gate for a gateway
+  // (ADR-20261111150000): apid is the only writer of approval requests, so
+  // a gateway serving a route that needs a person's approval (the
+  // developer debugger tunnel) asks apid. apid loads the key, classifies
+  // the pattern itself, and uses an approval or records a new request.
+  // Errors are InvalidArgument, NotFound (no such key on the account) and
+  // Unavailable (no gate, or the store failed).
+  rpc DecideAgentRequest(DecideAgentRequestRequest) returns (DecideAgentRequestResponse);
+
+  // RecordAgentActivity writes one agent activity row for a gateway
+  // (ADR-20261111150000); apid is the only writer of the activity log.
+  // Errors are InvalidArgument, NotFound and Unavailable.
+  rpc RecordAgentActivity(RecordAgentActivityRequest) returns (RecordAgentActivityResponse);
+
+  // EnrollOAuthConsumer returns the API consumer a verified OAuth caller of
+  // an app's MCP server is, creating it on the app's free plan the first
+  // time (ADR-20261124094745): apid is the only writer of consumers, so a
+  // gateway that verified the caller's token asks apid. Errors are
+  // InvalidArgument, NotFound (no such app or free plan), FailedPrecondition
+  // (the app does not enroll OAuth callers), ResourceExhausted (the app took
+  // its sign-ups for the day) and Unavailable.
+  rpc EnrollOAuthConsumer(EnrollOAuthConsumerRequest) returns (EnrollOAuthConsumerResponse);
+
+  // ConsumerUpgradeLink returns the hosted upgrade page link for a consumer
+  // that reached its plan's limit (ADR-20261124094745), or an empty url when
+  // the app does not let customers change plans. The link expires; it opens
+  // only the consumer's plan change. Errors are InvalidArgument, NotFound
+  // (no such app on the account) and Unavailable.
+  rpc ConsumerUpgradeLink(ConsumerUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
+
+  // LinkOAuthConsumer points a verified OAuth caller of an app's MCP server
+  // at the consumer whose key the caller proved (ADR-20261124094745), and
+  // revokes the consumer the caller's first sign-in enrolled. The gateway
+  // verifies the token; apid verifies the key. Errors are InvalidArgument,
+  // PermissionDenied (the key is not a live key of this app's consumer),
+  // FailedPrecondition (the app does not enroll OAuth callers),
+  // AlreadyExists (the identity is linked to another key's consumer; the
+  // owner unlinks it first) and Unavailable.
+  rpc LinkOAuthConsumer(LinkOAuthConsumerRequest) returns (LinkOAuthConsumerResponse);
+
+  // ConsumerAccountTool answers one of the account tools the gateway adds
+  // to an MCP server for its OAuth consumers (ADR-20261125194510):
+  // account_usage or account_plans. The result is the tool's JSON. Errors
+  // are InvalidArgument (an unknown tool or bad IDs), NotFound (no such app
+  // or consumer on the account), FailedPrecondition (the app's account
+  // tools are off) and Unavailable.
+  rpc ConsumerAccountTool(ConsumerAccountToolRequest) returns (ConsumerAccountToolResponse);
+}
+
+message ConsumerAccountToolRequest {
+  string account_id = 1;
+  string app_id = 2;
+  string consumer_id = 3;
+  // tool is account_usage or account_plans.
+  string tool = 4;
+}
+
+message ConsumerAccountToolResponse {
+  // result_json is the tool's answer: pkg/api MCPAccountUsage or
+  // MCPAccountPlans.
+  bytes result_json = 1;
+}
+
+message LinkOAuthConsumerRequest {
+  string account_id = 1;
+  string app_id = 2;
+  // issuer and subject are the verified token's iss and sub claims.
+  string issuer = 3;
+  string subject = 4;
+  string email = 5;
+  // key is the consumer key the caller sent; apid compares its hash.
+  string key = 6;
+}
+
+message LinkOAuthConsumerResponse {
+  string consumer_id = 1;
+  // revoked_consumer_id is the enrolled consumer the link closed, if any.
+  string revoked_consumer_id = 2;
+}
+
+message ConsumerUpgradeLinkRequest {
+  string account_id = 1;
+  string app_id = 2;
+  string consumer_id = 3;
+}
+
+message ConsumerUpgradeLinkResponse {
+  // url is empty when the app offers no upgrade.
+  string url = 1;
+  int64 expires_at_unix_ms = 2;
+}
+
+message EnrollOAuthConsumerRequest {
+  string account_id = 1;
+  string app_id = 2;
+  // issuer and subject are the verified token's iss and sub claims.
+  string issuer = 3;
+  string subject = 4;
+  // email is the token's email claim, when it has one; it names the
+  // consumer and is never used to match one.
+  string email = 5;
+}
+
+message EnrollOAuthConsumerResponse {
+  string consumer_id = 1;
+  // active is false for a revoked or closed consumer: the gateway refuses it.
+  bool active = 2;
+  // created reports a new consumer.
+  bool created = 3;
+  // account_tools reports the app's opt-in to account tools
+  // (ADR-20261125194510).
+  bool account_tools = 4;
+}
+
+message DecideAgentRequestRequest {
+  string account_id = 1;
+  string key_id = 2;
+  // pattern — the request's route pattern, e.g. "GET /v1/apps/{slug}/debug".
+  string pattern = 3;
+  // method, path (escaped, with its query) and body_sha256 bind the
+  // approval to the request, as the HTTP gate binds it.
+  string method = 4;
+  string path = 5;
+  bytes body_sha256 = 6;
+  // reason — the sanitized Gregale-Agent-Reason header.
+  string reason = 7;
+}
+
+message DecideAgentRequestResponse {
+  bool allow = 1;
+  // approval_id — the approval the request went through on, if any.
+  string approval_id = 2;
+  // problem — the RFC 7807 answer as JSON when allow is false.
+  bytes problem = 3;
+}
+
+message RecordAgentActivityRequest {
+  string account_id = 1;
+  string key_id = 2;
+  string method = 3;
+  string path = 4;
+  int32 status = 5;
+  string approval_id = 6;
+  string reason = 7;
+  // created_at_unix_ms — when the gateway answered.
+  int64 created_at_unix_ms = 8;
+}
+
+message RecordAgentActivityResponse {}
+
+message SandboxTokenKeysRequest {}
+
+message ResumeSandboxForCallRequest {
+  // token is the call's session token, as the caller sent it.
+  string token = 1;
+}
+
+message ResumeSandboxForCallResponse {
+  // state is the session's state: paused (resume asked), resuming,
+  // starting, ready or frozen.
+  string state = 1;
+  // token is set once the session runs on a VM: a fresh session token
+  // naming its node and instance.
+  string token = 2;
+  int64 token_expires_at_unix_ms = 3;
+}
+
+message ResumeSandboxForPreviewRequest {
+  // preview_token is the request's preview token (bearer, cookie or query).
+  string preview_token = 1;
+}
+
+message ResumeSandboxForFileLinkRequest {
+  // file_token is the link's token (its gregale_file_token parameter).
+  string file_token = 1;
+}
+
+// SandboxResumePlacement is where a session stands for a preview request or
+// a file link.
+message SandboxResumePlacement {
+  // state is the session's state, as in ResumeSandboxForCallResponse.
+  string state = 1;
+  // node_id and instance_id are set once the session runs on a VM.
+  string node_id = 2;
+  string instance_id = 3;
+}
+
+message SandboxTokenKeysResponse {
+  repeated SandboxTokenKey keys = 1;
+}
+
+// SandboxTokenKey is one Ed25519 public key and the ID tokens name it by.
+message SandboxTokenKey {
+  string id = 1;
+  bytes public_key = 2;
 }
 
 message MatchCredentialRequest {

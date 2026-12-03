@@ -18,6 +18,8 @@
     - restart faas-bridged
     - restart faas-mcp-bridge
     - restart faas-apid-clone-worker
+    - restart faas-apid-data-pipeline-worker
+    - restart faas-apid-data-pipeline-alert-worker
 
 - name: control_plane_service — try-restart faas-apid
   ansible.builtin.command: systemctl try-restart faas-apid.service  # noqa: command-instead-of-module (systemd module has no try-restart)
@@ -29,6 +31,18 @@
   ansible.builtin.command: systemctl try-restart faas-apid-clone-worker.service  # noqa: command-instead-of-module (systemd module has no try-restart)
   changed_when: true
   listen: restart faas-apid-clone-worker
+  when: not (faas_join_defer_service_handlers | default(false) | bool)
+
+- name: control_plane_service — try-restart private pipeline worker
+  ansible.builtin.command: systemctl try-restart faas-apid-data-pipeline-worker.service  # noqa: command-instead-of-module
+  changed_when: true
+  listen: restart faas-apid-data-pipeline-worker
+  when: not (faas_join_defer_service_handlers | default(false) | bool)
+
+- name: control_plane_service — try-restart private pipeline alert worker
+  ansible.builtin.command: systemctl try-restart faas-apid-data-pipeline-alert-worker.service  # noqa: command-instead-of-module
+  changed_when: true
+  listen: restart faas-apid-data-pipeline-alert-worker
   when: not (faas_join_defer_service_handlers | default(false) | bool)
 
 - name: control_plane_service — try-restart faas-schedd
@@ -57,11 +71,24 @@
   listen: restart faas-meterd
   when: not (faas_join_defer_service_handlers | default(false) | bool)
 
+- name: control_plane_service — reload or restart faas-outboundd
+  # Hand off (ADR-1736) when nothing systemd reads changed, else restart: a
+  # restart cuts AI calls that run for minutes (ADR-20261128150000). Only
+  # while faas_outboundd_handoff_enabled; otherwise the plain restart below.
+  ansible.builtin.command: /usr/local/sbin/faas-reload-or-restart faas-outboundd.service outboundd
+  changed_when: true
+  listen: restart faas-outboundd
+  when:
+    - not (faas_join_defer_service_handlers | default(false) | bool)
+    - faas_outboundd_handoff_enabled | bool
+
 - name: control_plane_service — try-restart faas-outboundd
   ansible.builtin.command: systemctl try-restart faas-outboundd.service  # noqa: command-instead-of-module (systemd module has no try-restart)
   changed_when: true
   listen: restart faas-outboundd
-  when: not (faas_join_defer_service_handlers | default(false) | bool)
+  when:
+    - not (faas_join_defer_service_handlers | default(false) | bool)
+    - not (faas_outboundd_handoff_enabled | bool)
 
 - name: control_plane_service — try-restart faas-bridged
   ansible.builtin.command: systemctl try-restart faas-bridged.service  # noqa: command-instead-of-module (systemd module has no try-restart)

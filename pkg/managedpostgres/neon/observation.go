@@ -79,7 +79,7 @@ func (p *Provider) Observe(ctx context.Context, providerResourceID string) (mana
 		return managedpostgres.ObservedDatabase{}, managedpostgres.ErrNotFound
 	}
 	status := managedpostgres.ProviderStatusPending
-	if ready {
+	if ready || archivedAndServable(selected, primary) {
 		status = managedpostgres.ProviderStatusReady
 	}
 	if primary.ID == "" {
@@ -90,6 +90,20 @@ func (p *Provider) Observe(ctx context.Context, providerResourceID string) (mana
 		}
 		status = managedpostgres.ProviderStatusFailed
 	}
-	return managedpostgres.ObservedDatabase{ProviderResourceID: providerResourceID, Status: status,
+	return managedpostgres.ObservedDatabase{ProviderResourceID: providerResourceID, DataResourceID: ref.projectID + "/" + selected.ID, Status: status,
 		ComputeState: computeState(primary.CurrentState), Spec: p.observedSpec(metadata.project.Project, primary)}, nil
+}
+
+// archivedAndServable reports a branch Neon archived for inactivity whose
+// read-write compute is idle or active. Neon moves a quiet branch to cold
+// storage on its own and restores it on the next connection, which is slower
+// but needs nothing from the platform. Prod 2026-11-29: an idle development
+// database's default branch went "archived" after four quiet days, and health
+// reported it degraded like a broken one. Only this read-only health path
+// counts it as ready, the way suspended compute is healthy: whether Neon
+// accepts resize, restore, maintenance or suspend-timeout changes on an
+// archived branch is unverified, so selectBranch keeps those paths waiting on
+// "ready".
+func archivedAndServable(selected branch, primary endpoint) bool {
+	return selected.CurrentState == "archived" && (primary.CurrentState == "idle" || primary.CurrentState == "active")
 }

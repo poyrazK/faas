@@ -44,6 +44,17 @@ func TestRenderUsesEveryPlanAndCanonicalValues(t *testing.T) {
 	if !strings.Contains(out, "## Developer environments") {
 		t.Errorf("render missing the developer-environments section")
 	}
+	if !strings.Contains(out, "$0.03 per GiB, up to the [spend cap]") {
+		t.Errorf("render missing the egress overage price")
+	}
+}
+
+func TestFormatExactPrice(t *testing.T) {
+	for millicents, want := range map[int64]string{23_310: "$0.2331", 9_450: "$0.0945", 50_000: "$0.50", 21_000: "$0.21", 10_500: "$0.105", 100_000: "$1.00"} {
+		if got := formatExactPrice(millicents); got != want {
+			t.Errorf("formatExactPrice(%d) = %q, want %q", millicents, got, want)
+		}
+	}
 }
 
 func TestFormatPrice(t *testing.T) {

@@ -19,8 +19,8 @@ func (m *MemStore) workflowScheduleTargetLocked(appID string) (Deployment, Accou
 	if !exists || !account.Active() || !account.Plan.WorkflowsAllowed() {
 		return Deployment{}, Account{}, false
 	}
-	deployment := m.automationDeploymentLocked(appID)
-	effective, err := m.mergeRuntimeAutomationDefinitionsLocked(appID, deployment.Workflows)
+	deployment := m.storedWorkflowDeploymentLocked(appID)
+	effective, err := m.mergeRuntimeStoredWorkflowDefinitionsLocked(appID, deployment.Workflows)
 	if err != nil {
 		return Deployment{}, Account{}, false
 	}
@@ -38,8 +38,8 @@ func (m *MemStore) tenantWorkflowScheduleTargetLocked(appID, tenantID string) (D
 	if !exists || !account.Active() || !account.Plan.WorkflowsAllowed() {
 		return Deployment{}, Account{}, false
 	}
-	deployment := m.automationDeploymentLocked(appID)
-	effective, err := m.mergeRuntimeAutomationDefinitionsLocked(appID, deployment.Workflows)
+	deployment := m.storedWorkflowDeploymentLocked(appID)
+	effective, err := m.mergeRuntimeStoredWorkflowDefinitionsLocked(appID, deployment.Workflows)
 	if err != nil {
 		return Deployment{}, Account{}, false
 	}
@@ -114,7 +114,7 @@ func (m *MemStore) AdmitScheduledWorkflow(_ context.Context, appID, deploymentID
 	for _, run := range m.workflowRuns {
 		if run.AppID == appID && (run.Status == WorkflowRunStatusPending || run.Status == WorkflowRunStatusRunning || run.Status == WorkflowRunStatusAwaitingEvent) {
 			admission.add(run.Status)
-			if run.WorkflowName == name {
+			if run.WorkflowName == name && m.workflowRunLaneLocked(run.DeploymentID) == "" {
 				named++
 			}
 		}

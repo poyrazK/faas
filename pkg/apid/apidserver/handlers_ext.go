@@ -26,6 +26,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/appwake"
 	"github.com/onebox-faas/faas/pkg/apid/cronrun"
 	"github.com/onebox-faas/faas/pkg/apid/edgerules"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -88,6 +89,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 			api.WriteProblem(w, api.ErrCapacity("could not resolve environment deployment availability"))
 			return
 		}
+		w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
@@ -108,6 +110,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 	if stats := reads.buildCache; stats.Eligible > 0 {
 		resp.BuildCacheHitRatePct = float64(stats.Hits) * 100 / float64(stats.Eligible)
 	}
+	w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 	writeJSON(w, http.StatusOK, withParkedDeployment(resp, reads.parked))
 }
 
@@ -196,6 +199,35 @@ func validateIdleTimeout(v int, limits api.Limits) *api.Problem {
 	return nil
 }
 
+// validateWorkerPlan refuses a worker the plan cannot run
+// (ADR-20261018101500 amendment 2026-10-31): a request that makes the app a
+// worker on a plan without workers, or whose worker bounds pass the plan's
+// running-worker cap. The pool would otherwise cap it silently, or on Free
+// never start it.
+func validateWorkerPlan(req *api.UpdateAppRequest, acct state.Account, limits api.Limits, app state.App) *api.Problem {
+	mode := app.Manifest.ExecutionMode
+	if req.ExecutionMode != nil {
+		mode = *req.ExecutionMode
+	}
+	if mode != api.ExecutionModeWorker || (req.ExecutionMode == nil && req.WorkerReplicas == nil) {
+		return nil
+	}
+	want := 1
+	if req.WorkerReplicas != nil {
+		// The package declares a float64 max (handlers_dashboard.go), so the
+		// builtin is not reachable here.
+		for _, n := range []int{req.WorkerReplicas.Min, req.WorkerReplicas.Max} {
+			if n > want {
+				want = n
+			}
+		}
+	}
+	if want > limits.WorkerReplicasMax {
+		return api.ErrPlanWorkerReplicas(acct.Plan, limits.WorkerReplicasMax, want)
+	}
+	return nil
+}
+
 // validatePerInstanceConcurrency gates and bounds
 // scaling_policy.per_instance_concurrency (ADR-20261022203523). Until the
 // account is listed in FAAS_PER_INSTANCE_CONCURRENCY_ACCOUNTS the field is
@@ -240,6 +272,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		if prob := validateIdleTimeout(*req.IdleTimeoutS, limits); prob != nil {
 			return prob
 		}
+	}
+	if prob := validateWorkerPlan(req, acct, limits, app); prob != nil {
+		return prob
 	}
 	// The app-wide edge bucket is a tightening-only runtime policy. Zero
 	// restores the plan default; a positive override cannot exceed the plan
@@ -296,7 +331,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanWarmPoolNotAllowed,
 				"Warm-pool capacity is not allowed on this plan",
-				"Free tier does not support per-app warm pools; upgrade to Hobby or higher.")
+				"Free tier does not support per-app warm pools; upgrade to Hobby or higher.").WithDocs("https://gregale.dev/docs/plans")
 		}
 		effectiveMaxConcurrency := app.MaxConcurrency
 		if req.MaxConcurrency != nil {
@@ -373,8 +408,15 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		dirty := false
 		for _, raw := range *req.EgressAllowlist {
 			prefix, err := netip.ParsePrefix(raw)
-			if err != nil || prefix.Bits() == 0 {
-				return api.ErrInvalidEgressAllowlist(raw, errOrZero("parse failed", err))
+			if err != nil {
+				// Prod hunt r93: a hostname answered with Go's
+				// netip.ParsePrefix error text.
+				return api.ErrInvalidEgressAllowlist(raw, egressAllowlistParseError(raw))
+			}
+			if prefix.Bits() == 0 {
+				// "parse failed" for a valid CIDR read as a typo (prod
+				// hunt r58). /0 is every address: no allowlist at all.
+				return api.ErrInvalidEgressAllowlist(raw, errors.New("a /0 entry allows every address; `gregale app <slug> egress-allowlist clear` removes the allowlist instead"))
 			}
 			// Allowlisted destinations skip the SMTP block, the port
 			// policy and the DNS gate, so 0.0.0.0/1 plus 128.0.0.0/1
@@ -405,6 +447,15 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 				// silently produces `::/24` instead of `1.2.3.0/24`.
 				prefix = netip.PrefixFrom(prefix.Masked().Addr().Unmap(), v4Bits).Masked()
 				dirty = true
+			}
+			// A range apps can never reach (RFC1918, link-local and the
+			// rest of the platform denylist) was saved and reported as
+			// "updated", though no allowlist opens it (prod hunt r58:
+			// 10.0.0.0/8). Only new entries are refused, so an app that
+			// already holds one can still change its list. Held entries
+			// compare masked: 10.0.0.1/8 resubmits the stored 10.0.0.0/8.
+			if blocked, ok := egressAllowlistBlockedRange(prefix); ok && !slices.ContainsFunc(app.EgressAllowlist, func(h netip.Prefix) bool { return h.Masked() == prefix.Masked() }) {
+				return api.ErrInvalidEgressAllowlist(raw, fmt.Errorf("it is inside %s, which apps can never reach; an allowlist entry does not open it (see https://gregale.dev/docs/egress-denylist)", blocked))
 			}
 			key := prefix.String()
 			if _, ok := seen[key]; ok {
@@ -442,7 +493,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanScaleUpNotAllowed,
 				"Autoscale target RPS is not allowed on this plan",
-				"Free tier does not support per-app autoscaling; upgrade to Hobby or higher.")
+				"Free tier does not support per-app autoscaling; upgrade to Hobby or higher.").WithDocs("https://gregale.dev/docs/plans")
 		}
 		// 0 is the explicit-disable form (the Set bit is set, so
 		// the column gets overwritten to 0). Negative values are
@@ -459,7 +510,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanScaleUpNotAllowed,
 				"Autoscale target CPU%% is not allowed on this plan",
-				"Autoscale target CPU%% requires Pro or Scale; upgrade to a paid tier.")
+				"Autoscale target CPU%% requires Pro or Scale; upgrade to a paid tier.").WithDocs("https://gregale.dev/docs/plans")
 		}
 		// 0 is the explicit-disable form; values outside [1, 100]
 		// are invalid (PG CHECK enforces this as a second-layer
@@ -484,7 +535,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanStreamingNotAllowed,
 				"Streaming responses are not allowed on this plan",
-				"Free tier does not support per-app streaming; upgrade to Hobby or higher.")
+				"Free tier does not support per-app streaming; upgrade to Hobby or higher.").WithDocs("https://gregale.dev/docs/plans")
 		}
 	}
 	// Issue #676 / ADR-080: per-app raw-bytes Upgrade bridge flag.
@@ -500,7 +551,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanWebSocketNotAllowed,
 				"WebSocket / Upgrade traffic is not allowed on this plan",
-				"Free tier does not support per-app WebSocket; upgrade to Hobby or higher.")
+				"Free tier does not support per-app WebSocket; upgrade to Hobby or higher.").WithDocs("https://gregale.dev/docs/plans")
 		}
 	}
 	// ADR-093: per-route observability opt-in. Same plan-gate
@@ -518,7 +569,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanRouteMetricsNotAllowed,
 				"Per-route metrics are not allowed on this plan",
-				"Free tier does not support per-route observability; upgrade to Hobby or higher.")
+				"Free tier does not support per-route observability; upgrade to Hobby or higher.").WithDocs("https://gregale.dev/docs/plans")
 		}
 	}
 	// Only-allow-declared-routes is deliberately plan-agnostic: the gateway
@@ -562,7 +613,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanWarmSnapshotNotAllowed,
 				"Warm-tier snapshots are not allowed on this plan",
-				"Free and Hobby tiers do not support per-app warm snapshots; upgrade to Pro or higher.")
+				"Free and Hobby tiers do not support per-app warm snapshots; upgrade to Pro or higher.").WithDocs("https://gregale.dev/docs/plans")
 		}
 	}
 	// Issue #560: per-app require_authn opt-in. Same plan-gate
@@ -580,7 +631,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusForbidden,
 				api.CodePlanRequireAuthnNotAllowed,
 				"Per-deployment authentication is not allowed on this plan",
-				"Free and Hobby tiers do not support per-app require_authn; upgrade to Pro or higher.")
+				"Free and Hobby tiers do not support per-app require_authn; upgrade to Pro or higher.").WithDocs("https://gregale.dev/docs/plans")
 		}
 	}
 	if req.ConsumerAuthMode != nil {
@@ -626,7 +677,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusUnprocessableEntity,
 				api.CodeInvalidWarmSnapshotMinRequests,
 				"Invalid warm_snapshot_min_requests",
-				fmt.Sprintf("warm_snapshot_min_requests must be in [1, 100]; got %d", v))
+				fmt.Sprintf("warm_snapshot_min_requests must be in [1, 100]; got %d", v)).WithDocs("https://gregale.dev/docs/scale-to-zero#warm-snapshots-opt-in-pro-and-scale")
 		}
 	}
 	if req.WarmSnapshotMinMs != nil {
@@ -635,7 +686,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 			return api.NewProblem(http.StatusUnprocessableEntity,
 				api.CodeInvalidWarmSnapshotMinMs,
 				"Invalid warm_snapshot_min_ms",
-				fmt.Sprintf("warm_snapshot_min_ms must be in [100, 60000]; got %d", v))
+				fmt.Sprintf("warm_snapshot_min_ms must be in [100, 60000]; got %d", v)).WithDocs("https://gregale.dev/docs/scale-to-zero#warm-snapshots-opt-in-pro-and-scale")
 		}
 	}
 	// Issue #475: per-app eviction_priority tier. The validation
@@ -997,6 +1048,23 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 	return nil
 }
 
+// egressAllowlistBlockedRange reports the platform deny range that holds
+// every address of p, if any.
+func egressAllowlistBlockedRange(p netip.Prefix) (netip.Prefix, bool) {
+	for _, cidr := range api.TenantEgressDenyCIDRs {
+		d := netip.MustParsePrefix(cidr)
+		if d.Addr().Is4() == p.Addr().Is4() && d.Bits() <= p.Bits() && d.Contains(p.Addr()) {
+			return d, true
+		}
+	}
+	// The service address block (ADR-576) is reached through bindings,
+	// never the allowlist (prod hunt r93).
+	if svc := api.ServiceAddressCIDR(); p.Addr().Is4() && svc.Bits() <= p.Bits() && svc.Contains(p.Addr()) {
+		return svc, true
+	}
+	return netip.Prefix{}, false
+}
+
 // errOrZero shapes the error message in api.ErrInvalidEgressAllowlist.
 // When ParsePrefix fails err is non-nil; the v4 / zero-bits branches
 // fire without one, so we synthesise a stable suffix instead of
@@ -1072,6 +1140,10 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", decodeErr.Error()))
 		return
 	}
+	if state.IsAPISandbox(app) && (req.EgressAllowlist != nil || req.EgressPorts != nil) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Sandbox egress is fixed", "API sandboxes restrict outbound traffic to their dedicated database binding"))
+		return
+	}
 	if problem := s.appUpdateSettingsProblem(r, acct, app, req); problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -1115,6 +1187,26 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			"Service bindings are source-managed", "edit depends_on or an x-gregale-service-* extension in the project source; preview bindings inherit from their source app"))
 		return
 	}
+	if req.FunctionCallables != nil {
+		if app.Type != state.AppTypeFunction {
+			api.WriteProblem(w, api.ErrValidation("function_callables applies to function apps"))
+			return
+		}
+		if err := api.ValidateFunctionCallables(*req.FunctionCallables, app.Slug); err != nil {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
+			return
+		}
+	}
+	if req.FunctionInputSchema != nil {
+		if app.Type != state.AppTypeFunction {
+			api.WriteProblem(w, api.ErrValidation("function_input_schema applies to function apps"))
+			return
+		}
+		if err := api.ValidateFunctionInputSchema(*req.FunctionInputSchema); err != nil {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
+			return
+		}
+	}
 	bindings, bindingsProblem := standaloneServiceBindings(req.ServiceBindingTargets, app.Slug)
 	if bindingsProblem != nil {
 		api.WriteProblem(w, bindingsProblem)
@@ -1150,7 +1242,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	limits := api.MustLimitsFor(acct.Plan)
 	ram, mc := app.RAMMB, app.MaxConcurrency
 	if req.RAMMB != nil {
-		if *req.RAMMB <= 0 {
+		if *req.RAMMB < api.AppMinRAMMB {
 			api.WriteProblem(w, api.ErrInvalidAppRAM(*req.RAMMB))
 			return
 		}
@@ -1186,6 +1278,10 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	if prob := validateUpdateApp(&req, acct, limits, app); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.afterRestoreBudgetProblem(r.Context(), acct.ID, app.ID, req.AfterRestore); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -1316,6 +1412,14 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			api.WriteProblem(w, api.ErrCapacity("could not seal public_auth credentials"))
 			return
 		}
+		// ADR-20261110210000 slice 3h: the edge checks the credential
+		// against a verifier keyed by this blob, never opening it. Written
+		// before the app row, so no edge ever sees a blob without one.
+		if err := s.putBasicAuthVerifier(r.Context(), sealed, req.PublicAuth.BasicUser, req.PublicAuth.BasicPass); err != nil {
+			s.log.Error("apid: basic auth verifier", "app_id", app.ID, "err", err)
+			api.WriteProblem(w, api.ErrCapacity("could not record public_auth credentials"))
+			return
+		}
 		publicAuthSealed = sealed
 	}
 	// ADR-118: parse the canonicalised CIDR list into []netip.Prefix
@@ -1358,6 +1462,22 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		lifecycleManifest.AllowedServiceCallScopes = allowedCallScopes
 		lifecycleChanged = true
 	}
+	if req.FunctionCallables != nil {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		lifecycleManifest.FunctionCallables = nonEmptyCallables(*req.FunctionCallables)
+		lifecycleChanged = true
+	}
+	if req.FunctionInputSchema != nil {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		lifecycleManifest.FunctionInputSchema = nonEmptySchema(*req.FunctionInputSchema)
+		lifecycleChanged = true
+	}
 	if req.ServiceBindingTargets != nil || req.ServiceBindingPolicy != nil || req.ServiceBindingTransport != nil || len(req.ServiceReliability) > 0 {
 		if lifecycleManifest == nil {
 			copyOfManifest := app.Manifest
@@ -1395,6 +1515,12 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	var retryPolicyPtr *[]byte
 	if req.RetryPolicy != nil {
 		retryPolicyPtr = &retryPolicyJSON
+	}
+	// ADR-20261111114059: an agent's added standing cost is charged to its
+	// budget, after validation and before the write.
+	commitBudget, answered := s.chargeAppUpdate(w, r, acct, app, req, ram)
+	if answered {
+		return
 	}
 	params := state.UpdateAppParams{
 		Visibility:         visibilityPtr(req.Visibility),
@@ -1652,7 +1778,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		updated, err = s.store.UpdateApp(r.Context(), app.ID, params)
 	}
 	if err != nil {
-		fallback := api.ErrCapacity("could not update app")
+		fallback := appUpdateUnavailable(err)
 		if problem := deploySettingsUpdateProblem(err); problem != nil {
 			fallback = problem
 		} else if errors.Is(err, state.ErrServiceBindingPlanConflict) {
@@ -1669,6 +1795,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, trafficproblem.Policy(err, fallback))
 		return
 	}
+	commitBudget()
 	if req.BeforeCheckpoint != nil || req.Profiling != nil || req.Tracing != nil {
 		// Existing process snapshots were created with the previous hook
 		// setting. The runtime-config stamp also retires live guests whose
@@ -2045,11 +2172,19 @@ func (s *server) deleteApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			return
 		}
 		if len(buckets) != 0 {
-			api.WriteProblem(w, api.NewProblem(409, "app_has_buckets", "Conflict", "Delete this app's object storage buckets before deleting the app."))
+			api.WriteProblem(w, appHasBucketsProblem(app.Slug, buckets))
 			return
 		}
 	}
 	if problem := s.appPostgresBindingsProblem(r.Context(), app); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.appBorrowedBindingsProblem(r.Context(), app); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.appDependentsProblem(r.Context(), app); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -2096,11 +2231,12 @@ func (s *server) deleteApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	// (spec §9: row goes to AppDeleted, snapshot GC follows on
 	// the grace sweeper). data carries the slug so the
 	// audit row is searchable even after the row soft-deletes.
-	s.audit.Emit(r.Context(), "app.deleted", &acct.ID, map[string]any{
+	deleted := map[string]any{
 		"app_id":             parked.ID,
 		"slug":               parked.Slug,
 		"delete_grace_until": parked.DeleteGraceUntil,
-	})
+	}
+	s.audit.EmitAs(r.Context(), requestAuditActor(r, acct.ID, deleted), "app.deleted", &acct.ID, deleted)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -2119,10 +2255,29 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		s.notFound(w, "no such deployment")
 		return
 	}
+	if app.Status == state.AppDeleted {
+		// The configuration read below excludes deleted apps; answer the
+		// final state instead of a 503 that a deploy wait retries forever.
+		api.WriteProblem(w, api.ErrAppDeleted(app.Slug))
+		return
+	}
 	response := s.withRolloutHold(r.Context(), s.deploymentResponseWithBuild(r.Context(), d, app))
+	response.CanaryCachePreparation = s.canaryCachePreparationView(r.Context(), d)
+	if store, ok := s.store.(canaryCachePreflightStore); ok && d.CanaryTotalSteps >= 2 && state.IsProductionRoutingScope(d.Scope) {
+		preflight, err := store.ReadCanaryCachePreflight(r.Context(), d.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			s.log.Warn("read early canary cache check", "deployment", d.ID, "err", err)
+		}
+		response.CanaryCachePreflight = preflight
+	}
 	if store, ok := s.store.(state.DeploymentConfigurationStore); ok {
 		configuration, err := store.DeploymentConfiguration(r.Context(), acct.ID, d.ID)
+		if errors.Is(err, state.ErrNotFound) {
+			s.notFound(w, "no such deployment")
+			return
+		}
 		if err != nil {
+			s.log.Error("read deployment configuration status", "deployment_id", d.ID, "err", err)
 			api.WriteProblem(w, api.ErrCapacity("could not read deployment configuration status"))
 			return
 		}
@@ -2203,7 +2358,16 @@ func (s *server) updateDeploymentMinInstances(w http.ResponseWriter, r *http.Req
 		return
 	}
 	prev := d.MinInstances
+	// ADR-20261111114059: an agent's raise of a deployment's floor is
+	// charged to its budget before the write.
+	commitBudget, answered := s.chargeDeploymentFloor(w, r, acct, app, d, v)
+	if answered {
+		return
+	}
 	updated, err := s.store.UpdateDeploymentMinInstances(r.Context(), id, v)
+	if err == nil {
+		commitBudget()
+	}
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
 			s.notFound(w, "no such deployment")
@@ -2299,6 +2463,24 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrInvalidTrafficPercent(req.TrafficPercent))
 		return
 	}
+	if err := req.ValidateExpectedTraffic(); err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	guardCtx, problem := trafficguard.Prepare(r.Context(), acct.ID, app.ID, &req)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	promotionID, promotionProblem := s.promotionAttempt(guardCtx, r, app, d, req)
+	if promotionProblem != nil {
+		api.WriteProblem(w, promotionProblem)
+		return
+	}
+	if promotionID != "" {
+		guardCtx = state.ContextWithDeploymentPromotion(guardCtx, promotionID, req)
+	}
+	r = r.WithContext(guardCtx)
 	// ADR-20261020085706: a release waiting for approval cannot gain traffic.
 	if req.TrafficPercent > d.TrafficPercent {
 		if p := s.releaseApprovalTrafficProblem(r, app, d); p != nil {
@@ -2306,12 +2488,6 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
-	guardCtx, problem := trafficguard.Prepare(r.Context(), acct.ID, app.ID, &req)
-	if problem != nil {
-		api.WriteProblem(w, problem)
-		return
-	}
-	r = r.WithContext(guardCtx)
 	// Plan tier gate (issue #556). Pro + Scale only. Hobby is
 	// locked: the canary-rollout audience is more expensive
 	// (RAM-billable per-running-second for two deployments) than
@@ -2339,6 +2515,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	var gateProblem *api.Problem
 	gateProblem, err = s.withBindingReleaseTraffic(r, acct, app, d, req.TrafficPercent, func(ctx context.Context) error {
 		ctx = state.WithTrafficSplitReleaseLimit(ctx, releaseLimit)
+		ctx = state.WithExpectedTrafficWeights(ctx, req.ExpectedTraffic)
 		var writeErr error
 		if req.ExpectedReview != nil {
 			store, ok := s.store.(state.ReviewedTrafficStore)
@@ -2392,10 +2569,14 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			api.WriteProblem(w, api.ErrTrafficPercentSumInvalid(0))
 		case trafficguard.PromotionProblem(err) != nil:
 			api.WriteProblem(w, trafficguard.PromotionProblem(err))
+		case promotionAttemptProblem(err) != nil:
+			api.WriteProblem(w, promotionAttemptProblem(err))
+		case errors.Is(err, state.ErrTrafficServingChanged) && req.ExpectedTraffic != nil:
+			api.WriteProblem(w, api.ErrTrafficSplitChanged())
 		case errors.Is(err, state.ErrTrafficServingChanged):
 			api.WriteProblem(w, api.ErrTrafficServingChanged())
 		case errors.Is(err, state.ErrTrafficChangeDuringCanary):
-			api.WriteProblem(w, api.ErrTrafficChangeDuringCanary())
+			api.WriteProblem(w, s.trafficChangeDuringCanaryProblem(guardCtx, app))
 		case errors.As(err, &limitErr):
 			api.WriteProblem(w, api.ErrTrafficSplitReleaseLimit(limitErr.Limit, limitErr.Requested))
 		case errors.Is(err, state.ErrMCPTaskCompatibilityGate):
@@ -2475,6 +2656,11 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 			return
 		}
 	}
+	attempt, problem := s.rollbackAttempt(r.Context(), r, acct, app, req)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if req.RestoreDatabases {
 		// The switch belongs to database-rollbacks (ADR-20261023181931, split
 		// from postgres-restore by ADR-20261031091607): while that capability
@@ -2489,7 +2675,11 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	if req.ExpectedCurrentDeploymentID != nil {
-		s.startCheckedRollback(w, r, acct, app, req)
+		checkedRequest := r
+		if attempt != "" {
+			checkedRequest = r.WithContext(state.ContextWithCheckedRollbackAttempt(r.Context(), attempt))
+		}
+		s.startCheckedRollback(w, checkedRequest, acct, app, req)
 		return
 	}
 	if req.Reason != "" {
@@ -2508,8 +2698,24 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	response := s.deploymentResponse(r.Context(), target, app)
 	response.RollbackOperation = operation
+	s.revalidateRolledBackSignature(r.Context(), app)
 	s.warnRollbackCrons(r.Context(), w, app, target)
 	writeJSON(w, http.StatusAccepted, response)
+}
+
+// revalidateRolledBackSignature asks imaged to verify the app's live signed
+// images again after a rollback (ADR-20261020085706 amendment 14). A rollback
+// target was verified when it was built, against the trusted signers of the
+// time; a signer removed since (a leaked key) or signing turned on since must
+// not bring it back into service. imaged's revalidation reads the trust table
+// and quarantines an image that no longer verifies; its periodic sweep is the
+// durable fallback when this wake-up is lost.
+func (s *server) revalidateRolledBackSignature(ctx context.Context, app state.App) {
+	if s.notif == nil || (!app.RequireSigned && !app.SecurityPolicy.RequiresSignedImage()) {
+		return
+	}
+	_ = s.notif.Notify(ctx, db.NotifyTrustedSignerChanged,
+		fmt.Sprintf(`{"kind":"rollback","app_id":"%s"}`, app.ID))
 }
 
 // warnRollbackCrons tells the caller which crons outlive a rollback
@@ -2592,7 +2798,7 @@ func rollbackEnvironmentAmbiguousProblem(appSlug string) *api.Problem {
 	return api.NewProblem(http.StatusConflict, api.CodeNoRollbackTarget,
 		"More than one environment serves this app",
 		fmt.Sprintf("the app serves in several environments and none is production, so a plain rollback cannot tell which one to restore. Name the release: gregale rollback %s --to <deployment|vN>", appSlug)).
-		WithDocs("https://gregale.dev/docs/deploys#rollback")
+		WithDocs("https://gregale.dev/docs/deploys#revisions")
 }
 
 // trafficSplit describes a scope whose traffic more than one deployment
@@ -2654,12 +2860,12 @@ func rollbackDuringTrafficSplitProblem(appSlug string, split trafficSplit) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeNoRollbackTarget,
 			"A release is still rolling out",
 			fmt.Sprintf("the newest release is still rolling out, so traffic is split and there is no single previous release to roll back to. Stop the rollout and return its traffic to the release it replaced: gregale rollouts recover %s --action abort", appSlug)).
-			WithDocs("https://gregale.dev/docs/deploys#rollback")
+			WithDocs("https://gregale.dev/docs/deploys#revisions")
 	}
 	return api.NewProblem(http.StatusConflict, api.CodeNoRollbackTarget,
 		"Traffic is split between deployments",
-		fmt.Sprintf("more than one deployment serves traffic, so there is no single previous release to roll back to. Return all traffic to the earlier release: gregale traffic promote --app %s --deployment %s", appSlug, split.earlier)).
-		WithDocs("https://gregale.dev/docs/deploys#rollback")
+		fmt.Sprintf("more than one deployment serves traffic, so there is no single previous release to roll back to. Return all traffic to the earlier release: gregale release traffic rollback %s --to %s", appSlug, split.earlier)).
+		WithDocs("https://gregale.dev/docs/deploys#revisions")
 }
 
 // rollbackAppCore performs the shared rollback state transition for the REST
@@ -2690,6 +2896,9 @@ func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.
 	target, current, mode, crossed := plan.target, plan.current, plan.mode, plan.crossed
 	var err error
 	priorTargetStatus := target.Status
+	if req.AcknowledgeReleases {
+		ctx = state.WithRollbackReleaseReview(ctx, crossed)
+	}
 	target, err = s.store.PrepareDeploymentRollback(ctx, app.ID, target.ID)
 	if err != nil {
 		if errors.Is(err, state.ErrCheckedRollbackChanged) {
@@ -2861,8 +3070,8 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 			"Gregale could not load the current deployment right now.",
 			"Retry the request in a moment; if it continues, contact support.", err)
 	}
-	if api.ApiContractDiffEnabled() && strings.EqualFold(strings.TrimSpace(target.Scope), "prod") {
-		check, gateErr := openapidiff.CheckDeploymentPromotion(ctx, s.store, app.ID, target.ID, "prod")
+	if api.ApiContractDiffEnabled() && openapidiff.IsProductionScope(target.Scope) {
+		check, gateErr := openapidiff.CheckDeploymentRollback(ctx, s.store, app.ID, target.ID, current.ID, target.Scope)
 		if gateErr != nil && !errors.Is(gateErr, openapidiff.ErrSnapshotBaselineMissing) {
 			return rollbackPlan{}, api.ErrCapacity("could not evaluate API contract")
 		}
@@ -2878,22 +3087,26 @@ func (s *server) verifyRollbackTargetArtifact(ctx context.Context, target state.
 	if strings.TrimSpace(target.RootfsKey) == "" {
 		return api.ErrRollbackTargetUnavailable(fmt.Sprintf("deployment %q has no immutable rootfs artifact key", target.ID))
 	}
+	return s.verifyRollbackArtifact(ctx, target.ID, target.RootfsKey)
+}
+
+func (s *server) verifyRollbackArtifact(ctx context.Context, deploymentID, storageKey string) *api.Problem {
 	if s.rollbackArtifactVerifier == nil {
 		return customerCapacityProblem(s.log, "verify rollback target", "Deployment temporarily unavailable",
 			"Gregale could not verify this deployment right now.",
 			"Retry in a few seconds; if it still fails, contact support.", nil)
 	}
-	err := s.rollbackArtifactVerifier.CheckPresent(ctx, target.RootfsKey, "sigs/"+target.RootfsKey+".sig")
+	err := s.rollbackArtifactVerifier.CheckPresent(ctx, storageKey, "sigs/"+storageKey+".sig")
 	if err == nil {
 		return nil
 	}
 	s.log.Warn("rollback artifact verification failed",
-		"deployment", target.ID,
-		"rootfs_key", target.RootfsKey,
+		"deployment", deploymentID,
+		"rootfs_key", storageKey,
 		"err", err)
 	var problem *api.Problem
 	if artifactstorage.IsNotFound(err) || (errors.As(err, &problem) && problem.Code == api.CodeSigInvalid) {
-		return api.ErrRollbackTargetUnavailable(fmt.Sprintf("deployment %q does not have an accessible, attested cold-boot rootfs", target.ID))
+		return api.ErrRollbackTargetUnavailable(fmt.Sprintf("deployment %q does not have an accessible, attested cold-boot rootfs", deploymentID))
 	}
 	return api.ErrCapacity("could not verify rollback target artifact").WithHeader("Retry-After", "5")
 }
@@ -3060,7 +3273,8 @@ func (s *server) wakeApp(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !ok {
 		return
 	}
-	if problem := s.validateExplicitAppWake(r.Context(), app); problem != nil {
+	dep, problem := s.explicitWakeDeployment(r.Context(), app)
+	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -3077,58 +3291,95 @@ func (s *server) wakeApp(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, api.ErrCapacity("could not read the app's running instances"))
 		return
 	}
-	wakeID, err := s.enqueueExplicitAppWake(r.Context(), acct, app)
+	// A frozen VM thaws under its own wake_id, so the new wake id never
+	// reaches an instance. Name the VM so schedd thaws that one and the
+	// caller can wait on it (#6639).
+	resume := s.frozenInstanceToResume(r.Context(), app.ID, dep.ID)
+	wakeID, err := s.enqueueExplicitAppWakeFor(r.Context(), acct, app, resume)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not queue app wake"))
 		return
 	}
-	writeJSON(w, http.StatusAccepted, api.AppWakeResponse{WakeID: wakeID})
+	writeJSON(w, http.StatusAccepted, api.AppWakeResponse{WakeID: wakeID, InstanceID: resume})
 }
 
 func (s *server) validateExplicitAppWake(ctx context.Context, app state.App) *api.Problem {
+	_, problem := s.explicitWakeDeployment(ctx, app)
+	return problem
+}
+
+// explicitWakeDeployment returns the live deployment an explicit wake starts,
+// or the problem that refuses the wake.
+func (s *server) explicitWakeDeployment(ctx context.Context, app state.App) (state.Deployment, *api.Problem) {
 	dep, err := s.store.LiveDeployment(ctx, app.ID)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
-			return api.NewProblem(http.StatusConflict, api.CodeNoLiveDeployment,
+			return state.Deployment{}, api.NewProblem(http.StatusConflict, api.CodeNoLiveDeployment,
 				"App has no live deployment", "deploy the app before requesting a wake")
 		}
-		return api.ErrCapacity("could not resolve the app's live deployment")
+		return state.Deployment{}, api.ErrCapacity("could not resolve the app's live deployment")
 	}
 	if dep.ParkedReason == string(state.ParkReasonSecurityScanRegressed) {
-		return api.NewProblem(http.StatusConflict, api.CodeSecurityPostureBlocked,
+		return state.Deployment{}, api.NewProblem(http.StatusConflict, api.CodeSecurityPostureBlocked,
 			"App is security quarantined",
 			"the live deployment has blocking or unavailable image-scan evidence; remediate the image before requesting a wake")
 	}
 	if app.Status == state.AppEvictedCold {
 		if err := waitForAppInstancesDrained(ctx, s.store, app.ID, 0, 0); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				return api.NewProblem(http.StatusConflict, api.CodeConflict,
+				return state.Deployment{}, api.NewProblem(http.StatusConflict, api.CodeConflict,
 					"App is still draining", "wait for the preceding park operation to finish before requesting a wake")
 			}
-			return api.ErrCapacity("could not verify app instance drain")
+			return state.Deployment{}, api.ErrCapacity("could not verify app instance drain")
 		}
 	}
-	return nil
+	return dep, nil
+}
+
+// frozenInstanceToResume names the frozen VM of the live deployment that a
+// queued wake resumes, or "". A failed read only drops the hint: schedd still
+// thaws a frozen VM or boots one.
+func (s *server) frozenInstanceToResume(ctx context.Context, appID, deploymentID string) string {
+	instances, err := state.ListLiveInstancesForApp(ctx, s.store, appID)
+	if err != nil {
+		s.log.WarnContext(ctx, "app wake: list live instances", slog.String("app", appID), slog.String("err", err.Error()))
+		return ""
+	}
+	frozen, ok := appwake.ResumableFrozenInstance(instances, deploymentID)
+	if !ok {
+		return ""
+	}
+	return frozen.ID
 }
 
 func (s *server) enqueueExplicitAppWake(ctx context.Context, acct state.Account, app state.App) (string, error) {
+	return s.enqueueExplicitAppWakeFor(ctx, acct, app, "")
+}
+
+// enqueueExplicitAppWakeFor queues an explicit wake. instanceID, when set, is
+// the frozen VM schedd should thaw for it.
+func (s *server) enqueueExplicitAppWakeFor(ctx context.Context, acct state.Account, app state.App, instanceID string) (string, error) {
 	wakeUUID, err := uuid.NewV7()
 	if err != nil {
 		wakeUUID = uuid.New()
 		s.log.Warn("app wake: uuid.NewV7 failed, fell back to v4", "app", app.ID, "err", err)
 	}
 	wakeID := wakeUUID.String()
-	payload, err := json.Marshal(map[string]string{"app_id": app.ID, "wake_id": wakeID})
+	request := map[string]string{"app_id": app.ID, "wake_id": wakeID}
+	audit := map[string]any{"app_id": app.ID, "slug": app.Slug, "wake_id": wakeID}
+	if instanceID != "" {
+		request["instance_id"] = instanceID
+		audit["instance_id"] = instanceID
+	}
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return "", fmt.Errorf("marshal app wake: %w", err)
 	}
 	if err := s.notif.Notify(ctx, db.NotifyAppWake, string(payload)); err != nil {
 		return "", err
 	}
-	s.audit.Emit(ctx, "app.wake_requested", &acct.ID, map[string]any{
-		"app_id": app.ID, "slug": app.Slug, "wake_id": wakeID,
-	})
-	s.log.Info("app wake requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID)
+	s.audit.Emit(ctx, "app.wake_requested", &acct.ID, audit)
+	s.log.Info("app wake requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID, "instance", instanceID)
 	return wakeID, nil
 }
 
@@ -3257,7 +3508,7 @@ func minInstancesAboveMaxConcurrency(minInstances, appMax int) *api.Problem {
 		"Invalid min_instances",
 		fmt.Sprintf("min_instances (%d) exceeds this app's max_concurrency (%d); raise max_concurrency or lower min_instances.", minInstances, appMax)).
 		WithLimit(int64(appMax), int64(minInstances)).
-		WithDocs("https://gregale.dev/docs/apps#min-instances")
+		WithDocs("https://gregale.dev/docs/scale-to-zero#opting-out-keep-n-instances-warm-pro-scale")
 }
 
 func claimAppRestart(ctx context.Context, store state.Store, appID string) (bool, error) {
@@ -3341,6 +3592,10 @@ func (s *server) renameApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		// current app shape so retries don't 4xx.
 		resp := s.appResponseWithContext(r.Context(), app, acct.Plan)
 		writeJSON(w, http.StatusOK, s.withParkedDeploymentRef(r.Context(), resp, app))
+		return
+	}
+	if problem := s.blockedAppNameProblem(acct.ID, req.NewSlug); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	// Route rules name their target by slug, and host rules may name the
@@ -3467,9 +3722,14 @@ func (s *server) createDomain(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, problem)
 		return
 	}
-	if err := state.ValidateCustomDomainName(domain); err != nil {
+	if err := state.ValidateCustomDomainClaim(domain); err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid domain", err.Error()))
+		return
+	}
+	if s.platformOwnedDomain(domain) {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+			"Invalid domain", domain+" belongs to Gregale; attach a domain you own"))
 		return
 	}
 	// The public CLI documents --app as an app slug. Keep accepting IDs
@@ -3605,6 +3865,8 @@ func (s *server) createDomain(w http.ResponseWriter, r *http.Request, acct state
 			var pending *claimPendingError
 			if errors.As(err, &pending) {
 				problem.Hint = pending.hint()
+			} else if hint := ownDomainHolderHint(r.Context(), s.store, acct.ID, domain); hint != "" {
+				problem.Detail, problem.Hint = hint, hint
 			}
 			api.WriteProblem(w, problem)
 			return
@@ -3633,14 +3895,29 @@ func (s *server) createDomain(w http.ResponseWriter, r *http.Request, acct state
 		"domain":      d.Domain,
 		"environment": req.Environment,
 	})
+	s.domainChecks.Wake()
 	writeJSON(w, http.StatusAccepted, s.domainResponseWithDefault(r.Context(), d))
 }
 
 func (s *server) retryDomainVerification(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	domain := strings.ToLower(strings.TrimSpace(r.PathValue("domain")))
-	_, ok := s.loadDomain(w, r, acct, domain)
+	d, ok := s.loadDomain(w, r, acct, domain)
 	if !ok {
 		return
+	}
+	if !d.Verified() && d.ClaimLive(time.Now()) {
+		if checks, available := s.store.(state.CustomDomainManualCheckStore); available {
+			allowed, err := checks.BeginCustomDomainManualCheck(r.Context(), d, time.Now(), api.DomainVerificationManualCooldown)
+			if err != nil {
+				s.manualDomainCheckProblem(w, err)
+				return
+			}
+			if !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(int(api.DomainVerificationManualCooldown/time.Second)))
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+		}
 	}
 	type retrier interface {
 		RetryCustomDomainVerification(context.Context, string) error
@@ -3652,6 +3929,7 @@ func (s *server) retryDomainVerification(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation, "Domain cannot be retried", err.Error()))
 		return
 	}
+	s.domainChecks.Wake()
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -3794,7 +4072,12 @@ func (s *server) setDefaultDomain(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, api.ErrCapacity("default domain storage unavailable"))
 		return
 	}
-	if err := setter.SetDefaultCustomDomain(r.Context(), d.AppID, d.Domain); err != nil {
+	if err := setter.SetDefaultCustomDomain(s.defaultDomainContext(r.Context()), d.AppID, d.Domain); err != nil {
+		if errors.Is(err, state.ErrCustomDomainNotRoutable) {
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
+				"Domain unavailable as default", "This hostname currently routes to another app or a suspended tenant."))
+			return
+		}
 		if errors.Is(err, state.ErrNotFound) {
 			api.WriteProblem(w, api.ErrDomainNotVerified(d.Domain))
 			return
@@ -3806,50 +4089,31 @@ func (s *server) setDefaultDomain(w http.ResponseWriter, r *http.Request, acct s
 		"app_id": d.AppID,
 		"domain": d.Domain,
 	})
-	resp := domainResponse(d)
+	resp := s.domainResponseWithDefault(r.Context(), d)
 	resp.Default = true
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// verifyDomain (issue #961 / Mega-A PR-3) is the
-// POST /v1/domains/{domain}/verify handler. Re-runs the DNS + cert
-// walk and returns the canonical CustomDomainResponse (with
-// CertNotAfter / CertSANs populated when the cert dial succeeds).
-//
-// The handler is idempotent — POSTing twice does not change the
-// domain's verification state; it just re-reads the wire. The
-// `verifying` state machine is owned by the DNSVerifier goroutine
-// (cmd/apid/dns_poller.go); this handler is the read sibling.
-//
-// CRIT-1 + MED-4 fix: dialCert failures are surfaced rather than
-// silently returned as 200-with-empty-fields. The CDN mismatch maps
-// to 422 CodeDomainCertNotIssued (existing); any other dial failure
-// maps to 422 CodeDomainVerificationFailed with reason
-// "dial_failed:<subreason>" so the customer can distinguish "DNS not
-// propagated" from "cert not yet issued" from "TLS handshake
-// refused". The show endpoint (getDomain) intentionally keeps the
-// soft-fail behaviour — it is a read; the customer re-polls.
+// verifyDomain runs a bounded, coalesced ownership and routing/TLS check.
+// Readiness failures are reported as structured conditions, while unavailable
+// probes and changed bindings return an HTTP problem.
 func (s *server) verifyDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	domain := strings.ToLower(r.PathValue("domain"))
+	domain := strings.ToLower(strings.TrimSpace(r.PathValue("domain")))
 	d, ok := s.loadDomain(w, r, acct, domain)
 	if !ok {
 		return
 	}
-	resp, certErr := s.domainResponseWithCert(r.Context(), d)
-	if certErr != nil {
-		if errors.Is(certErr, errCDNCert) {
-			api.WriteProblem(w, api.ErrDomainCertNotIssued(d.Domain, certErr.Error()))
-			return
-		}
-		if errors.Is(certErr, errCertFailure) {
-			api.WriteProblem(w, api.ErrDomainVerificationFailed(d.Domain, "cert dial failed: "+certErr.Error()))
-			return
-		}
-		// Unwrap transport-level errors (net.OpError, context errors).
-		api.WriteProblem(w, api.ErrDomainVerificationFailed(d.Domain, "transport: "+certErr.Error()))
+	if err := s.checkDomainNow(r.Context(), d); err != nil {
+		s.manualDomainCheckProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	current, ok := s.loadDomain(w, r, acct, domain)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Retry-After", strconv.Itoa(int(api.DomainVerificationManualCooldown/time.Second)))
+	writeJSON(w, http.StatusOK, s.domainResponseWithDefault(r.Context(), current))
 }
 
 // getDomain (issue #961 / Mega-A PR-3) is the GET /v1/domains/{domain}
@@ -3893,19 +4157,19 @@ func (s *server) loadDomain(w http.ResponseWriter, r *http.Request, acct state.A
 	return d, true
 }
 
-// domainResponseWithCert is the building block for verify + show.
+// domainResponseWithCert serves the live certificate details used by show.
 // It mirrors the existing domainResponse (line ~3309) but extends
 // the wire with the live cert details. d is the loaded domain row
 // (already ownership-checked).
 //
 // MED-4 fix: the cert dial error is returned alongside the response.
 // On success the caller can write a 200 with CertStatus="issued".
-// On failure the caller decides whether to surface the error (verify
-// → 422) or to keep the soft-fail shape (show → 200 with
-// CertStatus="dial_failed:<reason>").
-func (s *server) domainResponseWithCert(ctx context.Context, d state.CustomDomain) (api.CustomDomainResponse, error) {
+// Show keeps a soft-fail response with CertStatus="dial_failed:<reason>".
+// Manual verification uses the doctor and returns structured readiness.
+func (s *server) domainResponseWithCert(ctx context.Context, d state.CustomDomain) (resp api.CustomDomainResponse, certErr error) {
 	ctx = state.WithCustomDomainProbe(ctx, d)
-	resp := s.domainResponseWithDefault(ctx, d)
+	resp = s.domainResponseWithDefault(ctx, d)
+	defer func() { s.decorateDomainResponse(ctx, d, &resp) }()
 	if !d.Verified() {
 		if d.CertStatus != state.CustomDomainCertDNSDrifted {
 			resp.CertStatus = certStatusPending
@@ -3913,11 +4177,28 @@ func (s *server) domainResponseWithCert(ctx context.Context, d state.CustomDomai
 		return resp, nil
 	}
 	dialDomain, _ := state.WildcardProbeHost(d.Domain)
-	if points := checkPointsToGregale(ctx, dialDomain); points.Status == probeFail {
+	points, routingProbe := checkDomainRouting(ctx, d.Domain)
+	routingCheck := api.DomainDoctorCheck{Name: "points_to_gregale", Status: string(points.Status), Detail: points.Detail, Observed: points.Observed, Remediation: points.Remediation, CheckedAt: points.ObservedAt.UTC().Format(time.RFC3339Nano)}
+	found := false
+	for i := range resp.Checks {
+		if resp.Checks[i].Name == routingCheck.Name {
+			resp.Checks[i] = routingCheck
+			found = true
+		}
+	}
+	if !found {
+		resp.Checks = append(resp.Checks, routingCheck)
+	}
+	if points.Status == probeFail {
 		err := fmt.Errorf("%w: %w", errCertFailure, errCertRoutingMismatch)
 		resp.CertStatus = classifyCertError(err)
 		resp.CertLastError = errCertRoutingMismatch.Error()
 		return resp, err
+	}
+	if routingProbe != dialDomain {
+		resp.CertStatus = certStatusPending
+		resp.CertLastError = ""
+		return resp, nil
 	}
 	cert, err := dialCert(ctx, dialDomain)
 	if err != nil {
@@ -3959,10 +4240,11 @@ func (s *server) domainResponseWithDefault(ctx context.Context, d state.CustomDo
 		IsDefaultCustomDomain(context.Context, string, string) (bool, error)
 	}
 	if lookup, ok := s.store.(defaultLookup); ok {
-		if isDefault, err := lookup.IsDefaultCustomDomain(ctx, d.AppID, d.Domain); err == nil {
+		if isDefault, err := lookup.IsDefaultCustomDomain(s.defaultDomainContext(ctx), d.AppID, d.Domain); err == nil {
 			resp.Default = isDefault
 		}
 	}
+	s.decorateDomainResponse(ctx, d, &resp)
 	return resp
 }
 
@@ -4229,6 +4511,16 @@ func doctorReportFromObs(d state.CustomDomain, obs state.DomainDoctorObservation
 	if detail, rem, ok := onDemandTLSAdvice(d, obs); ok {
 		tlsDetail, tlsRem = detail, rem
 	}
+	// No certificate is issued, on demand or otherwise, until the
+	// _faas-verify TXT record has been seen. The doctor checked only the
+	// CNAME and promised a certificate "once the domain resolves", so a
+	// customer who skipped the TXT record waited forever (prod hunt
+	// 2026-11-21).
+	if !d.Verified() && d.ChallengeToken != "" && (obs.CertState == "" || obs.CertState == "none" || obs.CertState == certStatusPending) {
+		tlsStatus, report.Healthy = probePending, false
+		tlsDetail = "ownership not verified: the _faas-verify TXT record has not been seen, and no certificate is issued until it is"
+		tlsRem = fmt.Sprintf("Publish TXT _faas-verify.%s with the value %s.", d.Domain, d.ChallengeToken)
+	}
 	report.Checks = append(report.Checks, api.DomainDoctorCheck{
 		Name: "tls_certificate", Status: string(tlsStatus), Detail: tlsDetail,
 		Remediation: tlsRem, CheckedAt: obs.CertCheckedAt.UTC().Format(time.RFC3339),
@@ -4277,6 +4569,23 @@ func doctorReportFromObs(d state.CustomDomain, obs state.DomainDoctorObservation
 		Observed: ipObs, Remediation: ipRem,
 		CheckedAt: obs.DNSCheckedAt.UTC().Format(time.RFC3339),
 	})
+	if obs.DNSCheckedAt.IsZero() {
+		// At least one DNS probe was inconclusive. The legacy row stores only
+		// booleans, so conservatively mark all three DNS checks pending.
+		for i := range report.Checks {
+			check := &report.Checks[i]
+			if check.Name == "caa_permits" {
+				check.CheckedAt = obs.ObservedAt.UTC().Format(time.RFC3339)
+			}
+			if check.Name == "dns_record" || check.Name == "points_to_gregale" || check.Name == "ipv6_conflict" {
+				check.Status = string(probePending)
+				check.Detail = "DNS routing could not be confirmed; retry the check"
+				check.Remediation = ""
+				check.CheckedAt = obs.ObservedAt.UTC().Format(time.RFC3339)
+			}
+		}
+		report.Healthy = false
+	}
 	return report
 }
 
@@ -4398,16 +4707,26 @@ func (s *server) createCron(w http.ResponseWriter, r *http.Request, acct state.A
 	if path == "" {
 		path = "/"
 	}
+	scope, scopeProblem := s.cronEnvironmentScope(r.Context(), app, req.Environment)
+	if scopeProblem != nil {
+		api.WriteProblem(w, scopeProblem)
+		return
+	}
 	skipIfRunning := false
 	if req.SkipIfRunning != nil {
 		skipIfRunning = *req.SkipIfRunning
+	}
+	commitBudget, answered := s.chargeAgentBudget(w, r, acct.Plan, 0,
+		cronStandingMillicents(app, acct.Plan, req.Schedule, timezone, enabled, cronCommand, commandTimeoutSeconds, time.Now().UTC()))
+	if answered {
+		return
 	}
 	c, err := s.store.CreateCronIfUnderQuotaWithOptions(r.Context(), app.ID, req.Schedule, path, enabled, limits, state.CronOptions{
 		SchedulePolicy: req.SchedulePolicy, FailureRules: req.FailureRules,
 		Timezone: timezone, SkipIfRunning: skipIfRunning, Command: cronCommand,
 		CommandShell: commandShell, CommandTimeoutSeconds: commandTimeoutSeconds,
 		CommandMaxOutputBytes: commandMaxOutputBytes, RetryMax: req.RetryMax,
-		RetryBackoffSeconds: req.RetryBackoffSeconds,
+		RetryBackoffSeconds: req.RetryBackoffSeconds, DeploymentScope: scope,
 	})
 	if err != nil {
 		var qe *state.CronQuotaError
@@ -4423,6 +4742,7 @@ func (s *server) createCron(w http.ResponseWriter, r *http.Request, acct state.A
 		}
 		return
 	}
+	commitBudget()
 	_ = s.notif.Notify(r.Context(), db.NotifyCronChanged, `{"kind":"created","app_id":"`+app.ID+`"}`)
 	s.log.Info("cron created", "cron", c.ID, "app", app.ID, "account", acct.ID)
 	// IAM-4 (issue #291): record the cron schedule so a stolen CI
@@ -4605,9 +4925,19 @@ func (s *server) updateCron(w http.ResponseWriter, r *http.Request, acct state.A
 		}
 		retryOptions = append(retryOptions, opts)
 	}
+	if req.Schedule != nil {
+		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	var timezonePatch *string
 	if req.Timezone != nil {
 		timezonePatch = &timezone
+	}
+	commitBudget, answered := s.chargeCronUpdate(w, r, acct.Plan, app, c, req, timezonePatch)
+	if answered {
+		return
 	}
 	updated, err := s.store.UpdateCronWithOptions(r.Context(), id, req.Schedule, req.Path, req.Enabled, timezonePatch, req.SkipIfRunning, nil, retryOptions...)
 	if errors.Is(err, state.ErrConflict) {
@@ -4618,6 +4948,7 @@ func (s *server) updateCron(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, api.ErrCapacity("could not update cron"))
 		return
 	}
+	commitBudget()
 	_ = s.notif.Notify(r.Context(), db.NotifyCronChanged, `{"kind":"updated","cron":"`+id+`"}`)
 	// IAM-4 (issue #291): record what changed and to what. We
 	// capture only the fields the caller actually sent (req.X != nil)
@@ -4893,6 +5224,10 @@ func cronRunFromInvocation(inv state.Invocation) api.CronRun {
 func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var req api.CreateKeyRequest
 	_ = decodeJSON(r, &req)
+	if problem := reservedKeyLabelProblem(req.Label); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	scopes, err := api.NormalizeCreateKeyScopes(req.Scopes)
 	if err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
@@ -4918,21 +5253,7 @@ func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrCapacity("could not generate key"))
 		return
 	}
-	// IAM-5: expiry policy. Non-admin scopes get a 365-day
-	// expires_at (spec: "set-and-forget" CI rotation, plus a
-	// bounded exposure window for exfiltrated keys). Admin keys
-	// default to nil expiry (legacy admin semantics — never
-	// expire, must be explicitly revoked). The customer can
-	// rotate an admin key with grace=0 to opt into finite expiry.
-	var expiresAt *time.Time
-	if !slices.Contains(scopes, api.ScopeAdmin) {
-		t := time.Now().UTC().Add(time.Duration(api.DefaultAPIKeyLifetimeDays) * 24 * time.Hour)
-		// Agent keys run unattended, so they expire sooner (ADR-20261029085359).
-		if slices.Contains(scopes, api.ScopeAgent) {
-			t = time.Now().UTC().Add(api.AgentKeyLifetime)
-		}
-		expiresAt = &t
-	}
+	expiresAt := api.NewAPIKeyExpiry(scopes, time.Now())
 	// PR 6 (issue #190 / IAM-6) dual-write: the legacy /v1/keys
 	// POST persists the key against the caller's personal org
 	// so api_keys.org_id is populated (the 00127 NOT NULL flip).
@@ -4953,6 +5274,11 @@ func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 	bindUA := logsanitize.Field(r.UserAgent())
 	org, perr := s.store.OrgByPersonalAccount(r.Context(), acct.ID)
 	projects, prob := s.keyProjects(r.Context(), acct, org.ID, scopes, req.Projects)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	approvals, approvalsSet, prob := keyApprovalCategories(scopes, req.ApprovalCategories)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -4983,6 +5309,10 @@ func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	if prob := s.limitKeyToProjects(r.Context(), acct, k, projects); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.setKeyApprovalCategories(r.Context(), acct, k, approvals, approvalsSet); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -5021,6 +5351,7 @@ func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 		}
 		s.audit.Emit(r.Context(), "api_key.created", &acct.ID, newPayload)
 	}
+	s.noticeCredentialCreated(r, acct, credentialAPIKey, k.Label)
 	resp := api.APIKeyResponse{
 		ID:        k.ID,
 		OrgID:     k.OrgID,
@@ -5036,6 +5367,9 @@ func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 	resp.Plaintext = plaintext
 	if len(projects) > 0 {
 		resp.Projects = projectSlugs(projects)
+	}
+	if approvalsSet {
+		resp.ApprovalCategories = &approvals
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }
@@ -5168,20 +5502,12 @@ func (s *server) rotateKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 	// cache keeps the per-rotation handler off a hot PG path;
 	// admin updates invalidate the cache and propagate on the
 	// next rotation.
-	var graceWindow time.Duration
-	gw, err := s.resolveGraceWindow(r.Context(), acct.ID)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not resolve grace window"))
+	var req api.RotateKeyRequest
+	_ = decodeJSON(r, &req)
+	graceWindow, graceWindowDays, prob := s.rotationGraceWindow(r.Context(), acct.ID, req.GraceWindowDays)
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
-	}
-	if gw == nil {
-		graceWindow = time.Duration(api.DefaultAPIKeyGraceWindowDays) * 24 * time.Hour
-	} else {
-		graceWindow = time.Duration(*gw) * 24 * time.Hour
-	}
-	var graceWindowDays int
-	if graceWindow > 0 {
-		graceWindowDays = int(graceWindow / (24 * time.Hour))
 	}
 
 	// Mint the new plaintext + hash BEFORE the rotation so the
@@ -5237,6 +5563,10 @@ func (s *server) rotateKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 			s.notFound(w, "key already revoked")
 			return
 		}
+		if errors.Is(err, state.ErrAPIKeyExpired) {
+			api.WriteProblem(w, api.ErrAPIKeyExpired())
+			return
+		}
 		api.WriteProblem(w, api.ErrCapacity("could not rotate key"))
 		return
 	}
@@ -5266,6 +5596,7 @@ func (s *server) rotateKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 		"created_ua":         bindUA,
 		"parent_key_id":      oldKey.ID,
 	})
+	s.noticeCredentialCreated(r, acct, credentialRotatedKey, newKey.Label)
 	s.log.Info("key rotated",
 		"old_key", oldKey.ID, "new_key", newKey.ID,
 		"account", acct.ID, "grace_window_days", graceWindowDays)
@@ -5294,11 +5625,43 @@ func (s *server) rotateKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 // in-process cache, falling back to the store on a miss. The
 // handler is the only caller; nil-safe when the cache is nil
 // (legacy tests that pre-date the cache field).
-func (s *server) resolveGraceWindow(ctx context.Context, accountID string) (*int, error) {
-	if s.graceWindowCache == nil {
-		return s.store.GetAccountKeyGraceWindow(ctx, accountID)
+// rotationGraceWindow is how long a rotated key keeps working: override when
+// the caller set one for this rotation (0 revokes the old key at once), else
+// the account's setting, else the plan default.
+func (s *server) rotationGraceWindow(ctx context.Context, accountID string, override *int) (time.Duration, int, *api.Problem) {
+	days := override
+	if days != nil && (*days < 0 || *days > api.APIKeyGraceWindowMaxDays) {
+		return 0, 0, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid grace window",
+			fmt.Sprintf("grace_window_days must be between 0 and %d; got %d", api.APIKeyGraceWindowMaxDays, *days))
 	}
-	return s.graceWindowCache.resolveGraceWindow(ctx, s.store, accountID)
+	if days == nil {
+		gw, err := s.resolveGraceWindow(ctx, accountID)
+		if err != nil {
+			return 0, 0, api.ErrCapacity("could not resolve grace window")
+		}
+		days = gw
+	}
+	n := api.DefaultAPIKeyGraceWindowDays
+	if days != nil {
+		n = *days
+	}
+	return time.Duration(n) * 24 * time.Hour, n, nil
+}
+
+func (s *server) resolveGraceWindow(ctx context.Context, accountID string) (*int, error) {
+	var days *int
+	var err error
+	if s.graceWindowCache == nil {
+		days, err = s.store.GetAccountKeyGraceWindow(ctx, accountID)
+	} else {
+		days, err = s.graceWindowCache.resolveGraceWindow(ctx, s.store, accountID)
+	}
+	// A value saved before the cap existed is held to it (ADR 20261109120000).
+	if err == nil && days != nil && *days > api.APIKeyGraceWindowMaxDays {
+		capped := api.APIKeyGraceWindowMaxDays
+		days = &capped
+	}
+	return days, err
 }
 
 // --- usage -----------------------------------------------------------------
@@ -5369,7 +5732,8 @@ func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Acc
 // only legitimate path to land on a paid plan locally.
 func (s *server) changePlan(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var req struct {
-		Plan string `json:"plan"`
+		Plan            string `json:"plan"`
+		SalespersonCode string `json:"salesperson_code"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
@@ -5379,6 +5743,12 @@ func (s *server) changePlan(w http.ResponseWriter, r *http.Request, acct state.A
 	if !plan.Valid() {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Bad plan", "plan must be free|hobby|pro|scale"))
+		return
+	}
+	if s.refuseOrgPlanThatDoesNotFit(w, r, acct, plan) {
+		return
+	}
+	if !s.prepareSalesCheckout(w, r, acct, plan, req.SalespersonCode) {
 		return
 	}
 	// Any paid tier increase must be confirmed by the billing provider. A
@@ -5548,9 +5918,14 @@ func (s *server) raiseOverageCap(w http.ResponseWriter, r *http.Request, acct st
 			"Bad request", err.Error()))
 		return
 	}
-	if req.OverageCapCents != nil && *req.OverageCapCents < 0 {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-			"overage_cap_cents must be >= 0 or null", "negative values are rejected"))
+	if problem := s.complimentaryRefusal(r.Context(), acct.ID); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	// ADR-20261105120000: a paid subject keeps a cap, at most its plan's
+	// self-service ceiling.
+	if problem := api.OverageCapProblem(acct.Plan, req.OverageCapCents); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	updated, err := s.raiseOverageCapSvc(r.Context(), acct, req.OverageCapCents)
@@ -6126,6 +6501,11 @@ func (s *server) handleBillingEventWithOptions(ctx context.Context, ev billing.E
 		// (provider redelivery) and rows in suspended/deleted_pending
 		// (no business flipping state backwards), both of which we
 		// swallow as no-ops.
+		if acct.MovedToFreeForNonpayment() {
+			// Already moved to Free for this unpaid balance (R9-1): the
+			// old subscription's retries must not restart the ladder.
+			return nil
+		}
 		if err := s.store.MarkDunningStep(ctx, acct.ID, state.AccountActive, state.AccountPastDue); err != nil {
 			if errors.Is(err, state.ErrNotFound) {
 				s.log.Debug("apid: payment_failed on already-advanced account",
@@ -6162,6 +6542,9 @@ func (s *server) handleBillingEventWithOptions(ctx context.Context, ev billing.E
 		// exactly once on the first delivery (EventPaymentFailed
 		// or this branch, whichever lands first). Emitting twice
 		// would double-mail customers.
+		if acct.MovedToFreeForNonpayment() {
+			return nil // already on Free for this unpaid balance (R9-1)
+		}
 		if err := s.store.MarkDunningStep(ctx, acct.ID, state.AccountActive, state.AccountPastDue); err != nil {
 			if errors.Is(err, state.ErrNotFound) {
 				s.log.Debug("apid: subscription_past_due on already-advanced account",
@@ -6175,6 +6558,12 @@ func (s *server) handleBillingEventWithOptions(ctx context.Context, ev billing.E
 	case billing.EventPaymentSucceeded:
 		return s.handleSuccessfulPayment(ctx, ev, acct, asyncBillingMail, providerName(s.billingProvider), s.accountRestoredRequested() && !orgBillingSubject(acct))
 	case billing.EventSubscriptionUpdated:
+		if acct.MovedToFreeForNonpayment() && ev.SubscriptionID == acct.StripeSubscriptionItem {
+			// On Free for non-payment (R9-1): an update to the unpaid
+			// subscription does not re-bind its paid plan; its payment
+			// (EventPaymentSucceeded) restores the account.
+			return nil
+		}
 		if ev.SubscriptionID != "" {
 			if err := s.stampActiveBillingSubscription(ctx, acct, ev.SubscriptionID); err != nil {
 				return fmt.Errorf("store updated subscription id: %w", err)
@@ -6664,7 +7053,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		if profileLoaded {
 			bp.Framework = buildPlanFramework(profile.Framework)
 			bp.Version = profile.FrameworkVer
-			bp.Entrypoint = profile.StartCommand
+			bp.Entrypoint = frameworkprofile.DeployedStartCommand(profile)
 			bp.Port = profile.Port
 			bp.HealthPath = profile.HealthPath
 			bp.ConfigFile = profile.ConfigFile
@@ -6858,6 +7247,10 @@ func domainResponse(d state.CustomDomain) api.CustomDomainResponse {
 	if !d.VerificationExpiresAt.IsZero() {
 		r.VerificationExpiresAt = d.VerificationExpiresAt.UTC().Format(time.RFC3339Nano)
 	}
+	if !d.Verified() && !d.VerificationNextCheckAt.IsZero() {
+		r.VerificationNextCheckAt = d.VerificationNextCheckAt.UTC().Format(time.RFC3339Nano)
+	}
+	r.VerificationAttempts = d.VerificationAttempts
 	r.VerificationExpired = r.VerificationExpiredAt(time.Now())
 	if r.VerificationExpired {
 		r.ChallengeToken = ""
@@ -6909,6 +7302,8 @@ func cronResponse(c state.Cron) api.CronResponse {
 	if !c.LastFiredAt.IsZero() {
 		resp.LastFiredAt = c.LastFiredAt.UTC().Format(time.RFC3339)
 	}
+	resp.Environment = c.DeploymentScope
+	resp.ClonePaused = c.ClonePaused
 	return resp
 }
 
@@ -7174,6 +7569,9 @@ func (s *server) usageSummary(w http.ResponseWriter, r *http.Request, acct state
 			"Bad month", "expected YYYY-MM"))
 		return
 	}
+	if writeFutureUsageMonth(w, month, monthStr) {
+		return
+	}
 	summary, err := s.buildUsageSummary(r.Context(), acct, monthStr, month)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not load usage"))
@@ -7382,6 +7780,9 @@ func (s *server) accountUsage(w http.ResponseWriter, r *http.Request, acct state
 			"Bad month", "expected YYYY-MM"))
 		return
 	}
+	if writeFutureUsageMonth(w, month, monthStr) {
+		return
+	}
 	compute, err := s.buildUsageSummary(r.Context(), acct, monthStr, month)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not load usage"))
@@ -7430,7 +7831,7 @@ func (s *server) accountUsage(w http.ResponseWriter, r *http.Request, acct state
 				managedPostgresProblem(w, err)
 				return
 			}
-			view := managedPostgresUsageView(usage, limits, s.managedPostgresCapMode, overage)
+			view := managedPostgresUsageView(usage, limits, s.managedPostgresCapMode, s.managedPostgresHistoryMode, overage)
 			out.ManagedPostgres = &view
 		}
 	}
@@ -7771,6 +8172,22 @@ func cronScheduleProblem(s string) *api.Problem {
 	return api.ErrCronInvalid("expected a 5-field cron expression (m h dom mon dow): " + reason)
 }
 
+// cronFrequencyProblem refuses a schedule that fires more often than the
+// app's plan allows (CronMaxRunsPerHour, ADR-20261130160000). The plan is the
+// app's resource account's, as for the cron caps; fallback is used when that
+// account cannot be read.
+func (s *server) cronFrequencyProblem(ctx context.Context, app state.App, fallback api.Plan, schedule string) *api.Problem {
+	plan := fallback
+	if owner, err := state.AppResourceAccount(ctx, s.store, app); err == nil {
+		plan = owner.Plan
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return nil
+	}
+	return state.CronFrequencyProblem(plan, limits, schedule)
+}
+
 // streamDeploymentLogs serves the build log for a deployment as a
 // real Server-Sent Event stream backed by the deployment_logs table
 // (M7.5 slice 5; spec §14 + ADR-011). Two phases:
@@ -7852,6 +8269,7 @@ func (s *server) streamDeploymentLogs(w http.ResponseWriter, r *http.Request, ac
 	// `current` field maps straight through without a string copy.
 	announced := make(map[state.StageName]string)
 	var lastStageStateRaw []byte
+	lastLogSeq := initialDeploymentLogSeq(ctx, s.store, id, page, beforeSeq)
 
 	// A deployment that already finished has nothing to tail. End now
 	// rather than at the first status poll: the dashboard's release
@@ -7932,8 +8350,12 @@ func (s *server) streamDeploymentLogs(w http.ResponseWriter, r *http.Request, ac
 			// superseded rows used to keep it open until the 10-min
 			// backstop, so a waiting `gregale deploy` sat on a
 			// cancelled build for minutes (H10-48).
+			lastLogSeq = tailDeploymentLogs(ctx, w, flusher, s.store, id, lastLogSeq)
 			if d2, err := s.store.DeploymentByID(ctx, id); err == nil {
 				if deploymentLogTailDone(d2.Status) {
+					// Rows written between the tail above and the
+					// terminal flip.
+					_ = tailDeploymentLogs(ctx, w, flusher, s.store, id, lastLogSeq)
 					endDeploymentLogStream(w, flusher, d2, announced, &lastStageStateRaw)
 					return
 				}
@@ -8324,6 +8746,7 @@ func policyPtrFromReq(req *api.UpdateAppRequest) *state.ScalingPolicy {
 			Metric: sp.Target.Metric,
 			Value:  sp.Target.Value,
 			Name:   sp.Target.Name,
+			Labels: sp.Target.Labels,
 		}
 	}
 	// ADR-194 targets, ADR-195 schedules. These were absent here for the
@@ -8337,7 +8760,7 @@ func policyPtrFromReq(req *api.UpdateAppRequest) *state.ScalingPolicy {
 	// fails if a field is added to either type without being copied here.
 	for _, t := range sp.Targets {
 		out.Targets = append(out.Targets, state.ScalingTarget{
-			Metric: t.Metric, Value: t.Value, Name: t.Name,
+			Metric: t.Metric, Value: t.Value, Name: t.Name, Labels: t.Labels,
 		})
 	}
 	out.Timezone = sp.Timezone
@@ -8387,4 +8810,43 @@ func (s *server) notifyAppRenamed(ctx context.Context, acct state.Account, updat
 	// both so a future relax of validSlug (or a hostile migration)
 	// cannot smuggle CR/LF into the audit line.
 	s.log.Info("app renamed", "app", updated.ID, "from", logsanitize.Field(oldSlug), "to", logsanitize.Field(newSlug), "account", acct.ID)
+}
+
+// appUpdateUnavailable is the fallback refusal of an app update that failed
+// for a reason the customer cannot fix. A control-plane database that did
+// not answer in time gets its own detail and a Retry-After: Hunt 32 H32-56
+// saw "Briefly at capacity — could not update app" for a deadline exceeded
+// while the CP database was slow, which read like a quota.
+func appUpdateUnavailable(err error) *api.Problem {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return api.ErrCapacity("the control plane did not answer in time; the app was not changed, retry shortly").
+			WithHeader("Retry-After", "5")
+	}
+	return api.ErrCapacity("could not update app")
+}
+
+// writeFutureUsageMonth refuses a month that has not started. `billing usage
+// summary --month 2099-01` answered zero usage with "Included: 0 GB-hours",
+// an allowance no plan has, because no plan history reaches that month
+// (prod hunt r69).
+func writeFutureUsageMonth(w http.ResponseWriter, month time.Time, monthStr string) bool {
+	current := time.Now().UTC().Format("2006-01")
+	if month.Format("2006-01") <= current {
+		return false
+	}
+	api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+		"Bad month", fmt.Sprintf("month %s has not started; the latest month with usage is %s", monthStr, current)))
+	return true
+}
+
+// egressAllowlistParseError explains an entry that is not a CIDR prefix.
+func egressAllowlistParseError(raw string) error {
+	if addr, err := netip.ParseAddr(raw); err == nil {
+		bits := 32
+		if !addr.Is4() {
+			bits = 128
+		}
+		return fmt.Errorf("entries are CIDR prefixes; write %s/%d for one address", addr, bits)
+	}
+	return errors.New("entries are CIDR prefixes such as 203.0.113.0/24, not hostnames; names your app resolves are already reachable on the allowed ports")
 }

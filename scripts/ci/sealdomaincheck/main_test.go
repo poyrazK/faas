@@ -53,6 +53,26 @@ func TestOwnIdentity(t *testing.T) {
 	if d := sealDomainReaderTemplate("deploy/ansible/roles/seal_domains/templates/60-faas-seal-domain-outbound-writer.conf.j2"); d != "" {
 		t.Errorf("a writer template counted as a reader: %q", d)
 	}
+	for rel, want := range map[string]string{
+		"deploy/ansible/roles/seal_domains/templates/30-faas-seal-domain-schedd-contract.conf.j2": "faas-schedd",
+		"deploy/ansible/roles/seal_domains/templates/30-faas-seal-domain-edge-contract.conf.j2":   "",
+		"deploy/ansible/roles/seal_domains/templates/60-faas-seal-domain-outbound-reader.conf.j2": "",
+		"deploy/ansible/roles/other/templates/30-faas-seal-domain-schedd-contract.conf.j2":        "",
+	} {
+		if got := sealDomainContractTemplate(rel); got != want {
+			t.Errorf("sealDomainContractTemplate(%s) = %q, want %q", rel, got, want)
+		}
+	}
+	for rel, want := range map[string]string{
+		"deploy/ansible/roles/secretd_service/templates/50-faas-secretd.conf.j2":                     "faas-secretd",
+		"deploy/ansible/roles/gatewayd_internal_service/templates/50-faas-gatewayd-internal.conf.j2": "faas-gatewayd-internal",
+		"deploy/ansible/roles/secretd_service/templates/50-faas-vmmd.conf.j2":                        "",
+		"deploy/ansible/roles/other/templates/50-faas-secretd.conf.j2":                               "",
+	} {
+		if got := serviceRoleDropIn(rel); got != want {
+			t.Errorf("serviceRoleDropIn(%s) = %q, want %q", rel, got, want)
+		}
+	}
 }
 
 func TestCountLoaderCalls(t *testing.T) {
@@ -117,5 +137,19 @@ func TestCompare(t *testing.T) {
 	}
 	if len(compare(baseline, baseline)) != 0 {
 		t.Error("an exact baseline reported problems")
+	}
+}
+
+func TestRunFileDataKeyExceptionIsNarrow(t *testing.T) {
+	src := `package runfilestore
+func fileIdentity() { _, _ = age.ParseX25519Identity("delegated-object-key"); _, _ = secretbox.LoadHostKey("must-count") }
+func other() { _, _ = age.ParseX25519Identity("must-also-count") }
+`
+	f, err := parser.ParseFile(token.NewFileSet(), "keys.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countLoaderCalls(f) - countRunFileDataKeyParses(f); got != 2 {
+		t.Fatalf("exception hid credential loaders: %d", got)
 	}
 }

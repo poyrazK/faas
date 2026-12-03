@@ -21,13 +21,17 @@ import type { ObjectBucketNotifications } from '../models/ObjectBucketNotificati
 import type { ObjectBucketNotificationsRequest } from '../models/ObjectBucketNotificationsRequest.js';
 import type { ObjectBucketObjectLock } from '../models/ObjectBucketObjectLock.js';
 import type { ObjectBucketObjectLockRequest } from '../models/ObjectBucketObjectLockRequest.js';
+import type { ObjectBucketUploadCapacity } from '../models/ObjectBucketUploadCapacity.js';
 import type { ObjectBucketVersioning } from '../models/ObjectBucketVersioning.js';
 import type { ObjectBucketVersioningRequest } from '../models/ObjectBucketVersioningRequest.js';
 import type { ObjectCapacityReconciliation } from '../models/ObjectCapacityReconciliation.js';
 import type { ObjectDeletion } from '../models/ObjectDeletion.js';
 import type { ObjectDeletionRequest } from '../models/ObjectDeletionRequest.js';
 import type { ObjectEncryptionCapabilities } from '../models/ObjectEncryptionCapabilities.js';
+import type { ObjectLifecycleDeletionList } from '../models/ObjectLifecycleDeletionList.js';
+import type { ObjectLifecyclePreview } from '../models/ObjectLifecyclePreview.js';
 import type { ObjectLifecycleScan } from '../models/ObjectLifecycleScan.js';
+import type { ObjectLifecycleScanList } from '../models/ObjectLifecycleScanList.js';
 import type { ObjectLockCapabilities } from '../models/ObjectLockCapabilities.js';
 import type { ObjectMultipartPartList } from '../models/ObjectMultipartPartList.js';
 import type { ObjectMultipartPartSignRequest } from '../models/ObjectMultipartPartSignRequest.js';
@@ -53,6 +57,8 @@ import type { ObjectVersionList } from '../models/ObjectVersionList.js';
 import type { ObjectVersionProtection } from '../models/ObjectVersionProtection.js';
 import type { ObjectVersionRetentionRequest } from '../models/ObjectVersionRetentionRequest.js';
 import type { ObjectVersionRetentionResult } from '../models/ObjectVersionRetentionResult.js';
+import type { ObjectWorkloadCredentialRequest } from '../models/ObjectWorkloadCredentialRequest.js';
+import type { ObjectWorkloadCredentialResponse } from '../models/ObjectWorkloadCredentialResponse.js';
 import type { ObjectWriteReceipt } from '../models/ObjectWriteReceipt.js';
 import type { ObjectWriteReceiptList } from '../models/ObjectWriteReceiptList.js';
 import type { Problem } from '../models/Problem.js';
@@ -63,6 +69,7 @@ import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class StorageService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * List private object buckets and configured creation capabilities
    * storage:manage lists every bucket. storage:read/storage:write keys see only buckets with an explicit grant. Admin and dashboard sessions list every bucket.
@@ -78,7 +85,7 @@ export class StorageService {
      */
     slug: string,
   }): CancelablePromise<ObjectBucketList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets',
       path: {
@@ -119,9 +126,13 @@ export class StorageService {
        * Immutable app path mounted when public is true.
        */
       serve_at?: string;
+      /**
+       * Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.
+       */
+      object_lock?: boolean;
     },
   }): CancelablePromise<ObjectBucket | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets',
       path: {
@@ -146,7 +157,7 @@ export class StorageService {
      */
     slug: string,
   }): CancelablePromise<ObjectUploadRouteList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/upload-routes',
       path: {
@@ -171,7 +182,7 @@ export class StorageService {
     slug: string,
     requestBody: CreateObjectUploadRouteRequest,
   }): CancelablePromise<ObjectUploadRoute | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/upload-routes',
       path: {
@@ -200,7 +211,7 @@ export class StorageService {
      */
     route: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/upload-routes/{route}',
       path: {
@@ -228,7 +239,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}',
       path: {
@@ -257,7 +268,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketAccessGrantList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/access-grants',
       path: {
@@ -293,7 +304,7 @@ export class StorageService {
     key: string,
     requestBody: SetObjectBucketAccessGrantRequest,
   }): CancelablePromise<ObjectBucketAccessGrant | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/access-grants/{key}',
       path: {
@@ -329,7 +340,7 @@ export class StorageService {
      */
     key: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/access-grants/{key}',
       path: {
@@ -359,7 +370,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectS3CredentialList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/s3-credentials',
       path: {
@@ -390,7 +401,7 @@ export class StorageService {
     bucket: string,
     requestBody: CreateObjectS3CredentialRequest,
   }): CancelablePromise<Problem | ObjectS3CredentialSecret> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/s3-credentials',
       path: {
@@ -425,7 +436,7 @@ export class StorageService {
      */
     credential: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}',
       path: {
@@ -460,7 +471,7 @@ export class StorageService {
      */
     credential: string,
   }): CancelablePromise<ObjectS3CopySourceList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}/copy-sources',
       path: {
@@ -502,7 +513,7 @@ export class StorageService {
     source: string,
     requestBody: SetObjectS3CopySourceRequest,
   }): CancelablePromise<ObjectS3CopySource | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}/copy-sources/{source}',
       path: {
@@ -544,7 +555,7 @@ export class StorageService {
      */
     source: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}/copy-sources/{source}',
       path: {
@@ -557,7 +568,7 @@ export class StorageService {
   }
   /**
    * List compute bindings for a bucket
-   * Requires storage:manage or admin. Secret values are never returned; only the sealed app-secret names are listed.
+   * Requires storage:read, storage:manage or admin. Secret values are never returned; only the sealed app-secret names are listed.
    * @returns ObjectStorageComputeBindingList Active compute bindings; Cache-Control no-store
    * @returns Problem Binding listing denied or its bucket is unavailable
    * @throws ApiError
@@ -575,7 +586,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectStorageComputeBindingList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/compute-bindings',
       path: {
@@ -606,7 +617,7 @@ export class StorageService {
     bucket: string,
     requestBody: CreateObjectStorageComputeBindingRequest,
   }): CancelablePromise<Problem | ObjectStorageComputeBinding> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/compute-bindings',
       path: {
@@ -641,7 +652,7 @@ export class StorageService {
      */
     binding: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}',
       path: {
@@ -676,7 +687,7 @@ export class StorageService {
      */
     binding: string,
   }): CancelablePromise<ObjectStorageComputeBinding | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate',
       path: {
@@ -687,8 +698,37 @@ export class StorageService {
     });
   }
   /**
+   * Read the available upload capacity for a bucket
+   * Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Upload capacity snapshot with Cache-Control no-store
+   * @returns Problem Bucket unavailable or access denied
+   * @throws ApiError
+   */
+  public static getObjectBucketUploadCapacity({
+    slug,
+    bucket,
+  }: {
+    /**
+     * Slug of the application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket to check for available capacity.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
    * List objects with opaque cursor pagination
-   * Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket.
+   * Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket. An environment branch's bucket lists as the branch reads it, its own objects over its parent bucket's, keys it deleted hidden; each parent object has from_parent.
    * @returns any One page, not a bucket-wide usage or billing total
    * @returns Problem Invalid request, access denied, bucket unavailable, or provider error
    * @throws ApiError
@@ -725,10 +765,15 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
+      /**
+       * In an environment branch's bucket, the object is read from the parent environment's bucket.
+       */
+      from_parent?: boolean;
     }>;
     next_cursor?: string;
   } | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects',
       path: {
@@ -766,7 +811,7 @@ export class StorageService {
      */
     key: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects',
       path: {
@@ -808,7 +853,7 @@ export class StorageService {
      */
     versionId?: string,
   }): CancelablePromise<ObjectTaggingResult | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/tags',
       path: {
@@ -853,7 +898,7 @@ export class StorageService {
      */
     versionId?: string,
   }): CancelablePromise<ObjectTaggingResult | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/tags',
       path: {
@@ -898,7 +943,7 @@ export class StorageService {
      */
     versionId?: string,
   }): CancelablePromise<ObjectTaggingResult | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/tags',
       path: {
@@ -956,7 +1001,7 @@ export class StorageService {
      */
     versionIdMarker?: string,
   }): CancelablePromise<ObjectVersionList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/versions',
       path: {
@@ -1002,7 +1047,7 @@ export class StorageService {
      */
     versionId: string,
   }): CancelablePromise<ObjectVersionDeleteResult | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/versions',
       path: {
@@ -1037,7 +1082,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectDeletionRequest,
   }): CancelablePromise<ObjectDeletion | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/deletions',
       path: {
@@ -1073,7 +1118,7 @@ export class StorageService {
      */
     deletion: string,
   }): CancelablePromise<ObjectDeletion | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/deletions/{deletion}',
       path: {
@@ -1103,7 +1148,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectEncryptionCapabilities | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/encryption-capabilities',
       path: {
@@ -1132,7 +1177,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketEncryption | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/encryption',
       path: {
@@ -1163,7 +1208,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectBucketEncryptionRequest,
   }): CancelablePromise<Problem | ObjectBucketEncryption> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/encryption',
       path: {
@@ -1194,7 +1239,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<Problem | ObjectBucketEncryption> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/encryption',
       path: {
@@ -1223,7 +1268,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketCORS | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/cors',
       path: {
@@ -1254,7 +1299,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectBucketCORSRequest,
   }): CancelablePromise<ObjectBucketCORS | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/cors',
       path: {
@@ -1284,7 +1329,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/cors',
       path: {
@@ -1323,7 +1368,7 @@ export class StorageService {
      */
     versionId: string,
   }): CancelablePromise<ObjectVersionRetentionResult | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/protection/retention',
       path: {
@@ -1368,7 +1413,7 @@ export class StorageService {
     versionId: string,
     requestBody: ObjectVersionRetentionRequest,
   }): CancelablePromise<ObjectVersionProtection | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/protection/retention',
       path: {
@@ -1413,7 +1458,7 @@ export class StorageService {
      */
     versionId: string,
   }): CancelablePromise<ObjectVersionLegalHoldResult | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/protection/legal-hold',
       path: {
@@ -1458,7 +1503,7 @@ export class StorageService {
     versionId: string,
     requestBody: ObjectVersionLegalHoldRequest,
   }): CancelablePromise<ObjectVersionProtection | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/objects/protection/legal-hold',
       path: {
@@ -1498,7 +1543,7 @@ export class StorageService {
      */
     operation: string,
   }): CancelablePromise<ObjectVersionProtection | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/protection-operations/{operation}',
       path: {
@@ -1528,7 +1573,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectLockCapabilities | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/object-lock-capabilities',
       path: {
@@ -1557,7 +1602,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketObjectLock | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/object-lock',
       path: {
@@ -1588,7 +1633,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectBucketObjectLockRequest,
   }): CancelablePromise<Problem | ObjectBucketObjectLock> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/object-lock',
       path: {
@@ -1619,7 +1664,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketVersioning | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/versioning',
       path: {
@@ -1650,7 +1695,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectBucketVersioningRequest,
   }): CancelablePromise<Problem | ObjectBucketVersioning> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/versioning',
       path: {
@@ -1691,7 +1736,7 @@ export class StorageService {
     bucket: string,
     requestBody: ReconcileObjectStorageComputeTriggersRequest,
   }): CancelablePromise<ObjectBucketNotifications | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/compute-triggers',
       path: {
@@ -1727,7 +1772,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketNotifications | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/notifications',
       path: {
@@ -1758,7 +1803,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectBucketNotificationsRequest,
   }): CancelablePromise<ObjectBucketNotifications | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/notifications',
       path: {
@@ -1789,7 +1834,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketNotifications | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/notifications',
       path: {
@@ -1818,7 +1863,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketLifecycle | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle',
       path: {
@@ -1849,7 +1894,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectBucketLifecycleRequest,
   }): CancelablePromise<ObjectBucketLifecycle | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle',
       path: {
@@ -1880,12 +1925,88 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketLifecycle | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle',
       path: {
         'slug': slug,
         'bucket': bucket,
+      },
+    });
+  }
+  /**
+   * Preview expiration and incomplete multipart cleanup for draft bucket rules
+   * Requires storage manage scope and bucket read and write grants. Evaluates enabled expiration rules against a bounded provider listing and multipart abort rules against a bounded page of owned active uploads. Abort-only previews do not contact the provider. Changes no bucket data, uploads, reservations, policy, cleanup journals or version references. Observations may change before cleanup runs.
+   * @returns ObjectLifecyclePreview Object expiration and multipart abort eligibility and preview completeness
+   * @returns Problem Invalid draft, denied access, unavailable provider metadata or unsettled versioning
+   * @throws ApiError
+   */
+  public static previewObjectBucketLifecycle({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * Slug of the application whose bucket rules are being previewed.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket used to evaluate the draft rules.
+     */
+    bucket: string,
+    requestBody: ObjectBucketLifecycleRequest,
+  }): CancelablePromise<ObjectLifecyclePreview | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/preview',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List recent lifecycle scans and cleanup outcomes
+   * Requires storage manage scope and the bucket write grant. Returns retained history newest first without contacting the storage provider. Discovery progress, object deletion outcomes, and verified multipart aborts update independently. Available while ingress is disabled.
+   * @returns ObjectLifecycleScanList Lifecycle scan history
+   * @returns Problem History access denied or invalid pagination
+   * @throws ApiError
+   */
+  public static listObjectLifecycleScans({
+    slug,
+    bucket,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * App requesting lifecycle discovery.
+     */
+    slug: string,
+    /**
+     * Bucket requesting due lifecycle discovery.
+     */
+    bucket: string,
+    /**
+     * Maximum number of scan summaries in a page.
+     */
+    limit?: number,
+    /**
+     * Use next_cursor from this bucket's previous page.
+     */
+    cursor?: string,
+  }): CancelablePromise<ObjectLifecycleScanList | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      query: {
+        'limit': limit,
+        'cursor': cursor,
       },
     });
   }
@@ -1909,7 +2030,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<Problem | ObjectLifecycleScan> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans',
       path: {
@@ -1943,13 +2064,74 @@ export class StorageService {
      */
     scan: string,
   }): CancelablePromise<ObjectLifecycleScan | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}',
       path: {
         'slug': slug,
         'bucket': bucket,
         'scan': scan,
+      },
+    });
+  }
+  /**
+   * List recorded object and version deletions for a lifecycle scan
+   * Requires storage manage scope and both bucket read and write grants. Returns retained receipts in object key and receipt ID order without contacting the storage provider. Available while ingress is disabled.
+   * @returns ObjectLifecycleDeletionList Recorded lifecycle deletion receipts
+   * @returns Problem Scan access denied, scan not found, or invalid pagination or filters
+   * @throws ApiError
+   */
+  public static listObjectLifecycleDeletions({
+    slug,
+    bucket,
+    scan,
+    prefix,
+    outcome,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * Slug of the application that owns the recorded lifecycle scan.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket whose deletion receipts are requested.
+     */
+    bucket: string,
+    /**
+     * Identifier of the scan that recorded the deletion receipts.
+     */
+    scan: string,
+    /**
+     * Literal key prefix of at most 1024 UTF-8 bytes.
+     */
+    prefix?: string,
+    /**
+     * Return only deletion receipts in the specified state.
+     */
+    outcome?: 'pending' | 'deferred' | 'completed' | 'failed',
+    /**
+     * Maximum number of deletion receipts in a page.
+     */
+    limit?: number,
+    /**
+     * Use next_cursor from the previous page with the same scan and filters.
+     */
+    cursor?: string,
+  }): CancelablePromise<ObjectLifecycleDeletionList | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'scan': scan,
+      },
+      query: {
+        'prefix': prefix,
+        'outcome': outcome,
+        'limit': limit,
+        'cursor': cursor,
       },
     });
   }
@@ -1973,7 +2155,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<Problem | ObjectCapacityReconciliation> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations',
       path: {
@@ -2007,7 +2189,7 @@ export class StorageService {
      */
     reconciliation: string,
   }): CancelablePromise<ObjectCapacityReconciliation | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations/{reconciliation}',
       path: {
@@ -2042,7 +2224,7 @@ export class StorageService {
      */
     reconciliation: string,
   }): CancelablePromise<ObjectCapacityReconciliation | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations/{reconciliation}',
       path: {
@@ -2087,7 +2269,7 @@ export class StorageService {
      */
     cursor?: string,
   }): CancelablePromise<ObjectWriteReceiptList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/write-receipts',
       path: {
@@ -2126,7 +2308,7 @@ export class StorageService {
      */
     receipt: string,
   }): CancelablePromise<ObjectWriteReceipt | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/write-receipts/{receipt}',
       path: {
@@ -2165,7 +2347,7 @@ export class StorageService {
     bucket: string,
     requestBody: ObjectSignRequest,
   }): CancelablePromise<ObjectSignedRequest | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/signed-url',
       path: {
@@ -2206,7 +2388,7 @@ export class StorageService {
      */
     cursor?: string,
   }): CancelablePromise<ObjectMultipartUploadList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/multipart-uploads',
       path: {
@@ -2223,9 +2405,10 @@ export class StorageService {
    * Start or recover a resumable multipart upload
    * Requires storage:write or admin and a matching bucket grant. Gregale
    * reserves the complete declared size before creating billable provider
-   * parts. A retry with the same live bucket/key, size, and content type
-   * returns the existing session; conflicting parameters return 409. The
-   * provider upload ID remains private. Sessions expire after 24 hours.
+   * parts. A retry with the same live bucket/key, size, content type and
+   * optional resume fingerprint returns the existing session. A different
+   * or missing fingerprint on a bound upload returns 409. The provider
+   * upload ID remains private. Sessions expire after 24 hours.
    *
    * @returns ObjectMultipartUpload Existing compatible live session returned
    * @returns Problem Invalid request, stale accounting, capacity limit, access denial, or provider failure
@@ -2246,7 +2429,7 @@ export class StorageService {
     bucket: string,
     requestBody: CreateObjectMultipartUploadRequest,
   }): CancelablePromise<ObjectMultipartUpload | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/multipart-uploads',
       path: {
@@ -2292,7 +2475,7 @@ export class StorageService {
      */
     limit?: number,
   }): CancelablePromise<ObjectMultipartPartList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/multipart-uploads/{upload}/parts',
       path: {
@@ -2331,7 +2514,7 @@ export class StorageService {
      */
     upload: string,
   }): CancelablePromise<ObjectMultipartUpload | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/buckets/{bucket}/multipart-uploads/{upload}',
       path: {
@@ -2365,7 +2548,7 @@ export class StorageService {
      */
     upload: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/buckets/{bucket}/multipart-uploads/{upload}',
       path: {
@@ -2415,7 +2598,7 @@ export class StorageService {
     part: number,
     requestBody: ObjectMultipartPartSignRequest,
   }): CancelablePromise<ObjectSignedRequest | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/multipart-uploads/{upload}/parts/{part}/signed-url',
       path: {
@@ -2432,9 +2615,10 @@ export class StorageService {
    * Assemble all uploaded parts into the final object
    * Requires storage:write or admin and a matching bucket grant. Supply one
    * ETag for every part in ascending order. Completion intent is persisted
-   * before contacting the provider and recovered after crashes. An identical
-   * retry after completion returns the completed session without repeating
-   * the provider operation.
+   * before contacting the provider and recovered after crashes. The same
+   * destination condition supplied at initiation applies on every attempt.
+   * An identical retry returns the stored receipt or the same terminal
+   * failure without repeating the provider operation.
    *
    * @returns ObjectMultipartUpload Object completed; Cache-Control no-store
    * @returns Problem Invalid/missing parts, expired or conflicting session, access denial, or provider failure
@@ -2460,7 +2644,7 @@ export class StorageService {
     upload: string,
     requestBody: CompleteObjectMultipartUploadRequest,
   }): CancelablePromise<ObjectMultipartUpload | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/buckets/{bucket}/multipart-uploads/{upload}/complete',
       path: {
@@ -2480,9 +2664,52 @@ export class StorageService {
    * @throws ApiError
    */
   public static getObjectStorageUsage(): CancelablePromise<ObjectStorageUsageResponse | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/account/object-storage-usage',
+    });
+  }
+  /**
+   * Trade a binding token for a one-hour S3 credential on a granted bucket.
+   * Called by guest-init's loopback credential endpoint, not by customer
+   * code. A live production instance presents its gregale:bindings
+   * workload token and names a bucket its app's gregale.yaml `uses:`
+   * grants (or omits the bucket when it holds exactly one bucket grant).
+   * The answer is the AWS container credential shape, limited to the
+   * grant's access and key prefix, and expires within the hour. Each
+   * instance holds at most 8 live credentials per bucket. Gated by the
+   * cross_app_bindings platform flag (off: 404).
+   *
+   * @returns ObjectWorkloadCredentialResponse The credential.
+   * @throws ApiError
+   */
+  public static workloadObjectCredentialIssue({
+    requestBody,
+  }: {
+    requestBody: ObjectWorkloadCredentialRequest,
+  }): CancelablePromise<ObjectWorkloadCredentialResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/workload/object-storage/credentials',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
     });
   }
   /**
@@ -2505,7 +2732,7 @@ export class StorageService {
      */
     slug: string,
   }): CancelablePromise<ObjectBucketList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets',
       path: {
@@ -2552,9 +2779,13 @@ export class StorageService {
        * Create a bucket for an organization application. Immutable app path mounted when public is true.
        */
       serve_at?: string;
+      /**
+       * Create a bucket for an organization application. Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.
+       */
+      object_lock?: boolean;
     },
   }): CancelablePromise<ObjectBucket | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets',
       path: {
@@ -2589,7 +2820,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}',
       path: {
@@ -2624,7 +2855,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectBucketAccessGrantList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants',
       path: {
@@ -2666,7 +2897,7 @@ export class StorageService {
     key: string,
     requestBody: SetObjectBucketAccessGrantRequest,
   }): CancelablePromise<ObjectBucketAccessGrant | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}',
       path: {
@@ -2708,7 +2939,7 @@ export class StorageService {
      */
     key: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}',
       path: {
@@ -2744,7 +2975,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectS3CredentialList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials',
       path: {
@@ -2781,7 +3012,7 @@ export class StorageService {
     bucket: string,
     requestBody: CreateObjectS3CredentialRequest,
   }): CancelablePromise<Problem | ObjectS3CredentialSecret> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials',
       path: {
@@ -2822,7 +3053,7 @@ export class StorageService {
      */
     credential: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}',
       path: {
@@ -2858,7 +3089,7 @@ export class StorageService {
      */
     bucket: string,
   }): CancelablePromise<ObjectStorageComputeBindingList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings',
       path: {
@@ -2895,7 +3126,7 @@ export class StorageService {
     bucket: string,
     requestBody: CreateObjectStorageComputeBindingRequest,
   }): CancelablePromise<Problem | ObjectStorageComputeBinding> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings',
       path: {
@@ -2936,7 +3167,7 @@ export class StorageService {
      */
     binding: string,
   }): CancelablePromise<Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}',
       path: {
@@ -2977,7 +3208,7 @@ export class StorageService {
      */
     binding: string,
   }): CancelablePromise<ObjectStorageComputeBinding | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate',
       path: {
@@ -2985,6 +3216,41 @@ export class StorageService {
         'slug': slug,
         'bucket': bucket,
         'binding': binding,
+      },
+    });
+  }
+  /**
+   * Read the upload capacity of an organization bucket
+   * Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Organization bucket capacity snapshot with Cache-Control no-store
+   * @returns Problem Organization bucket unavailable or caller lacks access
+   * @throws ApiError
+   */
+  public static getOrgObjectBucketUploadCapacity({
+    organization,
+    slug,
+    bucket,
+  }: {
+    /**
+     * Organization that owns the application and its storage catalog.
+     */
+    organization: string,
+    /**
+     * Slug of the organization application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the organization bucket whose upload capacity is requested.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'bucket': bucket,
       },
     });
   }
@@ -3032,10 +3298,11 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
     }>;
     next_cursor?: string;
   } | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/objects',
       path: {
@@ -3065,7 +3332,7 @@ export class StorageService {
      */
     organization: string,
   }): CancelablePromise<ObjectStorageUsageResponse | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/object-storage-usage',
       path: {

@@ -22,10 +22,13 @@ func (w *Worker) restore(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 			AccountID: sw.AccountID, SourceDatabaseID: sw.SourceDatabaseID, Name: sw.TargetName, PointInTime: sw.RestorePoint, WithinLimit: true})
 		switch {
 		case err == nil:
+			if !target.RestoreSlotUntil.IsZero() {
+				return w.beginAbort(sw, codeDatabaseLimit, "The restored copy is temporary and cannot become the app's live database. Free room under the plan's database limit, then try again.")
+			}
 			sw.TargetDatabaseID = target.ID
 		case errors.Is(err, managedpostgres.ErrQuotaExceeded):
 			return w.beginAbort(sw, codeDatabaseLimit, "The restored copy does not fit inside the plan's database limit, and a switch's copy cannot use the restore slot because it becomes the app's database. "+
-				"Delete a database you no longer need or upgrade the plan, then roll back again.")
+				"Delete a database you no longer need or upgrade the plan, then try again.")
 		case errors.Is(err, managedpostgres.ErrProvisioningClosed):
 			return w.beginAbort(sw, codeProvisioningClosed, "Managed PostgreSQL provisioning is not open for this account.")
 		case errors.Is(err, managedpostgres.ErrInvalid):
@@ -43,6 +46,9 @@ func (w *Worker) restore(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 	target, err := w.Databases.Get(ctx, sw.AccountID, sw.TargetDatabaseID)
 	if err != nil {
 		return w.retry(sw, errorCode(err))
+	}
+	if !target.RestoreSlotUntil.IsZero() {
+		return w.beginAbort(sw, codeDatabaseLimit, "The restored copy is temporary and cannot become the app's live database. Free room under the plan's database limit, then try again.")
 	}
 	switch target.State {
 	case managedpostgres.StateReady:
@@ -64,6 +70,9 @@ func (w *Worker) stage(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 			Scope: sw.Scope, SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID})
 		switch {
 		case err == nil:
+			if sw.MigrationOperationID != "" && c.ID != sw.ID {
+				return w.beginAbort(sw, codeStagingFailed, "Another cutover already owns the app environment.")
+			}
 			sw.CutoverID = c.ID
 		case errors.Is(err, managedpostgres.ErrProvisioningClosed):
 			return w.beginAbort(sw, codeProvisioningClosed, "Managed PostgreSQL provisioning is not open for this account.")
@@ -76,6 +85,12 @@ func (w *Worker) stage(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 	c, err := w.Cutovers.Get(ctx, sw.AccountID, sw.CutoverID)
 	if err != nil {
 		return w.retry(sw, errorCode(err))
+	}
+	if sw.MigrationOperationID != "" && (c.State == managedpostgres.CutoverPrepared ||
+		c.State == managedpostgres.CutoverVerifying || c.State == managedpostgres.CutoverVerified) {
+		if next, done := w.sealMigrationTarget(ctx, sw, c); !done {
+			return next
+		}
 	}
 	switch c.State {
 	case managedpostgres.CutoverPrepared:
@@ -241,6 +256,9 @@ func (w *Worker) switchOver(ctx context.Context, sw state.DatabaseSwitch) state.
 	if c.State == managedpostgres.CutoverActivated {
 		return w.activated(sw)
 	}
+	if w.migrationActivationExpired(sw) {
+		return w.abortExpiredMigration(sw)
+	}
 	if c.State == managedpostgres.CutoverVerifying || (c.State == managedpostgres.CutoverVerified && !c.VerificationFresh(w.now())) {
 		if c.State == managedpostgres.CutoverVerified {
 			if _, err := w.Cutovers.Verify(ctx, sw.AccountID, sw.CutoverID); err != nil {
@@ -248,6 +266,11 @@ func (w *Worker) switchOver(ctx context.Context, sw state.DatabaseSwitch) state.
 			}
 		}
 		return w.wait(sw)
+	}
+	if sw.MigrationOperationID != "" {
+		if next, done := w.sealMigrationTarget(ctx, sw, c); !done {
+			return next
+		}
 	}
 	_, err = w.Cutovers.Activate(ctx, managedpostgres.CutoverActivation{AccountID: sw.AccountID, CutoverID: sw.CutoverID,
 		FencedAt: *sw.FencedAt, LiveDeploymentID: sw.TargetDeploymentID, Now: w.now()})
@@ -271,6 +294,22 @@ func (w *Worker) switchOver(ctx context.Context, sw state.DatabaseSwitch) state.
 	return sw
 }
 
+func (w *Worker) sealMigrationTarget(ctx context.Context, sw state.DatabaseSwitch, c managedpostgres.Cutover) (state.DatabaseSwitch, bool) {
+	if w.MigrationTargets == nil {
+		return w.beginAbort(sw, "migration_seal_unavailable", "The native target cannot be sealed on this platform."), false
+	}
+	if _, err := w.currentLease(ctx, sw); err != nil {
+		return sw, false
+	}
+	if err := w.MigrationTargets.SealMigrationTarget(ctx, c, sw.MigrationOperationID); err != nil {
+		if errors.Is(err, managedpostgres.ErrUnsupported) || errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrInvalid) {
+			return w.beginAbort(sw, "migration_seal_refused", "The source endpoint, verification receipt, or native target could not be matched. Keep source writers paused and check migration status."), false
+		}
+		return w.retry(sw, "migration_seal_"+errorCode(err)), false
+	}
+	return sw, true
+}
+
 func (w *Worker) activated(sw state.DatabaseSwitch) state.DatabaseSwitch {
 	at := w.now()
 	sw.ActivatedAt = &at
@@ -278,7 +317,8 @@ func (w *Worker) activated(sw state.DatabaseSwitch) state.DatabaseSwitch {
 }
 
 // switchRelease makes the target live while the app is fenced. It checks
-// that the release recorded at request time still serves.
+// that the release recorded at request time still serves. A switch that
+// keeps its release targets that release, so it only checks.
 func (w *Worker) switchRelease(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
 	live, err := w.Releases.LiveDeploymentForScope(ctx, sw.AppID, sw.Scope)
 	if err != nil && !errors.Is(err, state.ErrNotFound) {
@@ -305,7 +345,7 @@ func (w *Worker) switchRelease(ctx context.Context, sw state.DatabaseSwitch) sta
 			}
 		}
 		if target.Status == state.DeploySuperseded || (target.Status == state.DeployLive && target.TrafficPercent == 0) {
-			if _, err := w.Releases.PrepareDeploymentRollback(state.WithExpectedRollbackCurrent(ctx, sw.FromDeploymentID), sw.AppID, sw.TargetDeploymentID); err != nil {
+			if _, err := w.prepareRelease(ctx, sw, sw.TargetDeploymentID, sw.FromDeploymentID); err != nil {
 				return w.beginAbort(sw, codeReleaseSwitchFailed, "The rollback target could not be prepared: "+errorCode(err)+".")
 			}
 		}
@@ -320,10 +360,26 @@ func (w *Worker) switchRelease(ctx context.Context, sw state.DatabaseSwitch) sta
 	return sw
 }
 
-// resume invalidates the app's snapshots and lifts the fence, then revokes
-// the source bindings' provider credentials while the app already serves.
+// resume invalidates the app's snapshots and lifts admission fences. A
+// migration also revokes its retired credentials before opening the target.
 // Every step is idempotent, so a crash or a provider error repeats them.
 func (w *Worker) resume(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
+	if sw.MigrationOperationID != "" {
+		if _, err := w.currentLease(ctx, sw); err != nil {
+			return sw
+		}
+		if w.MigrationTargets == nil {
+			return w.retry(sw, "migration_open_unavailable")
+		}
+		// After the durable binding switch, revoke the retired source
+		// credentials before lifting either target or app admission.
+		if err := w.Cutovers.RevokeRetiredSources(ctx, sw.AccountID, sw.CutoverID); err != nil {
+			return w.retry(sw, "source_revoke_"+errorCode(err))
+		}
+		if err := w.MigrationTargets.OpenMigrationTarget(ctx, sw.AccountID, sw.CutoverID, sw.TargetDatabaseID, sw.MigrationOperationID); err != nil {
+			return w.retry(sw, "migration_open_"+errorCode(err))
+		}
+	}
 	if w.InvalidateSnapshots != nil {
 		if err := w.InvalidateSnapshots(ctx, sw.AppID); err != nil {
 			return w.retry(sw, errorCode(err))
@@ -334,6 +390,9 @@ func (w *Worker) resume(ctx context.Context, sw state.DatabaseSwitch) state.Data
 	}
 	if w.AppChanged != nil && sw.LastErrorCode == "" {
 		w.AppChanged(ctx, sw.AppID)
+	}
+	if sw.MigrationOperationID != "" {
+		return w.finish(sw, state.DatabaseSwitchCompleted)
 	}
 	if err := w.Cutovers.RevokeRetiredSources(ctx, sw.AccountID, sw.CutoverID); err != nil {
 		// The app serves; only the old credentials wait. Keep retrying.
@@ -359,12 +418,22 @@ func (w *Worker) resume(ctx context.Context, sw state.DatabaseSwitch) state.Data
 func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
 	var c managedpostgres.Cutover
 	var cutoverErr error
-	if sw.CutoverID != "" {
-		c, cutoverErr = w.Cutovers.Get(ctx, sw.AccountID, sw.CutoverID)
+	cutoverID := sw.CutoverID
+	recoveringCutover := cutoverID == "" && sw.MigrationOperationID != ""
+	if recoveringCutover {
+		// Preparation and the guest seal may commit before the switch save.
+		cutoverID = sw.ID
+	}
+	if cutoverID != "" {
+		c, cutoverErr = w.Cutovers.Get(ctx, sw.AccountID, cutoverID)
 		if cutoverErr != nil && !errors.Is(cutoverErr, managedpostgres.ErrNotFound) {
 			return w.retry(sw, errorCode(cutoverErr))
 		}
-		if cutoverErr == nil && c.State == managedpostgres.CutoverActivated {
+		if recoveringCutover && cutoverErr == nil && c.ID == sw.ID && c.AccountID == sw.AccountID &&
+			c.AppID == sw.AppID && c.Scope == sw.Scope && c.Source.ID == sw.SourceDatabaseID && c.Target.ID == sw.TargetDatabaseID {
+			sw.CutoverID = c.ID
+		}
+		if sw.CutoverID != "" && cutoverErr == nil && c.State == managedpostgres.CutoverActivated {
 			if err := w.restoreTarget(ctx, sw); err != nil {
 				return w.retry(sw, errorCode(err))
 			}
@@ -375,13 +444,15 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 	// A promotion can commit before its reply (or our progress save) is
 	// lost. Once we fenced the app, reconcile traffic rather than using the
 	// checkpoint as proof that the code change did not happen.
-	if sw.FencedAt != nil && sw.FromDeploymentID != "" {
+	// A switch that keeps its release never changed the code, so there is
+	// no release to put back (ADR-20261023181931 amendment 3).
+	if sw.FencedAt != nil && sw.FromDeploymentID != "" && !sw.KeepsRelease() {
 		live, err := w.Releases.LiveDeploymentForScope(ctx, sw.AppID, sw.Scope)
 		if err != nil && !errors.Is(err, state.ErrNotFound) {
 			return w.retry(sw, errorCode(err))
 		}
 		if live.ID == sw.TargetDeploymentID {
-			if _, err := w.Releases.PrepareDeploymentRollback(state.WithExpectedRollbackCurrent(ctx, sw.TargetDeploymentID), sw.AppID, sw.FromDeploymentID); err != nil &&
+			if _, err := w.prepareRelease(ctx, sw, sw.FromDeploymentID, sw.TargetDeploymentID); err != nil &&
 				!errors.Is(err, state.ErrRollbackTargetAlreadyLive) {
 				return w.retry(sw, errorCode(err))
 			}
@@ -398,6 +469,17 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 		}
 		return w.wait(sw)
 	}
+	if sw.MigrationOperationID != "" && sw.CutoverID != "" && w.MigrationTargets != nil {
+		// Only unwind the guest's seal after cancellation won the
+		// catalog race against the binding commit.
+		if _, err := w.currentLease(ctx, sw); err != nil {
+			return sw
+		}
+		if err := w.MigrationTargets.AbortMigrationTarget(ctx, sw.AccountID, sw.CutoverID, sw.TargetDatabaseID, sw.MigrationOperationID); err != nil &&
+			!errors.Is(err, managedpostgres.ErrNotFound) && !errors.Is(err, managedpostgres.ErrUnsupported) {
+			return w.retry(sw, "migration_abort_"+errorCode(err))
+		}
+	}
 	if sw.FailureCode == codeCancelled {
 		return w.finish(sw, state.DatabaseSwitchCancelled)
 	}
@@ -408,7 +490,7 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 // rolled the release back before it saw the activation commit. Activation
 // leaves the fence in place, so no instance served the previous release.
 func (w *Worker) restoreTarget(ctx context.Context, sw state.DatabaseSwitch) error {
-	if sw.FencedAt == nil || sw.FromDeploymentID == "" {
+	if sw.FencedAt == nil || sw.FromDeploymentID == "" || sw.KeepsRelease() {
 		return nil
 	}
 	live, err := w.Releases.LiveDeploymentForScope(ctx, sw.AppID, sw.Scope)
@@ -418,7 +500,7 @@ func (w *Worker) restoreTarget(ctx context.Context, sw state.DatabaseSwitch) err
 	if live.ID != sw.FromDeploymentID {
 		return nil
 	}
-	if _, err := w.Releases.PrepareDeploymentRollback(state.WithExpectedRollbackCurrent(ctx, sw.FromDeploymentID), sw.AppID, sw.TargetDeploymentID); err != nil &&
+	if _, err := w.prepareRelease(ctx, sw, sw.TargetDeploymentID, sw.FromDeploymentID); err != nil &&
 		!errors.Is(err, state.ErrRollbackTargetAlreadyLive) {
 		return err
 	}

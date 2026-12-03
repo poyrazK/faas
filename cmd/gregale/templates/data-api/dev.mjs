@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { randomBytes, createHash } from 'node:crypto'
 import http from 'node:http'
 import { readFile, writeFile, rename, unlink, mkdir, lstat, readdir, open } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { constants, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -14,20 +14,30 @@ import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } from 'jose'
 import { runtimeConfig, acceptedContracts, servingContracts, limits } from './config.mjs'
 import { createServer, tokenVerifier } from './server.mjs'
 import { checkPublicRelations, checkPublicFunctions, loadRowSecurity } from './access.mjs'
-import { inspect, inspectBundle, generate, fingerprint } from './types.mjs'
-import { generateValidators, inputModel } from './type-render.mjs'
+import { inspect, inspectBundle, generate, fingerprint, warnNumericPrecision } from './types.mjs'
+import { generateValidators, inputModel, contractArtifactBytes, ContractOutputLimitError } from './type-render.mjs'
 
-export function developmentTypes(snapshot, metadata, validators) {
-  return validators ? generateValidators(snapshot, metadata) : generate(snapshot)
+export function developmentTypes(snapshot, metadata, validators, numericMode = 'number') {
+  if (validators && numericMode !== 'number') throw new Error('Lossless types and runtime input validators are separate outputs')
+  const hash = fingerprint(snapshot)
+  try {
+    return validators ? generateValidators(snapshot, metadata, hash, { outputBytes: contractArtifactBytes })
+      : generate(snapshot, hash, { numericMode, outputBytes: contractArtifactBytes })
+  } catch (error) {
+    if (error instanceof ContractOutputLimitError) throw new DevFailure(error.message)
+    throw error
+  }
 }
 import { migrate } from './migrate.mjs'
 import { requestStore } from './dev-requests.mjs'
 import { replayRequest, collectionScenarios } from './request-replay.mjs'
 import { inspector } from './dev-inspector.mjs'
+import { browserExample } from './dev-browser.mjs'
 import { permissions } from './rpc-permissions.mjs'
 import { loadDevProject, verifyProject, readLocalFile } from './dev-project.mjs'
 import { prepareRehearsal, checkUpgradeData, parseDataChecks, fixtureBinding } from './dev-upgrade.mjs'
-import { prepareAccessChecks, runAccessChecks } from './dev-access.mjs'
+import { prepareAccessChecks, runAccessChecks, validateWriteQualification } from './dev-access.mjs'
+import { inspectBehavior, compareBehavior, requireBehaviorReplays } from './behavior-contract.mjs'
 import { prepareExplain, plannerMetadata, explainRequests, printExplain, checkQueryBudgets } from './dev-explain.mjs'
 
 const execute = promisify(execFile)
@@ -43,14 +53,14 @@ async function readContract(path, required) {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       if (!(await file.stat()).isFile()) throw new DevFailure('Contract must be a regular file')
-      const buffer = Buffer.alloc(limits.outputBytes + 1)
+      const buffer = Buffer.alloc(contractArtifactBytes + 1)
       let length = 0
       while (length < buffer.length) {
         const { bytesRead } = await file.read(buffer, length, buffer.length - length, length)
         if (!bytesRead) break
         length += bytesRead
       }
-      if (length > limits.outputBytes) throw new DevFailure('Compatibility baseline exceeds the contract output limit')
+      if (length > contractArtifactBytes) throw new DevFailure('Compatibility baseline exceeds the contract output limit')
       return buffer.subarray(0, length).toString('utf8')
     } finally { await file.close() }
   } catch (error) {
@@ -94,7 +104,7 @@ function compatibilityReport(report, json) {
 export async function migrationSource(directory) {
   const hash = createHash('sha256')
   for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-    hash.update(JSON.stringify([entry.name, entry.isDirectory() ? 'directory' : createHash('sha256').update(await readFile(join(directory, entry.name))).digest('hex')]))
+    hash.update(JSON.stringify([entry.name, entry.isDirectory() ? 'directory' : createHash('sha256').update(await readLocalFile(join(directory, entry.name), 16 << 20)).digest('hex')]))
   }
   return hash.digest('hex')
 }
@@ -165,7 +175,7 @@ export async function run(options) {
   let project
   try { project = await loadDevProject(options) }
   catch (error) { throw new DevFailure(`Invalid development project: ${error.message}`) }
-  options = { ...options, output: project.output }
+  options = { ...options, output: project.output, numeric_mode: project.numericMode }
   if ((options.from_version || (options.fixture && !options.explain && !options.verify) || (options.data_check && !options.verify)) && !options.preview) throw new DevFailure('Upgrade options require migration preview.')
   let verificationContext
   if (options.verify) {
@@ -174,10 +184,16 @@ export async function run(options) {
       const access = options.access_checks ? await prepareAccessChecks(options.access_checks, project) : null
       if (!checks.length && !access) throw new Error("No assertions provided")
       const seedSQL = options.fixture ? await readLocalFile(options.fixture, limits.bodyBytes) : project.seedSQL
-      verificationContext = { checks, access, seedSQL, fixtureFingerprint: seedSQL === null ? null : fixtureBinding(seedSQL) }
-    } catch { throw new DevFailure('Invalid verification inputs; use a bounded version 1 check manifest and valid SQL fixture.') }
+      if (options.write_qualification && (!options.fixture || typeof seedSQL !== 'string' || !seedSQL.trim())) throw new Error('Write checks require an explicit synthetic SQL fixture.')
+      const writeQualification = options.write_qualification ? validateWriteQualification(access, project, options.write_qualification) : null
+      verificationContext = { checks, access, seedSQL, fixtureFingerprint: seedSQL === null ? null : fixtureBinding(seedSQL), writeQualification }
+    } catch { throw new DevFailure(options.write_qualification ? 'Invalid write-check inputs; use a reviewed version 4 manifest covering allowed and cross-subject denied writes on each requested operation and a valid synthetic fixture.' : 'Invalid verification inputs; use a bounded version 1 check manifest and valid SQL fixture.') }
   }
   const verification = options.verify ? { version: 1, command: 'data-api verify', status: 'failed', authorization: 'not_run', cleanup: 'not_run', checks: [] } : null
+  if (verificationContext?.writeQualification) {
+    verification.command = 'data-api write-check'
+    verification.write_qualification = { ...verificationContext.writeQualification, manifest_sha256: createHash('sha256').update(JSON.stringify(verificationContext.access)).digest('hex'), fixture_sha256: createHash('sha256').update(verificationContext.seedSQL).digest('hex') }
+  }
   let explainContext
   if (options.explain) {
     try { explainContext = await prepareExplain(options, project) }
@@ -301,7 +317,7 @@ export async function run(options) {
     const migrationDirectory = project.migrations
     const watchedSource = async () => (await migrationSource(migrationDirectory)) + (options.accepted_contracts ? createHash('sha256').update(await readContract(options.accepted_contracts, true)).digest('hex') : '')
     const initialSource = await watchedSource()
-    const applyMigrations = () => migrate(ownerURL, pathToFileURL(migrationDirectory + '/'))
+    const applyMigrations = () => migrate(ownerURL, pathToFileURL(migrationDirectory + '/'), { signal: controller.signal })
     const readLedger = async () => {
       const ledger = new pg.Client({ connectionString: ownerURL })
       try { await ledger.connect(); return (await ledger.query('SELECT version, name, checksum FROM gregale_migrations.applied ORDER BY version')).rows }
@@ -322,7 +338,7 @@ export async function run(options) {
     }
     if (options.from_version) {
       phase = 'source schema migrations'
-      await migrate(ownerURL, pathToFileURL(migrationDirectory + '/'), { through: options.from_version })
+      await migrate(ownerURL, pathToFileURL(migrationDirectory + '/'), { through: options.from_version, signal: controller.signal })
       preview.migrations = await readLedger()
       preview.upgrade.source_migrations = preview.migrations
       phase = 'source baseline verification'
@@ -374,10 +390,19 @@ export async function run(options) {
       DATA_API_ALLOWED_ORIGINS: 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3030,http://127.0.0.1:3030',
       ...(project.publicRead ? { DATA_API_PUBLIC_READ: project.publicRead } : {}), ...(project.publicRpc ? { DATA_API_PUBLIC_RPC: project.publicRpc } : {}),
       ...(project.allowWithoutRls ? { DATA_API_ALLOW_WITHOUT_RLS: project.allowWithoutRls } : {}) })
+    // The local server takes no public polling and restarts its engine on every
+    // reload: /healthz reports each check as it happens.
+    config.healthCacheMs = 0
     if (config.publicRead) {
       try { await checkPublicRelations(connection.toString(), config.publicRead) } catch (error) { throw new DevFailure(error.message) }
     }
     const bundle = await inspectBundle(connection.toString(), ['api'], { validators: true })
+    const reportNumericRisk = risks => {
+      if (project.numericMode !== 'number' || !risks.size) return
+      warnNumericPrecision(risks)
+      console.error('Use numeric_mode "exact" with a matching TypeScript client for full precision.')
+    }
+    reportNumericRisk(bundle.numericRisks)
     config.snapshot = bundle.snapshot
     config.functions = config.snapshot.functions
     config.rowSecurity = await loadRowSecurity(connection.toString(), ['api'])
@@ -408,9 +433,10 @@ export async function run(options) {
     const inspectorRules=(snapshot,metadata)=>{try{return inputModel(snapshot,metadata)}catch{return {tables:[],revision:fingerprint(snapshot),unavailable:true}}}
     let inspectorModel=inspectorRules(config.snapshot,bundle.metadata)
     let inspectorState = { status: 'starting', ready: false }
+    let example
     const browser = await inspector(() => inspectorState, join(options.directory, 'data-api.requests.json'), Object.keys(project.identities))
     server = http.createServer((req, res) => {
-      if (browser.handle(req, res)) return
+      if (browser.handle(req, res) || example?.handle(req, res)) return
       if (gateway) return gateway(req, res)
       res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify({ ready: false, code: 'local_schema_refresh_pending' }))
@@ -427,6 +453,25 @@ export async function run(options) {
       .setProtectedHeader({ alg: 'ES256' }).setIssuer(config.auth.issuer).setAudience(config.auth.audience).setExpirationTime('24h').sign(privateKey) }
     phase = 'required project authorization verification'
     await verifyProject(url, identities, project, AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]))
+    if (options.behavior_baseline || options.behavior_output) {
+      phase = 'authorization and RPC behavior comparison'
+      const current = await inspectBehavior(ownerURL, config.schemas, config.role)
+      const changes = options.behavior_baseline ? compareBehavior(JSON.parse(await readLocalFile(options.behavior_baseline, limits.outputBytes)), current) : []
+      let covered = true
+      if (changes.length) {
+        try {
+          const coverage = options.behavior_replays ? JSON.parse(await readLocalFile(options.behavior_replays)) : null
+          requireBehaviorReplays(changes, coverage, project.verification.scenarios)
+        } catch { covered = false }
+      }
+      if (options.json) console.log(JSON.stringify({ status: 'behavior', digest: current.digest, changes, replay_coverage: covered ? 'passed' : 'required', authorization_scenarios: project.verification.scenarios }))
+      else {
+        console.log(`Authorization/RPC behavior: ${changes.length} changed objects; replay coverage ${covered ? 'passed' : 'required'}.`)
+        for (const change of changes) console.log(`${change.change} ${JSON.stringify(change.id)}`)
+      }
+      if (!covered) throw new DevFailure('Behavior changes require valid --behavior-replays mappings to required authorization scenarios that passed in this run. Review the changed object IDs above.')
+      if (options.behavior_output) await atomicFile(options.behavior_output, JSON.stringify(current) + '\n', 0o600)
+    }
     previewPassed('authorization')
     if (verification) {
       verification.authorization = 'passed'
@@ -457,7 +502,7 @@ export async function run(options) {
     }
     previewStep = 'types'
     phase = options.check_types ? 'checking committed types' : 'writing generated types'
-    const generatedTypes = developmentTypes(config.snapshot, bundle.metadata, options.validators)
+    const generatedTypes = developmentTypes(config.snapshot, bundle.metadata, options.validators, options.numeric_mode)
     try {
       if (options.check_types) {
         let committedTypes
@@ -522,14 +567,19 @@ export async function run(options) {
     }
     phase = 'writing the private identity file'
     const inspectorURL = browser.url(url)
+    if (options.browser) {
+      await execute('npm', ['run', 'build:browser'], {cwd: join(options.directory, 'client'), signal: controller.signal, maxBuffer: 2 << 20})
+      example = await browserExample(options.directory, () => inspectorState, inspectorURL)
+    }
     const writeReceipt = async (status = 'ready', clientChecked = options.check) => {
       inspectorState = { url, fingerprint: config.fingerprint, snapshot: config.snapshot, input_model: inspectorModel, identities, status, client_checked: clientChecked, ready: Boolean(gateway), compatibility }
       await atomicFile(receipt, JSON.stringify({ ...inspectorState, snapshot: undefined, input_model: undefined, output: options.output, inspector_url: inspectorURL }, null, 2) + '\n', 0o600)
     }
     await writeReceipt()
+    if (example && !options.json) console.log(`Browser application: ${example.url}`)
     receiptWritten = true
     clearTimeout(startup)
-    if (options.json) console.log(JSON.stringify({ status: options.once ? 'verified' : 'ready', inspector_url: options.once ? null : inspectorURL, url, fingerprint: config.fingerprint, output: options.output, identities_file: options.once ? null : receipt, rls_verified: true, verification_scenarios: project.verification.scenarios, client_checked: options.check, types_checked: Boolean(options.check_types) }))
+    if (options.json) console.log(JSON.stringify({ status: options.once ? 'verified' : 'ready', inspector_url: options.once ? null : inspectorURL, ...(example?{browser_url:example.url}:{}), url, fingerprint: config.fingerprint, output: options.output, identities_file: options.once ? null : receipt, rls_verified: true, verification_scenarios: project.verification.scenarios, client_checked: options.check, types_checked: Boolean(options.check_types) }))
     else console.log(`Local Data API ready: ${url}\n${options.once ? '' : `Inspector: ${inspectorURL}\n`}Types: ${options.output}\n${options.once ? 'Local verification complete; removing disposable services.' : `Test identities (private file): ${receipt}\nCtrl-C removes the disposable database and identities.`}\n${project.legacy ? 'Alice/Bob RLS isolation verified.' : 'Required project authorization scenarios passed.'}`)
     const event = (status, detail) => {
       inspectorState = { ...inspectorState, status, detail, ready: Boolean(gateway) }
@@ -549,7 +599,7 @@ export async function run(options) {
       await permissions(ownerURL, { role: 'gregale_data_api', apply: true })
       controller.signal.throwIfAborted()
       phase = 'schema introspection'
-      const { snapshot, metadata } = await inspectBundle(connection.toString(), ['api'], { validators: true })
+      const { snapshot, metadata, numericRisks } = await inspectBundle(connection.toString(), ['api'], { validators: true })
       controller.signal.throwIfAborted()
       const nextConfig = { ...config, snapshot, functions: snapshot.functions, rowSecurity: await loadRowSecurity(connection.toString(), ['api']), fingerprint: fingerprint(snapshot), acceptedContracts: await readPolicy() }
       phase = 'accepted contracts'
@@ -574,7 +624,8 @@ export async function run(options) {
       } finally { candidate.closeAllConnections(); await new Promise(resolve => candidate.close(resolve)) }
       controller.signal.throwIfAborted()
       phase = 'writing generated types'
-      await atomicFile(options.output, developmentTypes(snapshot, metadata, options.validators), 0o644)
+      reportNumericRisk(numericRisks)
+      await atomicFile(options.output, developmentTypes(snapshot, metadata, options.validators, options.numeric_mode), 0o644)
       await acceptContract(snapshot)
       Object.assign(config, nextConfig)
       inspectorModel=inspectorRules(snapshot,metadata)
@@ -652,7 +703,9 @@ export async function run(options) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+let directInvocation = false
+try { directInvocation = Boolean(process.argv[1]) && (import.meta.url === pathToFileURL(process.argv[1]).href || import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) } catch {}
+if (directInvocation) {
   try { await run(JSON.parse(await readFile(process.argv[2], 'utf8'))) }
   catch (error) { console.error(error instanceof DevFailure ? error.message : 'Local Data API failed: check Node.js 22+ and the project options.'); process.exitCode = 1 }
 }

@@ -37,15 +37,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
+from ._async_request import AsyncRequestTransport, AsyncResponseTransport, ResponseObserver, RetryPolicy
 from ._rfc7807 import parse_problem, raise_for_problem
 from .idempotency import HEADER_NAME as IDEMPOTENCY_HEADER
 from .idempotency import current_idempotency_key, mint_idempotency_key
+from .release_context import GREGALE_ASYNC_HOP_HEADER, current_gregale_async_hop
 
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -103,7 +106,8 @@ def _retry_after_seconds(response: httpx.Response) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw)
+        delay = float(raw)
+        return delay if math.isfinite(delay) and delay >= 0 else None
     except ValueError:
         return None
 
@@ -114,8 +118,8 @@ class RetryTransport(httpx.BaseTransport):
     exponential backoff.
 
     `max_attempts=0` is a true identity (the wrapped transport runs
-    once). `backoff=0` retries with no inter-attempt sleep (useful
-    in tests).
+    once). Nonpositive backoff uses 100ms. At most eight retries are made,
+    with exponential delays capped at eight seconds.
     """
 
     def __init__(
@@ -125,8 +129,8 @@ class RetryTransport(httpx.BaseTransport):
         backoff: float = 0.5,
     ) -> None:
         self._transport = transport
-        self._max_attempts = max_attempts
-        self._backoff = backoff
+        self._max_attempts = max(0, min(int(max_attempts), 8))
+        self._backoff = min(backoff, 8.0) if math.isfinite(backoff) and backoff > 0 else 0.1
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if self._max_attempts <= 0:
@@ -143,8 +147,12 @@ class RetryTransport(httpx.BaseTransport):
                 response.read()
             if not _is_retryable(response) or attempts > self._max_attempts:
                 return response
+            sleep_for = max(_retry_after_seconds(response) or 0, delay)
+            # A socket timeout does not bound time.sleep. Surface a longer
+            # server cooldown intact so the caller can schedule another try.
+            if sleep_for > 8.0:
+                return response
             response.close()
-            sleep_for = _retry_after_seconds(response) or delay
             time.sleep(sleep_for)
             delay = min(delay * 2, 8.0)
 
@@ -224,6 +232,14 @@ class Rfc7807Layer(httpx.BaseTransport):
 # ---------------------------------------------------------------------------
 
 
+def _forward_async_hop(request: httpx.Request) -> None:
+    """Work enqueued while handling an async delivery carries that delivery's
+    hop, so Gregale can stop a loop between functions. An explicit header wins."""
+    hop = current_gregale_async_hop()
+    if hop is not None and GREGALE_ASYNC_HOP_HEADER not in request.headers:
+        request.headers[GREGALE_ASYNC_HOP_HEADER] = hop
+
+
 class IdempotencyTransport(httpx.BaseTransport):
     """Attaches `Idempotency-Key` on mutating calls.
 
@@ -248,6 +264,7 @@ class IdempotencyTransport(httpx.BaseTransport):
                     request.headers[IDEMPOTENCY_HEADER] = ctx
                 else:
                     request.headers[IDEMPOTENCY_HEADER] = mint_idempotency_key()
+            _forward_async_hop(request)
         return self._transport.handle_request(request)
 
 
@@ -270,8 +287,8 @@ class AsyncRetryTransport(httpx.AsyncBaseTransport):
         backoff: float = 0.5,
     ) -> None:
         self._transport = transport
-        self._max_attempts = max_attempts
-        self._backoff = backoff
+        self._max_attempts = max(0, min(int(max_attempts), 8))
+        self._backoff = min(backoff, 8.0) if math.isfinite(backoff) and backoff > 0 else 0.1
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if self._max_attempts <= 0:
@@ -288,8 +305,10 @@ class AsyncRetryTransport(httpx.AsyncBaseTransport):
                 await response.aread()
             if not _is_retryable(response) or attempts > self._max_attempts:
                 return response
-            response.close()
-            sleep_for = _retry_after_seconds(response) or delay
+            sleep_for = max(_retry_after_seconds(response) or 0, delay)
+            if sleep_for > 8.0:
+                return response
+            await response.aclose()
             await asyncio.sleep(sleep_for)
             delay = min(delay * 2, 8.0)
 
@@ -345,7 +364,7 @@ class AsyncRfc7807Layer(httpx.AsyncBaseTransport):
         content_type = response.headers.get("Content-Type", "")
         problem = parse_problem(body, content_type, response.status_code)
         if problem is not None:
-            response.close()
+            await response.aclose()
             raise_for_problem(problem)
         return response
 
@@ -370,6 +389,7 @@ class AsyncIdempotencyTransport(httpx.AsyncBaseTransport):
                     request.headers[IDEMPOTENCY_HEADER] = ctx
                 else:
                     request.headers[IDEMPOTENCY_HEADER] = mint_idempotency_key()
+            _forward_async_hop(request)
         return await self._transport.handle_async_request(request)
 
     async def aclose(self) -> None:
@@ -403,6 +423,7 @@ class WrapperOptions:
 
     retry: RetryOptions = field(default_factory=RetryOptions)
     logger: logging.Logger | None = None
+    on_response: ResponseObserver | None = None
 
 
 def build_chain(
@@ -435,7 +456,8 @@ def build_async_chain(
     (Retry -> Logging -> Rfc7807 -> Idempotency -> user_transport)
     on the async path. Every layer is `httpx.AsyncBaseTransport`.
     """
-    chain: httpx.AsyncBaseTransport = user_transport
+    observed = AsyncResponseTransport(user_transport, options.on_response)
+    chain: httpx.AsyncBaseTransport = observed
     chain = AsyncIdempotencyTransport(chain)
     chain = AsyncRfc7807Layer(chain)
     chain = AsyncLoggingTransport(chain, logger=options.logger)
@@ -444,7 +466,12 @@ def build_async_chain(
         max_attempts=options.retry.max_attempts,
         backoff=options.retry.backoff,
     )
-    return chain
+    attempt = AsyncLoggingTransport(AsyncIdempotencyTransport(observed), logger=options.logger)
+    default_retry = RetryPolicy(
+        max_attempts=max(0, min(int(options.retry.max_attempts), 8)) + 1,
+        backoff=min(options.retry.backoff, 8.0) if math.isfinite(options.retry.backoff) and options.retry.backoff > 0 else 0.1,
+    )
+    return AsyncRequestTransport(chain, attempt, observed, default_retry)
 
 
 def install_chain(

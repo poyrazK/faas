@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,19 +52,46 @@ case "$1" in
     # Like the real CLI, deployment wait prints the bare deployment: no app_url.
     printf '{"id":"redeployed","status":"live","rollout_state":"complete","hosting_receipt":{"smoke":{"status":"verified","status_code":200,"path":"/healthz"}}}\n'
     exit 0 ;;
+  init)
+    path=""
+    while (($#)); do
+      case "$1" in
+        --path) path="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    mkdir -p "$path"
+    printf 'export default () => "ok";\n' >"$path/handler.js"
+    exit 0 ;;
   deploy)
-    slug=""; no_wait=false
+    slug=""; no_wait=false; source=""
     while (($#)); do
       case "$1" in
         --name) slug="$2"; shift 2 ;;
         --no-wait) no_wait=true; shift ;;
+        --template) source="template"; shift 2 ;;
+        --path)
+          # A fresh source carries a file no other deployment has.
+          source="path:$(cat "$2/release-canary.txt" 2>/dev/null | tr -d '\n')"; shift 2 ;;
         *) shift ;;
       esac
     done
     printf '%s\n' "$slug" >>"$TEST_DEPLOY_LOG"
+    printf '%s %s\n' "$slug" "$source" >>"$TEST_DEPLOY_LOG.sources"
     if [[ -n "${TEST_INFRA_FAIL_ONCE_SUFFIX:-}" && "$slug" == *"$TEST_INFRA_FAIL_ONCE_SUFFIX" && ! -e "$TEST_DEPLOY_LOG.infra" ]]; then
       : >"$TEST_DEPLOY_LOG.infra"
       printf '{"id":"deployment-%s","status":"failed","rollout_state":"aborted","error":"builderd: vm exit 1","failure_class":"infra"}\n' "$slug"
+      exit 1
+    fi
+    # apid's policy check ran out of time on every resend: the CLI prints the
+    # problem as one JSON line on stderr and nothing on stdout.
+    if [[ -n "${TEST_POLICY_TIMEOUT_ONCE_SUFFIX:-}" && "$slug" == *"$TEST_POLICY_TIMEOUT_ONCE_SUFFIX" && ! -e "$TEST_DEPLOY_LOG.policy" ]]; then
+      : >"$TEST_DEPLOY_LOG.policy"
+      printf '{"type":"about:blank","title":"Traffic policy too complex","status":422,"code":"traffic_policy_too_complex","detail":"traffic policy analysis ran out of time","retry_after_seconds":2,"category":"validation","exit_code":1}\n' >&2
+      exit 1
+    fi
+    if [[ -n "${TEST_POLICY_TOO_LARGE_SUFFIX:-}" && "$slug" == *"$TEST_POLICY_TOO_LARGE_SUFFIX" ]]; then
+      printf '{"title":"Traffic policy too complex","status":422,"code":"traffic_policy_too_complex","detail":"analysis exceeded 1000000 automaton nodes","category":"validation","exit_code":1}\n' >&2
       exit 1
     fi
     if [[ -n "${TEST_FAIL_SLUG_SUFFIX:-}" && "$slug" == *"$TEST_FAIL_SLUG_SUFFIX" ]]; then
@@ -408,13 +436,55 @@ fi
 		}
 	})
 
+	// rc.322: a deploy refused because the policy check ran out of time on a
+	// busy control plane is resent once after a pause, because the refusal
+	// saved nothing. A size refusal (no retry_after_seconds) is a real defect
+	// and is never resent.
+	for _, tt := range []struct {
+		name, env    string
+		wantErr      bool
+		wantAttempts int
+		wantOutput   string
+	}{
+		{name: "policy check timed out retried once", env: "TEST_POLICY_TIMEOUT_ONCE_SUFFIX=-f1", wantAttempts: 2,
+			wantOutput: "a traffic policy check that ran out of time; retrying once"},
+		{name: "policy too large not retried", env: "TEST_POLICY_TOO_LARGE_SUFFIX=-f1", wantErr: true, wantAttempts: 1,
+			wantOutput: "automaton nodes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "deploys")
+			cmd := exec.Command("bash", script)
+			cmd.Env = append(os.Environ(),
+				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"RELEASE_SHA="+strings.Repeat("a", 40), "RUN_ID=12345678", "ACTIVE_NODE_COUNT=2",
+				"GREGALE_BIN="+gregale, "GREGALECTL_BIN="+gregalectl,
+				"TEST_DEPLOY_LOG="+log, "TEST_CURL_LOG="+filepath.Join(t.TempDir(), "curls"),
+				"TEST_REVOKE_LOG="+filepath.Join(t.TempDir(), "revokes"),
+				tt.env, "POLICY_RETRY_DELAY_SECONDS=0",
+			)
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %v:\n%s", err, tt.wantErr, out)
+			}
+			if !strings.Contains(string(out), tt.wantOutput) {
+				t.Errorf("output is missing %q:\n%s", tt.wantOutput, out)
+			}
+			deployed, _ := os.ReadFile(log)
+			if got := strings.Count(string(deployed), "ra-aaaaaaaa-12345678-f1\n"); got != tt.wantAttempts {
+				t.Fatalf("deploy attempts = %d, want %d: %s", got, tt.wantAttempts, deployed)
+			}
+		})
+	}
+
 	// The per-node canary (ACCEPTANCE_NODE) deploys until verify-node proves
 	// the node, skips the fleet gate, stays bounded, and fails on any failed
 	// deployment, revoking its token every time. Each round deploys both
-	// shapes at once, so another node's single build slot cannot take every
-	// build: one round, one verify-node, proves a healthy node.
+	// shapes at once and the next round doubles, so other nodes' builder
+	// slots (two each since ADR-20261118154632) cannot take every build: one
+	// round, one verify-node, proves a healthy node.
 	for _, tt := range []struct {
 		name, extraEnv, wantOutput, wantDeployed, notDeployed string
+		maxDeployments                                        string
 		wantErr                                               bool
 		wantVerifies                                          int
 	}{
@@ -425,6 +495,10 @@ fi
 			wantVerifies: 2},
 		{name: "deployment failed", extraEnv: "TEST_FAIL_SLUG_SUFFIX=-fsn-2-1", wantErr: true,
 			wantOutput: "node canary deployment for fsn-2 failed", wantDeployed: "-fsn-2-2\n", notDeployed: "-fsn-2-3\n"},
+		// rc.368: bhs-3's two builder slots took both builds of every pair.
+		// Rounds of 2, 4 and 8 outgrow any peer's slots.
+		{name: "rounds double", extraEnv: "TEST_NODE_NEVER_READY=1", maxDeployments: "14", wantErr: true,
+			wantOutput: "within 14 deployments", wantDeployed: "-fsn-2-14\n", notDeployed: "-fsn-2-15\n", wantVerifies: 3},
 	} {
 		t.Run("node canary "+tt.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "deploys")
@@ -436,7 +510,7 @@ fi
 				"RELEASE_SHA="+strings.Repeat("a", 40), "RUN_ID=12345678", "ACTIVE_NODE_COUNT=1",
 				"GREGALE_BIN="+gregale, "GREGALECTL_BIN="+gregalectl,
 				"TEST_DEPLOY_LOG="+log, "TEST_CURL_LOG="+filepath.Join(t.TempDir(), "curls"),
-				"TEST_REVOKE_LOG="+revokes, "ACCEPTANCE_NODE=fsn-2", "NODE_CANARY_MAX_DEPLOYMENTS=3",
+				"TEST_REVOKE_LOG="+revokes, "ACCEPTANCE_NODE=fsn-2", "NODE_CANARY_MAX_DEPLOYMENTS="+cmp.Or(tt.maxDeployments, "3"),
 				"TEST_VERIFY_NODE_LOG="+verifies,
 				tt.extraEnv,
 			)
@@ -454,6 +528,20 @@ fi
 			calls, _ := os.ReadFile(verifies)
 			if got := strings.Count(string(calls), "verify-node"); got != tt.wantVerifies {
 				t.Fatalf("verify-node ran %d times, want %d: %s", got, tt.wantVerifies, calls)
+			}
+			// A cached build needs no builder slot, so the other node could
+			// take the whole pair: every canary deployment builds a source
+			// unique to it (rc.345's fsn-3 canary).
+			sources, _ := os.ReadFile(log + ".sources")
+			lines := strings.Split(strings.TrimSpace(string(sources)), "\n")
+			if len(lines) == 0 || lines[0] == "" {
+				t.Fatal("no canary deployment recorded its source")
+			}
+			for _, line := range lines {
+				slug, source, _ := strings.Cut(line, " ")
+				if want := "path:release " + strings.Repeat("a", 40) + " canary " + slug; source != want {
+					t.Fatalf("canary deployment source = %q, want %q", line, want)
+				}
 			}
 		})
 	}

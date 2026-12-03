@@ -1,0 +1,193 @@
+package vmmdgrpc
+
+// Desktop actions (ADR-20261124075005 amendment 4). A desktop session takes
+// the desktop_ kinds gregale_desktop records: vmmd builds one
+// gregale-desktop act command from the action's validated fields, which
+// runs the command, waits the settle time and writes the screen as a JPEG
+// where vmmd keeps an action's screenshot. Values travel as single argv
+// entries after their flags or --, never as shell text.
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/storagekey"
+)
+
+const sandboxDesktopCmd = "gregale-desktop"
+
+var (
+	sandboxDesktopKeyChord = regexp.MustCompile(`^[A-Za-z0-9_]{1,32}(\+[A-Za-z0-9_]{1,32}){0,4}$`)
+	sandboxDesktopApp      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+)
+
+// sessionActionCommand builds an action's command for the session it runs
+// in: desktop kinds only on a desktop, browser kinds only on a browser.
+func sessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeRequest) ([]string, time.Duration, int64, string) {
+	desktop := storagekey.IsSandboxDesktopBase(wake.BaseKey)
+	switch {
+	case slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()):
+		if !desktop {
+			return nil, 0, 0, "this session takes no desktop actions"
+		}
+		return sandboxDesktopActionCommand(a, wake.Plan)
+	case !wake.Browser:
+		return nil, 0, 0, "this session takes no browser actions"
+	}
+	return sandboxActionCommand(a, wake.Plan, wake.Network)
+}
+
+// sandboxDesktopActionCommand is gregale-desktop act for a desktop action,
+// its timeout and output bound, or why it is refused.
+func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
+	timeout = time.Duration(a.GetTimeoutMs()) * time.Millisecond
+	d := a.GetDesktop()
+	switch {
+	case timeout <= 0 || timeout > time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()])*time.Second:
+		return nil, 0, 0, "timeout_ms is outside the plan"
+	case a.GetMaxOutputBytes() < 1 || a.GetMaxOutputBytes() > int64(api.SandboxTaskOutputMaxBytes):
+		return nil, 0, 0, "max_output_bytes is out of range"
+	case d == nil:
+		return nil, 0, 0, "a desktop action needs its desktop fields"
+	case d.GetSettleMs() < 0 || int(d.GetSettleMs()) > api.SandboxDesktopSettleMaxMS:
+		return nil, 0, 0, "settle_ms is out of range"
+	}
+	argv = []string{sandboxDesktopCmd, "act", "--settle-ms", strconv.Itoa(int(d.GetSettleMs()))}
+	if a.GetScreenshot() {
+		path, ok := sandboxScreenshotPath(a.GetActionId())
+		if !ok {
+			return nil, 0, 0, "a screenshot needs an action_id that is a UUID"
+		}
+		argv = append(argv, "--screenshot", path)
+	}
+	inner, problem := desktopInnerCommand(a.GetKind(), a.GetText(), a.GetDirection(), d)
+	if problem != "" {
+		return nil, 0, 0, problem
+	}
+	if len(inner) > 0 {
+		argv = append(append(argv, "--"), inner...)
+	}
+	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// desktopInnerCommand is the gregale-desktop command a desktop kind runs
+// under act; desktop_screenshot runs none.
+func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDesktopAction) ([]string, string) {
+	onScreen := func(x, y int32) bool {
+		return x >= 0 && y >= 0 && int(x) < api.SandboxDesktopWidthMax && int(y) < api.SandboxDesktopHeightMax
+	}
+	itoa := func(v int32) string { return strconv.Itoa(int(v)) }
+	point := func() ([]string, string) {
+		if !d.GetHasPoint() || !onScreen(d.GetX(), d.GetY()) {
+			return nil, kind + " needs x and y on the screen"
+		}
+		return []string{itoa(d.GetX()), itoa(d.GetY())}, ""
+	}
+	button := d.GetButton()
+	if button == "" {
+		button = "left"
+	}
+	if !slices.Contains(api.SandboxDesktopButtons, button) {
+		return nil, "button must be left, middle or right"
+	}
+	switch kind {
+	case "desktop_screenshot":
+		return nil, ""
+	case "desktop_windows":
+		return []string{"windows"}, ""
+	case "desktop_click":
+		xy, p := point()
+		if p != "" {
+			return nil, p
+		}
+		argv := append(append([]string{"click"}, xy...), "--button", button)
+		if d.GetDouble() {
+			argv = append(argv, "--double")
+		}
+		return argv, ""
+	case "desktop_move":
+		xy, p := point()
+		if p != "" {
+			return nil, p
+		}
+		return append([]string{"move"}, xy...), ""
+	case "desktop_drag":
+		xy, p := point()
+		if p != "" {
+			return nil, p
+		}
+		if !onScreen(d.GetToX(), d.GetToY()) {
+			return nil, "drag needs to_x and to_y on the screen"
+		}
+		return append(append([]string{"drag"}, xy...), itoa(d.GetToX()), itoa(d.GetToY())), ""
+	case "desktop_mouse_down":
+		return []string{"down", "--button", button}, ""
+	case "desktop_mouse_up":
+		return []string{"up", "--button", button}, ""
+	case "desktop_scroll":
+		if !slices.Contains([]string{"up", "down", "left", "right"}, direction) {
+			return nil, "direction must be up, down, left or right"
+		}
+		amount := d.GetAmount()
+		if amount == 0 {
+			amount = 3
+		}
+		if amount < 1 || int(amount) > api.SandboxDesktopScrollMax {
+			return nil, "amount is out of range"
+		}
+		argv := []string{"scroll", direction, itoa(amount)}
+		if d.GetHasPoint() {
+			xy, p := point()
+			if p != "" {
+				return nil, p
+			}
+			argv = append(append(argv, "--at"), xy...)
+		}
+		return argv, ""
+	case "desktop_type":
+		if text == "" || !utf8.ValidString(text) || strings.ContainsRune(text, 0) ||
+			utf8.RuneCountInString(text) > api.SandboxDesktopActionTypeMaxChars {
+			return nil, "text is empty, too long or not text"
+		}
+		return []string{"type", "--", text}, ""
+	case "desktop_key":
+		keys := d.GetKeys()
+		if len(keys) == 0 || len(keys) > api.SandboxDesktopActionKeysMax {
+			return nil, "keys is empty or too long"
+		}
+		for _, k := range keys {
+			if !sandboxDesktopKeyChord.MatchString(k) {
+				return nil, "a key is not a key name or chord"
+			}
+		}
+		return append([]string{"key", "--"}, keys...), ""
+	case "desktop_launch":
+		if !sandboxDesktopApp.MatchString(d.GetApp()) || len(d.GetAppArgs()) > api.SandboxDesktopAppArgsMax {
+			return nil, "app is not a program name, or app_args is too long"
+		}
+		for _, arg := range d.GetAppArgs() {
+			if len(arg) > api.SandboxDesktopArgMaxBytes || !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+				return nil, "an app_arg is too long or not text"
+			}
+		}
+		argv := []string{"launch", d.GetApp()}
+		if len(d.GetAppArgs()) > 0 {
+			argv = append(append(argv, "--"), d.GetAppArgs()...)
+		}
+		return argv, ""
+	case "desktop_open":
+		t := d.GetTarget()
+		if t == "" || strings.HasPrefix(t, "-") || len(t) > api.SandboxDesktopTargetMaxBytes || !utf8.ValidString(t) || strings.ContainsRune(t, 0) {
+			return nil, "target is not a file path or URL"
+		}
+		return []string{"open", t}, ""
+	}
+	return nil, "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
+}

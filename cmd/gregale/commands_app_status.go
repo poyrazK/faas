@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,11 +22,20 @@ const (
 	subStatus = "status"
 	subWait   = "wait"
 
-	// exitWaitTimeout is the exit code of a wait that ran out of time: the
-	// CLI's retry-later code, as job and preview waits use it
-	// (ADR-20261030151810).
-	exitWaitTimeout = 3
+	// codeWaitTimedOut is the problem code of a wait that ran out of time.
+	codeWaitTimedOut = "wait_timed_out"
 )
+
+// printWaitTimeout reports a condition wait that ran out of its --timeout.
+// It printed invalid_request with exit_code 1 under --json while the process
+// exited 3 (CLI journey 2026-11-05, #6653). The wait is a valid request that
+// expired: a 408-class problem, wait_timed_out, exit 3 in both the JSON and
+// the process status. Nothing on the server is cancelled.
+func printWaitTimeout(detail string) int {
+	problem := api.NewProblem(http.StatusRequestTimeout, codeWaitTimedOut, "Wait timed out", detail)
+	problem.Hint = "The wait expired; the server keeps working and nothing was cancelled. Check the current status, or wait again with a longer --timeout."
+	return printErr("Wait timed out", &APIError{Problem: *problem})
+}
 
 // cmdAppConditions runs `app <slug> status` and `app <slug> wait`, and
 // reports false for any other subcommand.
@@ -186,8 +196,7 @@ func waitForCondition(read func(context.Context) (api.ResourceStatus, error), wa
 	if jsonOutput && last != nil {
 		_ = writeJSON(*last)
 	}
-	_ = printErr("Wait timed out", fmt.Errorf("%s did not hold within %s", want, timeout))
-	return exitWaitTimeout
+	return printWaitTimeout(fmt.Sprintf("%s did not hold within %s", want, timeout))
 }
 
 func findCondition(status api.ResourceStatus, typ string) (api.Condition, bool) {
@@ -224,6 +233,30 @@ func renderResourceStatus(status api.ResourceStatus) int {
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", c.Type, c.Status, c.Reason, message)
 	}
 	_ = tw.Flush()
+	if status.Storage != nil {
+		renderDatabaseStorageStatus(osStdout, status.Storage)
+	}
+	if status.Maintenance != nil {
+		renderPostgresMaintenance(osStdout, *status.Maintenance)
+	}
+	if status.Backup != nil {
+		renderPostgresBackupStatus(osStdout, *status.Backup)
+	}
+	if r := status.Replica; r != nil {
+		state := "unavailable"
+		if r.Available {
+			state = "available"
+		}
+		lag := "unknown"
+		if r.ReplayLagBytes != nil {
+			lag = fmt.Sprintf("%d bytes", *r.ReplayLagBytes)
+		}
+		age := "no sample"
+		if r.SampleAgeMillis != nil {
+			age = fmt.Sprintf("sample age %s", time.Duration(*r.SampleAgeMillis)*time.Millisecond)
+		}
+		_, _ = fmt.Fprintf(osStdout, "  Read replica: %s, WAL replay backlog %s (%s)\n", state, lag, age)
+	}
 	renderTrafficEventLoss(osStdout, status.EventLossPromotion)
 	for _, line := range releaseEventExecutionWatchLines(status.EventExecutionWatch) {
 		_, _ = fmt.Fprintln(osStdout, line)
@@ -239,4 +272,41 @@ func renderResourceStatus(status api.ResourceStatus) int {
 		_, _ = fmt.Fprintf(osStdout, "Evidence: gregale app health %s\n", status.Name)
 	}
 	return 0
+}
+
+func renderDatabaseStorageStatus(w io.Writer, storage *api.ManagedPostgresStorageStatus) {
+	_, _ = fmt.Fprintf(w, "  Storage allocation: %s per volume\n", formatPostgresStorage(storage.AllocatedBytes))
+	renderDatabaseVolume(w, "Primary", storage.Primary)
+	if storage.StandbyExpected || storage.Standby != nil {
+		renderDatabaseVolume(w, "Standby", storage.Standby)
+	}
+	if storage.AutoGrow != nil {
+		renderPostgresAutoGrow(w, *storage.AutoGrow)
+	}
+	if len(storage.Alerts) > 0 {
+		_, _ = fmt.Fprintln(w, "  Storage alert history:")
+		for _, alert := range storage.Alerts {
+			_, _ = fmt.Fprintf(w, "    %s  %s (%s free of %s)\n", alert.SampledAt.Format(time.RFC3339),
+				alert.Title(), formatPostgresStorage(alert.FreeBytes), formatPostgresStorage(alert.TotalBytes))
+		}
+	}
+}
+
+func renderDatabaseVolume(w io.Writer, role string, volume *api.ManagedPostgresVolumeStatus) {
+	if volume == nil {
+		_, _ = fmt.Fprintf(w, "  %s storage: no sample available\n", role)
+		return
+	}
+	state := "healthy"
+	switch {
+	case volume.ReadOnly:
+		state = "read-only"
+	case volume.Low:
+		state = "low space"
+	}
+	if !volume.Fresh {
+		state = "historical, last state " + state
+	}
+	_, _ = fmt.Fprintf(w, "  %s storage: %s free of %s, %s (sampled %s)\n", role,
+		formatPostgresStorage(volume.FreeBytes), formatPostgresStorage(volume.TotalBytes), state, volume.SampledAt.Format(time.RFC3339))
 }

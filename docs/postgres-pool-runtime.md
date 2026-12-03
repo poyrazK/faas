@@ -28,7 +28,7 @@ and direct synchronous Python reloads run on the caller's thread.
 Where Gregale has released it to your account, a deployment carries
 `GREGALE_POSTGRES_POOL_MAX`: how many database connections one instance can
 use, which is its per-instance concurrency (`scaling_policy.per_instance_concurrency`,
-else the plan's `concurrency_per_vm`) capped at 10 (ADR-20261104141122). The
+else 80) capped at 10 (ADR-20261104141122). The
 whole app then opens at most `(max_concurrency + 1) × GREGALE_POSTGRES_POOL_MAX`
 connections, the extra instance being the one a rollout may run beside the
 serving release. The value is set when the deployment is built, so a changed
@@ -269,7 +269,12 @@ lifecycle:
 - **after_restore** (also called on frozen thaw) cancels captured work,
   invalidates, rereads the latest secret snapshot even at the same revision
   (`coordinator.reload(...)`), waits for retirement, and only then reopens
-  admission.
+  admission. Keep it off the network: build the new pool lazily and let the
+  first query connect and report `database_unavailable` itself. A scale-to-zero
+  database can take seconds to answer, and a hook that waits for it misses the
+  restore deadline and turns every wake into a cold boot (ADR-20261109180000).
+  An app with a managed Postgres or object storage binding may raise
+  `after_restore.timeout_ms` to 4000; other apps are capped at 2000.
 
 Declaring `before_checkpoint` disables warm captures for the app (ADR-351). If
 you omit it, `after_restore` still replaces captured pools, but a capture can

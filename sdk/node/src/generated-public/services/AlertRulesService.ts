@@ -14,10 +14,12 @@ import type { RotateAlertRuleSecretResponse } from '../models/RotateAlertRuleSec
 import type { TestAlertPresetResponse } from '../models/TestAlertPresetResponse.js';
 import type { TestNotificationChannelResponse } from '../models/TestNotificationChannelResponse.js';
 import type { UpdateAlertRuleRequest } from '../models/UpdateAlertRuleRequest.js';
+import type { UpdateNotificationChannelRequest } from '../models/UpdateNotificationChannelRequest.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
 export class AlertRulesService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * List the account's alert notification channels
    * Returns Slack, PagerDuty and email channels with their last delivery outcome. Destinations are shown as non-secret hints only.
@@ -25,7 +27,7 @@ export class AlertRulesService {
    * @throws ApiError
    */
   public static listNotificationChannels(): CancelablePromise<Array<NotificationChannelResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/notification-channels',
       errors: {
@@ -44,7 +46,7 @@ export class AlertRulesService {
   }: {
     requestBody: CreateNotificationChannelRequest,
   }): CancelablePromise<NotificationChannelResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/notification-channels',
       body: requestBody,
@@ -71,7 +73,7 @@ export class AlertRulesService {
      */
     id: string,
   }): CancelablePromise<NotificationChannelResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/notification-channels/{id}',
       path: {
@@ -80,6 +82,38 @@ export class AlertRulesService {
       errors: {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Rename a notification channel or replace its destination
+   * Renames the channel or replaces its Slack webhook URL or PagerDuty routing key in place, so a leaked destination is rotated without unbinding the channel from its rules. The kind never changes; an email channel can only be renamed. A PagerDuty region changes only together with a new routing key. A new destination clears the channel's last error.
+   * @returns NotificationChannelResponse The updated channel.
+   * @throws ApiError
+   */
+  public static updateNotificationChannel({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Notification channel identifier returned when the channel was created.
+     */
+    id: string,
+    requestBody: UpdateNotificationChannelRequest,
+  }): CancelablePromise<NotificationChannelResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/notification-channels/{id}',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
       },
     });
   }
@@ -97,7 +131,7 @@ export class AlertRulesService {
      */
     id: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/notification-channels/{id}',
       path: {
@@ -124,7 +158,7 @@ export class AlertRulesService {
      */
     id: string,
   }): CancelablePromise<TestNotificationChannelResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/notification-channels/{id}/test',
       path: {
@@ -140,24 +174,33 @@ export class AlertRulesService {
    * List alert rules visible at this app.
    * Returns both app-scoped rules (app_id == <slug>) and
    * account-wide rules (app_id == ""). Account-wide rules
-   * apply to every app on the account.
+   * apply to every app on the account. With `environment` set to a
+   * stage, returns that stage's rules instead.
    *
    * @returns AlertRuleResponse Alert rules on the account, filtered to those visible at this app.
    * @throws ApiError
    */
   public static listAlertRules({
     slug,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Project environment slug. Omitted or production lists production's rules; a stage's rules are its own.
+     */
+    environment?: string,
   }): CancelablePromise<Array<AlertRuleResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/alerts',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       errors: {
         401: `code: unauthorized`,
@@ -166,7 +209,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -178,6 +223,11 @@ export class AlertRulesService {
    * response. webhook_url is SSRF-guarded at write time
    * (loopback + metadata ranges denied).
    *
+   * With `environment` set to a stage, the rule watches that stage's own
+   * requests, errors, latency, cold starts or failed invocations, with
+   * gt, gte, lt or lte and a webhook action. Other rules stay in
+   * production. Stage rules answer 501 until the platform enables them.
+   *
    * @returns AlertRuleResponse The new alert rule (carries the masked secret).
    * @throws ApiError
    */
@@ -185,6 +235,7 @@ export class AlertRulesService {
     slug,
     requestBody,
     idempotencyKey,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -200,8 +251,12 @@ export class AlertRulesService {
      *
      */
     idempotencyKey?: string,
+    /**
+     * Project environment slug the rule belongs to. Omitted or production creates a production rule.
+     */
+    environment?: string,
   }): CancelablePromise<AlertRuleResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/alerts',
       path: {
@@ -209,6 +264,9 @@ export class AlertRulesService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -222,8 +280,11 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
       },
     });
   }
@@ -245,7 +306,7 @@ export class AlertRulesService {
      */
     id: string,
   }): CancelablePromise<AlertRuleResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/alerts/{id}',
       path: {
@@ -258,7 +319,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -287,7 +350,7 @@ export class AlertRulesService {
     id: string,
     requestBody: UpdateAlertRuleRequest,
   }): CancelablePromise<AlertRuleResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/apps/{slug}/alerts/{id}',
       path: {
@@ -304,8 +367,11 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
       },
     });
   }
@@ -327,7 +393,7 @@ export class AlertRulesService {
      */
     id: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/alerts/{id}',
       path: {
@@ -341,7 +407,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -370,7 +438,7 @@ export class AlertRulesService {
     id: string,
     requestBody: RotateAlertRuleSecretRequest,
   }): CancelablePromise<RotateAlertRuleSecretResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/alerts/{id}/rotate-secret',
       path: {
@@ -386,7 +454,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -432,7 +502,7 @@ export class AlertRulesService {
      */
     limit?: number,
   }): CancelablePromise<Array<AlertDeliveryResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/alerts/{id}/deliveries',
       path: {
@@ -449,7 +519,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -468,7 +540,7 @@ export class AlertRulesService {
    * @throws ApiError
    */
   public static listAlertPresets(): CancelablePromise<Array<AlertPresetResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/alert-presets',
       errors: {
@@ -476,7 +548,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -524,7 +598,7 @@ export class AlertRulesService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<AlertRuleResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/alert-presets/{name}/enable',
       path: {
@@ -545,7 +619,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -578,7 +654,7 @@ export class AlertRulesService {
     name: string,
     formData: EnableAlertPresetRequest,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/dashboard/apps/{slug}/alert-presets/{name}/enable',
       path: {
@@ -596,7 +672,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -643,7 +721,7 @@ export class AlertRulesService {
     name: string,
     requestBody?: any,
   }): CancelablePromise<TestAlertPresetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/alert-presets/{name}/test',
       path: {
@@ -660,7 +738,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         502: `Webhook delivery failed after the dispatcher's retry
         budget (5 attempts, 2s/8s/32s/128s backoff). The audit
@@ -709,7 +789,7 @@ export class AlertRulesService {
     name: string,
     requestBody?: any,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/dashboard/apps/{slug}/alert-presets/{name}/test',
       path: {
@@ -727,7 +807,9 @@ export class AlertRulesService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

@@ -18,9 +18,9 @@ class ReleaseEventRoutingRetryBatchOutcomeCounts:
     """The exact subscriber invocation succeeded."""
     routing_failed: int
     handler_failed: int
-    """The exact subscriber invocation failed"""
+    """The exact subscriber invocation failed, was dead-lettered, expired, or was superseded."""
     cancelled: int
-    """Cancelled by an operator"""
+    """Cancelled by an operator, during routing, or in the subscriber."""
     filtered: int
     stopped: int
     """Stopped before requeueing for a reason other than cancellation."""

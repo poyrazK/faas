@@ -46,15 +46,29 @@ const (
 
 // target is the deployed Gregale the journeys run against.
 type target struct {
-	api        string
-	appsDomain string
-	token      string
-	useLogin   bool // no token: let the CLI use its own `gregale login`
-	cli        string
-	runID      string
-	tier       string
-	keep       bool
-	home       string // isolated HOME and working directory for the CLI
+	api             string
+	appsDomain      string
+	token           string
+	useLogin        bool // no token: let the CLI use its own `gregale login`
+	cli             string
+	runID           string
+	tier            string
+	keep            bool
+	home            string // isolated HOME and working directory for the CLI
+	mcpHostedTools  bool   // select hosted source publication in the preview journey
+	mcpPrivateTools bool   // opt-in credential-bound private invocation acceptance
+	mcpTools        bool   // explicit opt-in to the preview published-tool lifecycle
+	mcpURL          string // hosted bridge; defaults to the target API's /mcp
+	sensitiveMu     sync.RWMutex
+	sensitive       []string // synthetic journey credentials; never included in reports
+	// session carries the signed-in dashboard session for owner-only steps.
+	session string
+	// otherToken is an API key of a second account (GREGALE_E2E_OTHER_TOKEN),
+	// for journeys about names another owner holds.
+	otherToken string
+	// blockedName is an exact entry of the target's app_name_blocklist
+	// (GREGALE_E2E_BLOCKED_NAME) that no other entry's pattern extends.
+	blockedName string
 
 	preflightOnce sync.Once
 	preflightErr  error
@@ -111,6 +125,9 @@ func TestMain(m *testing.M) {
 func loadTarget(getenv func(string) string) (*target, error) {
 	api := strings.TrimRight(getenv("GREGALE_E2E_API"), "/")
 	if api == "" {
+		if getenv("GREGALE_E2E_MCP_TOOL_LIFECYCLE") == "1" || getenv("GREGALE_E2E_MCP_HOSTED_TOOL_LIFECYCLE") == "1" || getenv("GREGALE_E2E_MCP_PRIVATE_TOOL_LIFECYCLE") == "1" {
+			return nil, fmt.Errorf("the preview MCP tool journey requires an explicit GREGALE_E2E_API target")
+		}
 		return nil, nil
 	}
 	u, err := url.Parse(api)
@@ -118,20 +135,29 @@ func loadTarget(getenv func(string) string) (*target, error) {
 		return nil, fmt.Errorf("GREGALE_E2E_API %q is not an http(s) origin", api)
 	}
 	t := &target{
-		api:        api,
-		appsDomain: getenv("GREGALE_E2E_APPS_DOMAIN"),
-		token:      getenv("GREGALE_E2E_TOKEN"),
-		useLogin:   getenv("GREGALE_E2E_AUTH") == "cli-login",
-		cli:        getenv("GREGALE_E2E_CLI"),
-		runID:      getenv("GREGALE_E2E_RUN_ID"),
-		tier:       getenv("GREGALE_E2E_TIER"),
-		keep:       getenv("GREGALE_E2E_KEEP") == "1",
+		api:         api,
+		appsDomain:  getenv("GREGALE_E2E_APPS_DOMAIN"),
+		token:       getenv("GREGALE_E2E_TOKEN"),
+		useLogin:    getenv("GREGALE_E2E_AUTH") == "cli-login",
+		session:     getenv("GREGALE_E2E_SESSION"),
+		otherToken:  getenv("GREGALE_E2E_OTHER_TOKEN"),
+		blockedName: getenv("GREGALE_E2E_BLOCKED_NAME"),
+		cli:         getenv("GREGALE_E2E_CLI"),
+		runID:       getenv("GREGALE_E2E_RUN_ID"),
+		tier:        getenv("GREGALE_E2E_TIER"),
+		keep:        getenv("GREGALE_E2E_KEEP") == "1",
 	}
 	if t.appsDomain == "" {
 		t.appsDomain = strings.TrimPrefix(u.Hostname(), "api.")
 	}
 	if t.useLogin && t.token != "" {
 		return nil, fmt.Errorf("GREGALE_E2E_AUTH=cli-login and GREGALE_E2E_TOKEN are mutually exclusive")
+	}
+	if t.otherToken != "" {
+		if t.otherToken == t.token {
+			return nil, fmt.Errorf("GREGALE_E2E_OTHER_TOKEN must belong to a second account, not repeat GREGALE_E2E_TOKEN")
+		}
+		t.sensitive = append(t.sensitive, t.otherToken)
 	}
 	if t.cli == "" {
 		t.cli = "gregale"
@@ -141,6 +167,9 @@ func loadTarget(getenv func(string) string) (*target, error) {
 	}
 	if t.tier != tierSmoke && t.tier != tierFull {
 		return nil, fmt.Errorf("GREGALE_E2E_TIER %q: want %s or %s", t.tier, tierSmoke, tierFull)
+	}
+	if err := loadMCPToolJourney(t, getenv); err != nil {
+		return nil, err
 	}
 	if t.runID == "" {
 		t.runID = newRunID(time.Now())
@@ -357,6 +386,12 @@ func idempotentCommand(args []string) bool {
 		return sub == "bucket"
 	case "postgres":
 		return sub == "list" || sub == "get" || sub == "capabilities" || sub == "usage"
+	case "event":
+		// A publish with an explicit --id names one identity: repeating it
+		// answers the original receipt.
+		return sub == "get" || sub == "subscription" || (sub == "publish" && slices.Contains(args, "--id"))
+	case "dlq":
+		return sub == "list"
 	}
 	return false
 }
@@ -391,12 +426,26 @@ func (tg *target) execStdin(t *testing.T, stdin string, timeout time.Duration, a
 	return tg.execIn(t, tg.token, tg.home, stdin, timeout, args...)
 }
 
+// runWithEnv runs the CLI with the target's token and extra environment, for
+// a journey that turns on a CLI surface still hidden by default (such as
+// FAAS_ENVIRONMENT_BRANCHES_ENABLED). cliEnv drops the caller's FAAS_
+// variables, so the journey names each one it needs.
+func (tg *target) runWithEnv(t *testing.T, extra []string, timeout time.Duration, args ...string) cliResult {
+	t.Helper()
+	return tg.execInEnv(t, tg.token, tg.home, "", extra, timeout, args...)
+}
+
 func (tg *target) execIn(t *testing.T, token, dir, stdin string, timeout time.Duration, args ...string) cliResult {
+	t.Helper()
+	return tg.execInEnv(t, token, dir, stdin, nil, timeout, args...)
+}
+
+func (tg *target) execInEnv(t *testing.T, token, dir, stdin string, extra []string, timeout time.Duration, args ...string) cliResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tg.cli, append([]string{"--non-interactive"}, args...)...)
-	cmd.Env = tg.cliEnv(token)
+	cmd.Env = append(tg.cliEnv(token), extra...)
 	cmd.Dir = dir
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
@@ -426,6 +475,17 @@ func (tg *target) execIn(t *testing.T, token, dir, stdin string, timeout time.Du
 func (tg *target) ok(t *testing.T, timeout time.Duration, args ...string) cliResult {
 	t.Helper()
 	res := tg.run(t, timeout, args...)
+	if res.exit != 0 {
+		t.Fatalf("gregale %s failed (exit %d): %s\nstdout: %s", strings.Join(args, " "), res.exit,
+			tg.redact(res.problem()), tg.redact(tail(string(res.stdout), 2000)))
+	}
+	return res
+}
+
+// runWithEnvOK is runWithEnv that fails the test on a non-zero exit.
+func (tg *target) runWithEnvOK(t *testing.T, extra []string, timeout time.Duration, args ...string) cliResult {
+	t.Helper()
+	res := tg.runWithEnv(t, extra, timeout, args...)
 	if res.exit != 0 {
 		t.Fatalf("gregale %s failed (exit %d): %s\nstdout: %s", strings.Join(args, " "), res.exit,
 			tg.redact(res.problem()), tg.redact(tail(string(res.stdout), 2000)))
@@ -514,6 +574,17 @@ func num(v any, path string) float64 {
 	}
 }
 
+// isZeroNum reports whether path holds the number 0. objects decodes with
+// UseNumber, so comparing field() with float64(0) never matched a CLI value
+// (journeys 2026-11-16: HostedMCP budget_key failed on monthly_cents 0).
+func isZeroNum(v any, path string) bool {
+	switch field(v, path).(type) {
+	case json.Number, float64:
+		return num(v, path) == 0
+	}
+	return false
+}
+
 func compact(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -570,7 +641,10 @@ func (tg *target) acquireAppSlot(t *testing.T) {
 
 // sharedProbe returns the run's shared v1 probe app, deploying it on first
 // use. Journeys that use it may request it and read its logs, metrics and
-// crons, but must not change its configuration, version or lifecycle.
+// crons, but must not change its configuration, version or lifecycle. The
+// one exception is variables in a non-production scope named for the run
+// (tg.slug), which the journey removes in its cleanup (TestEnvExec):
+// production configuration, and so every other journey's view, is unchanged.
 func (tg *target) sharedProbe(t *testing.T) (slug, base string) {
 	t.Helper()
 	tg.sharedOnce.Do(func() {
@@ -819,18 +893,27 @@ func probeSource(t *testing.T, version string) string {
 // labelled e2ej-<run>-<name> and revoked when the journey ends.
 func (tg *target) scopedKey(t *testing.T, name string, scopes ...string) string {
 	t.Helper()
+	key, _ := tg.scopedKeyWithID(t, t, name, scopes...)
+	return key
+}
+
+// scopedKeyWithID is scopedKey that also returns the key's id. The key is
+// revoked when owner ends: a story step that mints a key later steps use
+// passes the journey's top-level test.
+func (tg *target) scopedKeyWithID(t, owner *testing.T, name string, scopes ...string) (key, id string) {
+	t.Helper()
 	args := []string{"keys", "add", tg.slug(name)}
 	if len(scopes) > 0 {
 		args = append(args, "--scopes", strings.Join(scopes, ","))
 	}
 	res := tg.ok(t, time.Minute, args...)
-	key := apiKeyRe.FindString(string(res.stdout))
-	id := str(object(t, res.stdout), "id")
+	key = apiKeyRe.FindString(string(res.stdout))
+	id = str(object(t, res.stdout), "id")
 	if key == "" || id == "" {
 		t.Fatalf("key create printed no key or id")
 	}
-	t.Cleanup(func() { tg.run(t, time.Minute, "key", "delete", id) })
-	return key
+	owner.Cleanup(func() { tg.run(owner, time.Minute, "key", "delete", id) })
+	return key, id
 }
 
 // apiCall sends one request to the public API with a bearer key.
@@ -1101,10 +1184,15 @@ func appSlotCount(limit, used, maxApps int) int {
 
 // cliJSON runs a read-only CLI command outside any test.
 func (tg *target) cliJSON(args ...string) ([]map[string]any, error) {
+	return tg.cliJSONAs(tg.token, args...)
+}
+
+// cliJSONAs is cliJSON with another account's token.
+func (tg *target) cliJSONAs(token string, args ...string) ([]map[string]any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tg.cli, append([]string{"--non-interactive"}, args...)...)
-	cmd.Env = tg.cliEnv(tg.token)
+	cmd.Env = tg.cliEnv(token)
 	cmd.Dir = tg.home
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -1141,18 +1229,59 @@ func (tg *target) sweep(hours string) error {
 		}
 		fmt.Fprintf(os.Stderr, "journeys: swept stale preview %s\n", preview)
 	}
-	stale := staleSlugs(docs, cutoff, tg.runID)
+	tg.sweepApps(tg.token, staleSlugs(docs, cutoff, tg.runID))
+	// The second account (GREGALE_E2E_OTHER_TOKEN) holds journey apps too.
+	if tg.otherToken != "" {
+		if others, err := tg.cliJSONAs(tg.otherToken, "app", "list"); err != nil {
+			fmt.Fprintf(os.Stderr, "journeys: sweep: list the second account's apps: %v\n", err)
+		} else {
+			tg.sweepApps(tg.otherToken, staleSlugs(others, cutoff, tg.runID))
+		}
+	}
+	tg.sweepDatabases(cutoff)
+	return nil
+}
+
+// sweepApps deletes stale journey apps of the account token belongs to.
+func (tg *target) sweepApps(token string, stale []string) {
 	for _, slug := range stale {
 		rm := exec.Command(tg.cli, "--non-interactive", "app", "delete", slug, "--yes")
-		rm.Env = tg.cliEnv(tg.token)
+		rm.Env = tg.cliEnv(token)
 		rm.Dir = tg.home
 		if out, err := rm.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "journeys: sweep %s: %v: %s\n", slug, err, tail(string(out), 300))
+			fmt.Fprintf(os.Stderr, "journeys: sweep %s: %v: %s\n", slug, err, tg.redact(tail(string(out), 300)))
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "journeys: swept stale app %s\n", slug)
 	}
-	return nil
+}
+
+// sweepDatabases purges managed databases journeys created in earlier runs,
+// after the apps that held their bindings are gone. A database a crashed or
+// refused cleanup left behind otherwise holds one of the account's database
+// slots forever. Failures are logged; the next run retries.
+func (tg *target) sweepDatabases(cutoff time.Time) {
+	docs, err := tg.cliJSON("postgres", "list")
+	if err != nil || len(docs) == 0 {
+		return
+	}
+	items, _ := docs[0]["items"].([]any)
+	var dbs []map[string]any
+	for _, item := range items {
+		if db, ok := item.(map[string]any); ok && str(db, "state") != "deleted" {
+			dbs = append(dbs, map[string]any{"slug": str(db, "name")})
+		}
+	}
+	for _, name := range staleSlugs(dbs, cutoff, tg.runID) {
+		rm := exec.Command(tg.cli, "--non-interactive", "postgres", "delete", name, "--purge", "--yes")
+		rm.Env = tg.cliEnv(tg.token)
+		rm.Dir = tg.home
+		if out, err := rm.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "journeys: sweep database %s: %v: %s\n", name, err, tail(string(out), 300))
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "journeys: swept stale database %s\n", name)
+	}
 }
 
 // previewSlugRe matches pull-request previews of journey apps:
@@ -1208,7 +1337,20 @@ func (tg *target) redact(s string) string {
 	if tg != nil && len(tg.token) >= 8 {
 		s = strings.ReplaceAll(s, tg.token, "<token>")
 	}
+	if tg != nil {
+		tg.sensitiveMu.RLock()
+		for _, credential := range tg.sensitive {
+			s = strings.ReplaceAll(s, credential, "<credential>")
+		}
+		tg.sensitiveMu.RUnlock()
+	}
 	return credentialRe.ReplaceAllString(s, "<credential>")
+}
+
+func (tg *target) addSensitive(value string) {
+	tg.sensitiveMu.Lock()
+	defer tg.sensitiveMu.Unlock()
+	tg.sensitive = append(tg.sensitive, value)
 }
 
 func tail(s string, n int) string {

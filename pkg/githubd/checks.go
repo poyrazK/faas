@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/githubscope"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -273,6 +275,12 @@ func (c *ChecksAPI) writeCheckRunForInstallation(ctx context.Context, installati
 }
 
 func (c *ChecksAPI) writeCheckRunWithToken(ctx context.Context, token, repoFullName, commitSHA, checkName string, payload checkRunRequest) error {
+	if tag := githubscope.Tag(ctx); tag != "" {
+		checkName += " / " + tag
+		payload.Name = checkName
+		payload.ExternalID += "/" + tag
+	}
+
 	method := http.MethodPost
 	endpoint := fmt.Sprintf("%s/repos/%s/check-runs", GitHubAPI, repoFullName)
 	existingID := int64(0)
@@ -364,7 +372,7 @@ func (c *ChecksAPI) writeGitHubDeploymentStatus(ctx context.Context, update GitH
 	if err != nil {
 		return err
 	}
-	description := githubDeploymentDescription(update)
+	description := truncateGitHubDescription(githubDeploymentDescription(update), githubDescriptionMaxRunes)
 	payload, err := json.Marshal(githubDeploymentStatusRequest{
 		State:          state,
 		TargetURL:      update.TargetURL,
@@ -518,6 +526,26 @@ func (c *ChecksAPI) createGitHubDeployment(ctx context.Context, token string, up
 
 func githubDeploymentMarker(localDeploymentID string) string {
 	return "gregale-deployment:" + localDeploymentID
+}
+
+// githubDescriptionMaxRunes is GitHub's cap on a deployment status
+// description. A longer one is refused with 422 "description is too long
+// (maximum is 140 characters)", and the outbox retries it until the update is
+// dead (FaasGithubCheckUpdateDead, 2026-11-27: two failed deploys whose error
+// text went into the description).
+const githubDescriptionMaxRunes = 140
+
+// truncateGitHubDescription cuts s to at most limit runes, ending in "…" when
+// it had to cut.
+func truncateGitHubDescription(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	return strings.TrimRight(string(runes[:limit-1]), " ·") + "…"
 }
 
 // githubDeploymentDescription keeps the GitHub Deployment timeline useful to
@@ -1016,7 +1044,18 @@ func (c *ChecksAPI) ownPreviewComment(comment previewIssueComment, marker string
 	if comment.ID == 0 || comment.User.Type != "Bot" || !strings.Contains(comment.Body, marker) {
 		return false
 	}
-	return c.AppID == 0 || comment.PerformedViaGitHubApp == nil || comment.PerformedViaGitHubApp.ID == c.AppID
+	return attributedToApp(c.AppID, comment.PerformedViaGitHubApp)
+}
+
+// attributedToApp reports whether a bot comment may be this App's. GitHub
+// attributes a comment made with an App's installation token to that App;
+// another App's attribution, including github-actions for a workflow's
+// GITHUB_TOKEN, rules it out. A comment GitHub attributes to no App stays
+// adoptable so an existing status comment is not duplicated.
+func attributedToApp(appID int64, performedVia *struct {
+	ID int64 `json:"id"`
+}) bool {
+	return appID == 0 || performedVia == nil || performedVia.ID == appID
 }
 
 // UpsertPreviewComment keeps one customer-facing preview status comment per
@@ -1191,7 +1230,7 @@ func WriteCheckCoalesced(ctx context.Context, c ChecksWriter, repoFullName, comm
 	if c == nil {
 		return nil
 	}
-	key := repoFullName + "@" + commitSHA
+	key := repoFullName + "@" + commitSHA + "@" + githubscope.Account(ctx)
 	checksCoalesceMu.Lock()
 	last, seen := checksCoalesceCache[key]
 	checksCoalesceMu.Unlock()

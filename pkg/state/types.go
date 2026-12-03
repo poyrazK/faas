@@ -13,9 +13,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/dispatch"
 	"github.com/onebox-faas/faas/pkg/exclusivework"
 	"github.com/onebox-faas/faas/pkg/publicstatus"
+	"github.com/onebox-faas/faas/pkg/referrals"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
 
@@ -564,11 +566,14 @@ type Account struct {
 	AbuseHoldReason string
 }
 
-// Account abuse-hold reasons (ADR-361); the accounts_abuse_hold_valid
+// Account abuse-hold reasons (ADR-361); the accounts_abuse_hold_v2_valid
 // CHECK accepts exactly these.
 const (
 	AccountAbuseHoldEgressFanout = "egress_fanout"
 	AccountAbuseHoldEgressFlood  = "egress_flood"
+	// AccountAbuseHoldCPUSustained: the tipping recycle was a Free
+	// instance pinned at its CPU quota (ADR-20261112120603).
+	AccountAbuseHoldCPUSustained = "cpu_sustained"
 	AccountAbuseHoldOperator     = "operator"
 )
 
@@ -579,6 +584,18 @@ func (a Account) AbuseHeld() bool { return a.AbuseHoldAt != nil }
 // deleted or abuse-held).
 func (a Account) Active() bool {
 	return (a.Status == AccountActive || a.Status == AccountPastDue) && !a.AbuseHeld()
+}
+
+// MovedToFreeForNonpayment reports an account the dunning ladder moved to
+// the Free plan for an overdue payment (billing review 2026-11-13, R9-1): it
+// is active, or since stopped by the Free quota, and still carries
+// past_due_at, which marks the unpaid balance until a paid order or an
+// operator clears it. A further payment failure or update on the old
+// subscription must not move it back into past_due or onto its paid plan. An
+// account the retired ladder suspended for non-payment reads the same; the
+// dunning sweep moves it to Free.
+func (a Account) MovedToFreeForNonpayment() bool {
+	return (a.Status == AccountActive || a.Status == AccountSuspended) && a.PastDueAt != nil
 }
 
 // MayDeploy reports whether the account may start new deployments. A
@@ -616,6 +633,123 @@ type AccountAbuseHoldStore interface {
 	// ReleaseAccountAbuseHold clears the hold. released reports whether one
 	// was set.
 	ReleaseAccountAbuseHold(ctx context.Context, accountID string) (released bool, err error)
+}
+
+// AccountSignupFacts is what an account looked like when it signed up
+// (ADR-20261113160000). SignupIP and UserAgent are cleared once the row is
+// older than api.SignupFactsPersonalRetention (ReducedAt is then set).
+type AccountSignupFacts struct {
+	AccountID       string
+	Method          string
+	SignupIP        string
+	UserAgent       string
+	Country         string
+	ASN             uint32
+	ASNOrg          string
+	EmailDomain     string
+	DisposableEmail bool
+	CreatedAt       time.Time
+	ReducedAt       *time.Time
+}
+
+// AccountSignupFactsStore records and reads AccountSignupFacts. Both PgStore
+// and MemStore implement it; callers type-assert.
+type AccountSignupFactsStore interface {
+	// RecordAccountSignupFacts stores the facts unless the account already
+	// has a record; the first sign-up wins.
+	RecordAccountSignupFacts(ctx context.Context, facts AccountSignupFacts) error
+	// AccountSignupFacts returns ErrNotFound for an account without a record.
+	AccountSignupFacts(ctx context.Context, accountID string) (AccountSignupFacts, error)
+	// ReduceAccountSignupFacts clears SignupIP and UserAgent on up to batch
+	// records created before cutoff and returns how many it reduced.
+	ReduceAccountSignupFacts(ctx context.Context, cutoff, now time.Time, batch int) (int64, error)
+}
+
+// Held-account link signals (ADR-20261114174600).
+const (
+	// HeldLinkSignalNetwork: the new account's sign-up address shares a /24
+	// (IPv4) or /48 (IPv6) with the held account's sign-up address or a
+	// recent sign-in address.
+	HeldLinkSignalNetwork = "signup_network"
+	// HeldLinkSignalEmailDomain: both accounts use the same private email
+	// domain (not a public provider, not disposable).
+	HeldLinkSignalEmailDomain = "email_domain"
+)
+
+// AccountHeldLink records that a new account resembles an abuse-held one
+// (ADR-20261114174600). It is a flag for operator review only.
+type AccountHeldLink struct {
+	AccountID     string
+	HeldAccountID string // the held account, or a held organization's owner
+	HeldOrgID     string // set when the hold is on an organization
+	HeldReason    string
+	Signal        string
+	DetectedAt    time.Time
+}
+
+// AccountHeldLinkStore links new accounts to abuse-held ones. Both PgStore
+// and MemStore implement it; callers type-assert.
+type AccountHeldLinkStore interface {
+	// LinkAccountToHeld compares the account's sign-up record with every
+	// abuse-held account and held organization's owner, stores the new
+	// links and returns them. Sign-in addresses count from since on; the
+	// email domain counts only when domainLinkable. An account without a
+	// sign-up record links to nothing.
+	LinkAccountToHeld(ctx context.Context, accountID string, domainLinkable bool, since, at time.Time) ([]AccountHeldLink, error)
+	// AccountHeldLinks lists the links stored for an account.
+	AccountHeldLinks(ctx context.Context, accountID string) ([]AccountHeldLink, error)
+}
+
+// AccountAbuseStrike is one stored abuse recycle (ADR-20261113133500).
+type AccountAbuseStrike struct {
+	Reason   string
+	AppID    string
+	StruckAt time.Time
+}
+
+// AccountAbuseEvent is an abuse-related event about an account, its apps,
+// deployments or instances (ADR-20261115090000).
+type AccountAbuseEvent struct {
+	At      time.Time
+	Actor   string
+	Kind    string
+	Subject string
+	Data    json.RawMessage
+}
+
+// RecentHeldLink is a held-account link with the new account's sign-up
+// country and email domain, for the daily review list.
+type RecentHeldLink struct {
+	AccountHeldLink
+	Country         string
+	EmailDomain     string
+	DisposableEmail bool
+}
+
+// AccountRiskStore serves the operator account risk view
+// (ADR-20261115090000). Both PgStore and MemStore implement it.
+type AccountRiskStore interface {
+	// AccountAbuseStrikes lists the owner's strikes after since, newest first.
+	AccountAbuseStrikes(ctx context.Context, accountID string, since time.Time) ([]AccountAbuseStrike, error)
+	// HeldLinksToAccount lists the accounts linked to heldAccountID.
+	HeldLinksToAccount(ctx context.Context, heldAccountID string) ([]AccountHeldLink, error)
+	// RecentHeldLinks lists links detected from since on, newest first.
+	RecentHeldLinks(ctx context.Context, since time.Time, limit int) ([]RecentHeldLink, error)
+	// AccountAbuseEvents lists events of the given kinds about the account,
+	// its apps, deployments and instances from since on, newest first.
+	AccountAbuseEvents(ctx context.Context, accountID string, kinds []string, since time.Time, limit int) ([]AccountAbuseEvent, error)
+}
+
+// AccountAbuseStrikeStore records abuse recycles against a resource owner
+// (account or organization) for the account abuse hold escalation
+// (ADR-20261113133500). The count is shared by every schedd and survives
+// restarts. Both PgStore and MemStore implement it.
+type AccountAbuseStrikeStore interface {
+	// RecordAccountAbuseStrike records a strike at at and returns the number
+	// of the owner's strikes after at-window, this one included. reason is
+	// an automatic hold reason (egress_fanout, egress_flood, cpu_sustained);
+	// appID may be empty.
+	RecordAccountAbuseStrike(ctx context.Context, accountID, reason, appID string, at time.Time, window time.Duration) (int, error)
 }
 
 // EmailVerified reports whether the account has proved control of its email.
@@ -714,6 +848,9 @@ type APIConsumer struct {
 	// PlatformTenantManaged marks rows created by the account owner's
 	// platform-tenant bundle apply. A tenant link alone does not imply ownership.
 	PlatformTenantManaged bool
+	// EnvironmentID is the project environment the consumer belongs to;
+	// empty is production (ADR-20261104120000 amendment 2026-11-22).
+	EnvironmentID string
 }
 
 // Active reports whether the consumer can authenticate requests.
@@ -754,6 +891,9 @@ type ConsumerKey struct {
 	ExpiresAt  *time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	// EnvironmentID is the key's consumer's environment; empty is
+	// production (ADR-20261104120000 amendment 2026-11-22).
+	EnvironmentID string
 }
 
 // APIConsumerUsageEvent is the durable, billing-oriented usage increment
@@ -785,6 +925,11 @@ type APIConsumerUsageEvent struct {
 	// the collapsed usage buckets.
 	Audit           *RequestAuditEvidence
 	DiscoveredRoute string // optional normalized method/template
+	// DiscoveredDeploymentID is the deployment that served DiscoveredRoute.
+	// A stage deployment's routes go to its environment's inventory, and
+	// the first-seen event carries that environment (ADR-20261104120000).
+	// Empty (older gateways) is production.
+	DiscoveredDeploymentID string
 	// BillingRoute is the bounded "METHOD /template" label of
 	// consumer-attributed traffic; its billable units are also kept per route
 	// so rate cards can weight routes (ADR-952).
@@ -840,6 +985,8 @@ type RequestAuditRecord struct {
 // APIConsumerUsageBucket is the read-side aggregate for one app, attributed
 // consumer, verified surface, or verified JWT rule, and UTC minute.
 type APIConsumerUsageBucket struct {
+	// Model is populated only by the pricing engine for a model-rated bucket.
+	Model                  string
 	AccountID              string
 	AppID                  string
 	ConsumerKey            string
@@ -921,6 +1068,7 @@ type APIConsumerRateCard struct {
 	// units (ADR-952); unlisted routes count 1. Weighted units feed the
 	// allowance and tiers.
 	RouteWeights map[string]int64
+	ModelPrices  map[string]int64
 	// PlanID names the consumer plan whose price history this card belongs
 	// to (ADR-953); empty is the app default plan.
 	PlanID string
@@ -935,7 +1083,10 @@ type APIConsumerRateCard struct {
 	// (ADR-1325).
 	ProrateMonthlyFees bool
 	EffectiveFrom      time.Time
-	CreatedAt          time.Time
+	// EffectiveUntil is the exclusive end of a resolved plan assignment.
+	// Stored rate cards have an open end until superseded.
+	EffectiveUntil time.Time
+	CreatedAt      time.Time
 }
 
 // MonthlyFees reports whether the card charges a base fee or a minimum.
@@ -1079,6 +1230,8 @@ const (
 // APIConsumerUsageStatementBucket is the priced snapshot for one UTC minute.
 // Empty RateCardID/Currency denotes an explicitly unpriced bucket.
 type APIConsumerUsageStatementBucket struct {
+	WaivedUnits            int64     `json:"waived_units,omitempty"`
+	Model                  string    `json:"model,omitempty"`
 	WindowStart            time.Time `json:"window_start"`
 	BillableUnits          int64     `json:"billable_units"`
 	RateCardID             string    `json:"rate_card_id,omitempty"`
@@ -1121,6 +1274,7 @@ func (b APIConsumerUsageStatementBucket) Charged() int64 {
 // period can hold several revisions: every revision after a finalized one
 // carries only the usage that arrived later, as an additive adjustment.
 type APIConsumerUsageStatement struct {
+	Waiver           *APIConsumerUsageWaiver
 	ID               string
 	AccountID        string
 	AppID            string
@@ -1182,6 +1336,7 @@ type APIConsumerUsageStatementHandoffInput struct {
 // and PriorStatus name the latest revision the quote was planned against, so
 // a concurrent change is rejected instead of overwritten.
 type APIConsumerUsageStatementInput struct {
+	Waiver           *APIConsumerUsageWaiver
 	AccountID        string
 	AppID            string
 	ConsumerID       string
@@ -1258,7 +1413,16 @@ type APIKey struct {
 	// cutover) bump to AuthenticateKey's signature will thread this
 	// into admission decisions; PR 6 only adds the field so the
 	// Store/handler/auth triple don't need a coordinated rename.
-	OrgID         string
+	OrgID string
+	// OrgRole is set on a shared organization's key: the key belongs to the
+	// organization and acts with this role, whether or not the member who
+	// minted it still belongs (ADR-20261129100000). The auth read loads it;
+	// other key reads leave it empty. Personal and legacy keys have none.
+	OrgRole OrgRole
+	// OrgRoleChosen: the minter picked OrgRole when minting. A chosen role
+	// only narrows with the minter; otherwise the key follows the minter's
+	// role while they are a member.
+	OrgRoleChosen bool
 	Hash          []byte
 	Label         string
 	Scopes        []string
@@ -1306,14 +1470,24 @@ type DeployToken struct {
 	Status        string
 	RevokedAt     *time.Time
 	RotatedFromID *string
+	// CreatedByAccountID is the member who minted or last rotated the
+	// token; "" for a token minted before the column existed. A token
+	// whose minter differs from AccountID authenticates as the minter.
+	CreatedByAccountID string
 }
 
 // App is a deployed application (or function). The Manifest carries the
 // runner-scaffold payload (env, healthz path, entrypoint) the guest-init
 // consumes inside the microVM (spec §4.6, §4.9).
 type App struct {
-	ID        string
-	AccountID string
+	// The sandbox configuration is a create-only input persisted on its provisioning row.
+	APISandboxSmokePath         string
+	APISandboxPartnerLabel      string
+	APISandboxRunID             string
+	APISandboxRunPartnerWebhook bool
+	APISandboxScenario          *api.APISandboxScenario
+	ID                          string
+	AccountID                   string
 	// AccountID is an immutable storage namespace, not a human ownership FK.
 	// OrgID owns shared authorization, runtime policy, billing and lifecycle.
 	OrgID string
@@ -1342,6 +1516,8 @@ type App struct {
 	// scaling input or the owning scheduler node changes; schedulers
 	// acknowledge observing this revision without creating a deployment.
 	ScalingPolicyRevision int64
+	// ScalingRevision guards RAM, CPU, concurrency and instance-floor edits.
+	ScalingRevision int64
 	// EgressAllowlist is the per-app outbound CIDR allowlist (ADR-031,
 	// tier-2 of the network roadmap). Empty => no allowlist rule
 	// emitted, current behaviour preserved; non-empty => the per-netns
@@ -1357,6 +1533,11 @@ type App struct {
 	// (sorted, no base ports). Empty for Free/Hobby; Pro and Scale are
 	// capped by api.Plan.EgressExtraPortsMax.
 	EgressPorts []int
+	// EgressAllowlistRevision is apps.egress_allowlist_revision, bumped by
+	// the database on every allowlist or port change. A wake request carries
+	// it so vmmd can tell its cached app policy from a newer one in the
+	// request (0 = unknown, e.g. an App built outside the store).
+	EgressAllowlistRevision int64
 	// StaticEgressIP (ADR-119) is the customer-supplied IPv4 that
 	// the app's egress traffic presents on the wire. NULL => no
 	// static IP — egress exits with the host's primary IP (the
@@ -1417,6 +1598,9 @@ type App struct {
 	// project's hard delete (Phase 5) orphans the app rather than
 	// cascading it.
 	ProjectID string
+	// AddToProject asks the create path to validate a direct project addition
+	// under the same lock as the insert. It is never persisted on an App.
+	AddToProject bool `json:"-"`
 	// RootDir is the build context relative to the repo root
 	// ("" = repo root). Defaults to '' so standalone apps keep the
 	// pre-projects deploy contract bit-for-bit.
@@ -1662,6 +1846,22 @@ type App struct {
 	// PlatformTenantRequired admits app traffic only after the gateway has
 	// verified a platform tenant through a linked key, surface, or JWT rule.
 	PlatformTenantRequired bool
+	// SandboxTemplate marks the platform-managed app that builds a sandbox
+	// template's image (ADR-20261027090013). It only builds (execution_mode
+	// job), counts against SandboxTemplatesMax instead of DeployedApps and
+	// stays out of ListApps and ListAppsByOrg. Set only at create.
+	SandboxTemplate bool
+	// ManagedCache marks a managed Redis cache's app (ADR-20261116192126
+	// amendment 4): it counts against api.RedisCachesMax instead of
+	// DeployedApps. The cache create path sets it so admission picks that
+	// pool, and PlanSubjectApps sets it from the cache rows; other reads
+	// leave it false, because PgStore counts caches by their
+	// managed_valkey_caches row.
+	ManagedCache bool
+	// RouteOfAppID names the source app when this app is a route split's
+	// route app: it serves only through that app's route rule
+	// (ADR-20261121170000 amendment 6). "" for every other app.
+	RouteOfAppID string
 	// PublicAuthBasicSealed (issue #477 / ADR-079) is the
 	// secretbox-sealed APP_BASIC_AUTH blob carrying the
 	// {username, password} pair the basic-auth path verifies
@@ -1964,6 +2164,17 @@ type WorkerScaling struct {
 // as jsonb in Postgres; lifecycle fields are overlaid onto each deployment's
 // image manifest before it is written into the snapshot for guest-init.
 type AppManifest struct {
+	// APISandboxSourceDeploymentID identifies an owner-created shareable sandbox.
+	// It is set only during sandbox provisioning.
+	APISandboxSourceDeploymentID string `json:"api_sandbox_source_deployment_id,omitempty"`
+	APISandboxPartner            bool   `json:"api_sandbox_partner,omitempty"`
+	APISandboxRun                bool   `json:"api_sandbox_run,omitempty"`
+	// DeclaredAccess is the public-URL access the app's project service
+	// declares in gregale.yaml or Compose ("public" or "key",
+	// ADR-20261124090000). A deploy that finds it set but no declaration
+	// in the source restores the plan's auth defaults; an app whose access
+	// was never declared keeps what its owner set by hand.
+	DeclaredAccess string `json:"declared_access,omitempty"`
 	// PublicBuildURLs are explicitly reviewed, non-secret frontend build inputs.
 	// New production source deployments capture an immutable copy at INSERT.
 	PublicBuildURLs map[string]string `json:"public_build_urls,omitempty"`
@@ -1979,6 +2190,12 @@ type AppManifest struct {
 	// Dockerfile build (ADR-20261019142544); project-managed like
 	// BuildDockerfile and captured per deployment at enqueue.
 	DockerfileBuild *api.DockerfileBuildOptions `json:"dockerfile_build,omitempty"`
+	// BuildComposeContext says the app is a Compose service that builds
+	// from source: its RootDir is the service's build context, which a
+	// project deploy stages as the archive root. A GitHub build, which
+	// stages the whole repository, narrows to it the same way when the
+	// Dockerfile is there. Project-managed like BuildDockerfile.
+	BuildComposeContext bool `json:"build_compose_context,omitempty"`
 	// BuildGoCommand selects the `cmd/<name>` main package a Railpack build
 	// of a multi-command Go module compiles (ADR-20261025134512);
 	// project-managed like BuildDockerfile.
@@ -2025,6 +2242,10 @@ type AppManifest struct {
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
+	// Uses are the gregale.yaml `uses:` grants: what the app's workload
+	// identity may do on itself or a sibling app without an API key
+	// (ADR-20261122191423). Project apply replaces it on every reconcile.
+	Uses *capgrant.Uses `json:"uses,omitempty"`
 
 	WorkingDir string `json:"working_dir,omitempty"`
 	Port       int    `json:"port,omitempty"`
@@ -2038,6 +2259,9 @@ type AppManifest struct {
 	RestartPolicy    string                    `json:"restart_policy,omitempty"`
 	AfterRestore     *api.AfterRestoreHook     `json:"after_restore,omitempty"`
 	BeforeCheckpoint *api.BeforeCheckpointHook `json:"before_checkpoint,omitempty"`
+	// Warmup is the path init snapshot priming GETs instead of the
+	// readiness path (ADR-20261114153000).
+	Warmup *api.WarmupHook `json:"warmup,omitempty"`
 	// Pause is the app's declared pause value (ADR-1151); empty selects the
 	// default for the app's type (api.EffectivePause).
 	Pause            string               `json:"pause,omitempty"`
@@ -2075,6 +2299,14 @@ type AppManifest struct {
 	// FunctionConcurrency is how many requests one function worker serves
 	// at once (ADR-1342); zero keeps one.
 	FunctionConcurrency int `json:"function_concurrency,omitempty"`
+	// FunctionCallables maps each name a function's typed client may call to
+	// its app slug (ADR-20261111150000); imaged stamps it as
+	// GREGALE_FUNCTIONS.
+	FunctionCallables map[string]string `json:"function_callables,omitempty"`
+	// FunctionInputSchema is the JSON Schema a function's adapter checks
+	// typed-client calls against (ADR-20261111150000 §1); imaged stamps it
+	// as FAAS_FUNCTION_INPUT_SCHEMA.
+	FunctionInputSchema json.RawMessage `json:"function_input_schema,omitempty"`
 }
 
 // EffectiveCrawlerPolicy returns the persisted policy or the backwards-
@@ -2111,16 +2343,19 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
-		m.BuildDockerfile == "" && m.DockerfileBuild == nil && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && m.WorkingDir == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
+		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
-		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
+		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
 		m.RobotsTxt == "" && !m.HeadWakes && m.CrawlerPolicy == "" && m.PreAuthRateLimit == nil &&
 		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 &&
-		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0
+		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0 &&
+		// A function app whose only settings are its callables or input
+		// schema must not be stored as {} (ADR-20261111150000).
+		len(m.FunctionCallables) == 0 && len(m.FunctionInputSchema) == 0
 }
 
 func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
@@ -2130,6 +2365,7 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.ProjectSourceSHA256 = desired.ProjectSourceSHA256
 	existing.BuildDockerfile = desired.BuildDockerfile
 	existing.DockerfileBuild = desired.DockerfileBuild.Clone()
+	existing.BuildComposeContext = desired.BuildComposeContext
 	existing.BuildGoCommand = desired.BuildGoCommand
 	existing.ProjectImage = desired.ProjectImage
 	existing.ProjectImageCommand = desired.ProjectImageCommand
@@ -2146,10 +2382,13 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.PreviewServiceCallsPolicy = desired.PreviewServiceCallsPolicy
 	existing.AllowedServiceCallers = desired.AllowedServiceCallers
 	existing.AllowedServiceCallScopes = desired.AllowedServiceCallScopes
+	existing.Uses = desired.Uses.Clone()
 	if len(existing.Env) > 0 || len(desired.Env) > 0 {
 		merged := make(map[string]string, len(existing.Env)+len(desired.Env))
 		for key, value := range existing.Env {
-			if strings.HasPrefix(key, api.ServiceBindingEnvPrefix) && strings.HasSuffix(key, api.ServiceBindingEnvSuffix) {
+			if strings.HasPrefix(key, api.ServiceBindingEnvPrefix) && strings.HasSuffix(key, api.ServiceBindingEnvSuffix) ||
+				key == api.WorkloadCredentialsEnv && value == api.WorkloadObjectCredentialsEndpoint {
+				// Platform-managed values come back from desired only.
 				continue
 			}
 			merged[key] = value
@@ -2280,6 +2519,10 @@ type ScalingTarget struct {
 	// Name is the custom metric this target watches (ADR-202). Set only
 	// when Metric == "custom".
 	Name string
+	// Labels selects one labelled series of Name (ADR-20261108160000 slice
+	// C2); empty reads the metric's aggregate. Stored in the policy jsonb;
+	// omitted when empty so existing policies serialise unchanged.
+	Labels map[string]string `json:",omitempty"`
 }
 
 // CustomMetric is one customer-pushed gauge (ADR-202).
@@ -2296,6 +2539,10 @@ type CustomMetric struct {
 	// Kind is CustomMetricKindGauge (ADR-202 pushes) or
 	// CustomMetricKindCounter (ADR-745 OTLP cumulative sums).
 	Kind string
+	// Labelled is true when the metric has labelled series
+	// (ADR-20261108160000 slice C): Value is then their aggregate, the sum
+	// for counters and the maximum of fresh series for gauges.
+	Labelled bool
 }
 
 // MCPTaskHandlerCompatibility is a bounded, payload-free queue summary for a
@@ -2522,6 +2769,9 @@ func (m AppManifest) MarshalJSON() ([]byte, error) {
 
 // Deployment is one attempt to ship a version of an app.
 type Deployment struct {
+	// ProjectDeployGroupID is a server-assigned production fan-out identity used during creation only.
+	ProjectDeployGroupID   string `json:"-"`
+	projectDeployProjectID string
 	// submissionAttemptID is creation-only metadata, never copied onto the wire.
 	submissionAttemptID string
 	// eventSubscriptionIntent is creation-only: the event subscriptions a
@@ -2532,6 +2782,9 @@ type Deployment struct {
 	releaseWorkerAttempt    string
 	releaseConfigAttempt    string
 	retryDeploymentID       string
+	// branchInput copies a parent deployment's artifact into an environment
+	// branch (ADR-20261031193635). Creation-only, never persisted as such.
+	branchInput *projectEnvironmentBranchDeploymentInput
 	// BuildDependencies is trusted APID admission input, captured atomically in
 	// a separate durable gate before the build can enter the queue.
 	BuildDependencies []DeploymentDependencyPin `json:"-"`
@@ -2746,6 +2999,8 @@ type Deployment struct {
 	// explicitly requested zero. It is persisted for activation semantics but
 	// remains internal; TrafficPercent is the customer-visible value.
 	TrafficPercentExplicit bool `json:"-"`
+	// ServingEndedAt records when this revision last stopped receiving traffic.
+	ServingEndedAt *time.Time `json:"-"`
 	// Scan columns (issue #464 / ADR-055 / PR-3). Per-deploy grype
 	// scan result, status, and scanned_at. Mirror the deployments
 	// table columns added by migrations/00135. The pgstore reads
@@ -2864,6 +3119,13 @@ type Deployment struct {
 	// legacy deployment whose support has not been recorded yet.
 	SecretReloadSignal      string `json:"-"`
 	SecretReloadSignalKnown bool   `json:"-"`
+	// BeforeCheckpointHook records whether imaged stamped a before_checkpoint
+	// hook into this deployment's guest manifest. The guest only knows the
+	// hook its own layer was built with, so parks of this deployment must
+	// follow this value, not the app's current manifest (H32-49). Known is
+	// false for deployments built before the column existed.
+	BeforeCheckpointHook      bool `json:"-"`
+	BeforeCheckpointHookKnown bool `json:"-"`
 	// RuntimeBase is the shared runner base a source-built container app's
 	// layer was built for ("" for the app's own base). imaged stamps it with
 	// the deployment's source rootfs; schedd boots that base
@@ -3041,6 +3303,12 @@ type Deployment struct {
 	// carries the advertised serving port across imaged -> schedd -> vmmd.
 	// Raw JSON keeps state independent of the framework-profile package shape.
 	InferredProfile json.RawMessage `json:"inferred_profile,omitempty"`
+	// BuildRegistryScope (ADR-20261110210000 slice 3j-4) lists the image
+	// repositories ("host/repository") the deployment's Dockerfiles name;
+	// secretd lets its builds pull only those with the app's registry
+	// credential. apid records it at creation and the column never changes;
+	// nil means not recorded. Written only; secretd reads the column.
+	BuildRegistryScope []string `json:"-"`
 	// ReleaseCommand is immutable pre-activation intent captured from the
 	// exact source version (gregale.yaml release.command or Procfile release:).
 	// The orchestrator converts it into the deployment's unique release task;
@@ -3187,6 +3455,7 @@ func (d Deployment) DeploymentAliasActive() bool {
 // the shape so unit tests can exercise the read path without
 // spinning Postgres.
 type StageState struct {
+	RetryIntent         *DeploymentRetryIntent       `json:"retry_intent,omitempty"`
 	BuildDependencyGate *BuildDependencyGate         `json:"build_dependency_gate,omitempty"`
 	DependencyGate      *DeploymentDependencyGate    `json:"dependency_gate,omitempty"`
 	HostingVerification *HostingVerificationProgress `json:"hosting_verification,omitempty"`
@@ -3339,8 +3608,10 @@ const (
 // CustomDomain is a customer's CNAME'd domain. apid owns this table;
 // gatewayd-internal reads it to decide whether to mint a cert (spec §4.1, §7).
 type CustomDomain struct {
-	Domain string
-	AppID  string
+	// BindingVersion fences reviewed plans across moves without changing DNS proof.
+	BindingVersion string
+	Domain         string
+	AppID          string
 	// RedirectAppID mirrors the legacy redirect FK used by app purge.
 	RedirectAppID string `json:"-"`
 	// EnvironmentID is empty for the legacy application-wide route. A
@@ -3360,10 +3631,11 @@ type CustomDomain struct {
 	// CertFailureEmailAt is the in-memory mirror of the durable 24-hour
 	// notification cooldown. PgStore keeps this value in its column and does
 	// not need to expose it on customer-facing domain responses.
-	CertFailureEmailAt      time.Time
-	VerificationNextCheckAt time.Time
-	VerificationExpiresAt   time.Time
-	VerificationAttempts    int
+	CertFailureEmailAt        time.Time
+	VerificationNextCheckAt   time.Time
+	VerificationExpiresAt     time.Time
+	VerificationAttempts      int
+	VerificationManualCheckAt time.Time
 }
 
 // Verified reports whether the TXT challenge has been satisfied.
@@ -3407,11 +3679,14 @@ type DomainDoctorObservation struct {
 // Cron is a recurring app schedule. Empty Command means an HTTP request cron;
 // a non-empty Command runs against the app's live deployment at fire time.
 type Cron struct {
-	SchedulePolicy        *workpolicy.SchedulePolicy
-	FailureRules          *workpolicy.FailureRules
-	ScheduleRevision      int64
-	ID                    string
-	AppID                 string
+	SchedulePolicy   *workpolicy.SchedulePolicy
+	FailureRules     *workpolicy.FailureRules
+	ScheduleRevision int64
+	ID               string
+	AppID            string
+	// DeploymentScope is the project environment the cron fires into; empty
+	// is the app's default (production) scope (ADR-20261104120000).
+	DeploymentScope       string
 	Schedule              string // cron expression
 	Path                  string
 	Command               []string
@@ -3421,6 +3696,11 @@ type Cron struct {
 	RetryMax              int // additional attempts after the first failed/timed-out execution
 	RetryBackoffSeconds   int // base delay; later retries double it, capped at 24 hours
 	Enabled               bool
+	// ClonePaused marks a cron a full environment clone copied disabled
+	// although the source ran it; resuming the environment's automation
+	// enables it. Any explicit enable or disable clears it
+	// (ADR-20261104120000 amendment 2026-11-12).
+	ClonePaused bool
 	// SuspendedReason is set by the scheduler when customer intent remains
 	// enabled but the app has no live deployment (a later successful deploy
 	// clears it without re-enabling a cron the customer disabled
@@ -3462,6 +3742,9 @@ const CronSuspendedAppDeleted = "app_deleted"
 // advances the schedule without dispatching when a prior cron invocation is
 // still pending or dispatching.
 type CronOptions struct {
+	// DeploymentScope names the environment a new cron fires into; empty is
+	// the default (production) scope. It never changes on update.
+	DeploymentScope       string
 	SchedulePolicy        *workpolicy.SchedulePolicy
 	FailureRules          *workpolicy.FailureRules
 	ScheduleRevision      int64
@@ -3751,6 +4034,33 @@ const (
 	// health guard holds or aborted (ADR-20261028110044).
 	AlertMetricRouteMonitorIncidents AlertMetric = "route_monitor_incidents"
 	AlertMetricRouteHealthHolds      AlertMetric = "route_health_holds"
+	// AlertMetricAIBudgetAlerts counts the AI budget threshold crossings of
+	// the app's bound integrations within the window (ADR 20261027132936
+	// amendment 2).
+	AlertMetricAIBudgetAlerts AlertMetric = "ai_budget_alerts"
+	// AlertMetricOOMKills counts the app's instances the kernel killed for
+	// running out of memory within the window (Observe audit 2026-11-21,
+	// finding 18).
+	AlertMetricOOMKills AlertMetric = "oom_kills"
+	// AlertMetricBootFailures counts the app's failed boots (wake.boot_failed
+	// events) within the window: an app that crashes on start and scales to
+	// zero between wakes.
+	AlertMetricBootFailures AlertMetric = "boot_failures"
+	// AlertMetricJobFailures counts the account's job runs that finished
+	// failed or dead-lettered within the window. Jobs belong to the account,
+	// not an app, so a rule on any app counts every job, like
+	// account_spend_eur.
+	AlertMetricJobFailures AlertMetric = "job_failures"
+	// AlertMetricCronMissedRuns counts a production cron's scheduled times
+	// since its last successful run (ADR-045 amendment 2): a cron that
+	// stopped running or stopped succeeding. An app rule without a cron
+	// filter reports its latest enabled cron.
+	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// Managed cache usage alerts, read from managed_valkey_cache_samples
+	// (ADR-20261116192126 amendment 2).
+	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
+	AlertMetricCacheEvictedKeys   AlertMetric = "cache_evicted_keys"
+	AlertMetricCacheResets        AlertMetric = "cache_resets"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.
@@ -3932,10 +4242,13 @@ func IsValidAlertAction(v string) bool {
 // ignore a FailureSource change, which is a footgun — the field
 // exists nowhere on this struct on purpose.
 type UpdateAlertRuleParams struct {
+	ChannelIDs                      *[]string // nil leaves the bindings unchanged
 	MCPMinCalls, MCPForMinutes      *int
 	PostDeployRollbackWindowSeconds *int
 	Name                            *string
 	Enabled                         *bool
+	ObserveOnly                     *bool
+	EnvironmentScope                *string
 	Metric                          *AlertMetric
 	Comparison                      *AlertComparison
 	Threshold                       *float64
@@ -3945,11 +4258,15 @@ type UpdateAlertRuleParams struct {
 	// Validated against pkg/api.AllowedAlertRuleActions at the
 	// handler boundary (cmd/apid/handlers_alerts.go). Storage shape
 	// is a plain string in migrations/00481.
-	Action              *string
-	WebhookURL          *string
-	WebhookSecretSealed *[]byte // nil = don't reseal; non-nil replaces
-	CooldownMinutes     *int
-	NotifyResolved      *bool
+	Action                     *string
+	WebhookURL                 *string
+	WebhookSecretSealed        *[]byte // nil = don't reseal; non-nil replaces
+	CooldownMinutes            *int
+	RecoveryConfirmationChecks *int
+	NotifyResolved             *bool
+	// JobName and CronID change a failure rule's filter (ADR-045 amendment
+	// 1); nil leaves it, "" clears it.
+	JobName, CronID *string
 }
 
 // AlertRule is one customer-configurable rule (issue #396, ADR-045).
@@ -3970,33 +4287,60 @@ type AlertRule struct {
 	ID                              string
 	AccountID                       string
 	AppID                           string // empty = account-wide
+	// EnvironmentID is the project environment the rule belongs to; empty is
+	// production (ADR-20261104120000 amendment 2026-11-22). A stage rule
+	// reads only signals counted per environment and is enabled only for
+	// them (StageAlertRuleRunnable).
+	EnvironmentID string
 	// CreatedByAccountID is the member who created the rule
 	// (ADR-20261026151103); empty for a rule older than the column, which
 	// only the app's creator could create.
-	CreatedByAccountID  string
-	Name                string
-	Enabled             bool
-	Metric              AlertMetric
-	Comparison          AlertComparison
-	Threshold           float64
-	WindowSpec          AlertWindowSpec
-	FailureSource       AlertFailureSource // empty unless Metric == failed_invocations
-	CustomMetricName    string             // empty unless Metric == custom_metric (ADR-745)
-	LogQuery            string             // canonical log search filters; set only for log_search_matches
-	SLOID               string             // set only for the ADR-747 SLO metrics
-	SyntheticCheckID    string             // set only for the ADR-748 synthetic check metrics
-	Action              AlertAction        // issue #976 / ADR-122 / SAFE-RELEASES-B
+	CreatedByAccountID string
+	Name               string
+	Enabled            bool
+	ObserveOnly        bool
+	EnvironmentScope   string
+	// EnvironmentScopeID identifies the named environment selected for anomaly evaluation.
+	EnvironmentScopeID string
+	Metric             AlertMetric
+	Comparison         AlertComparison
+	Threshold          float64
+	WindowSpec         AlertWindowSpec
+	FailureSource      AlertFailureSource // empty unless Metric == failed_invocations
+	CustomMetricName   string             // empty unless Metric == custom_metric (ADR-745)
+	// CustomMetricLabels selects one labelled series of the custom metric
+	// instead of its aggregate (ADR-20261108160000 slice C2); nil for none.
+	CustomMetricLabels map[string]string
+	LogQuery           string // canonical log search filters; set only for log_search_matches
+	// JobName narrows a job_failures rule to the account's job of that
+	// name; CronID narrows a failed_invocations rule with failure source
+	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
+	// counts every job or cron.
+	JobName, CronID     string
+	SLOID               string      // set only for the ADR-747 SLO metrics
+	SyntheticCheckID    string      // set only for the ADR-748 synthetic check metrics
+	Action              AlertAction // issue #976 / ADR-122 / SAFE-RELEASES-B
 	WebhookURL          string
 	WebhookSecretSealed []byte // age/X25519 ciphertext; never logged
 	// NotifyResolved also sends the webhook a signed resolve event when the
 	// rule recovers (ADR-20261029203000); channels always get one.
-	NotifyResolved  bool
-	CooldownMinutes int
-	State           AlertState
-	LastFiredAt     time.Time // zero until first fire
-	LastEvaluatedAt time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	NotifyResolved             bool
+	CooldownMinutes            int
+	RecoveryConfirmationChecks int
+	State                      AlertState
+	LastFiredAt                time.Time // zero until first fire
+	LastEvaluatedAt            time.Time
+	anomalyCheckedAt           time.Time
+	anomalyEpisodeChannels     *bool
+	AnomalyEvaluation          api.AlertAnomalyEvaluation
+	ObservedIncidents          []api.AlertObservedIncident
+	observationChecks          []alertObservationCheck
+	observationStartedAt       time.Time
+	observationScheduleAt      time.Time
+	observationEndedAt         time.Time
+	observationIntervalSeconds int32
+	CreatedAt                  time.Time
+	UpdatedAt                  time.Time
 }
 
 // AlertDelivery is one delivery attempt record. IdempotencyKey is
@@ -4026,7 +4370,9 @@ type AlertDelivery struct {
 	ObservedValue           float64
 	FiredAt                 time.Time
 	DeliveredAt             time.Time // zero until status=delivered
-	IsTest                  bool      // true iff row written by Dispatcher.DispatchTest
+	webhookURL              *string   // nil for deliveries recorded before the destination was journaled
+	webhookRecovered        bool
+	IsTest                  bool // true iff row written by Dispatcher.DispatchTest
 }
 
 // AlertDeliveryRow embeds AlertDelivery with a pinned list return —
@@ -4090,12 +4436,14 @@ func (e *AlertRuleQuotaError) Error() string {
 // fan-out matching.
 type AppWebhookEvent string
 
+const AppWebhookEventExecutionFinished AppWebhookEvent = api.ExecutionFinishedWebhookEvent
+
 const (
 	AppWebhookEventConsumerUsageThreshold                  AppWebhookEvent = "consumer.usage_threshold"
 	AppWebhookEventConsumerSignedUp                        AppWebhookEvent = "consumer.signed_up"
 	AppWebhookEventConsumerPlanChanged                     AppWebhookEvent = "consumer.plan_changed"
 	AppWebhookEventConsumerClosed                          AppWebhookEvent = "consumer.closed"
-	AppWebhookEventAutomationPaused                        AppWebhookEvent = "automation.paused"
+	AppWebhookEventStoredWorkflowPaused                    AppWebhookEvent = "stored_workflow.paused"
 	AppWebhookEventRealtimeConsumerGroupLagExceeded        AppWebhookEvent = "realtime.consumer_group.lag_exceeded"
 	AppWebhookEventRealtimeConsumerGroupLagRecovered       AppWebhookEvent = "realtime.consumer_group.lag_recovered"
 	AppWebhookEventRealtimeConsumerGroupDeadLetterExpiring AppWebhookEvent = "realtime.consumer_group.dead_letter_expiring"
@@ -4187,19 +4535,22 @@ const (
 	AppWebhookEventWorkflowFinished                 AppWebhookEvent = "workflow.finished"
 	AppWebhookEventOutboundAIBudgetThreshold        AppWebhookEvent = "outbound.ai_budget.threshold"
 	AppWebhookEventOutboundAIQualityDrift           AppWebhookEvent = "outbound.ai_quality.drift"
-	AppWebhookEventRecoveryQueueBlocked             AppWebhookEvent = "automation.recovery_queue_blocked"
-	AppWebhookEventRecoveryHealthAlert              AppWebhookEvent = "automation.recovery_health_alert"
-	AppWebhookEventRecoveryHealthRecovered          AppWebhookEvent = "automation.recovery_health_recovered"
-	AppWebhookEventRecoveryPolicyPaused             AppWebhookEvent = "automation.recovery_policy_paused"
-	AppWebhookEventRecoveryReviewFinished           AppWebhookEvent = "automation.recovery_review_finished"
-	AppWebhookEventRecoveryReviewReady              AppWebhookEvent = "automation.recovery_review_ready"
+	AppWebhookEventRecoveryQueueBlocked             AppWebhookEvent = "stored_workflow.recovery_queue_blocked"
+	AppWebhookEventRecoveryHealthAlert              AppWebhookEvent = "stored_workflow.recovery_health_alert"
+	AppWebhookEventRecoveryHealthRecovered          AppWebhookEvent = "stored_workflow.recovery_health_recovered"
+	AppWebhookEventRecoveryPolicyPaused             AppWebhookEvent = "stored_workflow.recovery_policy_paused"
+	AppWebhookEventRecoveryReviewFinished           AppWebhookEvent = "stored_workflow.recovery_review_finished"
+	AppWebhookEventRecoveryReviewReady              AppWebhookEvent = "stored_workflow.recovery_review_ready"
 	AppWebhookEventRecoveryExecutionAttention       AppWebhookEvent = "event_recovery.execution_attention"
-	AppWebhookEventRecoveryPollingStatus            AppWebhookEvent = "automation.recovery_polling_status"
+	AppWebhookEventRecoveryPollingStatus            AppWebhookEvent = "stored_workflow.recovery_polling_status"
 	AppWebhookEventEnvironmentGitOpsChanged         AppWebhookEvent = "environment.gitops.changed"
-	AppWebhookEventIssueTrackerSyncAttention        AppWebhookEvent = "issue.tracker_sync.attention"
-	AppWebhookEventIssueTrackerSyncRecovered        AppWebhookEvent = "issue.tracker_sync.recovered"
-	AppWebhookEventIssueFrequencyThresholdReached   AppWebhookEvent = "issue.frequency_threshold_reached"
-	AppWebhookEventIssueCompoundThresholdReached    AppWebhookEvent = "issue.compound_threshold_reached"
+	// AppWebhookEventDataAPIChange is a Data API row change selected by a
+	// webhook's data_change rules (ADR-20261129210000).
+	AppWebhookEventDataAPIChange                  AppWebhookEvent = "data_api.change"
+	AppWebhookEventIssueTrackerSyncAttention      AppWebhookEvent = "issue.tracker_sync.attention"
+	AppWebhookEventIssueTrackerSyncRecovered      AppWebhookEvent = "issue.tracker_sync.recovered"
+	AppWebhookEventIssueFrequencyThresholdReached AppWebhookEvent = "issue.frequency_threshold_reached"
+	AppWebhookEventIssueCompoundThresholdReached  AppWebhookEvent = "issue.compound_threshold_reached"
 )
 
 // AllAppWebhookEvents is the canonical closed vocabulary shared by
@@ -4287,8 +4638,9 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventRecoveryExecutionAttention,
 	AppWebhookEventIssueFrequencyThresholdReached,
 	AppWebhookEventIssueCompoundThresholdReached,
-	AppWebhookEventWorkflowFinished, AppWebhookEventAutomationPaused,
+	AppWebhookEventWorkflowFinished, AppWebhookEventStoredWorkflowPaused,
 	AppWebhookEventEnvironmentGitOpsChanged,
+	AppWebhookEventDataAPIChange,
 }
 
 // ValidAppWebhookEvent reports whether event is in the closed
@@ -4366,6 +4718,10 @@ type UpdateAppWebhookParams struct {
 	// it. A rotation inside the window replaces the previous secret with
 	// the one it retires. Ignored without WebhookSecretSealed.
 	PreviousSecretUntil *time.Time
+	// DataChange replaces the Data API change rules; ClearDataChange
+	// removes them (ADR-20261129210000).
+	DataChange      *api.AppWebhookDataChange
+	ClearDataChange bool
 }
 
 // AppWebhookPreviousSecretStore reads the secret a rotation replaced while
@@ -4412,6 +4768,9 @@ type AppWebhook struct {
 	CreatedByAccountID string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// DataChange holds the Data API change rules of a webhook that selects
+	// data_api.change (ADR-20261129210000); nil otherwise.
+	DataChange *api.AppWebhookDataChange
 }
 
 // ManagedRealtimeEndpoint is the durable control-plane description of one
@@ -4551,6 +4910,10 @@ type AppWebhookDelivery struct {
 	DeliveredAt      *time.Time // nil until status=succeeded
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// SourceEventID, when set, makes the enqueue idempotent per webhook:
+	// recording the same source event again returns
+	// ErrAppWebhookDeliveryRecorded. Write input only.
+	SourceEventID string `json:"-"`
 
 	// AdmissionMaxPending and AdmissionMaxBacklogBytes are the producer's
 	// caps on the account's undelivered deliveries (ADR-20261101093517):
@@ -4570,6 +4933,10 @@ type AppWebhookOutboxFullError struct {
 	Limit    int64
 	Observed int64
 }
+
+// ErrAppWebhookDeliveryRecorded reports that a delivery for this source
+// event and webhook already exists. It unwraps to ErrConflict.
+var ErrAppWebhookDeliveryRecorded = fmt.Errorf("%w: delivery already recorded for this source event", ErrConflict)
 
 func (e *AppWebhookOutboxFullError) Error() string { return ErrQuotaExceeded.Error() }
 func (e *AppWebhookOutboxFullError) Unwrap() error { return ErrQuotaExceeded }
@@ -4809,9 +5176,15 @@ type Invocation struct {
 	// It is admission input only, never persisted or customer-authored.
 	AdmissionMaxPending int `json:"-"`
 	// AdmissionMaxBacklogBytes is the producer's per-account cap on pending
-	// queue payload bytes (ADR-20261022105723; 0 = uncapped). Like
-	// AdmissionMaxPending it is admission input only.
+	// queue, async and delayed-task payload bytes (ADR-20261022105723; 0 =
+	// uncapped). Like AdmissionMaxPending it is admission input only.
 	AdmissionMaxBacklogBytes int64 `json:"-"`
+	// AdmissionUnlocked counts the caps without taking the app's admission
+	// lock: concurrent producers may pass a cap by the rows they are
+	// inserting at once. High-rate async producers (async invoke, async
+	// routes, function send) use it so admission never serializes an app's
+	// enqueues (ADR-20261022105723 amendment 2026-11-13).
+	AdmissionUnlocked bool `json:"-"`
 	// Host-to-host operation metadata is trusted protocol state, never persisted or guest-authored.
 	OperationResultVersion     int    `json:"-"`
 	ManagedOperationID         string `json:"-"`
@@ -4872,6 +5245,22 @@ type Invocation struct {
 	QuotaReserved bool `json:"-"`
 	// AsyncQuotaSubjectID captures the reserved counter independently of storage ownership.
 	AsyncQuotaSubjectID string `json:"-"`
+	// EdgeJWTIssuer and EdgeJWTSubject are the caller a kind=jwt edge rule
+	// verified when an async route admitted the request (ADR-091 amendment
+	// 2026-11-04, round 11). Only the gateway sets them; delivery renders
+	// them as X-Faas-Edge-Jwt-*. Customer headers never fill them.
+	EdgeJWTIssuer  string `json:"-"`
+	EdgeJWTSubject string `json:"-"`
+	// SentByAppID and OnCompleteAppID record a send() (ADR-20261112160000):
+	// the calling app, and the app that receives the completion. They are
+	// written to invocation_sends with the row and not read back on it.
+	SentByAppID     string `json:"-"`
+	OnCompleteAppID string `json:"-"`
+	// WorkflowCallRunID and WorkflowCallOp name the code-workflow call
+	// operation an invocation runs for (ADR-20261113120824 §2); its terminal
+	// transition settles that operation. Unrelated to WorkflowRunID.
+	WorkflowCallRunID string `json:"-"`
+	WorkflowCallOp    string `json:"-"`
 	// WorkPolicyName and WorkKeyDigest identify an app-scoped scheduling lane.
 	// The raw application key is never persisted in this ledger.
 	WorkPolicyName     string     `json:"work_policy_name,omitempty"`
@@ -5231,6 +5620,21 @@ type QueueStats struct {
 	InFlight        int
 	OldestPendingAt time.Time
 	DeadLetter      int
+	// Ordered work (ADR-20261112193306), from bounded binding telemetry;
+	// other readers leave them zero. WaitingBehindKey counts due messages
+	// held behind an older message of their work key; BlockedLanes counts
+	// keys whose head has failed and holds later messages, the oldest head
+	// created at OldestBlockedAt.
+	WaitingBehindKey int
+	BlockedLanes     int
+	OldestBlockedAt  time.Time
+}
+
+// RunnableDepth is the backlog that could run now: Depth without messages
+// waiting behind their key. queue_depth scaling sizes workers by it, so a
+// blocked key does not start idle workers.
+func (q QueueStats) RunnableDepth() int {
+	return max(q.Depth-q.WaitingBehindKey, 0)
 }
 
 // QueueBinding is the durable app-scoped contract between a logical queue and
@@ -5543,12 +5947,31 @@ const (
 	// snapshotted or drained, and is destroyed only by the fork
 	// coordinator at its TTL.
 	InstanceModeFork InstanceMode = "fork"
+	// InstanceModeRefresh tags a platform snapshot refresh
+	// (ADR-20261106214916): after a node takes a release that made an
+	// app's snapshot stale, schedd boots the app's current deployment,
+	// captures a fresh snapshot and parks it before a user asks. It is
+	// never routed, never counted toward max_concurrency (it admits as a
+	// snapshot prime), counts toward the RAM ceiling, is never
+	// idle-reaped, and is not billed: the release, not the customer,
+	// caused it.
+	InstanceModeRefresh InstanceMode = "refresh"
 )
 
 // IsFork reports whether mode is the ADR-732 production-fork mode. Every
 // path that routes to, counts, parks or snapshots instances must skip
 // these rows.
 func IsFork(mode string) bool { return mode == string(InstanceModeFork) }
+
+// IsRefresh reports whether mode is a platform snapshot refresh
+// (ADR-20261106214916).
+func IsRefresh(mode string) bool { return mode == string(InstanceModeRefresh) }
+
+// NeverServes reports an instance mode that must never receive traffic or
+// stand in for a serving replica: a production fork (ADR-732) or a platform
+// snapshot refresh (ADR-20261106214916). Every target loader, wake reuse and
+// replica count skips these rows.
+func NeverServes(mode string) bool { return IsFork(mode) || IsRefresh(mode) }
 
 // MirrorRule (issue #72 / ADR-125) is the customer-intent row
 // that links a live source_deployment to a live mirror_deployment.
@@ -7130,6 +7553,12 @@ type Snapshot struct {
 	Stale                           bool
 	DeletePending                   bool
 	CreatedAt                       time.Time
+	// SealedKey and SealedCaptureID describe a snapshot sealed at the source
+	// (ADR-20261110210000 slice 3d-3): the capture key sealed to the capture
+	// recipient, and the capture id (storage_key's capture token) it is
+	// bound to. Both empty for a plaintext snapshot.
+	SealedKey       []byte `json:"-"`
+	SealedCaptureID string
 	// CPUTemplate and CPUModel are the capturing node's CPU identity
 	// (ADR-20261024225612): a templated snapshot restores on any node
 	// class the template supports, a template-less one only on the same
@@ -7242,9 +7671,13 @@ type EmailVerificationToken struct {
 type CliAuthCode struct {
 	TokenHash  []byte
 	DeviceHash []byte
-	AccountID  string // empty until ClaimCliAuthCode
-	ExpiresAt  time.Time
-	ConsumedAt *time.Time
+	// VerifierHash is the SHA-256 of a secret the minting CLI keeps; when
+	// set, the device code is exchanged only together with that secret
+	// (account audit F10-3).
+	VerifierHash []byte
+	AccountID    string // empty until ClaimCliAuthCode
+	ExpiresAt    time.Time
+	ConsumedAt   *time.Time
 	// OrgID is the organization a hosted MCP sign-in acts in, chosen at
 	// approval; "" is the personal one (ADR-20261101225122).
 	OrgID string
@@ -7252,16 +7685,49 @@ type CliAuthCode struct {
 	// nil is every project (ADR-20261104085712). MemStore only: the Pg
 	// store reads it through CliAuthCodeProjects.
 	ProjectIDs []string
+	// CreatedAt and RequesterIP say when and from where the code was
+	// asked for. MemStore only: the Pg store reads them through
+	// CliAuthRequesterStore.
+	CreatedAt   time.Time
+	RequesterIP string
+}
+
+// CliAuthRequest is when and from which address a CLI login code was
+// asked for. The approval page shows it so a person approving a code
+// someone else sent can see it came from elsewhere (account audit F10).
+type CliAuthRequest struct {
+	IP        string // "" when the address was not recorded
+	CreatedAt time.Time
+}
+
+// CliAuthRequesterStore records and reads where a CLI login code came from.
+type CliAuthRequesterStore interface {
+	// RecordCliAuthRequester stores the address that minted a pending code.
+	RecordCliAuthRequester(ctx context.Context, tokenHash []byte, ip string) error
+	// CliAuthRequester returns the request facts of an unexpired code, or
+	// ErrNotFound.
+	CliAuthRequester(ctx context.Context, tokenHash []byte) (CliAuthRequest, error)
 }
 
 // CliAuthDeviceCodeStore binds a CLI code to a device code (H67). A row
 // issued through it is refused by ConsumeCliAuthCode, so guessing the short
 // code the user approves never yields a key.
 type CliAuthDeviceCodeStore interface {
-	IssueCliAuthDeviceCode(ctx context.Context, tokenHash, deviceHash []byte, expiresAt time.Time) error
+	// IssueCliAuthDeviceCode stores a code bound to a device code. A
+	// non-empty verifierHash also binds it to the minting CLI's verifier.
+	IssueCliAuthDeviceCode(ctx context.Context, tokenHash, deviceHash, verifierHash []byte, expiresAt time.Time) error
 	// ConsumeCliAuthDeviceCode has ConsumeCliAuthCode's contract, keyed by
-	// the device code's hash.
-	ConsumeCliAuthDeviceCode(ctx context.Context, deviceHash []byte) (api.CliAuthStatus, string, error)
+	// the device code's hash. A row bound to a verifier is consumed only
+	// when verifierHash matches; otherwise it is left as it is and reported
+	// as unavailable once approved, so a device code that leaked without
+	// its verifier never yields a key and the real CLI can still finish.
+	ConsumeCliAuthDeviceCode(ctx context.Context, deviceHash, verifierHash []byte) (api.CliAuthStatus, string, error)
+	// ClaimCliAuthCodeForDevice is ClaimCliAuthCode that also replaces the
+	// row's device hash in the same statement. The one-click loopback login
+	// (ADR-20261111170000) hands the new device code to the approving
+	// browser's own machine, so the CLI that minted the code (possibly a
+	// phisher's) can no longer exchange it.
+	ClaimCliAuthCodeForDevice(ctx context.Context, tokenHash []byte, accountID string, deviceHash []byte) error
 }
 
 // AccountPassword is one row of the account_passwords table
@@ -7437,6 +7903,10 @@ type AppSecret struct {
 	// only by the managed PostgreSQL credential sink. Customer writes cannot
 	// replace or delete an owned row while its binding is active.
 	ManagedPostgresBindingID string
+	// ManagedPostgresDatabaseID is a private qualification projection. The
+	// native credential sink retains it in memory; PostgreSQL qualification
+	// reads the authoritative binding catalog under row locks.
+	ManagedPostgresDatabaseID string
 	// ManagedPostgresAccess is delivery metadata projected from the binding
 	// catalog by scoped reads. It is never inferred from an environment key.
 	ManagedPostgresAccess       string
@@ -7811,6 +8281,9 @@ const (
 	ProjectScanSourceConvention ProjectScanSource = "convention"
 	ProjectScanSourceSingle     ProjectScanSource = "single"
 	ProjectScanSourceUnknown    ProjectScanSource = "unknown"
+	// ProjectScanSourceFunctions is a gregale.yaml functions project
+	// (ADR-20261108160000), a declared source like compose.
+	ProjectScanSourceFunctions ProjectScanSource = "functions"
 	// ProjectScanSourceWorkspaces is the plural form the
 	// reconcile.Service.DeriveScanSource helper returns for
 	// projects whose root tree enumerates a workspaces section
@@ -7856,6 +8329,7 @@ const (
 	scanSourceRankRender     scanSourceRank = 8
 	scanSourceRankK8s        scanSourceRank = 8
 	scanSourceRankCompose    scanSourceRank = 8
+	scanSourceRankFunctions  scanSourceRank = 8
 )
 
 func tierRank(s ProjectScanSource) scanSourceRank {
@@ -7870,6 +8344,8 @@ func tierRank(s ProjectScanSource) scanSourceRank {
 		return scanSourceRankFly
 	case ProjectScanSourceServerless:
 		return scanSourceRankServerless
+	case ProjectScanSourceFunctions:
+		return scanSourceRankFunctions
 	case ProjectScanSourceProcfile:
 		return scanSourceRankProcfile
 	case ProjectScanSourceWorkspace:
@@ -7954,6 +8430,10 @@ type ProjectEnvironmentApproval struct {
 	// ApprovedByAccountID is who gave the approval; "" for approvals made
 	// before it was recorded (ADR-20261020085706 amendment 2).
 	ApprovedByAccountID string
+	// ApprovedByPrincipal is the credential that gave the approval:
+	// "session:<id>" for a browser session or "key:<id>" for an interactive
+	// sign-in key (bug hunt H70); "" before it was recorded.
+	ApprovedByPrincipal string
 }
 
 // ProjectEnvironmentConfig is one immutable, canonical non-secret
@@ -7968,7 +8448,16 @@ type ProjectEnvironmentConfig struct {
 	ConfigHash      string
 	Values          json.RawMessage
 	CreatedAt       time.Time
+	// ExpectedVersion, when set on a write, is the version the writer read;
+	// the write fails with ErrProjectEnvironmentConfigChanged if another
+	// version was stored since (ADR-20261128195037 §1.6). Zero means the
+	// environment had no configuration.
+	ExpectedVersion *int64
 }
+
+// ErrProjectEnvironmentConfigChanged rejects a configuration write whose
+// ExpectedVersion is no longer the latest version.
+var ErrProjectEnvironmentConfigChanged = errors.New("state: project environment configuration changed")
 
 // ProjectEnvironmentPromotion is the durable operation envelope for a
 // project-environment promotion. The operation remains available after the
@@ -8232,12 +8721,25 @@ func PersonalOrgSlug(accountID string) string {
 // is derived deterministically from the account id (PersonalOrgSlug),
 // name defaults to "Personal", status defaults to OrgStatusActive.
 type CreateAccountWithPersonalOrgParams struct {
-	Email string
-	Plan  api.Plan
+	// Referral is accepted only by the shared self-service signup path.
+	Referral *referrals.Attribution
+	Email    string
+	Plan     api.Plan
 	// RequireEmailVerification leaves email_verified_at NULL. The zero value
 	// preserves the historical trusted-creation behavior used by OAuth,
 	// operator, migration, and test call sites.
 	RequireEmailVerification bool
+	// InitialPasswordHash is an optional precomputed PHC hash. Password signup
+	// commits it with the account, personal organization and owner membership.
+	// The credential is never included when creation parameters are serialized.
+	InitialPasswordHash string `json:"-"`
+	// TermsAcceptance, when set, records the Terms of Service version the
+	// account accepted at sign-up in the same transaction (legal_acceptances).
+	TermsAcceptance *TermsAcceptance
+	// Unclaimed, when set, records the account as created by an anonymous
+	// deploy (ADR-20261124080000) in the same transaction, so an account
+	// never exists without the expiry that bounds it.
+	Unclaimed *UnclaimedAccountParams
 }
 
 // CreateAccountWithPersonalOrgResult bundles the freshly minted
@@ -8471,6 +8973,13 @@ type EdgeRuleHeaderOp struct {
 	Value    string `json:"value,omitempty"`
 	Action   string `json:"action"`
 	Template bool   `json:"template,omitempty"` // ADR-968
+	// Secret and SecretID (ADR-20261108110000): the value is sealed in
+	// edge_rule_header_secrets row SecretID and Value is empty.
+	Secret   bool   `json:"secret,omitempty"`
+	SecretID string `json:"secret_id,omitempty"`
+	// Redacted is set only on a response copy whose credential-named value
+	// was stored before sealing; it is never stored.
+	Redacted bool `json:"redacted,omitempty"`
 }
 
 // EdgeRuleHeadersAction mutates request headers BEFORE auth and
@@ -8700,6 +9209,7 @@ type EdgeRuleBudgetAction struct {
 // constants in pkg/gateway/response_cache.go, not per-rule knobs,
 // so a single misconfigured rule cannot blow the in-memory budget.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
@@ -8900,6 +9410,8 @@ type EdgeRuleWAFAction struct {
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
 	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// GraphQLPaths (ADR-831 amendment 26).
+	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
 
 // EdgeRuleRetryAction is the kind=retry payload (ADR-201 §1).

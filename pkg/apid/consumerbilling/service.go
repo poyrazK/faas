@@ -26,6 +26,7 @@ import (
 // Host is what consumer billing needs from apid.
 type Host interface {
 	Store() state.Store
+	AppRoute(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, bool)
 	// QuoteConsumerUsage prices usage in [since, until) like a statement.
 	QuoteConsumerUsage(ctx context.Context, accountID, appID, consumerID string, since, until time.Time) (billing.APIConsumerUsageQuote, error)
 	// Released reports whether API monetization is released to an account
@@ -57,7 +58,9 @@ type Service struct {
 	limiters map[string]*rate.Limiter
 }
 
-// limiterCap bounds the per-prefix limiter map; it is reset when full.
+// limiterCap bounds the per-prefix limiter map. When it is full, idle
+// limiters (back at full burst) are dropped first; the map is never reset,
+// which wiped the limits of real keys too (bug hunt H15).
 const limiterCap = 10000
 
 func (s *Service) now() time.Time {
@@ -71,15 +74,40 @@ func (s *Service) now() time.Time {
 func (s *Service) allow(prefix string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.limiters == nil || len(s.limiters) >= limiterCap {
+	if s.limiters == nil {
 		s.limiters = map[string]*rate.Limiter{}
 	}
 	limiter, ok := s.limiters[prefix]
 	if !ok {
+		if len(s.limiters) >= limiterCap {
+			s.evictLimitersLocked()
+		}
 		limiter = rate.NewLimiter(rate.Limit(float64(api.ConsumerBillingRequestsPerMinute)/60), api.ConsumerBillingBurst)
 		s.limiters[prefix] = limiter
 	}
 	return limiter.Allow()
+}
+
+// evictLimitersLocked drops limiters that are back at full burst, which
+// remember nothing, then ones with tokens left, and only then ones that are
+// refusing their key, down to nine tenths of the cap.
+func (s *Service) evictLimitersLocked() {
+	now := time.Now()
+	for prefix, l := range s.limiters {
+		if l.TokensAt(now) >= float64(api.ConsumerBillingBurst) {
+			delete(s.limiters, prefix)
+		}
+	}
+	for _, throttled := range []bool{false, true} {
+		for prefix, l := range s.limiters {
+			if len(s.limiters) < limiterCap*9/10 {
+				return
+			}
+			if throttled || l.TokensAt(now) >= 1 {
+				delete(s.limiters, prefix)
+			}
+		}
+	}
 }
 
 // caller is the app and consumer a request's key resolved to.
@@ -246,6 +274,14 @@ func (s *Service) Usage(w http.ResponseWriter, r *http.Request) {
 		out.Days = append(out.Days, *day)
 	}
 	sort.Slice(out.Days, func(i, j int) bool { return out.Days[i].Date < out.Days[j].Date })
+	if r.URL.Query().Get("breakdown") == "true" {
+		routes, meters, err := UsageBreakdown(r.Context(), s.Host.Store(), c.app.AccountID, c.app.ID, c.consumer.ID, since, until, buckets)
+		if err != nil {
+			api.WriteProblem(w, api.ErrInternal("could not load usage breakdown"))
+			return
+		}
+		out.RouteBreakdown, out.MeterBreakdown = routes, meters
+	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 

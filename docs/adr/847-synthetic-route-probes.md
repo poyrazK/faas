@@ -1,6 +1,6 @@
 # ADR-847: Opt-in synthetic probes for routes without organic traffic
 
-- Status: Accepted (amended 2026-10-29)
+- Status: Accepted (amended 2026-10-29, 2026-11-09, 2026-11-19)
 - Date: 2026-10-09
 - Related: ADR-454, ADR-459, ADR-482, ADR-843, ADR-846
 - Amends: ADR-454 (observed evidence only)
@@ -83,3 +83,50 @@ included.
   app subdomain) was never tested. Exact-deployment routing, the challenge
   tokens and the response proof are unchanged, and a gateway that has not
   received a challenge still refuses the probe, which then does not count.
+
+## Amendment 2 (2026-11-09): probes pass the platform's auth gates
+
+In production, every probe to an app with `require_authn` or a bearer
+`public_auth` mode (33 of 91 apps) was refused 401 by the gateway before the
+deployment answered. The proof header is set only on an answered response, so
+none counted: such a canary sent about 260 probes a stage, recorded no
+evidence, and advanced after `CanaryLowTrafficMaxHold` on no samples (all nine
+protected-app rollouts in two weeks).
+
+- A validated probe (a live challenge for this app and deployment, GET or HEAD)
+  passes the platform's own gates, `require_authn` and `public_auth`, as the
+  deployment smoke challenge already does. It carries no customer credential,
+  and every auth check the app performs itself still applies; those routes
+  answer 401/403 and count as unauthenticated probe responses.
+- The probe paths are `/` or the app's `release_probe_paths` (ADR-1449). An
+  app whose GET handler behind its platform gate has side effects should name
+  a safe probe path.
+
+This replaces "Probes reach only routes the customer's own auth gates allow
+anonymously" for the platform's gates.
+
+
+## Amendment 3 (2026-11-19): probes do not reset the idle timer
+
+The gateway kept route probes out of request telemetry and usage, but a
+probe's 2xx still reset the instance's idle timer. In production three apps
+whose canaries had been aborted on 2026-11-15 kept two live deployments at
+their split weights, were probed every minute, and so never went idle: ten
+1 GiB instances stayed resident and billed for four days, and one app
+(`e2edp-1115-r`) never parked again, captured no snapshot, and cold-booted
+every one of its 184 scale-up instances and 169 request wakes
+(`cold_reason=no_snapshot`).
+
+- A route probe no longer resets the idle timer. It still refreshes the
+  gateway's own cached target, since a 2xx proves the target alive.
+- This replaces "Probes … keep the canary warm" above. During a canary a quiet
+  deployment parks after its idle timeout like any other, and the next probe
+  wakes it again: a restore from the snapshot the park kept, billed like any
+  request-triggered wake. Probe evidence is unchanged; a probe that wakes the
+  deployment counts like any other.
+- The protection-baseline health probe's park-after-probe rule
+  (ADR-20261116120000 §3) is unchanged: an instance only that probe woke still
+  parks once the probe is done.
+- Separately, probe targets now require the canary's rollout to be pending or
+  rolling out, as "only while a canary is in flight" above already said; an
+  aborted or completed rollout is no longer probed.

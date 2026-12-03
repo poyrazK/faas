@@ -31,12 +31,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/objectaccess"
 	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	"github.com/onebox-faas/faas/pkg/apid/queueaccess"
+	"github.com/onebox-faas/faas/pkg/apid/taskexecution"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -55,8 +58,10 @@ import (
 // mfa_pending session legitimately needs are in the middleware's MFA
 // allowlist; bearer principals are unaffected.
 func (s *server) auth(next accountHandler) http.HandlerFunc {
-	pkgNext := middleware.AccountHandler(s.sameOriginSessionWrites(s.requireMFA(s.authorizeAppResource(next))))
-	return s.authMw.RequireSession(pkgNext)
+	// unclaimedAllowed runs on every auth chain: an anonymous deploy key
+	// (ADR-20261124080000) reaches only the routes claim.RouteAllowed lists.
+	pkgNext := middleware.AccountHandler(s.recordCustomerErrors(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(s.authorizeAppResource(next)))))))
+	return s.recordCredentialRefusals(s.authMw.RequireSession(pkgNext))
 }
 
 // authLimited wraps s.auth in pkg/middleware.AuthLimit with the
@@ -66,21 +71,21 @@ func (s *server) auth(next accountHandler) http.HandlerFunc {
 // the wrapping because the spec §11 "10/min/IP" rule is a
 // middleware-level concern, not a per-daemon configuration detail.
 func (s *server) authLimited(next accountHandler) http.HandlerFunc {
-	pkgNext := middleware.AccountHandler(s.requireAPIRequestBudget(s.capabilityAllowed(s.sameOriginSessionWrites(s.requireMFA(s.authorizeAppResource(next))))))
-	return s.authMw.RequireLimited(pkgNext)
+	pkgNext := middleware.AccountHandler(s.recordCustomerErrors(s.requireAPIRequestBudget(s.capabilityAllowed(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(s.authorizeAppResource(next)))))))))
+	return s.recordCredentialRefusals(s.authMw.RequireLimited(pkgNext))
 }
 
 // Project publishing checks the human's verification before resolving the
 // project, so a missing resource cannot bypass the verification response.
 func (s *server) authVerifiedLimited(next accountHandler) http.HandlerFunc {
-	pkgNext := middleware.AccountHandler(s.requireAPIRequestBudget(s.capabilityAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerifiedEmail(s.authorizeAppResource(next)))))))
-	return s.authMw.RequireLimited(pkgNext)
+	pkgNext := middleware.AccountHandler(s.recordCustomerErrors(s.requireAPIRequestBudget(s.capabilityAllowed(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(s.requireVerifiedEmail(s.authorizeAppResource(next))))))))))
+	return s.recordCredentialRefusals(s.authMw.RequireLimited(pkgNext))
 }
 
 // The handler account remains the storage/quota subject, while the request
 // principal remains the actor for scope, MFA, verification and audit checks.
 func (s *server) authorizeAppResource(next accountHandler) accountHandler {
-	return accountHandler(appaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), projectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), postgresaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), func() *managedpostgres.Service { return s.managedPostgres }, objectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), queueaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), middleware.AccountHandler(s.monetizationAccount(next))))))))
+	return s.supportAccessGate(accountHandler(appaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), projectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), postgresaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), func() *managedpostgres.Service { return s.managedPostgres }, objectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), queueaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), taskexecution.Wrap(s.store, middleware.AccountHandler(s.refuseManagedCacheAppChange(s.monetizationAccount(next)))))))))))
 }
 
 func (s *server) authorizeDashboardProject(next http.Handler, w http.ResponseWriter, r *http.Request, actor state.Account) {
@@ -116,6 +121,10 @@ func (s *server) authorizeDashboardApp(next http.Handler, w http.ResponseWriter,
 	gate := r.WithContext(middleware.WithPrincipal(r.Context(), actor, nil, nil))
 	if _, problem := appaccess.Authorize(gate, s.store, loadOrgAuditFrom(s.audit), actor, app); problem != nil {
 		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.managedCacheAppProblem(gate, app); problem != nil {
+		s.refuseRedis(w, gate, problem, nil, "app_id", app.ID)
 		return
 	}
 	// The handlers read the decision from the gated request: the principal
@@ -226,8 +235,8 @@ func (s *server) browserRequestFromTrustedOrigin(r *http.Request) bool {
 	return err == nil && origin.Host != "" && (s.isTrustedAdminOrigin(origin, r) || s.isWebDashboardOrigin(origin))
 }
 
-// isWebDashboardOrigin reports whether origin is the apex domain. The web
-// dashboard is served there and proxies /v1, /login and /signup to the API
+// isWebDashboardOrigin reports whether origin is the apex or dedicated sales
+// domain. Their independently deployed frontends proxy requests to the API
 // host, so its requests reach apid with Host api.<domain> and Origin
 // https://<domain>. production-us 2026-10-06: every dashboard change
 // (creating an app, ...) was refused as cross-origin. The apex is a
@@ -237,7 +246,7 @@ func (s *server) browserRequestFromTrustedOrigin(r *http.Request) bool {
 func (s *server) isWebDashboardOrigin(origin *url.URL) bool {
 	base := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s.platformHost()), "."))
 	return base != "" && base != domainUnset && strings.EqualFold(origin.Scheme, "https") &&
-		strings.ToLower(origin.Hostname()) == base && origin.Port() == ""
+		(strings.ToLower(origin.Hostname()) == base || strings.ToLower(origin.Hostname()) == "sales."+base) && origin.Port() == ""
 }
 
 // requireMFA delegates to pkg/auth.Middleware.RequireMFA. Behaviour
@@ -311,11 +320,26 @@ func (s *server) requireStepUpStrict(ttl time.Duration) func(accountHandler) acc
 	return s.requireStepUpVariant(ttl, s.authMw.RequireStepUpStrict)
 }
 
+// Invitations need the invitee's browser session. Its MFA policy remains
+// optional, while a bearer key never substitutes for interactive acceptance.
+func (s *server) requireInvitationSession(ttl time.Duration) func(accountHandler) accountHandler {
+	return func(next accountHandler) accountHandler {
+		strict, customer := s.requireStepUpStrict(ttl)(next), s.requireStepUp(ttl)(next)
+		return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			if _, key, ok := middleware.AccountFromContext(r); !ok || key != nil {
+				strict(w, r, acct)
+				return
+			}
+			customer(w, r, acct)
+		}
+	}
+}
+
 // requireAdminMutation is the single authentication policy for provider
 // control-plane writes. Unlike the legacy RequireMFA/RequireStepUp pair, the
 // strict step-up gate rejects bearer/API-key principals instead of treating a
 // key as an equivalent proof. Provider mutations must be performed from a
-// verified operator session with a recent TOTP step-up.
+// verified operator session with recent MFA proof.
 //
 // Keep this helper next to the auth facade so adding a new /v1/admin mutation
 // requires choosing this policy explicitly at the route table rather than
@@ -512,7 +536,26 @@ func (s *server) requireStepUpVariant(
 // through sessionAuth → http.Handler, not through AccountHandler).
 // Same TTL semantics as requireStepUp.
 func (s *server) requireStepUpHandler(ttl time.Duration) func(http.Handler) http.Handler {
-	return s.authMw.RequireStepUpHandler(ttl)
+	return s.authMw.RequireStepUpHandlerWithRedirect(ttl, dashboardStepUpRedirect)
+}
+
+// Return to the confirmation page after verification; never replay a write.
+func dashboardStepUpRedirect(r *http.Request) string {
+	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		return ""
+	}
+	next := "/dashboard/account"
+	switch r.URL.Path {
+	case "/dashboard/upgrade":
+		next = "/dashboard/upgrade?plan=" + url.QueryEscape(r.FormValue("plan"))
+	case "/dashboard/postgres/overage":
+		next = "/dashboard/postgres"
+	case "/dashboard/raise-overage-cap":
+		next = "/dashboard/billing"
+	case "/dashboard/account/delete":
+		next = "/dashboard/account/delete"
+	}
+	return dashboardMFAPath + "?next=" + url.QueryEscape(next)
 }
 
 // requireScope delegates to pkg/auth.Middleware.RequireScope. Same
@@ -593,7 +636,13 @@ func (s *server) authorizeNamedApp(r *http.Request, acct state.Account, app stat
 // plan gates that answer before the app lookup keep their shape.
 func (s *server) namedAppAs(r *http.Request, acct state.Account, ref string, bySlug bool) (state.App, state.Account, *api.Problem) {
 	missing := api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
-	app, err := s.store.AppByID(r.Context(), ref)
+	// A slug never reaches the uuid-typed ID lookup: Postgres logged
+	// "invalid input syntax for type uuid" for every slug-named create on
+	// prod (34 on 2026-11-21).
+	app, err := state.App{}, state.ErrNotFound
+	if _, parseErr := uuid.Parse(ref); parseErr == nil {
+		app, err = s.store.AppByID(r.Context(), ref)
+	}
 	if err != nil && bySlug {
 		app, err = s.store.AppBySlug(r.Context(), ref)
 	}

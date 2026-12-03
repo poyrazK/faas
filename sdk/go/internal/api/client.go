@@ -5,7 +5,7 @@
 //
 // Client is the public SDK surface. New customers should:
 //
-//	c := api.NewClient("https://api.example.com", os.Getenv("FAAS_TOKEN"))
+//	c := api.NewClient("https://api.example.com", os.Getenv("GREGALE_TOKEN"))
 //	app, err := c.GetApp(ctx, "hello-world")
 //	apps, err := c.ListApps(ctx)
 //
@@ -60,7 +60,7 @@ import (
 // Path and query parameters are passed verbatim to net/http. The
 // OpenAPI spec constrains every path param to a regex that excludes
 // URL-unsafe characters (slug = ^[a-z0-9-]+$, id = ^[a-f0-9]{32}$,
-// key = ^[A-Z][A-Z0-9_]*$, domain = ^[a-z0-9.\-]+$); apid validates
+// key = ^[A-Za-z][A-Za-z0-9_]*$, domain = ^[a-z0-9.\-]+$); apid validates
 // input with these patterns, so malformed input surfaces as a 4xx
 // Problem rather than a URL-mangled 404. SDK callers that compose
 // slugs from user input should validate against the spec pattern
@@ -85,8 +85,19 @@ func NewClient(baseURL, token string) *Client {
 	return &Client{
 		baseURL: baseURL,
 		token:   token,
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http:    &http.Client{Timeout: 30 * time.Second, Transport: newClientTransport()},
 	}
+}
+
+// Stream clients retain caller-controlled lifetimes while bounding the wait
+// for response headers. The transport is private to this SDK client.
+func newClientTransport() http.RoundTripper {
+	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
+		clone := transport.Clone()
+		clone.ResponseHeaderTimeout = 30 * time.Second
+		return clone
+	}
+	return http.DefaultTransport
 }
 
 // NewClientWithDeployTimeout is like NewClient but configures a
@@ -1315,7 +1326,7 @@ func (c *Client) SetPassword(ctx context.Context, password string) error {
 	return NewProblem(http.StatusForbidden, CodeUnsupportedByCLI,
 		"endpoint requires the dashboard session cookie",
 		"use SetPasswordWithSession with the faas_sid and faas_csrf cookies").WithDocs(
-		docsBase + "/cli#cookie-only-routes")
+		docsBase + "/cli")
 }
 
 // SetPasswordWithSession updates the password through the

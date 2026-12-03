@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/rehearsalcommand"
 	"github.com/onebox-faas/faas/pkg/rehearsalrecorder"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -15,11 +16,26 @@ import (
 // pending deletion) after the task was queued.
 var ErrAppTaskAccountInactive = errors.New("sched: app task account is not active")
 
+// ErrAppTaskNotOwner reports a task claimed by a schedd whose node does not own
+// the task's app, so its placement would refuse the app. Nothing was
+// dispatched: the coordinator leaves the restoring lease to the sweep, which
+// requeues the task for the owning node's schedd instead of failing it.
+var ErrAppTaskNotOwner = errors.New("sched: app task app is owned by another node")
+
+// ErrAppTaskSpendCap refuses a task whose billing subject is at its monthly
+// spend cap (cost-control review 2026-11-19, N16). Task VMs are billed like
+// instances, so the cap holds them like wakes: nothing is dispatched and the
+// coordinator leaves the restoring lease to the sweep, as for a held budget,
+// so the task waits for the cap to lift instead of failing.
+var ErrAppTaskSpendCap = errors.New("sched: app task billing subject is at its spend cap")
+
 const (
 	accountInactiveFailureCode    = "account_inactive"
 	accountInactiveFailureMessage = "the account is suspended; resolve billing to run work again"
 	appTaskCutoverFailureCode     = "database_cutover_fenced"
 	appTaskCutoverFailureMessage  = "the app task was stopped before command dispatch because a database cutover is in progress"
+	appTaskCapacityFailureCode    = "capacity_unavailable"
+	appTaskCapacityFailureMessage = "no compute node had room for the app task environment"
 )
 
 // ResolveAppTaskRuntime resolves the immutable deployment pin captured when
@@ -48,6 +64,10 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	}
 	if err := e.checkApplicationStandardAdmission(ctx, app); err != nil {
 		return ResolvedAppTaskRuntime{}, err
+	}
+	if reached, observed, capCents := e.admitSpendCap(ctx, &app); reached {
+		return ResolvedAppTaskRuntime{}, withAppTaskStage("admission",
+			errors.Join(ErrAppTaskSpendCap, api.ErrAdmissionRefused(observed, capCents)))
 	}
 	dep, err := e.store.DeploymentByID(ctx, request.DeploymentID)
 	if err != nil {
@@ -80,12 +100,19 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	if !acct.Active() {
 		return ResolvedAppTaskRuntime{}, ErrAppTaskAccountInactive
 	}
+	if e.ownerNodeID != "" && app.NodeID != "" && app.NodeID != e.ownerNodeID {
+		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", ErrAppTaskNotOwner)
+	}
 	limits := api.MustLimitsFor(acct.Plan)
-	placement, err := e.choosePlacementLocked(ctx, Request{
-		AppID: app.ID, Plan: acct.Plan, RAMMB: app.RAMMB, VCPU: limits.VCPU,
-		CPUMillicores: effectiveAppCPUMillicores(app), MaxConcurrency: app.MaxConcurrency,
+	placementRequest, err := e.withStaticEgressPlacement(ctx, Request{
+		AppID: app.ID, Plan: acct.Plan, RAMMB: app.RAMMB, VCPU: appVCPUs(app),
+		CPUMillicores: appCPUBookingMillicores(app), MaxConcurrency: app.MaxConcurrency,
 		PreferredNodeID: app.NodeID,
-	})
+	}, acct.ID, deploymentStaticEgressIP(app, dep, acct.Plan))
+	if err != nil {
+		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
+	}
+	placement, err := e.choosePlacementLocked(ctx, placementRequest)
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
 	}
@@ -122,7 +149,9 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return ResolvedAppTaskRuntime{}, err
 		}
 	}
-	migration := task.Kind == state.AppTaskKindRelease
+	// Release and schema tasks receive migration credentials (ADR-1448,
+	// ADR-20261201151132).
+	migration := task.Kind.ChangesSchema()
 	if recorder, ok := e.store.(state.ProjectMigrationTaskRuntimeStore); ok && !migration {
 		contract, readErr := recorder.ProjectMigrationTaskIsContract(ctx, task)
 		if readErr != nil {
@@ -133,6 +162,12 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	runtimeValues, err := e.loadRuntimeDeploymentValuesForTask(ctx, app, dep, migration)
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("sealed_env", fmt.Errorf("sched: resolve app task sealed env: %w", err))
+	}
+	if task.Kind == state.AppTaskKindSchema {
+		runtimeValues.MainSecrets.Entries, err = schemaTaskSealedEnv(task, runtimeValues.MainSecrets.Entries)
+		if err != nil {
+			return ResolvedAppTaskRuntime{}, withAppTaskStage("sealed_env", err)
+		}
 	}
 	if recorder, ok := e.store.(state.ProjectMigrationTaskRuntimeStore); ok {
 		if err := recorder.BindProjectMigrationTaskRuntime(ctx, task, runtimeValues.ConfigFence); err != nil {
@@ -152,21 +187,24 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("base_layer", err)
 	}
+	app = app.WithAPISandboxEgress()
 	spec := AppSpec{
 		RehearsalRunID: runID,
 		BaseKey:        pinnedBase, LayerKey: request.ArtifactKey,
-		VCPUCount: int32(limits.VCPU), MemSizeMiB: int32(app.RAMMB),
-		CPUMillicores: int32(effectiveAppCPUMillicores(app)), EgressMbit: int32(limits.EgressMbit),
+		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB),
+		CPUWeight: appCPUWeight(app), CPUUncapped: true,
+		CPUMillicores: int32(appCPUMillicores(app)), EgressMbit: int32(limits.EgressMbit),
 		StartupDeadlineS: startupDeadlineForApp(app, acct.Plan), ExecutionMode: executionModeForApp(app),
 		Plan: acct.Plan, AccountID: acct.ID, AppID: app.ID, DeploymentID: dep.ID,
 		SealedEnv: runtimeValues.MainSecrets.Entries,
-		APIEnv: appendPlatformIdentity(apiEnv,
-			app, dep, acct, placement.NodeID, request.ID, placement.Region),
+		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(appendPlatformIdentity(apiEnv,
+			app, dep, acct, placement.NodeID, request.ID, placement.Region))),
 		EgressAllowlist:     prefixesToCIDRStrings(app.EgressAllowlist),
 		EgressPorts:         app.EgressPorts,
+		EgressRevision:      app.EgressAllowlistRevision,
 		PrivateNetworkCIDRs: privateNetwork.CIDRs, PrivateNetworkAllowedCIDRs: privateNetwork.AllowedCIDRs,
 		PrivateNetworkFirewallRules: privateNetwork.FirewallRules, PrivateNetworkID: privateNetwork.NetworkID,
-		PrivateNetworkAddress: privateNetwork.Address, StaticEgressIP: deploymentStaticEgressIP(app, dep),
+		PrivateNetworkAddress: privateNetwork.Address, StaticEgressIP: deploymentStaticEgressIP(app, dep, acct.Plan),
 		Port: deploymentRuntimePort(dep), HealthcheckPath: healthcheckPath,
 		HealthcheckGRPC:        healthcheckGRPC,
 		HealthcheckGRPCService: healthcheckGRPCService,
@@ -187,7 +225,7 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	}
 	if err := e.ledger.Admit(Request{
 		Instance: runtimeID, AppID: app.ID, DeploymentID: dep.ID, DeploymentScope: dep.Scope, Plan: acct.Plan,
-		RAMMB: app.RAMMB, VCPU: limits.VCPU, CPUMillicores: effectiveAppCPUMillicores(app),
+		RAMMB: app.RAMMB, VCPU: appVCPUs(app), CPUMillicores: appCPUBookingMillicores(app),
 		MaxConcurrency: app.MaxConcurrency, Kind: KindAppTask, NodeID: placement.NodeID,
 		NodeCeilingMB: placement.CeilingMB, VCPUBudget: placement.VCPUBudget,
 		CPUBudgetMillicores: placement.CPUBudgetMillicores,
@@ -208,6 +246,19 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return publisher.RecordScenarioCommandNetwork(ctx, identity, placement.NodeID, *task.LeaseToken, out.HostIP)
 		}
 	}
+	var retire func(context.Context) error
+	if networks, ok := e.store.(state.AppTaskNetworkStore); ok && runID == "" && task.LeaseToken != nil {
+		// The task VM calls the app's services as the app
+		// (ADR-20261118070000): record its address under the restoring
+		// lease for gatewayd-internal's caller lookup.
+		lease := *task.LeaseToken
+		publish = func(ctx context.Context, out *AppTaskRestoreOutcome) error {
+			return networks.RecordAppTaskNetwork(ctx, request.ID, placement.NodeID, lease, out.HostIP)
+		}
+		retire = func(ctx context.Context) error {
+			return networks.RetireAppTaskNetwork(context.WithoutCancel(ctx), request.ID)
+		}
+	}
 	var commands state.FinancialPreviewCommandStore
 	if app.PreviewOfSlug != "" {
 		var ok bool
@@ -219,13 +270,14 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 		}
 		if err := commands.RegisterFinancialPreviewCommand(ctx, state.FinancialPreviewCommandRuntime{TaskID: request.ID, LeaseToken: request.LeaseToken,
 			AccountID: app.AccountID, AppID: app.ID, DeploymentID: dep.ID, NodeID: placement.NodeID, EnvironmentID: runtimeValues.Snapshot.EnvironmentID,
-			RAMMB: app.RAMMB, CPUMillicores: effectiveAppCPUMillicores(app), RecordedAt: e.financialBudgetNow(), PrepareUntil: deadline.UTC()}); err != nil {
+			RAMMB: app.RAMMB, CPUMillicores: appCPUBookingMillicores(app), RecordedAt: e.financialBudgetNow(), PrepareUntil: deadline.UTC()}); err != nil {
 			e.ledger.Release(runtimeID)
 			return ResolvedAppTaskRuntime{}, err
 		}
 	}
 	return ResolvedAppTaskRuntime{
 		publish:   publish,
+		retire:    retire,
 		NodeID:    placement.NodeID,
 		RuntimeID: runtimeID,
 		Spec: AppTaskRestoreSpec{Instance: runtimeID, DeploymentID: dep.ID, App: spec,
@@ -247,4 +299,24 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return nil
 		},
 	}, nil
+}
+
+// schemaTaskSealedEnv keeps only the migration credential a schema run names
+// (ADR-20261201151132 §3): the task VM receives that one secret and no other
+// app or project secret.
+func schemaTaskSealedEnv(task state.AppTask, entries []fcvm.SealedEnvEntry) ([]fcvm.SealedEnvEntry, error) {
+	args, ok := api.ParseAppTaskSQLCommand(task.Command)
+	if !ok || task.CommandShell {
+		return nil, errors.New("sched: schema task command is not the SQL built-in")
+	}
+	var kept []fcvm.SealedEnvEntry
+	for _, entry := range entries {
+		if entry.Key == args.EnvKey {
+			kept = append(kept, entry)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, fmt.Errorf("sched: schema task credential %s is not delivered to this deployment scope", args.EnvKey)
+	}
+	return kept, nil
 }

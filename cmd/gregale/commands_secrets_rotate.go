@@ -27,9 +27,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // secretsRotate handles `gregale secrets rotate --app <slug>
@@ -51,9 +53,10 @@ func secretsRotate(args []string) int {
 	restart := fs.Bool("restart", false, "restart app with the rotated secret")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait until every active authorized runtime confirms it applied the rotated secret")
 	timeout := fs.Duration("timeout", 2*time.Minute, "maximum time to wait for application acknowledgements")
+	undo := fs.Bool("undo", false, "restore KEY's previous value from its retained history (kept 30 days) instead of setting a new one")
 	orderedArgs, err := reorderSecretsSetArgs(args)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "secret rotate:", err)
+		_, _ = fmt.Fprintln(osStderr, "env rotate:", err)
 		return 1
 	}
 	if err := fs.Parse(orderedArgs); err != nil {
@@ -67,7 +70,7 @@ func secretsRotate(args []string) int {
 	*app = resolvedApp
 
 	if *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "secret rotate: --timeout must be greater than zero")
+		_, _ = fmt.Fprintln(osStderr, "env rotate: --timeout must be greater than zero")
 		return 1
 	}
 	timeoutSpecified := false
@@ -77,7 +80,7 @@ func secretsRotate(args []string) int {
 		}
 	})
 	if timeoutSpecified && !*waitForAck {
-		fmt.Fprintln(os.Stderr, "secret rotate: --timeout requires --wait-for-ack")
+		_, _ = fmt.Fprintln(osStderr, "env rotate: --timeout requires --wait-for-ack")
 		return 1
 	}
 	resolvedScope, resolveErr := resolveEnvironmentFlagOrContext(*scope)
@@ -86,11 +89,14 @@ func secretsRotate(args []string) int {
 	}
 	scopeSource := targetValueSource(*scope, resolvedScope)
 	*scope = resolvedScope
+	if *undo {
+		return secretsRotateUndo(fs.Args(), *app, *scope, appSource, scopeSource, *fromStdin || *dryRun || *waitForAck)
+	}
 
 	var pair secretsPair
 	if *fromStdin {
 		if fs.NArg() != 0 {
-			fmt.Fprintln(os.Stderr, "secret rotate: --from-stdin takes no positional pair")
+			_, _ = fmt.Fprintln(osStderr, "env rotate: --from-stdin takes no positional pair")
 			return 1
 		}
 		scanner := newKeyValueScanner(bufio.NewScanner(osStdin))
@@ -101,32 +107,32 @@ func secretsRotate(args []string) int {
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
-			p, err := parseSecretsPair(line)
+			p, err := parseDotenvLine(line)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
+				_, _ = fmt.Fprintln(osStderr, "env rotate:", err)
 				return 1
 			}
 			pair = p
 			break
 		}
 		if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
-			fmt.Fprintln(os.Stderr, "read stdin:", keyValueScanErr(err))
+			_, _ = fmt.Fprintln(osStderr, "read stdin:", keyValueScanErr(err))
 			return 1
 		}
 		if pair.Key == "" {
-			fmt.Fprintln(os.Stderr, "secret rotate: no KEY=VALUE pair found on stdin")
+			_, _ = fmt.Fprintln(osStderr, "env rotate: no KEY=VALUE pair found on stdin")
 			return 1
 		}
 	} else {
 		if fs.NArg() != 1 {
-			fmt.Fprintln(os.Stderr,
-				"secret rotate: exactly one KEY=VALUE pair is required (got "+
+			_, _ = fmt.Fprintln(osStderr,
+				"env rotate: exactly one KEY=VALUE pair is required (got "+
 					fmt.Sprint(fs.NArg())+")")
 			return 1
 		}
 		p, err := parseSecretsPair(fs.Arg(0))
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(osStderr, "env rotate:", err)
 			return 1
 		}
 		pair = p
@@ -141,6 +147,9 @@ func secretsRotate(args []string) int {
 		return printErr("Not logged in", err)
 	}
 
+	if prob := rotateTargetMissing(client, *app, *scope, pair.Key); prob != nil {
+		return printErr("Nothing to rotate", prob)
+	}
 	printMutationTarget(*app, *scope, appSource, scopeSource)
 	resp, err := client.RotateSecretWithScope(context.Background(), *app, pair.Key, pair.Value, *scope)
 	if err != nil {
@@ -255,4 +264,16 @@ type secretsRotateReceipt struct {
 	InstanceID           string   `json:"instance_id,omitempty"`
 	AcknowledgedRuntimes *int     `json:"acknowledged_runtimes,omitempty"`
 	Warnings             []string `json:"warnings,omitempty"`
+}
+
+// rotateTargetMissing refuses a rotation of a key that is not set. The API
+// creates such a key, so a mistyped name silently added a new secret (Hunt
+// 32 H32-82); rotate replaces a secret and env set creates one. The check is
+// best effort: when the list cannot be read, the rotation proceeds.
+func rotateTargetMissing(client *api.Client, app, scope, key string) error {
+	existing, listErr := client.ListSecretsWithScope(context.Background(), app, scope)
+	if listErr == nil && !slices.Contains(secretMetadataKeys(&existing), key) {
+		return fmt.Errorf("%s is not set in scope %s of %s; rotate replaces an existing secret, create it with gregale env set %s=VALUE --app %s", key, scopeOrDefault(scope), app, key, app)
+	}
+	return nil
 }

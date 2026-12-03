@@ -38,6 +38,9 @@ func (p ReleaseEventExecutionWatchPolicy) Validate() error {
 	if p.WindowSeconds < 0 || p.WindowSeconds > int(ReleaseEventLossWatchWindowMax/time.Second) {
 		return errors.New("window_seconds must be between 1 and 1800 when set")
 	}
+	if err := validateReleaseEventWatchWindow(p.OnBreach, p.WindowSeconds); err != nil {
+		return err
+	}
 	if p.MinEvents < 1 || p.MinEvents > ReleaseEventExecutionWatchMaxDeliveries {
 		return errors.New("min_events must be between 1 and 1000")
 	}

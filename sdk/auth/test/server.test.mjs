@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { AuthError, bearerToken, createClientCredentials, createVerifier, resource } from '../dist/server.js'
+import { AuthError, bearerToken, createClientCredentials, createTestSession, createVerifier, resource } from '../dist/server.js'
 
 const origin = 'https://shop-auth.gregale.app'
 const issuer = `${origin}/auth/v1`
@@ -30,6 +30,7 @@ function authApp(...keys) {
     app.requests.push({ url: u, init })
     if (u.pathname === '/auth/v1/.well-known/jwks.json') {
       app.jwksHits++
+      if (app.jwksGate) { app.jwksEntered?.(); await app.jwksGate }
       return app.jwksStatus === 200 ? Response.json({ keys: app.keys }) : new Response('down', { status: app.jwksStatus })
     }
     if (u.pathname === '/authz/v1/authorize') return new Response(JSON.stringify(app.authorize[1]), { status: app.authorize[0] })
@@ -132,6 +133,98 @@ test('keeps cached keys while the Auth app is down', async () => {
   await auth.verify(signToken(key, claimsAt(clock.now)))
 })
 
+test('retries a failed first key fetch after five seconds', async () => {
+  const key = newKey('gregale-0a1b2c3d')
+  const app = authApp(key)
+  const { auth, clock } = verifier(app)
+  app.jwksStatus = 502
+  await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+  app.jwksStatus = 200
+  clock.now += 4_000
+  await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+  assert.equal(app.jwksHits, 1)
+  clock.now += 1_000
+  await auth.verify(signToken(key, claimsAt(clock.now)))
+  assert.equal(app.jwksHits, 2)
+})
+
+test('does not wait for a key fetch after a failed one', async () => {
+  const key = newKey('gregale-0a1b2c3d')
+  const app = authApp(key)
+  const { auth, clock } = verifier(app)
+  const token = signToken(key, claimsAt(clock.now))
+  app.jwksStatus = 502
+  await assert.rejects(auth.verify(token), { status: 503, code: 'auth_unavailable' })
+  clock.now += 5_000
+  let release
+  app.jwksGate = new Promise(resolve => { release = resolve })
+  const entered = new Promise(resolve => { app.jwksEntered = resolve })
+  const hanging = auth.verify(token)
+  await entered
+  // The retry hangs; a second request answers with the last failure.
+  await assert.rejects(auth.verify(token), { status: 503, code: 'auth_unavailable' })
+  release()
+  await assert.rejects(hanging, { status: 503, code: 'auth_unavailable' })
+  assert.equal(app.jwksHits, 2)
+})
+
+test('times the five-second retry from the end of the failed fetch', async () => {
+  const key = newKey('gregale-0a1b2c3d')
+  const app = authApp(key)
+  const { auth, clock } = verifier(app)
+  app.jwksStatus = 502
+  let release
+  app.jwksGate = new Promise(resolve => { release = resolve })
+  const entered = new Promise(resolve => { app.jwksEntered = resolve })
+  const slow = auth.verify(signToken(key, claimsAt(clock.now)))
+  await entered
+  clock.now += 10_000 // the fetch times out ten seconds later
+  release()
+  await assert.rejects(slow, { status: 503, code: 'auth_unavailable' })
+  app.jwksGate = null
+  app.jwksStatus = 200
+  clock.now += 4_000
+  await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+  assert.equal(app.jwksHits, 1)
+  clock.now += 1_000
+  await auth.verify(signToken(key, claimsAt(clock.now)))
+  assert.equal(app.jwksHits, 2)
+})
+
+test('a new key after a failed fetch is a 503, not an invalid token', async () => {
+  const old = newKey('gregale-0a1b2c3d'), rotated = newKey('gregale-1f2e3d4c')
+  const app = authApp(old)
+  const { auth, clock } = verifier(app)
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  app.jwksStatus = 502
+  clock.now += 300_000
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  await assert.rejects(auth.verify(signToken(rotated, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+})
+
+test('waits for a key fetch when the last failure is old', async () => {
+  const old = newKey('gregale-0a1b2c3d'), rotated = newKey('gregale-1f2e3d4c')
+  const app = authApp(old)
+  const { auth, clock } = verifier(app)
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  app.jwksStatus = 502
+  clock.now += 300_000
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  // Ten minutes later the Auth app is back with a rotated-in key.
+  clock.now += 600_000
+  app.jwksStatus = 200
+  app.keys = [old.jwk, rotated.jwk]
+  let release
+  app.jwksGate = new Promise(resolve => { release = resolve })
+  const entered = new Promise(resolve => { app.jwksEntered = resolve })
+  const first = auth.verify(signToken(old, claimsAt(clock.now)))
+  await entered
+  const second = auth.verify(signToken(rotated, claimsAt(clock.now)))
+  release()
+  await first
+  await second
+})
+
 test('skips keys it cannot use', async () => {
   const good = newKey('gregale-0a1b2c3d')
   const app = authApp()
@@ -217,4 +310,28 @@ test('client credentials are exchanged once and cached until shortly before expi
   await assert.rejects(machine.token(), err => err.status === 429 && err.code === 'slow_down')
   assert.throws(() => createClientCredentials({ url: origin, clientId: 'nope', clientSecret }), /clientId/)
   assert.throws(() => createClientCredentials({ url: origin, clientId, clientSecret: 'secret' }), /clientSecret/)
+})
+
+test('createTestSession asks the Auth app for a test session with the admin key', async () => {
+  const calls = []
+  const key = 'gaak_' + 'a'.repeat(43)
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init })
+    return new Response(JSON.stringify({ access_token: 'at', refresh_token: 'rt', expires_in: 600, token_type: 'bearer', user: { id: user } }), { status: 200 })
+  }
+  const session = await createTestSession({ url: origin, email: 'ci@shop.test', adminKey: key, fetch: fetchImpl })
+  assert.equal(session.access_token, 'at')
+  assert.equal(calls[0].url, `${origin}/admin/v1/test-sessions`)
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${key}`)
+  assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'ci@shop.test' })
+  // gregale auth dev on loopback takes no key.
+  await createTestSession({ url: 'http://localhost:9999', phone: '+15555550100', fetch: fetchImpl })
+  assert.equal(calls[1].init.headers.Authorization, undefined)
+  assert.deepEqual(JSON.parse(calls[1].init.body), { phone: '+15555550100' })
+  await assert.rejects(createTestSession({ url: origin, email: 'ci@shop.test', fetch: fetchImpl }), /adminKey/)
+  // Plain HTTP only to loopback: a key never travels in clear text.
+  await assert.rejects(createTestSession({ url: 'http://shop-auth-staging.example', email: 'ci@shop.test', adminKey: key, fetch: fetchImpl }), /HTTPS/)
+  await assert.rejects(createTestSession({ url: origin, adminKey: key, fetch: fetchImpl }), /email or phone/)
+  const refused = async () => new Response(JSON.stringify({ status: 404, code: 'test_users_off' }), { status: 404 })
+  await assert.rejects(createTestSession({ url: origin, email: 'ci@shop.test', adminKey: key, fetch: refused }), err => err instanceof AuthError && err.status === 404 && err.code === 'test_users_off')
 })

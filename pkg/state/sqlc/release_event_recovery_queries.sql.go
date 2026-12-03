@@ -262,7 +262,7 @@ func (q *Queries) ReleaseEventRecoveryJobs(ctx context.Context, db DBTX, arg Rel
 }
 
 const releaseEventRecoveryTargets = `-- name: ReleaseEventRecoveryTargets :many
-SELECT s.id, s.account_id, s.app_id, s.source, s.type, s.filter, s.enabled, s.created_at, s.updated_at, s.routing_retry_policy, s.schema_versions, s.acknowledgment_lease_seconds, EXISTS (SELECT 1 FROM event_subscription_work_bindings b WHERE b.subscription_id = s.id) AS work_bound
+SELECT s.id, s.account_id, s.app_id, s.source, s.type, s.filter, s.enabled, s.created_at, s.updated_at, s.routing_retry_policy, s.schema_versions, s.acknowledgment_lease_seconds, s.deployment_scope, s.environment_id, s.clone_paused, EXISTS (SELECT 1 FROM event_subscription_work_bindings b WHERE b.subscription_id = s.id) AS work_bound
 FROM event_subscriptions s
 WHERE s.account_id = $1::uuid AND s.app_id = $2::uuid
   AND s.id = ANY($3::uuid[]) AND s.enabled
@@ -291,6 +291,9 @@ type ReleaseEventRecoveryTargetsRow struct {
 	RoutingRetryPolicy         []byte
 	SchemaVersions             []string
 	AcknowledgmentLeaseSeconds int32
+	DeploymentScope            string
+	EnvironmentID              pgtype.UUID
+	ClonePaused                bool
 	WorkBound                  bool
 }
 
@@ -321,6 +324,9 @@ func (q *Queries) ReleaseEventRecoveryTargets(ctx context.Context, db DBTX, arg 
 			&i.RoutingRetryPolicy,
 			&i.SchemaVersions,
 			&i.AcknowledgmentLeaseSeconds,
+			&i.DeploymentScope,
+			&i.EnvironmentID,
+			&i.ClonePaused,
 			&i.WorkBound,
 		); err != nil {
 			return nil, err

@@ -4,25 +4,59 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/taskrehearsal"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Developer sessions are leased previews. Reclaiming their buckets before
 // tombstoning the app keeps a vanished CLI from leaving a physical bucket and
-// an app row that cannot pass the permanent-purge bucket guard.
+// an app row that cannot pass the permanent-purge bucket guard. A PR
+// preview's databases go the same way (ADR-20261102123523).
 func (s *server) cleanupDevSessionResources(ctx context.Context, app state.App) error {
+	if err := s.checkAPISandboxCleanup(ctx, app); err != nil {
+		return err
+	}
+	if app.Manifest.APISandboxRun && state.IsAPISandbox(app) {
+		hooks, err := s.store.ListAppWebhooksForApp(ctx, app.ID)
+		if err != nil {
+			return fmt.Errorf("list sandbox callback receivers: %w", err)
+		}
+		for _, hook := range hooks {
+			if strings.HasPrefix(hook.TargetURL, api.APISandboxWebhookReceiverPrefix) {
+				if err := s.store.DeleteAppWebhook(ctx, hook.ID); err != nil && !errors.Is(err, state.ErrNotFound) {
+					return fmt.Errorf("delete sandbox callback receiver: %w", err)
+				}
+			}
+		}
+	}
+	if err := s.taskRehearsalRunner().CleanupExpiredApp(ctx, &taskrehearsal.Provisioner{Store: s.store}, app); err != nil {
+		return err
+	}
 	if err := s.cleanupDevSessionBuckets(ctx, app); err != nil {
 		return err
 	}
-	return s.cleanupDevPostgres(ctx, app)
+	if err := s.cleanupDevPostgres(ctx, app); err != nil {
+		return err
+	}
+	// The preview's own databases go first, with their bindings
+	// (ADR-20261102123523); what remains are bindings to customer databases
+	// made before ADR-20261105090226, and only those bindings go.
+	if err := s.releasePreviewDatabases(ctx, app); err != nil {
+		return err
+	}
+	return s.cleanupPRPreviewPostgresBindings(ctx, app)
 }
 
+// A PR preview's buckets go too: previews can no longer create one, but a
+// bucket made before ADR-20261105090226 would outlive its preview.
 func (s *server) cleanupDevSessionBuckets(ctx context.Context, app state.App) error {
-	if app.PreviewOfSlug == "" || app.PreviewPrNumber != 0 {
+	if app.PreviewOfSlug == "" {
 		return nil
 	}
 	store, ok := s.store.(state.ObjectBucketStore)

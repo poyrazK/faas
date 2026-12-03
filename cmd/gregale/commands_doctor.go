@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -52,7 +53,9 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/statelessshape"
 	"github.com/onebox-faas/faas/pkg/whycopy"
 )
@@ -83,6 +86,22 @@ type doctorCheck struct {
 	Why     string   `json:"why,omitempty"`
 	Fix     string   `json:"fix,omitempty"`
 	Sources []string `json:"sources,omitempty"` // file:line that triggered
+	// Detail replaces "ok" on a passed check's line (boot checks: "GET / → 200").
+	Detail string `json:"detail,omitempty"`
+	// Output is the tail of a booted container's output (doctor --boot).
+	Output string `json:"output,omitempty"`
+	// Service is the Compose service a project boot check is about
+	// (doctor_boot_compose.go); empty for every other check.
+	Service string `json:"service,omitempty"`
+}
+
+// label is the check's name as the human report prints it, prefixed with
+// its Compose service.
+func (c doctorCheck) label() string {
+	if c.Service == "" {
+		return c.Name
+	}
+	return c.Service + ": " + c.Name
 }
 
 // doctorReport is the top-level JSON shape. Always emits a
@@ -133,6 +152,47 @@ func (r doctorReport) HasProfileWarnings() bool {
 	return r.Profile != nil && len(r.Profile.Warnings) > 0
 }
 
+// actionableProfileWarnings are the profile warnings doctor reports as
+// findings: the source is broken as written. A malformed package.json
+// (package_json_invalid, missing_start_command) passed --strict and read "No
+// local findings" while its profile already named the problem (CLI journey
+// 2026-11-05, #6640). The other codes stay advisory, in the JSON profile
+// only: container_command_deferred is every Dockerfile app,
+// loopback_bind_possible matches any "localhost" (the loopback-bind check is
+// the precise one), and an undetected framework may still build.
+var actionableProfileWarnings = map[string]bool{
+	"package_json_invalid":  true,
+	"missing_start_command": true,
+	// A raw TCP server built from source fails readiness every time.
+	"non_http_service": true,
+	// hosting.health: / hides the home page behind the edge's health answer.
+	"health_path_root": true,
+}
+
+// ActionableProfileWarnings lists the profile warnings doctor reports.
+func (r doctorReport) ActionableProfileWarnings() []frameworkprofile.Warning {
+	if r.Profile == nil {
+		return nil
+	}
+	return filterActionableProfileWarnings(r.Profile.Warnings)
+}
+
+func filterActionableProfileWarnings(warnings []frameworkprofile.Warning) []frameworkprofile.Warning {
+	var out []frameworkprofile.Warning
+	for _, warning := range warnings {
+		if actionableProfileWarnings[warning.Code] {
+			out = append(out, warning)
+		}
+	}
+	return out
+}
+
+// HasStrictWarnings is what `doctor --strict` and `deploy check --strict`
+// fail on: warn checks and actionable profile warnings.
+func (r doctorReport) HasStrictWarnings() bool {
+	return r.HasWarnings() || len(r.ActionableProfileWarnings()) > 0
+}
+
 func renderDoctorDeployPreflight(rep doctorReport, jsonMode bool) {
 	if jsonMode {
 		_ = json.NewEncoder(osStderr).Encode(struct {
@@ -141,12 +201,20 @@ func renderDoctorDeployPreflight(rep doctorReport, jsonMode bool) {
 		}{Doctor: rep, Exit: 0})
 		return
 	}
-	if rep.HasErrors() || rep.HasWarnings() {
-		renderDoctorHuman(osStderr, rep)
+	if rep.HasErrors() || rep.HasStrictWarnings() {
+		renderDoctorDeploy(osStderr, rep, false)
 	}
 	if rep.HasProfileWarnings() {
-		_, _ = fmt.Fprintln(osStderr, "gregale deploy — profile warnings")
+		var advisory []frameworkprofile.Warning
 		for _, warning := range rep.Profile.Warnings {
+			if !actionableProfileWarnings[warning.Code] { // the report above shows those
+				advisory = append(advisory, warning)
+			}
+		}
+		if len(advisory) > 0 {
+			_, _ = fmt.Fprintln(osStderr, "gregale deploy — profile warnings")
+		}
+		for _, warning := range advisory {
 			_, _ = fmt.Fprintf(osStderr, "  ! %s — %s\n", warning.Code, warning.Message)
 			if len(warning.Sources) > 0 {
 				_, _ = fmt.Fprintf(osStderr, "    sources: %s\n", strings.Join(warning.Sources, ", "))
@@ -193,6 +261,7 @@ func cmdDoctorWithImageInspector(args []string, inspector doctorImageInspector) 
 		return 1
 	}
 	if imageFlags.image != "" {
+		imageFlags.app = *appFlag
 		return runDoctorImageCommand(imageFlags, inspector, *strict, *jsonOut || jsonOutput)
 	}
 	path := "."
@@ -212,8 +281,26 @@ func cmdDoctorWithImageInspector(args []string, inspector doctorImageInspector) 
 	if _, err := os.ReadDir(abs); err != nil {
 		return printErr("Could not read source directory", err)
 	}
-	appEnv := loadDoctorAppEnv(context.Background(), *appFlag, abs)
-	report := withSourceCheck(runDoctorChecksForApp(abs, detectShape(abs), &appEnv), abs)
+	if imageFlags.boot && composeFileIn(abs) == "" {
+		PrintUsage(osStderr, "--boot requires an image (--image REF) or a Compose project, and "+abs+" has no Compose file\n"+doctorUsage, "doctor")
+		return 1
+	}
+	var report doctorReport
+	if hasDeployableSource(abs) {
+		appEnv := loadDoctorAppEnv(context.Background(), *appFlag, abs)
+		report = runDoctorChecksForApp(abs, detectShape(abs), &appEnv)
+		replaceDoctorCheck(&report, doctorRuntimeOOMForApp(context.Background(), appEnv.App))
+	} else {
+		report = noSourceDoctorReport(abs)
+	}
+	if check, found := doctorCheckCapabilities(context.Background(), abs); found {
+		report.Checks = append([]doctorCheck{check}, report.Checks...)
+	}
+	if imageFlags.boot {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		report.Checks = append(report.Checks, runComposeBootChecks(ctx, composeBootFlags{dir: abs, envFile: imageFlags.envFile, ramMB: imageFlags.ramMB})...)
+		stop()
+	}
 	// Honour --strict: a warn under strict promotes to exit 1.
 	// Use the doctorReport helpers so the standalone cmdDoctor
 	// exit semantics stay in sync with `gregale deploy --doctor-strict`
@@ -221,7 +308,7 @@ func cmdDoctorWithImageInspector(args []string, inspector doctorImageInspector) 
 	// value (e.g. "skipped") only needs to extend the helpers,
 	// not three parallel iteration sites.
 	exit := 0
-	if report.HasErrors() || (*strict && report.HasWarnings()) {
+	if report.HasErrors() || (*strict && report.HasStrictWarnings()) {
 		exit = 1
 	}
 	if *jsonOut || jsonOutput {
@@ -276,15 +363,25 @@ func runDoctorChecksForApp(path string, deploymentShape shape, appEnv *doctorApp
 	return rep
 }
 
-// withSourceCheck adds the source finding to standalone doctor. Deploy
-// refuses a directory with no app marker or function handler; a Compose root
-// deploys with --project instead, and deploy preflights check their own shape.
-func withSourceCheck(report doctorReport, dir string) doctorReport {
-	if detectShape(dir) != shapeUnknown || composeFileIn(dir) != "" {
-		return report
+// hasDeployableSource reports whether deploy would accept dir: an app marker,
+// a function handler, or a Compose root (which deploys with --project).
+// Deploy preflights check their own shape.
+func hasDeployableSource(dir string) bool {
+	return detectShape(dir) != shapeUnknown || composeFileIn(dir) != ""
+}
+
+// noSourceDoctorReport is standalone doctor on a directory deploy would
+// refuse. The source scans are skipped rather than run: they walk the whole
+// tree, and doctor run from a home directory walked every file under it and
+// stalled on macOS-protected folders in ~/Library.
+func noSourceDoctorReport(dir string) doctorReport {
+	const reason = "no deployable source to scan"
+	rep := doctorReport{Path: dir, Checks: []doctorCheck{doctorCheckNoSource()}}
+	for _, name := range []string{"port-bind", "loopback-bind", "arch", "env-required", "stateless-only"} {
+		rep.Checks = append(rep.Checks, doctorCheck{Name: name, Status: "skipped", Reason: reason})
 	}
-	report.Checks = append([]doctorCheck{doctorCheckNoSource()}, report.Checks...)
-	return report
+	rep.Checks = append(rep.Checks, doctorCheckRuntimeOOM(), doctorCheckDepInstall(), doctorCheckStartupTimeout())
+	return rep
 }
 
 // doctorCheckNoSource reports a directory deploy would refuse: no app marker
@@ -442,6 +539,9 @@ func doctorCheckEnvRequiredForApp(path string, app *doctorAppEnv) doctorCheck {
 		return doctorCheck{Name: "env-required", Status: "ok"}
 	}
 	declared := loadDeclaredEnv(path)
+	for name := range manifestBindingEnv(path) {
+		declared[name] = true
+	}
 	if app.checked() {
 		for name := range app.Names {
 			declared[name] = true
@@ -723,6 +823,11 @@ func doctorPathExcluded(root, path string, info os.FileInfo, patterns []gregalei
 	}
 	ext := strings.ToLower(filepath.Ext(base))
 	stem := strings.TrimSuffix(base, ext)
+	// Python's pytest/unittest convention names tests test_*.py and keeps
+	// fixtures in conftest.py.
+	if ext == ".py" && (strings.HasPrefix(stem, "test_") || stem == "conftest") {
+		return true
+	}
 	return strings.HasSuffix(stem, "_test") || strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec")
 }
 
@@ -847,6 +952,22 @@ func envRefDocumentationFile(path string) bool {
 // The legacy `.gregale/env.json` path is read as a fallback for
 // projects that pre-date the `env push` flow (the apid persistence
 // shape). Both paths union into the returned set.
+// manifestBindingEnv returns the variables gregale.yaml's database bindings
+// supply: a deploy binds each one, so code that reads DATABASE_URL (or a
+// binding's own `env:` key) is configured even though no .env names it. An
+// unreadable or invalid manifest adds nothing; deploy reports it separately.
+func manifestBindingEnv(path string) map[string]bool {
+	names := map[string]bool{}
+	m, ok, err := gregalemanifest.Load(path)
+	if err != nil || !ok || m == nil {
+		return names
+	}
+	for _, d := range m.Databases {
+		names[d.EffectiveEnvironmentKey()] = true
+	}
+	return names
+}
+
 func loadDeclaredEnv(path string) map[string]bool {
 	declared := map[string]bool{}
 	// 1. Modern path: `.env` (the customer-authored file).
@@ -893,6 +1014,23 @@ func loadDeclaredEnv(path string) map[string]bool {
 					continue
 				}
 				declared[strings.ToUpper(k)] = true
+			}
+		}
+	}
+	// 3. A Compose file that opts in to env import (x-gregale-env-import)
+	// supplies its services' plain `environment:` values on deploy. Doctor
+	// warned that DATABASE_URL was missing although Compose set it (prod
+	// 2026-11-19). An entry without a value comes from the host, so it
+	// still counts as missing.
+	if compose, err := reposcan.ReadComposeEnv(os.DirFS(path)); err == nil {
+		for service, entries := range compose.Services {
+			if !compose.OptedIn(service) {
+				continue
+			}
+			for key, value := range entries {
+				if value != nil && isDeclaredEnvKey(key) {
+					declared[strings.ToUpper(key)] = true
+				}
 			}
 		}
 	}
@@ -991,7 +1129,7 @@ func scanStatelessShape(path string) []string {
 			defer func() { _ = f.Close() }() //nolint:errcheck // read-only scan; close is best-effort
 			scanner := bufio.NewScanner(f)
 			for scanner.Scan() {
-				if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(scanner.Text())), "VOLUME ") {
+				if len(statelessshape.StatefulVolume(scanner.Text())) > 0 {
 					out = append(out, p)
 					break
 				}
@@ -1015,6 +1153,20 @@ func renderDoctorHuman(w io.Writer, rep doctorReport) {
 // renderDoctorHumanExit renders the report; failing says the command exits 1
 // on it, so the footer does not suggest --strict to make it fail.
 func renderDoctorHumanExit(w io.Writer, rep doctorReport, failing bool) {
+	renderDoctorReport(w, rep, failing, false, false)
+}
+
+// renderDoctorDeploy is the report as deploy prints it: findings only, with
+// the passed and skipped checks counted on one line. `gregale doctor` lists
+// every check; deploy output is read by people and agents alike, and the
+// 2026-11-23 agent eval saw agents cut it with tail on most deploys.
+// doctorStrict says the deploy already runs with --doctor-strict, which
+// blocks on errors only, so the footer does not suggest --strict.
+func renderDoctorDeploy(w io.Writer, rep doctorReport, doctorStrict bool) {
+	renderDoctorReport(w, rep, rep.HasErrors(), true, doctorStrict)
+}
+
+func renderDoctorReport(w io.Writer, rep doctorReport, failing, compact, doctorStrict bool) {
 	renderDoctorReadiness(w, rep)
 	if rep.Image != nil {
 		renderDoctorImage(w, rep.Image)
@@ -1032,6 +1184,10 @@ func renderDoctorHumanExit(w io.Writer, rep doctorReport, failing bool) {
 			// port and health path described it as HTTP (Hunt 14 H14-42).
 			if manifestDeployExecutionMode(rep.Path) == api.ExecutionModeWorker {
 				_, _ = fmt.Fprintln(w, " · worker (no HTTP listener)")
+			} else if rep.Profile.HealthDefaulted {
+				// No health route found: ready once the port accepts
+				// connections (ADR-079 amendment 2), not a /healthz probe.
+				_, _ = fmt.Fprintf(w, " · port=%d · health=none (ready once the port accepts connections)\n", rep.Profile.Port)
 			} else {
 				_, _ = fmt.Fprintf(w, " · port=%d · health=%s\n", rep.Profile.Port, rep.Profile.HealthPath)
 			}
@@ -1040,20 +1196,29 @@ func renderDoctorHumanExit(w io.Writer, rep doctorReport, failing bool) {
 	_, _ = fmt.Fprintln(w, strings.Repeat("─", 60))
 	hasFinding := false
 	hasSkipped := false
+	passed, skipped := 0, 0
 	for _, c := range rep.Checks {
 		switch c.Status {
 		case "ok":
+			passed++
+			if compact {
+				continue
+			}
+			result := "ok"
+			if c.Detail != "" {
+				result = c.Detail
+			}
 			if Enabled() {
-				_, _ = fmt.Fprintf(w, "  ✓ %s — ok\n", c.Name)
+				_, _ = fmt.Fprintf(w, "  ✓ %s — %s\n", c.label(), result)
 			} else {
-				_, _ = fmt.Fprintf(w, "  %s — ok\n", c.Name)
+				_, _ = fmt.Fprintf(w, "  %s — %s\n", c.label(), result)
 			}
 		case "warn":
 			hasFinding = true
 			if Enabled() {
-				_, _ = fmt.Fprintf(w, "  ! %s — warn\n", c.Name)
+				_, _ = fmt.Fprintf(w, "  ! %s — warn\n", c.label())
 			} else {
-				_, _ = fmt.Fprintf(w, "  %s — warn\n", c.Name)
+				_, _ = fmt.Fprintf(w, "  %s — warn\n", c.label())
 			}
 			if c.Hint != "" {
 				RenderHintRow(w, c.Hint)
@@ -1067,9 +1232,9 @@ func renderDoctorHumanExit(w io.Writer, rep doctorReport, failing bool) {
 		case "error":
 			hasFinding = true
 			if Enabled() {
-				_, _ = fmt.Fprintf(w, "  ✗ %s — %s\n", c.Name, c.Code)
+				_, _ = fmt.Fprintf(w, "  ✗ %s — %s\n", c.label(), c.Code)
 			} else {
-				_, _ = fmt.Fprintf(w, "  %s — %s\n", c.Name, c.Code)
+				_, _ = fmt.Fprintf(w, "  %s — %s\n", c.label(), c.Code)
 			}
 			if c.Hint != "" {
 				RenderHintRow(w, c.Hint)
@@ -1080,13 +1245,48 @@ func renderDoctorHumanExit(w io.Writer, rep doctorReport, failing bool) {
 			if len(c.Sources) > 0 {
 				_, _ = fmt.Fprintf(w, "    sources: %s\n", strings.Join(c.Sources, ", "))
 			}
+			renderDoctorCheckOutput(w, c.Output)
 		case "skipped":
 			hasSkipped = true
-			_, _ = fmt.Fprintf(w, "  %s — skipped\n", c.Name)
+			skipped++
+			if compact {
+				continue
+			}
+			_, _ = fmt.Fprintf(w, "  %s — skipped\n", c.label())
 			if c.Reason != "" {
 				_, _ = fmt.Fprintf(w, "    reason: %s\n", c.Reason)
 			}
 		}
+	}
+	// Actionable profile warnings are findings too: a malformed package.json
+	// read "No local findings" (#6640).
+	for _, warning := range rep.ActionableProfileWarnings() {
+		hasFinding = true
+		if Enabled() {
+			_, _ = fmt.Fprintf(w, "  ! profile %s — warn\n", warning.Code)
+		} else {
+			_, _ = fmt.Fprintf(w, "  profile %s — warn\n", warning.Code)
+		}
+		RenderHintRow(w, warning.Message)
+		if len(warning.Sources) > 0 {
+			_, _ = fmt.Fprintf(w, "    sources: %s\n", strings.Join(warning.Sources, ", "))
+		}
+	}
+	if compact && passed+skipped > 0 {
+		// "other" only when findings are listed above; a skipped check has
+		// its own reason, which `gregale doctor` prints.
+		var parts []string
+		if passed > 0 {
+			other := ""
+			if hasFinding {
+				other = "other "
+			}
+			parts = append(parts, fmt.Sprintf("%d %scheck(s) passed", passed, other))
+		}
+		if skipped > 0 {
+			parts = append(parts, fmt.Sprintf("%d skipped", skipped))
+		}
+		_, _ = fmt.Fprintf(w, "  %s; `gregale doctor` lists every check\n", strings.Join(parts, ", "))
 	}
 	if !hasFinding {
 		_, _ = fmt.Fprintln(w)
@@ -1100,6 +1300,23 @@ func renderDoctorHumanExit(w io.Writer, rep doctorReport, failing bool) {
 		_, _ = fmt.Fprintln(w, "Fix the above findings before deploy.")
 	} else {
 		_, _ = fmt.Fprintln(w)
-		_, _ = fmt.Fprintln(w, "Fix the above findings before deploy, or run with --strict to fail in CI.")
+		// Only warnings: deploy goes ahead, and `deploy --dry-run` follows
+		// this with "No blocking findings" (prod hunt 2026-11-21).
+		if doctorStrict {
+			_, _ = fmt.Fprintln(w, "The warnings above do not block a deploy: --doctor-strict blocks error-class checks only. Run `gregale doctor --strict` to fail on them in CI.")
+		} else {
+			_, _ = fmt.Fprintln(w, "The warnings above do not block a deploy; review them, or run with --strict to fail on them in CI.")
+		}
+	}
+}
+
+// renderDoctorCheckOutput prints a booted container's last output, indented.
+func renderDoctorCheckOutput(w io.Writer, output string) {
+	if output == "" {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "    container output (last lines):")
+	for _, line := range strings.Split(output, "\n") {
+		_, _ = fmt.Fprintf(w, "      %s\n", line)
 	}
 }

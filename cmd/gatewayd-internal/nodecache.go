@@ -51,6 +51,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/egresssink"
 	"github.com/onebox-faas/faas/pkg/overlay"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
 )
 
@@ -232,6 +233,18 @@ func newNodeCache(store *state.PgStore, vmmdTLS *tls.Config, log *slog.Logger, m
 		log,
 	)
 	if store != nil {
+		// Each remote dial accepts only the vmmd leaf of the node it is
+		// for; target_url is a row compute nodes can write
+		// (ADR-20261108124106). The local data socket has no TLS.
+		cache.WithNodeBinding(func(ctx context.Context, nodeID string) (string, bool) {
+			n, err := store.ComputeNodeByID(ctx, nodeID)
+			if err != nil || n.Name == "" {
+				return "", false
+			}
+			return n.Name, true
+		}, func(ctx context.Context, target, name string) (*grpc.ClientConn, error) {
+			return overlay.Dial(ctx, overlay.New(target), wire.ExpectPeerCN(local.tlsFor(target, vmmdTLS), name))
+		})
 		// vmmd restart adoption ADR: forwards wait out a planned restart.
 		cache.WithRestartNotices(store)
 	}
@@ -262,6 +275,14 @@ func (n *nodeCache) Forwarding() func(gateway.Target) http.Handler {
 // here BEFORE falling through to Forwarding.
 func (n *nodeCache) RawForwarding() func(gateway.Target) http.Handler {
 	return gateway.WithDeploymentActivity(gateway.ForwardingRawReverseProxyWithEventsAndDrain(n.cache, n.log, n.events, n.egressSink, n.drain), n.activity)
+}
+
+// ServiceRawForwarding is RawForwarding for private service calls: the same
+// bridge without the egress ring. A reply to another Gregale app is internal
+// traffic, and the ring's bytes are billed as public app egress
+// (ADR-20261121210517); service-call HTTP already bypasses it.
+func (n *nodeCache) ServiceRawForwarding() func(gateway.Target) http.Handler {
+	return gateway.ForwardingRawReverseProxyWithEventsAndDrain(n.cache, n.log, n.events, nil, n.drain)
 }
 
 // Close shuts down every cached *grpc.ClientConn. Called once at

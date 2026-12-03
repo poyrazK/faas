@@ -116,18 +116,17 @@ func TestMCPReadinessOAuthProbes(t *testing.T) {
 				result := `{}`
 				code := 200
 				switch msg.Method {
-				case "initialize":
-					result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{"tools":{}}}`, api.MCPProtocolVersion)
-				case "notifications/initialized":
-					code = 202
-				case "ping":
+				case "server/discover":
+					result = fmt.Sprintf(`{"supportedVersions":[%q],"capabilities":{"tools":{}}}`, api.MCPProtocolVersion)
+				case "tools/list":
+					// Rotate the monitor while the probe is mid-flight
+					// (2026-07-28 has no ping to hook instead).
 					if mode == "changed" {
 						cfg.Revision = uuid.NewString()
 						if _, e := store.ConfigureMCPCatalogMonitor(ctx, account.ID, app.ID, cfg); e != nil {
 							t.Fatal(e)
 						}
 					}
-				case "tools/list":
 					result = `{"tools":[{"name":"add","inputSchema":{"type":"object"}}]}`
 				default:
 					t.Errorf("unexpected method %s", msg.Method)

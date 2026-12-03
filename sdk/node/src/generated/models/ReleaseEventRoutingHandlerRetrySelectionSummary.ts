@@ -17,7 +17,7 @@ export type ReleaseEventRoutingHandlerRetrySelectionSummary = {
    */
   needs_attention_count?: number;
   /**
-   * Final counts
+   * Final counts, present when the selection and its linked replays have settled.
    */
   counts?: ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts;
   /**

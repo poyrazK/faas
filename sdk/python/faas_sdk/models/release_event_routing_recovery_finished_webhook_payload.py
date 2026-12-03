@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, Self, TypeVar
+from typing import Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -31,7 +31,7 @@ class ReleaseEventRoutingRecoveryFinishedWebhookPayload:
     job_id: UUID
     event_source: str
     event_id: str
-    """ The original receipt’s event identifier. """
+    """The original receipt’s event identifier."""
     accepted_at: datetime.datetime
     outcome: ReleaseEventRoutingRecoveryFinishedWebhookPayloadOutcome
     attempts: int
@@ -39,9 +39,9 @@ class ReleaseEventRoutingRecoveryFinishedWebhookPayload:
     item_url: str
     review_url: str
     stage: ReleaseEventRoutingRecoveryFinishedWebhookPayloadStage | Unset = UNSET
-    """ Phase that recorded the terminal result. Present on newly generated notices. """
+    """Phase that recorded the terminal result. Present on newly generated notices."""
     routing_reason: str | Unset = UNSET
-    """ Stable reason code for a terminal routing outcome. """
+    """Stable reason code for a terminal routing outcome."""
     completed_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -108,7 +108,7 @@ class ReleaseEventRoutingRecoveryFinishedWebhookPayload:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         watch_id = UUID(d.pop("watch_id"))
 

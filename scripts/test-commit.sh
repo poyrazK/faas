@@ -29,16 +29,18 @@ cd "$task_root"
 sh "$task_root/scripts/test-commit-sdk.sh"
 task_results=$(mktemp "${TMPDIR:-/tmp}/gregale-commit-acceptance.XXXXXX")
 trap 'rm -f "$task_results"' EXIT HUP INT TERM
-if ! "${GO:-go}" test -p 1 -json -timeout 20m ./pkg/commit ./pkg/state ./pkg/sched ./pkg/apid/apidserver ./cmd/e2e \
-  -count=1 -run '^(TestConnectionCredentialSourceBindingAndRotation|TestHTTPAcceptorRefusesCredentialRedirect|TestPostgresRelay.*|TestPostgresOutbox.*|TestPostgresConsumerDeduplication|TestPostgresTLSConnectionRecovery|TestPostgresCommitDoctorReadOnly|TestPgCommitObservationSummaryLifecycle|TestCommitReceiptReadFailureDoesNotReportUnaccepted|TestPostgresSchemaQualificationRejectsMissingIdentity|TestPostgresSourceBindingRejectsAnotherDestination|TestPgCommitManagedOperation.*|TestPgCommitManagedSource.*|TestPgCommitAcceptanceReplayConflictAndConcurrency|TestExclusiveOperationDrainDispatchesAndCommitsUnderClaim|TestExclusiveOperationDrainUnparksAcceptedDeployment|TestCommitPostgresToAPIHandoff|TestE2E_CommitProducerDeathReachesCompletedOperation|TestE2E_CommitCLISourceLifecycle|TestE2E_CommitHTTPConsumerCrashRecovery)$' > "$task_results"; then
+if ! "${GO:-go}" test -p 1 -json -timeout 20m ./pkg/commit ./pkg/commitmanaged ./pkg/state ./pkg/sched ./pkg/apid/apidserver ./cmd/e2e \
+  -count=1 -run '^(TestConnectionCredentialSourceBindingAndRotation|TestConnectionFailureClassifiesRetryableTransport|TestOpenPoolPreservesTemporaryDNSFailureClassification|TestHTTPAcceptorRefusesCredentialRedirect|TestPostgresRelay.*|TestPostgresOutbox.*|TestPostgresConsumerDeduplication|TestPostgresTLSConnectionRecovery|TestPostgresCommitDoctorReadOnly|TestPgCommitObservationSummaryLifecycle|TestPgCommitObservationFailureRetryFreshness|TestPgCommitReceiptStorageSample|TestPgCommitReceiptUsageConcurrentBackfillAndDeletion|TestPgCommitReceiptUsageResumesBatches|TestPgCommitReceiptUsageTimedOutBatchResumes|TestPgCommitReceiptUsageConcurrentBatches|TestPgCommitReceiptUsageFailedShardDoesNotBlockOthers|TestPgCommitRelayFencesExpiredSourceLease|TestPgCommitRelayConnectionObservationFenced|TestCommitRelayPollsHealthySourceWhileAnotherWaits|TestCommitRelaySourceOutageIsolationAndRecovery|TestCommitRelayHoldsPublicationDuringPauseAndRevocation|TestCommitRelayRetriesQualificationTransportFailure|TestCommitRelayRetriesRealtimeQualificationTransportFailure|TestCommitRelayAdaptiveReservedDeadline|TestCommitRelayReservedConnectionDefersToGeneralWorker|TestCommitManagerTLSAndDNSRecovery|TestCommitRelayBackoffGrowsCapsAndResets|TestCommitReplayKeepsIndependentDeliveryMoving|TestCommitCleanupCatchesUpWhileDelivering|TestCommitCleanupTimeoutPreservesDeliveryAndHealth|TestObservationCollectorUnknownAndRecovery|TestReceiptStorageCollectorFreshFailureAndStale|TestReceiptReconciliationFailureIsCounted|TestChangesSourceOrdersEachRowsChanges|TestCommitReceiptReadFailureDoesNotReportUnaccepted|TestPostgresSchemaQualificationRejectsMissingIdentity|TestPostgresSourceBindingRejectsAnotherDestination|TestPgCommitManagedOperation.*|TestPgCommitManagedSource.*|TestPgCommitAcceptanceReplayConflictAndConcurrency|TestExclusiveOperationDrainDispatchesAndCommitsUnderClaim|TestExclusiveOperationDrainUnparksAcceptedDeployment|TestCommitPostgresToAPIHandoff|TestE2E_CommitProducerDeathReachesCompletedOperation|TestE2E_CommitCLISourceLifecycle|TestE2E_CommitHTTPConsumerCrashRecovery)$' > "$task_results"; then
   cat "$task_results"
   exit 1
 fi
-python3 - "$task_results" <<'PY'
+if ! python3 - "$task_results" <<'PY'
 import json
 import sys
 required = {
     "TestConnectionCredentialSourceBindingAndRotation",
+    "TestConnectionFailureClassifiesRetryableTransport",
+    "TestOpenPoolPreservesTemporaryDNSFailureClassification",
     "TestHTTPAcceptorRefusesCredentialRedirect",
     "TestPostgresSchemaQualificationRejectsMissingIdentity",
     "TestPostgresSourceBindingRejectsAnotherDestination",
@@ -46,6 +48,32 @@ required = {
     "TestPostgresTLSConnectionRecovery",
     "TestPostgresCommitDoctorReadOnly",
     "TestPgCommitObservationSummaryLifecycle",
+    "TestPgCommitObservationFailureRetryFreshness",
+    "TestPgCommitReceiptStorageSample",
+    "TestPgCommitReceiptUsageConcurrentBackfillAndDeletion",
+    "TestPgCommitReceiptUsageResumesBatches",
+    "TestPgCommitReceiptUsageTimedOutBatchResumes",
+    "TestPgCommitReceiptUsageConcurrentBatches",
+    "TestPgCommitReceiptUsageFailedShardDoesNotBlockOthers",
+    "TestPgCommitRelayFencesExpiredSourceLease",
+    "TestPgCommitRelayConnectionObservationFenced",
+    "TestCommitRelayPollsHealthySourceWhileAnotherWaits",
+    "TestCommitRelaySourceOutageIsolationAndRecovery",
+    "TestCommitRelayHoldsPublicationDuringPauseAndRevocation",
+    "TestPgCommitManagedOperationReceiptLimitsPreserveReplay",
+    "TestCommitRelayRetriesQualificationTransportFailure",
+    "TestCommitRelayRetriesRealtimeQualificationTransportFailure",
+    "TestCommitRelayAdaptiveReservedDeadline",
+    "TestCommitRelayReservedConnectionDefersToGeneralWorker",
+    "TestCommitManagerTLSAndDNSRecovery",
+    "TestCommitRelayBackoffGrowsCapsAndResets",
+    "TestCommitReplayKeepsIndependentDeliveryMoving",
+    "TestCommitCleanupCatchesUpWhileDelivering",
+    "TestCommitCleanupTimeoutPreservesDeliveryAndHealth",
+    "TestObservationCollectorUnknownAndRecovery",
+    "TestReceiptStorageCollectorFreshFailureAndStale",
+    "TestReceiptReconciliationFailureIsCounted",
+    "TestChangesSourceOrdersEachRowsChanges",
     "TestCommitReceiptReadFailureDoesNotReportUnaccepted",
     "TestPostgresRelayCommitRollbackAndLostAcceptance",
     "TestPostgresOutboxManagedOperationsUpgrade",
@@ -54,6 +82,7 @@ required = {
     "TestPostgresRelayExpiredLeaseFencesOriginalWorker",
     "TestPgCommitAcceptanceReplayConflictAndConcurrency",
     "TestPgCommitManagedOperationAtomicReplayAndCompletion",
+    "TestPgCommitManagedOperationMixedProducerQuota",
     "TestPgCommitManagedOperationReceiptFailureRollsBackAdmission",
     "TestPgCommitManagedSourcePolicyScopeAndImmutableDestination",
     "TestPgCommitManagedSourcePolicyLifecycle",
@@ -76,3 +105,7 @@ if missing:
     raise SystemExit("Commit acceptance missing passing gates: " + ", ".join(sorted(missing)))
 print("Commit PostgreSQL/process acceptance passed. Native KVM qualification is separate.")
 PY
+then
+  cat "$task_results"
+  exit 1
+fi

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/poyrazK/faas/sdk/go/internal/api"
+	"github.com/gregale-dev/gregale-go/internal/api"
 )
 
 // Client is the public SDK client. It embeds *internal/api.Client, so
@@ -39,7 +39,7 @@ type Client struct {
 // flow and the public status page are the only operations that work
 // without auth.
 //
-//	c, err := faas.NewClient("https://api.example.com", os.Getenv("FAAS_TOKEN"),
+//	c, err := faas.NewClient("https://api.example.com", os.Getenv("GREGALE_TOKEN"),
 //	    faas.WithDeployTimeout(5*time.Minute),
 //	    faas.WithLogger(slog.Default()),
 //	)

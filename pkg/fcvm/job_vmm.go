@@ -366,7 +366,7 @@ func (v *JailerVMM) BootColdBootForJob(ctx context.Context, l Lease, spec JobCol
 	// binds the guest-initiated vsock listener before Firecracker receives its
 	// config. A short job therefore cannot beat the host listener, and the
 	// customer image/cache is never modified to carry per-run state.
-	return v.bootNoWait(ctx, l, BuildJobColdBootConfig(spec, l.Slot), nil, spec.SecretsEnvJSON, nil, "", false, &manifest, nil)
+	return v.bootNoWait(ctx, l, BuildJobColdBootConfig(spec, l.Slot), nil, spec.SecretsEnvJSON, nil, spec.ServiceDiscoveryIP, false, &manifest, nil)
 }
 
 // stageJobManifest writes the JSON-encoded JobManifest to the private drive1
@@ -411,6 +411,50 @@ func (v *JailerVMM) stageJobManifestForOwner(ctx context.Context, owner nativeLa
 	// Writing every manifest at the ext4 root once made optimized job VMs
 	// miss job.json and start as ordinary HTTP apps.
 	return v.stageDriveFile(ctx, owner, instance, drive1Img, driveFile{what: "vmm: stageJobManifest", path: jobManifestPath, want: blob, mode: 0o600})
+}
+
+// stageSandboxManifestForOwner writes /etc/faas/sandbox.json to a
+// seller-image sandbox session's private drive1 (ADR-20261027090013), the
+// marker the platform sandbox layer carries, so guest-init serves the
+// session from the customer's rootfs.
+func (v *JailerVMM) stageSandboxManifestForOwner(ctx context.Context, owner nativeLaunchRecord, instance string, manifest []byte) error {
+	if v.chrootBase == "" {
+		return fmt.Errorf("vmm: stageSandboxManifest: chrootBase not configured")
+	}
+	drive1Img := filepath.Join(v.chrootRoot(instance), layerImageName)
+	if _, err := os.Stat(drive1Img); err != nil {
+		return fmt.Errorf("vmm: stageSandboxManifest: %s missing at %s: %w", layerImageName, drive1Img, err)
+	}
+	return v.stageDriveFile(ctx, owner, instance, drive1Img, driveFile{what: "vmm: stageSandboxManifest", path: sandboxManifestPath,
+		want: manifest, mode: 0o644})
+}
+
+// sandboxManifestPath is sandbox.json in the optimized layout; a full-rootfs
+// drive maps it to the ext4 root.
+const sandboxManifestPath = "upper/etc/faas/sandbox.json"
+
+// sandboxManifestFile is guest-init's sandbox.json: version 1, the marker
+// imaged's platform sandbox layer carries, or version 2 with a template's
+// start and ready commands (guest/init parseSandboxManifest).
+type sandboxManifestFile struct {
+	Kind           string `json:"kind"`
+	Version        int    `json:"version"`
+	StartCmd       string `json:"start_cmd,omitempty"`
+	ReadyCmd       string `json:"ready_cmd,omitempty"`
+	ReadyTimeoutMs int64  `json:"ready_timeout_ms,omitempty"`
+}
+
+// sandboxManifest encodes the sandbox.json a session from an image boots
+// with.
+func sandboxManifest(startCmd, readyCmd string, readyTimeout time.Duration) ([]byte, error) {
+	m := sandboxManifestFile{Kind: "sandbox", Version: 1}
+	if startCmd != "" || readyCmd != "" {
+		m.Version, m.StartCmd, m.ReadyCmd = 2, startCmd, readyCmd
+		if readyCmd != "" {
+			m.ReadyTimeoutMs = readyTimeout.Milliseconds()
+		}
+	}
+	return json.Marshal(m)
 }
 
 // jobManifestPath is job.json in the optimized layout.
@@ -895,17 +939,29 @@ const guestInitExitMarker = "Attempted to kill init! exitcode=0x"
 // code is guest-init's exit code when the kernel printed it, else 0.
 func consoleShowsGuestStopped(path string) (stopped bool, code int32) {
 	tail := consoleTail(path)
-	if i := bytes.LastIndex(tail, []byte(guestInitExitMarker)); i >= 0 {
-		digits := tail[i+len(guestInitExitMarker):]
-		if n := bytes.IndexFunc(digits, func(r rune) bool { return !strings.ContainsRune("0123456789abcdefABCDEF", r) }); n >= 0 {
-			digits = digits[:n]
-		}
-		if status, err := strconv.ParseUint(string(digits), 16, 32); err == nil {
-			return true, int32((status >> 8) & 0xff)
-		}
-		return true, 0
+	if status, ok := guestInitWaitStatus(tail); ok {
+		return true, int32((status >> 8) & 0xff)
 	}
 	return bytes.Contains(tail, []byte("Attempted to kill init!")) || bytes.Contains(tail, []byte("System halted")), 0
+}
+
+// guestInitWaitStatus returns the wait status the kernel printed after
+// guestInitExitMarker in console output, when it printed one. 0 is an exit
+// with status 0; a fatal signal sets the low bits instead.
+func guestInitWaitStatus(console []byte) (uint32, bool) {
+	i := bytes.LastIndex(console, []byte(guestInitExitMarker))
+	if i < 0 {
+		return 0, false
+	}
+	digits := console[i+len(guestInitExitMarker):]
+	if n := bytes.IndexFunc(digits, func(r rune) bool { return !strings.ContainsRune("0123456789abcdefABCDEF", r) }); n >= 0 {
+		digits = digits[:n]
+	}
+	status, err := strconv.ParseUint(string(digits), 16, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(status), true
 }
 
 func (v *JailerVMM) signalJobGuest(ctx context.Context, l Lease, signal syscall.Signal) error {

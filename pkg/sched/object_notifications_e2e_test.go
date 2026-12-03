@@ -18,7 +18,7 @@ import (
 )
 
 // adr: 552
-func objectNotificationsSDKEndToEnd(t *testing.T, st objectEventIntegrationStore, restart func() objectEventIntegrationStore, account state.Account, b state.ObjectBucket, c *awss3.Client, qapp, fapp state.App) {
+func objectNotificationsSDKEndToEnd(t *testing.T, st objectEventIntegrationStore, restart func() objectEventIntegrationStore, account state.Account, b state.ObjectBucket, c *awss3.Client, fapp state.App) {
 	t.Helper()
 	ctx := t.Context()
 	// The fixture's first native-version response correctly fences current-only
@@ -35,10 +35,28 @@ func objectNotificationsSDKEndToEnd(t *testing.T, st objectEventIntegrationStore
 	if _, e = st.StageObjectVersionInventoryPage(ctx, j.ID, j.Token, "", []state.ObjectVersionInventoryRecord{{Identity: hex.EncodeToString(hash[:]), Bytes: 4}}); e != nil {
 		t.Fatal(e)
 	}
-	qb, err := st.CreateQueueBinding(ctx, state.QueueBinding{AccountID: account.ID, AppID: qapp.ID, Name: "storage", QueueName: "storage", Enabled: true, Mode: "pull", WorkloadClass: "worker", MaxConcurrency: 1, RetryPolicyJSON: json.RawMessage(`{"max_attempts":3}`)})
+	project, err := st.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "notifications-" + uuid.NewString()[:8]})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = st.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "staging"}); err != nil {
+		t.Fatal(err)
+	}
+	qapp, err := st.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, ProjectID: project.ID, WorkloadName: "worker", Slug: "storage-worker-" + uuid.NewString(), Type: state.AppTypeApp, WorkloadClass: state.WorkloadClassWorker, RAMMB: 128, MaxConcurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queueBinding := func(scope string) state.QueueBinding {
+		binding, e := st.CreateQueueBinding(ctx, state.QueueBinding{AccountID: account.ID, AppID: qapp.ID, DeploymentScope: scope, Name: "storage", QueueName: "storage", Enabled: true, Mode: "pull", WorkloadClass: "worker", MaxConcurrency: 1, RetryPolicyJSON: json.RawMessage(`{"max_attempts":3}`)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return binding
+	}
+	// Destinations resolve in the bucket's environment (ADR-20261104120000
+	// amendment 2026-11-16). This bucket is production's: the stage's queue
+	// of the same name is never its destination.
+	queueBinding("staging")
 	accountID := uuid.MustParse(account.ID).String()
 	queueARN := "arn:gregale:sqs:us-east-1:" + accountID + ":" + qapp.ID + "/storage"
 	functionARN := "arn:gregale:lambda:us-east-1:" + accountID + ":function:" + fapp.ID
@@ -50,6 +68,10 @@ func objectNotificationsSDKEndToEnd(t *testing.T, st objectEventIntegrationStore
 		_, e := c.PutBucketNotificationConfiguration(ctx, &awss3.PutBucketNotificationConfigurationInput{Bucket: aws.String(b.Name), NotificationConfiguration: &n})
 		return e
 	}
+	if putConfig(config) == nil {
+		t.Fatal("production bucket reached a queue that exists only in a stage")
+	}
+	qb := queueBinding("")
 	if err = putConfig(config); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +91,7 @@ func objectNotificationsSDKEndToEnd(t *testing.T, st objectEventIntegrationStore
 	}
 	fillers := []string{}
 	for i := 0; i < api.MustLimitsFor(account.Plan).MaxQueueDepth; i++ {
-		row, e := st.EnqueueInvocation(ctx, state.Invocation{AppID: qapp.ID, AccountID: account.ID, Source: state.InvocationQueue, QueueName: qb.QueueName, Payload: json.RawMessage(`{}`), DueAt: time.Now()})
+		row, e := st.EnqueueInvocation(ctx, state.Invocation{AppID: qapp.ID, AccountID: account.ID, Source: state.InvocationQueue, DeploymentScope: qb.DeploymentScope, QueueName: qb.QueueName, Payload: json.RawMessage(`{}`), DueAt: time.Now()})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -165,6 +187,11 @@ func objectNotificationsSDKEndToEnd(t *testing.T, st objectEventIntegrationStore
 			continue
 		}
 		received++
+		// A project app captures production work as "production"
+		// (state.DefaultInvocationDeploymentScope), not the default scope.
+		if row.QueueBindingID != qb.ID || !state.ProductionDeploymentScope(row.DeploymentScope) || row.EnvironmentID != "" {
+			t.Fatal("S3 notification lost captured queue scope", row)
+		}
 		var msg objectNotificationMessage
 		if err = json.Unmarshal(row.Payload, &msg); err != nil || len(msg.Records) != 1 {
 			t.Fatal(msg, err)

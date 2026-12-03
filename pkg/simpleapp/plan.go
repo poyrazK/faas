@@ -29,6 +29,9 @@ type Spec struct {
 	Profile    string
 	Port       int
 	HealthPath string
+	// ExecutionMode is empty for the default or request; a simple app is a
+	// request-mode app, so any other mode is refused.
+	ExecutionMode string
 }
 
 // Plan is the resolved stateless application contract shown by the CLI. The
@@ -48,7 +51,15 @@ type Plan struct {
 	LocalStorage    string     `json:"local_storage"`
 	DurableState    string     `json:"durable_state"`
 	DefaultsApplied []string   `json:"defaults_applied"`
+	// Access is the access gregale.yaml declares for the URL: "public" or
+	// "key" (ADR-20261124090000 amendment 1). AccessHint, set when it
+	// declares none, says how to open the URL to browsers.
+	Access     string `json:"access,omitempty"`
+	AccessHint string `json:"access_hint,omitempty"`
 }
+
+// AccessHintUndeclared is the plan's hint for a source without an access key.
+const AccessHintUndeclared = "gregale.yaml declares no access, so the URL keeps its current setting; a new app on Hobby and above needs a Gregale API key. For a site people open in a browser, add `access: public` to gregale.yaml; every deploy keeps it public (Free has no key gate)."
 
 // CreateRequest compiles the resolved intent into Gregale's existing app
 // creation DTO. The plan-default profile is intentionally omitted so the API
@@ -69,7 +80,6 @@ func (p Plan) CreateRequest() api.CreateAppRequest {
 
 const (
 	DefaultPort           = api.DefaultAppPort
-	DefaultHealthPath     = "/healthz"
 	LocalStorageEphemeral = "ephemeral"
 	DurableStateExternal  = "external"
 )
@@ -106,18 +116,20 @@ func Resolve(spec Spec) (Plan, error) {
 		return Plan{}, fmt.Errorf("port must be between 1 and 65535")
 	}
 	health := strings.TrimSpace(spec.HealthPath)
-	defaults := []string{"execution_mode=request", "scale_to_zero=true", "local_storage=ephemeral", "durable_state=external"}
+	defaults := []string{"scale_to_zero=true", "local_storage=ephemeral", "durable_state=external"}
+	switch strings.TrimSpace(spec.ExecutionMode) {
+	case "":
+		defaults = append([]string{"execution_mode=request"}, defaults...)
+	case api.ExecutionModeRequest:
+	default:
+		return Plan{}, fmt.Errorf("execution mode must be %q for a simple app", api.ExecutionModeRequest)
+	}
 	if health == "" {
-		if source == SourceDirectory {
-			health = DefaultHealthPath
-			defaults = append(defaults, "health_path="+health)
-		} else {
-			// Direct OCI images use the listener as their readiness
-			// contract unless the operator supplies an explicit path.
-			// Inventing /healthz here makes previews disagree with the
-			// image hosting receipt and scheduler.
-			defaults = append(defaults, "readiness=tcp-listener")
-		}
+		// Without a health route the source or gregale.yaml names, a source
+		// build readies on its listener, as a direct OCI image does
+		// (ADR-079 amendment 2). Inventing /healthz here makes previews
+		// disagree with the hosting receipt and scheduler.
+		defaults = append(defaults, "readiness=tcp-listener")
 	}
 	if health != "" {
 		if !strings.HasPrefix(health, "/") || strings.ContainsAny(health, "\x00\r\n") {

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, Self, TypeVar
+from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -15,7 +15,7 @@ class ReleaseEventRoutingReceiptWatchRequest:
     event_source: str
     event_id: str
     expected_accepted_at: datetime.datetime
-    """ Exact platform acceptance timestamp from the reviewed receipt. """
+    """Exact platform acceptance timestamp from the reviewed receipt."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,7 +38,7 @@ class ReleaseEventRoutingReceiptWatchRequest:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         event_source = d.pop("event_source")
 

@@ -129,9 +129,11 @@ mapfile -t REMOTE_SUBDIRS < <(rclone lsd "${RCLONE_REMOTE}:${BASEBACKUP_PATH}" -
   | awk '{print $NF}' | sed 's:/$::' | sort)
 [[ ${#REMOTE_SUBDIRS[@]} -ge 1 ]] || fail "no subdirs under ${RCLONE_REMOTE}:${BASEBACKUP_PATH}"
 
-# Pick the newest subdir by rclone lsf -t (timestamp order). The
-# T_DAYS_BACK knob is reserved for a future PR — today we just take
-# the newest.
+# Always the newest subdir (names are timestamps, so sort order): the drill
+# exists to prove the latest recovery point, so it never falls back to an
+# older one. Through a crypt remote an older plaintext-only directory still
+# lists but reads as empty; the newest is encrypted once one encrypted push
+# has run, and an unreadable newest backup fails the fetch below.
 TGT_REMOTE_DIR="${REMOTE_SUBDIRS[-1]}"
 ok "picked newest remote basebackup: $TGT_REMOTE_DIR"
 
@@ -160,8 +162,8 @@ runuser -u postgres -- "${LIVE_PG_BIN}/initdb" -D "$RESTORE_PGDATA" --auth=peer 
 ok "initdb complete"
 
 tar -xzf "$RESTORE_STAGE/base.tar.gz" -C "$RESTORE_PGDATA"
-# `-X fetch` places required WAL inside base.tar.gz. A separately streamed
-# pg_wal.tar.gz is accepted for compatibility with older/operator-made backups.
+# The nightly backup streams WAL (`-X stream`) into pg_wal.tar.gz. Backups made
+# before 2026-11-07 used `-X fetch` and carry that WAL inside base.tar.gz.
 [[ -f "$RESTORE_STAGE/pg_wal.tar.gz" ]] \
   && tar -xzf "$RESTORE_STAGE/pg_wal.tar.gz" -C "$RESTORE_PGDATA"
 chown -R postgres:postgres "$RESTORE_PGDATA"

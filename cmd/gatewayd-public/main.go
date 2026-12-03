@@ -67,8 +67,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/grpcproblem"
 	"github.com/onebox-faas/faas/pkg/gateway/ingress"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/httpsec"
+	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/oauthmetadata"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/ratelimit/peraccount"
@@ -78,6 +80,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/securitytxt"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/tcpmetrics"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/udpd"
@@ -253,6 +256,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	edgeRedirectAddr, err := edgeHTTPRedirectAddr(edgeTLS, os.Getenv)
+	if err != nil {
+		return err
+	}
 	edgeLimits, err := edgeClientLimitsFromEnv(edgeMode, os.Getenv)
 	if err != nil {
 		return err
@@ -310,7 +317,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// daemon (docs/adr/20261021092138-edge-store-blast-radius.md).
 	pgStore := state.NewEdgeStore(pool)
 	tcpMetrics := tcpmetrics.New(prometheus.NewRegistry(), "gatewayd_public")
-	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, tcpMetrics)
+	// ADR-20261027090013 item 17: sandbox sessions' public TCP ports, once
+	// the operator turns them on beside tcpd.
+	var sandboxTCP sandboxtcp.Store
+	if envBoolOr("FAAS_SANDBOX_TCPD_ENABLED", false) {
+		// Only the two reads it makes, as with pgStore.
+		sandboxTCP = agentstore.NewSandboxTCPEdgeStore(pool)
+	}
+	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, sandboxTCP, tcpMetrics)
 	if err != nil {
 		return err
 	}
@@ -331,13 +345,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	hstsFlag := runtimeconfig.NewBoolFlag(httpsec.HSTSEnabledFromEnv(hstsEnabledFromEnv))
 	s3Flag := runtimeconfig.NewBoolFlag(false)
+	tenantSurfacesFlag := runtimeconfig.NewBoolFlag(api.TenantSurfacesEnabled())
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// gatewayd-public owns the outer response headers, so it must consume the
 	// same durable HSTS flag as apid and gatewayd-internal. This keeps a hot
 	// operator change from producing different security headers at the edge.
 	runtimeCtx, runtimeCancel := context.WithCancel(ctx)
 	defer runtimeCancel()
-	watcher := runtimeconfig.New(pgStore, pool, []string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3},
+	watcher := runtimeconfig.New(pgStore, pool, []string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3, runtimeconfig.KeyTenantSurfaces},
 		func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
 			enabled, err := runtimeconfig.Bool(value)
 			if err != nil {
@@ -349,6 +364,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			if key == runtimeconfig.KeyS3 {
 				s3Flag.Store(enabled)
+			}
+			if key == runtimeconfig.KeyTenantSurfaces {
+				tenantSurfacesFlag.Store(enabled)
 			}
 			return nil
 		}, log)
@@ -413,12 +431,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	var internalDialer gateway.InternalDialer
 	edgeMetricsSet := newEdgeMetrics()
 	edgeLimits.refused = edgeMetricsSet.refused
+	edgeLimits.runOverload(ctx, edgeMetricsSet, log)
 	// A dynamic dialer can pick a different upstream per request, so the
 	// transport must not pool connections under the one logical URL.
 	dynamicUpstream := upstreamMode == internalUpstreamDatabase
 	// ADR-20261031105055: a compute edge may route each host to the node
 	// that last served it. Off by default for a measured rollout.
 	var placement *edgePlacement
+	var lfd *localFirstDialer
 	if edgeMode == edgeModeCompute {
 		// ADR-1343 §2: this node's gatewayd-internal first, the compute pool
 		// only while it is unhealthy.
@@ -431,7 +451,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR-1343 §6: FAAS_NODE_NAME is the name vmmd registers this node
 		// under (the shared node-name drop-in), so a drain in the registry
 		// withdraws this edge's local path.
-		lfd := newLocalFirstDialer(localDialer, cgp, internalURL, edgeMetricsSet, log).
+		lfd = newLocalFirstDialer(localDialer, cgp, internalURL, edgeMetricsSet, log).
 			withDrainWatch(strings.TrimSpace(os.Getenv("FAAS_NODE_NAME")), cgp)
 		if envBoolOr(edgePlacementRoutingEnv, false) {
 			placement = newEdgePlacement()
@@ -477,6 +497,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		h2cEnabled,
 	).WithTrustedIngressCIDRs(trustedIngressCIDRs).WithTrafficRevocations(trafficRevocations).
 		WithTrafficSecurityPeers(trafficSecurityPeers)
+	proxy.AllowForwardedHTTP = envBoolOr("FAAS_GATEWAY_ALLOW_PLAIN_HTTP", false)
 	// A dynamic dialer selects a different compute node per request. Do not
 	// let the transport pool an idle connection under the single logical
 	// gatewayd URL, otherwise a drained node could keep receiving traffic.
@@ -506,6 +527,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// itself, so it keeps one connection per request.
 	if dynamicUpstream && envBoolOr(internalKeepAlivePerNodeEnv, false) && !proxy.WithUpstreamKeepAlive() {
 		log.Warn("gatewayd-public: " + internalKeepAlivePerNodeEnv + " ignored: this upstream cannot keep connections per node")
+	}
+	// ADR-20261110081523: requests to this node's gatewayd-internal in
+	// binary HTTP, on per-node keep-alive's transport.
+	if err := configureBinaryHop(proxy, lfd, edgeMetricsSet, os.Getenv, log); err != nil {
+		return err
 	}
 	// Issue #587 / PR-A: per-request drain tracker shared between
 	// the InternalReverseProxy and the control mux so every
@@ -553,12 +579,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	probe.SetReadyObserver(func(ready bool, reason string) {
 		opsMetrics.MarkReady("gatewayd-public", ready, reason)
 	})
-	// Issue #555 PR-3: mount otelhttp.NewTransport so the outbound
-	// request to gatewayd-internal carries the same trace context
-	// (gateway.route span). The wrapper sits UNDER the proxy's
-	// RoundTripper so the inbound span context is propagated on the
-	// outbound hop.
-	proxy.Transport = otelhttp.NewTransport(proxy.Transport)
+	// The hop to gatewayd-internal carries no otelhttp.Transport. The proxy
+	// injects the edge's span context itself (InternalReverseProxy), so
+	// gateway.request stays on the edge's trace. The wrapper only added a
+	// client span and, in otelhttp v0.72, built metric attribute sets on
+	// every request even though no meter provider is installed: 47 µs of
+	// the edge's 550 µs per 404 on gregale-compute-1 (2026-11-10).
 
 	// ADR-093 / PR-B: end-to-end request budgets. The BudgetMiddleware
 	// stamps a per-request deadline onto r.Context() before the proxy
@@ -634,7 +660,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return fmt.Errorf("gatewayd-public: %w", err)
 		}
 		// ADR-20261103163954 §4: bounded however many clients send them.
-		edgeForward = edgeLimits.forwards(edgeForward)
+		edgeForward = edgeLimits.forwards(edgeForward, trustedIngressCIDRs)
 	}
 	traceMux := http.NewServeMux()
 	var tenantRoot http.Handler
@@ -718,6 +744,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// edge never saw name an app spend a budget (ADR-20261103163954 §4).
 	hostLookups := objectstorage.NewHostLookupBudget("gatewayd_public_object")
 	opsMetrics.Registry().MustRegister(hostLookups.Collectors()...)
+	// Every app slug and verified custom domain skips that budget, so after
+	// a restart random names cannot starve real apps this edge has not yet
+	// served.
+	knownHosts := knownhosts.New(domains.Apps)
+	hostLookups.Preload(knownHosts)
+	go knownhosts.Run(runtimeCtx, knownHosts, pgStore, log)
 	if edgeMode == edgeModeCompute {
 		// Upload routes go to the control plane's edge: only apid resolves
 		// their keys. Public bucket reads are served here once the node holds
@@ -734,14 +766,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 			fenceOpen := startObjectStorageFence(runtimeCtx, pgStore, log)
 			reads, stopReads := startPublicReadAdmitter(ctx, pgStore, publicStorageRegistry, opsMetrics.Registry(), log)
 			defer stopReads()
-			localReads, err = publicObjectReads(pgStore, publicStorageRegistry, reads, transfers, hostLookups, func() bool { return s3Flag.Load() && fenceOpen() },
-				domains, controlPlaneHandler, log)
+			localReads, err = publicObjectReads(pgStore, publicStorageRegistry, reads, transfers, hostLookups, publicReadClientKey(trustedIngressCIDRs), func() bool { return s3Flag.Load() && fenceOpen() },
+				tenantSurfacesFlag.Load, domains, controlPlaneHandler, log)
 			if err != nil {
 				return err
 			}
 			log.Info("gatewayd-public: public object reads served on this node", "max_bytes_per_second", budget)
 		}
-		rootHandler, err = computeEdgeRoot(controlPlaneHandler, edgeForward, localReads, pgStore, hostLookups, domains, log)
+		rootHandler, err = computeEdgeRoot(controlPlaneHandler, edgeForward, localReads, pgStore, hostLookups, tenantSurfacesFlag.Load, domains, log)
 		if err != nil {
 			return fmt.Errorf("gatewayd-public: compute edge routes: %w", err)
 		}
@@ -761,8 +793,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// flush runs before the pool closes.
 		reads, stopReads := startPublicReadAdmitter(ctx, pgStore, publicStorageRegistry, opsMetrics.Registry(), log)
 		defer stopReads()
-		rootHandler, err = publicObjectStorageRoot(pgStore, credentials, publicStorageRegistry, reads, hostLookups, func() bool { return s3Flag.Load() && fenceOpen() },
-			domains, controlPlaneHandler, log)
+		rootHandler, err = publicObjectStorageRoot(pgStore, credentials, publicStorageRegistry, reads, hostLookups, publicReadClientKey(trustedIngressCIDRs), func() bool { return s3Flag.Load() && fenceOpen() },
+			tenantSurfacesFlag.Load, domains, controlPlaneHandler, log)
 		if err != nil {
 			return err
 		}
@@ -812,6 +844,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// Cloudflare the request rate counts against CF-Connecting-IP.
 		publicHandler = edgeLimits.body(publicHandler)
 		publicHandler = edgeLimits.hosts(publicHandler)
+		publicHandler = edgeLimits.shed(publicHandler, trustedIngressCIDRs)
 		publicHandler = edgeLimits.requests(publicHandler, trustedIngressCIDRs)
 		// Outermost, so every layer below sees the canonical client address.
 		publicHandler = cloudflareClientIP(publicHandler, trustedIngressCIDRs)
@@ -899,6 +932,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return err
 		}
 	}
+	// ADR-20261127170000: plain HTTP on the entry addresses is redirected.
+	stopRedirect, err := startEdgeHTTPRedirect(ctx, edgeRedirectAddr, domains.Platform, log)
+	if err != nil {
+		listeners.close()
+		return err
+	}
+	defer stopRedirect()
 	notifyStop := wire.NotifyReadyWhen(ctx, probe.ReadyFunc())
 	defer notifyStop()
 	defer wire.StartWatchdog(ctx, wire.NewLiveness(), opsMetrics, log)()

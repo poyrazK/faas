@@ -281,6 +281,24 @@ subscriptions in place. Update `gregale.yaml` to the new name.
 Numbers in filters are kept exactly, so a filter
 on an integer ID larger than 2^53 matches only that ID.
 
+### Filter limits
+
+Each event is stored with a copy of the filter of every subscription that may
+receive it, so filters are bounded on every plan:
+
+| Limit | Value |
+|---|---:|
+| Filter size, as compact JSON | 8 KiB (8,192 bytes) |
+| Filter nesting depth (objects and arrays; the top-level object is 1) | 8 |
+
+`{"data":{"amount":{"$gt":100}}}` is 31 bytes and 3 levels deep. A deploy,
+stage deploy or batch trigger create whose `event_triggers` filter goes past a
+limit is refused with `422 event_subscription_filter_too_large` or `422
+event_subscription_filter_too_deep`, naming the limit and the observed value,
+and changes nothing. Subscriptions created before the limits keep delivering;
+declaring one again must fit them. To narrow a broad subscription, prefer a
+more specific `source` and `type` over a longer filter.
+
 ### Delivery identity
 
 Delivery is at least once. A handler can see the same event more than once:
@@ -290,15 +308,18 @@ repeats:
 
 | Header | Stays the same across | Use it to |
 |---|---|---|
-| `x-gregale-event-id` | every delivery, retry and replay of the event, and a republish with the same id | Deduplicate side effects. This is the key to store. |
-| `x-gregale-event-source`, `x-gregale-event-type` | every delivery | Route inside the handler. |
+| `x-gregale-event-id` | every delivery, retry and replay of the event, and a republish with the same id | Deduplicate side effects, together with the source. Ids are unique only within one source. |
+| `x-gregale-event-source`, `x-gregale-event-type` | every delivery | Route inside the handler; the source is part of the deduplication key. |
 | `x-gregale-event-subscription-id` | deliveries to this subscription | Tell apart two subscriptions of the same app that receive the same event. |
 | `x-gregale-event-acceptance-id` | deliveries of this accepted copy | Correlate with the publish receipt (`receipt_url`). A lost event that is published again gets a new one. |
 | `X-Faas-Invocation-Id` | retries of one delivery | Correlate with `gregale invocation` and logs. A recovery replay may run as a new invocation with a new id. |
 | `X-Faas-Invocation-Attempt` | nothing; it counts up from 1 on each retry | Log or back off; never deduplicate on it. |
 
-Deduplicate on `x-gregale-event-id` together with the subscription id when one
-app has several subscriptions to the same event. Record the id in the same
+Gregale identifies an event by its source and id, and a subscription with a
+source wildcard such as `billing.*` receives events from several sources, so
+two of them can use the same id. Deduplicate on `x-gregale-event-source` and
+`x-gregale-event-id` together, and add the subscription id when one app has
+several subscriptions to the same event. Record the key in the same
 transaction as the side effect, so a repeat finds it and stops.
 
 ### Settled receipt retention
@@ -323,6 +344,11 @@ pruning frees room. Each budget covers the window at a sustained rate of about
 usage, the budgets and the window (`limits.settled_retention_seconds`).
 Unsettled receipts and receipts that a recovery or backfill holds are kept past
 the window.
+
+Object-storage events (`gregale.storage`) keep a receipt only when a
+subscription, workflow or bucket notification receives them at publish time. A
+subscription created later cannot backfill or replay object events nobody
+received.
 
 ### Routing failures in the dead-letter queue
 
@@ -433,9 +459,14 @@ While it is paused:
   Nothing is accepted, so resend the same events after the back-off; the SDK
   outbox does this for you.
 - Events already accepted are kept and wait to be routed; routing resumes when
-  the pause ends. Delivery-age limits keep counting while they wait.
+  the pause ends. Delivery-age limits keep counting while they wait. A delivery
+  held for 7 days (because events or workflows stay off for its app, or its
+  plan no longer includes workflows) moves to the dead-letter queue with code
+  `delivery_held_expired`; replay it once events are back on. While held, a
+  delivery is checked again after a tenth of its wait, between one minute and
+  one hour.
 - Deliveries that already became invocations run as usual.
-- Object-storage notifications, inbound webhook automation and other events
+- Object-storage notifications, inbound webhook stored workflow and other events
   Gregale publishes for you are still accepted and wait with the rest.
 
 ### Publish rate
@@ -661,8 +692,9 @@ CloudEvents format must read that extension instead of the previous invalid
 
 An API key with `events:publish` can publish and send to an app inbox;
 `queues:send` permits queue sends, and `queues:consume` permits
-[pull leases](queue-pull-leases.md). Existing `deploy:write` keys continue to
-work on these routes.
+[pull leases](queue-pull-leases.md), and `apps:invoke` permits sync and async
+invokes through the API. Existing `deploy:write` keys continue to work on these
+routes.
 
 For a versioned event contract, register an immutable Draft 2020-12 JSON
 Schema with `POST /v1/event-schemas` using a deploy key:
@@ -949,7 +981,9 @@ event_loss_watch:
   max_event_loss: 0
 ```
 
-`window_seconds` defaults to 1800. The watch compares newly accepted receipts
+`window_seconds` defaults to 1800. Set at least 30 seconds with
+`on_breach: rollback` to allow time for the watch worker to sample and act.
+The watch compares newly accepted receipts
 with the predecessor's stored subscription rules and with the routing snapshot
 captured at acceptance. It counts each event once. A loss means the predecessor
 would have matched and the captured subscriptions have no matching application
@@ -991,7 +1025,8 @@ event_execution_watch:
   max_failed_events: 0
 ```
 
-`window_seconds` defaults to 1800 and accepts 1–1800 when set. Gregale follows
+`window_seconds` defaults to 1800. It accepts 1–1800 for alerts and 30–1800
+with `on_breach: rollback`. Gregale follows
 original application event deliveries for receipts accepted during the watch.
 It records the deployment that answered each attempt from the verified guest
 response. It counts an asynchronous delivery as succeeded after its

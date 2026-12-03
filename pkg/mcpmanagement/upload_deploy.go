@@ -31,7 +31,7 @@ func registerUploadDeploys(s *mcp.Server, m *management) {
 		return
 	}
 	registerTool(s, m, "gregale_create_source_upload", "Get a one-time URL to upload a project as a .tar.gz, valid for 15 minutes. Upload it with the returned command, then call gregale_plan_upload_deploy with upload_id. For a few small files, pass them to gregale_plan_upload_deploy instead.", false, m.createSourceUpload)
-	register(s, m, "gregale_plan_upload_deploy", "Review deploying an uploaded project, or files passed inline, as one app; pins the files and the app's release state for 15 minutes. Apply makes a new or non-serving app live; a serving app is staged at 0% for gregale_promote_deployment.", m.planUploadDeploy)
+	register(s, m, "gregale_plan_upload_deploy", "Review deploying an uploaded project, or files passed inline, as one app; pins the files and the app's release state for 15 minutes. A native resumable upload commit approval extends the same plan to its approval deadline. Apply makes a new or non-serving app live; a serving app is staged at 0% for gregale_promote_deployment.", m.planUploadDeploy)
 	registerTool(s, m, "gregale_apply_upload_deploy", "Apply a reviewed upload deploy plan with a stable idempotency key, creating the app if planned. This can incur build/runtime costs. Retry with the same plan ID after ambiguous errors; follow with gregale_wait_deployment.", false, m.applyLocalDeploy)
 }
 
@@ -57,7 +57,7 @@ func (m *management) createSourceUpload(ctx context.Context, args createUploadAr
 		"method":     "PUT",
 		"max_bytes":  limit,
 		"expires_at": up.expires.Format(time.RFC3339),
-		"command":    "tar -czf - --exclude=.git --exclude=node_modules . | curl --fail -T - '" + url + "'",
+		"command":    "tar -czf - --exclude=.git --exclude=.gregale --exclude=node_modules . | curl --fail -T - '" + url + "'",
 		"next":       "Run command in the project directory, then call gregale_plan_upload_deploy with this upload_id. Links, devices and .git are refused.",
 	}, nil
 }
@@ -72,34 +72,62 @@ func (m *management) planUploadDeploy(ctx context.Context, args planUploadDeploy
 	if (args.UploadID == "") == (len(args.Files) == 0) {
 		return nil, invalid("invalid_argument", "pass either upload_id or files")
 	}
-	dir, err := m.opts.uploads.newDir()
+	deployArgs := planLocalDeployArgs{uploaded: true, App: args.App, Reason: args.Reason, CreateOnly: args.CreateOnly}
+	target, err := m.preflightDirectoryDeploy(ctx, deployArgs)
 	if err != nil {
 		return nil, err
 	}
-	if args.UploadID != "" {
-		up, archive, err := m.opts.uploads.take(m.opts.grantID, args.UploadID)
-		if err != nil {
-			m.opts.uploads.removeDir(dir)
-			return nil, err
-		}
-		if up.app != args.App {
-			m.opts.uploads.removeDir(dir)
-			return nil, invalid("invalid_argument", "this upload was created for app "+up.app)
-		}
-		err = extractUpload(archive, dir, up.maxBytes*4)
-		_ = os.Remove(archive)
-		if err != nil {
-			m.opts.uploads.removeDir(dir)
-			return nil, invalid("invalid_upload", err.Error())
-		}
-	} else if err := writeInlineFiles(dir, args.Files); err != nil {
-		m.opts.uploads.removeDir(dir)
-		return nil, invalid("invalid_argument", err.Error())
+	dir, err := m.uploadedProject(args.App, args.UploadID, args.Files)
+	if err != nil {
+		return nil, err
 	}
-	plan, err := m.planDirDeploy(ctx, dir, planLocalDeployArgs{Path: dir, App: args.App, Reason: args.Reason, CreateOnly: args.CreateOnly})
+	plan, err := m.planDirDeployWithTarget(ctx, dir, deployArgs, target)
 	if err != nil {
 		m.opts.uploads.removeDir(dir)
 		return nil, err
 	}
 	return plan, nil
+}
+
+// Both hosted deployment workflows consume the same connection-bound upload
+// or bounded inline source. Neither accepts a management-host path.
+func (m *management) uploadedProject(app, uploadID string, files []inlineFile) (string, error) {
+	var dir string
+	if uploadID != "" {
+		up, archive, err := m.opts.uploads.take(m.opts.grantID, uploadID)
+		if err != nil {
+			return "", err
+		}
+		if up.app != app || up.accountID != m.opts.accountID && m.opts.accountID != "" {
+			_ = os.Remove(archive)
+			return "", invalid("invalid_argument", "this upload belongs to another app or account")
+		}
+		// The reviewed source takes over the consumed upload's reservation.
+		dir, err = m.opts.uploads.newDir(up.accountID, up.maxBytes*unpackFactor)
+		if err != nil {
+			_ = os.Remove(archive)
+			return "", err
+		}
+		err = extractUpload(archive, dir, up.maxBytes*unpackFactor)
+		_ = os.Remove(archive)
+		if err != nil {
+			m.opts.uploads.removeDir(dir)
+			return "", invalid("invalid_upload", err.Error())
+		}
+	} else {
+		accountID := m.opts.accountID
+		if accountID == "" {
+			accountID = "grant:" + m.opts.grantID
+		}
+		var err error
+		dir, err = m.opts.uploads.newDir(accountID, maxInlineBytes)
+		if err != nil {
+			return "", err
+		}
+		if err := writeInlineFiles(dir, files); err != nil {
+			m.opts.uploads.removeDir(dir)
+			return "", invalid("invalid_argument", err.Error())
+		}
+	}
+	return dir, nil
 }

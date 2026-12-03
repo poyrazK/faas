@@ -16,6 +16,8 @@ func TestParseDeferCacheExport(t *testing.T) {
 	}{
 		{raw: "", want: false},
 		{raw: "false", want: false},
+		// vmmd stages the cache export run's inputs, so the switch turns on
+		// again (ADR-20261029171525 amendment 2).
 		{raw: "true", want: true},
 		{raw: " 1 ", want: true},
 		{raw: "later", wantErr: true},

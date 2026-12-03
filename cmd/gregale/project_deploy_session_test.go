@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -167,28 +167,71 @@ func TestProjectDeployReceiptSaveFailurePreservesAcceptedIDs(t *testing.T) {
 }
 
 func TestProjectDeployResumeTimeoutKeepsAcceptedSession(t *testing.T) {
+	t.Chdir(t.TempDir())
+	appID, deploymentID, instanceID := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	var submissions atomic.Int32
+	var live atomic.Bool
 	pending := api.NewDeploymentConfigurationStatus("prepared", "awaiting_activation")
+	activated := api.NewDeploymentConfigurationStatus("activated", "")
 	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Error("resume mutated server")
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/projects/scan":
+			_ = json.NewEncoder(w).Encode(api.PlanResponse{CanApply: true, PlanToken: "plan", Workloads: []api.PlanWorkload{{Name: "demo"}}})
+		case "POST /v1/projects":
+			submissions.Add(1)
+			_ = json.NewEncoder(w).Encode(api.ApplyResponse{ProjectID: "project", Builds: []api.AppliedBuild{
+				{Slug: "demo", AppID: appID, DeploymentID: deploymentID, Configuration: &pending},
+			}})
+		case "GET /v1/deployments/" + deploymentID:
+			config := &pending
+			if live.Load() {
+				config = &activated
+			}
+			_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: deploymentID, AppID: appID, Scope: "default", Status: statusLive, Configuration: config})
+		case "GET /v1/apps/demo":
+			_ = json.NewEncoder(w).Encode(api.AppResponse{ID: appID, Slug: "demo", Visibility: "internal"})
+		case "GET /v1/deployments/response-check/capabilities":
+			_ = json.NewEncoder(w).Encode(api.DeploymentResponseCheckCapabilities{ProtocolVersion: api.DeploymentResponseCheckProtocolVersion, Available: true})
+		case "POST /v1/apps/demo/deployments/" + deploymentID + "/response-check":
+			_ = json.NewEncoder(w).Encode(api.DeploymentResponseCheckResult{AppID: appID, DeploymentID: deploymentID, InstanceID: instanceID, Scope: "default", HTTPStatus: 200, Body: "ready"})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
 		}
-		_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: "dep", AppID: "app", Status: statusLive, Configuration: &pending})
 	})
-	c, err := authedClient()
-	if err != nil {
+	t.Setenv("FAAS_JSON", "0")
+	stdout, stderr := osStdout.(*bytes.Buffer), osStderr.(*bytes.Buffer)
+	archive := writeDeploySourceArchive(t, map[string]string{
+		"compose.yaml": "services:\n  demo:\n    build: .\n    ports: ['127.0.0.1:3000:3000']\n",
+		"Dockerfile":   "FROM alpine\n",
+	})
+	if code := run([]string{"--non-interactive", "--json", "deploy", "--project", "--name", "demo", "--tarball", archive, "--yes", "--timeout", "1"}); code != 3 {
+		t.Fatalf("deploy exit=%d, want timeout exit 3, stderr=%s", code, stderr)
+	}
+	var receipt projectDeployReceipt
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || !receipt.TimedOut || !receipt.RecoverySaved || len(receipt.Builds) != 1 || receipt.Builds[0].DeploymentID != deploymentID {
+		t.Fatalf("timeout stdout=%s err=%v", stdout, err)
+	}
+	if want := "gregale --non-interactive --json release resume " + receipt.SessionID + " --timeout 1"; receipt.ResumeCommand != want {
+		t.Fatalf("resume_command=%q, want %q", receipt.ResumeCommand, want)
+	}
+	if err := os.Remove(archive); err != nil {
 		t.Fatal(err)
 	}
-	s, lock, err := newSavedProjectDeploy(c, "demo", "", api.ApplyResponse{Builds: []api.AppliedBuild{{Slug: "demo", AppID: "app", DeploymentID: "dep", Configuration: &pending}}})
-	if err != nil {
-		t.Fatal(err)
+	live.Store(true)
+	stdout.Reset()
+	stderr.Reset()
+	runEmittedDeployCommand(t, receipt.ResumeCommand, 0)
+	var resumed projectDeployReceipt
+	if err := json.Unmarshal(stdout.Bytes(), &resumed); err != nil || resumed.TimedOut || resumed.SessionID != receipt.SessionID || len(resumed.Builds) != 1 || resumed.Builds[0].DeploymentID != deploymentID {
+		t.Fatalf("resume stdout=%s err=%v", stdout, err)
 	}
-	_ = lock.Close()
-	if code := resumeSavedProjectDeploy(t.Context(), c, s, 20*time.Millisecond); code != 3 {
-		t.Fatalf("timeout exit=%d", code)
+	if config := resumed.Builds[0].Configuration; config == nil || config.Crons.Status != "activated" {
+		t.Fatalf("configuration remained pending: %+v", config)
 	}
-	fresh, err := loadSavedDeploySession(c, s.path)
-	if err != nil || fresh.record.Project.Workloads[0].DeploymentID != "dep" {
-		t.Fatalf("lost accepted session: %v", err)
+	verifyResumedDeployment(t, "demo", resumed.Builds[0].DeploymentID)
+	if submissions.Load() != 1 {
+		t.Fatalf("submitted %d builds, want 1", submissions.Load())
 	}
 }
 
@@ -295,5 +338,69 @@ func TestProjectDeployLostApplyReplyRecoveredByReceipt(t *testing.T) {
 	}
 	if applies != 1 || receiptReads != 1 || recovered.Builds[0].DeploymentID != "dep" {
 		t.Fatalf("applies=%d receiptReads=%d recovered=%+v", applies, receiptReads, recovered)
+	}
+}
+
+func TestProjectDeployResumeReportsPendingOwnerInstall(t *testing.T) {
+	t.Setenv("GREGALE_TEST_OWNER_URL", "")
+	var reconciliations int
+	installed := false
+	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/deployments/accepted":
+			_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: "accepted", AppID: "app", Status: statusLive, TrafficPercent: 100})
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/apps/worker/postgres-changes" && r.URL.Query().Get("deployment_id") == "accepted":
+			reconciliations++
+			response := api.PostgresChangesResponse{Connected: installed}
+			if installed {
+				response.CaptureID = "activated"
+			} else {
+				response.PendingInstall = &api.PostgresChangesPendingInstall{DeploymentID: "accepted", CaptureID: "pending"}
+			}
+			_ = json.NewEncoder(w).Encode(response)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	c, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := api.ApplyResponse{ProjectID: "project", Builds: []api.AppliedBuild{
+		{Slug: "worker", AppID: "app", DeploymentID: "accepted", PostgresChanges: &api.ProjectPostgresChangesInstall{
+			OwnerEnv: "GREGALE_TEST_OWNER_URL",
+			Request: api.PutPostgresChangesRequest{QueueName: "orders",
+				Feeds: []api.PostgresChangeFeed{{Name: "orders", Table: "public.orders", Columns: []string{"id"}}}},
+		}},
+	}}
+	s, lock, err := newSavedProjectDeploy(c, "demo", "production", apply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+	resume := func() projectDeployReceipt {
+		t.Helper()
+		osStdout.(*bytes.Buffer).Reset()
+		if code := cmdDeployResume(t.Context(), []string{s.record.ID, "--timeout", "1"}); code != 0 {
+			t.Fatalf("resume exit=%d, stderr=%s", code, osStderr)
+		}
+		var receipt projectDeployReceipt
+		if err := json.Unmarshal(osStdout.(*bytes.Buffer).Bytes(), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	pending := resume().PostgresChangesPending
+	if len(pending) != 1 || pending[0].Slug != "worker" ||
+		!strings.Contains(pending[0].InstallCommand, "postgres-changes install --app worker --connection-url-env GREGALE_TEST_OWNER_URL") {
+		t.Fatalf("pending installation = %+v", pending)
+	}
+	installed = true
+	if pending := resume().PostgresChangesPending; len(pending) != 0 {
+		t.Fatalf("activated capture still pending: %+v", pending)
+	}
+	if pending := resume().PostgresChangesPending; len(pending) != 0 || reconciliations != 2 {
+		t.Fatalf("resume did not checkpoint completed capture: pending=%+v calls=%d", pending, reconciliations)
 	}
 }

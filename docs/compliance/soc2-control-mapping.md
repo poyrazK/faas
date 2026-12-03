@@ -114,7 +114,7 @@ Conventions used in the table:
 
 | TSC ID | Control | Gregale evidence | Evidence type | Frequency | Verification |
 |---|---|---|---|---|---|
-| A1.1 | The entity maintains, monitors, and evaluates current processing capacity. | `resident_ram_pct_of_target` gauge (spec §12, alert at 80 % warn / 92 % page); `vmmd_egress_deny_total`; `lv_fc_used_pct`; `schedd_instance_cpu_pct`. Spec §13 RAM budget ledger (`faas-tenant.slice` 57,344 MB hard fence; schedd admits only to 47,600 MB = 85 %). | metric | continuous | `FaasHighResidentRam` + `FaasCpuStarvation` runbooks. |
+| A1.1 | The entity maintains, monitors, and evaluates current processing capacity. | `resident_ram_pct_of_target` gauge (spec §12, alert at 80 % warn / 92 % page); `vmmd_egress_deny_total`; `lv_fc_used_pct`; `schedd_instance_cpu_pct`. Spec §13 RAM budget ledger (`faas-tenant.slice` 57,344 MB hard fence; schedd admits only to 47,600 MB = 85 %). | metric | continuous | `FaasHighResidentRam` + `FaasNodeCPUSaturated` runbooks. |
 | A1.2 | The entity authorizes, designs, develops or acquires, implements, operates, approves, maintains, and monitors environmental protections, software, data backup processes, and recovery infrastructure to meet its objectives. | Postgres `pgbackrest` daily backup to Hetzner Storage Box (encrypted at rest with host X25519). DR drill quarterly (`docs/runbooks/disaster-recovery-drill.md`, PR-8). Multi-node HA roadmap: `docs/adr/062-tier-a-per-node-schedd-and-placement.md` (per-node schedd) + `docs/adr/066-tier-a5-cross-node-live-migration.md` (cross-node live migration) — M9 acceptance gate ships two-node active-active. **GAP (pre-M9):** single-node blast radius. | runbook | per-quarter | Dated DR drill artifact; `docs/scale_out_and_workload_classes.md` Phase 2 plan. |
 | A1.3 | The entity tests recovery plan procedures. | `docs/runbooks/disaster-recovery-drill.md` (PR-8). Acceptance: PG + one app back serving on a clean VM < 30 min, documented as executed (spec §14 M8). | runbook | per-quarter | Quarterly drill artifact references this control. |
 
@@ -171,7 +171,7 @@ tracked as a PR in the [issue #755 implementation plan](https://github.com/poyra
 |---|---|---|
 | `docs/compliance/iso27001-statement-of-applicability.md` | PR-2 | Yes |
 | `docs/compliance/subprocessors.md` + `subprocessors.json` + `subprocessor-check` CI gate | PR-3 | Yes |
-| `docs/compliance/responsible-disclosure.md` + `SECURITY.md` + `security@gregale.dev` mailbox | PR-4 | Yes |
+| `docs/compliance/responsible-disclosure.md` + `SECURITY.md` + `gregale@gregale.dev` mailbox | PR-4 | Yes |
 | GDPR self-serve endpoints (`GET /v1/account/export` + `DELETE /v1/account`) | PR-5 (issue #756) | Yes (P6.1–P6.3) |
 | `audit_log` table + hard-delete sweep | PR-6 | Yes (P5.1) |
 | DPA publication path + `POST /v1/account/dpa/sign` | PR-7 | Yes (P1.1, P3.2) |

@@ -39,7 +39,7 @@ func seedEventLossRelease(t *testing.T, store replayPreviewTestStore, steps int,
 	account, app := seedEventLossApp(t, store)
 	create := func(filter string, traffic, steps int, policy *api.EventLossCanaryPolicy) state.Deployment {
 		t.Helper()
-		config := &state.DeploymentEventSubscriptionConfig{MaxApp: 20, MaxAccount: 50, Subscriptions: []api.EventSubscriptionSpec{{
+		config := &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{{
 			Source: "billing.*", Type: "invoice.paid", Filter: json.RawMessage(filter),
 		}}, EventLossPolicy: policy}
 		proposal := state.Deployment{
@@ -162,7 +162,7 @@ func TestEventLossCanaryFirstActivationChecksHistory(t *testing.T) {
 	forReplayPreviewStores(t, func(t *testing.T, store replayPreviewTestStore, _ *pgxpool.Pool) {
 		account, app := seedEventLossApp(t, store)
 		config := &state.DeploymentEventSubscriptionConfig{
-			MaxApp: 20, MaxAccount: 50, Subscriptions: []api.EventSubscriptionSpec{},
+			Subscriptions:   []api.EventSubscriptionSpec{},
 			EventLossPolicy: &api.EventLossCanaryPolicy{Lookback: "15m"},
 		}
 		ctx := t.Context()

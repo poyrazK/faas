@@ -19,7 +19,10 @@
     # split-box registrations, so select compute rows with the gateway
     # endpoint required by the current deployment contract rather than the
     # active=true routing subset. Rows without that endpoint are legacy
-    # single-box/daemon compatibility registrations, not fleet hosts.
+    # single-box/daemon compatibility registrations, not fleet hosts. A
+    # retired node keeps its row for history but has no host left to renew;
+    # after the 2026-11-20 GCP-free cutover the retired fsn-2/fsn-3 rows
+    # blocked every renewal of the live fleet.
     - name: pki renewal — read the registered compute fleet
       ansible.builtin.command:
         argv:
@@ -38,6 +41,7 @@
              | selectattr('role', 'defined')
              | selectattr('role', 'equalto', 'compute-only')
              | selectattr('gateway_target_url', 'defined')
+             | rejectattr('lifecycle', 'equalto', 'retired')
              | map(attribute='name') | list | sort }}
         faas_pki_inventory_nodes: >-
           {{ groups['compute_nodes']
@@ -102,6 +106,13 @@
           - faas_box_role in ['control-plane', 'compute-only', 'database']
           - faas_node_name is defined
           - faas_node_name | length > 0
+
+    # The control plane's transport SAN is its private address.
+    - name: pki renewal — resolve the private transport address
+      ansible.builtin.include_tasks: tasks/resolve_private_address.yml
+      when:
+        - faas_box_role == 'control-plane'
+        - faas_private_dns_address is not defined
 
   roles:
     - role: internal_pki_renewal
@@ -630,6 +641,27 @@
         name: platform_logs_pki
       when: faas_obs_logs_enabled | default(false) | bool
 
+# The egress gateway hosts' shipper leaves (ADR-20261117185346 amendment
+# 2026-11-19), issued on the control plane like a compute node's.
+- name: Renew the egress gateways' platform-log leaves
+  hosts: tenant_egress_gateway:agent_egress_gateway
+  gather_facts: false
+  become: true
+  serial: 1
+  max_fail_percentage: 0
+  vars_files:
+    - vars/gateway_obs.yml
+  tasks:
+    - name: pki renewal — a gateway host's platform-log leaf
+      ansible.builtin.include_role:
+        name: platform_logs_pki
+      vars:
+        faas_box_role: compute-only
+        faas_node_name: "{{ gateway_obs_owner }}"
+      when:
+        - gateway_obs_on | bool
+        - inventory_hostname == gateway_obs_owner
+
 # Outbound relay (ADR-989): outboundd's relay server leaf and each compute
 # node's vmmd relay client leaf are fleet-PKI feature leaves too. Each task
 # reissues its leaf within 30 days of expiry and restarts its daemon only
@@ -652,3 +684,28 @@
         name: vmmd_service
         tasks_from: outbound_relay_tls.yml
       when: faas_vmmd_outbound_relay_tls_managed | default(false) | bool
+
+    # ADR-20261109170000: the artifact signer's leaves.
+    - name: pki renewal — signd's server leaf
+      ansible.builtin.include_role:
+        name: signd_service
+      when: faas_signd_listen | default('') is match('tcp://')
+
+    - name: pki renewal — imaged's signd client leaf
+      ansible.builtin.include_role:
+        name: compute_only_service
+        tasks_from: signd_client.yml
+      when: faas_imaged_signd_target | default('') | length > 0
+
+    # ADR-20261110210000 §3: the secret opener's server leaf and vmmd's
+    # secretd client leaf.
+    - name: pki renewal — secretd's server leaf
+      ansible.builtin.include_role:
+        name: secretd_service
+      when: faas_secretd_listen | default('') is match('tcp://')
+
+    - name: pki renewal — vmmd's secretd client leaf
+      ansible.builtin.include_role:
+        name: vmmd_service
+        tasks_from: secretd_client.yml
+      when: faas_secretd_target | default('') | length > 0

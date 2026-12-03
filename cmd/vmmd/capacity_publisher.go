@@ -423,20 +423,23 @@ func buildCapacityReport(
 				continue
 			}
 			row := &scheddpb.InstanceTelemetry{
-				InstanceId:          in.GetInstance(),
-				ResidentBytes:       in.GetResidentBytes(),
-				CpuPct:              in.GetCpuPct(),
-				CpuSeconds:          in.GetCpuSeconds(),
-				CpuThrottledSeconds: in.GetCpuThrottledSeconds(),
-				InflightRequests:    in.GetInflightRequests(),
-				RequestCountTotal:   in.GetRequestCountTotal(),
-				LastRequestAt:       in.GetLastRequestAt(),
-				NetTxBytes:          in.GetNetTxBytes(),
-				NetRxBytes:          in.GetNetRxBytes(),
-				OpenConns:           in.GetOpenConns(),
-				DiskUsedBytes:       in.GetDiskUsedBytes(),
-				DiskCapacityBytes:   in.GetDiskCapacityBytes(),
-				FlowSummaries:       flowSummariesForCapacity(in.GetFlowSummaries()),
+				InstanceId:           in.GetInstance(),
+				ResidentBytes:        in.GetResidentBytes(),
+				CpuPct:               in.GetCpuPct(),
+				CpuSeconds:           in.GetCpuSeconds(),
+				CpuThrottledSeconds:  in.GetCpuThrottledSeconds(),
+				InflightRequests:     in.GetInflightRequests(),
+				RequestCountTotal:    in.GetRequestCountTotal(),
+				LastRequestAt:        in.GetLastRequestAt(),
+				NetTxBytes:           in.GetNetTxBytes(),
+				InternalTxBytes:      in.GetInternalTxBytes(),
+				NetRxBytes:           in.GetNetRxBytes(),
+				OpenConns:            in.GetOpenConns(),
+				OpenInboundConns:     in.GetOpenInboundConns(),
+				OpenConnsUnavailable: in.GetOpenConnsUnavailable(),
+				DiskUsedBytes:        in.GetDiskUsedBytes(),
+				DiskCapacityBytes:    in.GetDiskCapacityBytes(),
+				FlowSummaries:        flowSummariesForCapacity(in.GetFlowSummaries()),
 
 				EgressNewDestinationsPerMin:      in.GetEgressNewDestinationsPerMin(),
 				EgressNewDestinationsLimitPerMin: in.GetEgressNewDestinationsLimitPerMin(),
@@ -448,6 +451,7 @@ func buildCapacityReport(
 				QuietLastPauseStartedAt:          in.GetQuietLastPauseStartedAt(),
 				QuietLastPauseEndedAt:            in.GetQuietLastPauseEndedAt(),
 				QuietPausedNsTotal:               in.GetQuietPausedNsTotal(),
+				IdleLadderLevel:                  in.GetIdleLadderLevel(),
 			}
 			report.Instances = append(report.Instances, row)
 		}

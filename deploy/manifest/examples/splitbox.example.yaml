@@ -178,6 +178,26 @@ daemons:
 overlay:
   provider: wireguard
   cidr: 10.42.0.0/24
+  # Bare metal (ADR-20261109100000): with provider "static", name the private
+  # card, e.g. an OVH vRack NIC; private services then accept only on it.
+  # interface: eno2
+
+# Bare metal: limit sshd to the private network and these operator sources
+# (a bastion or VPN). Leave the section out on a cloud whose provider
+# firewall already bounds sshd (GCP IAP).
+# ssh:
+#   allowed_cidrs: ["198.51.100.10/32"]
+
+# Bare metal (ADR-20261109120000): encrypt each host's new /srv/fc volume at
+# rest. It unlocks at boot through the OTHER hosts' Tang servers on the
+# private network; a recovery key sealed to these operator age recipients
+# opens it if every Tang server is gone. Keep the identities off the fleet.
+# Needs overlay.provider static. Applies to volumes created from now on,
+# including the warm standby and database nodes; see
+# docs/runbooks/disk-encryption.md.
+# disk_encryption:
+#   tang_port: 7500
+#   recovery_recipients: ["age1…"]
 
 # Egress — top-level RFC1918 lateral-movement escape hatch
 # (PR scale-out tier-1 residual Gap #4). The flag's name is
@@ -205,6 +225,17 @@ egress:
   #   public_key: <gateway WireGuard public key>
   #   tunnel_cidr: 10.43.0.0/24
   #   ssh_host: egress-gw.example.net   # optional, defaults to the endpoint host
+  # ADR-20261117185346: agent VMs (sandbox sessions, agent runs) leave
+  # through their own tunnel and public addresses, never the apps'. It may
+  # share the tenant gateway's host on another port; the addresses must be
+  # secondary addresses on the gateway's public NIC. Converge with
+  # `make bootstrap-agent-egress-gateway`.
+  # agent_gateway:
+  #   endpoint: egress-gw.example.net:51821
+  #   public_key: <gateway wg-agent public key>
+  #   tunnel_cidr: 10.78.0.0/16
+  #   node_prefix: 22                   # optional; one slice per compute node
+  #   addresses: [198.51.100.7]
 
 # DNS — public-facing hostname contract. apps_domain is the single
 # source of truth consumed by gatewayd-internal and apid. A value of

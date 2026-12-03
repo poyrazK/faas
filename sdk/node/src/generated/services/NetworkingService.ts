@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AppBlockedEgressResponse } from '../models/AppBlockedEgressResponse.js';
 import type { AppPrivateNetworkAttachmentRequest } from '../models/AppPrivateNetworkAttachmentRequest.js';
 import type { AppPrivateNetworkAttachmentResponse } from '../models/AppPrivateNetworkAttachmentResponse.js';
 import type { CreatePrivateNetworkPeeringRequest } from '../models/CreatePrivateNetworkPeeringRequest.js';
@@ -17,6 +18,7 @@ import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class NetworkingService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * Read the public keys used to verify service-caller assertions.
    * Unauthenticated, rate-limited JWKS containing only public Ed25519 keys.
@@ -28,7 +30,7 @@ export class NetworkingService {
    * @throws ApiError
    */
   public static getServiceCallerKeys(): CancelablePromise<ServiceCallerJWKSet> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/service-caller-keys',
       errors: {
@@ -47,7 +49,7 @@ export class NetworkingService {
    * @throws ApiError
    */
   public static listPrivateNetworks(): CancelablePromise<PrivateNetworkListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/networks',
       errors: {
@@ -71,7 +73,7 @@ export class NetworkingService {
   }: {
     requestBody: CreatePrivateNetworkRequest,
   }): CancelablePromise<PrivateNetwork> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/networks',
       body: requestBody,
@@ -98,7 +100,7 @@ export class NetworkingService {
      */
     id: string,
   }): CancelablePromise<PrivateNetwork> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/networks/{id}',
       path: {
@@ -124,7 +126,7 @@ export class NetworkingService {
      */
     id: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/networks/{id}',
       path: {
@@ -156,7 +158,7 @@ export class NetworkingService {
      */
     id: string,
   }): CancelablePromise<PrivateNetworkMembersResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/networks/{id}/members',
       path: {
@@ -186,7 +188,7 @@ export class NetworkingService {
      */
     id: string,
   }): CancelablePromise<PrivateNetworkPeeringListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/networks/{id}/peerings',
       path: {
@@ -219,7 +221,7 @@ export class NetworkingService {
     id: string,
     requestBody: CreatePrivateNetworkPeeringRequest,
   }): CancelablePromise<PrivateNetworkPeering> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/networks/{id}/peerings',
       path: {
@@ -255,7 +257,7 @@ export class NetworkingService {
      */
     peerId: string,
   }): CancelablePromise<PrivateNetworkPeering> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/networks/{id}/peerings/{peer_id}',
       path: {
@@ -287,7 +289,7 @@ export class NetworkingService {
      */
     peerId: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/networks/{id}/peerings/{peer_id}',
       path: {
@@ -322,7 +324,7 @@ export class NetworkingService {
     id: string,
     requestBody: UpdatePrivateNetworkPolicyRequest,
   }): CancelablePromise<PrivateNetwork> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/networks/{id}/policy',
       path: {
@@ -336,6 +338,61 @@ export class NetworkingService {
         402: `Private networking plan required for policy updates.`,
         404: `code: not_found`,
         503: `Gregale-owned network fabric is disabled for this policy update.`,
+      },
+    });
+  }
+  /**
+   * List outbound connections the egress policy blocked.
+   * Returns the destinations the app's instances tried to reach and the
+   * egress policy blocked, grouped by address, port and protocol, most
+   * recently blocked first. Each destination carries a `reason`, a
+   * plain-language `detail`, a `fix`, and when a setting would allow it
+   * the CLI command that changes that setting (`fix_command`).
+   *
+   * The platform records the destination of a blocked attempt, not the
+   * rule that blocked it; the reason is inferred from the destination
+   * and the app's current egress settings. Repeats from one instance
+   * within 10 minutes are logged once. ICMP is not recorded.
+   *
+   * A `since` beyond 7 days or a `limit` above 200 is refused with the
+   * limit and the value sent.
+   *
+   * @returns AppBlockedEgressResponse Blocked destinations in the window.
+   * @throws ApiError
+   */
+  public static getAppBlockedEgress({
+    slug,
+    since,
+    limit,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * How far back to look, such as `1h`, `24h` or `7d`. Default `24h`, at most `7d`.
+     */
+    since?: string,
+    /**
+     * Most destinations to return. Default 50, at most 200.
+     */
+    limit?: number,
+  }): CancelablePromise<AppBlockedEgressResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/egress/blocked',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'since': since,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: app_not_found — slug does not exist for the authenticated account.`,
+        503: `Blocked connection history is temporarily unavailable.`,
       },
     });
   }
@@ -356,7 +413,7 @@ export class NetworkingService {
      */
     slug: string,
   }): CancelablePromise<AppPrivateNetworkAttachmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/network/private',
       path: {
@@ -392,7 +449,7 @@ export class NetworkingService {
     slug: string,
     requestBody: AppPrivateNetworkAttachmentRequest,
   }): CancelablePromise<AppPrivateNetworkAttachmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/network/private',
       path: {
@@ -422,7 +479,7 @@ export class NetworkingService {
      */
     slug: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/network/private',
       path: {

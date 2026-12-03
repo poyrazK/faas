@@ -4,8 +4,11 @@
 /* eslint-disable */
 import type { DebugRegressionItem } from './DebugRegressionItem.js';
 import type { DebugRolloutExplanation } from './DebugRolloutExplanation.js';
+import type { DebugStatusAwake } from './DebugStatusAwake.js';
 import type { DebugStatusDeployment } from './DebugStatusDeployment.js';
 import type { DebugStatusHealth } from './DebugStatusHealth.js';
+import type { DebugStatusMemory } from './DebugStatusMemory.js';
+import type { DebugStatusMemorySize } from './DebugStatusMemorySize.js';
 import type { DebugStatusOOMKill } from './DebugStatusOOMKill.js';
 import type { DebugTelemetryRequestItem } from './DebugTelemetryRequestItem.js';
 /**
@@ -32,6 +35,9 @@ export type DebugStatusResponse = {
    * The remedy for the newest out-of-memory kill, one suggestion per line.
    */
   oom_fix?: string;
+  memory_pressure?: DebugStatusMemory;
+  memory_size?: DebugStatusMemorySize;
+  awake?: DebugStatusAwake;
   tracing_enabled: boolean;
   generated_at: string;
 };

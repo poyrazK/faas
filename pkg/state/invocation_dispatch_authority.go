@@ -20,6 +20,10 @@ type invocationDispatchAuthority struct {
 	RestoredWindow                   pgtype.UUID
 	ReplayGeneration                 int64
 	HandlerFixture                   bool
+	// EdgeJWTIssuer and EdgeJWTSubject are the stored caller identity
+	// (ADR-091 amendment 2026-11-04, round 11). Dispatch takes them only
+	// from here, never from the transport that names the invocation.
+	EdgeJWTIssuer, EdgeJWTSubject string
 }
 type invocationDispatchAuthorityReader interface {
 	invocationDispatchAuthority(context.Context, string) (invocationDispatchAuthority, error)
@@ -48,6 +52,7 @@ func readInvocationDispatchAuthority(ctx context.Context, db sqlc.DBTX, id strin
 		QueueCanary: row.QueueCanary, QueueBindingID: row.QueueBindingID, QueueName: row.QueueName, Scope: row.DeploymentScope,
 		RestoredWindow: row.RestoredWindowID, ReplayGeneration: row.ReplayGeneration,
 		HandlerFixture: row.HandlerFixture,
+		EdgeJWTIssuer:  row.EdgeJwtIssuer, EdgeJWTSubject: row.EdgeJwtSubject,
 	}, nil
 }
 
@@ -103,5 +108,5 @@ func (m *MemStore) invocationDispatchAuthorityLocked(id string) (invocationDispa
 		return invocationDispatchAuthority{}, ErrNotFound
 	}
 	_, canary := m.queueBindingCanaries[id]
-	return invocationDispatchAuthority{EnvironmentID: inv.EnvironmentID, AppID: inv.AppID, AccountID: inv.AccountID, QueueCanary: canary, QueueBindingID: inv.QueueBindingID, QueueName: inv.QueueName, Scope: inv.DeploymentScope}, nil
+	return invocationDispatchAuthority{EnvironmentID: inv.EnvironmentID, AppID: inv.AppID, AccountID: inv.AccountID, QueueCanary: canary, QueueBindingID: inv.QueueBindingID, QueueName: inv.QueueName, Scope: inv.DeploymentScope, EdgeJWTIssuer: inv.EdgeJWTIssuer, EdgeJWTSubject: inv.EdgeJWTSubject}, nil
 }

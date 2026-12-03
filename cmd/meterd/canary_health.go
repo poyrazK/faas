@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -18,6 +19,43 @@ import (
 )
 
 const canaryHealthTelemetryRowLimit = 10000
+
+// errCanaryTelemetryIncomplete holds a canary whose window a gateway may have
+// lost request telemetry from: neither promotion nor a breaker abort can be
+// judged on partial counts.
+var errCanaryTelemetryIncomplete = errors.New("canary health: request telemetry may be incomplete for this window")
+
+// telemetryCoveredSince returns where the breaker's window starts: since
+// when request telemetry covers all of it, else the start of the covered tail
+// after a gateway restart, so the comparison never reads partial counts
+// (ADR-625 amendment 2026-11-10) and a restart does not hold the canary until
+// an operator steps in. With no covered tail the canary holds.
+func (a *canaryStoreAdapter) telemetryCoveredSince(ctx context.Context, since, now time.Time) (time.Time, error) {
+	from, until := since.UTC().Truncate(time.Minute), canary.ClosedTelemetryUntil(now, now)
+	if reader, ok := a.store.(state.RequestTelemetryCoverageReader); ok {
+		tail, covered, err := reader.RequestTelemetryCoveredFrom(ctx, from, until)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("canary health: read telemetry coverage: %w", err)
+		}
+		if !covered {
+			return time.Time{}, errCanaryTelemetryIncomplete
+		}
+		if tail.After(from) {
+			return tail, nil
+		}
+		return since, nil
+	}
+	if reader, ok := a.store.(state.RequestTelemetryLossReader); ok {
+		lost, err := reader.RequestTelemetryLostBetween(ctx, from, until)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("canary health: read telemetry coverage: %w", err)
+		}
+		if lost {
+			return time.Time{}, errCanaryTelemetryIncomplete
+		}
+	}
+	return since, nil
+}
 
 type canaryLatencyWeight struct {
 	latency int32
@@ -65,6 +103,9 @@ func (a *canaryStoreAdapter) CircuitBreakerObservation(ctx context.Context, row 
 		stable = &live[i]
 	}
 	if stable != nil {
+		if since, err = a.telemetryCoveredSince(ctx, since, now); err != nil {
+			return canary.CircuitBreakerObservation{}, err
+		}
 		stableID, parseErr := pgUUID(stable.ID)
 		if parseErr != nil {
 			return canary.CircuitBreakerObservation{}, fmt.Errorf("canary health: parse stable deployment id: %w", parseErr)
@@ -235,6 +276,9 @@ func (a *canaryStoreAdapter) deploymentHealthWindow(ctx context.Context, appID, 
 	// samples (candidate=0 stable=0)". Align to the bucket, as the CPU window
 	// in the same summary query already does for usage_minutes.
 	since = since.UTC().Truncate(time.Minute)
+	// Only closed minutes: an open minute holds the candidate's 5xx rows but
+	// not its folded 2xx yet (ADR-625 amendment 2026-11-10).
+	now = canary.ClosedTelemetryUntil(now, now)
 	if reader, ok := a.store.(canaryHealthTelemetrySummaryReader); ok {
 		requests, serverErrors, p95, coldBootRequests, coldBootP95, cpuUsec, cpuRequests, err := reader.RequestTelemetryCircuitBreakerSummary(ctx, uuid.UUID(appID.Bytes).String(), uuid.UUID(deploymentID.Bytes).String(), since, now)
 		if err != nil {

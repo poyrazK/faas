@@ -8,16 +8,18 @@
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-TEMPLATE="$REPO_ROOT/deploy/manifest/production/gcp-live.template.yaml"
+# Default: the template deploy/manifest/production/release-template names.
+TEMPLATE=""
 GIT_SHA=""
 OUTPUT=""
 BUILDER_BASE_DIGEST=""
 RUNTIME_BASES_ENV=""
 KERNEL_DIGEST=""
+FIRECRACKER_DIGEST=""
 
 usage() {
   cat >&2 <<'USAGE'
-usage: materialize-release-manifest.sh --git-sha SHA --output PATH --runtime-bases-env PATH [--template PATH] [--builder-base-digest DIGEST] [--kernel-digest DIGEST]
+usage: materialize-release-manifest.sh --git-sha SHA --output PATH --runtime-bases-env PATH [--template PATH (default: the one deploy/manifest/production/release-template names)] [--builder-base-digest DIGEST] [--kernel-digest DIGEST] [--firecracker-digest DIGEST]
 USAGE
 }
 
@@ -53,6 +55,11 @@ while [[ $# -gt 0 ]]; do
       KERNEL_DIGEST=$2
       shift 2
       ;;
+    --firecracker-digest)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      FIRECRACKER_DIGEST=$2
+      shift 2
+      ;;
     -h|--help)
       usage >&2
       exit 0
@@ -72,10 +79,16 @@ if [[ -z "$OUTPUT" ]]; then
   echo "materialize-release-manifest: --output is required" >&2
   exit 2
 fi
+if [[ -z "$TEMPLATE" ]]; then
+  TEMPLATE=$(bash "$REPO_ROOT/scripts/release-template.sh")
+fi
 if [[ ! -f "$TEMPLATE" ]]; then
   echo "materialize-release-manifest: template not found: $TEMPLATE" >&2
   exit 1
 fi
+# The materialized manifest is published as a release asset: refuse a
+# template that carries a credential before any byte of it is copied.
+bash "$REPO_ROOT/scripts/check-manifest-credentials.sh" "$TEMPLATE"
 if [[ -n "$BUILDER_BASE_DIGEST" && ! "$BUILDER_BASE_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
   echo "materialize-release-manifest: --builder-base-digest must be a sha256 digest" >&2
   exit 2
@@ -86,6 +99,13 @@ if [[ -n "$KERNEL_DIGEST" && ! "$KERNEL_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; 
   exit 2
 fi
 KERNEL_DIGEST="${KERNEL_DIGEST#sha256:}"
+# ADR-20261108170000: release CI builds the patched Firecracker VMM and
+# anchors the manifest to the bytes it ships.
+if [[ -n "$FIRECRACKER_DIGEST" && ! "$FIRECRACKER_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
+  echo "materialize-release-manifest: --firecracker-digest must be a sha256 digest" >&2
+  exit 2
+fi
+FIRECRACKER_DIGEST="${FIRECRACKER_DIGEST#sha256:}"
 if [[ -z "$RUNTIME_BASES_ENV" || ! -f "$RUNTIME_BASES_ENV" ]]; then
   echo "materialize-release-manifest: --runtime-bases-env must name a generated runtime contract" >&2
   exit 2
@@ -119,6 +139,7 @@ release_id="pre-1.0-${GIT_SHA:0:8}"
 awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
   -v builder_base_digest="$BUILDER_BASE_DIGEST" \
   -v kernel_digest="$KERNEL_DIGEST" \
+  -v firecracker_digest="$FIRECRACKER_DIGEST" \
   -v minimal_ref="$MINIMAL_REF" \
   -v debian_parent_ref="$DEBIAN_PARENT_REF" \
   -v node22_ref="$NODE22_REF" \
@@ -166,6 +187,11 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
   in_release && kernel_digest != "" && /^  kernel_digest:[[:space:]]/ {
     print "  kernel_digest: " kernel_digest
     kernel_digests++
+    next
+  }
+  in_release && firecracker_digest != "" && /^  firecracker_digest:[[:space:]]/ {
+    print "  firecracker_digest: " firecracker_digest
+    firecracker_digests++
     next
   }
   in_release && /^    minimal:[[:space:]]/ {
@@ -222,13 +248,17 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
     if (kernel_digest != "" && kernel_digests != 1) {
       fail("template must contain one indented release.kernel_digest when an override is supplied")
     }
+    if (firecracker_digest != "" && firecracker_digests != 1) {
+      fail("template must contain one indented release.firecracker_digest when an override is supplied")
+    }
     if (runtime_base_refs != 8) {
       fail("template must contain the eight runtime_base_refs entries")
     }
   }
 ' "$TEMPLATE" > "$tmp"
 
+bash "$REPO_ROOT/scripts/check-manifest-credentials.sh" "$tmp"
 mv "$tmp" "$OUTPUT"
 trap - EXIT
 chmod 0644 "$OUTPUT"
-printf 'materialized %s (release=%s, manifest hash computed by caller)\n' "$OUTPUT" "$release_id"
+printf 'materialized %s from %s (release=%s, manifest hash computed by caller)\n' "$OUTPUT" "${TEMPLATE#"$REPO_ROOT"/}" "$release_id"

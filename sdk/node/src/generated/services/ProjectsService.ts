@@ -17,6 +17,7 @@ import type { CheckedProjectReleaseResponse } from '../models/CheckedProjectRele
 import type { CreateEnvironmentGitSourceRequest } from '../models/CreateEnvironmentGitSourceRequest.js';
 import type { CreateProjectBindingVerificationRunRequest } from '../models/CreateProjectBindingVerificationRunRequest.js';
 import type { CreateProjectEnvironmentApprovalRequest } from '../models/CreateProjectEnvironmentApprovalRequest.js';
+import type { CreateProjectEnvironmentBranchRequest } from '../models/CreateProjectEnvironmentBranchRequest.js';
 import type { CreateProjectEnvironmentQualificationRequest } from '../models/CreateProjectEnvironmentQualificationRequest.js';
 import type { CreateProjectEnvironmentRequest } from '../models/CreateProjectEnvironmentRequest.js';
 import type { CreateProjectMigrationRequest } from '../models/CreateProjectMigrationRequest.js';
@@ -28,6 +29,9 @@ import type { EnvironmentGitOpsPlan } from '../models/EnvironmentGitOpsPlan.js';
 import type { EnvironmentGitOpsStatusResponse } from '../models/EnvironmentGitOpsStatusResponse.js';
 import type { EnvironmentGitSource } from '../models/EnvironmentGitSource.js';
 import type { EnvironmentGitSourceUpdate } from '../models/EnvironmentGitSourceUpdate.js';
+import type { EnvironmentPromotionReceipt } from '../models/EnvironmentPromotionReceipt.js';
+import type { EnvironmentRollbackReceipt } from '../models/EnvironmentRollbackReceipt.js';
+import type { ExtendProjectEnvironmentBranchRequest } from '../models/ExtendProjectEnvironmentBranchRequest.js';
 import type { ListEnvironmentGitReleasesResponse } from '../models/ListEnvironmentGitReleasesResponse.js';
 import type { PlanResponse } from '../models/PlanResponse.js';
 import type { PrepareProjectRollbackRequest } from '../models/PrepareProjectRollbackRequest.js';
@@ -48,6 +52,7 @@ import type { ProjectDeploymentCheckRequest } from '../models/ProjectDeploymentC
 import type { ProjectDeploymentReadiness } from '../models/ProjectDeploymentReadiness.js';
 import type { ProjectEnvironmentApprovalResponse } from '../models/ProjectEnvironmentApprovalResponse.js';
 import type { ProjectEnvironmentApprovalStatusResponse } from '../models/ProjectEnvironmentApprovalStatusResponse.js';
+import type { ProjectEnvironmentBranchListResponse } from '../models/ProjectEnvironmentBranchListResponse.js';
 import type { ProjectEnvironmentCloneOperationResponse } from '../models/ProjectEnvironmentCloneOperationResponse.js';
 import type { ProjectEnvironmentConfigDiffResponse } from '../models/ProjectEnvironmentConfigDiffResponse.js';
 import type { ProjectEnvironmentConfigResponse } from '../models/ProjectEnvironmentConfigResponse.js';
@@ -66,6 +71,7 @@ import type { ProjectEnvironmentRoutePolicyResponse } from '../models/ProjectEnv
 import type { ProjectEnvironmentSharedSecretResponse } from '../models/ProjectEnvironmentSharedSecretResponse.js';
 import type { ProjectEnvironmentSharedSecretsResponse } from '../models/ProjectEnvironmentSharedSecretsResponse.js';
 import type { ProjectEnvironmentStateResponse } from '../models/ProjectEnvironmentStateResponse.js';
+import type { ProjectImageUploadRequest } from '../models/ProjectImageUploadRequest.js';
 import type { ProjectMigration } from '../models/ProjectMigration.js';
 import type { ProjectMigrationList } from '../models/ProjectMigrationList.js';
 import type { ProjectMigrationRecoveryRequest } from '../models/ProjectMigrationRecoveryRequest.js';
@@ -80,15 +86,24 @@ import type { ProjectReleaseSetListResponse } from '../models/ProjectReleaseSetL
 import type { ProjectReleaseSetResponse } from '../models/ProjectReleaseSetResponse.js';
 import type { ProjectReleaseStage } from '../models/ProjectReleaseStage.js';
 import type { ProjectResponse } from '../models/ProjectResponse.js';
+import type { ProjectRollbackHistory } from '../models/ProjectRollbackHistory.js';
+import type { ProjectRollbackOperation } from '../models/ProjectRollbackOperation.js';
+import type { ProjectRollbackProtection } from '../models/ProjectRollbackProtection.js';
+import type { ProjectRollbackRequest } from '../models/ProjectRollbackRequest.js';
+import type { ProjectRollbackResumeRequest } from '../models/ProjectRollbackResumeRequest.js';
+import type { ProjectRollbackTargets } from '../models/ProjectRollbackTargets.js';
+import type { ProjectRollbackUndoRequest } from '../models/ProjectRollbackUndoRequest.js';
 import type { ProjectScanRequest } from '../models/ProjectScanRequest.js';
 import type { ProjectSourceRefScanRequest } from '../models/ProjectSourceRefScanRequest.js';
 import type { ProjectSubmissionReceipt } from '../models/ProjectSubmissionReceipt.js';
 import type { ProjectSummaryResponse } from '../models/ProjectSummaryResponse.js';
 import type { PromoteProjectEnvironmentRequest } from '../models/PromoteProjectEnvironmentRequest.js';
+import type { ProtectProjectRollbackDeployRequest } from '../models/ProtectProjectRollbackDeployRequest.js';
 import type { PublishProjectReleaseSetRequest } from '../models/PublishProjectReleaseSetRequest.js';
 import type { RebindEnvironmentGitSourceRequest } from '../models/RebindEnvironmentGitSourceRequest.js';
 import type { RemoveEnvironmentGitOpsOverrideRequest } from '../models/RemoveEnvironmentGitOpsOverrideRequest.js';
 import type { ReplaceProjectEnvironmentQueueBindingsRequest } from '../models/ReplaceProjectEnvironmentQueueBindingsRequest.js';
+import type { ResumeEnvironmentAutomationResponse } from '../models/ResumeEnvironmentAutomationResponse.js';
 import type { ResumeProjectMigrationRequest } from '../models/ResumeProjectMigrationRequest.js';
 import type { ReviewProjectBindingVerificationRequest } from '../models/ReviewProjectBindingVerificationRequest.js';
 import type { SetProjectEnvironmentSharedSecretRequest } from '../models/SetProjectEnvironmentSharedSecretRequest.js';
@@ -98,10 +113,13 @@ import type { UpdateProjectEnvironmentEdgePolicyRequest } from '../models/Update
 import type { UpdateProjectEnvironmentRequest } from '../models/UpdateProjectEnvironmentRequest.js';
 import type { UpdateProjectEnvironmentRoutePolicyRequest } from '../models/UpdateProjectEnvironmentRoutePolicyRequest.js';
 import type { UpdateProjectRequest } from '../models/UpdateProjectRequest.js';
+import type { UploadSessionResponse } from '../models/UploadSessionResponse.js';
+import type { UploadStartResponse } from '../models/UploadStartResponse.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class ProjectsService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * Save and apply a reviewed multi-service migration
    * Save and apply a reviewed multi-service migration. Source-backed HTTP and GraphQL services only. Secret values are request-only; the receipt retains key names. Existing reconcile, sealing, deployment admission, verification and cutover owners remain authoritative. No domain or production traffic changes are performed by this endpoint.
@@ -114,7 +132,7 @@ export class ProjectsService {
   }: {
     requestBody: CreateProjectMigrationRequest,
   }): CancelablePromise<ProjectMigration | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/project-migrations',
       body: requestBody,
@@ -136,7 +154,7 @@ export class ProjectsService {
      */
     project?: string,
   }): CancelablePromise<ProjectMigrationList | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/project-migrations',
       query: {
@@ -159,7 +177,7 @@ export class ProjectsService {
      */
     migration: string,
   }): CancelablePromise<ProjectMigration | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/project-migrations/{migration}',
       path: {
@@ -184,7 +202,7 @@ export class ProjectsService {
     migration: string,
     requestBody: ResumeProjectMigrationRequest,
   }): CancelablePromise<ProjectMigration | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/project-migrations/{migration}/resume',
       path: {
@@ -209,18 +227,146 @@ export class ProjectsService {
    */
   public static applyCachedProjectPlan({
     requestBody,
+    deploymentAttemptId,
   }: {
     requestBody: ApplyCachedProjectPlanRequest,
+    /**
+     * Durable project submission identity. Persist before apply; after an uncertain response inspect the receipt instead of resubmitting.
+     */
+    deploymentAttemptId?: string,
   }): CancelablePromise<ApplyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/apply-plan',
+      headers: {
+        'Deployment-Attempt-ID': deploymentAttemptId,
+      },
       body: requestBody,
       mediaType: 'application/json',
       errors: {
         403: `The caller lacks deployment or secret write permission.`,
         409: `The plan is stale, blocked, or requires environment approval.`,
         410: `The account-owned reviewed source expired; scan again.`,
+      },
+    });
+  }
+  /**
+   * Stage a local image for one service of a project apply.
+   * Opens a resumable image-archive upload session for a Compose service of a project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability.
+   * @returns UploadStartResponse Staged image upload opened.
+   * @throws ApiError
+   */
+  public static startProjectImageUpload({
+    requestBody,
+  }: {
+    requestBody: ProjectImageUploadRequest,
+  }): CancelablePromise<UploadStartResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/_image-uploads',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the offset and state of a staged image upload for a project.
+   * @returns UploadSessionResponse The staged image upload's state and offset.
+   * @throws ApiError
+   */
+  public static getProjectImageUpload({
+    uploadId,
+  }: {
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<UploadSessionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/_image-uploads',
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Append a chunk to a staged image upload for a project.
+   * @returns string Chunk appended to the staged image upload.
+   * @throws ApiError
+   */
+  public static appendProjectImageUpload({
+    uploadId,
+    uploadOffset,
+    requestBody,
+  }: {
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+    /**
+     * Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
+     */
+    uploadOffset: number,
+    requestBody: Blob,
+  }): CancelablePromise<string> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/projects/_image-uploads',
+      headers: {
+        'Upload-Offset': uploadOffset,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      body: requestBody,
+      mediaType: 'application/offset+octet-stream',
+      responseHeader: 'Upload-Offset',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        410: `code: upload_session_expired — the resumable-upload session has been swept by the reaper and cannot be appended to or committed. The CLI is expected to detect this on the first PATCH/COMMIT after expiry and mint a fresh session.`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+      },
+    });
+  }
+  /**
+   * Cancel a staged image upload for a project.
+   * @returns void
+   * @throws ApiError
+   */
+  public static cancelProjectImageUpload({
+    uploadId,
+  }: {
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/_image-uploads',
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
+        409: `code: conflict`,
       },
     });
   }
@@ -270,7 +416,7 @@ export class ProjectsService {
      */
     projectReleaseMode?: 'atomic' | 'atomic-verify' | 'atomic-config-verify' | 'atomic-migrate-verify' | 'atomic-config-migrate-verify' | 'atomic-verify-workers' | 'atomic-config-verify-workers' | 'atomic-migrate-verify-workers' | 'atomic-config-migrate-verify-workers',
   }): CancelablePromise<PlanResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/scan',
       headers: {
@@ -291,7 +437,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -312,7 +460,7 @@ export class ProjectsService {
   }: {
     requestBody: ProjectSourceRefScanRequest,
   }): CancelablePromise<PlanResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/scan/source-ref',
       body: requestBody,
@@ -327,7 +475,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
@@ -350,7 +500,7 @@ export class ProjectsService {
      */
     attemptId: string,
   }): CancelablePromise<ProjectSubmissionReceipt> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/project-submissions/{attempt_id}',
       path: {
@@ -364,7 +514,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -394,7 +546,7 @@ export class ProjectsService {
     action: 'abort' | 'recover' | 'contract' | 'resolve-contract',
     requestBody: (ProjectReleaseControlRequest | ProjectMigrationRecoveryRequest),
   }): CancelablePromise<ProjectSubmissionReceipt> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/project-submissions/{attempt_id}/{action}',
       path: {
@@ -413,7 +565,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -468,7 +622,7 @@ export class ProjectsService {
      */
     planToken?: string,
   }): CancelablePromise<ApplyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/safe-deploy',
       headers: {
@@ -492,7 +646,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -507,7 +663,7 @@ export class ProjectsService {
    * @throws ApiError
    */
   public static listProjects(): CancelablePromise<Array<ProjectSummaryResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects',
       errors: {
@@ -515,7 +671,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -564,7 +722,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<ApplyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects',
       headers: {
@@ -587,7 +745,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -608,7 +768,7 @@ export class ProjectsService {
     slug: string,
     requestBody: ProjectReleaseSecretStageRequest,
   }): CancelablePromise<ProjectReleaseSecretStageResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/release-secrets',
       path: {
@@ -625,7 +785,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -658,7 +820,7 @@ export class ProjectsService {
     slug: string,
     requestBody: ProjectDeploymentCheckRequest,
   }): CancelablePromise<ProjectDeploymentReadiness> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/deployment-readiness',
       path: {
@@ -673,7 +835,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -685,17 +849,25 @@ export class ProjectsService {
    */
   public static getProject({
     slug,
+    includeRollback,
   }: {
     /**
      * Project slug to inspect, update, or delete in the authenticated account.
      */
     slug: string,
+    /**
+     * Include recorded membership and predecessor revisions for the latest serving project deploy, when available.
+     */
+    includeRollback?: boolean,
   }): CancelablePromise<ProjectResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}',
       path: {
         'slug': slug,
+      },
+      query: {
+        'include_rollback': includeRollback,
       },
       errors: {
         401: `code: unauthorized`,
@@ -703,7 +875,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -723,7 +897,7 @@ export class ProjectsService {
     slug: string,
     requestBody: UpdateProjectRequest,
   }): CancelablePromise<ProjectResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/projects/{slug}',
       path: {
@@ -739,38 +913,612 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
   }
   /**
    * Delete a project and detach its live workloads.
-   * The apps remain live. Their project_id is cleared by the database foreign-key action.
+   * The apps remain live. Their project_id is cleared by the database
+   * foreign-key action. While the project's services call each other by
+   * service name, deletion is refused with 409
+   * project_services_call_each_other, because detached services no longer
+   * resolve those names; pass detach_services=true once they do not.
+   *
    * @returns void
    * @throws ApiError
    */
   public static deleteProject({
     slug,
+    detachServices,
   }: {
     /**
      * Project slug to inspect, update, or delete in the authenticated account.
      */
     slug: string,
+    /**
+     * Confirms the project's services no longer call each other by service name.
+     */
+    detachServices?: boolean,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}',
       path: {
         'slug': slug,
       },
+      query: {
+        'detach_services': detachServices,
+      },
       errors: {
         401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview a project rollback and its service blockers.
+   * @returns ProjectRollbackOperation Read-only rollback plan with no operation ID. A runnable plan includes a hash that can be supplied when starting it.
+   * @throws ApiError
+   */
+  public static previewProjectRollback({
+    slug,
+    toDeploy,
+    all = false,
+    acknowledgeReleases = false,
+    verify = false,
+    verifyBeforeCutover = false,
+    stabilizeForSeconds,
+    verifyLiveTraffic = false,
+    undoOnHealthFailure = false,
+    undoOnLiveTrafficFailure = false,
+  }: {
+    /**
+     * Slug of the project whose rollback plan is being previewed.
+     */
+    slug: string,
+    /**
+     * Restore the production revisions recorded for this project deploy. Used without all.
+     */
+    toDeploy?: string,
+    /**
+     * Select each serving service and its current predecessor.
+     */
+    all?: boolean,
+    /**
+     * Acknowledge the release commands the rollback crosses.
+     */
+    acknowledgeReleases?: boolean,
+    /**
+     * Include configured HTTP health verification in the plan.
+     */
+    verify?: boolean,
+    /**
+     * Include configured HTTP probes of prepared revisions before moving project traffic. Requires verify.
+     */
+    verifyBeforeCutover?: boolean,
+    /**
+     * Require this many seconds of healthy post-cutover HTTP probes before advancing. A positive value requires verify.
+     */
+    stabilizeForSeconds?: number,
+    /**
+     * Require healthy production 5xx budgets for restored revisions before advancing. Requires verify.
+     */
+    verifyLiveTraffic?: boolean,
+    /**
+     * Include automatic undo of switched services on a confirmed health probe 5xx. Requires verify.
+     */
+    undoOnHealthFailure?: boolean,
+    /**
+     * Include automatic undo of switched services on a reconfirmed production 5xx budget breach. Requires verify_live_traffic.
+     */
+    undoOnLiveTrafficFailure?: boolean,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/rollbacks/preview',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'to_deploy': toDeploy,
+        'all': all,
+        'acknowledge_releases': acknowledgeReleases,
+        'verify': verify,
+        'verify_before_cutover': verifyBeforeCutover,
+        'stabilize_for_seconds': stabilizeForSeconds,
+        'verify_live_traffic': verifyLiveTraffic,
+        'undo_on_health_failure': undoOnHealthFailure,
+        'undo_on_live_traffic_failure': undoOnLiveTrafficFailure,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The rollback intent conflicts with current project state.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List recorded project deploys to preview for rollback.
+   * Return up to 20 recent deploy groups whose recorded members have served and still belong to the project, with any active artifact protection. Preview checks artifact availability and current policy.
+   * @returns ProjectRollbackTargets Recent deploys in order of their newest member creation time.
+   * @throws ApiError
+   */
+  public static listProjectRollbackTargets({
+    slug,
+  }: {
+    /**
+     * Slug of the project whose recorded deploys are being listed.
+     */
+    slug: string,
+  }): CancelablePromise<ProjectRollbackTargets> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/rollbacks/targets',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Protect the artifacts of a recorded project deploy.
+   * Verify and hold the recorded members' root filesystems, sidecar layers, and signatures together. An active hold for the same artifacts can be extended.
+   * @returns ProjectRollbackProtection Artifact protection and its expiry.
+   * @throws ApiError
+   */
+  public static protectProjectRollbackDeploy({
+    slug,
+    deploy,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project that owns the deploy artifacts.
+     */
+    slug: string,
+    /**
+     * ID of the recorded deploy group whose artifacts will be protected.
+     */
+    deploy: string,
+    requestBody: ProtectProjectRollbackDeployRequest,
+  }): CancelablePromise<ProjectRollbackProtection> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/rollbacks/targets/{deploy}/protection',
+      path: {
+        'slug': slug,
+        'deploy': deploy,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `A recorded member is ineligible, its artifact is unavailable, or the deploy changed during verification.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List recent project rollbacks and undos.
+   * Return up to 20 receipts, with the running operation first and the rest newest first.
+   * @returns ProjectRollbackHistory Recent operation summaries for this project.
+   * @throws ApiError
+   */
+  public static listProjectRollbacks({
+    slug,
+  }: {
+    /**
+     * Slug of the project to roll back or list rollback operations for.
+     */
+    slug: string,
+  }): CancelablePromise<ProjectRollbackHistory> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/rollbacks',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Start a durable project rollback.
+   * Gregale checks all targeted services, then saves the exact plan and advances it in the background. Supply expected_plan_hash to apply a reviewed preview. An accepted request_id returns the current state of its saved receipt on retry with the same options.
+   * @returns ProjectRollbackOperation The plan is blocked or empty, or a retried request has a blocked or completed receipt.
+   * @throws ApiError
+   */
+  public static startProjectRollback({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project to roll back or list rollback operations for.
+     */
+    slug: string,
+    requestBody: ProjectRollbackRequest,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/rollbacks',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The intent conflicts with current project state, the reviewed plan changed, or the request ID was accepted with different options. An existing running rollback is identified in the problem.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a durable project rollback receipt.
+   * @returns ProjectRollbackOperation Current operation status, blockers, and service receipts.
+   * @throws ApiError
+   */
+  public static getProjectRollback({
+    slug,
+    operation,
+  }: {
+    /**
+     * Slug of the project that owns the rollback receipt.
+     */
+    slug: string,
+    /**
+     * ID of the operation whose receipt is requested.
+     */
+    operation: string,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/rollbacks/{operation}',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The project cannot provide this rollback receipt in its current state.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Retry a blocked project rollback using its saved plan.
+   * Supply the resume preview hash to admit the reviewed plan. Retrying an accepted hash returns the same receipt without starting another attempt.
+   * @returns ProjectRollbackOperation Current receipt after requesting that the operation continue.
+   * @throws ApiError
+   */
+  public static resumeProjectRollback({
+    slug,
+    operation,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project whose rollback is resuming.
+     */
+    slug: string,
+    /**
+     * ID of the paused rollback or undo to continue.
+     */
+    operation: string,
+    requestBody?: ProjectRollbackResumeRequest,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/rollbacks/{operation}/resume',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The operation cannot resume, or the reviewed resume plan has changed.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview the remaining steps of a paused project rollback or undo.
+   * Returns completed and pending cutovers, planned verification, and any current blockers. A runnable preview includes a resume plan hash and the existing operation ID.
+   * @returns ProjectRollbackOperation Read-only resume plan for the paused operation.
+   * @throws ApiError
+   */
+  public static previewProjectRollbackResume({
+    slug,
+    operation,
+  }: {
+    /**
+     * Slug of the project whose paused rollback is being reviewed for resume.
+     */
+    slug: string,
+    /**
+     * ID of the paused operation to check before resuming.
+     */
+    operation: string,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/rollbacks/{operation}/resume/preview',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The operation is unavailable for resume preview.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Pause a running project rollback or undo.
+   * Close the cutover gate, settle committed handoffs, and release unused preparations. Repeating a pause returns the same receipt.
+   * @returns ProjectRollbackOperation The operation is already paused or blocked.
+   * @throws ApiError
+   */
+  public static pauseProjectRollback({
+    slug,
+    operation,
+  }: {
+    /**
+     * Slug of the project whose rollback is being paused.
+     */
+    slug: string,
+    /**
+     * ID of the running rollback or undo to pause.
+     */
+    operation: string,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/rollbacks/{operation}/pause',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The project rollback has already completed.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Undo completed cutovers of a paused project rollback.
+   * Preflight and restore the exact original revisions in reverse cutover order. Supply the preview hash to admit only the reviewed plan. Repeated requests with the same options return the same undo receipt.
+   * @returns ProjectRollbackOperation Previously accepted undo is blocked or complete.
+   * @throws ApiError
+   */
+  public static undoProjectRollback({
+    slug,
+    operation,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project whose switched revisions are being restored.
+     */
+    slug: string,
+    /**
+     * The paused project rollback to undo.
+     */
+    operation: string,
+    requestBody?: ProjectRollbackUndoRequest,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/rollbacks/{operation}/undo',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Undo is unavailable, the reviewed plan changed, or a serving revision or release check conflicts with the saved rollback.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview the exact undo of a paused project rollback.
+   * Returns the inverse cutovers in execution order, crossed release runs, and any blockers. A runnable preview includes a hash for undo admission.
+   * @returns ProjectRollbackOperation The read-only undo plan, with no operation ID.
+   * @throws ApiError
+   */
+  public static previewProjectRollbackUndo({
+    slug,
+    operation,
+    acknowledgeReleases = false,
+  }: {
+    /**
+     * Slug of the project whose inverse cutovers are being previewed.
+     */
+    slug: string,
+    /**
+     * ID of the paused rollback whose completed cutovers would be undone.
+     */
+    operation: string,
+    /**
+     * Acknowledge the release runs crossed by the previewed undo.
+     */
+    acknowledgeReleases?: boolean,
+  }): CancelablePromise<ProjectRollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/rollbacks/{operation}/undo/preview',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      query: {
+        'acknowledge_releases': acknowledgeReleases,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The source cannot be undone or already has a linked undo.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -798,7 +1546,7 @@ export class ProjectsService {
     slug: string,
     requestBody: CreateProjectEnvironmentRequest,
   }): CancelablePromise<ProjectEnvironmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environment-clones',
       path: {
@@ -814,7 +1562,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -838,7 +1588,7 @@ export class ProjectsService {
      */
     clone: string,
   }): CancelablePromise<ProjectEnvironmentCloneOperationResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environment-clones/{clone}',
       path: {
@@ -851,7 +1601,50 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Enable the crons a full environment clone copied paused.
+   * Enables only the copied crons the source environment ran. A cron the source had disabled, or one enabled or disabled since, stays as it is.
+   * @returns ResumeEnvironmentAutomationResponse Crons enabled in the environment.
+   * @throws ApiError
+   */
+  public static resumeEnvironmentAutomation({
+    slug,
+    environment,
+  }: {
+    /**
+     * Project whose stage automation is resumed.
+     */
+    slug: string,
+    /**
+     * Stage whose paused automation is enabled; production is refused.
+     */
+    environment: string,
+  }): CancelablePromise<ResumeEnvironmentAutomationResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/automation/resume',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -869,7 +1662,7 @@ export class ProjectsService {
      */
     slug: string,
   }): CancelablePromise<Array<ProjectEnvironmentResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments',
       path: {
@@ -881,7 +1674,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -909,7 +1704,7 @@ export class ProjectsService {
     slug: string,
     requestBody: CreateProjectEnvironmentRequest,
   }): CancelablePromise<ProjectEnvironmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments',
       path: {
@@ -925,7 +1720,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -948,7 +1745,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}',
       path: {
@@ -961,7 +1758,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -986,7 +1785,7 @@ export class ProjectsService {
     environment: string,
     requestBody: UpdateProjectEnvironmentRequest,
   }): CancelablePromise<ProjectEnvironmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/projects/{slug}/environments/{environment}',
       path: {
@@ -1002,7 +1801,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1019,6 +1820,9 @@ export class ProjectsService {
    * without deleting the environment. Cancellation receipts are retained.
    * If managed resources cannot be revoked immediately, cleanup is durably queued and
    * retried; the deleted environment returns 202 while cleanup is pending.
+   * With retire_deployments=true the environment's live deployments are
+   * superseded and in-flight ones cancelled in the same transaction, so an
+   * environment still serving a release can be torn down.
    *
    * @returns any Project environment deleted; managed-resource cleanup is queued for retry.
    * @throws ApiError
@@ -1027,6 +1831,7 @@ export class ProjectsService {
     slug,
     environment,
     idempotencyKey,
+    retireDeployments,
   }: {
     /**
      * Project slug owning the environment.
@@ -1042,8 +1847,12 @@ export class ProjectsService {
      *
      */
     idempotencyKey?: string,
+    /**
+     * Stop and remove the environment's deployments as part of the delete.
+     */
+    retireDeployments?: boolean,
   }): CancelablePromise<any> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}/environments/{environment}',
       path: {
@@ -1053,6 +1862,9 @@ export class ProjectsService {
       headers: {
         'Idempotency-Key': idempotencyKey,
       },
+      query: {
+        'retire_deployments': retireDeployments,
+      },
       errors: {
         401: `code: unauthorized`,
         404: `code: not_found`,
@@ -1060,7 +1872,244 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Branch a project environment.
+   * Creates a new environment that copies the parent's configuration and
+   * publishes each of the parent's live workloads from its existing build.
+   * Nothing starts until a workload is called: its first request starts it
+   * cold. Each managed PostgreSQL database the parent binds is copied as of
+   * the branch point and bound to the branch with new credentials; while
+   * `branch.data` is `pending`, the branch's workloads wait for the copies.
+   * The branch is deleted when its time to live ends. Parents that bind
+   * managed object storage cannot be branched yet.
+   *
+   * @returns ProjectEnvironmentResponse The branch exists and its workloads are published.
+   * @throws ApiError
+   */
+  public static createProjectEnvironmentBranch({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Project that owns the environment.
+     */
+    slug: string,
+    /**
+     * Parent environment to branch from or list branches of.
+     */
+    environment: string,
+    requestBody: CreateProjectEnvironmentBranchRequest,
+  }): CancelablePromise<ProjectEnvironmentResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/branches',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `The plan's environment branch limit is reached.`,
+        404: `code: not_found`,
+        409: `Branches are unavailable, the slug is taken, the branch would be too deep, or the parent binds managed object storage.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the branches of a project environment.
+   * @returns ProjectEnvironmentBranchListResponse The environment's direct branches.
+   * @throws ApiError
+   */
+  public static listProjectEnvironmentBranches({
+    slug,
+    environment,
+  }: {
+    /**
+     * Project that owns the environment.
+     */
+    slug: string,
+    /**
+     * Parent environment to branch from or list branches of.
+     */
+    environment: string,
+  }): CancelablePromise<ProjectEnvironmentBranchListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/branches',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `Branches are unavailable.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Show an environment branch.
+   * Reports the branch's parent, branch point, expiry, data state, the
+   * managed PostgreSQL copies it owns, and each workload with its URL in
+   * the branch and its deployment there. A workload with no live
+   * deployment in the branch reports `starting`.
+   *
+   * @returns ProjectEnvironmentResponse The branch.
+   * @throws ApiError
+   */
+  public static getProjectEnvironmentBranch({
+    slug,
+    environment,
+  }: {
+    /**
+     * Project that owns the branch to show.
+     */
+    slug: string,
+    /**
+     * The environment branch to show.
+     */
+    environment: string,
+  }): CancelablePromise<ProjectEnvironmentResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/branch',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `Branches are unavailable, so the branch cannot be shown.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Move an environment branch's expiry.
+   * Sets the branch's expiry to now plus `ttl`, earlier or later. A branch
+   * lives at most 30 days after its creation; a branch with managed
+   * PostgreSQL copies at most 7 days, so its copies stay in the plan's
+   * PostgreSQL branch allowance. The copies' expiry moves with the
+   * branch. A branch whose data is still being copied cannot be extended
+   * until its data is ready.
+   *
+   * @returns ProjectEnvironmentResponse The branch with its new expiry.
+   * @throws ApiError
+   */
+  public static extendProjectEnvironmentBranch({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Project that owns the branch to extend.
+     */
+    slug: string,
+    /**
+     * The environment branch to extend.
+     */
+    environment: string,
+    requestBody: ExtendProjectEnvironmentBranchRequest,
+  }): CancelablePromise<ProjectEnvironmentResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/branch/extend',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `Branches are unavailable, the expiry is past the branch's longest lifetime, or its data is still being copied.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Make an environment branch again from its parent.
+   * Deletes the branch and creates it again from its parent with the same
+   * slug, egress, private-network mode and time to live. Its workloads
+   * are published from the parent's current builds and its data is copied
+   * again as of now. Work done in the branch is discarded; its
+   * workloads keep their URLs. A branch with branches of its own cannot be
+   * reset.
+   *
+   * @returns ProjectEnvironmentResponse The new branch and its workloads.
+   * @throws ApiError
+   */
+  public static resetProjectEnvironmentBranch({
+    slug,
+    environment,
+  }: {
+    /**
+     * Project that owns the branch to reset.
+     */
+    slug: string,
+    /**
+     * The environment branch to reset.
+     */
+    environment: string,
+  }): CancelablePromise<ProjectEnvironmentResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/branch/reset',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `The caller may not branch the parent.`,
+        404: `code: not_found`,
+        409: `Branches are unavailable, or the branch has branches of its own.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1083,7 +2132,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<EnvironmentGitOpsStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/gitops',
       path: {
@@ -1099,7 +2148,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1138,7 +2189,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<EnvironmentGitSource> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/source',
       path: {
@@ -1159,7 +2210,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1198,7 +2251,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<EnvironmentGitSource> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/source',
       path: {
@@ -1219,7 +2272,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1255,7 +2310,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/source',
       path: {
@@ -1276,7 +2331,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1312,7 +2369,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<EnvironmentGitSource> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/source/rebind',
       path: {
@@ -1333,7 +2390,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1359,7 +2418,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<EnvironmentFieldOwnershipResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/environment-field-ownership',
       headers: {
@@ -1376,7 +2435,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1402,7 +2463,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<EnvironmentFieldOwnershipResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/environment-field-ownership',
       headers: {
@@ -1419,7 +2480,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1452,7 +2515,7 @@ export class ProjectsService {
      */
     requestBody: PreviewEnvironmentGitRevisionRequest,
   }): CancelablePromise<PreviewEnvironmentGitPlanResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/plan',
       path: {
@@ -1470,7 +2533,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1503,7 +2568,7 @@ export class ProjectsService {
      */
     requestBody: PreviewEnvironmentGitPromotionRequest,
   }): CancelablePromise<PreviewEnvironmentGitPromotionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/promotion-plan',
       path: {
@@ -1521,7 +2586,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1559,7 +2626,7 @@ export class ProjectsService {
      */
     before?: string,
   }): CancelablePromise<ListEnvironmentGitReleasesResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/releases',
       path: {
@@ -1579,7 +2646,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1612,7 +2681,7 @@ export class ProjectsService {
      */
     requestBody: PreviewEnvironmentGitRollbackRequest,
   }): CancelablePromise<PreviewEnvironmentGitRollbackResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/rollback-plan',
       path: {
@@ -1630,7 +2699,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1662,7 +2733,7 @@ export class ProjectsService {
      */
     requestBody: PreviewEnvironmentGitRevisionRequest,
   }): CancelablePromise<PreviewEnvironmentGitRevisionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/revisions/preview',
       path: {
@@ -1680,7 +2751,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1719,7 +2792,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<ApproveEnvironmentGitRevisionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/revisions/approve',
       path: {
@@ -1740,7 +2813,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1767,7 +2842,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<EnvironmentGitOpsPlan> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/adoption-preview',
       path: {
@@ -1783,7 +2858,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1822,7 +2899,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<AdoptEnvironmentGitOpsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/adopt',
       path: {
@@ -1843,7 +2920,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1882,7 +2961,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<EnvironmentGitOpsOverrideRequest> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/overrides',
       path: {
@@ -1903,7 +2982,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1942,7 +3023,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}/environments/{environment}/gitops/overrides',
       path: {
@@ -1963,7 +3044,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1990,7 +3073,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentConfigResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/config',
       path: {
@@ -2003,7 +3086,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2029,7 +3114,7 @@ export class ProjectsService {
     environment: string,
     requestBody: UpdateProjectEnvironmentConfigRequest,
   }): CancelablePromise<ProjectEnvironmentConfigResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/projects/{slug}/environments/{environment}/config',
       path: {
@@ -2042,10 +3127,13 @@ export class ProjectsService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
+        409: `expected_version is no longer the latest version (project_environment_config_changed), or Git owns the configuration.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2071,7 +3159,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentSharedSecretsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/secrets',
       path: {
@@ -2084,7 +3172,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2118,7 +3208,7 @@ export class ProjectsService {
     key: string,
     requestBody: SetProjectEnvironmentSharedSecretRequest,
   }): CancelablePromise<ProjectEnvironmentSharedSecretResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/projects/{slug}/environments/{environment}/secrets/{key}',
       path: {
@@ -2138,7 +3228,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2167,7 +3259,7 @@ export class ProjectsService {
      */
     key: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}/environments/{environment}/secrets/{key}',
       path: {
@@ -2182,7 +3274,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2213,7 +3307,7 @@ export class ProjectsService {
     key: string,
     requestBody: SetProjectEnvironmentSharedSecretRequest,
   }): CancelablePromise<ProjectEnvironmentSharedSecretResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate',
       path: {
@@ -2232,7 +3326,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2260,7 +3356,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentReleaseListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/releases',
       path: {
@@ -2273,7 +3369,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2307,7 +3405,7 @@ export class ProjectsService {
      */
     limit?: number,
   }): CancelablePromise<ProjectReleaseSetListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets',
       path: {
@@ -2325,7 +3423,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2351,7 +3451,7 @@ export class ProjectsService {
     environment: string,
     requestBody: PublishProjectReleaseSetRequest,
   }): CancelablePromise<ProjectReleaseSetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets',
       path: {
@@ -2368,7 +3468,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2406,7 +3508,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CreateProjectEnvironmentQualificationRequest,
   }): CancelablePromise<ProjectEnvironmentQualificationResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/qualifications',
       path: {
@@ -2423,7 +3525,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2447,7 +3551,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectReleaseSetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/active',
       path: {
@@ -2461,7 +3565,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2490,7 +3596,7 @@ export class ProjectsService {
      */
     release: string,
   }): CancelablePromise<ProjectReleaseSetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/{release}',
       path: {
@@ -2505,7 +3611,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2533,7 +3641,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentStateResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/state',
       path: {
@@ -2546,7 +3654,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2577,7 +3687,7 @@ export class ProjectsService {
     workload: string,
     requestBody: UpdateProjectEnvironmentRoutePolicyRequest,
   }): CancelablePromise<ProjectEnvironmentRoutePolicyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/projects/{slug}/environments/{environment}/workloads/{workload}/routes',
       path: {
@@ -2594,7 +3704,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2625,7 +3737,7 @@ export class ProjectsService {
     workload: string,
     requestBody: UpdateProjectEnvironmentEdgePolicyRequest,
   }): CancelablePromise<ProjectEnvironmentEdgePolicyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/projects/{slug}/environments/{environment}/workloads/{workload}/policies',
       path: {
@@ -2642,7 +3754,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2677,7 +3791,7 @@ export class ProjectsService {
      */
     workload: string,
   }): CancelablePromise<ProjectEnvironmentQueueBindingsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/workloads/{workload}/queue-bindings',
       path: {
@@ -2693,7 +3807,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2730,7 +3846,7 @@ export class ProjectsService {
     workload: string,
     requestBody: ReplaceProjectEnvironmentQueueBindingsRequest,
   }): CancelablePromise<ProjectEnvironmentQueueBindingsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/projects/{slug}/environments/{environment}/workloads/{workload}/queue-bindings',
       path: {
@@ -2749,7 +3865,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2782,7 +3900,7 @@ export class ProjectsService {
      */
     from: string,
   }): CancelablePromise<ProjectEnvironmentDiffResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/diff',
       path: {
@@ -2799,7 +3917,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2827,7 +3947,7 @@ export class ProjectsService {
      */
     from: string,
   }): CancelablePromise<ProjectEnvironmentConfigDiffResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/config/diff',
       path: {
@@ -2844,7 +3964,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2869,7 +3991,7 @@ export class ProjectsService {
     environment: string,
     requestBody: BrowserPromotionApprovalRequest,
   }): CancelablePromise<BrowserPromotionApprovalResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/approval-requests',
       path: {
@@ -2888,7 +4010,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2913,7 +4037,7 @@ export class ProjectsService {
     environment: string,
     requestBody: BrowserPromotionApprovalExchange,
   }): CancelablePromise<ProjectEnvironmentApprovalResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/approval-requests/exchange',
       path: {
@@ -2932,7 +4056,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2957,7 +4083,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CreateProjectEnvironmentApprovalRequest,
   }): CancelablePromise<ProjectEnvironmentApprovalResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/approvals',
       path: {
@@ -2974,7 +4100,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3003,7 +4131,7 @@ export class ProjectsService {
      */
     approval: string,
   }): CancelablePromise<ProjectEnvironmentApprovalStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/approvals/{approval}',
       path: {
@@ -3017,7 +4145,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3084,7 +4214,7 @@ export class ProjectsService {
      */
     workers?: boolean,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/promotion-preview',
       path: {
@@ -3105,7 +4235,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3141,7 +4273,7 @@ export class ProjectsService {
     environment: string,
     requestBody: ProjectEnvironmentPromotionSecretPreviewRequest,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/promotion-preview',
       path: {
@@ -3187,6 +4319,8 @@ export class ProjectsService {
     environment,
     idempotencyKey,
     requestBody,
+    environmentPromotionAttemptId,
+    environmentPromotionRequestHash,
   }: {
     /**
      * Project slug owning the environment promotion.
@@ -3201,8 +4335,16 @@ export class ProjectsService {
      */
     idempotencyKey: string,
     requestBody: PromoteProjectEnvironmentRequest,
+    /**
+     * Optional original acceptance attempt. Requires Environment-Promotion-Request-Hash; accepted attempts cannot execute again. Omit both headers for legacy retry behavior.
+     */
+    environmentPromotionAttemptId?: string,
+    /**
+     * SHA-256 binding of the reviewed promotion fingerprint and immutable project/source/target environment IDs. Must accompany Environment-Promotion-Attempt-ID.
+     */
+    environmentPromotionRequestHash?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/promote',
       path: {
@@ -3211,6 +4353,8 @@ export class ProjectsService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+        'Environment-Promotion-Attempt-ID': environmentPromotionAttemptId,
+        'Environment-Promotion-Request-Hash': environmentPromotionRequestHash,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3222,7 +4366,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3266,7 +4412,7 @@ export class ProjectsService {
      */
     status?: 'running' | 'succeeded' | 'failed',
   }): CancelablePromise<ProjectEnvironmentPromotionListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/promotions',
       path: {
@@ -3286,7 +4432,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3315,7 +4463,7 @@ export class ProjectsService {
      */
     promotion: string,
   }): CancelablePromise<ProjectEnvironmentPromotionStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}',
       path: {
@@ -3329,7 +4477,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3360,7 +4510,7 @@ export class ProjectsService {
     promotion: string,
     requestBody: ProjectPromotionControlRequest,
   }): CancelablePromise<ProjectPromotionControl> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/abort',
       path: {
@@ -3378,7 +4528,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3409,7 +4561,7 @@ export class ProjectsService {
     promotion: string,
     requestBody: ProjectPromotionControlRequest,
   }): CancelablePromise<ProjectPromotionControl> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/recover',
       path: {
@@ -3427,7 +4579,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3458,7 +4612,7 @@ export class ProjectsService {
     promotion: string,
     requestBody: ProjectPromotionMigrationRecoveryRequest,
   }): CancelablePromise<ProjectPromotionMigrationRecovery> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/recover-migration',
       path: {
@@ -3476,7 +4630,109 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read acceptance of an original environment promotion attempt.
+   * Returns immutable admission evidence for the original project, source and target identities. Replacement environments cannot inherit receipts. Promotion completion, per-workload progress and health require separate observations. Missing evidence never proves non-commit. The read never retries a promotion or requires write permission.
+   * @returns EnvironmentPromotionReceipt Original promotion acceptance; native completion is not inferred.
+   * @throws ApiError
+   */
+  public static getEnvironmentPromotionReceipt({
+    slug,
+    environment,
+    attemptId,
+  }: {
+    /**
+     * Project containing this original promotion.
+     */
+    slug: string,
+    /**
+     * Original promotion destination environment.
+     */
+    environment: string,
+    /**
+     * Original opaque promotion attempt.
+     */
+    attemptId: string,
+  }): CancelablePromise<EnvironmentPromotionReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/promotion-attempts/{attempt_id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'attempt_id': attemptId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read acceptance of an original environment rollback attempt.
+   * Returns immutable admission evidence for the original project, source and target identities. Replacement environments cannot inherit receipts. Restoration, per-workload progress and health require separate observations. Missing evidence never proves non-commit. The read never retries a rollback or requires write permission.
+   * @returns EnvironmentRollbackReceipt Original rollback acceptance; native restoration is not inferred.
+   * @throws ApiError
+   */
+  public static getEnvironmentRollbackReceipt({
+    slug,
+    environment,
+    promotion,
+    attemptId,
+  }: {
+    /**
+     * Project owning the original rollback.
+     */
+    slug: string,
+    /**
+     * Original target environment slug.
+     */
+    environment: string,
+    /**
+     * Exact original promotion identifier.
+     */
+    promotion: string,
+    /**
+     * Original opaque rollback attempt.
+     */
+    attemptId: string,
+  }): CancelablePromise<EnvironmentRollbackReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback-attempts/{attempt_id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+        'attempt_id': attemptId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3497,6 +4753,8 @@ export class ProjectsService {
     environment,
     promotion,
     idempotencyKey,
+    environmentRollbackAttemptId,
+    environmentRollbackRequestHash,
   }: {
     /**
      * Project slug owning the promotion rollback operation.
@@ -3514,8 +4772,16 @@ export class ProjectsService {
      * Stable key that makes this rollback replayable without repeating cutover.
      */
     idempotencyKey: string,
+    /**
+     * Optional original acceptance attempt. Requires Environment-Rollback-Request-Hash; accepted attempts cannot execute again. Omit both headers for legacy retry behavior.
+     */
+    environmentRollbackAttemptId?: string,
+    /**
+     * SHA-256 binding of the original promotion ID/hash and immutable project/source/target environment IDs. Must accompany Environment-Rollback-Attempt-ID.
+     */
+    environmentRollbackRequestHash?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback',
       path: {
@@ -3525,6 +4791,8 @@ export class ProjectsService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+        'Environment-Rollback-Attempt-ID': environmentRollbackAttemptId,
+        'Environment-Rollback-Request-Hash': environmentRollbackRequestHash,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -3534,7 +4802,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3552,7 +4822,7 @@ export class ProjectsService {
      */
     slug: string,
   }): CancelablePromise<ProjectDeletePreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/delete-preview',
       path: {
@@ -3564,7 +4834,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3600,7 +4872,7 @@ export class ProjectsService {
   }): CancelablePromise<{
     ok?: boolean;
   }> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}/exclusions/{slug2}',
       path: {
@@ -3640,7 +4912,7 @@ export class ProjectsService {
      */
     run: string,
   }): CancelablePromise<ProjectBindingVerificationRunDiagnostics> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}/diagnostics',
       path: {
@@ -3676,7 +4948,7 @@ export class ProjectsService {
     environment: string,
     requestBody: ReviewProjectBindingVerificationRequest,
   }): CancelablePromise<ProjectBindingVerificationReview> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/review',
       path: {
@@ -3715,7 +4987,7 @@ export class ProjectsService {
      */
     run: string,
   }): CancelablePromise<ProjectBindingVerificationRun> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}/complete',
       path: {
@@ -3752,7 +5024,7 @@ export class ProjectsService {
      */
     run: string,
   }): CancelablePromise<ProjectBindingVerificationRun> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}/resume',
       path: {
@@ -3789,7 +5061,7 @@ export class ProjectsService {
      */
     run: string,
   }): CancelablePromise<ProjectBindingVerificationRun> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}',
       path: {
@@ -3826,7 +5098,7 @@ export class ProjectsService {
      */
     run: string,
   }): CancelablePromise<ProjectBindingVerificationRun> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}',
       path: {
@@ -3879,7 +5151,7 @@ export class ProjectsService {
      */
     status?: 'pending' | 'passed' | 'cancelled' | 'expired',
   }): CancelablePromise<BindingVerificationRunList> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs',
       path: {
@@ -3900,7 +5172,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3925,7 +5199,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CreateProjectBindingVerificationRunRequest,
   }): CancelablePromise<ProjectBindingVerificationRun> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/verification-runs',
       path: {
@@ -3971,7 +5245,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CheckedProjectReleaseManifest,
   }): CancelablePromise<CheckedProjectReleaseResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/deactivate',
       path: {
@@ -3989,7 +5263,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4023,7 +5299,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<CheckedProjectReleaseManifest> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/prepare-deactivation',
       path: {
@@ -4039,7 +5315,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4072,7 +5350,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CheckedProjectReleaseManifest,
   }): CancelablePromise<CheckedProjectReleaseResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/rollback',
       path: {
@@ -4090,7 +5368,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4123,7 +5403,7 @@ export class ProjectsService {
     environment: string,
     requestBody: PrepareProjectRollbackRequest,
   }): CancelablePromise<CheckedProjectReleaseManifest> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/prepare-rollback',
       path: {
@@ -4141,7 +5421,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4176,7 +5458,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CheckedProjectReleaseManifest,
   }): CancelablePromise<CheckedProjectReleaseResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/activate',
       path: {
@@ -4194,7 +5476,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4229,7 +5513,7 @@ export class ProjectsService {
     environment: string,
     requestBody: PublishProjectReleaseSetRequest,
   }): CancelablePromise<CheckedProjectReleaseManifest> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/prepare',
       path: {
@@ -4247,7 +5531,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4275,7 +5561,7 @@ export class ProjectsService {
      */
     stage: string,
   }): CancelablePromise<ProjectReleaseStage> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/staging/{stage}',
       path: {
@@ -4292,7 +5578,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4320,7 +5608,7 @@ export class ProjectsService {
      */
     stage: string,
   }): CancelablePromise<ProjectReleaseStage> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/staging/{stage}',
       path: {
@@ -4337,7 +5625,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4370,7 +5660,7 @@ export class ProjectsService {
     environment: string,
     requestBody: StageProjectReleaseRequest,
   }): CancelablePromise<ProjectReleaseStage> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/projects/{slug}/environments/{environment}/release-sets/staging',
       path: {
@@ -4388,7 +5678,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4406,7 +5698,7 @@ export class ProjectsService {
      */
     organization: string,
   }): CancelablePromise<Array<ProjectSummaryResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects',
       path: {
@@ -4420,7 +5712,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4453,7 +5747,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<ApplyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects',
       path: {
@@ -4478,7 +5772,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4501,7 +5797,7 @@ export class ProjectsService {
      */
     slug: string,
   }): CancelablePromise<ProjectResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}',
       path: {
@@ -4516,7 +5812,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4541,7 +5839,7 @@ export class ProjectsService {
     slug: string,
     requestBody: UpdateProjectRequest,
   }): CancelablePromise<ProjectResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/orgs/{organization}/projects/{slug}',
       path: {
@@ -4559,7 +5857,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4583,7 +5883,7 @@ export class ProjectsService {
      */
     slug: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{organization}/projects/{slug}',
       path: {
@@ -4598,7 +5898,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4621,7 +5923,7 @@ export class ProjectsService {
      */
     slug: string,
   }): CancelablePromise<Array<ProjectEnvironmentResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments',
       path: {
@@ -4636,7 +5938,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4662,7 +5966,7 @@ export class ProjectsService {
     slug: string,
     requestBody: CreateProjectEnvironmentRequest,
   }): CancelablePromise<ProjectEnvironmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments',
       path: {
@@ -4680,7 +5984,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4708,7 +6014,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}',
       path: {
@@ -4724,7 +6030,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4754,7 +6062,7 @@ export class ProjectsService {
     environment: string,
     requestBody: UpdateProjectEnvironmentRequest,
   }): CancelablePromise<ProjectEnvironmentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}',
       path: {
@@ -4773,7 +6081,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4809,7 +6119,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<any> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}',
       path: {
@@ -4828,7 +6138,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4857,7 +6169,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentReleaseListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/releases',
       path: {
@@ -4873,7 +6185,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4912,7 +6226,7 @@ export class ProjectsService {
      */
     limit?: number,
   }): CancelablePromise<ProjectReleaseSetListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets',
       path: {
@@ -4933,7 +6247,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -4964,7 +6280,7 @@ export class ProjectsService {
     environment: string,
     requestBody: PublishProjectReleaseSetRequest,
   }): CancelablePromise<ProjectReleaseSetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets',
       path: {
@@ -4983,7 +6299,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5012,7 +6330,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectReleaseSetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/active',
       path: {
@@ -5029,7 +6347,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5063,7 +6383,7 @@ export class ProjectsService {
      */
     release: string,
   }): CancelablePromise<ProjectReleaseSetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/{release}',
       path: {
@@ -5081,7 +6401,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5110,7 +6432,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentStateResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/state',
       path: {
@@ -5126,7 +6448,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5160,7 +6484,7 @@ export class ProjectsService {
      */
     from: string,
   }): CancelablePromise<ProjectEnvironmentDiffResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/diff',
       path: {
@@ -5180,7 +6504,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5208,7 +6534,7 @@ export class ProjectsService {
      */
     environment: string,
   }): CancelablePromise<ProjectEnvironmentConfigResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/config',
       path: {
@@ -5224,7 +6550,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5255,7 +6583,7 @@ export class ProjectsService {
     environment: string,
     requestBody: UpdateProjectEnvironmentConfigRequest,
   }): CancelablePromise<ProjectEnvironmentConfigResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/config',
       path: {
@@ -5274,7 +6602,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5307,7 +6637,7 @@ export class ProjectsService {
      */
     from: string,
   }): CancelablePromise<ProjectEnvironmentConfigDiffResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff',
       path: {
@@ -5327,7 +6657,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5366,7 +6698,7 @@ export class ProjectsService {
      */
     syncConfig?: boolean,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview',
       path: {
@@ -5387,7 +6719,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5418,7 +6752,7 @@ export class ProjectsService {
     environment: string,
     requestBody: ProjectEnvironmentPromotionSecretPreviewRequest,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview',
       path: {
@@ -5466,7 +6800,7 @@ export class ProjectsService {
      */
     approval: string,
   }): CancelablePromise<ProjectEnvironmentApprovalStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}',
       path: {
@@ -5483,7 +6817,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5517,7 +6853,7 @@ export class ProjectsService {
      */
     promotion: string,
   }): CancelablePromise<ProjectEnvironmentPromotionStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}',
       path: {
@@ -5534,7 +6870,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5583,7 +6921,7 @@ export class ProjectsService {
      */
     status?: 'running' | 'succeeded' | 'failed',
   }): CancelablePromise<ProjectEnvironmentPromotionListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions',
       path: {
@@ -5606,7 +6944,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5629,7 +6969,7 @@ export class ProjectsService {
      */
     slug: string,
   }): CancelablePromise<ProjectDeletePreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/delete-preview',
       path: {
@@ -5644,7 +6984,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5680,7 +7022,7 @@ export class ProjectsService {
     workload: string,
     requestBody: UpdateProjectEnvironmentRoutePolicyRequest,
   }): CancelablePromise<ProjectEnvironmentRoutePolicyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/routes',
       path: {
@@ -5700,7 +7042,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5731,7 +7075,7 @@ export class ProjectsService {
   }): CancelablePromise<{
     ok?: boolean;
   }> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{organization}/projects/{slug}/exclusions/{slug2}',
       path: {
@@ -5743,6 +7087,307 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `The company project or saved workload exclusion was not found; both return scope_exclusion_not_found.`,
+        409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * Preview a company project from a connected repository ref.
+   * Fetches the repository at the given ref through the organization's own GitHub installation and runs the same read-only scanner as the company source upload. A member's personal installation is never used; the organization must own its resources and have GitHub connected. Requires the deploy role.
+   * @returns PlanResponse Company repository scan, workload partitions and deployment plan.
+   * @throws ApiError
+   */
+  public static scanOrgProjectSourceRef({
+    organization,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    requestBody: ProjectSourceRefScanRequest,
+  }): CancelablePromise<PlanResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/scan/source-ref',
+      path: {
+        'organization': organization,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        413: `code: source_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Deploy a company project's reviewed source without another upload.
+   * Applies the exact archive retained by a company project scan in the same organization. A plan reviewed for a personal project or another organization is refused. The normal scanner and apply admission gates run again; the reviewed source expires after one hour. Requires the deploy role.
+   * @returns ApplyResponse Company project applied with per-workload deployment receipts.
+   * @throws ApiError
+   */
+  public static applyCachedOrgProjectPlan({
+    organization,
+    requestBody,
+    deploymentAttemptId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    requestBody: ApplyCachedProjectPlanRequest,
+    /**
+     * Durable organization project submission identity. Persist before applying this organization's reviewed plan; after an uncertain response inspect its submission receipt instead of resubmitting.
+     */
+    deploymentAttemptId?: string,
+  }): CancelablePromise<ApplyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/apply-plan',
+      path: {
+        'organization': organization,
+      },
+      headers: {
+        'Deployment-Attempt-ID': deploymentAttemptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        403: `The member lacks the deploy role or secret write permission.`,
+        409: `The company plan is stale, blocked, or requires environment approval.`,
+        410: `The reviewed company source expired or belongs elsewhere; scan again.`,
+      },
+    });
+  }
+  /**
+   * Build an existing company HTTP project and atomically publish its ready release.
+   * The company form of the safe project deploy: candidates receive zero traffic and publish only after every candidate completes readiness. Takes the same release headers, attempt ID and plan token as the personal form. Requires the deploy role.
+   * @returns ApplyResponse Accepted company candidate deployments and durable safe release state.
+   * @throws ApiError
+   */
+  public static safeApplyOrgProject({
+    organization,
+    deploymentAttemptId,
+    formData,
+    projectReleaseMode,
+    planToken,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Durable identity for this company safe project submission.
+     */
+    deploymentAttemptId: string,
+    formData: ProjectApplyRequest,
+    /**
+     * Safe release mode for the company project; defaults to atomic.
+     */
+    projectReleaseMode?: 'atomic' | 'atomic-verify' | 'atomic-config-verify' | 'atomic-migrate-verify' | 'atomic-config-migrate-verify' | 'atomic-verify-workers' | 'atomic-config-verify-workers' | 'atomic-migrate-verify-workers' | 'atomic-config-migrate-verify-workers',
+    /**
+     * Company scan token bound to the safe release baseline.
+     */
+    planToken?: string,
+  }): CancelablePromise<ApplyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/safe-deploy',
+      path: {
+        'organization': organization,
+      },
+      headers: {
+        'Project-Release-Mode': projectReleaseMode,
+        'Deployment-Attempt-ID': deploymentAttemptId,
+      },
+      query: {
+        'plan_token': planToken,
+      },
+      formData: formData,
+      mediaType: 'multipart/form-data',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Stage a local image for one service of an organization project apply.
+   * Opens a resumable image-archive upload session for a Compose service of an organization project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability.
+   * @returns UploadStartResponse Staged image upload opened.
+   * @throws ApiError
+   */
+  public static startOrgProjectImageUpload({
+    organization,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    requestBody: ProjectImageUploadRequest,
+  }): CancelablePromise<UploadStartResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the offset and state of a staged image upload for an organization project.
+   * @returns UploadSessionResponse The staged image upload's state and offset.
+   * @throws ApiError
+   */
+  public static getOrgProjectImageUpload({
+    organization,
+    uploadId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<UploadSessionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Append a chunk to a staged image upload for an organization project.
+   * @returns string Chunk appended to the staged image upload.
+   * @throws ApiError
+   */
+  public static appendOrgProjectImageUpload({
+    organization,
+    uploadId,
+    uploadOffset,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+    /**
+     * Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
+     */
+    uploadOffset: number,
+    requestBody: Blob,
+  }): CancelablePromise<string> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      headers: {
+        'Upload-Offset': uploadOffset,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      body: requestBody,
+      mediaType: 'application/offset+octet-stream',
+      responseHeader: 'Upload-Offset',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        410: `code: upload_session_expired — the resumable-upload session has been swept by the reaper and cannot be appended to or committed. The CLI is expected to detect this on the first PATCH/COMMIT after expiry and mint a fresh session.`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+      },
+    });
+  }
+  /**
+   * Cancel a staged image upload for an organization project.
+   * @returns void
+   * @throws ApiError
+   */
+  public static cancelOrgProjectImageUpload({
+    organization,
+    uploadId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
         409: `code: conflict`,
       },
     });
@@ -5763,7 +7408,7 @@ export class ProjectsService {
     organization: string,
     formData: ProjectScanRequest,
   }): CancelablePromise<PlanResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/scan',
       path: {
@@ -5782,7 +7427,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5813,7 +7460,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CreateProjectEnvironmentQualificationRequest,
   }): CancelablePromise<ProjectEnvironmentQualificationResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/qualifications',
       path: {
@@ -5832,7 +7479,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5849,6 +7498,8 @@ export class ProjectsService {
     environment,
     idempotencyKey,
     requestBody,
+    environmentPromotionAttemptId,
+    environmentPromotionRequestHash,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -5867,8 +7518,16 @@ export class ProjectsService {
      */
     idempotencyKey: string,
     requestBody: PromoteProjectEnvironmentRequest,
+    /**
+     * Optional original acceptance attempt. Requires Environment-Promotion-Request-Hash; accepted attempts cannot execute again. Omit both headers for legacy retry behavior.
+     */
+    environmentPromotionAttemptId?: string,
+    /**
+     * SHA-256 binding of the reviewed promotion fingerprint and immutable project/source/target environment IDs. Must accompany Environment-Promotion-Attempt-ID.
+     */
+    environmentPromotionRequestHash?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promote',
       path: {
@@ -5878,6 +7537,8 @@ export class ProjectsService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+        'Environment-Promotion-Attempt-ID': environmentPromotionAttemptId,
+        'Environment-Promotion-Request-Hash': environmentPromotionRequestHash,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -5890,7 +7551,121 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read original company environment promotion acceptance.
+   * Returns an immutable acceptance receipt within the authenticated company project. Current membership and original source/target identities remain required; replacement environments cannot inherit it. Native progress and workload health require explicit observations. A missing receipt leaves acceptance unresolved, and this read cannot execute a promotion.
+   * @returns EnvironmentPromotionReceipt Company-scoped original admission metadata; completion requires separate observation.
+   * @throws ApiError
+   */
+  public static getOrgEnvironmentPromotionReceipt({
+    organization,
+    slug,
+    environment,
+    attemptId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Original opaque promotion attempt.
+     */
+    attemptId: string,
+  }): CancelablePromise<EnvironmentPromotionReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-attempts/{attempt_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'attempt_id': attemptId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read original company environment rollback acceptance.
+   * Returns an immutable acceptance receipt within the authenticated company project. Current membership and original source/target identities remain required; replacement environments cannot inherit it. Native restoration and workload health require explicit observations. A missing receipt leaves acceptance unresolved, and this read cannot execute a rollback.
+   * @returns EnvironmentRollbackReceipt Company-scoped original admission metadata; restoration requires separate observation.
+   * @throws ApiError
+   */
+  public static getOrgEnvironmentRollbackReceipt({
+    organization,
+    slug,
+    environment,
+    promotion,
+    attemptId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Original company promotion UUID.
+     */
+    promotion: string,
+    /**
+     * Original opaque rollback attempt.
+     */
+    attemptId: string,
+  }): CancelablePromise<EnvironmentRollbackReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback-attempts/{attempt_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+        'attempt_id': attemptId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5907,6 +7682,8 @@ export class ProjectsService {
     environment,
     promotion,
     idempotencyKey,
+    environmentRollbackAttemptId,
+    environmentRollbackRequestHash,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -5928,8 +7705,16 @@ export class ProjectsService {
      * Company operation replay key, partitioned by the authenticated actor and credential.
      */
     idempotencyKey: string,
+    /**
+     * Optional original acceptance attempt. Requires Environment-Rollback-Request-Hash; accepted attempts cannot execute again. Omit both headers for legacy retry behavior.
+     */
+    environmentRollbackAttemptId?: string,
+    /**
+     * SHA-256 binding of the original promotion ID/hash and immutable project/source/target environment IDs. Must accompany Environment-Rollback-Attempt-ID.
+     */
+    environmentRollbackRequestHash?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback',
       path: {
@@ -5940,6 +7725,8 @@ export class ProjectsService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+        'Environment-Rollback-Attempt-ID': environmentRollbackAttemptId,
+        'Environment-Rollback-Request-Hash': environmentRollbackRequestHash,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -5950,7 +7737,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -5986,7 +7775,7 @@ export class ProjectsService {
     promotion: string,
     requestBody: ProjectPromotionControlRequest,
   }): CancelablePromise<ProjectPromotionControl> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/abort',
       path: {
@@ -6006,7 +7795,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6042,7 +7833,7 @@ export class ProjectsService {
     promotion: string,
     requestBody: ProjectPromotionControlRequest,
   }): CancelablePromise<ProjectPromotionControl> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/recover',
       path: {
@@ -6062,7 +7853,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6098,7 +7891,7 @@ export class ProjectsService {
     promotion: string,
     requestBody: ProjectPromotionMigrationRecoveryRequest,
   }): CancelablePromise<ProjectPromotionMigrationRecovery> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/recover-migration',
       path: {
@@ -6118,7 +7911,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6154,7 +7949,7 @@ export class ProjectsService {
     workload: string,
     requestBody: UpdateProjectEnvironmentEdgePolicyRequest,
   }): CancelablePromise<ProjectEnvironmentEdgePolicyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/policies',
       path: {
@@ -6174,7 +7969,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6204,7 +8001,7 @@ export class ProjectsService {
     environment: string,
     requestBody: CreateProjectEnvironmentApprovalRequest,
   }): CancelablePromise<ProjectEnvironmentApprovalResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals',
       path: {
@@ -6223,7 +8020,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6249,7 +8048,7 @@ export class ProjectsService {
     slug: string,
     formData: ProjectScanRequest,
   }): CancelablePromise<PlanResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/scan',
       path: {
@@ -6269,7 +8068,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6307,7 +8108,7 @@ export class ProjectsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<ApplyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{organization}/projects/{slug}/deploy',
       path: {
@@ -6333,7 +8134,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6372,7 +8175,7 @@ export class ProjectsService {
      */
     workload: string,
   }): CancelablePromise<ProjectEnvironmentQueueBindingsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/queue-bindings',
       path: {
@@ -6389,7 +8192,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -6430,7 +8235,7 @@ export class ProjectsService {
     workload: string,
     requestBody: ReplaceProjectEnvironmentQueueBindingsRequest,
   }): CancelablePromise<ProjectEnvironmentQueueBindingsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/queue-bindings',
       path: {
@@ -6450,7 +8255,9 @@ export class ProjectsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

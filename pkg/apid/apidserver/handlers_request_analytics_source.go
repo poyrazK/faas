@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -14,9 +15,9 @@ import (
 // requestAnalyticsTotals returns the window's totals and its top groups.
 // When the app's rollups cover the window they answer the counts and
 // latencies (ADR-20261103113952), and the raw rows add only their sampled
-// measures, within RequestAnalyticsSampledMeasuresTimeout. Otherwise both
-// come from the raw rows.
-func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, groupBy string, params sqlc.RequestTelemetryAnalyticsSummaryParams) (sqlc.RequestTelemetryAnalyticsSummaryRow, []sqlc.RequestTelemetryAnalyticsByDimensionRow, error) {
+// measures, within RequestAnalyticsSampledMeasuresTimeout; sampled reports
+// whether they did. Otherwise both come from the raw rows.
+func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, groupBy string, params sqlc.RequestTelemetryAnalyticsSummaryParams) (summaryRow sqlc.RequestTelemetryAnalyticsSummaryRow, groupRows []sqlc.RequestTelemetryAnalyticsByDimensionRow, sampled bool, err error) {
 	byDimension := sqlc.RequestTelemetryAnalyticsByDimensionParams{
 		AppID: params.AppID, AccountID: params.AccountID,
 		ReceivedAt: params.ReceivedAt, ReceivedAt_2: params.ReceivedAt_2,
@@ -26,7 +27,7 @@ func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct
 		q := analyticsrollup.Query{AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until, GroupBy: groupBy, Limit: requestAnalyticsGroupLimit}
 		groups, err := analyticsrollup.Read(ctx, reader, q)
 		if err != nil {
-			return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, err
+			return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, err
 		}
 		totals := groups
 		if groupBy != "route" {
@@ -34,56 +35,101 @@ func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct
 			// into a single group are the window's totals.
 			q.GroupBy, q.Limit = "route", 0
 			if totals, err = analyticsrollup.Read(ctx, reader, q); err != nil {
-				return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, err
+				return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, err
 			}
 		}
 		summary := analyticsrollup.Summary(totals)
-		return summary, analyticsrollup.ByDimension(groups, s.requestAnalyticsSampledMeasures(ctx, byDimension)), nil
+		raw, ok := s.requestAnalyticsSampledMeasures(ctx, byDimension)
+		return summary, analyticsrollup.ByDimension(groups, raw), ok, nil
 	}
 	summary, err := s.store.RequestTelemetryAnalyticsSummary(ctx, params)
 	if err != nil {
-		return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, err
+		return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, err
 	}
 	rows, err := s.store.RequestTelemetryAnalyticsByDimension(ctx, byDimension)
-	return summary, rows, err
+	return summary, rows, true, err
+}
+
+// requestAnalyticsSampledRead runs a raw read that only adds sampled detail
+// (deployment metadata, CPU, latency of sampled rows) to an answer that is
+// already whole without it. A failed read leaves the detail out (ok false)
+// instead of failing the analytics; bounded caps it at
+// RequestAnalyticsSampledMeasuresTimeout, for when the rollups answer the
+// window and the raw read is the slow part. err is set only when the
+// request itself was cancelled.
+func requestAnalyticsSampledRead[T any](ctx context.Context, s *server, bounded bool, what string, read func(context.Context) (T, error)) (out T, ok bool, err error) {
+	readCtx := ctx
+	if bounded {
+		var cancel context.CancelFunc
+		readCtx, cancel = context.WithTimeout(ctx, api.RequestAnalyticsSampledMeasuresTimeout)
+		defer cancel()
+	}
+	out, err = read(readCtx)
+	if err == nil {
+		return out, true, nil
+	}
+	var zero T
+	if ctx.Err() != nil {
+		return zero, false, ctx.Err()
+	}
+	if s.log != nil {
+		s.log.Warn("request analytics sampled detail left out", "what", what,
+			"timed_out", errors.Is(err, context.DeadlineExceeded) || errors.Is(err, state.ErrRouteAnalyticsTimeout), "err", err)
+	}
+	return zero, false, nil
 }
 
 // requestAnalyticsSampledMeasures reads the raw groups for the measures
 // only sampled rows carry. They are optional in the response, so a slow
-// read leaves them out instead of failing the analytics.
-func (s *server) requestAnalyticsSampledMeasures(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsByDimensionParams) []sqlc.RequestTelemetryAnalyticsByDimensionRow {
-	sampledCtx, cancel := context.WithTimeout(ctx, api.RequestAnalyticsSampledMeasuresTimeout)
-	defer cancel()
-	rows, err := s.store.RequestTelemetryAnalyticsByDimension(sampledCtx, arg)
-	if err != nil {
-		if ctx.Err() == nil && s.log != nil {
-			timedOut := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, state.ErrRouteAnalyticsTimeout)
-			s.log.Warn("request analytics sampled measures left out", "timed_out", timedOut, "err", err)
-		}
-		return nil
-	}
-	return rows
+// read leaves them out instead of failing the analytics; ok reports
+// whether they were read.
+func (s *server) requestAnalyticsSampledMeasures(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsByDimensionParams) ([]sqlc.RequestTelemetryAnalyticsByDimensionRow, bool) {
+	rows, ok, _ := requestAnalyticsSampledRead(ctx, s, true, "sampled measures", func(ctx context.Context) ([]sqlc.RequestTelemetryAnalyticsByDimensionRow, error) {
+		return s.store.RequestTelemetryAnalyticsByDimension(ctx, arg)
+	})
+	return rows, ok
 }
 
-func (s *server) requestAnalyticsTimeseriesRows(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, route, method string) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {
+func (s *server) requestAnalyticsTimeseriesRows(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, route, method string, bucket time.Duration) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, *sqlc.RequestTelemetryAnalyticsSummaryRow, error) {
+	var bucketMinutes int32
+	if bucket < time.Hour {
+		bucketMinutes = int32(bucket / time.Minute)
+	}
 	if reader, ok := analyticsrollup.Covers(ctx, s.store, app.ID, window.From); ok {
 		groups, err := analyticsrollup.Read(ctx, reader, analyticsrollup.Query{
 			AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until,
-			GroupBy: "route", Route: route, Method: method, Hourly: true,
+			GroupBy: "route", Route: route, Method: method, Hourly: true, BucketMinutes: bucketMinutes,
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return analyticsrollup.Timeseries(groups, window.From, window.Until), nil
+		var total *sqlc.RequestTelemetryAnalyticsSummaryRow
+		if route != "" {
+			summary := analyticsrollup.Summary(groups)
+			total = &summary
+		}
+		return analyticsrollup.Timeseries(groups, window.From, window.Until, bucket), total, nil
 	}
-	return s.store.RequestTelemetryAnalyticsTimeseries(ctx, sqlc.RequestTelemetryAnalyticsTimeseriesParams{
-		AppID:       stringToPgUUID(app.ID),
-		AccountID:   stringToPgUUID(acct.ID),
-		ReceivedAt:  pgtype.Timestamptz{Time: window.From, Valid: true},
-		ReceivedAt2: pgtype.Timestamptz{Time: window.Until, Valid: true},
-		Route:       route,
-		Method:      method,
+	rows, err := s.store.RequestTelemetryAnalyticsTimeseries(ctx, sqlc.RequestTelemetryAnalyticsTimeseriesParams{
+		AppID:         stringToPgUUID(app.ID),
+		AccountID:     stringToPgUUID(acct.ID),
+		ReceivedAt:    pgtype.Timestamptz{Time: window.From, Valid: true},
+		ReceivedAt2:   pgtype.Timestamptz{Time: window.Until, Valid: true},
+		Route:         route,
+		Method:        method,
+		BucketMinutes: bucketMinutes,
 	})
+	if err != nil || route == "" || len(rows) == 0 {
+		return rows, nil, err
+	}
+	last := rows[len(rows)-1]
+	if last.BucketStart.Valid {
+		return rows, nil, nil
+	}
+	return rows[:len(rows)-1], &sqlc.RequestTelemetryAnalyticsSummaryRow{
+		Requests: last.Requests, ErrorRequests: last.ErrorRequests, ColdBoots: last.ColdBoots,
+		P50Ms: last.P50Ms, P95Ms: last.P95Ms, P99Ms: last.P99Ms,
+	}, nil
 }
 
 func (s *server) requestAnalyticsGroupedTimeseriesRows(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, groupBy, route, method string) ([]sqlc.RequestTelemetryAnalyticsTimeseriesGroupedRow, error) {

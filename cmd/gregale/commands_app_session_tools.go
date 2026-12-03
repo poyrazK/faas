@@ -117,7 +117,12 @@ func (s *appTaskStreamSession) Wait(ctx context.Context) (api.AppTaskAttachTermi
 // openAppTaskStreamSession admits a non-tty interactive task running command
 // and attaches to it.
 func openAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, command []string, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
-	request := api.CreateAppTaskRequest{Command: command, Interactive: true}
+	return openAppTaskStreamSessionRequest(ctx, client, slug, api.CreateAppTaskRequest{Command: command, Interactive: true}, waitTimeout)
+}
+
+// openAppTaskStreamSessionRequest is openAppTaskStreamSession for a full
+// interactive request, such as one with its own timeout.
+func openAppTaskStreamSessionRequest(ctx context.Context, client *api.Client, slug string, request api.CreateAppTaskRequest, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
 	if _, problem := request.Resolve(); problem != nil {
 		return nil, nil, problem
 	}
@@ -136,6 +141,17 @@ func openAppTaskStreamSession(ctx context.Context, client *api.Client, slug stri
 		return nil, nil, err
 	}
 	return newAppTaskStreamSession(conn, osStderr), func() { _ = conn.Close() }, nil
+}
+
+// forwardAppTaskSession relays ln over an app-task session until ctx ends or
+// the remote side does. apptaskmux.Forward returns only once the peer stream
+// ends; cancelling ctx merely closes ln. So a cancelled ctx (Ctrl-C, or psql
+// exiting under `postgres connect`) also closes the session, which ends the
+// stream instead of waiting on a remote that never hangs up.
+func forwardAppTaskSession(ctx context.Context, ln net.Listener, toPeer io.Writer, fromPeer io.Reader, closeSession func()) error {
+	stop := context.AfterFunc(ctx, closeSession)
+	defer stop()
+	return apptaskmux.Forward(ctx, ln, toPeer, fromPeer)
 }
 
 func cmdAppCopy(slug string, args []string) int {
@@ -157,6 +173,16 @@ func cmdAppCopy(slug string, args []string) int {
 	if err != nil {
 		if ctx.Err() != nil {
 			return appCopyInterrupted()
+		}
+		// Prod hunt r56: with sessions off, cp answered with the generic
+		// refusal and its database-schema advice; a plain exec still runs.
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && apiErr.Problem.Title == api.InteractiveSessionsUnavailableTitle {
+			fallback := "gregale app exec " + quoteCLIArg(slug) + " -- cat " + quoteCLIArg(remote)
+			if local != "-" {
+				fallback += " > " + quoteCLIArg(appCopyFallbackDest(local, remote))
+			}
+			return printErr("Could not start the copy", fmt.Errorf("app cp needs an interactive session, which this installation does not offer; a text file can be read without one: %s", fallback))
 		}
 		return printErr("Could not start the copy", err)
 	}
@@ -317,7 +343,7 @@ func cmdAppPortForward(slug string, args []string) int {
 	}
 	defer closeSession()
 	PrintOK(osStderr, "Forwarding %s -> %s from inside %s (Ctrl-C to stop)", ln.Addr(), target, slug)
-	forwardErr := apptaskmux.Forward(ctx, ln, session, session.stdout)
+	forwardErr := forwardAppTaskSession(ctx, ln, session, session.stdout, closeSession)
 	_ = session.CloseStdin()
 	waitCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

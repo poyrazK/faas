@@ -41,6 +41,10 @@ type ServiceTCPTarget struct {
 	// IdleTimeout ends a quiet session, so an idle pooled connection keeps
 	// the target awake no longer than an idle HTTP app would stay up.
 	IdleTimeout time.Duration
+	// Redis marks a managed Redis cache (ADR-20261116192126). Its sessions
+	// go through redisSession, which decides idleness from Redis commands
+	// and holds the client connection while the cache parks.
+	Redis bool
 }
 
 // ServiceTCPTargetResolver maps a caller and the service address it dialed
@@ -58,7 +62,10 @@ type ServiceTCPForward func(ctx context.Context, conn net.Conn, target Target, i
 // guest ServiceProxy whose identity, authorizer and endpoint state the TCP
 // path shares.
 type ServiceTCPProxyConfig struct {
-	Services            *ServiceProxy
+	Services *ServiceProxy
+	// ResolvePinnedPorts projects the exact release deployment, including a
+	// retained zero-traffic deployment. Nil preserves the target port list.
+	ResolvePinnedPorts  func(context.Context, string, string) ([]int, error)
 	Resolve             ServiceTCPTargetResolver
 	Forward             ServiceTCPForward
 	OriginalDestination func(net.Conn) (netip.AddrPort, error)
@@ -72,7 +79,14 @@ type ServiceTCPProxyConfig struct {
 	Metrics            *tcpmetrics.Metrics
 	Log                *slog.Logger
 	ResolveChaos       ServiceTCPChaosResolver
+	// RedisStats records managed Redis cache usage samples; nil disables
+	// sampling (ADR-20261116192126 amendment 2).
+	RedisStats *RedisStatsRecorder
 }
+
+// serviceEndpointObserverKey carries a func(ServiceEndpoint) that forward
+// calls with the replica it picked.
+type serviceEndpointObserverKey struct{}
 
 // ServiceTCPProxy accepts DNATed guest connections and forwards them to the
 // declared TCP listener of an authorized same-account service.
@@ -175,7 +189,13 @@ func (p *ServiceTCPProxy) ServeConn(ctx context.Context, conn net.Conn) {
 		session.Finish("canceled")
 	default:
 		session.Finish(outcome)
-		if err != nil {
+		switch {
+		case errors.Is(err, errRESPProtocol):
+			// A protocol error means the session lost its place in the
+			// stream (the respReadBulk desync reset pipelines on prod for
+			// days at Debug, hunt 2026-11-28); it is never routine.
+			p.cfg.Log.Warn("gateway: redis session protocol error", "remote", conn.RemoteAddr().String(), "err", err)
+		case err != nil:
 			p.cfg.Log.Debug("gateway: service TCP session ended with error", "err", err)
 		}
 	}
@@ -212,7 +232,7 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 		return "", "unknown_service", nil
 	}
 	session.Bind(target.AccountID)
-	caller, denied, err := p.authorize(ctx, callerAppID, target, int(dst.Port()))
+	caller, denied, err := p.authorize(ctx, callerAppID, target)
 	if denied != "" {
 		return "", denied, err
 	}
@@ -228,6 +248,16 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 	deploymentID, err := p.releaseDeployment(ctx, callerAppID, callerDeploymentID, target.AppID)
 	if err != nil {
 		return "", "release", err
+	}
+	ports := target.TCPPorts
+	if deploymentID != "" && p.cfg.ResolvePinnedPorts != nil {
+		ports, err = p.cfg.ResolvePinnedPorts(ctx, target.AppID, deploymentID)
+		if err != nil {
+			return "", "release", err
+		}
+	}
+	if !slices.Contains(ports, int(dst.Port())) {
+		return "", "undeclared_port", nil
 	}
 	if check := p.cfg.Services.admitRuntime; check != nil {
 		if err := check(ctx, target.AppID, deploymentID); err != nil {
@@ -255,6 +285,12 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 			}
 		}
 	}
+	// A cache calling its own service address is the resize/upgrade
+	// handoff: replication bytes are not commands, so they pass raw.
+	if target.Redis && callerAppID != target.AppID {
+		outcome, reason, woke, err = p.serveRedis(ctx, conn, caller, target, deploymentID, int(dst.Port()))
+		return outcome, reason, err
+	}
 	outcome, reason, woke, err = p.forward(ctx, conn, caller, target, deploymentID, int(dst.Port()))
 	return outcome, reason, err
 }
@@ -264,16 +300,16 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 // 4xx, and is not counted; every other refusal after authorization is an
 // error, as a 5xx is on HTTP edges.
 func (p *ServiceTCPProxy) observeEdge(callerAppID, targetAppID, outcome, reason string, woke bool) {
-	if reason == "account_limit" {
+	if reason == "account_limit" || reason == "undeclared_port" {
 		return
 	}
 	p.cfg.Services.metrics.ObserveServiceTCPEdge(callerAppID, targetAppID, reason != "" || outcome == "error", woke)
 }
 
 // authorize applies the HTTP mesh's tenant, binding, caller and preview
-// policy, then the TCP-only rules: a method/path call scope cannot be
-// enforced on raw bytes, and only declared TCP listeners are reachable.
-func (p *ServiceTCPProxy) authorize(ctx context.Context, callerAppID string, target ServiceTCPTarget, port int) (ServiceCaller, string, error) {
+// policy. A method/path call scope cannot be enforced on raw bytes. Port
+// eligibility is checked after resolving the caller's release pin.
+func (p *ServiceTCPProxy) authorize(ctx context.Context, callerAppID string, target ServiceTCPTarget) (ServiceCaller, string, error) {
 	caller, err := p.cfg.Services.authorize(ctx, callerAppID, target.AppID)
 	switch {
 	case errors.Is(err, ErrServiceProxyBindingDenied):
@@ -288,8 +324,6 @@ func (p *ServiceTCPProxy) authorize(ctx context.Context, callerAppID string, tar
 		return caller, "authorization_unavailable", err
 	case caller.CallScope != nil:
 		return caller, "call_scope", nil
-	case !slices.Contains(target.TCPPorts, port):
-		return caller, "undeclared_port", nil
 	}
 	return caller, "", nil
 }
@@ -325,6 +359,9 @@ func (p *ServiceTCPProxy) forward(ctx context.Context, conn net.Conn, caller Ser
 		services.recordEndpointPick(ctx, ok, eligible, len(endpoints))
 		if !ok {
 			return "", "no_replica", woke, nil
+		}
+		if observe, ok := ctx.Value(serviceEndpointObserverKey{}).(func(ServiceEndpoint)); ok {
+			observe(endpoint)
 		}
 		if !observed {
 			// ADR-1134: the wake-ahead learner sees the session as it starts,

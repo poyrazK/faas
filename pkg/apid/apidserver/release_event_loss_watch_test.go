@@ -182,3 +182,53 @@ func TestReleaseEventLossWatchPostgresHTTP(t *testing.T) {
 	}
 	checkNotice(1)
 }
+
+func TestReleaseEventSubscriptionQuotaAtPromotion(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanPro)
+	ctx, acct, store := t.Context(), *e.Acct(), (*e.Store()).(*state.PgStore)
+	appID := apidserver.MustSeedApp(t, e, "release-event-quota")
+	config := &state.DeploymentEventSubscriptionConfig{}
+	for i := range api.MustLimitsFor(api.PlanHobby).EventSubscriptionsPerApp + 1 {
+		config.Subscriptions = append(config.Subscriptions, api.EventSubscriptionSpec{
+			Source: "billing", Type: fmt.Sprintf("invoice.%d", i), Filter: json.RawMessage("{}"),
+		})
+	}
+	candidate, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, config), state.Deployment{
+		AppID: appID, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
+		TrafficPercent: 0, TrafficPercentExplicit: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetDeploymentRootfs(ctx, candidate.ID, "/tmp/test.ext4", "apps/test/"+candidate.ID+".ext4", 4096); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkDeploymentLive(ctx, candidate.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAccountPlan(ctx, acct.ID, api.PlanHobby); err != nil {
+		t.Fatal(err)
+	}
+	promote := func() *httptest.ResponseRecorder {
+		t.Helper()
+		return e.Do(t, http.MethodPatch, "/v1/deployments/"+candidate.ID+"/traffic", api.UpdateDeploymentTrafficRequest{TrafficPercent: 100}, nil)
+	}
+	blocked := promote()
+	var problem api.Problem
+	if err := json.Unmarshal(blocked.Body.Bytes(), &problem); blocked.Code != http.StatusForbidden || err != nil ||
+		problem.Code != api.CodePlanEventSubscriptionQuota || problem.Limit == nil ||
+		*problem.Limit != int64(api.MustLimitsFor(api.PlanHobby).EventSubscriptionsPerApp) ||
+		problem.Observed == nil || *problem.Observed != int64(len(config.Subscriptions)) {
+		t.Fatalf("promotion after downgrade = %d %s, %v", blocked.Code, blocked.Body, err)
+	}
+	deployment, err := store.DeploymentByID(ctx, candidate.ID)
+	if err != nil || deployment.TrafficPercent != 0 {
+		t.Fatalf("rejected promotion moved traffic to %d%%, %v", deployment.TrafficPercent, err)
+	}
+	if err := store.UpdateAccountPlan(ctx, acct.ID, api.PlanPro); err != nil {
+		t.Fatal(err)
+	}
+	if promoted := promote(); promoted.Code != http.StatusOK {
+		t.Fatalf("promotion after upgrade = %d %s", promoted.Code, promoted.Body)
+	}
+}

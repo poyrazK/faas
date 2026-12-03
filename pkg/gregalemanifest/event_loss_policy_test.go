@@ -79,6 +79,7 @@ func TestManifestReleaseEventLossWatch(t *testing.T) {
 	}{
 		{"yaml", "event_triggers: []\nevent_loss_watch:\n  min_events: 2\n  max_event_loss: 0\n", ""},
 		{"yaml", "event_triggers: []\nevent_loss_watch:\n  min_events: 2\n  on_breach: rollback\n", ""},
+		{"yaml", "event_triggers: []\nevent_loss_watch: {min_events: 2, on_breach: rollback, window_seconds: 5}", "at least 30"},
 		{"yaml", "event_triggers: []\nevent_loss_watch:\n  min_events: 2\n  on_breach: revert\n", "on_breach"},
 		{"toml", "[triggers]\nevent = []\n[event_loss_watch]\nmin_events = 2\non_breach = 'rollback'\n", ""},
 		{"yaml", "event_loss_watch:\n  min_events: 2\n", "explicit event subscription"},
@@ -150,6 +151,8 @@ func TestManifestReleaseEventExecutionRollback(t *testing.T) {
 	}{
 		{"yaml", "event_triggers: []\nevent_execution_watch: {min_events: 2, on_breach: rollback, max_terminal_failed_events: 0}", ""},
 		{"toml", "[triggers]\nevent = []\n[event_execution_watch]\nmin_events = 2\non_breach = 'rollback'\nmax_terminal_failed_events = 0", ""},
+		{"short-window", "event_triggers: []\nevent_execution_watch: {min_events: 2, on_breach: rollback, window_seconds: 5, max_terminal_failed_events: 0}", "at least 30"},
+		{"minimum-window", "event_triggers: []\nevent_execution_watch: {min_events: 2, on_breach: rollback, window_seconds: 30, max_terminal_failed_events: 0}", ""},
 		{"invalid-action", "event_triggers: []\nevent_execution_watch: {min_events: 2, on_breach: retry}", "on_breach"},
 		{"absent-budget", "event_triggers: []\nevent_execution_watch: {min_events: 2, on_breach: rollback}", "requires max_terminal_failed_events"},
 		{"negative-budget", "event_triggers: []\nevent_execution_watch: {min_events: 2, on_breach: rollback, max_terminal_failed_events: -1}", "non-negative"},

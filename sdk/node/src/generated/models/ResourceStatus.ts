@@ -4,6 +4,10 @@
 /* eslint-disable */
 import type { Condition } from './Condition.js';
 import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
+import type { ManagedPostgresBackupStatus } from './ManagedPostgresBackupStatus.js';
+import type { ManagedPostgresMaintenanceStatus } from './ManagedPostgresMaintenanceStatus.js';
+import type { ManagedPostgresReplicaStatus } from './ManagedPostgresReplicaStatus.js';
+import type { ManagedPostgresStorageStatus } from './ManagedPostgresStorageStatus.js';
 import type { ReleaseEventExecutionWatch } from './ReleaseEventExecutionWatch.js';
 import type { ReleaseEventHandlerCheck } from './ReleaseEventHandlerCheck.js';
 import type { ReleaseEventLossWatch } from './ReleaseEventLossWatch.js';
@@ -30,5 +34,9 @@ export type ResourceStatus = {
   event_execution_watch?: ReleaseEventExecutionWatch;
   event_handler_check?: ReleaseEventHandlerCheck;
   event_recovery?: ReleaseEventRecoveryStatus;
+  storage?: ManagedPostgresStorageStatus;
+  maintenance?: ManagedPostgresMaintenanceStatus;
+  backup?: ManagedPostgresBackupStatus;
+  replica?: ManagedPostgresReplicaStatus;
 };
 

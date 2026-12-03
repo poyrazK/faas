@@ -44,7 +44,7 @@ import (
 // older clients reading action.validate_mode still see the
 // same value.
 func EdgeRuleResponse(r state.EdgeRule) api.EdgeRuleResponse {
-	actionBytes, _ := json.Marshal(r.Action)
+	actionBytes, _ := json.Marshal(RedactHeaderSecrets(r.Action))
 	matchHeaders := r.MatchHeaders
 	if matchHeaders == nil {
 		matchHeaders = map[string]string{}
@@ -620,6 +620,9 @@ func ValidateEdgeRuleBody(req *api.CreateEdgeRuleRequest, plan api.Plan) *api.Pr
 	if len(req.MatchPath) > 2048 {
 		return api.ErrValidation(fmt.Sprintf("match_path exceeds 2048 chars (got %d)", len(req.MatchPath)))
 	}
+	if prob := api.ValidateEdgeRuleMatchPath(req.MatchPath); prob != nil {
+		return prob
+	}
 	if prob := api.ValidateEdgeRuleMetadata(&req.Name, &req.Description, req.ExpiresAt, time.Now()); prob != nil {
 		return prob
 	}
@@ -692,7 +695,10 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 			ops := func(in []api.EdgeRuleHeaderOp) []state.EdgeRuleHeaderOp {
 				out := make([]state.EdgeRuleHeaderOp, len(in))
 				for i, op := range in {
-					out[i] = state.EdgeRuleHeaderOp{Name: op.Name, Value: op.Value, Action: op.Action, Template: op.Template}
+					out[i] = state.EdgeRuleHeaderOp{
+						Name: op.Name, Value: op.Value, Action: op.Action, Template: op.Template,
+						Secret: op.Secret, SecretID: op.SecretID, Redacted: op.Redacted,
+					}
 				}
 				return out
 			}
@@ -835,6 +841,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 			// the customer ask for stale-on-error" by reading
 			// the row.
 			out.Cache = &state.EdgeRuleCacheAction{
+				RefreshOnlyWhenAwake:        a.RefreshOnlyWhenAwake,
 				MaxAgeSeconds:               a.MaxAgeSeconds,
 				StaleWhileRevalidateSeconds: a.StaleWhileRevalidateSeconds,
 				StaleIfErrorSeconds:         a.StaleIfErrorSeconds,
@@ -901,6 +908,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 				AnomalyThreshold: a.AnomalyThreshold,
 				ExcludeRuleIDs:   a.ExcludeRuleIDs,
 				InspectBodyBytes: a.InspectBodyBytes,
+				GraphQLPaths:     a.GraphQLPaths,
 			}
 		}
 	case state.EdgeRuleKindChallenge:
@@ -933,6 +941,19 @@ func (s *Service) GetEdgeRule(w http.ResponseWriter, r *http.Request, acct state
 	if row.AccountID != acct.ID {
 		httpkit.NotFound(w, "no such edge rule")
 		return
+	}
+	// The ETag (ADR-961) lets a read-modify-write client send If-Match. It
+	// is read before the row it is returned with: a mutation after the
+	// version read moves the version on, so an If-Match from this response
+	// refuses it rather than overwrite it.
+	if etag := s.edgeRuleSetETag(r.Context(), row.AppID); etag != "" {
+		fresh, err := s.Host.Store().GetEdgeRuleByID(r.Context(), id)
+		if err != nil || fresh.AccountID != acct.ID {
+			httpkit.NotFound(w, "no such edge rule")
+			return
+		}
+		row = fresh
+		w.Header().Set("ETag", etag)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, s.RuleResponse(acct, row))
 }
@@ -1069,7 +1090,26 @@ func (s *Service) DeleteEdgeRule(w http.ResponseWriter, r *http.Request, acct st
 		httpkit.NotFound(w, "no such edge rule")
 		return
 	}
-	convergence, err := s.PrepareEdgeRuleMutation(r.Context(), row.AppID, row.ID, "deleted", row.MatchHost)
+	unlock, err := s.LockEdgeRuleMutations(r.Context(), []string{row.AppID})
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("edge-rule mutation lock is unavailable; the rule was not deleted"))
+		return
+	}
+	defer unlock(context.WithoutCancel(r.Context()))
+	row, err = s.Host.Store().GetEdgeRuleByID(r.Context(), id)
+	if err != nil || row.AccountID != acct.ID {
+		httpkit.NotFound(w, "no such edge rule")
+		return
+	}
+	if prob := s.StoredRuleReachProblem(r.Context(), row); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.RouteSplitProblem(r.Context(), &row, nil); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	convergence, err := s.PrepareEdgeRuleMutationLocked(r.Context(), row.AppID, row.ID, "deleted", unlock, row.MatchHost)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("edge-rule fleet convergence is unavailable; the rule was not deleted"))
 		return

@@ -7,7 +7,9 @@
 // produced app layer to imaged via the existing snapshot_prime handshake.
 //
 // Build slots (CLAUDE.md "Builder slots"):
-//   - 1 slot — lives in the 5 GiB faas-cp-build.slice parent fence.
+//   - The node's provisioned reserved slots (FAAS_BUILDER_RESERVED_SLOTS,
+//     default 1) — they live in faas-cp-build.slice, which node_join sizes
+//     for exactly that many builders (ADR-20261118154632 amendment 1).
 //   - Local overcommit is disabled; another compute node adds capacity.
 //
 // The VM spawn itself is `//go:build metal`; this file holds the pure-Go
@@ -24,13 +26,19 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/buildpublisher"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/events"
+	"github.com/onebox-faas/faas/pkg/markers"
 	"github.com/onebox-faas/faas/pkg/safetext"
+	"github.com/onebox-faas/faas/pkg/sharedruntime"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -45,8 +53,8 @@ type Notifier interface {
 
 // ResidencyProbe reports live tenant-RAM residency. schedd's Ledger is the
 // authoritative source; builderd retains this probe for admission telemetry
-// and future capacity-aware placement. A nil probe is safe for the current
-// single-slot allocator.
+// and future capacity-aware placement. A nil probe is safe: it keeps only the
+// reserved slots open.
 type ResidencyProbe interface {
 	ResidentMB() int
 }
@@ -63,8 +71,8 @@ type ResidencyProbe interface {
 var ErrNotMetal = errors.New("builderd: VM spawn is metal-only; use a fake VM in unit tests")
 
 // ErrNoSlot is returned when the slot allocator (DecideSlot) rules
-// the build out — the single local builder slot is fully
-// consumed by other in-flight builds (spec §14). processClaimedBuild
+// the build out — every local builder slot is consumed by other
+// in-flight builds (spec §14). processClaimedBuild
 // REQUEUES the row (preserving FIFO position) before returning
 // ErrNoSlot, so the durability-net worker (cmd/builderd/main.go::workerLoop)
 // and any later LISTEN-driven caller both observe the row as
@@ -100,6 +108,12 @@ type Config struct {
 	// SourceSpoolDir mirrors apid's source and build-log spool. When set,
 	// persisted source/log paths must remain below this root.
 	SourceSpoolDir string `toml:"source_spool_dir"`
+	// ImageExportDir is the build export root (cmd/builderd's
+	// build_export_dir). An uploaded prebuilt image is placed there in the
+	// canonical <root>/<build-id>/build/out/image.tar shape, so the export
+	// sweeper and imaged's reader lease treat it like a VM build's output
+	// (ADR-20261127120000). Empty refuses uploaded images.
+	ImageExportDir string `toml:"-"`
 	// BuildLogMaxBytes bounds each persisted build log. Zero uses the safe
 	// default; values above the hard ceiling are clamped in New.
 	BuildLogMaxBytes int64 `toml:"build_log_max_bytes"`
@@ -155,6 +169,10 @@ type Config struct {
 	// DeferCacheExport, from DeferCacheExportEnv, exports a build's
 	// dependency cache after the image handoff (ADR-20261029171525).
 	DeferCacheExport bool `toml:"-"`
+	// BuildKitSeed, from BuildKitSeedEnv, keeps a per-node BuildKit seed
+	// that Railpack builds start from (ADR-20261030122204). The VM driver
+	// must have it on too (VMMDriver.WithBuildKitSeed).
+	BuildKitSeed bool `toml:"-"`
 	// BuilderNodeID is the compute_node name stamped onto every
 	// provenance row this Builderd writes (ADR-038, Tier 3 / issue
 	// #197 B3.1). Defaulted to "default-local" on the one-box by
@@ -166,6 +184,8 @@ type Config struct {
 
 // Builderd is the orchestrator. It is the cmd/builderd main loop.
 type Builderd struct {
+	executionEnvironmentsEnabled bool
+	executionEnvironmentStorage  storage.StorageBackend
 	// releasePaused reports the break-glass release pause (ADR
 	// 20261022140000); while it is true no queued build is claimed.
 	releasePaused  func() bool
@@ -203,11 +223,31 @@ type Builderd struct {
 	// ResidencyProbe rig. nil falls back to DecideSlot(b.resid, …)
 	// inside processClaimedBuild.
 	slotDecide func(ResidencyProbe, int) SlotDecision
-	// slotMu and activeSlots enforce the process-wide single builder budget
-	// required by the 5 GiB production parent cgroup. DecideSlot still reports
-	// future opportunistic eligibility but cannot bypass this host fence.
+	// slotMu and activeSlots enforce the process-wide builder budget the
+	// node's faas-cp-build.slice is sized for (its reserved slots).
+	// DecideSlot still reports opportunistic eligibility but cannot bypass
+	// this host fence.
 	slotMu      sync.Mutex
 	activeSlots int
+	// activeReserved counts the slots in faas-cp-build.slice (the fixed
+	// allocator's slots and the BuildKit seed run count here too) and
+	// activeBorrowed those in faas-borrowed.slice; borrowedBuilds tracks the
+	// borrowed ones for the give-back (ADR-20261118154632). All under slotMu.
+	activeReserved int
+	activeBorrowed int
+	borrowedBuilds map[string]*borrowedBuild
+	// provisionedReserved is the node's reserved builder slots
+	// (FAAS_BUILDER_RESERVED_SLOTS; 0 means one), and sliceBuilds marks the
+	// builds in faas-cp-build.slice that shared it with another builder, whose
+	// slice-wide oom_kill delta is then not theirs alone
+	// (ADR-20261118154632 amendment 1). sliceBuilds is under slotMu.
+	provisionedReserved int
+	sliceBuilds         map[string]*atomic.Bool
+	// elastic is elastic builder slots; nil or off keeps the fixed
+	// allocator.
+	elastic *ElasticSlots
+	// sliceFreeMB overrides the builder-slice memory read in tests.
+	sliceFreeMB func() (int, bool)
 	// sourceStorage is the optional remote source handoff used by split-box
 	// deployments. Local/single-box deployments leave it nil and continue to
 	// read the source spool directly.
@@ -645,7 +685,7 @@ func (b *Builderd) ProcessNext(ctx context.Context) (BuildResult, error) {
 	b.pipeline.observeClaim(ctx, "poll", err)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
-			return BuildResult{}, state.ErrNotFound
+			return b.processNextEnvironment(ctx)
 		}
 		return BuildResult{}, fmt.Errorf("builderd: claim next build: %w", err)
 	}
@@ -694,6 +734,23 @@ func (b *Builderd) stopIfBuildOutpaced(ctx context.Context, claim state.Build) b
 	return true
 }
 
+// recordBuildNode records this node on a build it just claimed
+// (ADR-20261110210000 slice 3j-3): secretd admits only that node to pull the
+// app's private base images for the builder VM. Under a per-node database
+// login the claim already recorded it and this changes nothing. A failure
+// is logged, not fatal: the build still runs, and only a mirrored private
+// pull is refused.
+func (b *Builderd) recordBuildNode(ctx context.Context, buildID string) {
+	recorder, ok := b.store.(state.BuildNodeRecorder)
+	if !ok || b.builderNodeID == "" {
+		return
+	}
+	if err := recorder.RecordBuildNode(ctx, buildID, b.builderNodeID); err != nil {
+		b.log.Warn("builderd: record the build's node; private base-image pulls through the mirror will be refused",
+			"build", buildID, "err", err)
+	}
+}
+
 // requeueClaim returns a worker-owned claim to the durable queue. Production
 // stores implement the claim-fenced capability; the legacy fallback preserves
 // compatibility with older state.Store implementations.
@@ -721,6 +778,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			b.requeueClaimAfterCancellation(ctx, build)
 		}
 	}()
+	b.recordBuildNode(ctx, build.ID)
 
 	dep, err := b.store.DeploymentByID(ctx, build.DeploymentID)
 	if err != nil {
@@ -771,7 +829,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureInfra, msg, time.Now())
 		return BuildResult{}, errors.New("builderd: " + msg)
 	}
-	maxSourceBytes := int64(lim.SourceTarballMaxMB) * 1024 * 1024
+	maxSourceBytes := sourceCapBytes(lim, dep)
 	if sourceBytes > maxSourceBytes {
 		msg := fmt.Sprintf("source archive %d bytes exceeds %s plan cap of %d bytes", sourceBytes, acct.Plan, maxSourceBytes)
 		b.markFailed(ctx, build, state.FailureUserError, msg, time.Now())
@@ -876,6 +934,9 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureInfra, "source integrity: "+err.Error(), buildStart)
 		return BuildResult{}, err
 	}
+	if uploaded := uploadedImage(dep); uploaded != nil {
+		return b.completeUploadedImage(ctx, build, dep, app, acct, srcHash, uploaded, buildStart)
+	}
 
 	if b.validatorBuild != nil {
 		if err := b.validatorBuild(ctx, app.ID, dep.ID, dep.SourcePath, dep.SourceRoot); err != nil {
@@ -918,6 +979,13 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// A reviewed source selection replaces the shared app build setting,
 		// including clearing a Dockerfile for autodetected source builds.
 		dockerfilePath = frozen.Source.Dockerfile
+	}
+	if fw == FrameworkNode && dockerfilePath == "" {
+		if problem := markers.NodePackageJSONProblemAtRoot(dep.SourcePath, dep.SourceRoot); problem != "" {
+			err := fmt.Errorf("builderd: %s", problem)
+			b.markFailed(ctx, build, state.FailureUserError, problem+"; fix the file and deploy again", buildStart)
+			return BuildResult{}, err
+		}
 	}
 	goCommand, goCommandErr := selectGoCommand(app, dockerfilePath, fw)
 	if goCommandErr != nil {
@@ -1121,7 +1189,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	}
 
 	// Slot allocation (CLAUDE.md: builds never outrank tenant wakes).
-	slot, releaseSlot, acquired := b.acquireSlot()
+	slot, releaseSlot, acquired := b.acquireBuildSlot(ctx, build)
 	if !acquired {
 		// Requeue the row (NOT markFailed) so a later tick / notify
 		// can re-attempt it. RequeueBuild clears started_at but
@@ -1160,37 +1228,48 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	}
 
 	dependencyCacheKey := dependencyCacheKeyForApp(app, fw, dep.SourceRoot, runtimeBaseRef)
+	dependencyCacheSeedKey := ""
+	if dependencyCacheKey != "" && len(buildSecrets) == 0 && len(registryCreds) == 0 {
+		dependencyCacheSeedKey = dependencyCacheFamilyKey(app, fw, runtimeBaseRef)
+	}
 	vmReq := VMRequest{
-		BuildDependencyDigest: buildDependencyDigest,
-		PublicBuildURLs:       publicURLs,
-		DockerfileBuild:       dockerfileBuild,
-		GoCommand:             goCommand,
-		BuildSecrets:          buildSecrets,
-		RegistryCredentials:   registryCreds,
-		BuildID:               build.ID,
-		TenantID:              app.AccountID,
-		DeploymentID:          dep.ID,
-		SourcePath:            dep.SourcePath,
-		SourceSHA256:          srcHash,
-		SourceRoot:            dep.SourceRoot,
-		DockerfilePath:        dockerfilePath,
-		Framework:             fw,
-		Runtime:               runtimeName,
-		RuntimeBaseRef:        runtimeBaseRef,
-		IssueSourceMaps:       sourceMaps,
-		Function:              app.Type == state.AppTypeFunction,
-		SharedRuntime:         sharedRuntime != "",
-		DevWatchCommand:       watch.Command,
-		DevWatchHost:          watch.Host,
-		DependencyCacheKey:    dependencyCacheKey,
-		LayerCompression:      b.cfg.LayerCompression,
-		BuildKitSnapshotter:   b.cfg.BuildKitSnapshotter,
-		DeferCacheExport:      b.cfg.DeferCacheExport,
-		LogPath:               dep.LogPath,
-		RAMMB:                 api.BuildVMRAMMB,
-		TimeoutSec:            b.cfg.BuildTimeoutSeconds,
-		Plan:                  string(acct.Plan),
-		WarmScopeKey:          builderWarmScopeKey(app.AccountID, app.ID, fw, runtimeBaseRef),
+		Borrowed:               slot.Label == slotLabelBorrowed,
+		SliceShared:            b.sliceSharedProbe(build.ID),
+		BuildDependencyDigest:  buildDependencyDigest,
+		PublicBuildURLs:        publicURLs,
+		DockerfileBuild:        dockerfileBuild,
+		GoCommand:              goCommand,
+		BuildSecrets:           buildSecrets,
+		RegistryCredentials:    registryCreds,
+		BuildID:                build.ID,
+		TenantID:               app.AccountID,
+		DeploymentID:           dep.ID,
+		SourcePath:             dep.SourcePath,
+		SourceSHA256:           srcHash,
+		SourceRoot:             dep.SourceRoot,
+		DockerfilePath:         dockerfilePath,
+		Framework:              fw,
+		Runtime:                runtimeName,
+		RuntimeBaseRef:         runtimeBaseRef,
+		IssueSourceMaps:        sourceMaps,
+		Function:               app.Type == state.AppTypeFunction,
+		SharedRuntime:          sharedRuntime != "",
+		NextStandalone:         nextStandaloneBuild(sharedRuntime, os.Getenv),
+		NodeTrace:              nodeTraceBuild(sharedRuntime, os.Getenv),
+		StartCommand:           strings.TrimSpace(app.StartCommand),
+		ReleaseCommand:         sharedruntime.CommandLine(dep.ReleaseCommand),
+		DevWatchCommand:        watch.Command,
+		DevWatchHost:           watch.Host,
+		DependencyCacheKey:     dependencyCacheKey,
+		DependencyCacheSeedKey: dependencyCacheSeedKey,
+		LayerCompression:       b.cfg.LayerCompression,
+		BuildKitSnapshotter:    b.cfg.BuildKitSnapshotter,
+		DeferCacheExport:       b.cfg.DeferCacheExport,
+		LogPath:                dep.LogPath,
+		RAMMB:                  api.BuildVMRAMMB,
+		TimeoutSec:             b.cfg.BuildTimeoutSeconds,
+		Plan:                   string(acct.Plan),
+		WarmScopeKey:           builderWarmScopeKey(app.AccountID, app.ID, fw, runtimeBaseRef),
 	}
 	if len(buildSecrets) > 0 || len(registryCreds) > 0 {
 		// A build with secrets or registry credentials never restores or
@@ -1279,6 +1358,19 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			b.markFailed(ctx, build, state.FailureInfra, "vm spawn: "+err.Error(), buildStart)
 			return BuildResult{}, err
 		}
+		// vmmd stopped running borrowed builders since it last said it did
+		// (ADR-20261118154632): the build waits in the queue, it did not fail.
+		if vmReq.Borrowed && status.Code(err) == codes.FailedPrecondition {
+			cancel()
+			if vm, ok := b.vm.(borrowedVM); ok {
+				vm.ForgetBorrowedCapability()
+			}
+			if rqErr := b.requeueClaim(ctx, build, requeueNoSlot); rqErr != nil {
+				b.log.Warn("builderd: requeue after vmmd refused a borrowed builder", "build", build.ID, "err", rqErr)
+			}
+			b.emitBuildLog(ctx, build.ID, "borrowed builder slot unavailable on this node — requeued\n")
+			return BuildResult{}, ErrNoSlot
+		}
 		// Translate a context-deadline to timeout-class; everything else is infra.
 		fc := state.FailureInfra
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -1334,14 +1426,26 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			}
 		}
 	}()
+	stopSteps := b.followBuildSteps(ctx, build.ID, handle)
 	var out BuildOutcome
 	if warmStarted {
 		out, warmCaptured, err = warmVM.WaitForWarmCompletion(ctx, handle)
 	} else {
 		out, err = b.vm.WaitForCompletion(ctx, handle)
 	}
+	stopSteps()
 	stopWatch()
 	<-watchDone
+	// A borrowed slot that gave its memory back to tenants returns the build
+	// to the queue at its place (ADR-20261118154632). A build that finished
+	// before its VM stopped keeps its result.
+	if actor, preempted := b.preemptionActor(build.ID, out); preempted && (err != nil || out.ExitCode != 0) {
+		if rqErr := b.requeuePreempted(ctx, build, actor); rqErr != nil && !errors.Is(rqErr, state.ErrNotFound) {
+			b.markFailed(ctx, build, state.FailureInfra, "borrowed build given back to tenants; requeue failed: "+rqErr.Error(), buildStart)
+			return BuildResult{}, rqErr
+		}
+		return BuildResult{}, ErrPreempted
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			// Cancelling the wait context does not necessarily terminate the
@@ -1376,6 +1480,9 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	b.emitBuildLog(ctx, build.ID, phases.vmLine())
 	if line := guestTimingsLog(out.Timings); line != "" {
 		b.emitBuildLog(ctx, build.ID, line)
+	}
+	if out.BuildKitSeeded {
+		b.emitBuildLog(ctx, build.ID, "[build] BuildKit started from this node's seed of platform images\n")
 	}
 	if out.WarmSnapshotError != "" {
 		b.log.Warn("builderd: warm snapshot unavailable; build artifact preserved", "build", build.ID, "err", out.WarmSnapshotError)
@@ -1428,9 +1535,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	} else if cacheOwed {
 		b.emitBuildLog(ctx, build.ID, "dependency cache will be saved after the image is handed off\n")
 	}
-	if tail := boundedGuestBuildLogTail(out.LogTail); tail != "" {
-		b.emitBuildLog(ctx, build.ID, "[guest build output]\n"+tail+"\n")
-	}
+	b.emitGuestBuildLog(ctx, build.ID, "[guest build output]", out.LogTail)
 	if line := sharedRuntimeBuildLog(out.SharedRuntime); line != "" && out.ExitCode == 0 {
 		b.emitBuildLog(ctx, build.ID, line)
 	}
@@ -1473,18 +1578,28 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// emitted) — that's the path the `failure_class` UX copy
 		// already covers; markFailedEx is the typed-code addition.
 		failureCode, failurePkg := out.FailureCode, out.FailurePkg
+		failureMsg := fmt.Sprintf("build exited %d", out.ExitCode)
 		if fc == state.FailureUserError && failureCode == "" && platformBaseFetchFailed(out.LogTail, runtimeBaseRef) {
 			// The builder could not fetch Gregale's own runtime base: the
 			// customer's source never ran, so this is not their failure.
 			fc = state.FailureInfra
 		}
+		if fc == state.FailureUserError && failureCode == "" {
+			// A toolchain, build-tool or default-registry download the build
+			// tooling chose failed upstream: deploying again is the fix, not
+			// editing source (#6666).
+			if host := upstreamFetchFailed(out.LogTail, fw == FrameworkDocker); host != "" {
+				fc = state.FailureInfra
+				failureMsg += ": a download from " + host + " failed upstream"
+			}
+		}
 		if failureCode == "" && fc == state.FailureUserError {
 			failureCode, failurePkg = classifyBuildOutput(out.LogTail)
 		}
 		if failureCode != "" {
-			b.markFailedEx(ctx, build, fc, failureCode, failurePkg, fmt.Sprintf("build exited %d", out.ExitCode), buildStart)
+			b.markFailedEx(ctx, build, fc, failureCode, failurePkg, failureMsg, buildStart)
 		} else {
-			b.markFailed(ctx, build, fc, fmt.Sprintf("build exited %d", out.ExitCode), buildStart)
+			b.markFailed(ctx, build, fc, failureMsg, buildStart)
 		}
 		return BuildResult{}, fmt.Errorf("builderd: vm exit %d", out.ExitCode)
 	}
@@ -1501,8 +1616,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureInfra, "validate produced layer: "+statErr.Error(), buildStart)
 		return BuildResult{}, statErr
 	}
-	if sizeMB := (artifactBytes + (1 << 20) - 1) >> 20; sizeMB > int64(lim.AppLayerMaxMB) {
-		msg := fmt.Sprintf("app layer %d MB exceeds plan cap %d MB", sizeMB, lim.AppLayerMaxMB)
+	if msg := artifactOverPlanCap(lim, artifactBytes, sharedRuntime); msg != "" {
 		b.markFailed(ctx, build, state.FailureUserError, msg, buildStart)
 		return BuildResult{}, errors.New("builderd: " + msg)
 	}
@@ -1537,7 +1651,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		return result, err
 	}
 	phases.completed = time.Now()
-	b.log.Info("builderd: build phases", append(append([]any{"build", build.ID, "deployment", build.DeploymentID}, phases.attrs()...), guestTimingAttrs(out.Timings)...)...)
+	b.log.Info("builderd: build phases", append(append([]any{"build", build.ID, "deployment", build.DeploymentID, "buildkit_seeded", out.BuildKitSeeded}, phases.attrs()...), guestTimingAttrs(out.Timings)...)...)
 	// Only cache a successfully committed build produced by the same builder
 	// environment observed before VM launch. A concurrent base restage leaves
 	// the successful deployment intact but deliberately skips cache publication.
@@ -1591,9 +1705,7 @@ func (b *Builderd) exportDeferredCache(ctx context.Context, vm DeferredCacheVM, 
 		// goes to the deployment's build log, as a failed build's does, and
 		// never to the operator log.
 		b.emitBuildLog(ctx, build.ID, "dependency cache could not be saved — the next build may reinstall dependencies\n")
-		if tail := boundedGuestBuildLogTail(out.LogTail); tail != "" {
-			b.emitBuildLog(ctx, build.ID, "[dependency cache export output]\n"+tail+"\n")
-		}
+		b.emitGuestBuildLog(ctx, build.ID, "[dependency cache export output]", out.LogTail)
 		return
 	}
 	b.log.Info("builderd: deferred dependency cache saved", "build", build.ID,
@@ -2140,9 +2252,15 @@ func (b *Builderd) emitBuildLog(ctx context.Context, buildID, line string) {
 // failing step (production-us hunt #9: a RUN exiting 3 showed "ot complete
 // successfully: exit code: 3" and Go frames). The customer's build output gets
 // the budget first; the daemon log keeps only a short tail for operators.
+//
+// The tail used to be cut to one NOTIFY payload (3 KiB), which lost output a
+// customer printed on purpose (Kroki feedback 2026-11-17: `du` sizes printed
+// mid-build were pushed out by the export lines that followed). It is now
+// guestBuildLogTailMaxBytes and emitGuestBuildLog sends it in NOTIFY-sized
+// chunks.
 func boundedGuestBuildLogTail(raw string) string {
 	const (
-		maxBytes       = 3 * 1024
+		maxBytes       = guestBuildLogTailMaxBytes
 		daemonTail     = 512
 		daemonSection  = "\n[buildkitd]\n"
 		customerHeader = "[build]\n"

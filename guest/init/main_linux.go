@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,6 +69,7 @@ const (
 	modeAppTask
 	modeDataRepair
 	modeAgent
+	modeSandbox
 )
 
 // main is guest PID 1. Any fatal error here panics the VM (panic=1 in boot args
@@ -86,18 +88,38 @@ func main() {
 	if os.Getenv(dependencyInputsHelperEnv) == publicBuildURLsHelperValue && os.Getpid() != 1 {
 		os.Exit(runPublicBuildURLs(os.Args[1:]))
 	}
+	if os.Getenv(dependencyInputsHelperEnv) == nextStandaloneHelperValue && os.Getpid() != 1 {
+		os.Exit(runNextStandalone(os.Args[1:]))
+	}
+	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
+		os.Exit(runNodeTrace(os.Args[1:]))
+	}
 	// A re-executed copy-out child (ADR-1037) never boots.
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runCopyOutHelper(os.Args[1:]))
+	}
+	// Nor does a debug session's helper (ADR-20261117070620).
+	if len(os.Args) > 0 && os.Args[0] == appTaskDebugHelperArg0 && os.Getpid() != 1 {
+		os.Exit(runAppTaskDebugHelper(os.Args[1:]))
 	}
 	// Nor does the builder's dependency-cache check, run by the build shell.
 	if os.Getenv(dependencyInputsHelperEnv) == dependencyInputsHelperValue && os.Getpid() != 1 {
 		os.Exit(runDependencyCacheInputs(railpackFrontendRef, os.Args[1:], os.Stdout))
 	}
-	if err := boot(); err != nil {
-		fmt.Fprintf(os.Stderr, "guest-init: %v\n", err)
-		os.Exit(1)
-	}
+	// vmmd reads the status (0 when boot returned nil, else 1) from the
+	// kernel's "Attempted to kill init! exitcode=" line.
+	os.Exit(finishBoot(boot(), os.Stderr, func() { drainConsole(os.Stderr) }))
+}
+
+// drainConsole waits until the console has transmitted what guest-init wrote
+// to f (tcdrain). PID 1's exit panics the kernel at once, and the panic dump
+// cut guest-init's reason line short on the serial console: "guest-init: app
+// [    3.600487] Kernel panic - not syncing: Attempted to kill init!" (Hunt 34
+// H34-35, and the clean-exit line in the 2026-11-17 eval; see finishBoot).
+// stdout and stderr are the same console, so draining one drains both. Not a
+// terminal: nothing to wait for.
+func drainConsole(f *os.File) {
+	_ = unix.IoctlSetInt(int(f.Fd()), unix.TCSBRK, 1)
 }
 
 func boot() error {
@@ -124,12 +146,20 @@ func boot() error {
 				_ = poweroffDatabase()
 				return fmt.Errorf("database restore mode: %w", targetErr)
 			}
+			timeline, timelineErr := dbguest.RestoreTimeline(string(cmdline))
+			if timelineErr == nil && timeline != 0 && !restoring {
+				timelineErr = errors.New("timeline needs a restore target")
+			}
+			if timelineErr != nil {
+				_ = poweroffDatabase()
+				return fmt.Errorf("database restore mode: %w", timelineErr)
+			}
 			upgradeFrom, upgradeErr := dbguest.UpgradeFrom(string(cmdline), major)
 			if upgradeErr != nil {
 				_ = poweroffDatabase()
 				return fmt.Errorf("database upgrade mode: %w", upgradeErr)
 			}
-			boot := databaseBoot{major: major, archive: dbguest.ArchiveEnabled(string(cmdline)), restoreTarget: target,
+			boot := databaseBoot{major: major, archive: dbguest.ArchiveEnabled(string(cmdline)), restoreTarget: target, restoreTimeline: timeline, queryInsights: dbguest.QueryInsightsEnabled(string(cmdline)),
 				restoreUntilEnd: dbguest.RestoreUntilEnd(string(cmdline)), spare: dbguest.Spare(string(cmdline)), standby: dbguest.Standby(string(cmdline)),
 				promote: dbguest.Promote(string(cmdline)), upgradeFrom: upgradeFrom}
 			if upgradeFrom != 0 && (boot.spare || boot.standby || restoring) {
@@ -152,6 +182,9 @@ func boot() error {
 		return fmt.Errorf("assemble overlay: %w", err)
 	}
 	guestStage("assemble-overlay")
+	// The runtime base is unreachable after the pivot; a debug session
+	// (ADR-20261117070620) needs its tools, so clone them first.
+	captureAppTaskDebugTools(slog.Default())
 	if err := pivotInto(root); err != nil {
 		return fmt.Errorf("pivot_root: %w", err)
 	}
@@ -171,6 +204,9 @@ func boot() error {
 		return err
 	}
 	guestStage(fmt.Sprintf("mode-%d", mode))
+	if mode != modeAppTask {
+		releaseAppTaskDebugTools()
+	}
 	if mode == modeDataRepair {
 		return runDataRepairGuest(slog.Default())
 	}
@@ -179,6 +215,12 @@ func boot() error {
 	if mode == modeAgent {
 		guestStage("before-agent-run")
 		return runAgentGuest(slog.Default())
+	}
+	// Sandbox sessions (ADR-20261027090013 §4) serve many operations until
+	// vmmd stops the VM.
+	if mode == modeSandbox {
+		guestStage("before-sandbox")
+		return runSandboxGuest(slog.Default())
 	}
 	var extensionHooks *extensionLifecycle
 	var afterRestore atomic.Pointer[afterRestoreRuntime]
@@ -319,15 +361,6 @@ func boot() error {
 		slog.Default().Warn("vsock liveness listener unavailable", "err", err)
 	}
 
-	// Wave 0 PR-C / ADR-047: stateless-runtime advisory. FAN_CLASS_NOTIF
-	// on a closed set of state-shaped paths; debounced batches shipped
-	// over AF_VSOCK DGRAM (port=1025, msg_type=2) to the host. Returns
-	// are tolerated — a guest without CONFIG_FANOTIFY=y still boots,
-	// the contract is "no signal" not "won't boot".
-	if err := runStatelessAdvisory(slog.Default()); err != nil {
-		slog.Default().Warn("stateless advisory unavailable", "err", err)
-	}
-
 	// Issue #667 / ADR-078 (consolidated follow-up PR): the
 	// tail-events unix-socket proxy. The proxy at
 	// /run/guest-init/tail-events.sock is the runner-facing entry
@@ -372,6 +405,13 @@ func boot() error {
 	if err != nil {
 		return err
 	}
+	// ADR-047 (amended 2026-11-12): watch state-shaped directories,
+	// including data/ and db/ under the app's working directory, and ship
+	// each written path once over vsock port 1025. Tolerated — the
+	// contract is "no signal", not "won't boot".
+	if err := runStatelessAdvisory(slog.Default(), manifest.EffectiveWorkingDir()); err != nil {
+		slog.Default().Warn("stateless advisory unavailable", "err", err)
+	}
 	if manifest.EffectivePort() == api.ProfileBridgePort() {
 		// The bridge would take the app's own port; an older imaged may
 		// still have stamped collectors for it (ADR-1155).
@@ -384,6 +424,10 @@ func boot() error {
 	}
 	if manifest.AfterRestore != nil {
 		afterRestore.Store(&afterRestoreRuntime{hook: *manifest.AfterRestore, port: manifest.EffectivePort()})
+		if manifest.AfterRestore.ReloadsIdentity() {
+			reload := newRestoreIdentityReload(*manifest.AfterRestore, manifest.EffectivePort(), lookupUID(manifest.EffectiveUser())).run
+			restoreIdentityReloader.Store(&reload)
+		}
 	}
 	if manifest.BeforeCheckpoint != nil {
 		beforeCheckpoint.Store(&beforeCheckpointRuntime{hook: *manifest.BeforeCheckpoint, port: manifest.EffectivePort()})
@@ -439,6 +483,11 @@ func boot() error {
 	if apiErr != nil {
 		slog.Default().Warn("env.json could not be loaded; proceeding without api env", "err_kind", errorKind(apiErr))
 	}
+	// ADR-20261107160000: the identity file outlives the environment's
+	// FAAS_INSTANCE_ID, which a snapshot restore cannot change.
+	if err := publishBootInstanceIdentity(apiEnv, time.Now()); err != nil {
+		slog.Default().Warn("instance identity file unavailable", "err", err)
+	}
 	qualificationReceiptToken, qualificationReceiptMACKey, qualificationReceiptErr := takeQualificationConfigReceiptControl(apiEnv)
 	if qualificationReceiptErr != nil {
 		slog.Default().Warn("qualification configuration receipt control is invalid")
@@ -480,6 +529,11 @@ func boot() error {
 	if qualificationReceiptToken != "" {
 		emitQualificationConfigReceipt(slog.Default(), "main", qualificationReceiptToken, qualificationReceiptMACKey, apiEnv, secrets, nil)
 		clear(qualificationReceiptMACKey)
+		// A native qualification restore of this guest re-attests the same
+		// configuration under a fresh token (ADR 20261023093000).
+		if err := rememberQualificationRestoreBasis(apiEnv, secrets); err != nil {
+			slog.Default().Warn("qualification restore receipt basis unavailable", "err", err)
+		}
 	}
 
 	// ADR-051 Phase 4: Supervisor holds atomic.Pointer (Run is a
@@ -508,6 +562,9 @@ func boot() error {
 	}
 	supRef.OnCrash = func(attempt int, err error) {
 		fmt.Fprintf(os.Stderr, "guest-init: app restart (restart %d/%d policy=%s): %v\n", attempt, maxRestarts, policy, err)
+	}
+	supRef.OnCleanExit = func() {
+		fmt.Fprintf(os.Stderr, "guest-init: app exited cleanly (status 0, policy=%s); a clean exit is not restarted\n", policy)
 	}
 	// ADR-051 Phase 4: characterize the workload by observing the
 	// first cold boot. Runs in parallel with sup.Run() so the
@@ -556,7 +613,7 @@ func boot() error {
 			return BuildEnvWithSecrets(os.Environ(), manifest, currentSecrets, apiEnv)
 		},
 	}); err != nil {
-		slog.Default().Warn("healthcheck poll unavailable", "err", err)
+		logHealthcheckPollUnavailable(slog.Default(), err)
 	}
 	// M-2 / ADR-138 §Decision 1 / issue #474 — install the PID 1
 	// signal handler before invoking the supervisor. The handler
@@ -619,6 +676,7 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	// tests the exact code path the production execve uses.
 	env = StampOverridePortEnv(env, m.EffectivePort())
 	env = StampDefaultHomeEnv(env, workloadHome(credential.Uid, credential.Gid))
+	env = StampMiseCacheEnv(env)
 	env = StampWorkloadIdentityEnv(env)
 	env = StampEventPublishEnv(env)
 	env = StampOutboundRelayEnv(env)
@@ -629,7 +687,9 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	}
 	env = stampTracingEnv(env, m.Tracing)
 	env = StampSecretsFileEnv(env, m.SecretReloadSignal != "")
-	env = StampRestoreReseedEnv(env)
+	env = StampJVMHeapEnv(env, argv...)
+	env = StampRestoreReseedEnv(env, argv...)
+	env = StampInstanceIdentityEnv(env)
 	env = stampWorkloadEndpointEnv(env, workloadEnv)
 	serviceProxyTrust, trustErr := prepareServiceProxyTrust("/", "/")
 	if trustErr != nil {
@@ -644,16 +704,23 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	// boundary. Empty = no OTel configured, the env is unchanged.
 	env = StampTraceparentEnv(env, GetResumeTraceparent())
 	// ADR-741: `gregale dev --debug` starts the Node inspector for the main
-	// workload only.
+	// workload only, and only in a developer environment: schedd owns the
+	// marker, so the switch set on any other app is ignored.
+	developer := apiEnv[api.PlatformDeveloperEnvironmentEnv] == "1"
 	preload := ""
 	if devDebugEnvValue(env, api.DevDebugEnv) == api.DevDebugRuntimeNode {
-		if err := writeDevDebugPreload(devDebugPreloadPath); err != nil {
-			slog.Warn("dev debug preload unavailable; inspecting the first node process", "err", err)
-		} else {
-			preload = devDebugPreloadPath
+		switch {
+		case !developer:
+			slog.Warn("dev debug ignored: not a developer environment", "key", api.DevDebugEnv)
+		default:
+			if err := writeDevDebugPreload(devDebugPreloadPath); err != nil {
+				slog.Warn("dev debug preload unavailable; inspecting the first node process", "err", err)
+			} else {
+				preload = devDebugPreloadPath
+			}
 		}
 	}
-	env = StampDevDebugEnv(env, preload)
+	env = StampDevDebugEnv(env, preload, developer)
 	// ADR-1170: a watch-mode developer image runs a development server that
 	// reloads patched files itself.
 	devWatchActive.Store(devDebugEnvValue(env, api.DevWatchEnv) == "1")
@@ -669,6 +736,11 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	if err := ensureWorkingDir(cmd.Dir, credential.Uid, credential.Gid); err != nil {
 		return fmt.Errorf("run app: prepare working directory: %w", err)
 	}
+	if devWatchActive.Load() {
+		if err := prepareDevWatchWorkdir(cmd.Dir, credential.Uid, credential.Gid); err != nil {
+			slog.Warn("dev watch: working directory stays read-only for the app user", "dir", cmd.Dir, "err", err)
+		}
+	}
 	cmd.Env = env
 	// ADR-051 Phase 4 Slice A PR-B: tee the customer's stdout/stderr
 	// into the supervisor's ring buffer so the characterize probe can
@@ -682,7 +754,12 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	if sup != nil {
 		output = io.MultiWriter(os.Stdout, sup.LogBuffer())
 	}
-	outputPipe, err := newWorkloadOutputPipe(output, int(credential.Uid), int(credential.Gid))
+	// Spec §17 G2: sealed values never reach the logs in cleartext. A
+	// reloadable app shares one redactor across restarts so reloaded values
+	// are masked too (ADR-20261110090000).
+	redactor := processSecrets.logRedactor()
+	redactor.update(secrets)
+	outputPipe, err := newWorkloadOutputPipe(redactor.writer(output), int(credential.Uid), int(credential.Gid))
 	if err != nil {
 		return fmt.Errorf("run app: workload output pipe: %w", err)
 	}
@@ -755,6 +832,9 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 		}
 	}, slog.Default())
 	defer oomWatch.stop()
+	// ADR-20261121170000: the app cgroup's memory and CPU, per 10 s slot,
+	// so apid can tell which routes the app's peaks come from.
+	defer startResourceSlots(mainLeaf, slog.Default())()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("run %v: %w", argv, err)
 	}
@@ -840,6 +920,7 @@ func errorKind(err error) string {
 //
 // Mode priority (ADR-171):
 //  0. agent.json with kind=="agent"            → modeAgent (ADR-20261027090010), alone
+//     sandbox.json with kind=="sandbox"        → modeSandbox (ADR-20261027090013), alone
 //  1. app-task.json with kind=="app_task"     → modeAppTask
 //  2. execution.json with kind=="execution"   → modeExecution
 //  3. job.json with kind=="job"               → modeJob
@@ -874,7 +955,7 @@ func decideMode(fsys fs.FS) (bootMode, api.BuildManifest, error) {
 		if markerErr := validateAgentManifest(data); markerErr != nil {
 			return modeAgent, api.BuildManifest{}, fmt.Errorf("invalid agent manifest: %w", markerErr)
 		}
-		for _, other := range []string{appTaskManifestRelativePath, executionManifestRelativePath, "etc/faas/job.json", "etc/faas/build.json"} {
+		for _, other := range []string{sandboxManifestRelativePath, appTaskManifestRelativePath, executionManifestRelativePath, "etc/faas/job.json", "etc/faas/build.json"} {
 			if _, err = fs.Stat(fsys, other); !errors.Is(err, fs.ErrNotExist) {
 				return modeAgent, api.BuildManifest{}, errors.New("conflicting agent guest mode")
 			}
@@ -882,6 +963,19 @@ func decideMode(fsys fs.FS) (bootMode, api.BuildManifest, error) {
 		return modeAgent, api.BuildManifest{}, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return modeAgent, api.BuildManifest{}, fmt.Errorf("read agent manifest: %w", err)
+	}
+	if data, err := fs.ReadFile(fsys, sandboxManifestRelativePath); err == nil {
+		if markerErr := validateSandboxManifest(data); markerErr != nil {
+			return modeSandbox, api.BuildManifest{}, fmt.Errorf("invalid sandbox manifest: %w", markerErr)
+		}
+		for _, other := range []string{appTaskManifestRelativePath, executionManifestRelativePath, "etc/faas/job.json", "etc/faas/build.json"} {
+			if _, err = fs.Stat(fsys, other); !errors.Is(err, fs.ErrNotExist) {
+				return modeSandbox, api.BuildManifest{}, errors.New("conflicting sandbox guest mode")
+			}
+		}
+		return modeSandbox, api.BuildManifest{}, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return modeSandbox, api.BuildManifest{}, fmt.Errorf("read sandbox manifest: %w", err)
 	}
 	if data, err := fs.ReadFile(fsys, appTaskManifestRelativePath); err == nil {
 		if markerErr := validateAppTaskManifest(data); markerErr != nil {
@@ -1148,7 +1242,7 @@ func runBuildOnce(m api.BuildManifest) error {
 		// Prepare the entire repository context, including sibling workspace
 		// packages, without erasing executable bits or following symlinks.
 		if err := prepareBuildSourceModes(m.BuildContext); err != nil {
-			return writeAndPoweroff(m, fmt.Errorf("prepare source permissions: %w", err), "")
+			return writeAndPoweroff(m, fmt.Errorf("prepare source modes and times: %w", err), "")
 		}
 	}
 
@@ -1186,6 +1280,21 @@ func runBuildOnce(m api.BuildManifest) error {
 	// mount policy. The VM plus this outer namespace remain the isolation
 	// boundary.
 	buildkitRoot := builderDriveMount + "/upper/build/.buildkit"
+	// ADR-20261030122204: a seeded build keeps BuildKit's root on drive2,
+	// which already holds the platform images. A build falls back to drive1
+	// when drive2 is unusable; the seed run cannot.
+	seedMounted := false
+	if wantBuildKitSeed(m) {
+		root, seedErr := mountBuildKitSeed()
+		switch {
+		case seedErr == nil:
+			buildkitRoot, seedMounted = root, true
+		case m.BuildKitSeedOnly:
+			return writeAndPoweroff(m, fmt.Errorf("mount buildkit seed drive: %w", seedErr), "")
+		default:
+			fmt.Fprintf(os.Stderr, "guest-init: buildkit seed drive unusable, keeping BuildKit on the builder drive: %v\n", seedErr)
+		}
+	}
 	if err := os.MkdirAll(buildkitRoot, 0o777); err != nil {
 		return writeAndPoweroff(m, fmt.Errorf("mkdir buildkit root: %w", err), "")
 	}
@@ -1267,10 +1376,19 @@ func runBuildOnce(m api.BuildManifest) error {
 		"--oci-worker-snapshotter", buildkitSnapshotter(m),
 		"--oci-worker-net", "host",
 	}
+	// ADR-20261110210000 slice 3j-3: vmmd may serve this build its app's
+	// private registries as loopback mirrors; the guest holds no password.
+	privateMirrors, mirrorErr := buildRegistryMirrors(m)
+	if mirrorErr != nil {
+		return writeAndPoweroff(m, mirrorErr, "")
+	}
+	if mirrorErr := startBuildRegistryForwarders(privateMirrors); mirrorErr != nil {
+		return writeAndPoweroff(m, mirrorErr, "")
+	}
 	// ADR-20261025114554: BuildKit tries the operator's Docker Hub mirrors
 	// before Docker Hub, which limits anonymous pulls per IP.
-	if len(m.DockerHubMirrors) > 0 {
-		config, err := buildkitMirrorConfig(m.DockerHubMirrors)
+	if len(m.DockerHubMirrors) > 0 || len(privateMirrors) > 0 {
+		config, err := buildkitRegistryConfig(m.DockerHubMirrors, privateMirrors)
 		if err != nil {
 			return writeAndPoweroff(m, fmt.Errorf("buildkit mirror config: %w", err), "")
 		}
@@ -1300,8 +1418,11 @@ func runBuildOnce(m api.BuildManifest) error {
 	// fetch/unpack step; without the console mirror the host only sees a hot
 	// Firecracker process and cannot distinguish progress from a deadlock.
 	bk.WaitDelay = 2 * time.Second
-	bk.Stdout = io.MultiWriter(os.Stdout, &buildkitLog)
-	bk.Stderr = io.MultiWriter(os.Stderr, &buildkitLog)
+	// The console is the customer's build log: drop buildkitd's debug
+	// entries and stack frames there. buildkitLog keeps them for the
+	// start-failure tail.
+	bk.Stdout = io.MultiWriter(newBuildkitConsoleFilter(os.Stdout), &buildkitLog)
+	bk.Stderr = io.MultiWriter(newBuildkitConsoleFilter(os.Stderr), &buildkitLog)
 	if err := bk.Start(); err != nil {
 		return writeAndPoweroff(m, fmt.Errorf("start buildkitd: %w", err), tailOf(buildkitLog.Bytes(), m.LogTailBytes))
 	}
@@ -1422,8 +1543,9 @@ func runBuildOnce(m api.BuildManifest) error {
 		"BUILDKIT_SESSION_HEALTH_TIMEOUT_MS=300000",
 	), secretEnv...)
 	var buf bytes.Buffer
-	cmd.Stdout = io.MultiWriter(os.Stdout, &buf)
-	cmd.Stderr = io.MultiWriter(os.Stderr, &buf)
+	stdoutConsole, stderrConsole := newBuildOutputFilter(os.Stdout), newBuildOutputFilter(os.Stderr)
+	cmd.Stdout = io.MultiWriter(stdoutConsole, &buf)
+	cmd.Stderr = io.MultiWriter(stderrConsole, &buf)
 	clock.stage("build-command")
 	buildStarted := time.Now()
 	if err := cmd.Start(); err != nil {
@@ -1447,6 +1569,12 @@ func runBuildOnce(m api.BuildManifest) error {
 		// descendant prevents exec.Cmd.Wait from returning.
 		err = context.DeadlineExceeded
 	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		// A stuck descendant may still be writing after a timeout; only a
+		// finished command's last partial line is flushed.
+		stdoutConsole.Flush()
+		stderrConsole.Flush()
+	}
 	clock.finishBuild(time.Since(buildStarted), buf.Bytes())
 	// A failure to reach the registry for a platform-owned image is the
 	// platform's, not the customer's (H105).
@@ -1457,6 +1585,14 @@ func runBuildOnce(m api.BuildManifest) error {
 	// successful halt. Quiesce the daemon before reading its log and syncing
 	// the writable drive so export cannot observe partially written metadata.
 	stopBuildkit()
+	if seedMounted {
+		if seedErr := unmountBuildKitSeed(); seedErr != nil {
+			if m.BuildKitSeedOnly && err == nil {
+				err = fmt.Errorf("unmount buildkit seed drive: %w", seedErr)
+			}
+			fmt.Fprintf(os.Stderr, "guest-init: unmount buildkit seed drive: %v\n", seedErr)
+		}
+	}
 	if m.DependencyCache && !deferCacheExport(m) {
 		cachePath := filepath.Join(m.OutDir, "cache")
 		removed, cacheErr := removeOversizedDependencyCache(cachePath, api.MaxExportedLayerBytes)
@@ -1476,7 +1612,7 @@ func runBuildOnce(m api.BuildManifest) error {
 	var combined bytes.Buffer
 	if buf.Len() > 0 {
 		combined.WriteString("[build]\n")
-		combined.WriteString(tailOf(buf.Bytes(), m.LogTailBytes/2))
+		combined.WriteString(tailOf(withoutPlatformBuildNoise(buf.Bytes()), m.LogTailBytes/2))
 	}
 	if err != nil && buildkitLog.Len() > 0 {
 		combined.WriteString("\n[buildkitd]\n")
@@ -1795,6 +1931,16 @@ func prepareRailpackConfig(m api.BuildManifest) (func() error, error) {
 			deploy["startCommand"] = "/bin/true"
 		}
 	}
+	// imaged starts every function through its runner, never the image's
+	// start command. Without one Railpack printed its "No start command"
+	// advice, with Railway docs and RAILPACK_* variables, into every function
+	// deploy (prod hunt r38). This covers functions with a package manifest
+	// too, which the copy-only branch above does not.
+	if m.Function {
+		if _, configured := deploy["startCommand"]; !configured {
+			deploy["startCommand"] = "/bin/true"
+		}
+	}
 	if err := devWatchRailpackConfig(config, m); err != nil {
 		return nil, err
 	}
@@ -1999,6 +2145,22 @@ func buildArgv(m api.BuildManifest) []string {
 	}, " ")
 	goCommand, goCommandEnv := railpackGoCommand(m)
 	prepare += goCommand
+	if nextStandaloneBuild(m) {
+		// Never fails the build; see runNextStandalone.
+		prepare += " && { " + dependencyInputsHelperEnv + "=" + nextStandaloneHelperValue + " /proc/1/exe " +
+			shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + strconv.Itoa(m.AppLayerMaxMB) + " || true; }"
+	}
+	if nodeTraceBuild(m) {
+		// After the Next.js stamp, which the trace leaves to Next; never
+		// fails the build (runNodeTrace).
+		if script, err := writeNodeTraceScript(planPath, m.NodeTraceScript); err != nil {
+			fmt.Fprintf(os.Stderr, "Node dependency trace not applied: %v\n", err)
+		} else {
+			prepare += " && { " + dependencyInputsHelperEnv + "=" + nodeTraceHelperValue + " /proc/1/exe " +
+				shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + shellQuote(script) + " " +
+				shellQuote(m.StartCommand) + " " + shellQuote(m.ReleaseCommand) + " || true; }"
+		}
+	}
 	if len(m.PublicBuildURLs) > 0 || m.BuildDependencyDigest != "" {
 		prepare += " && " + dependencyInputsHelperEnv + "=" + publicBuildURLsHelperValue + " /proc/1/exe " + shellQuote(planPath)
 	}
@@ -2406,6 +2568,7 @@ func writeBuildDone(m api.BuildManifest, runErr error, logTail string, timings *
 		BuildkitVersion: buildkitVersion,
 		RailpackVersion: railpackVersion,
 		Timings:         timings,
+		BuildKitSeeded:  buildKitSeedUsed(),
 	}
 	if runErr == nil && !m.CacheExportOnly {
 		done.PublicBuildURLsSHA256 = api.PublicBuildURLsSHA256(m.PublicBuildURLs)
@@ -2974,6 +3137,7 @@ func runCharacterizationForSup(sup *Supervisor, manifest api.AppManifest) {
 		Manifest:       manifest,
 		ProvenWorker:   bootProvenWorker(),
 		FunctionRunner: bootFunctionRunner(),
+		RawTCPListener: bootRawTCPListener(),
 		AppPID:         func() int { return sup.LastAppPID() },
 		ExitStatus:     func() (int, bool) { return sup.LastExitStatus() },
 		RingBufferTail: func() string {

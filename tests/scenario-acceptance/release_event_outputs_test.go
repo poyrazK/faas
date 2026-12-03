@@ -168,7 +168,7 @@ func stageOutputAssertionRelease(t *testing.T, store *state.PgStore, policy api.
 	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "invoice-" + tag, Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 2})
 	mustOutputAssertion(t, err)
 	config := &state.DeploymentEventSubscriptionConfig{
-		MaxApp: 10, MaxAccount: 20, Subscriptions: []api.EventSubscriptionSpec{}, EventHandlerCheck: &policy,
+		Subscriptions: []api.EventSubscriptionSpec{}, EventHandlerCheck: &policy,
 	}
 	candidate, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, config), state.Deployment{
 		AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + uuid.NewString(), Status: state.DeployPending,

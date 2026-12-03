@@ -48,6 +48,7 @@ func readDeletion(ctx context.Context, db sqlc.DBTX, id string) (ObjectDeletion,
 	j.TargetProviderVersionID = r.TargetProviderVersionID
 	j.RecoveryClaimed = r.RecoveryClaimed
 	j.ProtectionRequired, j.ProtectionVerified, j.DeletionVerified = r.ProtectionRequired, r.ProtectionVerified, r.DeletionVerified
+	j.ProtectionDeferral = lifecycleProtectionDeferralFromSQL(r.ProtectionReason, r.ObservedAt, r.RetainUntil)
 	if r.LifecycleScanID.Valid {
 		var binding ObjectLifecycleDeletionBinding
 		if e = json.Unmarshal(r.LifecycleBinding, &binding); e != nil || !validLifecycleDeletionBinding(&binding, j.Selector) || binding.ScanID != pgUUIDString(r.LifecycleScanID) {
@@ -59,6 +60,18 @@ func readDeletion(ctx context.Context, db sqlc.DBTX, id string) (ObjectDeletion,
 		return ObjectDeletion{}, ErrConflict
 	}
 	return j, nil
+}
+
+func lifecycleProtectionDeferralFromSQL(reason string, observed, until pgtype.Timestamptz) *api.ObjectLifecycleProtectionDeferral {
+	if reason == "" || !observed.Valid {
+		return nil
+	}
+	deferral := &api.ObjectLifecycleProtectionDeferral{Reason: reason, ObservedAt: observed.Time.UTC()}
+	if until.Valid {
+		deadline := until.Time.UTC()
+		deferral.RetainUntil = &deadline
+	}
+	return deferral
 }
 func saveDeletion(ctx context.Context, db sqlc.DBTX, j ObjectDeletion) error {
 	baseline, e := json.Marshal(append([]string{}, j.Baseline...))
@@ -166,7 +179,7 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		return ObjectDeletion{}, false, errors.Join(ErrConflict, ErrObjectBucketBusy)
 	}
 	if fenced {
-		return ObjectDeletion{}, false, ErrConflict
+		return ObjectDeletion{}, false, errors.Join(ErrConflict, ErrObjectBucketTransition)
 	}
 	now, e := q.ObjectVersioningNow(ctx, tx)
 	if e != nil {
@@ -182,6 +195,9 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		}
 	}
 	if !immutableDeletion(j) && ready.Versions.Bool && (!versionAdmissionMode(snapshot, j.BucketID) || j.ProviderStatus == "") {
+		if objectVersioningTransitionActive(v) {
+			return ObjectDeletion{}, false, errors.Join(ErrConflict, ErrObjectBucketTransition)
+		}
 		return ObjectDeletion{}, false, ErrConflict
 	}
 	if j.Selector == "" && j.ProviderStatus != "" && !nativeGCSDeletionStatus(j.ProviderStatus) {
@@ -319,6 +335,17 @@ func (s *PgStore) FinishObjectDeletion(ctx context.Context, result ObjectDeletio
 		out, e := finishDeletion(j, result, now)
 		if e != nil {
 			return j, e
+		}
+		if deferral := out.ProtectionDeferral; deferral != nil {
+			var retainUntil pgtype.Timestamptz
+			if deferral.RetainUntil != nil {
+				retainUntil = objectUsageTime(*deferral.RetainUntil)
+			}
+			if e = sqlc.New().ObjectLifecycleProtectionDeferralInsert(ctx, tx, sqlc.ObjectLifecycleProtectionDeferralInsertParams{
+				DeletionID: mustPgUUID(out.ID), Reason: deferral.Reason, ObservedAt: objectUsageTime(deferral.ObservedAt), RetainUntil: retainUntil,
+			}); e != nil {
+				return j, mapErr(e)
+			}
 		}
 		if out.State == "failed" && j.ReservedBytes > 0 {
 			e = sqlc.New().ObjectUsageGrantIncrement(ctx, tx, sqlc.ObjectUsageGrantIncrementParams{BucketID: mustPgUUID(j.BucketID), GrantedBytes: -j.ReservedBytes, GrantedKeys: -1})

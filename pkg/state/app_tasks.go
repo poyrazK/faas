@@ -22,10 +22,21 @@ const (
 	AppTaskKindManual  AppTaskKind = "manual"
 	AppTaskKindRelease AppTaskKind = "release"
 	AppTaskKindCron    AppTaskKind = "cron"
+	// AppTaskKindSchema runs a migration script on demand through the
+	// reserved SQL built-in with one migration credential
+	// (ADR-20261201151132). Like a release task it is serialized per app
+	// scope and counted by the rollback guard.
+	AppTaskKindSchema AppTaskKind = "schema"
 )
 
 func (k AppTaskKind) Valid() bool {
-	return k == AppTaskKindManual || k == AppTaskKindRelease || k == AppTaskKindCron
+	return k == AppTaskKindManual || k == AppTaskKindRelease || k == AppTaskKindCron || k == AppTaskKindSchema
+}
+
+// ChangesSchema reports a task that receives migration credentials and is
+// serialized and counted as a database change: release and schema tasks.
+func (k AppTaskKind) ChangesSchema() bool {
+	return k == AppTaskKindRelease || k == AppTaskKindSchema
 }
 
 // AppTaskStatus is the durable scheduler lifecycle from ADR-230.
@@ -95,6 +106,10 @@ type AppTask struct {
 	FinishedAt           *time.Time
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	// RunLimit is the account's concurrency cap the task was admitted under
+	// (ADR-230): it starts only while fewer than RunLimit of the account's
+	// capped tasks are restoring or running. Nil is not gated.
+	RunLimit *int
 }
 
 const (
@@ -108,28 +123,41 @@ const (
 // CreateAppTaskParams is already-resolved app-task intent. Scope, artifact
 // key, and image digest are copied atomically from DeploymentID by the store.
 type CreateAppTaskParams struct {
-	promotionMigrationID  string
-	RequireLiveDeployment bool                    // Explicit binding probes and smoke callers must remain live at atomic admission.
-	BindingVerification   *BindingVerificationPin // Internal admission metadata, never caller-selected.
-	FailureRules          *workpolicy.FailureRules
-	Interactive           *AppTaskInteractive // ADR-1037; nil for batch tasks.
-	OccurrenceID          string
-	StartDeadlineAt       *time.Time
-	AccountID             string
-	AppID                 string
-	ExclusiveOperationID  string
-	ExclusiveGeneration   int64
-	DeploymentID          string
-	CronID                string
-	ScheduledFor          *time.Time
-	Kind                  AppTaskKind
-	Command               []string
-	CommandShell          bool
-	TimeoutSeconds        int
-	MaxOutputBytes        int
-	RetryMax              int
-	RetryBackoffSeconds   int
-	CreatedAt             time.Time
+	ReleaseApprovalPolicyUpdatedAt *time.Time // The policy revision used to evaluate pre-command approval.
+	promotionMigrationID           string
+	RequireLiveDeployment          bool                    // Explicit binding probes and smoke callers must remain live at atomic admission.
+	BindingVerification            *BindingVerificationPin // Internal admission metadata, never caller-selected.
+	FailureRules                   *workpolicy.FailureRules
+	Interactive                    *AppTaskInteractive // ADR-1037; nil for batch tasks.
+	OccurrenceID                   string
+	StartDeadlineAt                *time.Time
+	AccountID                      string
+	AppID                          string
+	ExclusiveOperationID           string
+	ExclusiveGeneration            int64
+	DeploymentID                   string
+	CronID                         string
+	ScheduledFor                   *time.Time
+	Kind                           AppTaskKind
+	Command                        []string
+	CommandShell                   bool
+	TimeoutSeconds                 int
+	MaxOutputBytes                 int
+	RetryMax                       int
+	RetryBackoffSeconds            int
+	CreatedAt                      time.Time
+	// CapActiveTasks limits the account's own manual tasks running at once to
+	// MaxActiveTasks (0 refuses every one). A batch command
+	// (api.AppTaskWaitsForSlot) is admitted while fewer than MaxActiveTasks +
+	// MaxQueuedTasks are queued, restoring or running and waits queued for a
+	// slot; a session is admitted only while fewer than MaxActiveTasks are.
+	// Platform probe commands (api.AppTaskCountsTowardConcurrency) neither
+	// count nor are capped. The count and the insert are serialized per
+	// account.
+	CapActiveTasks bool
+	MaxActiveTasks int
+	MaxQueuedTasks int
+	runLimit       int // set by the store on a capped admission
 }
 
 // CompleteAppTaskParams is the scheduler-owned terminal compare-and-swap.
@@ -146,7 +174,10 @@ type CompleteAppTaskParams struct {
 	FailureCode     *string
 	FailureMessage  *string
 	OutcomeCode     string
-	FinishedAt      time.Time
+	// DataAPIInspectionProtocol is scheduler-owned dispatch evidence. Zero
+	// means no protocol provenance was recorded; it is not supplied by a guest.
+	DataAPIInspectionProtocol uint16
+	FinishedAt                time.Time
 }
 
 // AppTaskSweepResult reports recovery work. Restoring tasks are safe to
@@ -158,7 +189,9 @@ type AppTaskSweepResult struct {
 }
 
 var (
-	ErrAppTaskInvalid               = errors.New("state: invalid app task")
+	ErrAppTaskInvalid = errors.New("state: invalid app task")
+	// ErrAppTaskConcurrencyLimit is wrapped by *AppTaskConcurrencyError.
+	ErrAppTaskConcurrencyLimit      = errors.New("state: app task concurrency limit reached")
 	ErrAppTaskDeploymentUnavailable = errors.New("state: app task deployment artifact is unavailable")
 	ErrAppTaskLeaseLost             = errors.New("state: app task lease lost")
 	ErrAppTaskCancellationPending   = errors.New("state: app task cancellation is pending")
@@ -192,6 +225,25 @@ type AppTaskStore interface {
 	CountActiveCronAppTasks(ctx context.Context, cronID string) (int, error)
 	ListCronAppTaskRuns(ctx context.Context, cronID string, limit int, before string) ([]AppTask, error)
 	ListAppTasksByExclusiveOperation(ctx context.Context, accountID, operationID string) ([]AppTask, error)
+}
+
+// NodeScopedAppTaskClaimer claims only tasks whose app a schedd on nodeID may
+// place: apps it owns and unowned apps. Placement refuses an app owned by
+// another node, so an unscoped claim on a multi-node fleet failed such tasks
+// before any command ran. An empty nodeID claims any app.
+type NodeScopedAppTaskClaimer interface {
+	ClaimNextAppTaskForNode(ctx context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error)
+}
+
+// AppTaskCapacityDeferrer returns a release command whose placement node
+// budgets refused to the queue (ADR-20261029103512 amendment 3). The wait is
+// measured from the task's first such refusal: inside maxWait the restoring
+// lease is released, the task is queued until retryAt and deferred is true;
+// once the wait is over deferred is false and the task is unchanged, so the
+// caller fails it. A task that is not a release command is never deferred. A
+// lost lease or a requested cancellation yields ErrAppTaskLeaseLost.
+type AppTaskCapacityDeferrer interface {
+	DeferAppTaskForCapacity(ctx context.Context, taskID, leaseToken string, at, retryAt time.Time, maxWait time.Duration) (waitStartedAt time.Time, deferred bool, err error)
 }
 
 // ScheduledCronOccurrenceStore creates one command-cron occurrence and its
@@ -257,6 +309,13 @@ func resolveCreateAppTask(params CreateAppTaskParams) (CreateAppTaskParams, erro
 	}
 	if err := validateAppTaskCommand(params.Command); err != nil {
 		return CreateAppTaskParams{}, err
+	}
+	// ADR-20261201151132: a schema task runs only the SQL built-in, without a
+	// tty, and the SQL built-in runs only as a schema task, because the task
+	// receives a migration credential.
+	if (params.Kind == AppTaskKindSchema) != api.IsAppTaskSQLCommand(params.Command) ||
+		params.Kind == AppTaskKindSchema && (params.Interactive == nil || !api.ValidAppTaskSQLCommand(params.Command, params.CommandShell, true, params.Interactive.TTY)) {
+		return CreateAppTaskParams{}, fmt.Errorf("%w: schema tasks run only the interactive SQL built-in", ErrAppTaskInvalid)
 	}
 	if params.CommandShell && len(params.Command) != 1 {
 		return CreateAppTaskParams{}, fmt.Errorf("%w: shell commands must be stored as one command string", ErrAppTaskInvalid)
@@ -432,6 +491,7 @@ func cloneAppTask(task AppTask) AppTask {
 	task.FailureRules = workpolicy.Clone(task.FailureRules)
 	task.WorkDecision = workpolicy.Clone(task.WorkDecision)
 	task.StartDeadlineAt = cloneAppTaskTimePtr(task.StartDeadlineAt)
+	task.RunLimit = cloneAppTaskIntPtr(task.RunLimit)
 	task.Command = append([]string(nil), task.Command...)
 	task.ScheduledFor = cloneAppTaskTimePtr(task.ScheduledFor)
 	task.RetryAt = cloneAppTaskTimePtr(task.RetryAt)
@@ -469,4 +529,64 @@ func cloneAppTaskTimePtr(value *time.Time) *time.Time {
 	}
 	copyValue := *value
 	return &copyValue
+}
+
+// AppTaskConcurrencyError refuses a manual task at its admission limit;
+// Active is the account's counted tasks queued, restoring or running.
+// Session reports a session refused at MaxActiveTasks while batch commands
+// could still queue.
+type AppTaskConcurrencyError struct {
+	Limit, Active int
+	Session       bool
+}
+
+func (e *AppTaskConcurrencyError) Error() string {
+	return fmt.Sprintf("%v: %d active, limit %d", ErrAppTaskConcurrencyLimit, e.Active, e.Limit)
+}
+
+func (e *AppTaskConcurrencyError) Unwrap() error { return ErrAppTaskConcurrencyLimit }
+
+// capsAppTaskConcurrency reports whether params is a manual task the
+// account's concurrency cap applies to.
+func capsAppTaskConcurrency(params CreateAppTaskParams) bool {
+	return params.CapActiveTasks && params.Kind == AppTaskKindManual &&
+		params.BindingVerification == nil && !params.RequireLiveDeployment &&
+		api.AppTaskCountsTowardConcurrency(params.Command)
+}
+
+// appTaskAdmissionLimit is how many counted tasks the account may have
+// queued, restoring or running for params to be admitted.
+func appTaskAdmissionLimit(params CreateAppTaskParams) (limit int, session bool) {
+	if params.MaxActiveTasks <= 0 {
+		return 0, false
+	}
+	queued := max(params.MaxQueuedTasks, 0)
+	if api.AppTaskWaitsForSlot(params.Command, params.Interactive != nil) {
+		return params.MaxActiveTasks + queued, false
+	}
+	return params.MaxActiveTasks, queued > 0
+}
+
+// admitCappedAppTask refuses params at its limit, else stamps the run limit
+// the claim gates it on.
+func admitCappedAppTask(params *CreateAppTaskParams, active int) error {
+	limit, session := appTaskAdmissionLimit(*params)
+	if active >= limit {
+		return &AppTaskConcurrencyError{Limit: limit, Active: active, Session: session}
+	}
+	params.runLimit = params.MaxActiveTasks
+	return nil
+}
+
+// countsTowardAppTaskConcurrency reports whether an existing task holds one
+// of the account's concurrency slots.
+func countsTowardAppTaskConcurrency(task AppTask) bool {
+	if task.Kind != AppTaskKindManual || !api.AppTaskCountsTowardConcurrency(task.Command) {
+		return false
+	}
+	switch task.Status {
+	case AppTaskQueued, AppTaskRestoring, AppTaskRunning:
+		return true
+	}
+	return false
 }

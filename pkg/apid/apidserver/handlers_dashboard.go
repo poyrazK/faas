@@ -315,6 +315,9 @@ func (s *server) dashboardHandler(log *slog.Logger) http.HandlerFunc {
 			s.renderAppDetail(w, r, log, acct, slug)
 		case path == "/dashboard/usage":
 			s.renderUsage(w, r, log, acct)
+		case path == "/dashboard/account/health":
+			// ADR-20261112210000 — customer account health.
+			s.renderAccountHealth(w, r, log, acct)
 		case path == "/dashboard/billing":
 			s.renderBilling(w, r, log, acct)
 		case path == "/dashboard/upgrade":
@@ -448,10 +451,12 @@ func (s *server) renderIndex(w http.ResponseWriter, r *http.Request, log *slog.L
 	limits := api.MustLimitsFor(acct.Plan)
 	av := dashboardAccountView(view, appCount)
 	page := dashboard.Page{Title: "Overview", Body: "index", Account: av, Data: dashboard.IndexData{
+		RunPipelines:       s.executionAPIEnabled,
 		DeployedAppCount:   av.AppCount,
 		DeveloperAppCount:  developerAppCount,
 		DeveloperAppsLimit: limits.DeveloperApps,
 		Plan:               string(acct.Plan),
+		Attention:          s.accountAttention(acct),
 	}}
 	if err := dashboard.Render(w, log, httpsec.NonceFromContext(r.Context()), page); err != nil {
 		renderProblem(w, log, err)
@@ -1211,7 +1216,9 @@ func (s *server) fetchDashboardAlerts(ctx context.Context, log *slog.Logger, acc
 	now := time.Now().UTC()
 	for i := range rules {
 		rule := rules[i]
-		if rule.AppID != "" && rule.AppID != app.ID {
+		// A stage's rules belong to the stage (ADR-20261104120000), not
+		// to the app's production page.
+		if (rule.AppID != "" && rule.AppID != app.ID) || rule.EnvironmentID != "" {
 			continue
 		}
 		item := dashboard.AlertItem{Rule: rule}
@@ -1323,6 +1330,9 @@ func (s *server) fetchDashboardPresets(ctx context.Context, log *slog.Logger, ac
 	// marginal but keeps the hot path tight.
 	rulesByApp := make(map[string][]state.AlertRule, 3)
 	for _, r := range allRules {
+		if r.EnvironmentID != "" {
+			continue // a stage's rule does not enable production's preset
+		}
 		rulesByApp[r.AppID] = append(rulesByApp[r.AppID], r)
 	}
 	out := make([]dashboard.AlertPresetItem, 0, len(rows))
@@ -1599,6 +1609,12 @@ func (s *server) renderBilling(w http.ResponseWriter, r *http.Request, log *slog
 		} else {
 			overageCents = saturatingAddCents(overageCents, storageCents)
 		}
+		// And the managed PostgreSQL overage charge (billing review 2026-11-13).
+		if databaseCents, err := meter.SpendCapManagedPostgresCents(ctx, s.store, acct.ID, time.Now()); err != nil {
+			log.Warn("dashboard renderBilling: managed postgres charge", "account_id", acct.ID, "err", err)
+		} else {
+			overageCents = saturatingAddCents(overageCents, databaseCents)
+		}
 	}
 	var overageRatio float64
 	if capOK && capCents > 0 && overageCents > 0 {
@@ -1853,6 +1869,8 @@ func (s *server) renderAccount(w http.ResponseWriter, r *http.Request, log *slog
 		appCount = 0
 	}
 	data := dashboard.AccountData{
+		ReferralsEnabled:          s.sales.Enabled(),
+		SalesEnabled:              s.isSalesMember(acct),
 		Keys:                      keyItems,
 		ShowDelete:                view.Status != state.AccountDeletedPending,
 		ShowDeleteManagedPostgres: api.AccountDeletionManagedPostgresEnabled(acct.ID),
@@ -1950,6 +1968,11 @@ func (s *server) renderAccount(w http.ResponseWriter, r *http.Request, log *slog
 		MaxAge:   int(middleware.DefaultCSRFTTL.Seconds()),
 	})
 	data.PlanConfirmToken = planTok
+	if err := s.fillAccountProfileForms(w, r, acct, &data); err != nil {
+		log.Error("dashboard renderAccount: account forms", "err", err, "account_id", view.ID)
+		renderProblem(w, log, err)
+		return
+	}
 	// Wire to .Data.ConnectGithubConfirmToken in account.html; the
 	// form action is /dashboard/install/connect (handlers_oauth_code_callback.go).
 	data.ConnectGithubConfirmToken = connectGithubTok
@@ -1996,6 +2019,9 @@ func (s *server) renderAccount(w http.ResponseWriter, r *http.Request, log *slog
 		if acct.Plan != api.PlanFree {
 			data.FlashSurface += " " + restoreSubscriptionNotice
 		}
+	}
+	if flash := accountFlowFlash(r); flash != "" {
+		data.FlashSurface = flash
 	}
 	switch r.URL.Query().Get("key_revoked") {
 	case "1":
@@ -2105,7 +2131,8 @@ func dashboardAccountView(acct state.Account, appCount int) *dashboard.AccountVi
 		Plan:                       string(acct.Plan),
 		AppCount:                   n,
 		EmailVerified:              acct.EmailVerified(),
-		EmailVerificationGraceEnds: acct.CreatedAt.Add(emailVerificationGrace).UTC().Format("2006-01-02"),
+		EmailVerificationGraceEnds: verificationDeadline(acct).UTC().Format("2006-01-02"),
+		LegalNotice:                legalChangeNotice(),
 	}
 }
 
@@ -2718,6 +2745,7 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 		Org:         dashboardOrgItem(r.Context(), log, s.store, org, callerRole),
 		CallersRole: string(callerRole),
 	}
+	data.MultipleOwners = callerRole == state.OrgRoleOwner && s.multipleOwnersOn(acct.ID, org)
 
 	// Members (best-effort — log + continue on failure).
 	members, err := s.store.ListOrgMembers(r.Context(), org.ID)
@@ -2752,13 +2780,18 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 			}
 		}
 		items := make([]dashboard.OrgMemberItem, 0, len(members))
+		owners := 0
 		for _, m := range members {
 			if m.RemovedAt != nil {
 				continue
 			}
+			if m.Role == state.OrgRoleOwner {
+				owners++
+			}
 			items = append(items, dashboardMembershipProjection(m, accts))
 		}
 		data.Members = items
+		data.RemovableOwners = data.MultipleOwners && owners > 1
 	}
 
 	// Invitations: cap at the first page (25 rows) — the full
@@ -2798,6 +2831,7 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 	}
 	populateOrgApps(r.Context(), log, s.store, org, &data)
 	populateOrgActivity(r.Context(), r, log, s.store, org, &data)
+	s.populateOrgGitHub(w, r.Context(), log, acct, org, callerRole, &data)
 
 	page := dashboard.Page{
 		Title:   org.Name,
@@ -3755,7 +3789,7 @@ func (s *server) renderDomainDoctor(w http.ResponseWriter, r *http.Request, log 
 			"Gregale could not complete the domain checks right now.",
 		).WithHeader("Retry-After", "30").
 			WithHint("Wait a moment, then run the domain check again.").
-			WithDocs("https://gregale.dev/docs/domains#doctor"))
+			WithDocs("https://gregale.dev/docs/domains"))
 		return
 	}
 	view := dashboard.DomainDoctorView{

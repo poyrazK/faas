@@ -23,6 +23,9 @@ type PublicRoutingInputs struct {
 }
 
 type PublicRoutingSnapshot struct {
+	CacheStageID                                                     string `json:",omitempty"`
+	CacheStageRevision                                               int64  `json:",omitempty"`
+	ReleaseExclusive                                                 bool   `json:",omitempty"`
 	AppID, AccountID, Scope                                          string
 	ReleaseRequested, ReleaseID, ReleaseDeploymentID, ReleaseVerdict string
 	ReleaseResolved                                                  bool
@@ -146,17 +149,23 @@ func (h *Handler) pinPublicRoutingPolicy(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return h.refusePublicRouting(w, r, app, "routing_encode", err, nil)
 	}
-	var frozen PublicRoutingSnapshot
-	if err := json.Unmarshal(encoded, &frozen); err != nil {
+	sealed, err := h.publicRoutingFreezes.seal(encoded)
+	if err != nil {
 		return h.refusePublicRouting(w, r, app, "routing_encode", err, nil)
 	}
+	frozen := sealed.frozen
 	h.selectPublicRoutingDeployment(r, app, inputs, &frozen)
 	if frozen.SelectedDeploymentID == "" && !inputs.Async && frozen.ReleaseVerdict != "gone" && frozen.ReleaseVerdict != "conflict" &&
 		(!frozen.RevisionChecked || frozen.RevisionAllowed) {
 		// A verified empty deployment roster is an availability condition,
 		// including a newly created app. It must not be mistaken for an
 		// unverified policy or fall through to mutable backend selection.
-		if len(frozen.Weights) == 0 && inputs.HostDeploymentID == "" && !inputs.RevisionPresent && !inputs.ResolveRelease {
+		// A project app resolves its release first; with no release member
+		// it reads the same roster, so an empty one is the same condition
+		// (prod 2026-11-15: a project app whose deploys all failed answered
+		// "could not verify this route's traffic policy" for its lifetime).
+		if len(frozen.Weights) == 0 && inputs.HostDeploymentID == "" && !inputs.RevisionPresent {
+			recordTrafficPolicyStage(r.Context(), "routing_empty_roster")
 			markTrafficPhase(r.Context(), trafficCapacity)
 			recordTrafficRefusal(r.Context(), "capacity")
 			w.Header().Set("Retry-After", "1")
@@ -176,15 +185,12 @@ func (h *Handler) pinPublicRoutingPolicy(w http.ResponseWriter, r *http.Request,
 		}
 		return h.refusePublicRouting(w, r, app, publicRoutingSelectionStage(frozen), nil, &frozen)
 	}
-	proof, err := json.Marshal(struct {
-		Base    string
-		Routing json.RawMessage
-	}{TrafficPolicyRevision(r.Context()), encoded})
+	proof, err := sealed.proof(TrafficPolicyRevision(r.Context()))
 	if err != nil {
 		return h.refusePublicRouting(w, r, app, "routing_encode", err, nil)
 	}
 	ctx := context.WithValue(r.Context(), publicRoutingSnapshotKey{}, frozen)
-	*r = *r.WithContext(context.WithValue(ctx, effectiveTrafficPolicyKey{}, policyDigest(proof)))
+	*r = *r.WithContext(context.WithValue(ctx, effectiveTrafficPolicyKey{}, proof))
 	return false
 }
 

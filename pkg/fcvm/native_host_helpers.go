@@ -108,7 +108,7 @@ func (r nativeHostHelperRecord) validate(owner nativeLaunchRecord) error {
 		if err := s.Validate(); err != nil {
 			return err
 		}
-		if !owner.Authorized || owner.Lease.Networkless || s.Generation != owner.Generation || s.BootID != owner.KernelBootID || s.PID != owner.PID || s.StartTime != owner.StartTime || s.UID != owner.Lease.UID || s.GID != owner.Lease.GID || r.Launch.Authorized && !r.JailDevice.InputsClosed || r.Launch.ResourcesRemoved && !r.JailDevice.InputsClosed {
+		if !owner.Authorized || owner.Lease.Networkless != (s.Version == 2) || s.Generation != owner.Generation || s.BootID != owner.KernelBootID || s.PID != owner.PID || s.StartTime != owner.StartTime || s.UID != owner.Lease.UID || s.GID != owner.Lease.GID || r.Launch.Authorized && !r.JailDevice.InputsClosed || r.Launch.ResourcesRemoved && !r.JailDevice.InputsClosed {
 			return errors.New("native helper: original jail device or input retirement authority changed")
 		}
 		if r.JailDevice.Receipt != nil {
@@ -159,6 +159,9 @@ type nativeHostHelperJournal struct {
 	writeValue func(string, nativeHostHelperRecord) error
 	purpose    nativeHostHelperPurpose
 	deviceRoot string
+	// deviceTimings, when set, receives where the jail device setup spent its
+	// wall clock (bindTunTimings). Observation only; nil for every other helper.
+	deviceTimings *nativeDeviceTimings
 	// Only the full native capture producer uses this while retaining its
 	// original physical lock through helper join and source FD closure.
 	lockedOwner     *nativeLaunchRecord
@@ -323,7 +326,9 @@ func (j *nativeHostHelperJournal) launch(ctx context.Context, expected nativeLau
 	var deviceInputs nativeJailDeviceInputs
 	var snapshotInputs *nativeSnapshotOutputInputs
 	if deviceCommand {
+		prepareStart := time.Now()
 		deviceInputs, err = j.prepareDeviceInputs(ctx, owner)
+		j.deviceTimings.notePrepare(prepareStart, deviceInputs)
 		if deviceInputs != nil {
 			defer func() { err = errors.Join(err, deviceInputs.Close()) }()
 		}
@@ -747,7 +752,7 @@ func validateNativeHostHelperAuthority(owner nativeLaunchRecord, purpose nativeH
 		}
 		return errors.New("native helper: cleanup command exceeds the original lease")
 	case nativeHostHelperJailDevices:
-		if owner.Revoked || !owner.Authorized || owner.Lease.Networkless || hasInput || !slices.Equal(argv, []string{"vmmd-host-helper", "--launch-jail-device-setup", "3"}) {
+		if owner.Revoked || !owner.Authorized || hasInput || !slices.Equal(argv, []string{"vmmd-host-helper", "--launch-jail-device-setup", "3"}) {
 			return errors.New("native jail device setup: command lacks original authorized lease")
 		}
 	case nativeHostHelperSnapshotOutputs:

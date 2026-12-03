@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/eventcontract"
 )
 
 var (
@@ -30,6 +31,11 @@ type ObjectNotificationSnapshot struct {
 	BucketRegion   string                     `json:"bucket_region"`
 	QueueBindingID string                     `json:"queue_binding_id,omitempty"`
 	RetryPolicy    json.RawMessage            `json:"retry_policy,omitempty"`
+	// DeploymentScope and EnvironmentID are the bucket's stage; a function
+	// target runs as that stage's work (ADR-20261104120000 amendment
+	// 2026-11-16). Empty is production.
+	DeploymentScope string `json:"deployment_scope,omitempty"`
+	EnvironmentID   string `json:"environment_id,omitempty"`
 }
 
 func cloneObjectNotificationSnapshot(s ObjectNotificationSnapshot) ObjectNotificationSnapshot {
@@ -46,13 +52,25 @@ func notificationTarget(r api.ObjectNotificationRule, b ObjectBucket) (api.Objec
 	return t, nil
 }
 
+// objectNotificationProducer is the producer a bucket's events carry: its
+// app, whose company bounds where they may go (ADR-20261025211616).
+func objectNotificationProducer(b ObjectBucket) string {
+	if b.AppID == "" {
+		return ""
+	}
+	return eventcontract.AppProducer(b.AppID)
+}
+
 func notificationEntitled(plan api.Plan, kind string) bool {
 	l, ok := api.LimitsFor(plan)
 	return ok && (kind == "queue" && l.MaxQueueDepth > 0 || kind == "function" && l.AsyncInvokeAllowed)
 }
 
-func notificationRecipients(b ObjectBucket, p api.ObjectBucketNotifications, typ string, d api.ObjectStorageEvent, queue func(api.ObjectNotificationTarget) (string, []byte, error)) ([]PublishedEventRecipient, error) {
+func notificationRecipients(b ObjectBucket, env notificationEnvironment, p api.ObjectBucketNotifications, typ string, d api.ObjectStorageEvent, queue func(api.ObjectNotificationTarget, notificationEnvironment) (QueueBinding, error)) ([]PublishedEventRecipient, error) {
 	out := []PublishedEventRecipient{}
+	if env.Gone {
+		return out, nil
+	}
 	for _, r := range p.Rules {
 		if !api.MatchObjectNotification(r, typ, d) {
 			continue
@@ -61,17 +79,25 @@ func notificationRecipients(b ObjectBucket, p api.ObjectBucketNotifications, typ
 		if err != nil {
 			return nil, err
 		}
-		s := ObjectNotificationSnapshot{Rule: r, BucketName: b.Name, BucketRegion: b.Region}
+		s := ObjectNotificationSnapshot{Rule: r, BucketName: b.Name, BucketRegion: b.Region, DeploymentScope: env.Scope, EnvironmentID: env.ID}
 		if t.Kind == "queue" {
-			s.QueueBindingID, s.RetryPolicy, err = queue(t)
+			var binding QueueBinding
+			binding, err = queue(t, env)
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return nil, err
 			}
+			s.QueueBindingID, s.RetryPolicy = binding.ID, bytes.Clone(binding.RetryPolicyJSON)
 		}
 		identity, _ := json.Marshal([]string{b.ID, strconv.FormatInt(p.Revision, 10), r.ID})
 		out = append(out, PublishedEventRecipient{ID: uuid.NewSHA1(uuid.NameSpaceURL, identity).String(), AccountID: b.AccountID, AppID: t.AppID, Source: api.ObjectEventSource, Type: typ, Filter: json.RawMessage("{}"), WorkSnapshotCaptured: true, ObjectNotification: &s})
 	}
 	return out, nil
+}
+
+// The captured binding identity, including its immutable environment, owns
+// delivery. A rename or another environment's same-name queue cannot redirect it.
+func notificationCapturedQueue(b QueueBinding, t api.ObjectNotificationTarget) bool {
+	return b.ID != "" && notificationSameIdentity(b.AccountID, t.AccountID) && notificationSameIdentity(b.AppID, t.AppID) && b.Enabled && b.RetiredAt == nil
 }
 
 func validateNotificationInvocation(in Invocation, s ObjectNotificationSnapshot) (api.ObjectNotificationTarget, error) {

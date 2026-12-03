@@ -78,6 +78,10 @@ type ProjectEnvironmentCloneObjectBucket struct {
 	VersioningEnabled bool                                       `json:"versioning_enabled"`
 	Credentials       []ProjectEnvironmentCloneObjectCredential  `json:"credentials"`
 	AccessGrants      []ProjectEnvironmentCloneObjectAccessGrant `json:"access_grants"`
+	// Notifications is the bucket's notification configuration, copied into
+	// the target paused (ADR-20261104120000 amendment 2026-11-16); nil when
+	// the bucket has none.
+	Notifications *ProjectEnvironmentCloneObjectNotifications `json:"notifications,omitempty"`
 }
 
 type ProjectEnvironmentCloneObjectCredential struct {
@@ -87,6 +91,9 @@ type ProjectEnvironmentCloneObjectCredential struct {
 	ManagedAppID  string `json:"managed_app_id"`
 	ManagedScope  string `json:"managed_scope"`
 	ManagedPrefix string `json:"managed_prefix"`
+	// KeyPrefix is the binding's object key scope (ADR-20261106114500); a
+	// clone's copy keeps it, so a clone never widens a scoped key.
+	KeyPrefix string `json:"key_prefix,omitempty"`
 }
 
 type ProjectEnvironmentCloneObjectAccessGrant struct {

@@ -4,10 +4,13 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/sourcecontext"
@@ -246,6 +249,12 @@ func readTarballFilesAtRoot(path, sourceRoot string, entryNames ...string) map[s
 		}
 		// The first entry with a name decides it, as before.
 		delete(needles, name)
+		// An in-archive link has no body here; the build guest resolves it.
+		// Reading it as an empty file made a linked package.json look
+		// invalid (ADR-20261029103512 accepts in-archive links).
+		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
+			continue
+		}
 		// Cap read. io.LimitReader silently truncates at N; we use
 		// ReadAll with a hard cap so a 1 GB file doesn't OOM the
 		// build goroutine.
@@ -346,29 +355,63 @@ func versionFromPackageJSONNode(body string) string {
 // string after the equals sign, with quotes stripped.
 var pyprojectRequiresRe = regexp.MustCompile(`(?i)requires-python\s*=\s*["']([^"']+)["']`)
 
-// versionFromPyprojectRequires parses the bare string version.
-// We do NOT parse the full PEP 508 spec — a strict "==3.13" pin
-// is reported as a best-effort because the build pipeline never
-// reads this value.
+// PythonBuildDefault is the Python minor the build installs when a source
+// pins no version (sharedruntime's python313 default; a sharedruntime test
+// keeps the two in step).
+const PythonBuildDefault = "3.13"
+
+// versionFromPyprojectRequires reports the Python a requires-python
+// constraint will run: an exact pin's version, or the build default when a
+// lower bound allows it. The build never reads requires-python, so reporting
+// the lower bound named a Python the app does not get: ">=3.12" printed 3.12
+// while the app ran 3.13 (Hunt 32 H32-9). Upper bounds and exclusions alone
+// name no version.
 func versionFromPyprojectRequires(body string) string {
 	m := pyprojectRequiresRe.FindStringSubmatch(body)
 	if m == nil {
 		return ""
 	}
 	val := strings.TrimSpace(m[1])
-	for _, op := range []string{">=", "<=", "==", "!=", ">", "<", "~=", "^", "="} {
-		if strings.HasPrefix(val, op) {
-			val = strings.TrimPrefix(val, op)
-			break
-		}
-	}
-	val = strings.TrimSpace(val)
 	// PEP 508 allows things like "3.11.0,<3.13" — we take the
 	// first comma-separated token, then normalize.
 	if comma := strings.Index(val, ","); comma >= 0 {
 		val = strings.TrimSpace(val[:comma])
 	}
-	return normalizePythonVersion(val)
+	op := ""
+	for _, candidate := range []string{">=", "<=", "==", "!=", "~=", ">", "<", "^", "="} {
+		if strings.HasPrefix(val, candidate) {
+			op, val = candidate, strings.TrimSpace(strings.TrimPrefix(val, candidate))
+			break
+		}
+	}
+	version := normalizePythonVersion(val)
+	switch op {
+	case "", "==", "=":
+		return version
+	case ">=", ">", "~=", "^":
+		if version != "" && pythonMinorAtMost(version, PythonBuildDefault) {
+			return PythonBuildDefault
+		}
+	}
+	return ""
+}
+
+// pythonMinorAtMost reports whether version's major.minor is at most
+// limit's.
+func pythonMinorAtMost(version, limit string) bool {
+	vMajor, vMinor, ok1 := pythonMajorMinor(version)
+	lMajor, lMinor, ok2 := pythonMajorMinor(limit)
+	return ok1 && ok2 && (vMajor < lMajor || vMajor == lMajor && vMinor <= lMinor)
+}
+
+func pythonMajorMinor(version string) (int, int, bool) {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	return major, minor, err1 == nil && err2 == nil
 }
 
 // goModDirectiveRe matches the leading "go X.Y" or "go X.Y.Z"
@@ -383,4 +426,39 @@ func versionFromGoModDirective(body string) string {
 		return ""
 	}
 	return m[1]
+}
+
+// NodePackageJSONProblemAtRoot reports why the source's package.json cannot
+// be parsed, or "" when it parses or is absent (or larger than the marker
+// read cap, which the build then judges). Railpack builds an invalid
+// package.json into an image with no app layer and the deploy then failed
+// with an internal "runtime base does not match the build artifact" error
+// blamed on the platform (prod 2026-11-23).
+//
+// A leading UTF-8 byte order mark is a problem: npm strips it, but
+// Railpack's hujson reader rejects it and the build exports an empty image
+// (prod 2026-11-24). Comments and trailing commas are not: hujson and Bun
+// accept them, so they are blanked out first (see lenientJSON), keeping byte
+// offsets so the reported line stays right.
+func NodePackageJSONProblemAtRoot(path, sourceRoot string) string {
+	raw, ok := readTarballFilesAtRoot(path, sourceRoot, "package.json")["package.json"]
+	if !ok {
+		return ""
+	}
+	// builderd appends "; fix the file and deploy again" to the problem.
+	if strings.HasPrefix(raw, "\xef\xbb\xbf") {
+		return "package.json starts with a UTF-8 byte order mark (BOM), which the build cannot read (save it as UTF-8 without a BOM)"
+	}
+	raw = lenientJSON(raw)
+	var v map[string]any
+	err := json.Unmarshal([]byte(raw), &v)
+	if err == nil {
+		return ""
+	}
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		line := 1 + strings.Count(raw[:min(int(syntax.Offset), len(raw))], "\n")
+		return fmt.Sprintf("package.json is not valid JSON: %s (line %d)", syntax.Error(), line)
+	}
+	return "package.json is not a JSON object: " + err.Error()
 }

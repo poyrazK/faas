@@ -2,63 +2,88 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
+	"io"
 	"os"
-	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/dbguest"
 )
 
-func cmdPostgresDiagnostics(args []string) int {
-	fs := newFlagSet("postgres diagnostics", flag.ContinueOnError)
-	after := fs.String("after", "", "resume after the database ID returned as next_cursor")
-	limit := fs.Int("limit", 50, "maximum databases in this page (1-100)")
-	if err := fs.Parse(normalizePostgresAttachArgs(args)); err != nil || fs.NArg() != 1 ||
-		uuid.Validate(fs.Arg(0)) != nil || (*after != "" && uuid.Validate(*after) != nil) || *limit < 1 || *limit > 100 {
-		PrintUsage(os.Stderr, "usage: gregale postgres diagnostics ACCOUNT_ID [--cursor UUID] [--limit 1-100]", "postgres")
+func cmdPostgresDiagnose(args []string) int {
+	if len(args) != 1 {
+		PrintUsage(os.Stderr, "usage: gregale postgres diagnose DATABASE", "postgres")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	result, err := client.ListManagedPostgresAccountingDiagnostics(context.Background(), fs.Arg(0), *after, *limit)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	id, err := postgresConditions.resolveRef(ctx, client, args[0])
 	if err != nil {
-		return printErr("Could not load managed PostgreSQL accounting diagnostics", err)
+		return printErr("Could not find managed PostgreSQL database", err)
+	}
+	var report api.ManagedPostgresDiagnostics
+	if org := client.ProjectOrganization(); org != "" {
+		report, err = client.GetOrgManagedPostgresDiagnostics(ctx, org, id)
+	} else {
+		report, err = client.GetManagedPostgresDiagnostics(ctx, id)
+	}
+	if err != nil {
+		return printErr("Could not diagnose managed PostgreSQL", err)
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(result))
+		return jsonOut(writeJSON(report))
 	}
-	renderPostgresDiagnostics(result)
+	renderPostgresDiagnostics(osStdout, report)
 	return 0
 }
 
-func renderPostgresDiagnostics(page api.ManagedPostgresAccountingDiagnosticsResponse) {
-	_, _ = fmt.Fprintf(osStdout, "managed postgres accounting: %s (policy enabled: %t)\n", page.AccountID, page.PolicyEnabled)
-	for _, d := range page.Items {
-		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s  blocking=%t\n", d.DatabaseID, d.Name, d.State, d.Blocking)
-		_, _ = fmt.Fprintf(osStdout, "  accounting_root: %s; identity_known: %t\n", d.AccountingDatabaseID, d.IdentityKnown)
-		_, _ = fmt.Fprintf(osStdout, "  reasons: %s\n", strings.Join(d.Reasons, ", "))
-		_, _ = fmt.Fprintf(osStdout, "  required: %s — %s\n", formatPostgresDiagnosticTime(d.RequiredFrom), formatPostgresDiagnosticTime(d.RequiredUntil))
-		_, _ = fmt.Fprintf(osStdout, "  collected: %s — %s; observed: %s\n", formatPostgresDiagnosticTime(d.CollectedFrom), formatPostgresDiagnosticTime(d.CollectedUntil), formatPostgresObservedAt(d.ObservedAt))
-		if d.CorrectionRequiredAt != nil {
-			_, _ = fmt.Fprintf(osStdout, "  final_correction: %s (required: %s)\n", formatPostgresObservedAt(d.CorrectionObservedAt), formatPostgresObservedAt(d.CorrectionRequiredAt))
-		}
-		if d.LeaseUntil != nil {
-			_, _ = fmt.Fprintf(osStdout, "  lease_until: %s\n", formatPostgresObservedAt(d.LeaseUntil))
-		}
+func renderPostgresDiagnostics(w io.Writer, report api.ManagedPostgresDiagnostics) {
+	if report.State == dbguest.DiagnosticsParked {
+		_, _ = fmt.Fprintln(w, "Database is parked. A sample is available while it is running.")
+		return
 	}
-	if page.NextCursor != "" {
-		_, _ = fmt.Fprintf(osStdout, "next_cursor: %s\n", page.NextCursor)
+	sample := report.Sample
+	if report.State != dbguest.DiagnosticsAvailable || sample == nil {
+		_, _ = fmt.Fprintln(w, "The primary could not provide an activity sample.")
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Sampled at %s (primary)\n", formatBackupTimestamp(sample.SampledAt))
+	pressure := ""
+	if sample.Connections >= sample.ConnectionLimit {
+		pressure = " (at or above capacity)"
+	}
+	_, _ = fmt.Fprintf(w, "Connections: %d / %d ordinary slots%s\n", sample.Connections, sample.ConnectionLimit, pressure)
+	writePostgresTransactionAge(w, "Active transactions", sample.ActiveTransactions, sample.OldestActiveTransactionMS)
+	writePostgresTransactionAge(w, "Idle in transaction", sample.IdleInTransaction, sample.OldestIdleTransactionMS)
+	_, _ = fmt.Fprintf(w, "Sessions waiting on a lock: %d\n", sample.LockWaits)
+	for _, wait := range sample.BlockedSessions {
+		_, _ = fmt.Fprintf(w, "  PID %d", wait.PID)
+		if len(wait.BlockingPIDs) > 0 {
+			_, _ = fmt.Fprint(w, " blocked by")
+			for _, pid := range wait.BlockingPIDs {
+				if pid == 0 {
+					_, _ = fmt.Fprint(w, " prepared transaction")
+				} else {
+					_, _ = fmt.Fprintf(w, " PID %d", pid)
+				}
+			}
+		}
+		_, _ = fmt.Fprintln(w)
+	}
+	if int64(len(sample.BlockedSessions)) < sample.LockWaits {
+		_, _ = fmt.Fprintf(w, "  Showing %d of %d waiting sessions\n", len(sample.BlockedSessions), sample.LockWaits)
 	}
 }
 
-func formatPostgresDiagnosticTime(value *time.Time) string {
-	if value == nil || value.IsZero() {
-		return "unknown"
+func writePostgresTransactionAge(w io.Writer, label string, count, ageMS int64) {
+	_, _ = fmt.Fprintf(w, "%s: %d", label, count)
+	if count > 0 {
+		_, _ = fmt.Fprintf(w, " (oldest %s)", time.Duration(ageMS)*time.Millisecond)
 	}
-	return value.UTC().Format(time.RFC3339)
+	_, _ = fmt.Fprintln(w)
 }

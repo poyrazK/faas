@@ -1,13 +1,19 @@
 package simpleapp
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestResolveUsesStatelessDefaults(t *testing.T) {
 	got, err := Resolve(Spec{Slug: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Source != SourceDirectory || got.Port != DefaultPort || got.HealthPath != DefaultHealthPath {
+	// ADR-079 amendment 2: a source with no named health route readies on
+	// its listener.
+	if got.Source != SourceDirectory || got.Port != DefaultPort || got.HealthPath != "" || !slices.Contains(got.DefaultsApplied, "readiness=tcp-listener") {
 		t.Fatalf("defaults = %+v", got)
 	}
 	if got.ExecutionMode != "request" || !got.ScaleToZero || got.LocalStorage != LocalStorageEphemeral || got.DurableState != DurableStateExternal {
@@ -72,5 +78,26 @@ func TestResolveRejectsUnsafeInputs(t *testing.T) {
 		if _, err := Resolve(tc); err == nil {
 			t.Errorf("Resolve(%+v) succeeded, want validation error", tc)
 		}
+	}
+}
+
+// An explicit request mode is the simple plan's own mode and is no longer
+// listed as a default; any other mode is not a simple app (#6632).
+func TestResolveExecutionMode(t *testing.T) {
+	plan, err := Resolve(Spec{Slug: "demo", ExecutionMode: "request"})
+	if err != nil || plan.ExecutionMode != "request" {
+		t.Fatalf("explicit request: %+v %v", plan, err)
+	}
+	for _, d := range plan.DefaultsApplied {
+		if strings.HasPrefix(d, "execution_mode=") {
+			t.Fatalf("explicit request listed as default: %v", plan.DefaultsApplied)
+		}
+	}
+	plan, err = Resolve(Spec{Slug: "demo"})
+	if err != nil || !slices.Contains(plan.DefaultsApplied, "execution_mode=request") {
+		t.Fatalf("default request: %+v %v", plan, err)
+	}
+	if _, err := Resolve(Spec{Slug: "demo", ExecutionMode: "worker"}); err == nil {
+		t.Fatal("worker accepted as a simple app")
 	}
 }

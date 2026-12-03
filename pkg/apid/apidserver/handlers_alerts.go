@@ -34,12 +34,14 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,6 +111,10 @@ func (s *server) listAlertRules(w http.ResponseWriter, r *http.Request, acct sta
 	if !ok {
 		return
 	}
+	environmentID, ok := s.alertRuleEnvironment(w, r, app)
+	if !ok {
+		return
+	}
 	rows, err := s.store.ListAlertRulesForAccount(r.Context(), acct.ID)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not list alert rules"))
@@ -117,7 +123,7 @@ func (s *server) listAlertRules(w http.ResponseWriter, r *http.Request, acct sta
 	out := make([]api.AlertRuleResponse, 0, len(rows))
 	creator := creatorView(r, acct)
 	for _, row := range rows {
-		if row.AppID != "" && row.AppID != app.ID || row.AppID == "" && !creator {
+		if row.AppID != "" && row.AppID != app.ID || row.AppID == "" && !creator || row.EnvironmentID != environmentID {
 			continue
 		}
 		out = append(out, s.alertRuleResponseWithChannels(r.Context(), row))
@@ -167,7 +173,16 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
+	environmentID, ok := s.alertRuleEnvironment(w, r, app)
+	if !ok {
+		return
+	}
 	if prob := validateAlertRuleBody(req); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	env, prob := s.resolveAlertEnvironmentScope(r.Context(), app, req.EnvironmentScope)
+	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -176,6 +191,14 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if prob := api.ValidateRouteAlert(req.Metric, req.WindowSpec, app.ID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.managedCacheAlertProblem(r.Context(), app.ID, app.Slug, req.Metric); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := api.ValidateCronMissedRunsAlert(req.Metric, req.Comparison, req.Threshold, app.ID, environmentID); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -206,6 +229,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := validateCustomMetricAlertLabels(req.Metric, req.CustomMetricLabels); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := s.validateSyntheticCheckAlert(r.Context(), app.ID, req); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -216,6 +243,11 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if prob := s.validateSLOAlert(r.Context(), app.ID, req); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := validateAlertFailureFilter(r.Context(), s.store, state.AlertRule{AccountID: acct.ID, AppID: app.ID, EnvironmentID: environmentID,
+		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID}, true); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -231,6 +263,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if !s.checkNewStageAlertRule(w, state.AlertRule{EnvironmentID: environmentID, AppID: app.ID, Enabled: alertRuleEnabledFrom(req.Enabled),
+		Metric: state.AlertMetric(req.Metric), Comparison: state.AlertComparison(req.Comparison), Action: alertRuleActionFrom(req.Action)}) {
+		return
+	}
 	sealed, prob := sealCreateWebhook(r.Context(), req)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -241,12 +277,16 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrAlertRuleInvalid("MCP performance alerts require an app"))
 		return
 	}
-	row, err := s.store.CreateAlertRuleIfUnderQuota(r.Context(), state.AlertRule{MCPReadinessScope: req.MCPReadinessScope, MCPMinCalls: minCalls, MCPForMinutes: forMinutes,
+	writeCtx := state.WithAlertEnvironmentBinding(r.Context(), env)
+	row, err := s.store.CreateAlertRuleIfUnderQuota(writeCtx, state.AlertRule{MCPReadinessScope: req.MCPReadinessScope, MCPMinCalls: minCalls, MCPForMinutes: forMinutes,
+		EnvironmentID:                   environmentID,
 		AccountID:                       acct.ID,
 		CreatedByAccountID:              actorAccount(r, acct).ID,
 		AppID:                           app.ID,
 		Name:                            req.Name,
 		Enabled:                         alertRuleEnabledFrom(req.Enabled),
+		ObserveOnly:                     req.ObserveOnly,
+		EnvironmentScope:                req.EnvironmentScope,
 		Metric:                          state.AlertMetric(req.Metric),
 		Comparison:                      state.AlertComparison(req.Comparison),
 		Threshold:                       req.Threshold,
@@ -255,14 +295,18 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		EdgeRuleID:                      req.EdgeRuleID,
 		FailureSource:                   state.AlertFailureSource(req.FailureSource),
 		CustomMetricName:                req.CustomMetricName,
+		CustomMetricLabels:              req.CustomMetricLabels,
 		LogQuery:                        logQuery,
 		SLOID:                           req.SLOID,
 		SyntheticCheckID:                req.SyntheticCheckID,
+		JobName:                         req.JobName,
+		CronID:                          req.CronID,
 		Action:                          alertRuleActionFrom(req.Action),
 		WebhookURL:                      req.WebhookURL,
 		WebhookSecretSealed:             sealed,
 		NotifyResolved:                  req.NotifyResolved,
 		CooldownMinutes:                 alertRuleCooldownFrom(req.CooldownMinutes),
+		RecoveryConfirmationChecks:      alertRecoveryChecksFrom(req.RecoveryConfirmationChecks),
 		PostDeployRollbackWindowSeconds: alertRollbackWindowFrom(req.PostDeployRollbackWindowSeconds),
 	}, limits)
 	if err != nil {
@@ -274,6 +318,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 			s.notFound(w, "no such app")
 		case errors.Is(err, state.ErrConflict):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation, "Rule name already exists", "an alert rule with this name already exists for this app; pick a unique name"))
+		case errors.Is(err, state.ErrInvalidArgument) && env.ID != "":
+			api.WriteProblem(w, api.ErrAlertRuleInvalid("the alert environment changed; choose the current environment and retry"))
 		default:
 			api.WriteProblem(w, api.ErrCapacity("could not create alert rule"))
 		}
@@ -301,6 +347,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 	s.audit.Emit(r.Context(), "alert_rule.created", &acct.ID, map[string]any{
 		"rule_id":                             row.ID,
 		"app_id":                              row.AppID,
+		"environment_id":                      row.EnvironmentID,
 		"name":                                row.Name,
 		"metric":                              row.Metric,
 		"comparison":                          row.Comparison,
@@ -308,9 +355,12 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		"window_spec":                         row.WindowSpec,
 		"failure_source":                      row.FailureSource,
 		"custom_metric_name":                  row.CustomMetricName,
+		"custom_metric_labels":                row.CustomMetricLabels,
 		"log_query":                           row.LogQuery,
 		"slo_id":                              row.SLOID,
 		"synthetic_check_id":                  row.SyntheticCheckID,
+		"job_name":                            row.JobName,
+		"cron_id":                             row.CronID,
 		"edge_rule_id":                        row.EdgeRuleID,
 		"webhook_url":                         row.WebhookURL,
 		"enabled":                             row.Enabled,
@@ -369,7 +419,23 @@ func (s *server) getAlertRule(w http.ResponseWriter, r *http.Request, acct state
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.alertRuleResponseWithChannels(r.Context(), row))
+	response := s.alertRuleResponseWithChannels(r.Context(), row)
+	response.ObservedIncidents = row.ObservedIncidents
+	if store, ok := s.store.(state.AlertObservationCoverageStore); ok && row.ObserveOnly {
+		coverage, err := store.AlertObservationCoverage(r.Context(), row, time.Now().UTC())
+		if err != nil {
+			s.log.Warn("could not read alert observation coverage", "rule", logsanitize.Field(row.ID), "err", err)
+		} else {
+			response.ObservationCoverage = &coverage
+		}
+	}
+	evidence := row.AnomalyEvaluation
+	cooldownIsCurrent := evidence.Reason != api.AlertAnomalyNotificationCooldown || row.State == state.AlertStateFiring
+	if row.Enabled && api.IsAnomalyAlertComparison(string(row.Comparison)) &&
+		evidence.Reason != "" && evidence.EvaluatedAt.Equal(row.LastEvaluatedAt) && cooldownIsCurrent {
+		response.AnomalyEvaluation = &evidence
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // --- list deliveries -------------------------------------------------------
@@ -465,6 +531,48 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if merged.AppID != "" {
+		if prob := s.managedCacheAlertProblem(r.Context(), merged.AppID, r.PathValue("slug"), string(merged.Metric)); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
+	if prob := alertTriggerUnreachableOnUpdate(row, merged); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := validateAlertFailureFilter(r.Context(), s.store, merged, alertFailureFilterChanged(req)); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if !s.checkUpdatedStageAlertRule(w, merged) {
+		return
+	}
+	namedScope := merged.EnvironmentScope != "" && merged.EnvironmentScope != api.DefaultEnvScope
+	rebind := namedScope && req.EnvironmentScope != nil && row.EnvironmentScopeID == ""
+	scopeChanged := merged.EnvironmentScope != row.EnvironmentScope || rebind
+	if scopeChanged && !row.ObserveOnly && !merged.ObserveOnly {
+		api.WriteProblem(w, api.ErrAlertRuleInvalid("switch to Observe only to change the environment"))
+		return
+	}
+	if namedScope && row.EnvironmentScopeID == "" && merged.Enabled && !scopeChanged {
+		api.WriteProblem(w, api.ErrAlertRuleInvalid("select the environment again in Observe only before enabling the rule"))
+		return
+	}
+	var environment state.ProjectEnvironment
+	if namedScope && (scopeChanged || row.ObserveOnly && !merged.ObserveOnly) {
+		app, err := s.store.AppByID(r.Context(), row.AppID)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not resolve the alert app"))
+			return
+		}
+		var prob *api.Problem
+		environment, prob = s.resolveAlertEnvironmentScope(r.Context(), app, merged.EnvironmentScope)
+		if prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
 	if prob := s.anomalyAlertsGate(flagSubject(r, acct), string(merged.Comparison)); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -504,6 +612,11 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if row.ObserveOnly && !merged.ObserveOnly && merged.WebhookURL != "" && len(row.WebhookSecretSealed) == 0 &&
+		(req.WebhookSecret == nil || *req.WebhookSecret == "") {
+		api.WriteProblem(w, api.ErrAlertRuleInvalid("add a webhook_secret before switching to Notify"))
+		return
+	}
 	// Optional secret re-seal.
 	var sealedPtr *[]byte
 	if req.WebhookSecret != nil {
@@ -523,9 +636,13 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		}
 		sealedPtr = &sealed
 	}
-	updated, err := s.store.UpdateAlertRule(r.Context(), id, state.UpdateAlertRuleParams{MCPMinCalls: req.MCPMinCalls, MCPForMinutes: req.MCPForMinutes,
+	writeCtx := state.WithAlertEnvironmentBinding(r.Context(), environment)
+	updated, err := s.store.UpdateAlertRule(writeCtx, id, state.UpdateAlertRuleParams{MCPMinCalls: req.MCPMinCalls, MCPForMinutes: req.MCPForMinutes,
 		Name:                            req.Name,
 		Enabled:                         req.Enabled,
+		ObserveOnly:                     req.ObserveOnly,
+		EnvironmentScope:                req.EnvironmentScope,
+		ChannelIDs:                      newChannels,
 		Metric:                          ptrAlertMetric(req.Metric),
 		Comparison:                      ptrAlertComparison(req.Comparison),
 		Threshold:                       req.Threshold,
@@ -534,12 +651,19 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		WebhookURL:                      req.WebhookURL,
 		WebhookSecretSealed:             sealedPtr,
 		CooldownMinutes:                 req.CooldownMinutes,
+		RecoveryConfirmationChecks:      req.RecoveryConfirmationChecks,
 		PostDeployRollbackWindowSeconds: req.PostDeployRollbackWindowSeconds,
 		NotifyResolved:                  req.NotifyResolved,
+		JobName:                         req.JobName,
+		CronID:                          req.CronID,
 	})
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
 			s.notFound(w, "no such alert rule")
+			return
+		}
+		if errors.Is(err, state.ErrInvalidArgument) {
+			api.WriteProblem(w, api.ErrAlertRuleInvalid("the alert rule changed or the updated settings are invalid"))
 			return
 		}
 		api.WriteProblem(w, api.ErrCapacity("could not update alert rule"))
@@ -556,6 +680,12 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 	// `threshold` on either side.
 	oldMap := map[string]any{}
 	newMap := map[string]any{}
+	if req.ObserveOnly != nil {
+		oldMap["observe_only"], newMap["observe_only"] = row.ObserveOnly, updated.ObserveOnly
+	}
+	if req.EnvironmentScope != nil {
+		oldMap["environment_scope"], newMap["environment_scope"] = row.EnvironmentScope, updated.EnvironmentScope
+	}
 	if req.PostDeployRollbackWindowSeconds != nil {
 		oldMap["post_deploy_rollback_window_seconds"] = row.PostDeployRollbackWindowSeconds
 		newMap["post_deploy_rollback_window_seconds"] = updated.PostDeployRollbackWindowSeconds
@@ -600,18 +730,16 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		oldMap["cooldown_minutes"] = row.CooldownMinutes
 		newMap["cooldown_minutes"] = updated.CooldownMinutes
 	}
+	if req.RecoveryConfirmationChecks != nil {
+		oldMap["recovery_confirmation_checks"] = row.RecoveryConfirmationChecks
+		newMap["recovery_confirmation_checks"] = updated.RecoveryConfirmationChecks
+	}
 	s.audit.Emit(r.Context(), "alert_rule.updated", &acct.ID, map[string]any{
 		"rule_id": updated.ID,
 		"app_id":  updated.AppID,
 		"old":     oldMap,
 		"new":     newMap,
 	})
-	if newChannels != nil {
-		if prob := s.bindRuleChannels(r.Context(), updated, *newChannels); prob != nil {
-			api.WriteProblem(w, prob)
-			return
-		}
-	}
 	writeJSON(w, http.StatusOK, s.alertRuleResponseWithChannels(r.Context(), updated))
 }
 
@@ -748,11 +876,19 @@ func (s *server) rotateAlertRuleSecret(w http.ResponseWriter, r *http.Request, a
 // here at the pkg/api ↔ pkg/state boundary so pkg/api/alerts.go
 // stays free of the import cycle.
 func alertRuleResponse(r state.AlertRule) api.AlertRuleResponse {
+	resp := alertRuleResponseFromRow(r)
+	resp.EnvironmentID = r.EnvironmentID
+	return resp
+}
+
+func alertRuleResponseFromRow(r state.AlertRule) api.AlertRuleResponse {
 	return api.AlertRuleResponseFromRow(api.AlertRuleRow{MCPReadinessScope: r.MCPReadinessScope, MCPMinCalls: r.MCPMinCalls, MCPForMinutes: r.MCPForMinutes,
 		ID:                              r.ID,
 		AppID:                           r.AppID,
 		Name:                            r.Name,
 		Enabled:                         r.Enabled,
+		ObserveOnly:                     r.ObserveOnly,
+		EnvironmentScope:                r.EnvironmentScope,
 		Metric:                          string(r.Metric),
 		Comparison:                      string(r.Comparison),
 		Threshold:                       r.Threshold,
@@ -761,13 +897,17 @@ func alertRuleResponse(r state.AlertRule) api.AlertRuleResponse {
 		EdgeRuleID:                      r.EdgeRuleID,
 		FailureSource:                   string(r.FailureSource),
 		CustomMetricName:                r.CustomMetricName,
+		CustomMetricLabels:              r.CustomMetricLabels,
 		LogQuery:                        r.LogQuery,
 		SLOID:                           r.SLOID,
 		SyntheticCheckID:                r.SyntheticCheckID,
+		JobName:                         r.JobName,
+		CronID:                          r.CronID,
 		Action:                          string(r.Action),
 		WebhookURL:                      r.WebhookURL,
 		NotifyResolved:                  r.NotifyResolved,
 		CooldownMinutes:                 r.CooldownMinutes,
+		RecoveryConfirmationChecks:      r.RecoveryConfirmationChecks,
 		PostDeployRollbackWindowSeconds: r.PostDeployRollbackWindowSeconds,
 		State:                           string(r.State),
 		LastFiredAt:                     r.LastFiredAt,
@@ -787,6 +927,7 @@ func alertDeliveryResponse(d state.AlertDelivery) api.AlertDeliveryResponse {
 		lastErr = dashboard.FormatAlertError(lastErr)
 	}
 	return api.AlertDeliveryResponse{
+		Anomaly:          alertDeliveryAnomalyEvidence(d),
 		ReadinessEventID: d.ReadinessEventID, ReadinessDestination: d.ReadinessDestination, ReadinessFailoverReason: d.ReadinessFailoverReason,
 		ID:             d.ID,
 		RuleID:         d.RuleID,
@@ -802,6 +943,29 @@ func alertDeliveryResponse(d state.AlertDelivery) api.AlertDeliveryResponse {
 		DeliveredAt:    d.DeliveredAt,
 		IsTest:         d.IsTest,
 	}
+}
+
+func alertDeliveryAnomalyEvidence(d state.AlertDelivery) *api.AlertDeliveryAnomalyEvidence {
+	if d.IsTest || len(d.Payload) == 0 {
+		return nil
+	}
+	var saved struct {
+		api.AlertDeliveryAnomalyEvidence
+		Event string   `json:"event"`
+		Ratio *float64 `json:"ratio"` // A measured zero is valid.
+	}
+	if err := json.Unmarshal(d.Payload, &saved); err != nil || saved.Event != "alert.fired" {
+		return nil
+	}
+	if !api.IsAnomalyAlertComparison(saved.Comparison) ||
+		api.ValidateAnomalyAlertRule(saved.Metric, saved.Comparison, saved.Threshold, true) != "" ||
+		!slices.Contains(api.AllowedAlertRuleWindowSpecs, saved.Window) ||
+		saved.Baseline <= 0 || saved.BaselineDays <= 0 || saved.Ratio == nil || *saved.Ratio < 0 {
+		return nil
+	}
+	evidence := saved.AlertDeliveryAnomalyEvidence
+	evidence.Ratio = *saved.Ratio
+	return &evidence
 }
 
 // alertRuleEnabledFrom returns the create-request's enabled flag
@@ -852,6 +1016,12 @@ func alertRuleActionFrom(p *string) state.AlertAction {
 // is not released to the subject, so an operator switch turned on to test one
 // account does not open the feature to every account.
 func (s *server) alertMetricCapabilityProblem(subject platformflags.Subject, metric string) *api.Problem {
+	// Fleet signals the catalog hides (ADR-20261109153000): a customer
+	// rule on one reads an operator gauge it cannot see, stays degraded
+	// for good and takes a slot of the plan's rule limit.
+	if isOperatorOnlyAlertPreset(metric) {
+		return api.ErrAlertRuleInvalid("metric " + metric + " is an operator signal and is not available to alert rules")
+	}
 	capability, ok := api.AlertMetricCapability(metric)
 	if !ok || s.capGate == nil || s.capGate.Enabled(capability, subject) {
 		return nil
@@ -870,7 +1040,33 @@ func (s *server) anomalyAlertsGate(subject platformflags.Subject, comparison str
 	return nil
 }
 
+func alertRecoveryChecksFrom(value *int) int {
+	if value == nil {
+		return 1
+	}
+	return *value
+}
+
+func validateAlertRecoveryChecks(checks int, comparison string) *api.Problem {
+	if checks != 1 && checks != api.AnomalyReplayRecoveryChecks {
+		return api.ErrAlertRuleInvalid("recovery_confirmation_checks must be 1 or 2")
+	}
+	if checks == api.AnomalyReplayRecoveryChecks && !api.IsAnomalyAlertComparison(comparison) {
+		return api.ErrAlertRuleInvalid("two-check recovery requires a baseline comparison")
+	}
+	return nil
+}
+
 func validateAlertRuleBody(req api.CreateAlertRuleRequest) *api.Problem {
+	if p := validateAlertRecoveryChecks(alertRecoveryChecksFrom(req.RecoveryConfirmationChecks), req.Comparison); p != nil {
+		return p
+	}
+	if req.ObserveOnly && !api.IsAnomalyAlertComparison(req.Comparison) {
+		return api.ErrAlertRuleInvalid("observe_only requires a baseline comparison")
+	}
+	if p := validateAlertEnvironmentMode(req.EnvironmentScope, req.Metric, req.Comparison, req.ObserveOnly, alertRuleActionFrom(req.Action)); p != nil {
+		return p
+	}
 	if p := api.ValidateMCPReadinessAlertScope(req.Metric, req.MCPReadinessScope); p != nil {
 		return p
 	}
@@ -921,13 +1117,16 @@ func validateAlertRuleBody(req api.CreateAlertRuleRequest) *api.Problem {
 	if !api.IsFiniteFloat(req.Threshold) {
 		return api.ErrAlertRuleInvalid("threshold must be a finite number")
 	}
+	if reason := api.AlertThresholdUnreachable(req.Metric, req.Comparison, req.Threshold); reason != "" {
+		return api.ErrAlertRuleInvalid(reason)
+	}
 	if req.CooldownMinutes != nil {
 		if *req.CooldownMinutes < api.AlertRuleCooldownMinMinutes || *req.CooldownMinutes > api.AlertRuleCooldownMaxMinutes {
 			return api.ErrAlertRuleInvalid(fmt.Sprintf("cooldown_minutes must be in [%d, %d]", api.AlertRuleCooldownMinMinutes, api.AlertRuleCooldownMaxMinutes))
 		}
 	}
 	if req.WebhookURL == "" && req.WebhookSecret == "" {
-		if len(req.ChannelIDs) == 0 {
+		if len(req.ChannelIDs) == 0 && !req.ObserveOnly {
 			return api.ErrAlertRuleInvalid("set webhook_url and webhook_secret, or deliver to notification channels with channel_ids")
 		}
 		return nil // channel-only rule (ADR-749)
@@ -957,6 +1156,17 @@ func validateAlertRuleBody(req api.CreateAlertRuleRequest) *api.Problem {
 // create path. Cooldown is optional on update so a nil merge is
 // fine. Secret is also optional: nil means "don't reseal".
 func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
+	if merged.RecoveryConfirmationChecks != 0 {
+		if p := validateAlertRecoveryChecks(merged.RecoveryConfirmationChecks, string(merged.Comparison)); p != nil {
+			return p
+		}
+	}
+	if merged.ObserveOnly && !api.IsAnomalyAlertComparison(string(merged.Comparison)) {
+		return api.ErrAlertRuleInvalid("observe_only requires a baseline comparison")
+	}
+	if p := validateAlertEnvironmentMode(merged.EnvironmentScope, string(merged.Metric), string(merged.Comparison), merged.ObserveOnly, merged.Action); p != nil {
+		return p
+	}
 	if p := api.ValidateMCPReadinessAlertScope(string(merged.Metric), merged.MCPReadinessScope); p != nil {
 		return p
 	}
@@ -967,6 +1177,9 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 		return p
 	}
 	if p := api.ValidateRouteAlert(string(merged.Metric), string(merged.WindowSpec), merged.AppID); p != nil {
+		return p
+	}
+	if p := api.ValidateCronMissedRunsAlert(string(merged.Metric), string(merged.Comparison), merged.Threshold, merged.AppID, merged.EnvironmentID); p != nil {
 		return p
 	}
 	if api.IsMCPProtocolMetric(string(merged.Metric)) && merged.AppID == "" {
@@ -1043,6 +1256,19 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 	return nil
 }
 
+// alertTriggerUnreachableOnUpdate refuses a threshold that can never fire
+// only when the update changes the trigger. A rule saved before the check
+// (e.g. error_rate_pct gt 500) can still be renamed, muted or disabled.
+func alertTriggerUnreachableOnUpdate(existing, merged state.AlertRule) *api.Problem {
+	if merged.Metric == existing.Metric && merged.Comparison == existing.Comparison && merged.Threshold == existing.Threshold {
+		return nil
+	}
+	if reason := api.AlertThresholdUnreachable(string(merged.Metric), string(merged.Comparison), merged.Threshold); reason != "" {
+		return api.ErrAlertRuleInvalid(reason)
+	}
+	return nil
+}
+
 func alertMetricActionRestriction(metric string) string {
 	return api.AlertMetricActionRestriction(metric)
 }
@@ -1068,6 +1294,12 @@ func alertRuleRowForValidation(existing state.AlertRule, req api.UpdateAlertRule
 	if req.Enabled != nil {
 		merged.Enabled = *req.Enabled
 	}
+	if req.ObserveOnly != nil {
+		merged.ObserveOnly = *req.ObserveOnly
+	}
+	if req.EnvironmentScope != nil {
+		merged.EnvironmentScope = *req.EnvironmentScope
+	}
 	if req.Metric != nil {
 		merged.Metric = state.AlertMetric(*req.Metric)
 	}
@@ -1092,8 +1324,17 @@ func alertRuleRowForValidation(existing state.AlertRule, req api.UpdateAlertRule
 	if req.CooldownMinutes != nil {
 		merged.CooldownMinutes = *req.CooldownMinutes
 	}
+	if req.RecoveryConfirmationChecks != nil {
+		merged.RecoveryConfirmationChecks = *req.RecoveryConfirmationChecks
+	}
 	if req.NotifyResolved != nil {
 		merged.NotifyResolved = *req.NotifyResolved
+	}
+	if req.JobName != nil {
+		merged.JobName = *req.JobName
+	}
+	if req.CronID != nil {
+		merged.CronID = *req.CronID
 	}
 	return merged
 }
@@ -1171,14 +1412,26 @@ func alertRuleFamily(m state.AlertMetric) string {
 // that catches obvious misconfigurations. We accept the small
 // resolver-discrepancy window because the dispatcher re-validates
 // every fire using the same oci.EgressIPAllowed predicate.
+// invalidTargetURL keeps the alert_rule_invalid code callers route on, with
+// a title that fits every caller: webhook, log drain and tenant webhook
+// creation answered "Invalid alert rule" (prod 2026-11-19).
+func invalidTargetURL(reason string) *api.Problem {
+	problem := api.ErrAlertRuleInvalid(reason)
+	problem.Title = "Invalid target URL"
+	return problem
+}
+
 func resolveAndCheckEgress(c context.Context, rawURL string) *api.Problem {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return api.ErrAlertRuleInvalid("webhook_url is not a valid URL")
+		return invalidTargetURL("the URL is not valid")
 	}
 	host := u.Hostname()
 	if host == "" {
-		return api.ErrAlertRuleInvalid("webhook_url must include a host")
+		return invalidTargetURL("the URL must include a host")
+	}
+	if legacyNumericHost(host) {
+		return invalidTargetURL(fmt.Sprintf("the URL's host %s is a numeric address in a legacy form; use a hostname or a dotted IPv4 address", host))
 	}
 	// Resolve. If the host doesn't resolve at create-time we
 	// don't 403 — the customer might be staging a rule that fires
@@ -1244,4 +1497,33 @@ func ptrAlertWindowSpec(p *string) *state.AlertWindowSpec {
 	}
 	v := state.AlertWindowSpec(*p)
 	return &v
+}
+
+// legacyNumericHost reports a host that is not a canonical IP address but
+// whose last label is numeric: "2130706433", "127.1" or "0x7f000001". C
+// resolvers read these as IPv4 addresses (inet_aton) while Go's resolver
+// does not resolve them, so the egress check above saw no address and a
+// rule pointing at 127.0.0.1 was saved (production, 2026-11-09). No real
+// hostname ends in a numeric label (RFC 3696 §2) (ADR-20261110090000).
+func legacyNumericHost(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	labels := strings.Split(strings.TrimSuffix(host, "."), ".")
+	last := strings.ToLower(labels[len(labels)-1])
+	if last == "" {
+		return false
+	}
+	digits := strings.TrimPrefix(last, "0x")
+	hex := digits != last
+	if digits == "" {
+		return hex
+	}
+	for _, r := range digits {
+		if r >= '0' && r <= '9' || hex && r >= 'a' && r <= 'f' {
+			continue
+		}
+		return false
+	}
+	return true
 }

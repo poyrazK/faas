@@ -7,12 +7,15 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.egress_flow_log_entry_protocol import EgressFlowLogEntryProtocol, check_egress_flow_log_entry_protocol
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="EgressFlowLogEntry")
 
 
 @_attrs_define
 class EgressFlowLogEntry:
-    """A destination address and TCP port a tenant guest opened a new flow to."""
+    """A destination address and port a tenant guest opened a new flow to, or tried to and was blocked."""
 
     observed_at: datetime.datetime
     node: str
@@ -21,6 +24,11 @@ class EgressFlowLogEntry:
     instance_id: str
     remote_ip: str
     remote_port: int
+    protocol: EgressFlowLogEntryProtocol
+    blocked: bool
+    """The egress policy dropped this attempt."""
+    source_ip: str | Unset = UNSET
+    """The static egress address the flow left from; absent for the node's shared egress address."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +46,12 @@ class EgressFlowLogEntry:
 
         remote_port = self.remote_port
 
+        protocol: str = self.protocol
+
+        blocked = self.blocked
+
+        source_ip = self.source_ip
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -49,8 +63,12 @@ class EgressFlowLogEntry:
                 "instance_id": instance_id,
                 "remote_ip": remote_ip,
                 "remote_port": remote_port,
+                "protocol": protocol,
+                "blocked": blocked,
             }
         )
+        if source_ip is not UNSET:
+            field_dict["source_ip"] = source_ip
 
         return field_dict
 
@@ -71,6 +89,12 @@ class EgressFlowLogEntry:
 
         remote_port = d.pop("remote_port")
 
+        protocol = check_egress_flow_log_entry_protocol(d.pop("protocol"))
+
+        blocked = d.pop("blocked")
+
+        source_ip = d.pop("source_ip", UNSET)
+
         egress_flow_log_entry = cls(
             observed_at=observed_at,
             node=node,
@@ -79,6 +103,9 @@ class EgressFlowLogEntry:
             instance_id=instance_id,
             remote_ip=remote_ip,
             remote_port=remote_port,
+            protocol=protocol,
+            blocked=blocked,
+            source_ip=source_ip,
         )
 
         egress_flow_log_entry.additional_properties = d

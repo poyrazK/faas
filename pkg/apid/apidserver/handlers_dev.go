@@ -125,7 +125,14 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 	}
 	slug := devSessionSlug(acct.ID, project, req.WorkspaceID)
 	expiresAt := time.Now().UTC().Add(lease)
-	app, prob := s.buildApp(acct, api.CreateAppRequest{Slug: slug, Type: req.Type, Runtime: req.Runtime}, limits)
+	createReq := api.CreateAppRequest{Slug: slug, Type: req.Type, Runtime: req.Runtime}
+	if watch != nil {
+		// A development server needs more memory than the app's production
+		// server; the 512 MB default leaves it swapping through its first
+		// compile. An existing environment keeps its size.
+		createReq.RAMMB = api.DevWatchRAMMB(limits)
+	}
+	app, prob := s.buildApp(acct, createReq, limits)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -147,13 +154,13 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 				"Developer session shape changed", "run 'gregale dev --stop' once, then start the session again"))
 			return
 		}
-		if prob := devloop.WatchUnsupported(existing, watch); prob != nil {
+		if prob := devloop.WatchUnsupported(existing, acct.Plan, watch); prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
 		refreshed, refreshErr := s.store.RefreshDevSession(r.Context(), existing.ID, expiresAt)
 		if refreshErr != nil {
-			api.WriteProblem(w, api.ErrCapacity("refresh developer session"))
+			s.writeDevSessionRefreshError(w, existing, refreshErr)
 			return
 		}
 		s.audit.Emit(r.Context(), "dev_session.refreshed", &acct.ID, map[string]any{
@@ -162,11 +169,11 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 		s.writeDevSession(w, r, acct, refreshed, req, http.StatusOK)
 		return
 	} else if !errors.Is(err, state.ErrNotFound) {
-		api.WriteProblem(w, api.ErrCapacity("load developer session"))
+		s.writeDevSessionStoreError(w, "load developer session", slug, err)
 		return
 	}
 
-	if prob := devloop.WatchUnsupported(app, watch); prob != nil {
+	if prob := devloop.WatchUnsupported(app, acct.Plan, watch); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -181,14 +188,19 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 				api.WriteProblem(w, api.ErrPlanLimitApps(limits, quotaErr.Observed))
 			}
 		case errors.Is(err, state.ErrConflict):
-			if revived, ok := s.reviveDevSession(r, acct, slug, project, app, limits); ok {
+			revived, prob, ok := s.reviveDevSession(r, acct, slug, project, app, limits, watch)
+			if prob != nil {
+				api.WriteProblem(w, prob)
+				return
+			}
+			if ok {
 				refreshed, refreshErr := s.store.RefreshDevSession(r.Context(), revived.ID, expiresAt)
 				if refreshErr != nil {
-					api.WriteProblem(w, api.ErrCapacity("refresh developer session"))
+					s.writeDevSessionRefreshError(w, revived, refreshErr)
 					return
 				}
 				s.audit.Emit(r.Context(), "dev_session.revived", &acct.ID, map[string]any{
-					"app_id": refreshed.ID, "slug": refreshed.Slug, "project": project, "workspace_id": req.WorkspaceID,
+					"app_id": refreshed.ID, "slug": refreshed.Slug, "project": project, "workspace_id": req.WorkspaceID, "ram_mb": refreshed.RAMMB,
 				})
 				s.writeDevSession(w, r, acct, refreshed, req, http.StatusOK)
 				return
@@ -205,7 +217,7 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 			}
 			refreshed, refreshErr := s.store.RefreshDevSession(r.Context(), existing.ID, expiresAt)
 			if refreshErr != nil {
-				api.WriteProblem(w, api.ErrCapacity("refresh developer session"))
+				s.writeDevSessionRefreshError(w, existing, refreshErr)
 				return
 			}
 			s.audit.Emit(r.Context(), "dev_session.refreshed", &acct.ID, map[string]any{
@@ -214,7 +226,7 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 			s.writeDevSession(w, r, acct, refreshed, req, http.StatusOK)
 			return
 		default:
-			api.WriteProblem(w, api.ErrCapacity("create developer session"))
+			s.writeDevSessionStoreError(w, "create developer session", slug, err)
 		}
 		return
 	}
@@ -227,6 +239,29 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 	s.writeDevSession(w, r, acct, created, req, http.StatusCreated)
 }
 
+// writeDevSessionRefreshError explains a failed lease renewal. The renewal
+// matches no row once the janitor or `gregale dev --stop` has claimed the
+// environment for teardown, which is a state the developer can act on, not a
+// capacity problem. Anything else is logged with its cause before the
+// generic retry answer, so a "briefly at capacity" reply is traceable.
+func (s *server) writeDevSessionRefreshError(w http.ResponseWriter, app state.App, err error) {
+	if errors.Is(err, state.ErrNotFound) {
+		s.log.Info("developer session renewal refused: teardown in progress",
+			"app", app.ID, "slug", logsanitize.Field(app.Slug), "preview_state", app.PreviewPrState)
+		api.WriteProblem(w, api.ErrDevSessionTearingDown())
+		return
+	}
+	s.writeDevSessionStoreError(w, "refresh developer session", app.Slug, err)
+}
+
+// writeDevSessionStoreError logs an unexpected store failure and answers the
+// retryable capacity problem.
+func (s *server) writeDevSessionStoreError(w http.ResponseWriter, operation, slug string, err error) {
+	s.log.Error("developer session store error", "operation", operation,
+		"slug", logsanitize.Field(slug), "err", err)
+	api.WriteProblem(w, api.ErrCapacity(operation))
+}
+
 // reviveDevSession restores the caller's own deleted developer session when
 // its tombstone still holds the deterministic slug. `gregale dev --stop` and
 // the lease janitor tear the session down and soft-delete the app, and the
@@ -235,20 +270,38 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 // #10, H10-87). Only a finished teardown is revived, never another account's
 // row, a different project or a changed shape; the caller then renews the
 // lease and syncs a fresh deployment as for a new session.
-func (s *server) reviveDevSession(r *http.Request, acct state.Account, slug, project string, app state.App, limits api.Limits) (state.App, bool) {
+//
+// A revived watch session runs at devloop.ReviveRAMMB, and watch mode is
+// checked against the session as it will come back (devloop.WatchUnsupported)
+// before anything is restored: a refusal is returned as the problem and the
+// tombstone stays as it was.
+func (s *server) reviveDevSession(r *http.Request, acct state.Account, slug, project string, app state.App, limits api.Limits, watch *api.DevWatch) (state.App, *api.Problem, bool) {
 	tomb, err := s.store.AppBySlugIncludingDeleted(r.Context(), slug)
-	if err != nil || tomb.DeletedAt == nil || tomb.AccountID != acct.ID ||
+	if err != nil {
+		// Nothing to revive: the caller reports the slug conflict.
+		if !errors.Is(err, state.ErrNotFound) {
+			s.log.Warn("developer session tombstone lookup failed", "app", slug, "err", err)
+		}
+		tomb = state.App{}
+	}
+	if tomb.DeletedAt == nil || tomb.AccountID != acct.ID ||
 		tomb.PreviewOfSlug != project || tomb.PreviewPrNumber != 0 ||
 		tomb.PreviewPrState != state.PreviewPrStateTornDown ||
 		tomb.Type != app.Type || (app.Type == state.AppTypeFunction && tomb.Runtime != app.Runtime) {
-		return state.App{}, false
+		return state.App{}, nil, false
+	}
+	ram := devloop.ReviveRAMMB(tomb.RAMMB, limits, watch)
+	candidate := tomb
+	candidate.RAMMB = ram
+	if prob := devloop.WatchUnsupported(candidate, acct.Plan, watch); prob != nil {
+		return state.App{}, prob, false
 	}
 	// Restore refuses a torn-down preview (ADR-20261030070000), so the session
 	// reopens first; the restore's quota check then counts it as open. A failed
 	// restore puts the tombstone back, where the restore guard covers it again.
 	if _, err := s.store.SetPreviewPrState(r.Context(), tomb.ID, state.PreviewPrStateOpen); err != nil {
 		s.log.Warn("developer session reopen failed", "app", tomb.ID, "err", err)
-		return state.App{}, false
+		return state.App{}, nil, false
 	}
 	restored, err := s.store.RestoreApp(r.Context(), tomb.ID, limits)
 	if err != nil {
@@ -256,11 +309,26 @@ func (s *server) reviveDevSession(r *http.Request, acct state.Account, slug, pro
 		if _, err := s.store.SetPreviewPrState(context.WithoutCancel(r.Context()), tomb.ID, state.PreviewPrStateTornDown); err != nil {
 			s.log.Warn("developer session tombstone not put back", "app", tomb.ID, "err", err)
 		}
-		return state.App{}, false
+		return state.App{}, nil, false
 	}
-	_ = s.notif.Notify(r.Context(), db.NotifyAppChanged,
-		fmt.Sprintf(`{"app_id":"%s","kind":"restored"}`, restored.ID))
-	return restored, true
+	notifyRestored := func(ctx context.Context) {
+		_ = s.notif.Notify(ctx, db.NotifyAppChanged,
+			fmt.Sprintf(`{"app_id":"%s","kind":"restored"}`, restored.ID))
+	}
+	if ram != restored.RAMMB {
+		raised, err := s.store.UpdateApp(r.Context(), restored.ID, state.UpdateAppParams{RAMMB: &ram})
+		if err != nil {
+			// The session is back but too small for watch mode; the retry
+			// takes the existing-session path, which checks it again.
+			s.log.Warn("developer session RAM not raised for watch mode", "app", restored.ID, "ram_mb", restored.RAMMB, "want_mb", ram, "err", err)
+			notifyRestored(r.Context())
+			return state.App{}, api.ErrCapacity("revive developer session"), false
+		}
+		s.log.Info("developer session RAM raised for watch mode", "app", restored.ID, "from_mb", restored.RAMMB, "to_mb", ram)
+		restored = raised
+	}
+	notifyRestored(r.Context())
+	return restored, nil, true
 }
 
 func (s *server) destroyDevSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -269,18 +337,53 @@ func (s *server) destroyDevSession(w http.ResponseWriter, r *http.Request, acct 
 		s.notFound(w, "no such developer session")
 		return
 	}
-	workspaceID := r.URL.Query().Get("workspace_id")
-	if !validDevWorkspaceID(workspaceID) {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-			"Invalid workspace ID", "workspace_id must be 32 lowercase hexadecimal characters"))
-		return
+	// A developer environment is normally selected by the workspace that made
+	// it. ?app=<dev slug> selects it by its backing app instead, so an
+	// environment left behind by a moved, renamed or deleted checkout can be
+	// stopped from anywhere (`gregale dev list`, `gregale dev --stop --app`).
+	slug := r.URL.Query().Get("app")
+	if slug == "" {
+		workspaceID := r.URL.Query().Get("workspace_id")
+		if !validDevWorkspaceID(workspaceID) {
+			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+				"Invalid workspace ID", "workspace_id must be 32 lowercase hexadecimal characters"))
+			return
+		}
+		slug = devSessionSlug(acct.ID, project, workspaceID)
 	}
-	app, err := s.store.AppBySlug(r.Context(), devSessionSlug(acct.ID, project, workspaceID))
-	if err != nil || app.AccountID != acct.ID || app.PreviewOfSlug != project || app.PreviewPrNumber != 0 {
+	app, err := s.store.AppBySlug(r.Context(), slug)
+	if err != nil || app.AccountID != acct.ID || app.PreviewOfSlug != project || !state.IsDeveloperApp(app) {
 		s.notFound(w, "no such developer session")
 		return
 	}
 	s.destroyPreviewApp(w, r, acct, app, "dev_session.destroyed")
+}
+
+// listDevSessions lists the account's developer environments, wherever they
+// were started, so an environment whose checkout moved can still be found
+// and stopped. It never renews a lease.
+func (s *server) listDevSessions(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	rows, err := s.store.ListPreviewsForAccount(r.Context(), acct.ID)
+	if err != nil {
+		s.writeDevSessionStoreError(w, "list developer sessions", "", err)
+		return
+	}
+	out := api.DevSessionListResponse{Sessions: []api.DevSessionSummary{}}
+	for _, app := range rows {
+		if app.AccountID != acct.ID || !state.IsDeveloperApp(app) || state.IsAPISandbox(app) {
+			continue
+		}
+		item := api.DevSessionSummary{
+			Project: app.PreviewOfSlug, App: app.Slug, URL: appURLForDomain(app.Slug, s.domain),
+			State: app.PreviewPrState,
+		}
+		if app.PreviewExpiresAt != nil {
+			item.ExpiresAt = app.PreviewExpiresAt.UTC()
+		}
+		out.Sessions = append(out.Sessions, item)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
 }
 
 // getDevSession reports the developer environment selected by the account,
@@ -306,7 +409,7 @@ func (s *server) getDevSession(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	postgres, err := s.describeDevPostgres(r.Context(), app)
 	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("load developer PostgreSQL"))
+		s.writeDevSessionStoreError(w, "load developer PostgreSQL", app.Slug, err)
 		return
 	}
 	buckets, err := s.object.DescribeDevBuckets(r, app)
@@ -321,7 +424,8 @@ func (s *server) getDevSession(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	writeJSON(w, http.StatusOK, api.DevSessionResponse{
 		App: s.appResponseWithContext(r.Context(), app, acct.Plan), ExpiresAt: expiresAt, Postgres: postgres, Buckets: buckets,
-		Watch: devloop.LoadWatch(r.Context(), s.store, app.ID),
+		Watch:       devloop.LoadWatch(r.Context(), s.store, app.ID),
+		LivePatches: devLivePatches(),
 	})
 }
 
@@ -499,13 +603,17 @@ func (s *server) recordDevSync(w http.ResponseWriter, r *http.Request, acct stat
 		safePhases[i].Reason = ""
 	}
 	phases, _ := json.Marshal(safePhases)
+	// The target and the verdict are the platform's, not the client's: an old
+	// or modified CLI must not move the fleet edit-to-live SLO.
+	req.SLOTargetMS = api.DevEditToLiveTarget.Milliseconds()
+	req.WithinSLO = req.Status == "live" && req.EditToLiveMS <= req.SLOTargetMS
 	row, err := history.RecordDevSyncHistory(r.Context(), state.DevSyncHistory{
 		AppID: app.ID, DeploymentID: req.DeploymentID, Status: req.Status,
 		EditToLiveMS: req.EditToLiveMS, SLOTargetMS: req.SLOTargetMS,
 		WithinSLO: req.WithinSLO, Phases: phases,
 	})
 	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("record developer sync history"))
+		s.writeDevSessionStoreError(w, "record developer sync history", app.Slug, err)
 		return
 	}
 	s.devLoopMetrics.ObserveSync(req, devloop.LoadWatch(r.Context(), s.store, app.ID) != nil)
@@ -543,7 +651,7 @@ func (s *server) listDevSyncHistory(w http.ResponseWriter, r *http.Request, acct
 	}
 	rows, err := history.ListDevSyncHistory(r.Context(), app.ID, limit)
 	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("load developer sync history"))
+		s.writeDevSessionStoreError(w, "load developer sync history", app.Slug, err)
 		return
 	}
 	items := make([]api.DevSyncHistoryItem, 0, len(rows))

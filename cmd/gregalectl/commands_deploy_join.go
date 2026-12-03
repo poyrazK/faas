@@ -56,8 +56,10 @@ type deployJoinOptions struct {
 	SignKeySource           string
 	VerifyKeySource         string
 	ComputeDBEnvSource      string
+	ComputeDBRolesSource    string
 	StorageEnvSource        string
 	ImagedStorageEnvSource  string
+	StorageGrants           bool
 	RuntimeBasesEnvSource   string
 	StorageDevice           string
 	FormatStorage           bool
@@ -71,13 +73,19 @@ type deployJoinOptions struct {
 	RepoRoot                string
 	PostgresOverlapNodes    int
 	RolloutPhase            string
-	SkipFleetPreflight      bool
-	Resume                  bool
-	Timeout                 time.Duration
-	LeaseTTL                time.Duration
-	DryRun                  bool
-	Yes                     bool
-	JSON                    bool
+	// ConvergeRoles names the compute roles a stale contract converges on a
+	// managed host (ADR-20261115120000); empty converges every role.
+	ConvergeRoles []string
+	// RoleRecordFile is the compute role-hash record node_join writes beside
+	// the contract after a successful convergence.
+	RoleRecordFile     string
+	SkipFleetPreflight bool
+	Resume             bool
+	Timeout            time.Duration
+	LeaseTTL           time.Duration
+	DryRun             bool
+	Yes                bool
+	JSON               bool
 }
 
 type deployJoinReport struct {
@@ -185,8 +193,10 @@ func cmdDeployJoinNode(args []string) int {
 	signKey := fs.String("sign-key", "", "image-signing private key (required for apply)")
 	verifyKey := fs.String("verify-key", "", "image-signing public key (required for apply)")
 	computeDBEnv := fs.String("compute-db-env", "", "root-only compute-db.env source (required for apply)")
+	computeDBRoles := fs.String("compute-db-roles", "", "optional per-daemon compute database logins, <unit>=<dsn> lines (artifact-dir convention: compute-db-roles.env)")
 	storageEnv := fs.String("storage-env", "", "shared remote storage.env source (required for multi-box apply)")
 	imagedStorageEnv := fs.String("imaged-storage-env", "", "imaged-only migration lifecycle credential source (required for multi-box apply)")
+	storageGrants := fs.Bool("storage-grants", false, "the node reaches the shared store through secretd grants (ADR-20261117190000): accept S3 storage env files without an access key and set faas_storage_grants")
 	runtimeBasesEnv := fs.String("runtime-bases-env", "", "release-bound digest-pinned runtime base refs (required for apply)")
 	storageDevice := fs.String("storage-device", "", "optional fast-root block device (must be an absolute path; manifest host value is used when omitted)")
 	formatStorage := fs.Bool("format-storage", false, "format an explicitly supplied blank storage device as XFS with reflink support")
@@ -198,6 +208,8 @@ func cmdDeployJoinNode(args []string) int {
 	artifactDir := fs.String("artifact-dir", "", "directory containing the standard release, key, trust-bundle, and bootstrap assets")
 	ansibleVars := fs.String("ansible-vars-file", "", "optional provider/overlay Ansible vars file")
 	repoRoot := fs.String("repo-root", "", "path to the faas repository (default: inferred from gregalectl)")
+	convergeRoles := fs.String("roles", "", "comma-separated compute roles a stale contract converges on a managed host (default: every role; ADR-20261115120000)")
+	roleRecordFile := fs.String("role-record-file", "", "compute role hashes (scripts/ci/host_roles.py hashes --group compute_nodes) node_join records after a convergence")
 	skipPreflight := fs.Bool("skip-fleet-preflight", false, "skip the complete-fleet preflight (only for a previously validated fleet)")
 	prepareOnly := fs.Bool("prepare-only", false, "stage and verify an existing managed node without draining it")
 	activatePrepared := fs.Bool("activate-prepared", false, "activate a release previously completed by --prepare-only")
@@ -245,8 +257,10 @@ func cmdDeployJoinNode(args []string) int {
 		SignKeySource:           *signKey,
 		VerifyKeySource:         *verifyKey,
 		ComputeDBEnvSource:      *computeDBEnv,
+		ComputeDBRolesSource:    *computeDBRoles,
 		StorageEnvSource:        *storageEnv,
 		ImagedStorageEnvSource:  *imagedStorageEnv,
+		StorageGrants:           *storageGrants,
 		RuntimeBasesEnvSource:   *runtimeBasesEnv,
 		StorageDevice:           *storageDevice,
 		FormatStorage:           *formatStorage,
@@ -260,6 +274,8 @@ func cmdDeployJoinNode(args []string) int {
 		RepoRoot:                *repoRoot,
 		PostgresOverlapNodes:    1,
 		RolloutPhase:            rolloutPhase,
+		ConvergeRoles:           splitJoinRoles(*convergeRoles),
+		RoleRecordFile:          *roleRecordFile,
 		SkipFleetPreflight:      *skipPreflight,
 		Resume:                  *resume,
 		Timeout:                 *timeout,
@@ -603,20 +619,32 @@ func deployJoinValidate(opts deployJoinOptions) (deployJoinReport, error) {
 	if opts.DryRun {
 		return report, nil
 	}
-	for name, path := range map[string]string{
+	retired, err := retiredComputeKeys(opts.AnsibleVarsFile,
+		m.ArtifactSigner.Enabled && m.ArtifactSigner.RetireComputeKey)
+	if err != nil {
+		return report, err
+	}
+	required := map[string]string{
 		"release-tarball":     opts.ReleaseTarball,
 		"bootstrap-binary":    opts.BootstrapBinary,
 		"cosign-binary":       opts.CosignBinary,
 		"pki-dir":             opts.PKISource,
-		"sign-key":            opts.SignKeySource,
 		"verify-key":          opts.VerifyKeySource,
 		"compute-db-env":      opts.ComputeDBEnvSource,
 		"storage-env":         opts.StorageEnvSource,
 		"imaged-storage-env":  opts.ImagedStorageEnvSource,
 		"runtime-bases-env":   opts.RuntimeBasesEnvSource,
-		"fleet-age-key":       opts.FleetAgeKeySource,
 		"fleet-age-recipient": opts.FleetAgeRecipientSource,
-	} {
+	}
+	// node_join.yml removes a retired key from the node instead of staging
+	// it, so the join needs that key only while it is not retired.
+	if !retired.signKey || opts.SignKeySource != "" {
+		required["sign-key"] = opts.SignKeySource
+	}
+	if !retired.fleetKey || opts.FleetAgeKeySource != "" {
+		required["fleet-age-key"] = opts.FleetAgeKeySource
+	}
+	for name, path := range required {
 		if path == "" {
 			return report, fmt.Errorf("--%s is required for apply", name)
 		}
@@ -628,14 +656,23 @@ func deployJoinValidate(opts deployJoinOptions) (deployJoinReport, error) {
 			return report, fmt.Errorf("--%s must be a regular file", name)
 		}
 	}
-	if err := validateSharedStorageEnv(opts.StorageEnvSource); err != nil {
+	grants, grantsErr := joinStorageGrants(opts)
+	if grantsErr != nil {
+		return report, grantsErr
+	}
+	if err := validateSharedStorageEnv(opts.StorageEnvSource, grants); err != nil {
 		return report, fmt.Errorf("--storage-env: %w", err)
 	}
-	if err := validateImagedStorageEnv(opts.ImagedStorageEnvSource); err != nil {
+	imagedGrants, grantsErr := grantableStorageEnv(opts.StorageEnvSource, grants)
+	if grantsErr != nil {
+		return report, fmt.Errorf("--storage-env: %w", grantsErr)
+	}
+	if err := validateImagedStorageEnv(opts.ImagedStorageEnvSource, imagedGrants); err != nil {
 		return report, fmt.Errorf("--imaged-storage-env: %w", err)
 	}
 	for name, path := range map[string]string{
 		"box-age-key":            opts.BoxAgeKeySource,
+		"compute-db-roles":       opts.ComputeDBRolesSource,
 		"rclone-envelope":        opts.RcloneEnvelope,
 		"archive-creds-envelope": opts.ArchiveEnvelope,
 	} {
@@ -693,8 +730,12 @@ func deployJoinValidate(opts deployJoinOptions) (deployJoinReport, error) {
 	if err := validateRuntimeBasesEnv(opts.RuntimeBasesEnvSource, m.Release.RuntimeBaseRefs); err != nil {
 		return report, fmt.Errorf("--runtime-bases-env: %w", err)
 	}
-	if err := validateFleetAgePair(opts.FleetAgeKeySource, opts.FleetAgeRecipientSource); err != nil {
-		return report, err
+	if opts.FleetAgeKeySource != "" {
+		if err := validateFleetAgePair(opts.FleetAgeKeySource, opts.FleetAgeRecipientSource); err != nil {
+			return report, err
+		}
+	} else if _, err := secretbox.LoadRecipient(opts.FleetAgeRecipientSource); err != nil {
+		return report, fmt.Errorf("--fleet-age-recipient: %w", err)
 	}
 	if opts.AnsibleVarsFile != "" {
 		if _, err := os.Stat(opts.AnsibleVarsFile); err != nil {
@@ -758,6 +799,13 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 	bootstrapContractSHA256, err := joinBootstrapContractHash(ansibleDir)
 	if err != nil {
 		return 3, err
+	}
+	if err := requireComputeRoles(ansibleDir, opts.ConvergeRoles); err != nil {
+		return 2, err
+	}
+	roleRecord, err := readComputeRoleRecord(opts.RoleRecordFile)
+	if err != nil {
+		return 2, err
 	}
 	tempRoot, err := os.MkdirTemp("", "gregale-node-join-")
 	if err != nil {
@@ -844,6 +892,18 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 		}
 		seedJoinPrivateAddressFacts(files, privateAddresses)
 	}
+	// The manifest-rendered inventory and the operator vars are convergence
+	// inputs too: hash them before the per-run connection overrides below
+	// (temporary known_hosts and key paths) so they move the contract only
+	// when the configuration they render moves.
+	environmentSHA256, err := controlPlaneEnvironmentHash(tempRoot, files, opts.AnsibleVarsFile)
+	if err != nil {
+		return 3, err
+	}
+	bootstrapContractSHA256 = joinContractWithEnvironment(bootstrapContractSHA256, environmentSHA256)
+	if roleRecord, err = withJoinRecordEnvironment(roleRecord, environmentSHA256); err != nil {
+		return 3, err
+	}
 	for i := range files {
 		base := filepath.Base(files[i].Path)
 		if base == opts.Node+".yml" {
@@ -890,6 +950,7 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 		"faas_join_sign_key_source":            opts.SignKeySource,
 		"faas_join_verify_key_source":          opts.VerifyKeySource,
 		"faas_join_compute_db_env_source":      opts.ComputeDBEnvSource,
+		"faas_join_compute_db_roles_source":    opts.ComputeDBRolesSource,
 		"faas_join_storage_env_source":         opts.StorageEnvSource,
 		"faas_join_imaged_storage_env_source":  opts.ImagedStorageEnvSource,
 		"faas_join_runtime_bases_env_source":   opts.RuntimeBasesEnvSource,
@@ -908,7 +969,10 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 		"faas_join_builder_base_ref":           builderBaseRef,
 		"faas_join_bootstrap_contract_sha256":  bootstrapContractSHA256,
 		"faas_join_peer_contract_sha256":       peerContractSHA256,
+		"faas_join_environment_sha256":         environmentSHA256,
 		"faas_join_rollout_phase":              rolloutPhase,
+		"faas_join_converge_roles_requested":   joinRolesVar(opts.ConvergeRoles),
+		"faas_join_role_record":                roleRecord,
 		"faas_join_candidate_ca_fingerprint":   candidateCAFingerprint,
 		"faas_postgres_rollout_overlap_nodes":  postgresRolloutOverlapNodes(opts.PostgresOverlapNodes),
 		// A clean provider-created host does not have the release binary or
@@ -916,6 +980,11 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 		// and readiness verification until node_join.yml has installed and
 		// rendered both; its final play restarts and verifies every daemon.
 		"faas_join_defer_service_handlers": true,
+	}
+	if opts.StorageGrants {
+		// Set only when asked, so a faas_storage_grants value from
+		// --ansible-vars-file or the inventory stands when the flag is absent.
+		vars["faas_storage_grants"] = true
 	}
 	varsPath := filepath.Join(tempRoot, "join-vars.json")
 	body, err := json.Marshal(vars)
@@ -1651,6 +1720,7 @@ func resolveJoinArtifacts(opts *deployJoinOptions) {
 	resolve(&opts.ImagedStorageEnvSource, "imaged-storage.env")
 	resolve(&opts.RuntimeBasesEnvSource, "runtime-bases.env")
 	resolveIfPresent(&opts.BoxAgeKeySource, "box-age-key")
+	resolveIfPresent(&opts.ComputeDBRolesSource, "compute-db-roles.env")
 	resolve(&opts.FleetAgeKeySource, "fleet.age")
 	resolve(&opts.FleetAgeRecipientSource, "fleet.age.pub")
 	resolveIfPresent(&opts.RcloneEnvelope, "rclone.conf.age")
@@ -1923,7 +1993,9 @@ func isDigestPinnedRuntimeRef(value string) bool {
 // provider-neutral join boundary. The file is still copied verbatim to both
 // hosts; parsing here only prevents a join that would silently run with
 // host-local snapshots, stale-cache fallback, or without a shared registry.
-func validateSharedStorageEnv(path string) error {
+// With grants (ADR-20261117190000) the node reaches S3 through secretd, so an
+// S3 file may carry no access key at all.
+func validateSharedStorageEnv(path string, grants bool) error {
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -1946,18 +2018,45 @@ func validateSharedStorageEnv(path string) error {
 	}
 	backend := strings.ToLower(values["FAAS_STORAGE_BACKEND"])
 	if !storage.IsRemoteBackendKind(backend) {
-		return errors.New("must set FAAS_STORAGE_BACKEND=oci or gcs")
+		return errors.New("must set FAAS_STORAGE_BACKEND=oci, gcs, or s3")
 	}
 	fallback := strings.ToLower(values["FAAS_STORAGE_FALLBACK_BACKEND"])
-	if fallback != "" && fallback != "oci" {
-		return errors.New("FAAS_STORAGE_FALLBACK_BACKEND must be empty or oci")
+	switch {
+	case fallback == "" || fallback == "oci":
+	case fallback == "gcs" && backend == "s3":
+	default:
+		return errors.New("FAAS_STORAGE_FALLBACK_BACKEND must be empty or oci (or gcs with s3)")
 	}
 	if backend == "oci" || fallback == "oci" {
 		if !strings.HasPrefix(values["FAAS_OCI_REGISTRY"], "https://") {
 			return errors.New("FAAS_OCI_REGISTRY must use https:// for OCI storage")
 		}
 	}
-	if backend == "gcs" {
+	if backend == "s3" {
+		// The Ansible gates refuse any key line under grants, so an empty
+		// assignment is refused here too rather than read as "no key".
+		for _, key := range []string{"FAAS_S3_ACCESS_KEY_ID", "FAAS_S3_SECRET_ACCESS_KEY"} {
+			if seen[key] && strings.TrimSpace(values[key]) == "" {
+				return fmt.Errorf("%s is set but empty; set the key or remove the line", key)
+			}
+		}
+		pathStyle, _ := strconv.ParseBool(values["FAAS_S3_PATH_STYLE"])
+		if err := (storage.S3Config{
+			Bucket:          values["FAAS_S3_BUCKET"],
+			Endpoint:        values["FAAS_S3_ENDPOINT"],
+			Region:          values["FAAS_S3_REGION"],
+			AccessKeyID:     values["FAAS_S3_ACCESS_KEY_ID"],
+			SecretAccessKey: values["FAAS_S3_SECRET_ACCESS_KEY"],
+			PathStyle:       pathStyle,
+			Granted:         grants,
+		}).Validate(); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(values["FAAS_S3_ENDPOINT"], "https://") {
+			return errors.New("FAAS_S3_ENDPOINT must use https:// for shared S3 storage")
+		}
+	}
+	if backend == "gcs" || fallback == "gcs" {
 		bucket := strings.TrimSpace(values["FAAS_GCS_BUCKET"])
 		if bucket == "" || strings.ContainsAny(bucket, "/ \\") {
 			return errors.New("FAAS_GCS_BUCKET must contain a private GCS bucket name")
@@ -1992,14 +2091,80 @@ func validateSharedStorageEnv(path string) error {
 	return nil
 }
 
+// joinStorageGrants reports whether the node reaches the shared store
+// through secretd grants: --storage-grants, or faas_storage_grants true in
+// --ansible-vars-file (what cd-compute and join-fleet pass), so the local
+// checks agree with the Ansible gates that read the same variable.
+func joinStorageGrants(opts deployJoinOptions) (bool, error) {
+	if opts.StorageGrants || opts.AnsibleVarsFile == "" {
+		return opts.StorageGrants, nil
+	}
+	return ansibleVarsStorageGrants(opts.AnsibleVarsFile)
+}
+
+func ansibleVarsStorageGrants(path string) (bool, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("--ansible-vars-file: %w", err)
+	}
+	var vars map[string]any
+	if err := yaml.Unmarshal(body, &vars); err != nil {
+		return false, fmt.Errorf("--ansible-vars-file: %w", err)
+	}
+	switch v := vars["faas_storage_grants"].(type) {
+	case nil:
+		return false, nil
+	case bool:
+		return v, nil
+	case string:
+		on, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return false, fmt.Errorf("--ansible-vars-file: faas_storage_grants=%q is not a boolean", v)
+		}
+		return on, nil
+	default:
+		return false, fmt.Errorf("--ansible-vars-file: faas_storage_grants must be a boolean")
+	}
+}
+
+// grantableStorageEnv reports whether imaged can run on grants with the
+// storage.env at path: grants are on and the backend is one secretd signs
+// for (S3 or GCS). An OCI node keeps its imaged lifecycle login.
+func grantableStorageEnv(path string, grants bool) (bool, error) {
+	if !grants {
+		return false, nil
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(key) == "FAAS_STORAGE_BACKEND" {
+			backend := strings.ToLower(strings.Trim(strings.TrimSpace(value), "\"'"))
+			return backend == "s3" || backend == "gcs", nil
+		}
+	}
+	return false, nil
+}
+
 // validateImagedStorageEnv keeps package lifecycle authority in a narrow
 // override file. Loading this file after storage.env changes only the OCI
 // identity used by imaged; it cannot silently alter registry routing, cache,
 // or shared-artifact safety settings for the node.
-func validateImagedStorageEnv(path string) error {
+// validateImagedStorageEnv checks imaged's lifecycle credential file. It holds
+// exactly one credential pair that overrides the shared read/write identity for
+// imaged alone: the OCI registry login, or an S3 access key pair. Storage
+// topology stays in the shared storage.env. Under grants the file may be
+// empty: imaged then publishes through secretd grants with no key.
+func validateImagedStorageEnv(path string, grants bool) error {
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return err
+	}
+	allowed := map[string]bool{
+		"FAAS_OCI_USERNAME": true, "FAAS_OCI_PASSWORD": true,
+		"FAAS_S3_ACCESS_KEY_ID": true, "FAAS_S3_SECRET_ACCESS_KEY": true,
 	}
 	values := make(map[string]string, 2)
 	for _, line := range strings.Split(string(body), "\n") {
@@ -2010,15 +2175,27 @@ func validateImagedStorageEnv(path string) error {
 		line = strings.TrimPrefix(line, "export ")
 		key, value, ok := strings.Cut(line, "=")
 		key = strings.TrimSpace(key)
-		if !ok || (key != "FAAS_OCI_USERNAME" && key != "FAAS_OCI_PASSWORD") {
-			return fmt.Errorf("only FAAS_OCI_USERNAME and FAAS_OCI_PASSWORD assignments are allowed")
+		if !ok || !allowed[key] {
+			return fmt.Errorf("only FAAS_OCI_USERNAME and FAAS_OCI_PASSWORD, or FAAS_S3_ACCESS_KEY_ID and FAAS_S3_SECRET_ACCESS_KEY, assignments are allowed")
 		}
 		if _, duplicate := values[key]; duplicate {
 			return fmt.Errorf("duplicate %s assignment", key)
 		}
 		values[key] = strings.Trim(strings.TrimSpace(value), "\"'")
 	}
-	for _, key := range []string{"FAAS_OCI_USERNAME", "FAAS_OCI_PASSWORD"} {
+	if grants && len(values) == 0 {
+		return nil
+	}
+	pair := []string{"FAAS_OCI_USERNAME", "FAAS_OCI_PASSWORD"}
+	_, s3Key := values["FAAS_S3_ACCESS_KEY_ID"]
+	_, s3Secret := values["FAAS_S3_SECRET_ACCESS_KEY"]
+	if s3Key || s3Secret {
+		pair = []string{"FAAS_S3_ACCESS_KEY_ID", "FAAS_S3_SECRET_ACCESS_KEY"}
+	}
+	if len(values) != 2 {
+		return fmt.Errorf("must set exactly one credential pair: %s and %s", pair[0], pair[1])
+	}
+	for _, key := range pair {
 		value := strings.TrimSpace(values[key])
 		if value == "" || strings.Contains(value, "__SET_") {
 			return fmt.Errorf("must set non-placeholder %s", key)

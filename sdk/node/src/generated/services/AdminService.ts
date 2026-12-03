@@ -5,6 +5,7 @@
 import type { AccountAbuseHoldAction } from '../models/AccountAbuseHoldAction.js';
 import type { AccountAbuseHoldActionResponse } from '../models/AccountAbuseHoldActionResponse.js';
 import type { AccountCreditResponse } from '../models/AccountCreditResponse.js';
+import type { AccountRiskResponse } from '../models/AccountRiskResponse.js';
 import type { AdminRefundResponse } from '../models/AdminRefundResponse.js';
 import type { AdminSetGithubWebhookSecretRequest } from '../models/AdminSetGithubWebhookSecretRequest.js';
 import type { AdminSetGithubWebhookSecretResponse } from '../models/AdminSetGithubWebhookSecretResponse.js';
@@ -12,6 +13,7 @@ import type { AdminStatusEventCreateRequest } from '../models/AdminStatusEventCr
 import type { AdminStatusEventEditRequest } from '../models/AdminStatusEventEditRequest.js';
 import type { AdminStatusEventUpdateRequest } from '../models/AdminStatusEventUpdateRequest.js';
 import type { AdminStatusUpdateEditRequest } from '../models/AdminStatusUpdateEditRequest.js';
+import type { AppNameReportResponse } from '../models/AppNameReportResponse.js';
 import type { BillingCatalogResponse } from '../models/BillingCatalogResponse.js';
 import type { BillingPaddleOveragePreflightResponse } from '../models/BillingPaddleOveragePreflightResponse.js';
 import type { BillingReconcileResponse } from '../models/BillingReconcileResponse.js';
@@ -20,6 +22,7 @@ import type { DataRepairHealth } from '../models/DataRepairHealth.js';
 import type { EgressFlowLogResponse } from '../models/EgressFlowLogResponse.js';
 import type { GithubRecoveryRetryResponse } from '../models/GithubRecoveryRetryResponse.js';
 import type { GithubRecoveryStatusResponse } from '../models/GithubRecoveryStatusResponse.js';
+import type { HeldLinksResponse } from '../models/HeldLinksResponse.js';
 import type { ObsAlertCollectionHistory } from '../models/ObsAlertCollectionHistory.js';
 import type { ObsAlertRecurrence } from '../models/ObsAlertRecurrence.js';
 import type { ObsAlertResponseTimes } from '../models/ObsAlertResponseTimes.js';
@@ -29,10 +32,13 @@ import type { ObsAlertTriageResponse } from '../models/ObsAlertTriageResponse.js
 import type { ObsAlertWorkloadSummary } from '../models/ObsAlertWorkloadSummary.js';
 import type { ObsHealthResponse } from '../models/ObsHealthResponse.js';
 import type { ObsInputHealth } from '../models/ObsInputHealth.js';
+import type { ObsNodeProbeNotifications } from '../models/ObsNodeProbeNotifications.js';
 import type { ObsNotificationHealth } from '../models/ObsNotificationHealth.js';
 import type { ObsRecordingCoverage } from '../models/ObsRecordingCoverage.js';
 import type { ObsRuleCoverage } from '../models/ObsRuleCoverage.js';
 import type { ObsRuleHealthResponse } from '../models/ObsRuleHealthResponse.js';
+import type { ObsRuntimeBuilds } from '../models/ObsRuntimeBuilds.js';
+import type { ObsServingHealth } from '../models/ObsServingHealth.js';
 import type { ObsWakeTimeline } from '../models/ObsWakeTimeline.js';
 import type { OperatorIntentAcceptedResponse } from '../models/OperatorIntentAcceptedResponse.js';
 import type { OperatorIntentResponse } from '../models/OperatorIntentResponse.js';
@@ -43,6 +49,7 @@ import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class AdminService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * List public status events (admin-only).
    * Requires admin scope, operator allowlist membership, and MFA.
@@ -72,7 +79,7 @@ export class AdminService {
      */
     active?: boolean,
   }): CancelablePromise<Array<PublicStatusEvent>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/status/incidents',
       cookies: {
@@ -88,7 +95,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -119,7 +128,7 @@ export class AdminService {
      */
     faasSid?: string,
   }): CancelablePromise<PublicStatusEvent> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/status/incidents',
       cookies: {
@@ -138,7 +147,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -174,7 +185,7 @@ export class AdminService {
      */
     faasSid?: string,
   }): CancelablePromise<PublicStatusEvent> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/status/incidents/{public_id}/updates',
       path: {
@@ -197,7 +208,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -228,7 +241,7 @@ export class AdminService {
      */
     faasSid?: string,
   }): CancelablePromise<PublicStatusEvent> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/admin/status/incidents/{public_id}',
       path: {
@@ -247,7 +260,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -283,7 +298,7 @@ export class AdminService {
      */
     faasSid?: string,
   }): CancelablePromise<PublicStatusEvent> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/admin/status/incidents/{public_id}/updates/{update_id}',
       path: {
@@ -303,7 +318,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -332,7 +349,7 @@ export class AdminService {
       reason: string;
     },
   }): CancelablePromise<AccountCreditResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/accounts/{id}/credits',
       path: {
@@ -348,7 +365,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -368,7 +387,7 @@ export class AdminService {
     id: string,
     requestBody: AccountAbuseHoldAction,
   }): CancelablePromise<AccountAbuseHoldActionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/accounts/{id}/abuse-hold',
       path: {
@@ -399,7 +418,7 @@ export class AdminService {
     id: string,
     requestBody: AccountAbuseHoldAction,
   }): CancelablePromise<AccountAbuseHoldActionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/admin/accounts/{id}/abuse-hold',
       path: {
@@ -417,8 +436,10 @@ export class AdminService {
   }
   /**
    * Search the egress flow log (operator-only).
-   * Destination addresses and TCP ports tenant guests opened new flows to,
-   * newest first. Filter by remote address or CIDR, account, and a
+   * Destination addresses and ports tenant guests opened new flows to,
+   * and the ones they tried to reach that the egress policy blocked
+   * (internal addresses, mail ports, ports outside the plan), newest
+   * first. Filter by remote address or CIDR, account, verdict, and a
    * [from, to) window of at most the 30-day retention. Defaults to the
    * last 24 hours and 200 rows.
    *
@@ -427,7 +448,9 @@ export class AdminService {
    */
   public static listEgressFlows({
     remote,
+    source,
     accountId,
+    verdict,
     from,
     to,
     limit,
@@ -437,9 +460,17 @@ export class AdminService {
      */
     remote?: string,
     /**
+     * Only flows that left from this static egress address.
+     */
+    source?: string,
+    /**
      * Only flows from this account's instances.
      */
     accountId?: string,
+    /**
+     * Only allowed flows or only blocked attempts; both when omitted.
+     */
+    verdict?: 'allowed' | 'blocked',
     /**
      * Window start (inclusive); defaults to 24 hours before to.
      */
@@ -453,12 +484,14 @@ export class AdminService {
      */
     limit?: number,
   }): CancelablePromise<EgressFlowLogResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/egress-flows',
       query: {
         'remote': remote,
+        'source': source,
         'account_id': accountId,
+        'verdict': verdict,
         'from': from,
         'to': to,
         'limit': limit,
@@ -467,6 +500,117 @@ export class AdminService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `code: admin_required — reading the flow log needs an operator session with MFA.`,
+      },
+    });
+  }
+  /**
+   * An account's abuse risk (operator-only).
+   * The account's abuse hold, sign-up record (country, network owner,
+   * email domain, disposable flag), links to and from abuse-held
+   * accounts, abuse strikes inside the hold window, and abuse events
+   * (holds, CPU signals, abuse scans, abuse recycles) of the last 30
+   * days, newest first.
+   *
+   * @returns AccountRiskResponse The account's abuse risk.
+   * @throws ApiError
+   */
+  public static getAccountRisk({
+    id,
+    includePii,
+  }: {
+    /**
+     * UUID of the account to review.
+     */
+    id: string,
+    /**
+     * Include email, sign-up address and user agent (audited).
+     */
+    includePii?: boolean,
+  }): CancelablePromise<AccountRiskResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/accounts/{id}/risk',
+      path: {
+        'id': id,
+      },
+      query: {
+        'include_pii': includePii,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: admin_required — reading an account's abuse risk needs an operator session with MFA.`,
+        404: `code: not_found — no account with that id.`,
+      },
+    });
+  }
+  /**
+   * New accounts linked to abuse-held accounts (operator-only).
+   * Links detected in the last `since`, newest
+   * first, with the new account's sign-up country and email domain.
+   * Defaults to the last 24 hours and 200 rows.
+   *
+   * @returns HeldLinksResponse Recent held-account links.
+   * @throws ApiError
+   */
+  public static listHeldLinks({
+    since,
+    limit,
+  }: {
+    /**
+     * Window as a duration, e.g. 24h; at most 720h.
+     */
+    since?: string,
+    /**
+     * Maximum held-account links returned; defaults to 200.
+     */
+    limit?: number,
+  }): CancelablePromise<HeldLinksResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/held-links',
+      query: {
+        'since': since,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: admin_required — the held-link review needs an operator session with MFA.`,
+      },
+    });
+  }
+  /**
+   * Existing apps an app name blocklist matches (operator-only).
+   * Lists existing apps whose names the live `app_name_blocklist` runtime
+   * setting matches, for review. Nothing is changed: existing apps keep
+   * their names. With `blocklist` the report uses that list instead of the
+   * live one, so an operator can see a list's effect before setting it.
+   * Deleted apps that can still be restored are listed too (status
+   * `deleted`): a restore brings their name back. When more than 5000 apps
+   * match, the first 5000 by name are listed and `truncated` is true.
+   *
+   * @returns AppNameReportResponse Matching apps, sorted by name.
+   * @throws ApiError
+   */
+  public static getAppNameReport({
+    blocklist,
+  }: {
+    /**
+     * Entries separated by commas, spaces or newlines: exact names or patterns where * matches any characters.
+     */
+    blocklist?: string,
+  }): CancelablePromise<AppNameReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/app-names/report',
+      query: {
+        'blocklist': blocklist,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: admin_required — the app name report needs an operator session with MFA.`,
       },
     });
   }
@@ -508,7 +652,7 @@ export class AdminService {
       reason: string;
     },
   }): CancelablePromise<AdminRefundResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/accounts/{id}/refunds',
       path: {
@@ -528,7 +672,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         501: `The selected billing provider does not expose this refund surface.`,
         502: `Provider rejected the refund or returned an incomplete response.`,
@@ -546,7 +692,7 @@ export class AdminService {
   }: {
     requestBody: AdminSetGithubWebhookSecretRequest,
   }): CancelablePromise<AdminSetGithubWebhookSecretResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/github-webhook-secrets',
       body: requestBody,
@@ -558,7 +704,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -576,7 +724,7 @@ export class AdminService {
      */
     id: string,
   }): CancelablePromise<ConsumeInvoiceResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/invoices/{id}/consume-credits',
       path: {
@@ -587,11 +735,13 @@ export class AdminService {
         401: `code: unauthorized`,
         403: `code: admin_required — call requires an admin-scoped Bearer with the caller email in FAAS_ADMIN_EMAILS AND a verified MFA factor.`,
         404: `code: not_found`,
-        409: `Invoice was imported from history without a verifiable historical Gregale plan; credit proration is not available.`,
+        409: `Invoice was imported from history without a verifiable historical Gregale plan, so credit proration is not available; or the billing provider applies account credit as a discount on the next order (Polar), so credit is never drawn against a paid invoice.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -609,7 +759,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static listPaddleCatalog(): CancelablePromise<BillingCatalogResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/billing-paddle-catalog',
       errors: {
@@ -618,7 +768,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         501: `code: billing_op_unsupported — active provider does not implement the paddle.OpProvider surface.`,
       },
@@ -638,7 +790,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static resetPaddleCatalog(): CancelablePromise<BillingCatalogResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/admin/billing-paddle-catalog',
       errors: {
@@ -647,7 +799,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         501: `code: billing_op_unsupported — provider does not implement paddle.OpProvider.`,
       },
@@ -665,7 +819,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static syncPaddleCatalog(): CancelablePromise<BillingCatalogResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/billing-paddle-catalog/sync',
       errors: {
@@ -674,7 +828,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         501: `code: billing_op_unsupported — active provider does not advertise paddle.OpProvider; the type assertion at the dispatcher fails.`,
         502: `code: billing_sync_failed — Paddle SDK round-trip failed.`,
@@ -702,7 +858,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static getBillingPaddleOveragePreflight(): CancelablePromise<BillingPaddleOveragePreflightResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/billing-paddle-overage/preflight',
       errors: {
@@ -711,7 +867,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -736,7 +894,7 @@ export class AdminService {
      */
     id: string,
   }): CancelablePromise<BillingReconcileResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/billing-reconcile/{id}',
       path: {
@@ -750,7 +908,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         501: `code: billing_reconcile_unsupported — provider does not implement ReconcileUsage.`,
         502: `code: billing_reconcile_failed — SDK round-trip failed.`,
@@ -793,7 +953,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static getRekeyProgress(): CancelablePromise<RekeyProgress> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/secrets/rekey-progress',
       errors: {
@@ -802,7 +962,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Runner not running. The detail distinguishes two cases
         via the \`code\` field:
@@ -877,7 +1039,7 @@ export class AdminService {
      */
     reason?: string,
   }): CancelablePromise<OperatorIntentAcceptedResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/instances/{id}/force-park',
       path: {
@@ -899,7 +1061,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -969,7 +1133,7 @@ export class AdminService {
      */
     reason?: string,
   }): CancelablePromise<OperatorIntentAcceptedResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/apps/{slug}/force-cold-boot',
       path: {
@@ -991,7 +1155,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1076,7 +1242,7 @@ export class AdminService {
      */
     reason?: string,
   }): CancelablePromise<OperatorIntentAcceptedResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/instances/{id}/force-restart',
       path: {
@@ -1098,7 +1264,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1126,7 +1294,7 @@ export class AdminService {
      */
     id: string,
   }): CancelablePromise<OperatorIntentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/operator-intents/{id}',
       path: {
@@ -1139,7 +1307,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1193,7 +1363,7 @@ export class AdminService {
      */
     details?: boolean,
   }): CancelablePromise<ObsAlertCollectionHistory> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/collection-history',
       query: {
@@ -1207,7 +1377,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Collection history could not be read within its bounded storage deadline.`,
       },
@@ -1235,7 +1407,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static getObsRuleHealth(): CancelablePromise<ObsRuleHealthResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/rule-health',
       errors: {
@@ -1245,7 +1417,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1286,7 +1460,7 @@ export class AdminService {
      */
     expectedSet?: 'gregale-core-v1' | 'gregale-full-v1',
   }): CancelablePromise<ObsRuleCoverage> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/rule-coverage',
       query: {
@@ -1299,7 +1473,179 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Inspect fleet serving-probe coverage against deployment intent.
+   * Requires operator read scope, MFA and the operator allowlist. Accepts no
+   * query parameters and performs no writes or direct HTTP probe. Four strict
+   * Prometheus queries share one pinned evaluation time and three-second
+   * budget. Independent inventory identifies expected node/URL pairs; missing,
+   * stale, inconsistent or unconfigured inventory never becomes healthy empty
+   * coverage. An explicitly configured empty fleet is not_applicable.
+   * Fresh deployed coverage-rule evaluations distinguish healthy, missing,
+   * stale, invalid telemetry, disabled content validation, latency budget
+   * mismatch and failing probes. Missing or old evaluations remain unknown.
+   * Recorded policy must match current intent and evaluation timestamps must
+   * agree. A healthy evaluation cannot hold green beyond its run age budget.
+   * Known faults take precedence over unknown peer evaluations.
+   * Returns at most 1000 expected pairs ordered by stable node name and URL
+   * fingerprint. URL IDs are lowercase SHA-256 of exact configured URL bytes.
+   * Raw URLs, response bodies, scrape addresses, source labels and provider
+   * errors are excluded. Recording-rule semantics are trusted; this read does
+   * not qualify notification delivery or independent watchdog receipt.
+   *
+   * @returns ObsServingHealth Bounded expected serving-probe coverage with explicit unknown evidence.
+   * @throws ApiError
+   */
+  public static getObsServingHealth(): CancelablePromise<ObsServingHealth> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/obs/serving-health',
+      errors: {
+        400: `Serving health accepts no query parameters.`,
+        401: `code: unauthorized`,
+        403: `Serving health read denied by operator scope or MFA or allowlist policy.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Inspect both direct notification channels for one expected node.
+   * Requires operator read scope, MFA and the operator allowlist. Accepts a
+   * stable node name with no query parameters. Reads independent inventory
+   * and then node-filtered notification recordings under one pinned time
+   * and shared three-second deadline. It does not filter the truncated
+   * fleet preview. Returns both channels when the node is expected, even
+   * when their outcomes are unknown. Missing or unconfigured inventory has
+   * expected null; fresh configured inventory without that node has
+   * expected false and not_applicable. This is monitoring intent, not proof
+   * of registry existence. No writes, direct probes, messages or credential
+   * reads occur. Historical submissions do not prove current reachability,
+   * provider processing or human receipt. Raw URLs, addresses, arbitrary
+   * source labels and provider text are excluded.
+   *
+   * @returns ObsNodeProbeNotifications Complete two-channel lookup, an explicit unknown assessment or no expectation for this node.
+   * @throws ApiError
+   */
+  public static getObsNodeProbeNotifications({
+    name,
+  }: {
+    /**
+     * Stable node name, excluding double-dot path segments.
+     */
+    name: string,
+  }): CancelablePromise<ObsNodeProbeNotifications> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/obs/nodes/{name}/probe-notifications',
+      path: {
+        'name': name,
+      },
+      errors: {
+        400: `Invalid node name or any query parameter, including an empty query.`,
+        401: `code: unauthorized`,
+        403: `Node notification read denied by operator scope or MFA or allowlist policy.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Inspect advisory running-build evidence for selected critical daemons.
+   * Requires operator read scope, MFA and the operator allowlist. Read-only,
+   * advisory identity evidence; this does not qualify or attest a deployment.
+   * Select a versioned build profile explicitly. V1 profiles single-box-v1
+   * and control-plane-v1 preserve the original critical jobs. V2 profiles
+   * single-box-v2 and control-plane-v2 additionally inspect build and
+   * image workers. Single-box expects their static scrape targets; control-plane
+   * expects them on every active configured compute-registry member, using
+   * the existing discovery scope. Telemetry input-health roles stay v1.
+   * Without a role, no sources are read and the state is unknown. Selected
+   * build jobs do not cover every daemon in the fleet. Static
+   * jobs use scrape target membership and a minimum of one. Compute jobs
+   * compare exact node and node_id labels to the active configured compute
+   * registry, so replacement nodes cannot hide missing members behind equal
+   * counts. Draining inactive and unconfigured nodes are outside this scope.
+   * Strict queries pin scrape and build-info values and original sample
+   * timestamps to one evaluation time within three seconds, using at most eight
+   * fixed job readers. Down, missing,
+   * stale, future, pre-boundary, conflicting and unknown-revision evidence
+   * never counts as matching. Freshness is 120 seconds, with 30 seconds of
+   * clock skew at the boundary. Only complete lowercase 40-character commit
+   * SHAs are compared. Target addresses and raw labels, build-time strings
+   * and raw provider errors are excluded; target_id is a SHA-256 digest.
+   * Counts cover all inspected evidence, even beyond the 32-item preview.
+   * Mixed or mismatched revisions can coexist with incomplete inventory;
+   * inspect job availability and all counts. No cached success is returned.
+   *
+   * @returns ObsRuntimeBuilds Bounded advisory build evidence; unknown and incomplete states remain explicit.
+   * @throws ApiError
+   */
+  public static getObsRuntimeBuilds({
+    release,
+    after,
+    expectedRole,
+    compareAt,
+    diagnostics,
+  }: {
+    /**
+     * Requested full source revision to compare with observed builds.
+     */
+    release: string,
+    /**
+     * RFC3339 rollout evidence boundary; retained across retries.
+     */
+    after: string,
+    /**
+     * Explicit minimum role scope; does not discover deployment intent.
+     */
+    expectedRole?: 'single-box-v1' | 'control-plane-v1' | 'single-box-v2' | 'control-plane-v2',
+    /**
+     * Optional earlier evaluation time from the previous response; at most ten minutes old and within the evidence boundary. Compares all inspected targets before previewing.
+     */
+    compareAt?: string,
+    /**
+     * Optional advisory selection with an explicit expected_role. Omit to preserve existing collection; all selects every supported group, none collects only core identity, readiness, process and loop evidence. Otherwise give distinct comma-separated group names. V1 has no advisory jobs, so all and none preserve its core-only scope. Named groups require v2 and include builder_health, handoff_health, preparation_health, build_recovery_health, app_task_health, command_cron_health, command_cron_outcomes, http_cron_delivery, delayed_task_dispatch, command_cron_timing, app_task_results, app_task_operations, post_capture_health and snapshot_prime_health. Unknown, duplicate, unsupported or empty choices are rejected. Selection changes source reads, not verification gates. Selected but unavailable evidence remains distinct from groups intentionally not selected.
+     */
+    diagnostics?: string,
+  }): CancelablePromise<ObsRuntimeBuilds> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/obs/runtime-builds',
+      query: {
+        'release': release,
+        'after': after,
+        'expected_role': expectedRole,
+        'compare_at': compareAt,
+        'diagnostics': diagnostics,
+      },
+      errors: {
+        400: `Missing or invalid release or boundary, or unknown, empty or repeated query keys.`,
+        401: `code: unauthorized`,
+        403: `Runtime build read denied by operator scope or MFA or allowlist policy.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1340,7 +1686,7 @@ export class AdminService {
      */
     expectedRole?: 'single-box-v1' | 'control-plane-v1',
   }): CancelablePromise<ObsInputHealth> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/input-health',
       query: {
@@ -1353,7 +1699,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1401,7 +1749,7 @@ export class AdminService {
      */
     expectedSet?: 'gregale-core-v1' | 'gregale-full-v1',
   }): CancelablePromise<ObsRecordingCoverage> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/recording-coverage',
       query: {
@@ -1414,7 +1762,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1437,12 +1787,16 @@ export class AdminService {
    * comments are never read or returned. A disabled or invalidly configured
    * local Alertmanager reader is explicit. Source failures produce a partial
    * HTTP 200 observation with null unavailable values.
+   * Optional receiver_health is a separate assessment of deployment intent,
+   * collector freshness and completed transport requests for reviewed receiver
+   * roles. The top-level state and existing signals retain their aggregate
+   * meaning. Cold baselines never invent successful historical delivery.
    *
    * @returns ObsNotificationHealth Independent notification signals and integration counters with evidence quality.
    * @throws ApiError
    */
   public static getObsNotificationHealth(): CancelablePromise<ObsNotificationHealth> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/notification-health',
       errors: {
@@ -1452,7 +1806,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1492,7 +1848,7 @@ export class AdminService {
      */
     since?: string,
   }): CancelablePromise<ObsAlertRecurrence> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/incidents/platform_alert/recurrence',
       query: {
@@ -1505,7 +1861,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Recurrence storage snapshot could not be read within its deadline.`,
       },
@@ -1538,7 +1896,7 @@ export class AdminService {
      */
     since?: string,
   }): CancelablePromise<ObsAlertResponseTimes> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/incidents/platform_alert/response-times',
       query: {
@@ -1551,7 +1909,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Response timing storage could not be read within its deadline.`,
       },
@@ -1577,7 +1937,7 @@ export class AdminService {
      */
     wakeId: string,
   }): CancelablePromise<ObsWakeTimeline> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/wakes/{wake_id}',
       path: {
@@ -1591,7 +1951,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Event storage could not be read within its deadline.`,
       },
@@ -1615,7 +1977,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static getObsAlertWorkloadSummary(): CancelablePromise<ObsAlertWorkloadSummary> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/incidents/platform_alert/summary',
       errors: {
@@ -1625,7 +1987,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Workload storage could not be read within the summary budget.`,
       },
@@ -1664,7 +2028,7 @@ export class AdminService {
      */
     cursor?: string,
   }): CancelablePromise<ObsAlertTriageHistory> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/incidents/platform_alert/{id}/triage-history',
       path: {
@@ -1682,7 +2046,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Receipt storage or integrity could not be verified within the read budget.`,
       },
@@ -1716,7 +2082,7 @@ export class AdminService {
     idempotencyKey: string,
     requestBody: ObsAlertTriageRequest,
   }): CancelablePromise<ObsAlertTriageResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/obs/incidents/platform_alert/{id}/triage',
       path: {
@@ -1736,7 +2102,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Required storage or audit write failed; no triage mutation committed.`,
       },
@@ -1772,7 +2140,7 @@ export class AdminService {
    * @throws ApiError
    */
   public static getObsHealth(): CancelablePromise<ObsHealthResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/obs/health',
       errors: {
@@ -1781,7 +2149,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1824,7 +2194,7 @@ export class AdminService {
      */
     reason?: string,
   }): CancelablePromise<SweepStuckBuildsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/builds/sweep-stuck',
       query: {
@@ -1839,7 +2209,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         500: `Store call failed (transient PG hiccup; retry with the same threshold).`,
       },
@@ -1870,7 +2242,7 @@ export class AdminService {
      */
     cursor?: string,
   }): CancelablePromise<DataRepairHealth> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/ops/data-repairs',
       query: {
@@ -1884,7 +2256,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1915,7 +2289,7 @@ export class AdminService {
      */
     limit?: number,
   }): CancelablePromise<GithubRecoveryStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/admin/ops/github/recovery',
       query: {
@@ -1929,7 +2303,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1966,7 +2342,7 @@ export class AdminService {
      */
     reason: string,
   }): CancelablePromise<GithubRecoveryRetryResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/ops/github/deliveries/{id}/retry',
       path: {
@@ -1984,7 +2360,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -2021,7 +2399,7 @@ export class AdminService {
      */
     reason: string,
   }): CancelablePromise<GithubRecoveryRetryResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/admin/ops/github/check-updates/{id}/retry',
       path: {
@@ -2039,7 +2417,9 @@ export class AdminService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT

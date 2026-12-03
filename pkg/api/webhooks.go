@@ -19,8 +19,25 @@ package api
 
 import (
 	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 )
+
+// RedactURLUserinfo replaces the credentials in a URL's userinfo
+// (https://user:pass@host) with "redacted" so a stored webhook target is never
+// shown or audited with them. Webhook targets with userinfo are refused since
+// prod hunt r81 (2026-11-28); rows created before then still carry it. A value
+// that does not parse, or has no userinfo, is returned unchanged.
+func RedactURLUserinfo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = url.User("redacted")
+	return u.String()
+}
 
 // AppWebhookSecretMaxBytes bounds the plaintext webhook_secret the
 // customer may submit on create / update. 256 mirrors the alert-rule
@@ -128,6 +145,7 @@ var AllowedAppWebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	"mcp.contract.changed",
 	"outbound.ai_budget.threshold",
 	"outbound.ai_quality.drift",
 	"debug.regression.detected", "debug.regression.resolved",
@@ -137,12 +155,13 @@ var AllowedAppWebhookEvents = []string{
 	"routes.monitor.violated", "routes.monitor.escalated", "routes.monitor.recovered",
 	"routes.insight.detected", "routes.insight.resolved",
 	"issue.created", "issue.assigned", "issue.resolved", "issue.reopened", "issue.ignored", "issue.regressed", "issue.impact_threshold_reached", "issue.frequency_threshold_reached", "issue.compound_threshold_reached", "issue.tracker_sync.attention", "issue.tracker_sync.recovered",
-	"workflow.finished", "automation.paused",
+	"workflow.finished", "stored_workflow.paused",
 	"event_recovery.completed", "event_recovery.cancelled", "event_recovery.expired", "event_recovery.execution_finished",
 	"event_recovery.execution_attention",
-	"automation.recovery_review_ready", "automation.recovery_review_finished",
-	"automation.recovery_polling_status", "automation.recovery_policy_paused", "automation.recovery_queue_blocked",
-	"automation.recovery_health_alert", "automation.recovery_health_recovered",
+	"stored_workflow.recovery_review_ready", "stored_workflow.recovery_review_finished",
+	"stored_workflow.recovery_polling_status", "stored_workflow.recovery_policy_paused", "stored_workflow.recovery_queue_blocked",
+	"stored_workflow.recovery_health_alert", "stored_workflow.recovery_health_recovered",
+	DataAPIChangeWebhookEvent,
 }
 
 // Account receivers intentionally cannot use the app-level all-events
@@ -151,6 +170,36 @@ var AllowedAppWebhookEvents = []string{
 var AllowedAccountReleaseWebhookEvents = []string{
 	"deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted",
 	"environment.gitops.changed",
+	AgentApprovalRequestedWebhookEvent, AgentApprovalApprovedWebhookEvent, AgentApprovalDeniedWebhookEvent,
+}
+
+// Agent approval events (ADR-20261107140000 §4): an agent key's request waits
+// for a person, and a person approved or denied it. Expiry is not an event.
+const (
+	AgentApprovalRequestedWebhookEvent = "agent.approval.requested"
+	AgentApprovalApprovedWebhookEvent  = "agent.approval.approved"
+	AgentApprovalDeniedWebhookEvent    = "agent.approval.denied"
+)
+
+// AgentApprovalWebhookPayload is the payload of an agent.approval.* delivery.
+// It never carries the request body.
+type AgentApprovalWebhookPayload struct {
+	ApprovalID string `json:"approval_id"`
+	KeyID      string `json:"key_id"`
+	OrgID      string `json:"org_id,omitempty"`
+	Category   string `json:"category"`
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	Status     string `json:"status"`
+	ExpiresAt  string `json:"expires_at"`
+	// ReviewURL is set on agent.approval.requested.
+	ReviewURL string `json:"review_url,omitempty"`
+	DecidedAt string `json:"decided_at,omitempty"`
+	// Note is the person's reason on agent.approval.denied, when given.
+	Note string `json:"note,omitempty"`
+	// Reason is what the agent said the request is for, when it said
+	// (ADR-20261110182236). Untrusted agent text.
+	Reason string `json:"reason,omitempty"`
 }
 
 // AgentRunFinishedWebhookEvent reaches account receivers when an agent run
@@ -159,8 +208,37 @@ var AllowedAccountReleaseWebhookEvents = []string{
 // launch.
 const AgentRunFinishedWebhookEvent = "agent_run.finished"
 
+// AgentRunApprovalRequestedWebhookEvent reaches account receivers when a
+// run's tool call waits for the seller's decision (ADR-20261027090016
+// amendment 2). Like agent_run.finished, it stays out of the CLI and the
+// public spec until launch.
+const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
+
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
-var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent}
+var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
+
+// ReservedAppWebhookEvent reports whether typ names an event Gregale itself
+// delivers to webhooks. An app's explicit outbox delivery cannot use one: it
+// is signed with the same secret and sent with the same envelope and
+// headers, so a receiver could not tell it from Gregale's own event
+// (event-driven hunt #16). Account run events and every platform-tenant
+// event (the platform_tenant. prefix, whose names live in pkg/state) are
+// reserved too, since a receiver URL can sit behind more than one scope.
+func ReservedAppWebhookEvent(typ string) bool {
+	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
+		return true
+	}
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, DatadogWebhookEvents} {
+		if slices.Contains(set, typ) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReservedPlatformTenantWebhookEventPrefix names Gregale's platform-tenant
+// webhook events (platform_tenant.statement.finalized, ...).
+const ReservedPlatformTenantWebhookEventPrefix = "platform_tenant."
 
 // DeploymentLiveWebhookPayload is the payload stored for a deployment.live
 // delivery. The delivery id in the webhook envelope is stable across retries.
@@ -440,6 +518,9 @@ type CreateAppWebhookRequest struct {
 	RetryPolicy    string   `json:"retry_policy,omitempty"`
 	DeliveryFormat string   `json:"delivery_format,omitempty"`
 	Enabled        *bool    `json:"enabled,omitempty"`
+	// DataChange selects Data API row changes; it goes with the
+	// data_api.change event (ADR-20261129210000).
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // UpdateAppWebhookRequest is the PATCH body. Every editable field
@@ -453,6 +534,9 @@ type UpdateAppWebhookRequest struct {
 	RetryPolicy    *string   `json:"retry_policy,omitempty"`
 	DeliveryFormat *string   `json:"delivery_format,omitempty"`
 	Enabled        *bool     `json:"enabled,omitempty"`
+	// DataChange replaces the Data API change rules. An event_filter
+	// without data_api.change clears them.
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // Account routes use the same write fields but require a non-empty subset of
@@ -500,6 +584,8 @@ type AppWebhookResponse struct {
 	Enabled                   bool     `json:"enabled"`
 	CreatedAt                 string   `json:"created_at"`
 	UpdatedAt                 string   `json:"updated_at"`
+	// DataChange is set when the webhook selects data_api.change.
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // AccountReleaseWebhookResponse omits app_id: one subscription follows the
@@ -533,6 +619,7 @@ type AppWebhookRow struct {
 	Enabled        bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	DataChange     *AppWebhookDataChange
 }
 
 // AppWebhookResponseFromRow maps a wire-shaped row (closed sets as
@@ -548,7 +635,7 @@ func AppWebhookResponseFromRow(r AppWebhookRow) AppWebhookResponse {
 		ID:                        r.ID,
 		AppID:                     r.AppID,
 		AccountID:                 r.AccountID,
-		TargetURL:                 r.TargetURL,
+		TargetURL:                 RedactURLUserinfo(r.TargetURL),
 		WebhookSecretSealedMasked: AppWebhookSecretMasked,
 		EventFilter:               r.EventFilter,
 		RetryPolicy:               r.RetryPolicy,
@@ -556,6 +643,7 @@ func AppWebhookResponseFromRow(r AppWebhookRow) AppWebhookResponse {
 		Enabled:                   r.Enabled,
 		CreatedAt:                 FormatAlertTime(r.CreatedAt),
 		UpdatedAt:                 FormatAlertTime(r.UpdatedAt),
+		DataChange:                r.DataChange,
 	}
 }
 
@@ -585,7 +673,7 @@ type AppWebhookDeliveryResponse struct {
 	Status           string `json:"status"`
 	LastError        string `json:"last_error,omitempty"`
 	LastResponseCode int    `json:"last_response_code,omitempty"`
-	NextAttemptAt    string `json:"next_attempt_at"`
+	NextAttemptAt    string `json:"next_attempt_at,omitempty"`
 	DeliveredAt      string `json:"delivered_at,omitempty"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
@@ -627,7 +715,7 @@ func AppWebhookDeliveryResponseFromRow(r AppWebhookDeliveryRow) AppWebhookDelive
 		Status:           r.Status,
 		LastError:        r.LastError,
 		LastResponseCode: r.LastResponseCode,
-		NextAttemptAt:    FormatAlertTime(r.NextAttemptAt),
+		NextAttemptAt:    formatWebhookNextAttempt(r.NextAttemptAt),
 		CreatedAt:        FormatAlertTime(r.CreatedAt),
 		UpdatedAt:        FormatAlertTime(r.UpdatedAt),
 	}
@@ -635,6 +723,16 @@ func AppWebhookDeliveryResponseFromRow(r AppWebhookDeliveryRow) AppWebhookDelive
 		resp.DeliveredAt = FormatAlertTime(*r.DeliveredAt)
 	}
 	return resp
+}
+
+// formatWebhookNextAttempt omits a delivery's next attempt when none is
+// scheduled. The store keeps the Unix epoch for a dead delivery, which the
+// JSON rendered as "1970-01-01T00:00:00Z" (Hunt 34 H34-9).
+func formatWebhookNextAttempt(t time.Time) string {
+	if t.Unix() <= 0 {
+		return ""
+	}
+	return FormatAlertTime(t)
 }
 
 // RotateAppWebhookSecretResponse is the body of POST

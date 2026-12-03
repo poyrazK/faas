@@ -59,7 +59,8 @@ func NewAuthorizer(store AuthorizationStore) gateway.ServiceProxyAuthorizer {
 		if !state.SameAppResourceOwner(caller, target) {
 			return gateway.ServiceCaller{}, gateway.ErrServiceProxyDenied
 		}
-		if caller.Status == state.AppDeleted || target.Status == state.AppDeleted {
+		if caller.Status == state.AppDeleted || target.Status == state.AppDeleted ||
+			state.IsAPISandbox(caller) || state.IsAPISandbox(target) {
 			return gateway.ServiceCaller{}, gateway.ErrServiceProxyDenied
 		}
 		rehearsalRun, err := AuthorizeRehearsalService(ctx, store, caller, target)
@@ -101,6 +102,20 @@ func NewAuthorizer(store AuthorizationStore) gateway.ServiceProxyAuthorizer {
 				return gateway.ServiceCaller{}, gateway.ErrServiceProxyDenied
 			}
 		}
+		// A PR preview of an app bound without a project has no project
+		// policy: it calls only its own preview set (ADR-20261105090226).
+		standalonePreview := false
+		if caller.PreviewOfSlug != "" && caller.PreviewPrNumber > 0 && !callerIsTest {
+			projectID, err := previewCallerProjectID(ctx, store, caller)
+			if err != nil {
+				return gateway.ServiceCaller{}, err
+			}
+			if standalonePreview = projectID == ""; standalonePreview {
+				if err := authorizeStandalonePreview(ctx, store, caller, target); err != nil {
+					return gateway.ServiceCaller{}, err
+				}
+			}
+		}
 		// When no same-PR workload exists, the resolver falls back to the
 		// production service. Enforce the customer-owned project policy before
 		// endpoint lookup or wake so a denied call cannot consume production
@@ -134,9 +149,10 @@ func NewAuthorizer(store AuthorizationStore) gateway.ServiceProxyAuthorizer {
 		if callerIsTest {
 			bindingTarget = targetTest.Workload
 		}
-		if projectPreviewToPreview {
-			// Compose binds the logical workload name, not the generated
-			// pr-N slug. The environment check above makes this alias safe.
+		if projectPreviewToPreview || standalonePreview {
+			// Compose and the production app bind the logical name, not the
+			// generated pr-N slug. The environment or preview set check above
+			// makes this alias safe.
 			bindingTarget = target.PreviewOfSlug
 		}
 		legacyBindingTarget := bindingTarget
@@ -156,6 +172,13 @@ func NewAuthorizer(store AuthorizationStore) gateway.ServiceProxyAuthorizer {
 			declared := false
 			if projectAliases || caller.ProjectID == "" || callerIsTest {
 				declared = caller.BindsService(bindingTarget) || caller.BindsService(legacyBindingTarget)
+			}
+			if !declared && !callerIsTest {
+				granted, err := managedCacheGranted(ctx, store, target.ID, caller.ID)
+				if err != nil {
+					return gateway.ServiceCaller{}, err
+				}
+				declared = granted
 			}
 			if !declared {
 				return gateway.ServiceCaller{}, gateway.ErrServiceProxyBindingDenied
@@ -278,8 +301,8 @@ func slugNamesCaller(ctx context.Context, store AuthorizationStore, caller, targ
 // previewCallerProjectID preserves policy enforcement for preview rows created
 // before githubd copied project_id onto them. New previews take the zero-read
 // fast path; legacy rows pay one parent lookup only while they remain alive.
-// Standalone app previews have no project policy and retain the documented
-// allow-and-mark behaviour.
+// A PR preview of an app without a project answers "": it has no project
+// policy and calls only its own preview set (ADR-20261105090226).
 func previewCallerProjectID(ctx context.Context, store AuthorizationStore, caller state.App) (string, error) {
 	if caller.ProjectID != "" || caller.PreviewOfSlug == "" {
 		return caller.ProjectID, nil
@@ -307,4 +330,20 @@ func isAppID(id string) bool {
 	}
 	_, err := uuid.Parse(id)
 	return err == nil
+}
+
+// managedCacheGranted reports whether binding the target cache to the caller
+// granted the call (ADR-20261124174500). Caches are never project members, so
+// a project workload under the declared or project policy reaches its cache
+// only this way. A store without grants grants nothing.
+func managedCacheGranted(ctx context.Context, store AuthorizationStore, cacheAppID, callerAppID string) (bool, error) {
+	grants, ok := store.(state.ManagedValkeyCacheGrantReader)
+	if !ok {
+		return false, nil
+	}
+	granted, err := grants.ManagedValkeyCacheGranted(ctx, cacheAppID, callerAppID)
+	if err != nil {
+		return false, fmt.Errorf("load managed cache grant: %w", err)
+	}
+	return granted, nil
 }

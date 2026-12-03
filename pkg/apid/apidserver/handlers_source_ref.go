@@ -39,9 +39,9 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
-	"github.com/onebox-faas/faas/pkg/apid/release"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -59,6 +59,8 @@ import (
 //   - streamSourceTarball     — gRPC streaming + cap-bound + spool
 //   - auditSourceRefDeploy    — emits deploy.source_ref {…} + log
 //   - isValidRef              — ref-shape guard before the gRPC fetch
+//
+//nolint:contextcheck // From the GitHub fetch on, r carries a context detached from the deploy-submission budget under the upload commit's size-scaled bound (deploy review 2026-11-10, E1); idempotentDeploy replays the outcome.
 func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, ok, limits := s.loadAppAndPreflight(w, r, acct)
 	if !ok {
@@ -113,30 +115,12 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	rolloutReq.Overrides = sourceHealthcheckOverrides(req.Healthcheck)
-	healthOverrides, healthProblem := validateOverrides(rolloutReq, limits, acct.Plan)
+	_, healthProblem := validateOverrides(rolloutReq, limits, acct.Plan)
 	if healthProblem != nil {
 		api.WriteProblem(w, healthProblem)
 		return
 	}
 	if p := s.applyDeploymentEnvironment(r.Context(), acct, app, rolloutReq); p != nil {
-		api.WriteProblem(w, p)
-		return
-	}
-	sched, p := s.releaseFreezeOrSchedule(r, acct, app, rolloutReq)
-	if p != nil {
-		api.WriteProblem(w, p)
-		return
-	}
-	release.ApplyDefault(r.Context(), s.store, s.log, app, acct.Plan, rolloutReq)
-	if ap := s.releaseApprovalCanaryProblem(r.Context(), app, rolloutReq); ap != nil {
-		api.WriteProblem(w, ap)
-		return
-	}
-	if p := validateDeploymentTrafficOptions(rolloutReq, acct.Plan); p != nil {
-		api.WriteProblem(w, p)
-		return
-	}
-	if p := validateDeploymentRollbackOptions(rolloutReq, acct.Plan); p != nil {
 		api.WriteProblem(w, p)
 		return
 	}
@@ -153,30 +137,40 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, api.ErrValidation("native_rollout must match the reviewed workload mode"))
 		return
 	}
-	sched.park(rolloutReq)
-	rollout, rolloutProblem := buildDeploymentForInsert(app, rolloutReq, healthOverrides, limits, acct.Plan)
-	if rolloutProblem != nil {
-		api.WriteProblem(w, rolloutProblem)
+
+	if problem := s.previewDeployProblem(r.Context(), acct, app); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
-
-	installID, p := s.resolveInstallToken(r.Context(), acct, app, req.Repo)
+	access, p := s.resolveSourceRefDeployAccess(r.Context(), acct, app, req)
 	if p != nil {
 		api.WriteProblem(w, p)
 		return
 	}
+	installID := access.installID
 	if problem := s.checkReviewedSource(r.Context(), acct, app, req, installID); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
-	branchRef, branchProblem := s.resolveSourceRefBranch(r.Context(), acct.ID, installID, req.Repo, req.Ref)
+	branchRef, branchProblem := s.sourceRefDeployBranch(r.Context(), acct.ID, access, req.Repo, req.Ref)
 	if branchProblem != nil {
 		api.WriteProblem(w, branchProblem)
 		return
 	}
 
 	maxBytes := int64(limits.SourceTarballMaxMB) * 1024 * 1024
-	stream, p := s.streamSourceTarball(r.Context(), acct, installID, req.Repo, req.Ref, maxBytes)
+	// From here the deploy downloads, scans, hashes and publishes the whole
+	// repository archive before it records the deployment. Under the flat
+	// deploy-submission budget (RequestBudgetMax, 30 s) a large repository
+	// failed on the deadline the way uploads did before H10-26, so it gets
+	// the upload commit's size-scaled bound, sized by the plan's source cap
+	// because the archive's size is unknown until it arrives. idempotentDeploy
+	// replays the outcome to a client that stopped waiting (deploy review
+	// 2026-11-10, E1).
+	ctx, cancel := reqbudget.Detached(r.Context(), uploadCommitProcessTimeout(maxBytes))
+	defer cancel()
+	r = r.WithContext(ctx)
+	stream, p := s.streamSourceRefArchive(r.Context(), acct.ID, access, req.Repo, req.Ref, maxBytes)
 	if p != nil {
 		api.WriteProblem(w, p)
 		return
@@ -277,7 +271,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, buildProblem)
 		return
 	}
-	releaseCommand, releaseProblem := reviewedSourceReleaseCommand(spoolPath, app, manifest, req.ExpectedSource != nil)
+	releaseCommand, releaseProblem := reviewedSourceReleaseCommand(spoolPath, app, manifest, req.ExpectedSource != nil, s.releasePhaseOff)
 	if releaseProblem != nil {
 		api.WriteProblem(w, releaseProblem)
 		return
@@ -294,18 +288,15 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	}
 	if manifest != nil {
 		workflowDefs = manifest.Workflows
-		overrides, applied, workloadProblem := s.applyManifestWorkloads(rolloutReq, manifest, acct, limits)
-		if workloadProblem != nil {
-			api.WriteProblem(w, workloadProblem)
-			return
-		}
-		if applied {
-			rollout, rolloutProblem = buildDeploymentForInsert(app, rolloutReq, overrides, limits, acct.Plan)
-			if rolloutProblem != nil {
-				api.WriteProblem(w, rolloutProblem)
-				return
-			}
-		}
+	}
+	rolloutReq.Workflows = workflowDefs
+	if s.answerSourceManifestPreview(w, r, acct, app, manifest) {
+		return
+	}
+	rollout, sched, rolloutProblem := s.prepareSourceDeploymentRollout(r, acct, app, manifest, rolloutReq)
+	if rolloutProblem != nil {
+		api.WriteProblem(w, rolloutProblem)
+		return
 	}
 	if !s.admitCanaryDeployment(w, r, rollout) {
 		return
@@ -354,7 +345,12 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	if branchRef != "" {
 		sourceInstallationID = installID
 	}
-	res, err := apidsource.Enqueue(r.Context(), s.store, s.notif, apidsource.EnqueueParams{
+	deployCtx, scheduleResult, ok := s.withDeploymentSchedule(r.Context(), w, r, acct, app, sched)
+	if !ok {
+		return
+	}
+	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		ExpectedReview:            rolloutReq.ExpectedReview,
 		ReviewedRolloutMode:       req.NativeRollout,
 		ReviewedSettings:          reviewedSettings,
@@ -391,26 +387,28 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		// Issue #977 / ADR-116: annotation surface forwarded onto
 		// the deployment row from the request's annotationForm.
 		// nil/zero values are dropped by EnqueueParams handling.
-		Reason:                 ann.Reason,
-		Tag:                    ann.Tag,
-		DeployedBy:             ann.DeployedBy,
-		PRNumber:               ann.PRNumber,
-		TrafficPercent:         rollout.TrafficPercent,
-		TrafficPercentExplicit: rollout.TrafficPercentExplicit,
-		RollbackOn5xx:          rollout.RollbackOn5xx,
-		DisableStartupCPUBoost: rollout.DisableStartupCPUBoost,
-		CanaryPreset:           rollout.CanaryPreset,
-		CanaryStep:             rollout.CanaryStep,
-		CanaryTotalSteps:       rollout.CanaryTotalSteps,
-		CanaryStepStartedAt:    rollout.CanaryStepStartedAt,
-		CanaryStages:           rollout.CanaryStages,
-		ReleaseCommand:         releaseCommand.command,
-		ReleaseCommandShell:    releaseCommand.shell,
-		Workflows:              marshalWorkflowDefinitions(workflowDefs),
-		Sidecars:               append(json.RawMessage(nil), rollout.Sidecars...),
-		OverrideHealthcheck:    append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
-		OverrideMainDependsOn:  append(json.RawMessage(nil), rollout.OverrideMainDependsOn...),
-		ServiceRollout:         app.Manifest.ExecutionMode == api.ExecutionModeService && req.TrafficPercent == nil && req.Canary == nil,
+		Reason:                   ann.Reason,
+		Tag:                      ann.Tag,
+		DeployedBy:               ann.DeployedBy,
+		PRNumber:                 ann.PRNumber,
+		TrafficPercent:           rollout.TrafficPercent,
+		TrafficPercentExplicit:   rollout.TrafficPercentExplicit,
+		RollbackOn5xx:            rollout.RollbackOn5xx,
+		DisableStartupCPUBoost:   rollout.DisableStartupCPUBoost,
+		MCPTaskMigrationOverride: rollout.MCPTaskMigrationOverride,
+		CanaryPreset:             rollout.CanaryPreset,
+		CanaryStep:               rollout.CanaryStep,
+		CanaryTotalSteps:         rollout.CanaryTotalSteps,
+		CanaryStepStartedAt:      rollout.CanaryStepStartedAt,
+		CanaryStages:             rollout.CanaryStages,
+		ReleaseCommand:           releaseCommand.command,
+		ReleaseCommandShell:      releaseCommand.shell,
+		Workflows:                append(json.RawMessage(nil), rollout.Workflows...),
+		Sidecars:                 append(json.RawMessage(nil), rollout.Sidecars...),
+		OverrideHealthcheck:      append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
+		OverrideReadinessProbe:   append(json.RawMessage(nil), rollout.OverrideReadinessProbe...),
+		OverrideMainDependsOn:    append(json.RawMessage(nil), rollout.OverrideMainDependsOn...),
+		ServiceRollout:           state.IsServiceRollout(rollout),
 	})
 	if err != nil {
 		// A queued source build may have committed even when its reply was
@@ -424,7 +422,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	manifestCommitted = true
 	sourceAccepted = true
 	s.auditSourceRefManifestScaling(r.Context(), acct, app, stagedManifest)
-	s.auditSourceRefDeploy(r, acct, app, res, prev, req, resolvedSHA, installID, ann)
+	s.auditSourceRefDeploy(r, acct, app, res, prev, req, resolvedSHA, access, ann)
 	// Reload the deployment row so the response carries the
 	// canonical wire shape (mirrors createDeployment's
 	// LatestDeployment re-read).
@@ -434,10 +432,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	d.StagedReview = res.StagedReview
-	if p := s.recordReleaseSchedule(r, acct, app, d, sched); p != nil {
-		api.WriteProblem(w, p)
-		return
-	}
+	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
 	writeJSON(w, http.StatusAccepted, s.deploymentResponse(r.Context(), d, app))
 }
 
@@ -598,8 +593,10 @@ func (s *server) requireOwnedGitHubInstallation(ctx context.Context, accountID s
 // The githubd-side cap is passed through as
 // maxArchiveBytes=SourceTarballMaxMB*MiB so the wire shape
 // fails closed mid-stream rather than OOM'ing the box.
-func (s *server) streamSourceTarball(ctx context.Context, acct state.Account, installID int64, repo, ref string, maxArchiveBytes int64) (*StreamSourceRefResult, *api.Problem) {
-	res, err := s.githubd.StreamSourceRef(ctx, acct.ID, installID, repo, ref, maxArchiveBytes)
+// streamSourceTarball streams repo@ref through installID, which installOwner
+// (the namespace that owns the installation) must hold.
+func (s *server) streamSourceTarball(ctx context.Context, installOwner string, installID int64, repo, ref string, maxArchiveBytes int64) (*StreamSourceRefResult, *api.Problem) {
+	res, err := s.githubd.StreamSourceRef(ctx, installOwner, installID, repo, ref, maxArchiveBytes)
 	if err != nil {
 		if p := api.AsProblem(err); p != nil {
 			return nil, p
@@ -629,7 +626,7 @@ func (s *server) streamSourceTarball(ctx context.Context, acct state.Account, in
 // mergeAnnotationAudit (see handlers_source_tarball.go). nil/zero
 // values are omitted so pre-feature rows stay byte-identical at
 // the JSON layer.
-func (s *server) auditSourceRefDeploy(r *http.Request, acct state.Account, app state.App, res apidsource.EnqueueResult, prev state.Deployment, req api.SourceRefDeployRequest, resolvedSHA string, installID int64, ann annotationForm) {
+func (s *server) auditSourceRefDeploy(r *http.Request, acct state.Account, app state.App, res apidsource.EnqueueResult, prev state.Deployment, req api.SourceRefDeployRequest, resolvedSHA string, access sourceRefAccess, ann annotationForm) {
 	ctx := r.Context()
 
 	s.log.Info("source-ref deployment enqueued",
@@ -679,15 +676,19 @@ func (s *server) auditSourceRefDeploy(r *http.Request, acct state.Account, app s
 		"repo":          req.Repo,
 		"ref":           req.Ref,
 		"source_sha":    resolvedSHA,
-		"install_id":    installID,
+		"install_id":    access.installID,
 		"supersedes":    supersedes,
+	}
+	if access.public {
+		// ADR-20261126164847: read as a public repository, no installation.
+		data["access"] = "public"
 	}
 	// Issue #977 / ADR-116: mirror the annotation surface into
 	// the deploy.source_ref audit row. mergeAnnotationAudit is
 	// "omit when zero" so pre-feature rows stay byte-identical
 	// at the JSON layer.
 	mergeAnnotationAudit(data, ann)
-	s.audit.EmitAs(ctx, resolvedActor, "deploy.source_ref", &acct.ID, mergeActorAudit(data, d.DeployedByUserID, d.DeployedVia, d.DeployedFromIP, d.PusherLogin))
+	s.audit.EmitAs(ctx, resolvedActor, "deploy.source_ref", &acct.ID, mergeAgentAudit(mergeActorAudit(data, d.DeployedByUserID, d.DeployedVia, d.DeployedFromIP, d.PusherLogin), r))
 	s.recordDeploymentActivity(ctx, r, acct, app, d,
 		map[string]any{"revision": d.Revision, "scope": d.Scope, "supersedes": supersedes, "source": "source_ref"})
 }

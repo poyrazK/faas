@@ -7,7 +7,10 @@
  */
 export type CommitSourceResponse = {
   id: string;
-  app_id: string;
+  /**
+   * Destination app. Absent after its app is permanently deleted.
+   */
+  app_id?: string;
   name: string;
   enabled: boolean;
   /**
@@ -22,5 +25,9 @@ export type CommitSourceResponse = {
   blocked_events?: number;
   oldest_pending_at?: string;
   destination?: 'operation' | 'event';
+  /**
+   * Configured poll interval in milliseconds for Postgres row-change sources.
+   */
+  poll_interval_ms?: number;
 };
 

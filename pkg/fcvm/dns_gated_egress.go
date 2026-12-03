@@ -5,14 +5,164 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// ErrResolvedEgressNoInstance is returned when no live instance owns the
-// resolver query's source address.
+// ErrResolvedEgressNoInstance is returned when the captured owner no longer
+// holds the resolver query's source address. ResolvedEgressRefusal names the
+// check that refused it.
 var ErrResolvedEgressNoInstance = errors.New("fcvm: no live instance for the resolver source address")
+
+// resolvedEgressRefused is ErrResolvedEgressNoInstance with the refusing check.
+type resolvedEgressRefused struct{ reason string }
+
+func (e resolvedEgressRefused) Error() string {
+	return ErrResolvedEgressNoInstance.Error() + ": " + e.reason
+}
+
+func (e resolvedEgressRefused) Unwrap() error { return ErrResolvedEgressNoInstance }
+
+// ResolvedEgressRefusal returns the check that refused a DNS grant, or "".
+func ResolvedEgressRefusal(err error) string {
+	var refused resolvedEgressRefused
+	if errors.As(err, &refused) {
+		return refused.reason
+	}
+	return ""
+}
+
+// resolvedEgressRefusalLocked names the check that refuses owner's grant for
+// source, or returns "" when owner still holds it. Teardown that is only
+// waiting for the guest to exit (a builder finishing its build) has not
+// started: the guest keeps its grants until it exits. Caller holds m.mu.
+func (m *Manager) resolvedEgressRefusalLocked(inst *Instance, source netip.Addr, owner ServiceCallerIdentity) string {
+	switch {
+	case owner.InstanceID == "" || owner.NetworkGeneration == "":
+		return "owner not captured"
+	case inst == nil || m.resolvedEgressOwnerLocked(owner.InstanceID) != inst:
+		return "instance is not live"
+	case m.pendingCleanup[owner.InstanceID] != nil && !inst.awaitingExit:
+		return "teardown started"
+	case inst.Net.HostIP != source:
+		return "source address changed"
+	case inst.resolvedEgressGeneration != owner.NetworkGeneration:
+		return "network generation changed"
+	}
+	return ""
+}
+
+// admitSandboxWebDomain records name's registrable domain against a web-mode
+// session's SandboxWebDistinctDomains budget (ADR-20261112121456 §4), or
+// names why it is refused. A domain once granted stays granted. Caller holds
+// m.mu.
+func admitSandboxWebDomain(inst *Instance, name string) string {
+	// The session's domain policy comes first, so a refused name never
+	// counts against the budget (ADR-20261117091026 §3).
+	if !api.SandboxEgressAllows(inst.webAllow, inst.webDeny, name) {
+		logSandboxWebRefusal(inst, sandboxWebName(name), SandboxWebRefusedPolicy)
+		return "sandbox egress policy refuses " + sandboxWebDomain(name)
+	}
+	domain := sandboxWebDomain(name)
+	if _, ok := inst.webDomains[domain]; ok {
+		return ""
+	}
+	limit := 0
+	if inst.Lease.Plan.Valid() {
+		limit = api.SandboxWebDistinctDomains[inst.Lease.Plan.PlanIndex()]
+	}
+	if len(inst.webDomains) >= limit {
+		logSandboxWebRefusal(inst, domain, SandboxWebRefusedBudget)
+		return fmt.Sprintf("sandbox web distinct domain limit %d reached", limit)
+	}
+	if inst.webDomains == nil {
+		inst.webDomains = make(map[string]struct{})
+	}
+	inst.webDomains[domain] = struct{}{}
+	inst.webLog = append(inst.webLog, SandboxWebDomain{Domain: domain, At: time.Now()})
+	return ""
+}
+
+// Why a web-mode session was refused a domain (ADR-20261117091026 §4).
+const (
+	SandboxWebRefusedPolicy   = "policy"
+	SandboxWebRefusedBudget   = "budget"
+	SandboxWebRefusedPlatform = "platform"
+)
+
+// loggableSandboxWebName reports whether a name the platform refused is
+// plain enough to keep in a session's log: a guest's resolver can ask for
+// anything.
+func loggableSandboxWebName(name string) bool {
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.' && r != ':' {
+			return false
+		}
+	}
+	return true
+}
+
+// sandboxWebName is name as a session's log keeps it.
+func sandboxWebName(name string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+}
+
+// SandboxWebDomain is a domain a web-mode session was granted, or refused
+// (Refused names why), first at At. A grant or a budget refusal names the
+// registrable domain; a policy or platform refusal names the name asked
+// for, since those rules match names.
+type SandboxWebDomain struct {
+	Domain  string
+	Refused string
+	At      time.Time
+}
+
+// logSandboxWebRefusal records a refused domain once per reason, at most
+// SandboxEgressRefusedLogMax per session. Caller holds m.mu.
+func logSandboxWebRefusal(inst *Instance, domain, reason string) {
+	key := reason + " " + domain
+	if inst.webRefusedLogged[key] || len(inst.webRefusedLogged) >= api.SandboxEgressRefusedLogMax {
+		return
+	}
+	if inst.webRefusedLogged == nil {
+		inst.webRefusedLogged = make(map[string]bool)
+	}
+	inst.webRefusedLogged[key] = true
+	inst.webLog = append(inst.webLog, SandboxWebDomain{Domain: domain, Refused: reason, At: time.Now()})
+}
+
+// DrainSandboxWebDomains returns the domains a web-mode session's VM was
+// granted or refused since the last drain (ADR-20261117091026 §4). An
+// instance that is not live has none.
+func (m *Manager) DrainSandboxWebDomains(instance string) []SandboxWebDomain {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst := m.live[instance]
+	if inst == nil || len(inst.webLog) == 0 {
+		return nil
+	}
+	out := inst.webLog
+	inst.webLog = nil
+	return out
+}
+
+// sandboxWebDomain is the registrable domain of a name a web-mode session
+// resolved: its public suffix and one more label. A name with no known
+// suffix counts as its own domain.
+func sandboxWebDomain(name string) string {
+	name = sandboxWebName(name)
+	if d, err := publicsuffix.EffectiveTLDPlusOne(name); err == nil {
+		return d
+	}
+	return name
+}
 
 // databaseEgressKey is one address . port pair of a bound managed database
 // (ADR 20261026150000).
@@ -28,8 +178,9 @@ func clampResolvedTTL(ttl time.Duration) time.Duration {
 	return min(max(ttl, lo), hi)
 }
 
-// AllowResolvedEgress lets the instance whose host-side address is source
-// open TCP to addrs for the answer's ttl, clamped (ADR-373). The bridge
+// AllowResolvedEgress lets the captured owner of source open TCP to addrs for
+// the answer's ttl, clamped (ADR-373). Its network generation must still own
+// that source when the grant arrives. The bridge
 // resolver calls it before returning an answer, so the guest never sees an
 // address it cannot reach yet. Addresses already allowed for more than half
 // the TTL are skipped, so repeated lookups of a name cost no nft call.
@@ -37,69 +188,130 @@ func clampResolvedTTL(ttl time.Duration) time.Duration {
 // A non-zero databasePort means the name is one of the app's bound managed
 // databases (ADR 20261026150000): the addresses are also allowed on that
 // port, outside the plan's egress ports, in the same nft transaction.
-func (m *Manager) AllowResolvedEgress(ctx context.Context, source netip.Addr, addrs []netip.Addr, ttl time.Duration, databasePort uint16) error {
+func (m *Manager) AllowResolvedEgress(ctx context.Context, source netip.Addr, owner ServiceCallerIdentity, addrs []netip.Addr, ttl time.Duration, databasePort uint16) error {
+	return m.AllowResolvedEgressNamed(ctx, source, owner, "", addrs, ttl, databasePort)
+}
+
+// AllowResolvedEgressNamed is AllowResolvedEgress for an answer to name. A
+// contained environment branch instance (ADR-20261031193635) reaches a
+// database only when name is one of its branch's own databases on
+// databasePort: those pairs also enter its branch_db set. A
+// registries-mode sandbox session's VM admits addresses only for a name
+// api.SandboxRegistryHost allows (ADR-20261027090013 §6), so a resolver bug
+// cannot open another destination to it; an empty name admits none.
+func (m *Manager) AllowResolvedEgressNamed(ctx context.Context, source netip.Addr, owner ServiceCallerIdentity, name string, addrs []netip.Addr, ttl time.Duration, databasePort uint16) error {
+	// Cleanup records its intent before joining this lock in circuit unregister.
+	// Finish an admitted grant before namespace teardown can recycle its name.
+	m.egressCircuitMu.Lock()
+	defer m.egressCircuitMu.Unlock()
 	ttl = clampResolvedTTL(ttl)
-	now := time.Now()
 	source = source.Unmap()
 	m.mu.Lock()
-	var id string
-	var inst *Instance
-	for k, v := range m.live {
-		if v.Net.HostIP == source {
-			id, inst = k, v
-			break
-		}
-	}
-	if inst == nil {
+	id := owner.InstanceID
+	inst := m.resolvedEgressOwnerLocked(id)
+	if reason := m.resolvedEgressRefusalLocked(inst, source, owner); reason != "" {
 		m.mu.Unlock()
-		return ErrResolvedEgressNoInstance
+		return resolvedEgressRefused{reason}
 	}
 	m.mu.Unlock()
 	unlock := m.lockInstanceNetworkPolicy(inst)
 	defer unlock()
 	m.mu.Lock()
-	if m.live[id] != inst {
+	if reason := m.resolvedEgressRefusalLocked(inst, source, owner); reason != "" {
 		m.mu.Unlock()
-		return ErrResolvedEgressNoInstance
+		return resolvedEgressRefused{reason}
 	}
 	gated := inst.Net.DNSGated && inst.Net.Netns != ""
+	if inst.Net.SandboxRegistries && !api.SandboxRegistryHost(name) {
+		gated = false
+	}
+	if inst.Net.SandboxWeb {
+		if !api.SandboxWebHost(name) {
+			gated = false
+			if d := sandboxWebName(name); loggableSandboxWebName(d) {
+				logSandboxWebRefusal(inst, d, SandboxWebRefusedPlatform)
+			}
+		} else if reason := admitSandboxWebDomain(inst, name); reason != "" {
+			m.mu.Unlock()
+			return resolvedEgressRefused{reason}
+		}
+	}
 	database := databasePort != 0 && inst.Net.DatabaseEgress && inst.Net.Netns != ""
+	branch := database && inst.Net.EnvironmentBranchContained && inst.environmentBranch.allows(name, databasePort)
 	if !gated && !database {
 		m.mu.Unlock()
 		return nil
 	}
+	now := time.Now()
+	pruneTimedGrants(inst.resolvedEgress, now)
+	pruneTimedGrants(inst.databaseEgress, now)
 	var add []netip.Addr
-	var addDatabase []netip.Addr
+	var addDatabase, addBranch []netip.Addr
+	seen := make(map[netip.Addr]bool, len(addrs))
 	for _, a := range addrs {
 		a = a.Unmap()
-		if !a.IsValid() {
+		if !a.IsValid() || seen[a] {
 			continue
 		}
+		seen[a] = true
 		if until, ok := inst.resolvedEgress[a]; gated && (!ok || until.Sub(now) <= ttl/2) {
 			add = append(add, a)
 		}
 		if until, ok := inst.databaseEgress[databaseEgressKey{a, databasePort}]; database && (!ok || until.Sub(now) <= ttl/2) {
 			addDatabase = append(addDatabase, a)
 		}
+		if until, ok := inst.branchDatabaseEgress[databaseEgressKey{a, databasePort}]; branch && a.Is4() && (!ok || until.Sub(now) <= ttl/2) {
+			addBranch = append(addBranch, a)
+		}
 	}
-	nc, appID := inst.Net, inst.AppID
+	until := now.Add(ttl)
+	resolved := make(map[netip.Addr]time.Time, len(add))
+	pairs := make(map[databaseEgressKey]time.Time, len(addDatabase))
+	for _, a := range add {
+		resolved[a] = until
+	}
+	for _, a := range addDatabase {
+		pairs[databaseEgressKey{a, databasePort}] = until
+	}
+	if err := timedGrantCapacity(inst.resolvedEgress, resolved, api.DNSGatedEgressInstanceFamilyMax, func(a netip.Addr) bool { return a.Is4() }); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	if err := timedGrantCapacity(inst.databaseEgress, pairs, api.DatabaseEgressInstanceFamilyMax, func(k databaseEgressKey) bool { return k.addr.Is4() }); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	nc, appID, generation, booting := inst.Net, inst.AppID, inst.nativeGeneration, inst.booting
 	m.mu.Unlock()
-	if len(add) == 0 && len(addDatabase) == 0 {
+	if len(add) == 0 && len(addDatabase) == 0 && len(addBranch) == 0 {
 		return nil
 	}
-	ctx, err := m.nativeInstanceNetworkContext(ctx, id, inst.nativeGeneration)
+	if booting && generation == "" {
+		// The VM's native owner is journalled once bringUp starts it; a
+		// lookup before that has nothing to grant on yet. The policy lock
+		// serializes this stamp with other grants to the same owner.
+		if err := m.stampNativeInstanceGeneration(inst); err != nil {
+			return resolvedEgressRefused{"booting VM has no native owner yet"}
+		}
+		generation = inst.nativeGeneration
+	}
+	ctx, err := m.nativeInstanceNetworkContext(ctx, id, generation)
 	if err != nil {
 		return err
 	}
-	cmds := nc.ResolvedEgressAddCommands(add, ttl)
-	cmds = append(cmds, nc.DatabaseEgressAddCommands(addDatabase, databasePort, ttl)...)
-	if err := m.runNftCommands(ctx, nc.Netns, cmds); err != nil {
+	if err := m.refreshTimedEgress(ctx, id, nc, resolved, pairs); err != nil {
 		return fmt.Errorf("fcvm: allow resolved egress for %s: %w", id, err)
 	}
-	until := now.Add(ttl)
+	// A contained branch instance is never adopted, so its branch_db pairs
+	// need no rebuild path; a failed write leaves the database unreachable.
+	if len(addBranch) > 0 {
+		if err := m.runAtomicNetworkPolicy(ctx, nc.Netns, nc.EnvironmentBranchDatabaseAddCommands(addBranch, databasePort, ttl)); err != nil {
+			return fmt.Errorf("fcvm: allow branch database egress for %s: %w", id, err)
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if cur, ok := m.live[id]; ok && cur == inst {
+	if cur := m.resolvedEgressOwnerLocked(id); cur == inst {
 		if inst.resolvedEgress == nil {
 			inst.resolvedEgress = make(map[netip.Addr]time.Time, len(add))
 		}
@@ -111,6 +323,12 @@ func (m *Manager) AllowResolvedEgress(ctx context.Context, source netip.Addr, ad
 		}
 		for _, a := range addDatabase {
 			inst.databaseEgress[databaseEgressKey{a, databasePort}] = until
+		}
+		if inst.branchDatabaseEgress == nil && len(addBranch) > 0 {
+			inst.branchDatabaseEgress = make(map[databaseEgressKey]time.Time, len(addBranch))
+		}
+		for _, a := range addBranch {
+			inst.branchDatabaseEgress[databaseEgressKey{a, databasePort}] = until
 		}
 	}
 	m.rememberAppResolvedLocked(appID, add, until, now)
@@ -179,7 +397,8 @@ func (m *Manager) rememberAppDatabaseLocked(appID string, addrs []netip.Addr, po
 // seed retries its SYN, and a fresh lookup through the resolver allows the
 // address anyway.
 func (m *Manager) seedResolvedEgress(ctx context.Context, instance string) {
-	now := time.Now()
+	m.egressCircuitMu.Lock()
+	defer m.egressCircuitMu.Unlock()
 	m.mu.Lock()
 	inst, ok := m.live[instance]
 	if !ok || inst.AppID == "" || inst.Net.Netns == "" || !inst.Net.DNSGated && !inst.Net.DatabaseEgress {
@@ -190,29 +409,35 @@ func (m *Manager) seedResolvedEgress(ctx context.Context, instance string) {
 	unlock := m.lockInstanceNetworkPolicy(inst)
 	defer unlock()
 	m.mu.Lock()
-	if m.live[instance] != inst {
+	if m.live[instance] != inst || m.pendingCleanup[instance] != nil {
 		m.mu.Unlock()
 		return
 	}
-	var addrs []netip.Addr
+	now := time.Now()
+	pruneTimedGrants(inst.resolvedEgress, now)
+	pruneTimedGrants(inst.databaseEgress, now)
+	addrs := map[netip.Addr]time.Time{}
 	if inst.Net.DNSGated {
 		for a, until := range m.appResolved[inst.AppID] {
-			if until.After(now) {
-				addrs = append(addrs, a)
+			if until.Sub(now) >= time.Second && until.After(inst.resolvedEgress[a]) {
+				addrs[a] = until
 			}
 		}
 	}
-	byPort := map[uint16][]netip.Addr{}
+	pairs := map[databaseEgressKey]time.Time{}
 	if inst.Net.DatabaseEgress {
 		for k, until := range m.appDatabaseResolved[inst.AppID] {
-			if until.After(now) {
-				byPort[k.port] = append(byPort[k.port], k.addr)
+			if until.Sub(now) >= time.Second && until.After(inst.databaseEgress[k]) {
+				pairs[k] = until
 			}
 		}
 	}
+	// Seeds are best effort; retain valid grants when the instance is full.
+	limitTimedSeeds(inst.resolvedEgress, addrs, api.DNSGatedEgressInstanceFamilyMax, func(a netip.Addr) bool { return a.Is4() })
+	limitTimedSeeds(inst.databaseEgress, pairs, api.DatabaseEgressInstanceFamilyMax, func(k databaseEgressKey) bool { return k.addr.Is4() })
 	nc := inst.Net
 	m.mu.Unlock()
-	if len(addrs) == 0 && len(byPort) == 0 {
+	if len(addrs) == 0 && len(pairs) == 0 {
 		return
 	}
 	ctx, err := m.nativeInstanceNetworkContext(ctx, instance, inst.nativeGeneration)
@@ -222,34 +447,26 @@ func (m *Manager) seedResolvedEgress(ctx context.Context, instance string) {
 		}
 		return
 	}
-	ttl := time.Duration(api.DNSGatedEgressMinTTLSeconds) * time.Second
-	cmds := nc.ResolvedEgressAddCommands(addrs, ttl)
-	for port, pairs := range byPort {
-		cmds = append(cmds, nc.DatabaseEgressAddCommands(pairs, port, ttl)...)
-	}
-	if err := m.runNftCommands(ctx, nc.Netns, cmds); err != nil {
+	if err := m.refreshTimedEgress(ctx, instance, nc, addrs, pairs); err != nil {
 		if m.log != nil {
-			m.log.Warn("fcvm: seed resolved egress failed", "instance", instance, "addresses", len(addrs), "databases", len(byPort), "err", err)
+			m.log.Warn("fcvm: seed resolved egress failed", "instance", instance, "addresses", len(addrs), "databases", len(pairs), "err", err)
 		}
 		return
 	}
-	until := now.Add(ttl)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if cur, ok := m.live[instance]; ok && cur == inst {
 		if inst.resolvedEgress == nil {
 			inst.resolvedEgress = make(map[netip.Addr]time.Time, len(addrs))
 		}
-		for _, a := range addrs {
+		for a, until := range addrs {
 			inst.resolvedEgress[a] = until
 		}
-		if inst.databaseEgress == nil && len(byPort) > 0 {
+		if inst.databaseEgress == nil && len(pairs) > 0 {
 			inst.databaseEgress = make(map[databaseEgressKey]time.Time)
 		}
-		for port, pairs := range byPort {
-			for _, a := range pairs {
-				inst.databaseEgress[databaseEgressKey{a, port}] = until
-			}
+		for pair, until := range pairs {
+			inst.databaseEgress[pair] = until
 		}
 	}
 }

@@ -58,7 +58,7 @@ type addBucketBindingResult struct {
 
 func cmdAdd(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale add <postgres|bucket|datadog|ai>", "add")
+		PrintUsage(os.Stderr, "usage: gregale add <postgres|bucket|redis|datadog|ai|function>", "add")
 		return 1
 	}
 	switch args[0] {
@@ -66,10 +66,14 @@ func cmdAdd(args []string) int {
 		return cmdAddPostgres(args[1:])
 	case "bucket":
 		return cmdAddBucket(args[1:])
+	case "redis":
+		return cmdAddRedis(args[1:])
 	case "datadog":
 		return cmdAddDatadog(args[1:])
 	case "ai":
 		return cmdAddAI(args[1:])
+	case "function":
+		return cmdAddFunction(args[1:])
 	default:
 		printCommandValidation(os.Stderr, "unknown add resource %q\n", args[0])
 		return unknownSubcommandChoices(os.Stderr, "add", nestedCliCommand("add"), args[0])
@@ -84,33 +88,36 @@ func cmdAddBucket(args []string) int {
 	// Flags may follow NAME, as the help shows; Go's flag parsing stopped at
 	// NAME and dropped them (Hunt 14 H14-13).
 	fs := newFlagSet("add bucket", flag.ContinueOnError)
-	appSlug := fs.String("app", "", "app slug (required)")
+	appSlug := fs.String("app", "", "app slug (defaults to the linked app)")
 	scope := fs.String("env", "", "environment scope (defaults to linked project environment)")
 	fs.Var(newStringAlias(scope), "scope", "environment scope (alias for --env)")
 	region := fs.String("region", "", "object-storage region (uses the account default when omitted)")
 	public := fs.Bool("public", false, "serve objects publicly from the app host")
 	serveAt := fs.String("serve-at", "", "public mount path (required with --public)")
+	objectLock := fs.Bool("object-lock", false, "create the bucket with Object Lock; permanent, keeps every object version, and cannot be added later on some storage")
 	permission := fs.String("permission", api.ObjectBucketPermissionReadWrite, "compute binding permission: read|write|read_write")
 	label := fs.String("label", "compute", "label for the bucket-scoped compute credential")
 	prefix := fs.String("prefix", "", "uppercase prefix for injected storage secret names")
+	keyPrefix := fs.String("key-prefix", "", "limit the binding to object keys under this prefix, e.g. segments/L0/ (preview)")
 	waitTimeout := fs.Duration("wait-timeout", addResourceDefaultWait, "maximum time to wait for the bucket to become ready")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
+	// In the app's checkout --app defaults to the linked app, like the
+	// other app-scoped commands; add printed usage there (prod hunt r51).
+	fillLinkedApp(appSlug)
 	resolvedScope, resolveErr := resolveEnvironmentFlagOrContext(*scope)
 	if resolveErr != nil {
 		return printErr("Could not read local project context", resolveErr)
 	}
 	*scope = resolvedScope
-	usage := "usage: gregale add bucket NAME --app APP [--env SCOPE] [--region REGION] [--public --serve-at PATH] [--permission read|write|read_write] [--label LABEL] [--prefix PREFIX] [--wait-timeout DURATION]"
-	if strings.TrimSpace(*scope) == "" {
-		// Outside a linked project the scope has no default; the usage line
-		// alone did not say which argument was missing (Snapbox SB-2).
-		PrintFail(os.Stderr, "--env is required outside a linked project: a standalone app reads the default scope (pass --env default), a project app its environment's scope")
-		return 1
-	}
+	usage := "usage: gregale add bucket NAME [--app APP] [--env SCOPE] [--region REGION] [--public --serve-at PATH] [--object-lock] [--permission read|write|read_write] [--label LABEL] [--prefix PREFIX] [--key-prefix KEYS/] [--wait-timeout DURATION]"
+	// A standalone app reads the default scope, so --env defaults to it once
+	// the app is known; only a project app outside a linked checkout needs
+	// --env (Snapbox SB-2). The CLI named the answer and still made the user
+	// pass it (Hunt 32 H32-23).
 	if fs.NArg() != 1 || strings.TrimSpace(*appSlug) == "" || !api.ValidAppSlug(strings.TrimSpace(*appSlug)) ||
-		strings.TrimSpace(*scope) == "" || api.ValidateScope(strings.TrimSpace(*scope)) != nil ||
+		(strings.TrimSpace(*scope) != "" && api.ValidateScope(strings.TrimSpace(*scope)) != nil) ||
 		!addBucketNameRE.MatchString(strings.TrimSpace(fs.Arg(0))) || !objectStoragePermissionOK(*permission) ||
 		(strings.TrimSpace(*label) == "" || len(strings.TrimSpace(*label)) > 64) ||
 		(strings.TrimSpace(*prefix) != "" && !addBucketPrefixRE.MatchString(strings.TrimSpace(*prefix))) ||
@@ -128,6 +135,13 @@ func cmdAddBucket(args []string) int {
 	if err != nil {
 		return printErr("Could not find app", err)
 	}
+	if strings.TrimSpace(*scope) == "" {
+		if app.ProjectID != "" {
+			PrintFail(os.Stderr, "--env is required outside a linked project: a project app's bucket credentials go to one of its environments' scopes")
+			return 1
+		}
+		*scope = "default"
+	}
 	appName := strings.TrimSpace(app.Slug)
 	if appName == "" {
 		appName = strings.TrimSpace(*appSlug)
@@ -142,15 +156,22 @@ func cmdAddBucket(args []string) int {
 		return printErr("Could not resolve object-storage bucket", err)
 	}
 	bucketCreated := false
-	if !found {
+	// Object Lock is chosen at creation; resending the create for an
+	// existing bucket lets the server confirm it has it (ADR-20261119065000).
+	if !found || *objectLock {
+		// add bucket always binds; on a plan without compute bindings the bind
+		// step is refused, so refuse before leaving an unattached bucket.
+		if problem := addBucketBindingUnavailable(ctx, client); problem != nil {
+			return printErr("Cannot attach a bucket to this app", problem)
+		}
 		createCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("bucket", appName, name, *scope))
 		bucket, err = client.CreateObjectBucket(createCtx, appName, api.CreateObjectBucketRequest{
-			Name: name, Scope: strings.TrimSpace(*scope), Region: strings.TrimSpace(*region), Public: *public, ServeAt: strings.TrimSpace(*serveAt),
+			Name: name, Scope: strings.TrimSpace(*scope), Region: strings.TrimSpace(*region), Public: *public, ServeAt: strings.TrimSpace(*serveAt), ObjectLock: *objectLock,
 		})
 		if err != nil {
 			return printErr("Could not create object-storage bucket", err)
 		}
-		bucketCreated = true
+		bucketCreated = !found
 	}
 	bucket, err = waitForObjectBucket(ctx, client, appName, bucket, *waitTimeout)
 	if err != nil {
@@ -166,11 +187,14 @@ func cmdAddBucket(args []string) int {
 		return printErr("Could not list object-storage bindings", err)
 	}
 	binding, bindingFound := findAddBucketBinding(bindings.Items, bucket.Scope, bindingPrefix)
+	if bindingFound && binding.KeyPrefix != *keyPrefix {
+		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with key prefix %q; use another --prefix, or delete it first", bindingPrefix, binding.KeyPrefix))
+	}
 	bindingCreated := false
 	if !bindingFound {
-		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("binding", appName, bucket.ID, bucket.Scope, bindingPrefix))
+		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("binding", bucketBindingKeyParts(appName, bucket.ID, bucket.Scope, bindingPrefix, *keyPrefix)...))
 		binding, err = client.CreateObjectStorageComputeBinding(bindingCtx, appName, bucket.ID, api.CreateObjectStorageComputeBindingRequest{
-			Label: strings.TrimSpace(*label), Permission: *permission, Prefix: bindingPrefix,
+			Label: strings.TrimSpace(*label), Permission: *permission, Prefix: bindingPrefix, KeyPrefix: *keyPrefix,
 		})
 		if err != nil {
 			return printErr("Could not attach object-storage bucket", err)
@@ -303,29 +327,34 @@ func waitForObjectBucket(ctx context.Context, client interface {
 func cmdAddPostgres(args []string) int {
 	// Flags may follow NAME (Hunt 14 H14-13).
 	fs := newFlagSet("add postgres", flag.ContinueOnError)
-	appSlug := fs.String("app", "", "app slug (required)")
+	appSlug := fs.String("app", "", "app slug (defaults to the linked app)")
 	scope := fs.String("env", "", "environment scope (defaults to linked project environment)")
 	fs.Var(newStringAlias(scope), "scope", "environment scope (alias for --env)")
 	environmentKey := fs.String("environment-key", "DATABASE_URL", "connection environment variable name")
 	databaseRef := fs.String("database", "", "existing database ID or name")
-	region := fs.String("region", "", "provider-neutral region (required when creating)")
-	major := fs.Int("postgres-major", 16, "PostgreSQL major version")
+	region := fs.String("region", "", "region for a new database (default: the platform default)")
+	major := fs.Int("postgres-major", api.ManagedPostgresDefaultMajor, "PostgreSQL major version")
 	serviceClass := fs.String("class", "development", "service class: development|burstable|production")
 	availability := fs.String("availability", "single_zone", "availability: single_zone|high_availability")
 	scaleToZero := fs.Bool("scale-to-zero", true, "suspend compute when idle")
 	storage := fs.Int64("storage-bytes", 0, "storage limit in bytes (0 uses plan allowance)")
 	restoreWindow := fs.Int64("restore-window-seconds", 0, "point-in-time restore window (0 uses plan allowance)")
-	access := fs.String("access", "read_write", "credential access: read_write|read_only|migration|data_api|auth")
+	access := fs.String("access", "read_write", "credential access: read_write|read_only|migration|data_api|session")
+	withMigrations := fs.Bool("with-migrations", false, "also bind MIGRATION_DATABASE_URL for the release task")
+	dryRun := fs.Bool("dry-run", false, "preview database and binding changes without applying them")
 	waitTimeout := fs.Duration("wait-timeout", addResourceDefaultWait, "maximum time to wait for the database and binding to become ready")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
+	// In the app's checkout --app defaults to the linked app, like the
+	// other app-scoped commands; add printed usage there (prod hunt r51).
+	fillLinkedApp(appSlug)
 	resolvedScope, resolveErr := resolveEnvironmentFlagOrContext(*scope)
 	if resolveErr != nil {
 		return printErr("Could not read local project context", resolveErr)
 	}
 	*scope = resolvedScope
-	usage := "usage: gregale add postgres [NAME] --app APP [--env SCOPE] [--database REF] [--region REGION] [--class development|burstable|production] [--availability single_zone|high_availability] [--scale-to-zero[=BOOL]] [--environment-key KEY] [--access read_write|read_only|migration|data_api|auth] [--wait-timeout DURATION]"
+	usage := "usage: gregale add postgres [NAME] [--app APP] [--env SCOPE] [--database REF] [--region REGION] [--class development|burstable|production] [--availability single_zone|high_availability] [--scale-to-zero[=BOOL]] [--environment-key KEY] [--access read_write|read_only|migration|data_api|session] [--with-migrations] [--dry-run] [--wait-timeout DURATION]"
 	if fs.NArg() != 0 && fs.NArg() != 1 {
 		PrintUsage(os.Stderr, usage, "add")
 		return 1
@@ -333,8 +362,10 @@ func cmdAddPostgres(args []string) int {
 	if invalidPostgresChoice("add postgres", "class", *serviceClass, "availability", *availability, "access", *access) {
 		return 1
 	}
+	// A standalone app defaults --env to the default scope once the app is
+	// known, as add bucket does (Hunt 33 H33-55).
 	if fs.NArg() > 1 || strings.TrimSpace(*appSlug) == "" || !api.ValidAppSlug(strings.TrimSpace(*appSlug)) ||
-		strings.TrimSpace(*scope) == "" || api.ValidateScope(strings.TrimSpace(*scope)) != nil ||
+		(strings.TrimSpace(*scope) != "" && api.ValidateScope(strings.TrimSpace(*scope)) != nil) ||
 		api.ValidateEnvKey(strings.TrimSpace(*environmentKey)) != nil || !postgresAccessOK(*access) ||
 		!postgresServiceClassOK(*serviceClass) || !postgresAvailabilityOK(*availability) ||
 		*major < 12 || *storage < 0 || *restoreWindow < 0 || *waitTimeout < 0 ||
@@ -352,6 +383,13 @@ func cmdAddPostgres(args []string) int {
 	if err != nil {
 		return printErr("Could not find app", err)
 	}
+	if strings.TrimSpace(*scope) == "" {
+		if app.ProjectID != "" {
+			PrintFail(os.Stderr, "--env is required outside a linked project: a project app's database binding goes to one of its environments' scopes")
+			return 1
+		}
+		*scope = "default"
+	}
 	appName := strings.TrimSpace(app.Slug)
 	if appName == "" {
 		appName = strings.TrimSpace(*appSlug)
@@ -367,6 +405,19 @@ func cmdAddPostgres(args []string) int {
 	if reference == "" {
 		reference = name
 	}
+	create := api.CreateManagedPostgresDatabaseRequest{
+		Name: name, Region: strings.TrimSpace(*region), PostgresMajor: *major,
+		ServiceClass: *serviceClass, Availability: *availability, ScaleToZero: scaleToZero,
+		StorageLimitBytes: *storage, RestoreWindowSeconds: *restoreWindow,
+	}
+	if *withMigrations || *dryRun {
+		app.Slug = appName
+		return runAddPostgresSetup(ctx, client, app, addPostgresSetupOptions{
+			scope: strings.TrimSpace(*scope), runtimeKey: strings.TrimSpace(*environmentKey),
+			access: *access, reference: reference, existingOnly: strings.TrimSpace(*databaseRef) != "",
+			create: create, withMigrations: *withMigrations, dryRun: *dryRun, wait: *waitTimeout,
+		})
+	}
 
 	catalog, err := client.ListManagedPostgresDatabases(ctx)
 	if err != nil {
@@ -381,27 +432,13 @@ func cmdAddPostgres(args []string) int {
 		if strings.TrimSpace(*databaseRef) != "" {
 			return printErr("Could not find managed PostgreSQL database", fmt.Errorf("no managed database named or identified %q", reference))
 		}
-		if strings.TrimSpace(*region) == "" {
-			// The compacted usage line drops the optional --region, so a bare
-			// usage here never named the missing flag (Hunt 14 H14-41).
-			printCommandValidation(os.Stderr, "add postgres: no managed database named %q exists yet; pass --region REGION to create it, or --database REF to attach an existing one\n", name)
-			return 1
+		create.Region = defaultPostgresRegion(ctx, client, create.Region)
+		if err := addPostgresUnsupported(ctx, client, create.Region, *access, *availability, *serviceClass, true); err != nil {
+			return printErr("Cannot create managed PostgreSQL database", err)
 		}
-		createCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("database", appName, name, *scope, *environmentKey))
-		database, err = client.CreateManagedPostgresDatabase(createCtx, api.CreateManagedPostgresDatabaseRequest{
-			Name: name, Region: strings.TrimSpace(*region), PostgresMajor: *major,
-			ServiceClass: *serviceClass, Availability: *availability, ScaleToZero: scaleToZero,
-			StorageLimitBytes: *storage, RestoreWindowSeconds: *restoreWindow,
-		})
+		database, err = createAddPostgresDatabase(ctx, client, appName, *scope, *environmentKey, create)
 		if err != nil {
-			adopted, ok := adoptPostgresAfterUncertainError(ctx, client, err, func(items []api.ManagedPostgresDatabase) (api.ManagedPostgresDatabase, bool) {
-				found, ok, findErr := findAddPostgresDatabase(items, name)
-				return found, ok && findErr == nil
-			})
-			if !ok {
-				return printErr("Could not create managed PostgreSQL database", err)
-			}
-			database = adopted
+			return printErr("Could not create managed PostgreSQL database", err)
 		}
 		databaseCreated = true
 	}
@@ -409,6 +446,11 @@ func cmdAddPostgres(args []string) int {
 	database, err = waitForManagedPostgresDatabase(ctx, client, database, *waitTimeout)
 	if err != nil {
 		return printErr("Managed PostgreSQL database is not ready", err)
+	}
+	if !databaseCreated {
+		if err := addPostgresUnsupported(ctx, client, database.Region, *access, *availability, database.ServiceClass, false); err != nil {
+			return printErr("Cannot attach managed PostgreSQL database", err)
+		}
 	}
 	bindingIsNew := postgresBindingIsNew(ctx, client, database.ID, app.ID, strings.TrimSpace(*scope), strings.TrimSpace(*environmentKey))
 	bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("binding", app.ID, database.ID, *scope, *environmentKey))
@@ -426,7 +468,7 @@ func cmdAddPostgres(args []string) int {
 	if err != nil {
 		return printErr("Managed PostgreSQL binding is not ready", err)
 	}
-	ensurePostgresEgress(ctx, client, app)
+	announcePostgresEgress(app)
 
 	result := addPostgresResult{AppID: app.ID, Database: database, Binding: binding, DatabaseCreated: databaseCreated}
 	if jsonOutput {
@@ -440,8 +482,31 @@ func cmdAddPostgres(args []string) int {
 	_, _ = fmt.Fprintf(osStdout, "Attached %s to app %s as %s (%s).\n", database.Name, appName, binding.EnvironmentKey, binding.Scope)
 	if bindingIsNew {
 		printPostgresBindingDelivery(osStdout, appName, binding.EnvironmentKey, binding.Access)
+		printAddPostgresMigrationHint(osStdout, database.Name, appName, app.Type, binding.Scope, binding.Access)
 	}
 	return 0
+}
+
+func createAddPostgresDatabase(ctx context.Context, client interface {
+	managedPostgresCatalogClient
+	CreateManagedPostgresDatabase(context.Context, api.CreateManagedPostgresDatabaseRequest) (api.ManagedPostgresDatabase, error)
+}, app, scope, key string, request api.CreateManagedPostgresDatabaseRequest) (api.ManagedPostgresDatabase, error) {
+	// All create fields join the key so correcting a rejected request starts a new operation.
+	createCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("database", app, request.Name, scope, key,
+		"region", request.Region, "major", fmt.Sprint(request.PostgresMajor), "class", request.ServiceClass, "availability", request.Availability,
+		"scale-to-zero", fmt.Sprint(*request.ScaleToZero), "storage", fmt.Sprint(request.StorageLimitBytes), "restore-window", fmt.Sprint(request.RestoreWindowSeconds)))
+	database, err := client.CreateManagedPostgresDatabase(createCtx, request)
+	if err == nil {
+		return database, nil
+	}
+	adopted, ok := adoptPostgresAfterUncertainError(ctx, client, err, func(items []api.ManagedPostgresDatabase) (api.ManagedPostgresDatabase, bool) {
+		found, ok, findErr := findAddPostgresDatabase(items, request.Name)
+		return found, ok && findErr == nil
+	})
+	if ok {
+		return adopted, nil
+	}
+	return database, err
 }
 
 // adoptPostgresAfterUncertainError recovers a create whose response was
@@ -591,4 +656,16 @@ func addResourceIdempotencyKey(kind string, parts ...string) string {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "gregale:add:%s:%s", kind, strings.Join(parts, "\x00"))
 	return "gregale-add-" + kind + "-" + hex.EncodeToString(h.Sum(nil))
+}
+
+// bucketBindingKeyParts names a bucket binding for its idempotency key. A key
+// prefix joins the key only when set, so retries of an unscoped binding keep
+// the key they always had, and a binding re-created with another prefix
+// (ADR-20261106114500) never replays the earlier response.
+func bucketBindingKeyParts(app, bucketID, scope, envPrefix, keyPrefix string) []string {
+	parts := []string{app, bucketID, scope, envPrefix}
+	if keyPrefix != "" {
+		parts = append(parts, "key-prefix", keyPrefix)
+	}
+	return parts
 }

@@ -75,9 +75,12 @@ type ObjectVersionListRequest struct {
 type ListedObjectVersion struct {
 	Object
 	ProviderVersionID string `json:"-"`
-	IsLatest          bool
-	DeleteMarker      bool
-	StorageClass      string
+	// GCS records the instant a generation became noncurrent, even when no
+	// live generation remains. It is independent of mutable metadata times.
+	NoncurrentSince time.Time `json:"-"`
+	IsLatest        bool
+	DeleteMarker    bool
+	StorageClass    string
 }
 
 type ObjectVersionListPage struct {
@@ -169,6 +172,7 @@ type TrackedObjectWriter interface {
 
 type UploadResult struct {
 	Checksum           objectchecksum.Digest `json:"-"`
+	ChecksumSHA256     string                `json:"-"`
 	VerifiedProtection string                `json:"-"`
 	Encryption         api.ObjectEncryption  `json:"encryption,omitzero"`
 	ETag               string
@@ -180,6 +184,10 @@ type Object struct {
 	ETag         string    `json:"etag,omitempty"`
 	Size         int64     `json:"size_bytes"`
 	LastModified time.Time `json:"last_modified"`
+	// FromParent marks, in apid's listing of an environment branch's
+	// bucket, an object the branch reads from its parent's bucket
+	// (ADR-20261031193635 amendment 2026-11-17).
+	FromParent bool `json:"from_parent,omitempty"`
 }
 
 type ObjectPage struct {
@@ -200,6 +208,7 @@ type ObjectVersionInventoryEntry struct {
 	ProviderVersionID string `json:"-"`
 	SizeBytes         int64
 	DeleteMarker      bool
+	IsLatest          *bool
 }
 
 type ObjectVersionsPage struct {
@@ -285,6 +294,19 @@ func CompleteMultipart(ctx context.Context, p Provider, bucket string, r Multipa
 		return ErrUnsupported
 	}
 	return completer.CompleteConditionalMultipartUpload(ctx, bucket, r, c)
+}
+
+func MultipartCompletionFailure(code string) error {
+	switch code {
+	case "precondition_failed":
+		return ErrPreconditionFailed
+	case "conditional_conflict":
+		return ErrConditionalConflict
+	case "conditional_not_found":
+		return ErrConditionalNotFound
+	default:
+		return nil
+	}
 }
 
 func MultipartCompletionFailureCode(err error) string {
@@ -465,7 +487,14 @@ type SignRequest api.ObjectSignRequest
 
 func (r SignRequest) Validate(maxBytes int64) error {
 	conditions := ObjectWriteConditions{IfMatch: r.IfMatch, IfNoneMatch: r.IfNoneMatch}
-	if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+	if r.ChecksumMode != "" || r.VerifyMultipart || r.ResumeRange != nil {
+		if !api.ObjectSignRequest(r).ValidSignedChecksumRead() {
+			return ErrInvalid
+		}
+	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+		return ErrInvalid
+	}
+	if r.ChecksumSHA256 != "" && (r.Method != http.MethodPut || !objectchecksum.ValidPart("SHA256", r.ChecksumSHA256)) {
 		return ErrInvalid
 	}
 	if r.VersionID != "" && (r.Method != http.MethodGet && r.Method != http.MethodHead || r.VersionID == "null" || !state.ValidObjectVersionID(r.VersionID)) {
@@ -651,16 +680,27 @@ func ValidateObjectMetadata(metadata ObjectMetadata) error {
 }
 
 type Backend struct {
-	ObjectLock       ObjectLockConfig
-	Encryption       EncryptionConfig
-	AllowedOrigins   []string
-	ID               string
-	Region           string
-	Namespace        string
-	Fingerprint      string
-	Provider         Provider
-	UsageReportsPath string
-	Usage            UsageConfig
+	// ConditionalMultipart enrolls this placement for guarded management uploads.
+	ConditionalMultipart bool
+	// MultipartChecksumSHA256 enrolls a placement after native checksum qualification.
+	MultipartChecksumSHA256 bool
+	// SignedPutChecksumSHA256 enrolls a placement after verifying PUT and receipt recovery.
+	SignedPutChecksumSHA256 bool
+	// VerifiedDownloadSHA256 enrolls a placement for full-object checksummed reads.
+	VerifiedDownloadSHA256 bool
+	// VerifiedMultipartDownloadSHA256 enrolls a placement for composite SHA-256 reads.
+	VerifiedMultipartDownloadSHA256 bool
+	ResumableVerifiedDownloads      bool
+	ObjectLock                      ObjectLockConfig
+	Encryption                      EncryptionConfig
+	AllowedOrigins                  []string
+	ID                              string
+	Region                          string
+	Namespace                       string
+	Fingerprint                     string
+	Provider                        Provider
+	UsageReportsPath                string
+	Usage                           UsageConfig
 	// MaxBuckets is the backend's placement ceiling; 0 is none.
 	MaxBuckets int64
 	// GatewayCredential reports that Provider holds the backend's gateway

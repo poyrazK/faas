@@ -13,6 +13,10 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.condition import Condition
     from ..models.event_loss_promotion_report import EventLossPromotionReport
+    from ..models.managed_postgres_backup_status import ManagedPostgresBackupStatus
+    from ..models.managed_postgres_maintenance_status import ManagedPostgresMaintenanceStatus
+    from ..models.managed_postgres_replica_status import ManagedPostgresReplicaStatus
+    from ..models.managed_postgres_storage_status import ManagedPostgresStorageStatus
     from ..models.release_event_execution_watch import ReleaseEventExecutionWatch
     from ..models.release_event_handler_check import ReleaseEventHandlerCheck
     from ..models.release_event_loss_watch import ReleaseEventLossWatch
@@ -39,7 +43,16 @@ class ResourceStatus:
     """Confirmed outcomes for original event deliveries after a production cutover."""
     event_handler_check: ReleaseEventHandlerCheck | Unset = UNSET
     event_recovery: ReleaseEventRecoveryStatus | Unset = UNSET
-    """Newest retained recovery jobs approved for a rolled-back deployment."""
+    """Newest retained event recovery jobs for the release, including approved routing incident backfills."""
+    storage: ManagedPostgresStorageStatus | Unset = UNSET
+    """Storage allocation and latest filesystem observations for a native PostgreSQL database."""
+    maintenance: ManagedPostgresMaintenanceStatus | Unset = UNSET
+    """Configured maintenance window and the current database refresh status."""
+    backup: ManagedPostgresBackupStatus | Unset = UNSET
+    """Configured point-in-time restore retention and recorded backup and restore evidence for a native PostgreSQL
+    database."""
+    replica: ManagedPostgresReplicaStatus | Unset = UNSET
+    """Standby health sampled without waking a native production database."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,6 +87,22 @@ class ResourceStatus:
         if not isinstance(self.event_recovery, Unset):
             event_recovery = self.event_recovery.to_dict()
 
+        storage: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.storage, Unset):
+            storage = self.storage.to_dict()
+
+        maintenance: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.maintenance, Unset):
+            maintenance = self.maintenance.to_dict()
+
+        backup: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.backup, Unset):
+            backup = self.backup.to_dict()
+
+        replica: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.replica, Unset):
+            replica = self.replica.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -94,6 +123,14 @@ class ResourceStatus:
             field_dict["event_handler_check"] = event_handler_check
         if event_recovery is not UNSET:
             field_dict["event_recovery"] = event_recovery
+        if storage is not UNSET:
+            field_dict["storage"] = storage
+        if maintenance is not UNSET:
+            field_dict["maintenance"] = maintenance
+        if backup is not UNSET:
+            field_dict["backup"] = backup
+        if replica is not UNSET:
+            field_dict["replica"] = replica
 
         return field_dict
 
@@ -101,6 +138,10 @@ class ResourceStatus:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.condition import Condition
         from ..models.event_loss_promotion_report import EventLossPromotionReport
+        from ..models.managed_postgres_backup_status import ManagedPostgresBackupStatus
+        from ..models.managed_postgres_maintenance_status import ManagedPostgresMaintenanceStatus
+        from ..models.managed_postgres_replica_status import ManagedPostgresReplicaStatus
+        from ..models.managed_postgres_storage_status import ManagedPostgresStorageStatus
         from ..models.release_event_execution_watch import ReleaseEventExecutionWatch
         from ..models.release_event_handler_check import ReleaseEventHandlerCheck
         from ..models.release_event_loss_watch import ReleaseEventLossWatch
@@ -155,6 +196,34 @@ class ResourceStatus:
         else:
             event_recovery = ReleaseEventRecoveryStatus.from_dict(_event_recovery)
 
+        _storage = d.pop("storage", UNSET)
+        storage: ManagedPostgresStorageStatus | Unset
+        if isinstance(_storage, Unset):
+            storage = UNSET
+        else:
+            storage = ManagedPostgresStorageStatus.from_dict(_storage)
+
+        _maintenance = d.pop("maintenance", UNSET)
+        maintenance: ManagedPostgresMaintenanceStatus | Unset
+        if isinstance(_maintenance, Unset):
+            maintenance = UNSET
+        else:
+            maintenance = ManagedPostgresMaintenanceStatus.from_dict(_maintenance)
+
+        _backup = d.pop("backup", UNSET)
+        backup: ManagedPostgresBackupStatus | Unset
+        if isinstance(_backup, Unset):
+            backup = UNSET
+        else:
+            backup = ManagedPostgresBackupStatus.from_dict(_backup)
+
+        _replica = d.pop("replica", UNSET)
+        replica: ManagedPostgresReplicaStatus | Unset
+        if isinstance(_replica, Unset):
+            replica = UNSET
+        else:
+            replica = ManagedPostgresReplicaStatus.from_dict(_replica)
+
         resource_status = cls(
             kind=kind,
             name=name,
@@ -165,6 +234,10 @@ class ResourceStatus:
             event_execution_watch=event_execution_watch,
             event_handler_check=event_handler_check,
             event_recovery=event_recovery,
+            storage=storage,
+            maintenance=maintenance,
+            backup=backup,
+            replica=replica,
         )
 
         resource_status.additional_properties = d

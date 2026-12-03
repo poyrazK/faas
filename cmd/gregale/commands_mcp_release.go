@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -27,10 +28,13 @@ type mcpReleaseRole struct {
 type mcpCatalogPinReceipt struct {
 	DiscoveryDeploymentID string `json:"discovery_deployment_id"`
 	SHA256                string `json:"sha256"`
+	expectedServing       *string
+	expectedAppID         string
+	requireReviewedTools  bool
 }
 
 func validateMCPDeploymentCatalogPin(pin *mcpCatalogPinReceipt, health mcpCatalogHealthReport) error {
-	if pin == nil {
+	if pin == nil || pin.SHA256 == "" {
 		return nil
 	}
 	if !health.Supported {
@@ -49,7 +53,7 @@ func validateMCPDeploymentCatalogPin(pin *mcpCatalogPinReceipt, health mcpCatalo
 }
 
 func validateMCPDeploymentCatalogFleetPin(pin *mcpCatalogPinReceipt, fleet mcpCatalogFleetHealthReport) error {
-	if pin == nil {
+	if pin == nil || pin.SHA256 == "" {
 		return nil
 	}
 	if !fleet.Supported {
@@ -168,6 +172,65 @@ func mcpServingDeployment(ctx context.Context, c *Client, slug, candidate string
 	return serving, nil
 }
 
+// mcpPreferredRequestTimeoutS is the request budget a first MCP release asks
+// for when the app has none: agent tool calls (fetches, reports, LLM calls)
+// routinely outlive the platform's 30 s HTTP default, which answered them
+// with 503 request_budget_exceeded. Capped at the plan's ceiling.
+const mcpPreferredRequestTimeoutS = 300
+
+// mcpDefaultRequestTimeout returns the timeout to set on a first MCP release,
+// or 0 to keep the app's own (explicitly configured or already at the cap).
+func mcpDefaultRequestTimeout(app api.AppResponse) int {
+	if app.RequestTimeoutS > 0 {
+		return 0
+	}
+	timeout := mcpPreferredRequestTimeoutS
+	if ceiling := int(app.EffectiveLimits.RequestBudgetMaxMS / 1000); ceiling > 0 && ceiling < timeout {
+		timeout = ceiling
+	}
+	if current := int(app.EffectiveLimits.RequestBudgetMS / 1000); current >= timeout {
+		return 0
+	}
+	return timeout
+}
+
+// mcpServingIngressReady refuses to replace a serving app whose ingress would
+// hide an MCP server from its clients. Opening a protected app stays an
+// explicit owner decision, so the error names the exact commands.
+func mcpServingIngressReady(slug string, app api.AppResponse) error {
+	var fixes []string
+	if app.RequireAuthn {
+		fixes = append(fixes, "gregale app "+slug+" --no-require-authn")
+	}
+	if app.PublicAuth.Mode != api.AppPublicAuthModeOpen {
+		fixes = append(fixes, "gregale app "+slug+" --public-auth open")
+	}
+	if !app.StreamingEnabled {
+		fixes = append(fixes, "gregale app "+slug+" --streaming-enabled")
+	}
+	if len(fixes) == 0 {
+		return nil
+	}
+	return fmt.Errorf("app %s already serves traffic behind ingress MCP clients cannot pass (a Gregale API key or public-auth gate, or streaming off); MCP access is controlled by gregale-mcp.json instead. To serve it as an MCP server, run: %s", slug, strings.Join(fixes, "; "))
+}
+
+// precheckMCPServingIngress fails before any upload or build when the target
+// app already serves behind ingress the release would later refuse.
+func precheckMCPServingIngress(ctx context.Context, c *Client, slug string) error {
+	app, err := c.GetApp(ctx, slug)
+	if err != nil {
+		if isNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	serving, err := mcpServingDeployment(ctx, c, slug, "")
+	if err != nil || serving == "" {
+		return err
+	}
+	return mcpServingIngressReady(slug, app)
+}
+
 func mcpCandidatePreview(ctx context.Context, c *Client, id string, cfg mcphosting.Config) (string, error) {
 	preview, err := c.GetDeploymentURL(ctx, id)
 	if err != nil {
@@ -195,7 +258,7 @@ func prepareMCPCandidate(ctx context.Context, c *Client, slug, id string, cfg mc
 	if err != nil {
 		return "", "", "", err
 	}
-	if cfg.Auth.Mode == "external-oauth" && cfg.Auth.Resource != endpoint {
+	if cfg.Auth.Mode != mcphosting.AuthOpen && cfg.Auth.Resource != endpoint {
 		return "", "", "", fmt.Errorf("auth.resource must match the canonical endpoint %s", endpoint)
 	}
 	if app.MaintenanceMode {
@@ -205,12 +268,18 @@ func prepareMCPCandidate(ctx context.Context, c *Client, slug, id string, cfg mc
 	if err != nil {
 		return "", "", "", err
 	}
-	if serving != "" && (app.RequireAuthn || app.PublicAuth.Mode != api.AppPublicAuthModeOpen || !app.StreamingEnabled) {
-		return "", "", "", errors.New("configure MCP streaming and client ingress explicitly before replacing an existing serving app")
+	if serving != "" {
+		if err := mcpServingIngressReady(slug, app); err != nil {
+			return "", "", "", err
+		}
 	}
 	if serving == "" {
 		enabled, require := true, false
-		if _, err = c.UpdateApp(ctx, slug, api.UpdateAppRequest{StreamingEnabled: &enabled, RequireAuthn: &require, PublicAuth: &api.PublicAuthBlock{Mode: api.AppPublicAuthModeOpen}}); err != nil {
+		update := api.UpdateAppRequest{StreamingEnabled: &enabled, RequireAuthn: &require, PublicAuth: &api.PublicAuthBlock{Mode: api.AppPublicAuthModeOpen}}
+		if timeout := mcpDefaultRequestTimeout(app); timeout > 0 {
+			update.RequestTimeoutS = &timeout
+		}
+		if _, err = c.UpdateApp(ctx, slug, update); err != nil {
 			return "", "", "", err
 		}
 	}
@@ -272,10 +341,20 @@ func verifyMCPRole(ctx context.Context, candidate string, role mcpReleaseRole) (
 	return entry, nil
 }
 
-func finishMCPDeployWithSmoke(ctx context.Context, c *Client, slug, id string, cfg mcphosting.Config, token string, roles []mcpReleaseRole, audit *mcpAccessAuditOptions, smoke *mcpSmokeGate, pin ...*mcpCatalogPinReceipt) int {
+func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id string, cfg mcphosting.Config, token string, roles []mcpReleaseRole, audit *mcpAccessAuditOptions, smoke *mcpSmokeGate, pin ...*mcpCatalogPinReceipt) int {
+	// Management publication plans pin the app and serving baseline before the
+	// build. Check these before ingress changes or executing any tool fixture.
+	if len(pin) > 0 && pin[0] != nil {
+		if err := checkMCPPublicationBaseline(ctx, c, slug, id, pin[0]); err != nil {
+			return printErr("MCP publication baseline", err)
+		}
+	}
 	endpoint, candidate, serving, err := prepareMCPCandidate(ctx, c, slug, id, cfg)
 	if err != nil {
 		return printErr("MCP candidate", err)
+	}
+	if len(pin) > 0 && pin[0] != nil && pin[0].expectedServing != nil && serving != *pin[0].expectedServing {
+		return printErr("MCP publication baseline", errors.New("serving release changed since review; candidate remains unpromoted"))
 	}
 	probe, err := mcphosting.NewClient(candidate, token, mcphosting.ProtocolVersion)
 	if err != nil {
@@ -297,6 +376,9 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, slug, id string, c
 	if len(pin) > 0 && pin[0] != nil {
 		catalogIntegrity["pin"] = pin[0]
 		pinErr = validateMCPDeploymentCatalogFleetPin(pin[0], catalogHealth)
+		if pin[0].requireReviewedTools {
+			pinErr = errors.Join(pinErr, validateMCPReviewedToolCatalog(cfg, report))
+		}
 	}
 	receipt := map[string]any{
 		"app": slug, "deployment_id": id, "endpoint": endpoint, "candidate_endpoint": candidate,
@@ -388,7 +470,7 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, slug, id string, c
 						return 1
 					}
 				}
-				if smoke != nil {
+				if smoke != nil && len(smoke.suite.Cases) > 0 {
 					smokeCtx, smokeCancel := context.WithTimeout(ctx, 30*time.Second)
 					smokeReport := runMCPSmokeGate(smokeCtx, candidate, token, smoke)
 					smokeCancel()
@@ -401,11 +483,25 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, slug, id string, c
 						return 1
 					}
 				}
+				if smoke != nil && smoke.replay {
+					replay, ok := runMCPReplayGate(ctx, endpoint, candidate, serving, token, smoke)
+					receipt["replay"] = replay
+					if !ok {
+						receipt["promotion_error"] = mcpReplayGateError(replay)
+						if code := jsonOut(writeJSON(receipt)); code != 0 {
+							return code
+						}
+						return 1
+					}
+				}
 				_, err = c.PatchDeploymentTrafficIfServingWithMCPAccess(ctx, id, 100, serving, policy)
 				if err != nil {
 					receipt["promotion_error"] = err.Error()
 				} else {
 					receipt["promoted"] = true
+					if checks := syncExternalOAuthGatewayPolicy(ctx, c, path, slug, cfg, token, audit); checks != nil {
+						receipt["gateway_token_checks"] = checks
+					}
 				}
 			}
 		}

@@ -20,11 +20,11 @@ class EventReplayBackfillRetryResponse:
 
     retried_count: int
     remaining_retryable_count: int
-    """ Failed routing items that can still be requeued from this job. """
+    """Failed routing items that can still be requeued from this job."""
     job: EventReplayBackfillJobResponse
-    """ Progress and immutable selection details for one durable event backfill. """
+    """Progress and immutable selection details for one durable event backfill."""
     waiting_for_capacity: bool | Unset = UNSET
-    """ The confirmed incident retry was saved until an active backfill slot becomes available. """
+    """The confirmed incident retry was saved until an active backfill slot becomes available."""
 
     def to_dict(self) -> dict[str, Any]:
         retried_count = self.retried_count

@@ -142,6 +142,10 @@ type Integration struct {
 	// AIAutoPromptCache adds prompt-cache breakpoints to Claude requests
 	// that carry none (ADR-1437).
 	AIAutoPromptCache bool
+	// AISemanticCache answers calls whose last user turn means the same as
+	// a cached call's (ADR 20261112194947). The resolver sets it only for a
+	// plan that includes it and an integration with a response cache.
+	AISemanticCache *api.OutboundAISemanticCache
 	// AIUserDailyTokenLimit and AIUserDailyCostLimit cap each end user a
 	// call names with X-Gregale-AI-User per UTC day (ADR-994).
 	AIUserDailyTokenLimit *int64
@@ -274,6 +278,9 @@ func (i Integration) Validate() error {
 	if i.AIAutoPromptCache && i.AIProvider == "" {
 		return fmt.Errorf("%w: automatic prompt caching requires an AI provider", ErrInvalidIntegration)
 	}
+	if i.AISemanticCache != nil && (!i.AISemanticCache.Valid(i.AIProvider) || i.ResponseCacheTTLSeconds <= 0) {
+		return fmt.Errorf("%w: the AI semantic cache requires an AI provider and the response cache", ErrInvalidIntegration)
+	}
 	if i.AIRequestLogContent && !i.AIRequestLogEnabled {
 		return fmt.Errorf("%w: AI content capture requires the request log", ErrInvalidIntegration)
 	}
@@ -404,7 +411,13 @@ type AdmissionSpec struct {
 	// grant authorizes it instead of an app binding, so a customer
 	// integration admits it without a BindingAppID; the integration's own
 	// limits still apply, and the run's spend cap holds its cost.
-	AgentRun                       bool
+	AgentRun bool
+	// GatewayOwn admits the gateway's own in-process call (a moderation
+	// check, evaluation, judge, semantic-cache embedding or batch read) or a
+	// replay. The handler has already checked that the integration is the
+	// account's own customer AI integration, so it needs no BindingAppID;
+	// the integration's limits still apply (ADR 20261114180740).
+	GatewayOwn                     bool
 	CircuitBreakerFailureThreshold int
 	CircuitBreakerOpenSeconds      int
 	RetryBudgetPerMinute           int
@@ -433,6 +446,23 @@ type Decision struct {
 	// call's policy revision, or nil when the caller must ask the cooldown
 	// backend (ADR-1120).
 	ProviderGate *ProviderCooldownDecision
+	// AIBudgetLeft is what the AI budgets leave for this call when its own
+	// reservation refused it (a reason ending in ReasonReservationSuffix).
+	// A call that names no output ceiling is retried with one that fits
+	// (ADR-20261128190000).
+	AIBudgetLeft *AIBudgetLeft
+}
+
+// AIBudgetLeft is the room the AI budgets leave after settled usage and the
+// calls in flight; -1 means no limit of that kind applies.
+type AIBudgetLeft struct {
+	Tokens         int64
+	CostMillicents int64
+}
+
+// fits reports whether a reservation fits the room left.
+func (l AIBudgetLeft) fits(reserve aiReservation) bool {
+	return (l.Tokens < 0 || reserve.tokens <= l.Tokens) && (l.CostMillicents < 0 || reserve.cost <= l.CostMillicents)
 }
 
 // Backend is the shared state boundary. Implementations must fail closed on

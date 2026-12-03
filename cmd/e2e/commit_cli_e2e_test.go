@@ -47,6 +47,14 @@ func TestE2E_CommitCLISourceLifecycle(t *testing.T) {
 	if err := secretbox.WriteRecipientFile(recipientPath, fleetIdentity); err != nil {
 		t.Fatal(err)
 	}
+	// A cold CLI build can outlast the seeded instance's idle timeout.
+	cliPath := filepath.Join(tmp, "gregale")
+	buildCtx, cancelBuild := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancelBuild()
+	build := exec.CommandContext(buildCtx, "go", "build", "-o", cliPath, "github.com/onebox-faas/faas/cmd/gregale")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build Gregale CLI: %v\n%s", err, output)
+	}
 	f := newNormalPathFixtureWithPlanAndEnv(t, "commit-cli", api.PlanHobby, commitOperationEnvironment(t,
 		"FAAS_COMMIT_API_ENABLED=true", "FAAS_COMMIT_RELAY_ENABLED=true",
 		"FAAS_FLEET_AGE_RECIPIENT_PATH="+recipientPath,
@@ -59,13 +67,6 @@ func TestE2E_CommitCLISourceLifecycle(t *testing.T) {
 	_, instance := createNormalPathLiveDeployment(t, f, f.app.ID, "commit-cli")
 	f.vmmd.SetVersion(instance.ID, "commit-cli")
 	waitForNormalPathResponse(t, f.h, f.host, "normal-path:commit-cli\n", 10*time.Second)
-	cliPath := filepath.Join(tmp, "gregale")
-	buildCtx, cancelBuild := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancelBuild()
-	build := exec.CommandContext(buildCtx, "go", "build", "-o", cliPath, "github.com/onebox-faas/faas/cmd/gregale")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build Gregale CLI: %v\n%s", err, output)
-	}
 	run := func(args ...string) []byte {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -158,7 +159,7 @@ func TestE2E_CommitCLISourceLifecycle(t *testing.T) {
 	if err := json.Unmarshal(run("info", source.ID), &info); err != nil || info.ID != source.ID || !info.Enabled {
 		t.Fatalf("CLI source info: %+v (%v)", info, err)
 	}
-	waitCommitSourceHealth(t, f.h, f.key, source.ID, "healthy", time.Time{})
+	waitCommitSourceHealth(t, ctx, f.h, f.key, source.ID, "healthy", time.Time{})
 	var doctor struct {
 		Healthy bool                         `json:"healthy"`
 		Checks  []commitwork.DiagnosticCheck `json:"checks"`

@@ -7,6 +7,7 @@ package apidserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,7 +93,7 @@ func (s *server) renderAppEdgeRules(w http.ResponseWriter, r *http.Request, log 
 		if limits, ok := api.LimitsFor(acct.Plan); ok && limits.AlertRuleLimitPerApp > 0 {
 			data.RecipeAlerts = true
 		}
-		data.Suggestions = s.dashboardEdgeRuleSuggestions(ctx, log, acct, app, data.Recipes)
+		data.Suggestions, data.WAFPromotions = s.dashboardEdgeRuleSuggestions(ctx, log, acct, app, data.Recipes)
 		data.Hosts = s.dashboardEdgeRuleHostCoverage(ctx, log, app, rules)
 		if hits, ok := s.addDashboardEdgeRuleHits(ctx, log, app.ID, data.Rules); ok {
 			data.Review = dashboardEdgeRuleReview(rules, data.Rules, hits)
@@ -166,7 +167,7 @@ func (s *server) renderAppEdgeRules(w http.ResponseWriter, r *http.Request, log 
 				apiRules = append(apiRules, s.edgeRules.RuleResponse(acct, rule))
 			}
 			apiRules = append(apiRules, s.dashboardPreviewInheritedRules(ctx, log, acct, app)...)
-			apiRules = append(apiRules, s.dashboardCoveringRules(r, log, acct, app)...)
+			apiRules = append(apiRules, edgeruletrace.CoveringRulesForHost(s.dashboardCoveringRules(r, log, acct, app), app.ID, traceContext.Host)...)
 			if names := edgeruletrace.ReferencedEdgeRuleLists(apiRules); len(names) > 0 {
 				if store, ok := s.store.(state.EdgeRuleListStore); ok {
 					lists, listErr := store.EdgeRuleListsByName(ctx, acct.ID, names)
@@ -288,7 +289,7 @@ func (s *server) dashboardTraceEdgeRules(w http.ResponseWriter, r *http.Request)
 func projectDashboardEdgeRules(rows []state.EdgeRule, unreleased func(state.EdgeRule) []string) []dashboard.EdgeRulePageItem {
 	items := make([]dashboard.EdgeRulePageItem, 0, len(rows))
 	for _, row := range rows {
-		actionJSON, _ := json.Marshal(row.Action)
+		actionJSON, _ := json.Marshal(edgerules.RedactHeaderSecrets(row.Action))
 		item := dashboard.EdgeRulePageItem{
 			ID: row.ID, Kind: string(row.Kind), MatchHost: row.MatchHost, MatchPath: row.MatchPath,
 			MatchMethods: strings.Join(row.MatchMethods, ", "), Priority: row.Priority, Enabled: row.Enabled,
@@ -369,6 +370,7 @@ func dashboardEdgeRulesActionFlash(r *http.Request) string {
 	switch r.URL.Query().Get("action") {
 	case "created", "updated", "deleted", "security_headers_enabled", "mode_enforce", "mode_log", "recipe_log", "recipe_enforce",
 		"recipe_log_alert", "recipe_enforce_alert", "recipe_alert_failed", "attack_mode_on", "attack_mode_off", "waf_excluded",
+		"recipe_waf_observe", "recipe_waf_observe_alert", "waf_blocking",
 		"rolled_back", "list_created", "list_updated", "list_deleted":
 		return r.URL.Query().Get("action")
 	case "error":
@@ -719,7 +721,10 @@ func (s *server) dashboardApplyEdgeRuleRecipe(w http.ResponseWriter, r *http.Req
 		return
 	}
 	action := "recipe_log"
-	if enforce {
+	switch {
+	case recipe.Kind == string(state.EdgeRuleKindWAF):
+		action = "recipe_waf_observe" // observe is the WAF's log mode
+	case enforce:
 		action = "recipe_enforce"
 	}
 	if alert != nil {
@@ -754,6 +759,9 @@ func dashboardEdgeRuleRecipes(rules []state.EdgeRule, plan api.Plan, released fu
 		}
 		if recipe.Kind == string(state.EdgeRuleKindIP) && !limits.EdgeRulesIPAllowed {
 			view.Blocked = "Available on the Hobby plan and above, which include IP edge rules."
+		}
+		if recipe.Kind == string(state.EdgeRuleKindWAF) && limits.EdgeRulesWAFPerApp == 0 {
+			view.Blocked = "Available on the Pro plan and above, which include WAF rules."
 		}
 		if recipe.Kind == string(state.EdgeRuleKindChallenge) && limits.EdgeRulesChallengePerApp == 0 {
 			view.Blocked = "Available on the Hobby plan and above, which include challenge rules."
@@ -868,17 +876,23 @@ func (s *server) addDashboardRecipeAlert(r *http.Request, acct state.Account, sl
 // dashboardEdgeRuleSuggestions turns the app's recipe suggestions (ADR-20261020105000)
 // into forms for the recipes route: suggested parameters ride as hidden
 // fields and any required parameter the suggestion cannot fill becomes an
-// input. A plan without request telemetry, or a telemetry error, hides the
-// section rather than failing the page.
-func (s *server) dashboardEdgeRuleSuggestions(ctx context.Context, log *slog.Logger, acct state.Account, app state.App, recipes []dashboard.EdgeRuleRecipeView) []dashboard.EdgeRuleSuggestionView {
+// input. It also returns the WAF rules ready to block (amendment 2). A plan
+// without request telemetry, or a telemetry error, hides both rather than
+// failing the page.
+func (s *server) dashboardEdgeRuleSuggestions(ctx context.Context, log *slog.Logger, acct state.Account, app state.App, recipes []dashboard.EdgeRuleRecipeView) ([]dashboard.EdgeRuleSuggestionView, []dashboard.EdgeWAFPromotionView) {
 	days := api.EdgeRuleRecipeSuggestionDays(acct.Plan)
 	if days == 0 {
-		return nil
+		return nil, nil
 	}
 	suggestions, err := s.edgeRules.RecipeSuggestions(ctx, acct, app, days)
 	if err != nil {
 		log.Warn("dashboard edge rules: recipe suggestions", "app_id", app.ID, "err", err)
-		return nil
+		return nil, nil
+	}
+	var promotions []dashboard.EdgeWAFPromotionView
+	for _, p := range suggestions.WAFPromotions {
+		promotions = append(promotions, dashboard.EdgeWAFPromotionView{RuleID: p.RuleID, Name: cmp.Or(p.RuleName, p.RuleID), Mode: p.Mode,
+			Reason: p.Reason, LowersParanoia: p.ParanoiaLevel > 1})
 	}
 	byID := map[string]dashboard.EdgeRuleRecipeView{}
 	for _, r := range recipes {
@@ -893,7 +907,7 @@ func (s *server) dashboardEdgeRuleSuggestions(ctx context.Context, log *slog.Log
 		}
 		out = append(out, view)
 	}
-	return out
+	return out, promotions
 }
 
 // dashboardSuggestionView is one recipe form: suggested parameters ride as

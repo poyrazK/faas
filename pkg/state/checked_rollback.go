@@ -37,6 +37,15 @@ func rollbackRequestID(ctx context.Context) string {
 func rollbackTerminal(r api.RollbackOperation) bool {
 	return r.Status == "complete" || r.Status == "failed"
 }
+
+// CheckedRollbackCompleted authenticates the durable handoff independently of
+// later traffic changes. A subsequent deployment cannot undo this completion.
+func CheckedRollbackCompleted(r api.RollbackOperation, d Deployment) bool {
+	h := d.ServiceRolloutHandoff
+	return r.Service && r.Status == "routing" && r.AuditID != "" && d.ID == r.TargetDeploymentID && d.AppID == r.AppID && normalizedDeploymentScope(d.Scope) == r.Scope &&
+		h.Phase == ServiceRolloutPhaseComplete && h.Action == ServiceRolloutActionPromote && h.PredecessorDeploymentID == r.CurrentDeploymentID &&
+		h.BindingsCheck != nil && h.BindingsCheck.Status == "passed" && h.BindingsCheck.Action == ServiceRolloutActionPromote && h.BindingsCheck.DeploymentID == r.TargetDeploymentID && h.BindingsCheck.RequestID == r.ID && h.BindingsCheck.AuditID == r.AuditID
+}
 func newCheckedRollback(appID, scope, target, current, reason string, service bool) api.RollbackOperation {
 	now := time.Now().UTC()
 	return api.RollbackOperation{ID: uuid.NewString(), AppID: appID, Scope: normalizedDeploymentScope(scope), TargetDeploymentID: target, CurrentDeploymentID: current, Status: "preparing", Reason: reason, Service: service, CreatedAt: now, UpdatedAt: now}
@@ -67,7 +76,10 @@ func decodeCheckedRollback(raw []byte, err error) (api.RollbackOperation, error)
 	return r, err
 }
 func rollbackPairValid(r api.RollbackOperation, target, current Deployment, rows []Deployment) bool {
-	if target.ID != r.TargetDeploymentID || target.AppID != r.AppID || normalizedDeploymentScope(target.Scope) != r.Scope || current.ID != r.CurrentDeploymentID || current.AppID != r.AppID || normalizedDeploymentScope(current.Scope) != r.Scope || current.Status != DeployLive || current.TrafficPercent != 100 || current.CanaryTotalSteps > 0 && current.CanaryStep < current.CanaryTotalSteps || IsServiceRollout(current) {
+	if target.DeletedAt != nil || current.DeletedAt != nil {
+		return false
+	}
+	if target.ID != r.TargetDeploymentID || target.AppID != r.AppID || normalizedDeploymentScope(target.Scope) != r.Scope || current.ID != r.CurrentDeploymentID || current.AppID != r.AppID || !sameServingLane(current.Scope, r.Scope) || current.Status != DeployLive || current.TrafficPercent != 100 || current.CanaryTotalSteps > 0 && current.CanaryStep < current.CanaryTotalSteps || IsServiceRollout(current) {
 		return false
 	}
 	for _, d := range rows {
@@ -91,5 +103,6 @@ func validateCheckedRollbackArguments(acct, app, target, current, reason string)
 }
 
 func validRollbackStatusUpdate(r api.RollbackOperation, status string) bool {
-	return status == r.Status || status == "failed" || status == "blocked" && (r.Status == "ready" || r.Status == "blocked") || status == "complete" && r.Status == "routing"
+	return status == r.Status || status == "failed" || status == "blocked" && (r.Status == "ready" || r.Status == "blocked") ||
+		status == "complete" && r.Status == "routing" || r.ProjectRollbackID != "" && status == "ready" && r.Status == "blocked"
 }

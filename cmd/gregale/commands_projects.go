@@ -21,7 +21,7 @@ import (
 
 func cmdProjects(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm>", "projects")
+		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export|move>", "projects")
 		return 1
 	}
 	switch args[0] {
@@ -35,22 +35,52 @@ func cmdProjects(args []string) int {
 		return cmdProjectsEnvironments(args[1:])
 	case "rm", "delete":
 		return cmdProjectsRemove(args[1:])
+	case "rollback":
+		return cmdProjectsRollback(args[1:])
+	case "destroy":
+		return cmdProjectsDestroy(args[1:])
+	case "preview-secrets":
+		return cmdProjectsPreviewSecrets(args[1:])
+	case "import":
+		return cmdProjectsImport(args[1:])
+	case "export":
+		return cmdProjectsExport(args[1:])
+	case "move":
+		return cmdProjectsMove(args[1:])
+	case subHealth, "wake", subRestart:
+		// `project health|wake|restart <project>` is `app <verb> --project`.
+		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			PrintUsage(os.Stderr, "usage: gregale project "+args[0]+" <project> [flags]", "projects")
+			return 1
+		}
+		return cmdAppProject(append([]string{args[0], "--project", args[1]}, args[2:]...))
 	default:
-		printCommandValidation(os.Stderr, "unknown projects subcommand %q\n", args[0])
+		// The command is `project`; `project create` also named the old
+		// plural and gave no way to create one (prod 2026-11-19).
+		printCommandValidation(os.Stderr, "unknown project subcommand %q\n", args[0])
+		if args[0] == "create" || args[0] == "new" {
+			_, _ = fmt.Fprintln(os.Stderr, "A project is created by its first deploy: run `gregale deploy --project` in the project's directory.")
+		}
 		return unknownSubcommandChoices(os.Stderr, "projects", nestedCliCommand("projects"), args[0])
 	}
 }
 
 func cmdProjectsEnvironments(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|protect|unprotect|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
 		return 1
+	}
+	// Environment branches are dark (envbranch.go); hidden, the verb is unknown.
+	if args[0] == "branch" && environmentBranchCLI() {
+		return cmdProjectsEnvironmentBranch(args[1:])
 	}
 	switch args[0] {
 	case "list", "ls":
 		return cmdProjectsEnvironmentsList(args[1:])
 	case "create":
 		return cmdProjectsEnvironmentCreate(args[1:])
+	case "delete", "rm":
+		return cmdProjectsEnvironmentDelete(args[1:])
 	case "protect":
 		return cmdProjectsEnvironmentProtection(args[1:], true)
 	case "unprotect":
@@ -71,6 +101,8 @@ func cmdProjectsEnvironments(args []string) int {
 		return cmdProjectsEnvironmentConfig(args[1:])
 	case "secrets":
 		return cmdProjectsEnvironmentSecrets(args[1:])
+	case "env":
+		return cmdEnvironmentEnv(args[1:])
 	case "routes":
 		return cmdProjectsEnvironmentRoutes(args[1:])
 	case "policies":
@@ -966,6 +998,11 @@ func cmdProjectsEnvironmentsList(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	environments, err := client.ListProjectEnvironments(context.Background(), args[0])
+	if isNotFound(err) {
+		// `environment list basic-hello` (an app) answered only "no such
+		// project resource" (prod hunt r73).
+		return printErr("Project not found", fmt.Errorf("no project %q in this account; environments belong to projects: gregale project list names them", args[0]))
+	}
 	if err != nil {
 		return printErr("Could not list project environments", err)
 	}
@@ -1009,6 +1046,40 @@ func cmdProjectsEnvironmentCreate(args []string) int {
 		return printErr("Could not create environment", err)
 	}
 	return renderProjectEnvironment(environment)
+}
+
+// cmdProjectsEnvironmentDelete removes a non-production environment (Hunt 32
+// H32-36: the API existed but the CLI had no command, so a stage environment
+// could not be removed). apid refuses protected and production environments
+// and ones with in-progress work. Prod hunt r89: --yes also stops and removes
+// the environment's deployments, as `app delete` does; without --yes the
+// command lists what would go and deletes nothing.
+func cmdProjectsEnvironmentDelete(args []string) int {
+	flags, positional := splitArgsForFlags(args, "yes")
+	fs := newFlagSet("projects-environments-delete", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "confirm environment deletion")
+	if err := fs.Parse(flags); err != nil || len(positional) != 2 {
+		PrintUsage(os.Stderr, "usage: gregale environment delete <project-slug> <environment-slug> --yes", "projects environments")
+		return 1
+	}
+	if !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) {
+		return printErr("Invalid environment", fmt.Errorf("project and environment slugs must use lowercase letters, numbers, and internal hyphens"))
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	if !*yes {
+		return previewProjectEnvironmentDelete(client, positional[0], positional[1])
+	}
+	if err := client.DeleteProjectEnvironmentRetiringDeployments(context.Background(), positional[0], positional[1]); err != nil {
+		return printErr("Could not delete environment", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(map[string]any{"project": positional[0], "environment": positional[1], "deleted": true}))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Deleted environment %s of project %s\n", positional[1], positional[0])
+	return 0
 }
 
 func cmdProjectsEnvironmentProtection(args []string, protected bool) int {
@@ -1081,11 +1152,32 @@ func cmdProjectsInfo(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	project, err := client.GetProject(context.Background(), args[0])
+	ctx := context.Background()
+	project, err := client.GetProject(ctx, args[0])
 	if err != nil {
 		return printErr("Could not read project", err)
 	}
-	return renderProject(project)
+	if jsonOutput {
+		return renderProject(project)
+	}
+	return renderProjectParked(project, parkedProjectApps(ctx, client, project.Workloads))
+}
+
+// parkedProjectApps loads the parked workloads' apps so project info can say
+// why each is parked. The project response carries only the app status, and
+// printed the parked app's release as plain "live" (2026-11-12 agent
+// feedback). Best effort: an app that fails to load renders as "parked".
+func parkedProjectApps(ctx context.Context, client *Client, workloads []api.ProjectWorkloadResponse) map[string]api.AppResponse {
+	out := make(map[string]api.AppResponse)
+	for _, workload := range workloads {
+		if workload.Status != appStatusParked {
+			continue
+		}
+		if app, err := client.GetApp(ctx, workload.Slug); err == nil {
+			out[workload.Slug] = app
+		}
+	}
+	return out
 }
 
 func cmdProjectsUpdate(args []string) int {
@@ -1125,12 +1217,13 @@ func cmdProjectsUpdate(args []string) int {
 }
 
 func cmdProjectsRemove(args []string) int {
-	flags, positional := splitArgsForFlags(args, "dry-run", "yes")
+	flags, positional := splitArgsForFlags(args, "dry-run", "yes", "detach-services")
 	fs := newFlagSet("projects-rm", flag.ContinueOnError)
 	dryRun := fs.Bool("dry-run", false, "preview affected state")
 	yes := fs.Bool("yes", false, "confirm project deletion")
+	detach := fs.Bool("detach-services", false, "delete even though its services call each other by name")
 	if err := fs.Parse(flags); err != nil || len(positional) != 1 || (*dryRun == *yes) {
-		PrintUsage(os.Stderr, "usage: gregale projects rm <slug> (--dry-run | --yes)", "projects")
+		PrintUsage(os.Stderr, "usage: gregale projects rm <slug> (--dry-run | --yes [--detach-services])", "projects")
 		return 1
 	}
 	if !api.ValidProjectSlug(positional[0]) {
@@ -1144,15 +1237,31 @@ func cmdProjectsRemove(args []string) int {
 	if err != nil {
 		return printErr("Preview failed", err)
 	}
+	calls := projectServiceCalls(preview.Workloads)
 	if *dryRun {
 		if jsonOutput {
 			return jsonOut(writeJSON(preview))
 		}
 		_, _ = fmt.Fprintf(osStdout, "Project %s: %d workloads will be detached; %d domains, %d env values, and %d crons remain on those apps.\n",
 			preview.Project.Slug, len(preview.Workloads), preview.DomainCount, preview.EnvCount, preview.CronCount)
+		if len(calls) > 0 {
+			_, _ = fmt.Fprintf(osStdout, "Detached apps cannot call each other by service name; these calls stop working: %s.\n", strings.Join(calls, ", "))
+		}
 		return 0
 	}
-	if err := client.DeleteProject(context.Background(), positional[0]); err != nil {
+	// Detached apps lose service-name resolution at once, so deleting a
+	// project whose services call each other is an outage unless they no
+	// longer call each other by name (ADR-20261104221217).
+	if len(calls) > 0 && !*detach {
+		return printErr("Project services call each other", fmt.Errorf(
+			"deleting %s detaches its services, and these calls stop working: %s. Delete the services instead (gregale app delete), or add --detach-services if they no longer call each other by name",
+			positional[0], strings.Join(calls, ", ")))
+	}
+	deleteProject := client.DeleteProject
+	if *detach {
+		deleteProject = client.DeleteProjectDetachingServices
+	}
+	if err := deleteProject(context.Background(), positional[0]); err != nil {
 		return printErr("Could not delete project", err)
 	}
 	if jsonOutput {
@@ -1162,20 +1271,62 @@ func cmdProjectsRemove(args []string) int {
 	return 0
 }
 
+// projectServiceCalls lists each "caller -> service" call the project's
+// services declare; each stops resolving once they are detached.
+func projectServiceCalls(workloads []api.ProjectWorkloadResponse) []string {
+	var calls []string
+	for _, workload := range workloads {
+		for _, service := range workload.DependsOn {
+			calls = append(calls, orDash(workload.WorkloadName)+" -> "+service)
+		}
+	}
+	sort.Strings(calls)
+	return calls
+}
+
 func renderProject(project api.ProjectResponse) int {
+	return renderProjectParked(project, nil)
+}
+
+// renderProjectParked renders a project; parked maps a parked workload's slug
+// to its app, for the parked reason.
+func renderProjectParked(project api.ProjectResponse, parked map[string]api.AppResponse) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(project))
 	}
 	_, _ = fmt.Fprintf(osStdout, "%s\n  repository: %s\n  production branch: %s\n  scan source: %s\n  workloads: %d\n  exclusions: %s\n  last deploy: %s\n  last build: %s\n",
 		project.Slug, orDash(project.RepoFullName), orDash(project.ProductionBranch), orDash(project.ScanSource),
 		len(project.Workloads), orDash(strings.Join(project.Exclusions, ", ")), orDash(project.LastReconciliationStatus), orDash(project.LastBuildStatus))
-	printProjectServices(osStdout, project.Workloads)
+	printProjectServices(osStdout, project.Workloads, parked)
+	for _, workload := range project.Workloads {
+		if app, ok := parked[workload.Slug]; ok {
+			writeParkedNotice(osStdout, app)
+		}
+	}
 	return 0
 }
 
 // printProjectServices lists each service with its app, its latest
 // deployment and the services it declares it calls (ADR-20261026193018).
-func printProjectServices(w io.Writer, workloads []api.ProjectWorkloadResponse) {
+// projectWorkloadDeploymentStatus is the DEPLOYMENT cell: the latest
+// release's status, plus the parked state when the app is parked, so a
+// liveness-parked service no longer reads as plain "live".
+func projectWorkloadDeploymentStatus(workload api.ProjectWorkloadResponse, parked map[string]api.AppResponse) string {
+	status := orDash(workload.DeploymentStatus)
+	if status == "live" && workload.TrafficPercent > 0 && workload.TrafficPercent < 100 {
+		status = fmt.Sprintf("live/%d%%", workload.TrafficPercent)
+	}
+	if workload.Status != appStatusParked {
+		return status
+	}
+	label := "parked"
+	if app, ok := parked[workload.Slug]; ok {
+		label = appParkedLabel(app)
+	}
+	return status + " (" + label + ")"
+}
+
+func printProjectServices(w io.Writer, workloads []api.ProjectWorkloadResponse, parked map[string]api.AppResponse) {
 	if len(workloads) == 0 {
 		return
 	}
@@ -1184,7 +1335,32 @@ func printProjectServices(w io.Writer, workloads []api.ProjectWorkloadResponse) 
 	_, _ = fmt.Fprintln(tw, "    NAME\tAPP\tDEPLOYMENT\tCALLS")
 	for _, workload := range workloads {
 		_, _ = fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\n", orDash(workload.WorkloadName), workload.Slug,
-			orDash(workload.DeploymentStatus), orDash(strings.Join(workload.DependsOn, ", ")))
+			projectWorkloadDeploymentStatus(workload, parked), orDash(strings.Join(workload.DependsOn, ", ")))
 	}
 	_ = tw.Flush()
+}
+
+// previewProjectEnvironmentDelete lists the deployments a confirmed delete
+// would stop and remove, then exits 1 without deleting anything.
+func previewProjectEnvironmentDelete(client *api.Client, project, environment string) int {
+	releases, err := client.GetProjectEnvironmentReleases(context.Background(), project, environment)
+	if err != nil {
+		return printErr("Could not read environment", err)
+	}
+	var live []api.ProjectEnvironmentReleaseWorkloadResponse
+	for _, workload := range releases.Workloads {
+		if workload.DeploymentID != "" {
+			live = append(live, workload)
+		}
+	}
+	if jsonOutput {
+		_ = writeJSON(map[string]any{"project": project, "environment": environment, "deleted": false, "would_remove": live})
+		return 1
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "Deleting environment %s of project %s also stops and removes %d deployment(s):\n", environment, project, len(live))
+	for _, workload := range live {
+		_, _ = fmt.Fprintf(os.Stderr, "  %s  %s  %s\n", workload.WorkloadSlug, workload.DeploymentID, workload.Status)
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "Repeat with --yes to delete: gregale environment delete %s %s --yes\n", project, environment)
+	return 1
 }

@@ -56,11 +56,37 @@ type syntheticInvocationContextKey struct{}
 
 type trustedServiceCallerAssertionContextKey struct{}
 
+// trustedServiceCallerEnvContextKey marks a request whose preview markers
+// (X-Faas-Caller-Env, X-Faas-Caller-Preview-Of) ServiceProxy set after
+// resolving the caller. They are documented for the target to read, so they
+// must cross the guest boundary; customer-authored copies never carry the
+// mark and stay stripped (ADR-20261107090000).
+type trustedServiceCallerEnvContextKey struct{}
+
 // WithSyntheticInvocation marks an internal scheduler-to-runner request.
 // Platform-owned invocation metadata may cross the vmmd HTTP bridge only for
 // this context; ordinary customer requests keep the x-faas-* strip policy.
 func WithSyntheticInvocation(ctx context.Context) context.Context {
 	return context.WithValue(ctx, syntheticInvocationContextKey{}, true)
+}
+
+// isPlatformDeliveryHeader reports a header only the platform may set on a
+// request it delivers: operation headers, event delivery metadata
+// (x-gregale-event-*) and verified inbound webhook metadata
+// (x-gregale-webhook-*). A public request carrying one has it dropped. The
+// webhook prefix was not dropped, so any caller could send
+// `X-Gregale-Webhook-Provider: stripe` to an app (production-us 2026-11-07).
+// The batched trigger marker (X-Gregale-Batch-Size) was missing too, and the
+// SDKs take a request carrying it for a broker batch (prod hunt r80). The
+// send() completion header was not dropped either, so any caller could post
+// a forged "succeeded" completion to a function (async assessment
+// 2026-11-28). The async hop count is platform-stamped too: a caller who set
+// it high could get the app's own async work dead-lettered
+// (ADR-20261201020000).
+func isPlatformDeliveryHeader(name string) bool {
+	return api.IsReservedOperationHeader(name) || api.HasLowerPrefix(name, "x-gregale-event-") || api.HasLowerPrefix(name, "x-gregale-webhook-") ||
+		strings.EqualFold(name, api.TriggerBatchSizeHeader) || strings.EqualFold(name, api.InvocationCompletionHeader) ||
+		strings.EqualFold(name, api.AsyncHopHeader)
 }
 
 func isSyntheticInvocation(ctx context.Context) bool {
@@ -75,9 +101,33 @@ func isSyntheticInvocation(ctx context.Context) bool {
 // remain internal. Dropping the workflow headers broke the documented
 // X-Faas-Workflow-Attempt contract (production-us hunt #5, H5-44).
 func guestReceivesFaasHeader(ctx context.Context, name string) bool {
-	return isTrustedServiceCallerAssertion(ctx, name) ||
+	return guestFaasHeaderPolicyFrom(ctx).receives(name)
+}
+
+// guestFaasHeaderPolicy is guestReceivesFaasHeader with its context marks
+// read once. The forwarders classify every x-faas-* header of a request, and
+// each mark is a context.Value walk of the request's ~60-layer context chain;
+// the request context does not change while its headers are classified, so
+// reading the marks once gives every header the same answer.
+type guestFaasHeaderPolicy struct {
+	callerAssertion bool // trustedServiceCallerAssertionContextKey
+	callerEnv       bool // trustedServiceCallerEnvContextKey
+	synthetic       bool // syntheticInvocationContextKey
+}
+
+func guestFaasHeaderPolicyFrom(ctx context.Context) guestFaasHeaderPolicy {
+	var p guestFaasHeaderPolicy
+	p.callerAssertion, _ = ctx.Value(trustedServiceCallerAssertionContextKey{}).(bool)
+	p.callerEnv, _ = ctx.Value(trustedServiceCallerEnvContextKey{}).(bool)
+	p.synthetic = isSyntheticInvocation(ctx)
+	return p
+}
+
+func (p guestFaasHeaderPolicy) receives(name string) bool {
+	return (p.callerAssertion && strings.EqualFold(name, ServiceCallerAssertionHeader)) ||
+		(p.callerEnv && (strings.EqualFold(name, ServiceCallerEnvHeader) || strings.EqualFold(name, ServiceCallerPreviewOfHeader))) ||
 		strings.EqualFold(name, api.InvocationIDHeader) ||
-		(isSyntheticInvocation(ctx) && (strings.EqualFold(name, api.InvocationSourceHeader) || api.IsInvocationAttemptHeader(name) || api.IsWorkflowStepHeader(name))) ||
+		(p.synthetic && (strings.EqualFold(name, api.InvocationSourceHeader) || api.IsInvocationAttemptHeader(name) || api.IsWorkflowStepHeader(name))) ||
 		api.IsGuestIdentityHeader(name) ||
 		api.IsOutboundWebhookHeader(name) ||
 		strings.EqualFold(name, wire.ClientIPHeader)
@@ -253,6 +303,8 @@ func fwdOnce(w http.ResponseWriter, r *http.Request, nodes NodeClientLookup, log
 // responses. The detailed node, stream and gRPC errors remain in logs; app
 // visitors get a stable code, a safe explanation and one next action.
 func writeForwarderProblem(w http.ResponseWriter, status int) {
+	// The gateway, not the app, answers: its bytes are never the app's egress.
+	markPlatformResponse(w)
 	var problem *api.Problem
 	switch status {
 	case http.StatusServiceUnavailable:
@@ -373,7 +425,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	// ADR-126: Handler.ServeHTTP stamps the app's wire-protocol choice
 	// on the request. ForwardHTTPRequestInit carries it to vmmd, which
 	// maps http1 to the H1 bridge and http2/grpc to the H2C bridge.
-	protocol := r.Header.Get("x-faas-protocol")
+	protocol := r.Header.Get("X-Faas-Protocol")
 	if protocol == "" {
 		protocol = "http1"
 	}
@@ -384,7 +436,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	if log.Enabled(r.Context(), slog.LevelDebug) {
 		log.Debug("gateway: framing selection",
 			"node", t.NodeID,
-			"app", logsanitize.Field(r.Header.Get("x-faas-app")),
+			"app", logsanitize.Field(r.Header.Get("X-Faas-App")),
 			"app_protocol", logsanitize.Field(protocol))
 	}
 
@@ -428,7 +480,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		port = uint32(sidecarPort)
 	}
 	init := &vmmdpb.ForwardHTTPRequestInit{
-		Instance:           r.Header.Get("x-faas-instance"),
+		Instance:           r.Header.Get("X-Faas-Instance"),
 		Method:             r.Method,
 		RequestUri:         r.URL.RequestURI(),
 		Port:               port,
@@ -436,6 +488,8 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		AppProtocol:        protocol,
 		ContentLength:      max(r.ContentLength, 0),
 		ContentLengthKnown: r.ContentLength >= 0 && len(r.TransferEncoding) == 0,
+		// ADR-20261110210000 slice 3i: sealed rule headers vmmd adds.
+		EdgeSecretHeaders: edgeSecretHeadersFrom(r.Context()),
 	}
 	// The gRPC client handler propagates the current span to vmmd, but
 	// the guest request is a new HTTP carrier assembled from this init
@@ -443,12 +497,30 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	// SDKs can join the platform trace, including on warm instances.
 	guestHeaders := stripHopByHop(r.Header)
 	injectGuestTraceContext(r.Context(), guestHeaders)
+	faasPolicy := guestFaasHeaderPolicyFrom(r.Context())
+	// One backing array holds every header frame of the init (each was its
+	// own allocation, ~25 per request), filled in place and addressed, never
+	// copied. Sized for every value plus Host; the deadline header is its
+	// own message.
+	values := 0
+	for _, vals := range guestHeaders {
+		values += len(vals)
+	}
+	frames := make([]vmmdpb.Header, values+1)
+	used := 0
+	frame := func(name, value string) *vmmdpb.Header {
+		h := &frames[used]
+		used++
+		h.Name, h.Value = name, value
+		return h
+	}
+	init.Headers = make([]*vmmdpb.Header, 0, values+2)
 	for name, vals := range guestHeaders {
-		if api.HasLowerPrefix(name, "x-faas-") && !guestReceivesFaasHeader(r.Context(), name) {
+		if api.HasLowerPrefix(name, "x-faas-") && !faasPolicy.receives(name) {
 			continue
 		}
 		for _, v := range vals {
-			init.Headers = append(init.Headers, &vmmdpb.Header{Name: name, Value: v})
+			init.Headers = append(init.Headers, frame(name, v))
 		}
 	}
 	// net/http moves Host out of r.Header into r.Host, so the loop above
@@ -458,10 +530,13 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	// served on several hostnames (production-us hunt #9, H9-98). ADR-028:
 	// the guest sees the request's Host.
 	if r.Host != "" {
-		init.Headers = append(init.Headers, &vmmdpb.Header{Name: "Host", Value: r.Host})
+		init.Headers = append(init.Headers, frame("Host", r.Host))
 	}
 	if deadline, ok := guestDeadlineHeader(r.Context()); ok {
 		init.Headers = append(init.Headers, deadline)
+	}
+	for _, kv := range guestEdgeJWTHeaders(r.Context()) {
+		init.Headers = append(init.Headers, &vmmdpb.Header{Name: kv[0], Value: kv[1]})
 	}
 	if err := stream.Send(&vmmdpb.ForwardHTTPStreamRequest{
 		Frame: &vmmdpb.ForwardHTTPStreamRequest_Init{Init: init},
@@ -497,36 +572,16 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	// leak visible in production dashboards. (Issue #471
 	// review F3 fix.)
 	bodyErrCh := make(chan error, 1)
-	go func() {
-		defer close(bodyErrCh)
-		cr, stopReader := newCtxReader(ctx, r.Body)
-		defer stopReader()
-		buf := make([]byte, 8*1024)
-		for {
-			n, err := cr.Read(buf)
-			if n > 0 {
-				touch()
-				if serr := stream.Send(&vmmdpb.ForwardHTTPStreamRequest{
-					Frame: &vmmdpb.ForwardHTTPStreamRequest_BodyChunk{
-						BodyChunk: append([]byte(nil), buf[:n]...),
-					},
-				}); serr != nil {
-					bodyErrCh <- serr
-					return
-				}
-			}
-			if errors.Is(err, io.EOF) {
-				_ = stream.CloseSend()
-				bodyErrCh <- nil
-				return
-			}
-			if err != nil {
-				_ = stream.CloseSend()
-				bodyErrCh <- err
-				return
-			}
-		}
-	}()
+	if r.Body == nil || r.Body == http.NoBody {
+		// No body: end the request half now, with the outcome the pump
+		// reports for an empty body, instead of a goroutine, a ctxReader
+		// and an 8 KiB buffer per request.
+		_ = stream.CloseSend()
+		bodyErrCh <- nil
+		close(bodyErrCh)
+	} else {
+		go pumpForwardRequestBody(ctx, r.Body, stream, touch, bodyErrCh)
+	}
 
 	// ADR-696: join the body pump even if the response writer or receiver
 	// panics. Explicit error reads below preserve outcome classification;
@@ -634,6 +689,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				responseHeaders.Add(h.GetName(), h.GetValue())
 			}
 			stripHopByHopInPlace(responseHeaders)
+			trailersOnly := takeGRPCTrailersOnlyStatus(responseHeaders)
 			for name, values := range responseHeaders {
 				for _, value := range values {
 					forwardedResponseHeader(r.Context(), w.Header(), name, value)
@@ -652,6 +708,11 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			}
 			w.WriteHeader(int(init.GetStatus()))
 			wroteHeader = true
+			for name, values := range trailersOnly {
+				for _, value := range values {
+					forwardedResponseTrailer(r.Context(), w.Header(), name, value)
+				}
+			}
 			// Only an explicit long-lived response may detach its handshake
 			// budget. Ordinary HTTP uses the same RPC framing but stays bounded.
 			if init.GetStatus() >= http.StatusOK && init.GetStatus() < http.StatusBadRequest {
@@ -659,6 +720,9 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				budgetDetached = isLongLivedForward(r)
 				if budgetDetached {
 					recordTrafficStreamDetached(r.Context())
+					if isEventStream(w.Header()) || r.Header.Get("X-Faas-Protocol") == "grpc" {
+						recordTrafficLongLivedSession(r.Context())
+					}
 					if isEventStream(w.Header()) {
 						// An EventSource reconnects with Last-Event-ID, so a
 						// gateway restart ends it cleanly below rather than
@@ -765,6 +829,43 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	// distinguish a clean bidi close from a client-disconnect
 	// (which surfaces as a Send error).
 	<-bodyErrCh
+	// The response is complete. A guest that answered before reading the
+	// whole body left the rest of the upload unread; on HTTP/1 net/http
+	// would then close the connection with unread data, resetting it, and
+	// the hop in front (Caddy, Cloudflare) dropped the response: clients saw
+	// an empty reply for bodies above about 1 MB. Drain it, bounded in bytes
+	// and by a read deadline. HTTP/2 resets only the stream, after END_STREAM,
+	// and gRPC trailers must not wait, so neither drains.
+	if wroteHeader && r.ProtoMajor == 1 && !grpcDuplex {
+		flushSafe(w)
+		if http.NewResponseController(w).SetReadDeadline(time.Now().Add(api.ForwardRequestBodyDiscardTimeout)) == nil {
+			discardForwardRequestBody(r.Body, make([]byte, 8*1024), forwardRequestBodyDiscardMaxBytes)
+		}
+	}
+}
+
+// grpcTrailersOnlyFields are the status fields a gRPC server sends in a
+// Trailers-Only response (one HEADERS frame with END_STREAM).
+var grpcTrailersOnlyFields = []string{"Grpc-Status", "Grpc-Message", "Grpc-Status-Details-Bin"}
+
+// takeGRPCTrailersOnlyStatus removes and returns the status fields of a gRPC
+// Trailers-Only answer. The guest's H2 frame carries them with the headers,
+// so the bridge reports them as headers; sent on as a header block followed
+// by a bare end of stream, a gRPC client reports "server closed the stream
+// without sending trailers" instead of the status. Moving them to trailers
+// keeps the status where every gRPC client reads it.
+func takeGRPCTrailersOnlyStatus(header http.Header) http.Header {
+	if !strings.HasPrefix(strings.ToLower(header.Get("Content-Type")), "application/grpc") || header.Get("Grpc-Status") == "" {
+		return nil
+	}
+	moved := make(http.Header, len(grpcTrailersOnlyFields))
+	for _, name := range grpcTrailersOnlyFields {
+		if values := header.Values(name); len(values) > 0 {
+			moved[name] = append([]string(nil), values...)
+			header.Del(name)
+		}
+	}
+	return moved
 }
 
 // H2 can reveal trailer names only after body EOF. Apply the normal guest
@@ -899,9 +1000,12 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		port = uint32(sidecarPort)
 	}
 	init := &vmmdpb.ForwardRawRequestInit{
-		Instance:        r.Header.Get("x-faas-instance"),
+		Instance:        r.Header.Get("X-Faas-Instance"),
 		Port:            port,
 		MaxRequestBytes: api.RawStreamMaxRequestBytes,
+		// ADR-20261110210000 slice 3i: sealed rule headers vmmd adds to
+		// the request head below.
+		EdgeSecretHeaders: edgeSecretHeadersFrom(r.Context()),
 	}
 	if err := stream.Send(&vmmdpb.ForwardRawRequest{
 		Frame: &vmmdpb.ForwardRawRequest_Init{Init: init},
@@ -1102,6 +1206,9 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				// the 24-hour ceiling, and client cancellation.
 				detachBudget()
 				recordTrafficStreamDetached(r.Context())
+				if upgraded {
+					recordTrafficLongLivedSession(r.Context())
+				}
 				upgradeEstablished = true
 			}
 			if upgraded {
@@ -1156,17 +1263,12 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				// panel when the bridge is the source of
 				// the failure).
 				wsOutcome = WSOutcomeUpstreamUnavailable
-				errBody := []byte(init.Error + "\n")
-				if _, werr := w.Write(errBody); werr == nil && sink != nil {
-					// Init-error body is part of the
-					// per-instance egress ring too:
-					// the bridge wrote the synthetic
-					// 502 from inside the per-instance
-					// netns, so the bytes count toward
-					// the same usage_minutes.tx_bytes
-					// bucket the body_chunks do.
-					sink.RecordResponseBytes(t.InstanceID, int64(len(errBody)))
-				}
+				// The bridge wrote this synthetic 502 because
+				// the guest refused the connect: it is the
+				// platform's response, not app egress, so its
+				// bytes are not billed.
+				markPlatformResponse(w)
+				_, _ = w.Write([]byte(init.Error + "\n"))
 				flushSafe(w)
 			}
 			if refusalRemaining == 0 {
@@ -1312,10 +1414,14 @@ func rawRequestHead(r *http.Request) ([]byte, error) {
 	}
 
 	headers := r.Header.Clone()
+	faasPolicy := guestFaasHeaderPolicyFrom(r.Context())
 	for name := range headers {
-		if api.HasLowerPrefix(name, "x-faas-") && !guestReceivesFaasHeader(r.Context(), name) {
+		if api.HasLowerPrefix(name, "x-faas-") && !faasPolicy.receives(name) {
 			headers.Del(name)
 		}
+	}
+	for _, kv := range guestEdgeJWTHeaders(r.Context()) {
+		headers.Set(kv[0], kv[1])
 	}
 	injectGuestTraceContext(r.Context(), headers)
 
@@ -1540,7 +1646,12 @@ type NodeClientCache struct {
 	dialing map[string]*nodeDialCall
 
 	dial func(ctx context.Context, target string) (*grpc.ClientConn, error)
-	log  *slog.Logger
+	// nodeName and dialNode, set by WithNodeBinding, replace dial so each
+	// connection accepts only the vmmd leaf of the node it was opened for
+	// (ADR-20261108124106).
+	nodeName func(ctx context.Context, nodeID string) (string, bool)
+	dialNode func(ctx context.Context, target, name string) (*grpc.ClientConn, error)
+	log      *slog.Logger
 	// restartNotices, when set, holds stream opens through a node's planned
 	// vmmd restart (vmmd_restart_hold.go).
 	restartNotices *restartNotices
@@ -1567,6 +1678,35 @@ func (c *NodeClientCache) WithRestartNotices(store RestartNoticeReader) *NodeCli
 		c.restartNotices = &restartNotices{store: store, now: time.Now}
 	}
 	return c
+}
+
+// WithNodeBinding makes every dial name the node it is for: name resolves a
+// compute_nodes.id to its compute_nodes.name, and dial must accept only a
+// vmmd leaf whose CN is that name (wire.ExpectPeerCN). The target_url
+// alone is a row compute nodes can write, so without the binding a
+// compromised node could take another node's forwards (ADR-20261108124106).
+// Startup only.
+func (c *NodeClientCache) WithNodeBinding(name func(ctx context.Context, nodeID string) (string, bool), dial func(ctx context.Context, target, name string) (*grpc.ClientConn, error)) *NodeClientCache {
+	if c != nil && name != nil && dial != nil {
+		c.nodeName, c.dialNode = name, dial
+	}
+	return c
+}
+
+// dialFor opens the connection for nodeID at target, bound to the node's
+// name when WithNodeBinding is set.
+func (c *NodeClientCache) dialFor(ctx context.Context, nodeID, target string) (*grpc.ClientConn, error) {
+	if c.dialNode != nil {
+		name, ok := c.nodeName(ctx, nodeID)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("gateway: no compute_nodes.name for node %q to bind the dial to", nodeID)
+		}
+		return c.dialNode(ctx, target, name)
+	}
+	if c.dial == nil {
+		return nil, errors.New("gateway: node client cache has no dialer")
+	}
+	return c.dial(ctx, target)
 }
 
 // client is the VmmdClient a lease of conn hands out.
@@ -1656,11 +1796,11 @@ func (c *NodeClientCache) ClientFor(ctx context.Context, nodeID string) (vmmdpb.
 		c.finishNodeDial(nodeID, call, nil, "")
 		return nil, nil, false
 	}
-	if c.dial == nil {
+	if c.dial == nil && c.dialNode == nil {
 		c.finishNodeDial(nodeID, call, nil, "")
 		return nil, nil, false
 	}
-	conn, err := c.dial(ctx, target)
+	conn, err := c.dialFor(ctx, nodeID, target)
 	if err != nil {
 		if c.log != nil {
 			c.log.Warn("gateway: vmmd dial failed",
@@ -1826,4 +1966,70 @@ func (l *leaseCloser) Close() error {
 		return l.entry.conn.Close()
 	}
 	return nil
+}
+
+// forwardBodySender is the request half of a ForwardHTTPStream.
+type forwardBodySender interface {
+	Send(*vmmdpb.ForwardHTTPStreamRequest) error
+	CloseSend() error
+}
+
+const (
+	// forwardRequestBodyDiscardMaxBytes bounds how much of an upload the
+	// gateway reads and discards after a complete response whose guest did
+	// not read the whole body (fwdStreamOnceWithEvents). It matches the
+	// largest body any forward path accepts.
+	forwardRequestBodyDiscardMaxBytes = api.RawStreamMaxRequestBytes
+)
+
+// pumpForwardRequestBody streams body to the forward stream in 8 KiB chunks
+// and reports the first error (client disconnect, send failure) on result,
+// which it closes. A cancelled ctx closes body through the ctxReader, so a
+// stalled upload does not hold the goroutine until the server's ReadTimeout
+// (issue #471 review F3).
+func pumpForwardRequestBody(ctx context.Context, body io.Reader, stream forwardBodySender, touch func(), result chan<- error) {
+	defer close(result)
+	cr, stopReader := newCtxReader(ctx, body)
+	defer stopReader()
+	buf := make([]byte, 8*1024)
+	for {
+		n, err := cr.Read(buf)
+		if n > 0 {
+			touch()
+			if serr := stream.Send(&vmmdpb.ForwardHTTPStreamRequest{
+				Frame: &vmmdpb.ForwardHTTPStreamRequest_BodyChunk{
+					BodyChunk: append([]byte(nil), buf[:n]...),
+				},
+			}); serr != nil {
+				result <- serr
+				return
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			_ = stream.CloseSend()
+			result <- nil
+			return
+		}
+		if err != nil {
+			_ = stream.CloseSend()
+			result <- err
+			return
+		}
+	}
+}
+
+// discardForwardRequestBody reads and drops the rest of a request body the
+// guest no longer accepts, up to limit bytes. It stops at the end of the
+// body, on any read error (the discard's read deadline, the ctxReader's
+// cancellation), or at the cap, past which the connection closes as before.
+// It does not refresh the session's idle timer: discarding is not activity.
+func discardForwardRequestBody(body io.Reader, buf []byte, limit int64) {
+	var read int64
+	for read < limit {
+		n, err := body.Read(buf)
+		read += int64(n)
+		if err != nil {
+			return
+		}
+	}
 }

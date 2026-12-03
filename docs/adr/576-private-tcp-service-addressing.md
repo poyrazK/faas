@@ -142,6 +142,10 @@ answer. Cross-account and unknown names stay indistinguishable. `.internal`
 HTTPS aliases are unchanged. The answer is switched on by gatewayd-internal
 `service_tcp_dns`, which requires `service_tcp_listen`.
 
+A booting instance's address carries no `running` row yet; it is named
+through vmmd under the booting-caller checks of ADR-20261026150000
+(amendment 2026-12-01).
+
 The caller lookup (source address to live instance) is never cached. Host
 addresses are recycled when instances end, so a cache keyed by source address
 could hand a new instance from another account the previous caller's
@@ -214,6 +218,14 @@ set. Such a build creates namespaces without the admission but does not
 clear the stamp. To roll back, turn off DNS answers first. Callers fall back to the bridge
 address within one TTL. Then disable the listener and the host rules.
 Addresses stay allocated, so re-enabling restores the same addresses.
+
+Amendment (2026-11-09): a rollout re-renders node settings from the
+deployment manifest, so the flags above are staged there, not set by hand.
+The manifest's `service_tcp` block has `node` (step 3: vmmd's drop-in and the
+nftables rules), `listener` (step 4) and `dns` (step 5); each needs the one
+before it, and `gregalectl manifest ansible` renders them for compute-only
+hosts (`deploy/manifest/README.md`). Turn one stage on per rollout and off in
+reverse.
 
 ## Alternatives
 

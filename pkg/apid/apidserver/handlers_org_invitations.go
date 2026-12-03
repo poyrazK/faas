@@ -31,8 +31,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/orgseats"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/cursor"
+	mailpkg "github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -108,6 +110,12 @@ func (s *server) transferOrgOwnership(w http.ResponseWriter, r *http.Request, ac
 	if !s.requireOrgAction(w, r, authz.OrgActionTransferOwnership) {
 		return
 	}
+	if !requireBrowserSession(w, r, "Transferring an organization's ownership") {
+		return
+	}
+	if !s.sessionPresenceForIrreversible(w, r, acct, "org_ownership_transfer") {
+		return
+	}
 	mem, ok := s.requireMembership(w, r)
 	if !ok {
 		return
@@ -137,12 +145,19 @@ func (s *server) transferOrgOwnership(w http.ResponseWriter, r *http.Request, ac
 		"new_owner_account_id":      newOwnerID,
 	})
 	if err := s.transferOrgOwnershipWithActivity(r.Context(), mem.OrgID, mem.AccountID, newOwnerID, activity); err != nil {
+		var limit *state.OrgFreeLimitError
 		switch {
+		case errors.As(err, &limit):
+			api.WriteProblem(w, api.ErrOrgFreeTransferLimitExceeded(api.FreeOrganizationsOwnedMax, limit.Owned))
 		case errors.Is(err, state.ErrNotFound):
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound,
 				"Member not found", "the new owner is not an active member of this org"))
 		case errors.Is(err, state.ErrOrgLastOwner):
 			api.WriteProblem(w, api.ErrOrgLastOwner())
+		case errors.Is(err, state.ErrOrgOwnerInactive):
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
+				"New owner's account is not active",
+				"the member's account is suspended or pending deletion; choose an active member"))
 		default:
 			api.WriteProblem(w, api.NewProblem(http.StatusInternalServerError,
 				api.CodeCapacity,
@@ -161,6 +176,8 @@ func (s *server) transferOrgOwnership(w http.ResponseWriter, r *http.Request, ac
 		"from_account": acct.ID,
 		"to_account":   newOwnerID,
 	})
+	s.mailOrgSecurityEvent(responseCtx, "org_ownership_transferred", mem.OrgID,
+		"ownership moved from "+s.orgMemberLabel(responseCtx, acct.ID)+" to "+s.orgMemberLabel(responseCtx, newOwnerID), acct.ID, newOwnerID)
 	updated, ok := s.rehydrateOrg(responseCtx, w, mem)
 	if !ok {
 		return
@@ -204,6 +221,12 @@ func (s *server) acceptInvitation(w http.ResponseWriter, r *http.Request, acct s
 	memberActivity := newOrgAccessActivity(r, acct, "", "org.member.added", "member", nil)
 	membership, inv, err := s.consumeOrgInvitationWithActivity(r.Context(), hash[:], acct, acceptedActivity, memberActivity)
 	switch {
+	case errors.Is(err, state.ErrOrgInvitationEmailMismatch):
+		// A live invitation for another email: say which account to use
+		// rather than "unknown, consumed or revoked" (ADR-20261128120000).
+		// The token holder can read the invited email from the peek anyway.
+		api.WriteProblem(w, s.invitationEmailMismatch(r, hash[:], acct))
+		return
 	case errors.Is(err, state.ErrOrgInvitationInvalid), errors.Is(err, state.ErrOrgInvitationExpired):
 		api.WriteProblem(w, api.ErrOrgInvitationInvalid())
 		return
@@ -226,10 +249,7 @@ func (s *server) acceptInvitation(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, api.ErrOrgAlreadyMember(existingRole))
 		return
 	case errors.Is(err, state.ErrOrgMemberCapExceeded):
-		// The store reads the live cap; the dashboard can render
-		// "the plan caps this org at N members" via the seat_usage
-		// endpoint if the customer needs the numeric details.
-		api.WriteProblem(w, api.ErrOrgMemberCapExceeded(0, 0))
+		api.WriteProblem(w, orgseats.MemberCapProblem(r.Context(), s.store, hash[:]))
 		return
 	case err != nil:
 		api.WriteProblem(w, api.NewProblem(http.StatusInternalServerError,
@@ -256,7 +276,17 @@ func (s *server) acceptInvitation(w http.ResponseWriter, r *http.Request, acct s
 		"invitation": inv.ID,
 	})
 
-	writeJSON(w, http.StatusOK, api.OrgMemberResponseFromRow(s.memberToRow(r.Context(), membership)))
+	writeJSON(w, http.StatusOK, api.OrgMemberResponseFromRow(s.memberRowWithName(r.Context(), membership)))
+}
+
+// invitationEmailMismatch names the invited email, masked, and the account
+// the invitee is signed in as.
+func (s *server) invitationEmailMismatch(r *http.Request, hash []byte, acct state.Account) *api.Problem {
+	inv, err := s.store.OrgInvitationByTokenHash(r.Context(), hash)
+	if err != nil {
+		return api.ErrOrgInvitationInvalid()
+	}
+	return api.ErrOrgInvitationEmailMismatch(mailpkg.MaskEmail(inv.Email), acct.Email)
 }
 
 // revokeInvitation stamps revoked_at on a still-pending invitation

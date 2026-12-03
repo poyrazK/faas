@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agentapprovalnotify"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
+	"github.com/onebox-faas/faas/pkg/flagnotify"
 	"github.com/onebox-faas/faas/pkg/mail"
+	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // meterdChannelMailer adapts meterd's mail transport to alertchannels.
@@ -46,9 +51,9 @@ func newAlertChannelCounter(reg prometheus.Registerer) func(kind, outcome string
 func newAlertRuleSkipCounter(reg prometheus.Registerer) func(reason string, n int) {
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "meterd_alert_rules_skipped_total",
-		Help: "Enabled alert rules a tick did not evaluate, by reason: deferred (the account spent its tick budget; they run first next tick) or not_released (the account's plan or capability flags no longer cover them). ADR-20261028101615.",
+		Help: "Enabled alert rules a tick did not evaluate, by reason: deferred (the account spent its tick budget; they run first next tick), not_released (the account's plan or capability flags no longer cover them) or over_plan_limit (past the plan's per-app or per-account rule cap, kept from a bigger plan). ADR-20261028101615, ADR-20261104142830.",
 	}, []string{"reason"})
-	for _, reason := range []string{"deferred", "not_released"} {
+	for _, reason := range []string{"deferred", "not_released", "over_plan_limit"} {
 		c.WithLabelValues(reason).Add(0)
 	}
 	if reg != nil {
@@ -59,4 +64,81 @@ func newAlertRuleSkipCounter(reg prometheus.Registerer) func(reason string, n in
 			c.WithLabelValues(reason).Add(float64(n))
 		}
 	}
+}
+
+// startAgentApprovalNotifications emails the people who may decide agents'
+// approval requests (ADR-20261107140000 §2, §5). Without a mail transport
+// the rows wait; they are skipped once their requests expire.
+func startAgentApprovalNotifications(ctx context.Context, store any, m mail.Sender, channels agentapprovalnotify.ChannelSender, reg prometheus.Registerer, log *slog.Logger) {
+	notifyStore, ok := store.(agentapprovalnotify.Store)
+	if !ok || m == nil {
+		log.Info("meterd: agent approval notifications off", "store", ok, "mail", m != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_agent_approval_notifications_total",
+		Help: "Agent approval notifications by outcome: sent, deferred (the recipient was emailed about the key in the last 10 minutes), skipped (the request was decided, expired or has no recipient) or failed. ADR-20261107140000.",
+	}, []string{"outcome"})
+	for _, o := range []string{agentapprovalnotify.OutcomeSent, agentapprovalnotify.OutcomeDeferred, agentapprovalnotify.OutcomeSkipped, agentapprovalnotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &agentapprovalnotify.Notifier{
+		Store: notifyStore, Mail: meterdChannelMailer{m}, Channels: channels, Log: log,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
+	}
+	go n.Run(ctx)
+}
+
+// startSavedInsights runs saved insights' digests and threshold alerts
+// (ADR-20261122190000) for accounts that still have saved insights and
+// product analytics.
+func startSavedInsights(ctx context.Context, store any, channels savedinsightnotify.ChannelSender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger) {
+	runStore, ok := store.(savedinsightnotify.Store)
+	if !ok {
+		log.Info("meterd: saved insights off", "store", ok)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_saved_insight_runs_total",
+		Help: "Scheduled saved insight runs by outcome: ok, failed (the query failed; the alert keeps its state and a due digest is retried) or not_released (the account no longer has saved insights). ADR-20261122190000.",
+	}, []string{"outcome"})
+	for _, o := range []string{"ok", "failed", "not_released"} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	r := &savedinsightnotify.Runner{
+		Store: runStore, Channels: channels, Log: log,
+		Released: release.savedInsights, Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
+	}
+	go r.Run(ctx)
+}
+
+// startFlagNotifications delivers queued experiment decisions and problems,
+// lifecycle digests and flag expiries (ADR-20261125085913).
+func startFlagNotifications(ctx context.Context, store any, channels flagnotify.ChannelSender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger) {
+	notifyStore, ok := store.(state.FlagNotificationStore)
+	if !ok {
+		log.Info("meterd: flag notifications off", "store", ok)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_flag_notifications_total",
+		Help: "Flag notification delivery attempts by outcome: delivered, retry (no channel accepted it; tried again with backoff), abandoned (out of attempts, channels deleted or past retention) or not_released (the account no longer has flag notifications). ADR-20261125085913.",
+	}, []string{"outcome"})
+	for _, o := range []string{flagnotify.OutcomeDelivered, flagnotify.OutcomeRetry, flagnotify.OutcomeAbandoned, flagnotify.OutcomeNotReleased} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	r := &flagnotify.Runner{
+		Store: notifyStore, Channels: channels, Log: log,
+		Released: release.flagNotifications, Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
+	}
+	go r.Run(ctx)
 }

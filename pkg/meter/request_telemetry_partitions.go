@@ -27,59 +27,17 @@ type RequestTelemetryPartitionCoverage struct {
 	DefaultLatestReceived time.Time
 }
 
-// ensureRequestTelemetryPartitionsSQL moves any overlapping default rows into
-// a standalone table before attaching it. ACCESS EXCLUSIVE serializes the
-// short DDL transaction with inserts, closing the gap between DELETE and
-// ATTACH. All statements roll back together on failure.
-const ensureRequestTelemetryPartitionsSQL = `
-DO $$
-DECLARE
-    month_offset integer;
-    range_start timestamptz;
-    range_end timestamptz;
-    partition_name text;
-    schema_name text := current_schema();
-    is_attached boolean;
-BEGIN
-    EXECUTE format(
-        'LOCK TABLE %I.request_telemetry IN ACCESS EXCLUSIVE MODE',
-        schema_name);
-    FOR month_offset IN 0..2 LOOP
-        range_start := date_trunc('month', now()) + make_interval(months => month_offset);
-        range_end := range_start + interval '1 month';
-        partition_name := 'request_telemetry_' || to_char(range_start, 'YYYYMM');
+// RequestTelemetryPartitionReconcileTimeout bounds one reconciliation pass,
+// the work after the lock as well as acquiring it (as for log_events).
+const RequestTelemetryPartitionReconcileTimeout = 5 * time.Second
 
-        SELECT EXISTS (
-            SELECT 1
-              FROM pg_inherits i
-              JOIN pg_class child ON child.oid = i.inhrelid
-              JOIN pg_class parent ON parent.oid = i.inhparent
-              JOIN pg_namespace ns ON ns.oid = child.relnamespace
-             WHERE parent.oid = format('%I.request_telemetry', schema_name)::regclass
-               AND ns.nspname = schema_name
-               AND child.relname = partition_name
-        ) INTO is_attached;
-        IF is_attached THEN
-            CONTINUE;
-        END IF;
-        IF to_regclass(format('%I.%I', schema_name, partition_name)) IS NOT NULL THEN
-            RAISE EXCEPTION 'request telemetry partition % exists but is not attached', partition_name;
-        END IF;
-
-        EXECUTE format(
-            'CREATE TABLE %I.%I (LIKE %I.request_telemetry INCLUDING ALL)',
-            schema_name, partition_name, schema_name);
-        EXECUTE format(
-            'INSERT INTO %I.%I SELECT * FROM %I.request_telemetry_default WHERE received_at >= %L AND received_at < %L',
-            schema_name, partition_name, schema_name, range_start, range_end);
-        EXECUTE format(
-            'DELETE FROM %I.request_telemetry_default WHERE received_at >= %L AND received_at < %L',
-            schema_name, range_start, range_end);
-        EXECUTE format(
-            'ALTER TABLE %I.request_telemetry ATTACH PARTITION %I.%I FOR VALUES FROM (%L) TO (%L)',
-            schema_name, schema_name, partition_name, range_start, range_end);
-    END LOOP;
-END $$;`
+// ensureRequestTelemetryPartitionsSQL keeps the current and next two months
+// attached, moving overlapping default rows first. The work runs as the schema
+// owner inside monthly_partitions_ensure (migration 20261118162630014): meterd's
+// runtime login holds no DDL. The function returns before locking when the
+// months are attached, and its lock timeout makes a busy pass retry next hour
+// instead of queueing ahead of every reader (prod 2026-11-09 21:17Z).
+const ensureRequestTelemetryPartitionsSQL = `SELECT monthly_partitions_ensure('request_telemetry'::regclass)`
 
 const requestTelemetryPartitionCoverageSQL = `
 WITH expected(name, ordinal) AS (
@@ -100,7 +58,9 @@ SELECT count(attached.relname),
   LEFT JOIN attached ON attached.relname = expected.name`
 
 func EnsureRequestTelemetryPartitions(ctx context.Context, db requestTelemetryPartitionDB) (RequestTelemetryPartitionCoverage, error) {
-	if _, err := db.Exec(ctx, ensureRequestTelemetryPartitionsSQL); err != nil {
+	reconcileCtx, cancel := context.WithTimeout(ctx, RequestTelemetryPartitionReconcileTimeout)
+	defer cancel()
+	if _, err := db.Exec(reconcileCtx, ensureRequestTelemetryPartitionsSQL); err != nil {
 		return RequestTelemetryPartitionCoverage{}, fmt.Errorf("ensure request telemetry partitions: %w", err)
 	}
 	var coverage RequestTelemetryPartitionCoverage

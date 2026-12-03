@@ -12,6 +12,7 @@ import (
 	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/retry"
 )
 
 // AIUsageBackend settles AI token usage after a response (ADR-988). It adds
@@ -128,6 +129,9 @@ type aiSettlement struct {
 	attempts int
 	started  time.Time
 	routeID  string
+	// prompt is the managed prompt version of a prompt call
+	// (ADR 20261114180740).
+	prompt promptCall
 	// endUser is the call's X-Gregale-AI-User value (ADR-994), and tags its
 	// X-Gregale-AI-Tags (ADR-1436).
 	endUser string
@@ -367,6 +371,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	if settlement.route.tracked {
 		record.Route = aiRouteAttemptFor(settlement.route, outcome, timeToFirstByte)
 	}
+	record.Prompt = aiPromptAttemptFor(settlement.prompt, outcome, timeToFirstByte)
 	record.Export = aiLogExportFor(integration, record, settlement, timeToFirstByte, time.Now())
 	write := func(ctx context.Context) ([]AIBudgetAlert, error) {
 		if alerter, ok := h.Backend.(AIBudgetAlertRecorder); ok {
@@ -446,6 +451,20 @@ func aiRouteAttemptFor(attempt routeAttempt, outcome AIUsageOutcome, timeToFirst
 	return record
 }
 
+// aiPromptAttemptFor is a prompt call attempt's contribution to its
+// version's per-minute row, or nil for a call that is not a prompt call.
+func aiPromptAttemptFor(call promptCall, outcome AIUsageOutcome, timeToFirstByte time.Duration) *AIPromptAttemptRecord {
+	if !validUUID(call.promptID) || call.version < 1 {
+		return nil
+	}
+	record := &AIPromptAttemptRecord{PromptID: call.promptID, Version: call.version, Error: outcome == AIUsageOutcomeError}
+	if !record.Error && timeToFirstByte > 0 {
+		ttfb := timeToFirstByte.Milliseconds()
+		record.TTFBMS = &ttfb
+	}
+	return record
+}
+
 // recordAIUsage writes one settlement, retrying a failed attempt when the
 // call has a lease to key it: a timed-out commit may still land, and the
 // key makes the retry count the call once (ADR-1120). An invalid record is
@@ -460,7 +479,9 @@ func (h *Handler) recordAIUsage(ctx context.Context, record AIUsageRecord, metri
 			return alerts, err
 		}
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "retried")
-		time.Sleep(time.Duration(attempt) * aiUsageRecordRetryBackoff)
+		if err := retry.Wait(ctx, aiUsageRecordRetryBackoff, time.Second, attempt); err != nil {
+			return nil, err
+		}
 	}
 }
 

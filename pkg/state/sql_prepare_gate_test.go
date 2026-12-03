@@ -65,6 +65,15 @@ func TestSQLLiteralsPrepareAgainstMigratedSchema(t *testing.T) {
 	if _, err := customerPool.Exec(ctx, string(realtimeSchema)); err != nil {
 		t.Fatal(err)
 	}
+	// Postgres change sources (ADR-20261112140000) install changes.sql after
+	// schema.sql in the same customer database.
+	changesSchema, err := os.ReadFile("../../pkg/commit/changes.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := customerPool.Exec(ctx, string(changesSchema)); err != nil {
+		t.Fatal(err)
+	}
 	customerConn, err := customerPool.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +156,12 @@ func TestSQLLiteralsPrepareAgainstMigratedSchema(t *testing.T) {
 		if strings.HasPrefix(pos, "../../pkg/datapipeline/") && strings.Contains(s.sql, "gregale_pipeline.") {
 			continue
 		}
+		// Auth-organization pipelines read memberships on the customer's
+		// privately resolved Auth endpoint (ADR-20261113205500), never the
+		// control catalog.
+		if strings.HasPrefix(pos, "../../pkg/datapipeline/auth_source.go:") && strings.Contains(s.sql, "gregale_auth.") {
+			continue
+		}
 		// The storage cap probe (ADR-20261025094915 step 6c) creates
 		// gregale_storage_probe in the qualification database it fills and
 		// runs this SQL only there.
@@ -158,11 +173,19 @@ func TestSQLLiteralsPrepareAgainstMigratedSchema(t *testing.T) {
 		if strings.HasPrefix(pos, "../../pkg/e2etest/functionsql/") {
 			continue
 		}
+		// The native Commit consumer fixture runs in the customer's database,
+		// where the metal test (cmd/e2e/commit_consumer_native_metal_test.go)
+		// creates its processed_events, business_effects and deliveries tables.
+		if strings.HasPrefix(pos, "../../pkg/e2etest/testdata/commitconsumer/") {
+			continue
+		}
 		if strings.HasPrefix(pos, "../../pkg/commit/") || strings.HasPrefix(pos, "../../pkg/commitmanaged/") {
 			target = customerConn
 			query = s.sql
 			customerStatements++
-		} else if strings.HasPrefix(pos, "../../cmd/gregale/templates/mcp-go/") {
+		} else if strings.HasPrefix(pos, "../../cmd/gregale/templates/mcp-go-tasks/") || strings.HasPrefix(pos, "../../cmd/gregale/commands_mcp_native_gate.go:") {
+			// The built-in Task release gate (ADR-20261123160000) reads the
+			// same worker registry in the customer's Task database.
 			target = mcpConn
 			query = s.sql
 			mcpStatements++
@@ -205,7 +228,7 @@ func TestSQLLiteralsPrepareAgainstMigratedSchema(t *testing.T) {
 
 func mcpStarterSchemaStatements(t *testing.T) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "../../cmd/gregale/templates/mcp-go/tasks.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "../../cmd/gregale/templates/mcp-go-tasks/tasks.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

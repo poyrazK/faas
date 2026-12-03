@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, Self, TypeVar
+from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -19,9 +19,9 @@ class ReleaseEventRecoveryReceipt:
     accepted_at: datetime.datetime
     receipt_url: str
     routing_failure_code: str | Unset = UNSET
-    """ Original pre-enqueue routing failure confirmed by an incident recovery preview. """
+    """Original pre-enqueue routing failure confirmed by an incident recovery preview."""
     routing_failed_at: datetime.datetime | Unset = UNSET
-    """ When the original pre-enqueue routing attempt failed. """
+    """When the original pre-enqueue routing attempt failed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,7 +57,7 @@ class ReleaseEventRecoveryReceipt:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         event_source = d.pop("event_source")
 

@@ -2,15 +2,21 @@ name: S3 multipart integrity
 
 on:
   pull_request:
-    # Only this suite's own code. Shared hot paths (pkg/api, pkg/state,
-    # pkg/apid, migrations, go.mod, cmd/gregale) changed on nearly every
-    # pull request; ci.yml runs this suite nightly and on dispatch.
+    # Keep pull-request triggers specific to storage and its signed URL fixtures.
+    # ci.yml runs the suite nightly and on dispatch for shared dependencies.
     paths:
       - 'pkg/objectchecksum/**'
       - 'pkg/objectstorage/**'
       - 'pkg/apid/object/**'
+      - 'pkg/apid/apidserver/object_signed_url_test.go'
+      - 'pkg/apid/apidserver/object_encryption_journal_test.go'
+      - 'pkg/api/object_storage.go'
       - 'pkg/s3gateway/**'
       - 'pkg/state/*multipart*'
+      - 'pkg/state/*object_url_capabilities.go'
+      - 'migrations/*object_*download*.sql'
+      - 'scripts/ops/s3_download_qualification.py'
+      - 'scripts/ci/test_s3_download_qualification.py'
       - '.github/workflows/s3-multipart-integrity.yml'
   # Nightly and on dispatch: ci.yml calls this workflow.
   workflow_call:
@@ -37,6 +43,10 @@ jobs:
           POSTGRES_USER: faas
           POSTGRES_PASSWORD: local-test-only
           POSTGRES_DB: checksum_tests
+          # Each test migrates into its own schema and drops it with CASCADE
+          # in one transaction; the full schema needs more locks than the
+          # default 64 per transaction (as in every other workflow).
+          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U faas -d checksum_tests"
@@ -54,7 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.11'
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -69,11 +79,61 @@ jobs:
           npm ci --prefix "$RUNNER_TEMP/s3-checksum-interop" --ignore-scripts --no-audit --no-fund
           python -m venv "$RUNNER_TEMP/s3-checksum-python"
           "$RUNNER_TEMP/s3-checksum-python/bin/python" -m pip install -r pkg/s3gateway/testdata/interop/requirements.txt
-          echo "GREGALE_S3_CHECKSUM_NODE_MODULES=$RUNNER_TEMP/s3-checksum-interop/node_modules" >> "$GITHUB_ENV"
-          echo "GREGALE_S3_CHECKSUM_PYTHON=$RUNNER_TEMP/s3-checksum-python/bin/python" >> "$GITHUB_ENV"
-          echo "GREGALE_S3_CHECKSUM_AWSCLI=$RUNNER_TEMP/s3-checksum-python/bin/aws" >> "$GITHUB_ENV"
+          {
+            echo "GREGALE_S3_CHECKSUM_NODE_MODULES=$RUNNER_TEMP/s3-checksum-interop/node_modules"
+            echo "GREGALE_S3_CHECKSUM_PYTHON=$RUNNER_TEMP/s3-checksum-python/bin/python"
+            echo "GREGALE_S3_CHECKSUM_AWSCLI=$RUNNER_TEMP/s3-checksum-python/bin/aws"
+          } >> "$GITHUB_ENV"
       - name: Run complete-source checksum contracts
         run: >-
           go test -race -p=1 -count=1 -timeout=20m
           ./pkg/objectchecksum ./pkg/state ./pkg/objectstorage ./pkg/s3gateway
           -run 'Checksum|Integrity|ObjectAttributes'
+
+  signed-downloads:
+    name: S3 signed downloads and resume
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: faas
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: signed_download_tests
+          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U faas -d signed_download_tests"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://faas:local-test-only@127.0.0.1:5432/signed_download_tests?sslmode=disable
+      FAAS_SKIP_PG_TESTS: ""
+      FAAS_OBJECT_STORAGE_LIVE_TEST: '0'
+      GOMEMLIMIT: 6GiB
+      GOMAXPROCS: '2'
+      GOFLAGS: >-
+        -p=1
+        "-gcflags=github.com/onebox-faas/faas/pkg/state=-c=1 -dwarf=false"
+        "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-c=1 -dwarf=false"
+        "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver_test=-c=1 -dwarf=false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Test qualification evidence handling
+        run: python3 -B -m unittest discover -s scripts/ci -p test_s3_download_qualification.py
+      - name: Require signed-download passes on memory and PostgreSQL
+        run: |
+          set -euo pipefail
+          events="$RUNNER_TEMP/s3-signed-download-tests.jsonl"
+          go test -json -vet=off -count=1 -timeout=10m \
+            ./pkg/apid/apidserver ./pkg/apid/object ./pkg/s3gateway \
+            -run '^(TestObjectSignedURLE2E(Mem|PG)|TestMultipartDownload.*|TestGatewayVerifiedDownload.*)$' \
+            | tee "$events"
+          python3 scripts/ops/s3_download_qualification.py check-ci "$events"

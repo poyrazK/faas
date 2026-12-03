@@ -30,7 +30,18 @@ func authedClient() (*Client, error) {
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClient(apiBase(), tok), nil
+	return NewClient(apiBase(), tok).WithKindChangeNotice(printKindChange), nil
+}
+
+// printKindChange says that a write replaced a key held as the other kind
+// (ADR-20261128195037 §1.3). It goes to stderr so JSON output stays one
+// document.
+func printKindChange(key string, nowPlain bool) {
+	from, to := "sealed", "plain"
+	if !nowPlain {
+		from, to = "plain", "sealed"
+	}
+	_, _ = fmt.Fprintf(osStderr, "%s was %s; it is now %s\n", key, from, to)
 }
 
 // authedClientWithDeployTimeout is the deploy-only variant of authedClient.
@@ -41,7 +52,7 @@ func authedClientWithDeployTimeout(timeout time.Duration) (*Client, error) {
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClientWithDeployTimeout(apiBase(), tok, timeout), nil
+	return NewClientWithDeployTimeout(apiBase(), tok, timeout).WithKindChangeNotice(printKindChange), nil
 }
 
 // cmdLogin implements `gregale login [--token T]` (UX §2.2). The
@@ -55,16 +66,22 @@ func cmdLogin(args []string) int {
 		if jsonOutput && !jsonUsageHelp {
 			return
 		}
-		PrintUsage(os.Stderr, "usage: gregale login [--token T | --token-stdin]", "auth")
+		PrintUsage(os.Stderr, "usage: gregale login [--device | --token T | --token-stdin] [--insecure-storage]", "auth")
 		fs.PrintDefaults()
 	}
 	token := fs.String("token", "", "API token (CI/non-interactive)")
 	tokenStdin := fs.Bool("token-stdin", false, "read API token from stdin (CI/non-interactive)")
+	device := fs.Bool("device", false, "sign in with a code typed in a browser on another computer (SSH, headless)")
+	insecureStorage := fs.Bool("insecure-storage", false, "save the API key to a plaintext file readable only by you instead of the OS keychain (for WSL, containers and SSH hosts whose keyring is locked; same as GREGALE_KEYRING=off)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
+	}
+	if *insecureStorage {
+		loginInsecureStorage = true
+		defer func() { loginInsecureStorage = false }()
 	}
 	if *tokenStdin {
 		if *token != "" {
@@ -76,11 +93,11 @@ func cmdLogin(args []string) int {
 		}
 		*token = value
 	}
-	// FAAS_TOKEN outranks every saved login, so a login saved now would never
-	// be used. Passing FAAS_TOKEN's own value (`login --token "$FAAS_TOKEN"`)
+	// The token variable outranks every saved login, so a login saved now would never
+	// be used. Passing the variable's own value (`login --token "$GREGALE_TOKEN"`)
 	// stays allowed: later commands authenticate the same way either way.
 	if env := envToken(); env != "" && *token != env {
-		return printErr("FAAS_TOKEN is set", errEnvTokenShadowsLogin("gregale login"))
+		return printErr(envTokenName()+" is set", errEnvTokenShadowsLogin("gregale login"))
 	}
 
 	previousCredential := loginErrorCredential
@@ -111,55 +128,11 @@ func cmdLogin(args []string) int {
 		return printErr("Login requires input", errors.New("use --token-stdin or --token in a non-interactive shell"))
 	}
 
-	// Interactive flow (spec §2.2 device-code pair).
+	// Interactive flow: one click in the browser (login_loopback.go), or the
+	// typed code with --device and over SSH.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := NewClient(apiBase(), "")
-
-	codeResp, err := c.MintCliAuthCode(ctx)
-	if err != nil {
-		return printErr("Could not start login", err)
-	}
-
-	_, _ = fmt.Fprintf(osStdout, "Your code: %s\n", codeResp.Code)
-	_, _ = fmt.Fprintf(osStdout, "Opening %s in your browser...\n", codeResp.URL)
-	_, _ = fmt.Fprintln(osStdout, "  Type the code there to approve this terminal. Never type a code someone sent you.")
-	_, _ = fmt.Fprintln(osStdout, "  (or visit that URL and paste the code below)")
-
-	// Best-effort browser open. On a sandboxed CI box the helper
-	// returns an error (no DISPLAY); we surface it but stay in
-	// paste mode — the user can either paste the code into this
-	// terminal or open the URL in a real browser on another box.
-	if err := openBrowser(codeResp.URL); err != nil {
-		PrintFail(os.Stderr, "Could not open browser: %v", err)
-		fmt.Fprintf(os.Stderr, "  Open this URL manually:\n  %s\n", codeResp.URL)
-	}
-
-	// Two-mode wait: prompt for a pasted code, OR fall through to
-	// polling if the user just hits Enter. Read with a short
-	// timeout so the poll loop can take over.
-	_, _ = fmt.Fprint(osStdout, "Paste code (or press Enter to wait for browser): ")
-	var pasted string
-	if v, ok := readLineWithTimeout(osStdin, 3*time.Second); ok {
-		pasted = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(v), "-", ""))
-	}
-
-	if pasted == "" {
-		return waitForApproval(ctx, c, codeResp)
-	}
-	if len(pasted) != 8 {
-		return printErr("Invalid login code", fmt.Errorf("code should be 8 characters (XXXX-NNNN), got %d; run gregale login again", len(pasted)))
-	}
-	// This terminal's own code is exchanged with the device code only it
-	// holds; the server no longer accepts the short code for it (H67).
-	if pasted == strings.ToUpper(strings.ReplaceAll(codeResp.Code, "-", "")) {
-		resp, err := c.ExchangeCliAuthLogin(ctx, codeResp)
-		if err != nil {
-			return printErr("Login failed", err)
-		}
-		return finalizeLogin(ctx, c, resp.Plaintext, resp.KeyID, resp.Account)
-	}
-	return exchangeOnce(ctx, c, pasted)
+	return browserLogin(ctx, NewClient(apiBase(), ""), *device)
 }
 
 // readLoginTokenStdin reads `login --token-stdin`. Piped input is read whole
@@ -196,9 +169,10 @@ func readerIsTerminal(r io.Reader) bool {
 }
 
 // errEnvTokenShadowsLogin explains why a command that saves a login refuses
-// while FAAS_TOKEN is set.
+// while a token variable is set.
 func errEnvTokenShadowsLogin(command string) error {
-	return fmt.Errorf("FAAS_TOKEN overrides any saved login, so later commands would keep using it instead of the login %s saves; run 'unset FAAS_TOKEN' and retry", command)
+	name := envTokenName()
+	return fmt.Errorf("%s overrides any saved login, so later commands would keep using it instead of the login %s saves; run 'unset %s' and retry", name, command, name)
 }
 
 // waitForApproval polls /v1/cli-auth/exchange at 1s until the user
@@ -217,7 +191,7 @@ func waitForApproval(ctx context.Context, c *Client, codeResp api.CliAuthCodeRes
 	backoff := loginPollBackoff
 	for {
 		if !expiry.IsZero() && time.Now().After(expiry.Add(2*time.Second)) {
-			return printErr("Login code expired", errors.New("run gregale login again to obtain a new code"))
+			return printCliLoginRecovery("Login code expired", nil, true)
 		}
 		select {
 		case <-ctx.Done():
@@ -235,7 +209,7 @@ func waitForApproval(ctx context.Context, c *Client, codeResp api.CliAuthCodeRes
 			case api.CodeCliAuthPending:
 				continue // keep polling
 			case api.CodeCliAuthUnavailable:
-				return printErr("Login code unavailable", err)
+				return printCliLoginRecovery("Login code unavailable", ae, true)
 			default:
 				return printErr("Login failed", err)
 			}
@@ -247,28 +221,16 @@ func waitForApproval(ctx context.Context, c *Client, codeResp api.CliAuthCodeRes
 	}
 }
 
-// exchangeOnce is the paste-the-code single-shot path. Same exchange
-// endpoint, but no polling — used after a successful browser-open
-// that the user decided to mirror by pasting the code back into the
-// same terminal.
-func exchangeOnce(ctx context.Context, c *Client, normalized string) int {
-	resp, err := c.ExchangeCliAuthCode(ctx, normalized)
-	if err != nil {
-		return printErr("Login failed", err)
-	}
-	return finalizeLogin(ctx, c, resp.Plaintext, resp.KeyID, resp.Account)
-}
-
 // finalizeLogin writes the freshly-minted plaintext API key to disk
-// and prints the success line. Splits the path so the paste +
-// browser-open flows can share it without duplicating the printer
-// or saveToken call.
+// and prints the success line. Shared by the one-click and typed-code
+// flows and --token.
 func finalizeLogin(ctx context.Context, c *Client, plaintext, managedKeyID string, acct api.AccountResponse) int {
 	previousCredential := loginErrorCredential
 	loginErrorCredential = plaintext
 	defer func() { loginErrorCredential = previousCredential }()
 	previous := currentManagedLogin()
-	if err := saveToken(plaintext); err != nil {
+	store, err := saveTokenStore(plaintext)
+	if err != nil {
 		return printErr("Could not save token", err)
 	}
 	if err := saveManagedSession(plaintext, managedKeyID, c.BaseURL()); err != nil {
@@ -286,12 +248,14 @@ func finalizeLogin(ctx context.Context, c *Client, plaintext, managedKeyID strin
 		revokeReplacedLogin(ctx, previous)
 	}
 	if env := envToken(); env != "" && env != plaintext {
-		PrintWarn(osStderr, "FAAS_TOKEN is set and overrides the login just saved; unset FAAS_TOKEN to use it.")
+		name := envTokenName()
+		PrintWarn(osStderr, "%s is set and overrides the login just saved; unset %s to use it.", name, name)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(acct))
 	}
 	PrintOK(osStdout, "Logged in as %s (%s plan)", acct.Email, acct.Plan)
+	_, _ = fmt.Fprintf(osStdout, "  Credentials: %s\n", store.describe())
 
 	// First-run quickstart (UX §8, issue #65 D4). If the account has
 	// no apps yet, name the one next step: the guided start, which
@@ -306,36 +270,8 @@ func finalizeLogin(ctx context.Context, c *Client, plaintext, managedKeyID strin
 	return 0
 }
 
-// readLineWithTimeout reads a single line from r. Returns
-// (trimmed-line, true) if a newline arrives within d, or
-// ("", false) on timeout. Used by cmdLogin to multiplex the
-// "paste code" prompt with the "press Enter to wait" fallback.
-//
-// Implementation note: we run a single goroutine that reads until
-// newline; the timeout is the only way to abort it (the goroutine
-// is intentionally orphaned — when the caller drops the result the
-// goroutine's slice can no longer affect anything because r is
-// typically osStdin, which blocks anyway after the line arrives).
-func readLineWithTimeout(r io.Reader, d time.Duration) (string, bool) {
-	type result struct {
-		line string
-	}
-	ch := make(chan result, 1)
-	go func() {
-		br := bufio.NewReader(r)
-		line, _ := br.ReadString('\n')
-		ch <- result{strings.TrimRight(line, "\r\n")}
-	}()
-	select {
-	case res := <-ch:
-		return res.line, true
-	case <-time.After(d):
-		return "", false
-	}
-}
-
 func cmdLogout() int {
-	// Revoke the saved login's own CLI key, never FAAS_TOKEN's credential.
+	// Revoke the saved login's own CLI key, never the token variable's credential.
 	var revokeErr error
 	if _, metaErr := loadManagedSession(); metaErr != nil {
 		PrintWarn(os.Stderr, "Could not read CLI session metadata; the server credential may require manual revocation: %v", metaErr)
@@ -346,6 +282,7 @@ func cmdLogout() int {
 	// Best-effort: a stuck keychain must not block logout, and a
 	// missing file is not an error. Issue #293.
 	deleteToken()
+	deleteAnonymousSession()
 	clearManagedSession()
 	if revokeErr != nil {
 		return printErr("Logged out locally, but server revocation failed", revokeErr)
@@ -360,7 +297,8 @@ func cmdLogout() int {
 	}
 	if envActive {
 		PrintOK(osStdout, "Removed the saved login")
-		PrintWarn(osStderr, "FAAS_TOKEN is still set, so commands keep authenticating with it; run 'unset FAAS_TOKEN' to log out completely.")
+		name := envTokenName()
+		PrintWarn(osStderr, "%s is still set, so commands keep authenticating with it; run 'unset %s' to log out completely.", name, name)
 		return 0
 	}
 	PrintOK(osStdout, "Logged out")
@@ -432,19 +370,20 @@ func cmdApps(args []string) int {
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "SLUG\tSTATUS\tDEPLOYMENT\tURL\tAUTH")
 	for _, a := range apps {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", a.Slug, formatAppListStatus(a.Status), formatAppDeploymentAvailability(a), canonicalAppURL(a), formatAppAuth(a))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", a.Slug, formatAppListStatus(a), formatAppDeploymentAvailability(a), canonicalAppURL(a), formatAppAuth(a))
 	}
 	_ = tw.Flush()
 	return 0
 }
 
 // formatAppListStatus names a parked app "parked", as ps, inspect and the
-// docs do; evicted_cold is the stored status and stays in --json.
-func formatAppListStatus(status string) string {
-	if status == "evicted_cold" {
-		return "parked"
+// docs do, with the reason when known ("parked: liveness failed");
+// evicted_cold is the stored status and stays in --json.
+func formatAppListStatus(a api.AppResponse) string {
+	if label := appParkedLabel(a); label != "" {
+		return label
 	}
-	return status
+	return a.Status
 }
 
 func formatAppDeploymentAvailability(a api.AppResponse) string {
@@ -557,12 +496,15 @@ func printErr(title string, err error) int {
 		// The parse failure that carried --help already answered it.
 		return 1
 	}
+	// ADR-20261112223000 §5: after the error, point a coding agent at the
+	// guide. Stderr only; nothing for people or JSON.
+	defer printAgentHint(osStderr)
 	if errors.Is(err, context.Canceled) {
 		var recovery *deployRecoveryError
 		if !errors.As(err, &recovery) {
 			problem := diagnosticProblem(transportProblem(err))
 			if jsonOutput {
-				_ = writeJSONProblemWithExit(os.Stderr, problem, 130)
+				_ = writeJSONProblemForError(os.Stderr, problem, 130, err)
 			} else {
 				renderAPIError(osStderr, &APIError{Problem: problem})
 			}
@@ -603,7 +545,7 @@ func printErr(title string, err error) int {
 			if hasHint {
 				problem.Hint = strings.TrimSpace(problem.Hint + " " + hintErr.Hint)
 			}
-			_ = writeJSONProblemWithExit(os.Stderr, diagnosticProblem(problem), exitCodeForStatus(problem.Status))
+			_ = writeJSONProblemForError(os.Stderr, diagnosticProblem(problem), exitCodeForStatus(problem.Status), err)
 			return exitCodeForStatus(ae.Problem.Status)
 		}
 		// Non-API errors — synthesise a Problem so scripts still see a
@@ -629,7 +571,11 @@ func printErr(title string, err error) int {
 		} else if platformErr {
 			code = 3
 		}
-		_ = writeJSONProblemWithExit(os.Stderr, diagnosticProblem(problem), code)
+		advice := jsonInputDiagnostic(err)
+		if advice == nil {
+			advice = commandErrorDiagnostic(err)
+		}
+		_ = writeJSONProblemForErrorWithCLI(os.Stderr, diagnosticProblem(problem), code, err, advice)
 		if hasExit {
 			return ec.code
 		}
@@ -698,7 +644,7 @@ func submitsDeployments(path string) bool {
 // server returned a Problem when the request never reached it.
 func transportProblem(err error) api.Problem {
 	detail := "The Gregale API could not be reached."
-	hint := "Check your network connection and FAAS_API endpoint; run gregale config profile check."
+	hint := "Check your network connection and " + envAPIName() + " endpoint; run gregale config profile check."
 	canceledHint := "Canceling the CLI request does not guarantee the server stopped it; check the result before retrying a change."
 	if submitsDeployments(invokedCommandPath) {
 		hint += " Inspect deployment status before retrying a deploy."
@@ -720,7 +666,7 @@ func transportProblem(err error) api.Problem {
 		detail = "The request timed out before the Gregale API responded."
 	case errors.As(err, &dns):
 		detail = "The Gregale API hostname could not be resolved."
-		hint = "Check the selected profile's endpoint, FAAS_API override, and DNS connectivity with gregale config profile check."
+		hint = "Check the selected profile's endpoint, " + envAPIName() + " override, and DNS connectivity with gregale config profile check."
 	case errors.As(err, &unknownCA) || errors.As(err, &invalidCertificate) || errors.As(err, &hostname) || errors.As(err, &tlsHeader):
 		detail = "The Gregale API TLS connection could not be verified or established."
 		hint = "Check the HTTPS endpoint and trusted certificates with gregale config profile check."
@@ -860,6 +806,9 @@ func renderAPIError(w io.Writer, e *APIError) {
 	if p.Detail != "" {
 		_, _ = fmt.Fprintf(w, "  %s\n", p.Detail)
 	}
+	if id := problemRequestID(p); id != "" {
+		_, _ = fmt.Fprintf(w, "  Request ID: %s\n", id)
+	}
 	if p.BindingsCheck != nil {
 		for _, blocker := range p.BindingsCheck.Blockers {
 			_, _ = fmt.Fprintf(w, "  %s: %s", blocker.Code, blocker.Message)
@@ -876,6 +825,9 @@ func renderAPIError(w io.Writer, e *APIError) {
 	for _, f := range p.SecretFindings {
 		_, _ = fmt.Fprintf(w, "  %s:%d [%s] %s\n", f.File, f.Line, f.Provider, f.Snippet)
 	}
+	for _, f := range p.ToolScanFindings {
+		_, _ = fmt.Fprintf(w, "  %s\n", toolScanFindingLine(f))
+	}
 	if p.RetryAfterSeconds != nil {
 		retryAfter := time.Duration(*p.RetryAfterSeconds) * time.Second
 		_, _ = fmt.Fprintf(w, "  Retry after: %s (%d seconds)\n", retryAfter, *p.RetryAfterSeconds)
@@ -888,6 +840,12 @@ func renderAPIError(w io.Writer, e *APIError) {
 		_, _ = fmt.Fprintf(w, "  Checkout: %s\n", p.CheckoutURL)
 	} else if p.BillingPortalURL != "" {
 		_, _ = fmt.Fprintf(w, "  Billing portal: %s\n", p.BillingPortalURL)
+	}
+	// An agent key's request that needs a person's approval names the page
+	// where they decide it (ADR-20261104140058 §6).
+	if a := p.AgentApproval; a != nil && a.ReviewURL != "" && p.Code == api.CodeApprovalRequired {
+		_, _ = fmt.Fprintf(w, "  Review: %s\n", a.ReviewURL)
+		_, _ = fmt.Fprintln(w, "  Run the command again with 'gregale --wait-for-approval ...' to wait for the decision.")
 	}
 	// Error-explanations cluster (spec §6.4 amendment 1): surface
 	// the customer-facing hint / why / fix / relevant_logs block
@@ -925,6 +883,11 @@ func exitCodeForStatus(status int) int {
 		return 4
 	case status == 409 || status == 412:
 		return 5
+	case status == 501:
+		// A feature this installation does not run answers 501; retrying
+		// cannot help, but exit 3 (temporary_failure) told scripts and agents
+		// to retry (prod hunt r43: `run --image` on prod).
+		return 1
 	case status == 408 || status == 429 || status >= 500:
 		return 3
 	default:

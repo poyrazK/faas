@@ -33,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,6 +139,15 @@ func scanCredentials(root string) ([]string, error) {
 		if ext == ".service" {
 			unit = strings.TrimSuffix(filepath.Base(p), ".service")
 			key = "unit:" + unit
+		} else if u := sealDomainContractTemplate(filepath.ToSlash(rel)); u != "" {
+			// A contract drop-in resets the unit's credentials and re-adds
+			// some of them: what it loads is that unit's, never more.
+			unit = u
+			key = "unit:" + unit
+		} else if u := serviceRoleDropIn(filepath.ToSlash(rel)); u != "" {
+			// A daemon's own role drop-in belongs to the daemon's unit.
+			unit = u
+			key = "unit:" + unit
 		}
 		readerDomain := sealDomainReaderTemplate(filepath.ToSlash(rel))
 		for _, m := range credentialRe.FindAllStringSubmatch(string(body), -1) {
@@ -192,6 +202,38 @@ func sealDomainReaderTemplate(rel string) sealdomain.Domain {
 	return d
 }
 
+var serviceRoleDropInRe = regexp.MustCompile(`^deploy/ansible/roles/([a-z_]+)_service/templates/\d+-faas-([a-z-]+)\.conf\.j2$`)
+
+// serviceRoleDropIn returns the unit a daemon's own role drop-in is
+// installed into ("faas-secretd" for
+// roles/secretd_service/templates/50-faas-secretd.conf.j2), or "" when rel is
+// not one: the role must be <daemon>_service and the file must name the same
+// daemon, so another role's template never counts as the daemon's.
+func serviceRoleDropIn(rel string) string {
+	m := serviceRoleDropInRe.FindStringSubmatch(rel)
+	if m == nil || strings.ReplaceAll(m[1], "_", "-") != m[2] {
+		return ""
+	}
+	return "faas-" + m[2]
+}
+
+var contractTemplateRe = regexp.MustCompile(`^deploy/ansible/roles/seal_domains/templates/\d+-faas-seal-domain-([a-z-]+)-contract\.conf\.j2$`)
+
+// sealDomainContractTemplate returns the unit a seal_domains contract
+// drop-in is installed into ("faas-schedd" for ...-schedd-contract.conf.j2),
+// or "" when rel is not one. The edge contract drop-in names a domain, not
+// a daemon; it loads nothing, so it needs no unit.
+func sealDomainContractTemplate(rel string) string {
+	m := contractTemplateRe.FindStringSubmatch(rel)
+	if m == nil {
+		return ""
+	}
+	if _, err := sealdomain.Parse(m[1]); err == nil {
+		return ""
+	}
+	return "faas-" + m[1]
+}
+
 var loaderCalls = map[string]map[string]bool{
 	"secretbox": {"LoadHostKey": true, "LoadHostKeys": true, "LoadFleetAndHostKeys": true},
 	"age":       {"ParseX25519Identity": true, "ParseIdentities": true},
@@ -225,6 +267,9 @@ func scanLoaders(root string) (map[string]int, error) {
 				return fmt.Errorf("parse %s: %w", rel, err)
 			}
 			n := countLoaderCalls(f)
+			if rel == "pkg/runfilestore/keys.go" {
+				n -= countRunFileDataKeyParses(f)
+			}
 			if n > 0 {
 				out[rel] = n
 			}
@@ -263,7 +308,7 @@ func scanPlainColumns(schemaPath string) ([]string, error) {
 		return nil, err
 	}
 	known := map[string]bool{}
-	for _, c := range append(append([]sealdomain.Column{}, sealdomain.ProbeColumns...), sealdomain.PlaintextSecretColumns...) {
+	for _, c := range slices.Concat(sealdomain.ProbeColumns, sealdomain.PlaintextSecretColumns, sealdomain.NonSecretColumns) {
 		known[c.String()] = true
 	}
 	var out []string
@@ -361,4 +406,34 @@ func render(found map[string]bool) string {
 	}
 	sort.Strings(lines)
 	return baselineHeader + strings.Join(lines, "\n") + "\n"
+}
+
+// ADR 20261114030000: the single scoped fileIdentity helper handles delegated
+// object keys, like crashcrypt's per-capture identity, without loading a daemon
+// credential. Keep all other loaders and every other function in this package
+// subject to the ordinary gate. This does not grow the baseline.
+func countRunFileDataKeyParses(f *ast.File) int {
+	n := 0
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "fileIdentity" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if ok && pkg.Name == "age" && sel.Sel.Name == "ParseX25519Identity" {
+				n++
+			}
+			return true
+		})
+	}
+	return min(n, 1)
 }

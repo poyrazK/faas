@@ -189,6 +189,26 @@ func (s *stubVmmdClient) DatabaseReplication(context.Context, ...grpc.CallOption
 	return nil, status.Error(codes.Unimplemented, "database RPCs are not used by gateway tests")
 }
 
+func (s *stubVmmdClient) DatabaseReplicaSession(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.DatabaseSessionFrame, vmmdpb.DatabaseSessionFrame], error) {
+	return nil, status.Error(codes.Unimplemented, "database RPCs are not used by gateway tests")
+}
+
+func (s *stubVmmdClient) DatabaseArchiveRestoreCheck(context.Context, *vmmdpb.DatabaseArchiveRestoreCheckRequest, ...grpc.CallOption) (*vmmdpb.DatabaseArchiveRestoreCheckResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "database RPCs are not used by gateway tests")
+}
+
+func (s *stubVmmdClient) StreamDatabaseExport(context.Context, *vmmdpb.DatabaseExportRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[vmmdpb.DatabaseExportFrame], error) {
+	return nil, status.Error(codes.Unimplemented, "database RPCs are not used by gateway tests")
+}
+
+func (s *stubVmmdClient) StreamDatabaseArchiveImport(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.DatabaseArchiveImportFrame, vmmdpb.DatabaseArchiveImportProgress], error) {
+	return nil, status.Error(codes.Unimplemented, "database RPCs are not used by gateway tests")
+}
+
+func (s *stubVmmdClient) DeleteSandboxVolume(context.Context, *vmmdpb.DeleteSandboxVolumeRequest, ...grpc.CallOption) (*vmmdpb.DeleteSandboxVolumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
+}
+
 func (s *stubVmmdClient) CreateFromSnapshot(context.Context, *vmmdpb.CreateFromSnapshotRequest, ...grpc.CallOption) (*vmmdpb.WakeResponse, error) {
 	panic("CreateFromSnapshot: not stubbed in handler integration test")
 }
@@ -210,6 +230,9 @@ func (s *stubVmmdClient) ExecuteExecution(context.Context, *vmmdpb.ExecuteExecut
 func (s *stubVmmdClient) ExecuteExecutionStream(context.Context, *vmmdpb.ExecuteExecutionRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[vmmdpb.ExecuteExecutionEvent], error) {
 	panic("ExecuteExecutionStream: not stubbed in handler integration test")
 }
+func (*stubVmmdClient) ExecuteExecutionFiles(context.Context, *vmmdpb.ExecuteExecutionRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[vmmdpb.ExecuteExecutionEvent], error) {
+	return nil, status.Error(codes.Unimplemented, "Run file execution is not used by forwarding tests")
+}
 func (s *stubVmmdClient) ExecuteExecutionBrokerStream(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ExecuteExecutionBrokerRequest, vmmdpb.ExecuteExecutionBrokerEvent], error) {
 	return nil, status.Error(codes.Unimplemented, "execution broker stream is not used by HTTP gateway tests")
 }
@@ -221,6 +244,9 @@ func (s *stubVmmdClient) CaptureAgentSnapshot(context.Context, *vmmdpb.CaptureAg
 }
 func (s *stubVmmdClient) RestoreExecution(context.Context, *vmmdpb.RestoreExecutionRequest, ...grpc.CallOption) (*vmmdpb.RestoreExecutionResponse, error) {
 	panic("RestoreExecution: not stubbed in handler integration test")
+}
+func (*stubVmmdClient) CaptureExecutionTemplate(context.Context, *vmmdpb.CaptureExecutionTemplateRequest, ...grpc.CallOption) (*vmmdpb.CaptureExecutionTemplateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "Run template capture is not used by forwarding tests")
 }
 func (s *stubVmmdClient) RestoreAppTask(context.Context, *vmmdpb.RestoreAppTaskRequest, ...grpc.CallOption) (*vmmdpb.RestoreAppTaskResponse, error) {
 	panic("RestoreAppTask: not stubbed in handler integration test")
@@ -255,6 +281,10 @@ func (s *stubVmmdClient) DeleteWarmSnapshot(context.Context, *vmmdpb.DeleteWarmS
 	return nil, status.Error(codes.Unimplemented, "gateway stub does not manage builder snapshots")
 }
 
+func (s *stubVmmdClient) SnapshotBackingCurrent(context.Context, *vmmdpb.SnapshotBackingCurrentRequest, ...grpc.CallOption) (*vmmdpb.SnapshotBackingCurrentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "gateway stub does not check snapshot backing")
+}
+
 // WarmSnapshot (issue #470 / PR #470-FU-A) is the forwardproxy
 // handler integration test's no-op seam — the gateway forward
 // path doesn't fire warm captures (the engine reaper is the
@@ -267,6 +297,10 @@ func (s *stubVmmdClient) WarmSnapshot(context.Context, *vmmdpb.WarmSnapshotReque
 func (s *stubVmmdClient) ResumeWarmInstance(context.Context, *vmmdpb.ResumeWarmInstanceRequest, ...grpc.CallOption) (*vmmdpb.ResumeWarmInstanceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "gateway stub does not resume warm instances")
 }
+func (s *stubVmmdClient) PrimeInstance(context.Context, *vmmdpb.PrimeInstanceRequest, ...grpc.CallOption) (*vmmdpb.PrimeInstanceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "gateway stub does not prime instances")
+}
+
 func (s *stubVmmdClient) FreezeInstance(context.Context, *vmmdpb.FreezeInstanceRequest, ...grpc.CallOption) (*vmmdpb.FreezeInstanceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "gateway stub does not freeze instances")
 }

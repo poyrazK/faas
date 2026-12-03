@@ -35,11 +35,30 @@ case "${runtime_image}" in
   runner-go124-alpine)
     required=(etc/passwd lib/ld-musl-x86_64.so.1)
     ;;
+  sandbox-code-interpreter)
+    # ADR-20261027090013 step 14: Python with Jupyter, and the driver
+    # guest-init starts on the first code call.
+    required=(etc/passwd usr/local/bin/python3 opt/gregale/code-interpreter/driver.py workspace)
+    ;;
+  sandbox-ubuntu)
+    # ADR-20261128180407: glibc, the toolchain agents reach for, app's sudo
+    # rule and the workspace.
+    required=(etc/passwd etc/sudoers.d/app usr/bin/sudo usr/local/bin/node usr/bin/python3 usr/bin/git usr/bin/rg
+      usr/bin/gcc home/app workspace)
+    ;;
+  sandbox-desktop)
+    # ADR-20261124075005 §3: the desktop, its VNC and noVNC servers, the
+    # input and screenshot tools, and the one command that drives them.
+    required=(etc/passwd usr/bin/python3 usr/local/bin/gregale-desktop usr/bin/Xvfb usr/bin/xfwm4 usr/bin/xfce4-panel usr/bin/xfdesktop usr/bin/dbus-run-session
+      usr/bin/x11vnc usr/bin/websockify usr/share/novnc/vnc.html usr/share/novnc/index.html usr/bin/xdotool
+      usr/bin/wmctrl usr/bin/chromium workspace)
+    ;;
   agent-base)
     # ADR-20261027090010 §2: the preset harnesses, their catalog, and the tools agents
     # expect in a checkout.
     required=(etc/passwd usr/local/bin/node usr/local/bin/codex usr/local/bin/claude usr/local/bin/opencode
-      usr/bin/git usr/bin/rg usr/share/faas/agent-presets.json work/output)
+      usr/bin/git usr/bin/rg usr/share/faas/agent-presets.json work/output
+      usr/local/bin/gregale-browser usr/local/bin/playwright-mcp)
     ;;
   *)
     echo "unsupported runtime image ${runtime_image}" >&2
@@ -123,7 +142,7 @@ if [[ "${runtime_image}" == base-minimal ]]; then
     exit 1
   fi
 fi
-if [[ "${runtime_image}" == runner-python313 || "${runtime_image}" == execution-python-data-v1 ]]; then
+if [[ "${runtime_image}" == runner-python313 || "${runtime_image}" == execution-python-data-v1 || "${runtime_image}" == sandbox-code-interpreter ]]; then
   python_minor=$(docker run --rm --platform "${expected_platform}" \
     --entrypoint /usr/local/bin/python3 "${image_ref}" \
     -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
@@ -155,6 +174,51 @@ assert report["installed_bytes"] > 0
 print(json.dumps(report))
 '
 fi
+if [[ "${runtime_image}" == sandbox-code-interpreter ]]; then
+  # The driver's own tests, against the image's real kernel, as the tenant
+  # uid with no network and a read-only rootfs: state, streams, a
+  # matplotlib PNG, errors, a timeout, the output cap and separate contexts.
+  docker run --rm --platform "${expected_platform}" --network none --read-only --tmpfs /tmp \
+    --user 1000:1000 -e HOME=/tmp -e MPLCONFIGDIR=/tmp/matplotlib \
+    -v "${PWD}/images/sandbox-code-interpreter:/tmp/driver-src:ro" -w /tmp/driver-src \
+    --entrypoint /usr/local/bin/python3 "${image_ref}" -m unittest -v driver_test
+  docker run --rm --platform "${expected_platform}" --network none --entrypoint /usr/local/bin/python3 "${image_ref}" -c '
+import importlib.util
+assert importlib.util.find_spec("pip") is None, "pip is left in the image"
+'
+fi
+if [[ "${runtime_image}" == sandbox-ubuntu ]]; then
+  # As the session user with no network (ADR-20261128180407): uid 1000 is app
+  # with home /home/app, sudo needs no password, the workspace is writable,
+  # and pip may install (the PEP 668 marker is gone).
+  docker run --rm --platform "${expected_platform}" --network none --user 1000:1000 \
+    --entrypoint /bin/bash "${image_ref}" -euc '
+test "$(id -un)" = app
+test "$(getent passwd app | cut -d: -f6)" = /home/app
+test "$(sudo -n id -u)" = 0
+touch /workspace/.validate && rm /workspace/.validate
+if ls /usr/lib/python3*/EXTERNALLY-MANAGED >/dev/null 2>&1; then echo "the PEP 668 marker is present" >&2; exit 1; fi
+python3 -c "import platform; assert platform.libc_ver()[0] == \"glibc\""
+node --version >/dev/null && npm --version >/dev/null
+'
+fi
+if [[ "${runtime_image}" == sandbox-desktop ]]; then
+  # gregale-desktop's argument checks, inside the image's own Python, then
+  # the real desktop as the tenant uid with no network: ready, a screenshot,
+  # input, an app window and both noVNC ports.
+  docker run --rm --platform "${expected_platform}" --network none --read-only --user 1000:1000 \
+    --tmpfs /scratch:mode=1777 -e TMPDIR=/scratch \
+    -v "${PWD}/images/sandbox-desktop:/tmp/desktop-src:ro" -w /tmp/desktop-src \
+    --entrypoint /usr/bin/python3 "${image_ref}" -m unittest -v gregale_desktop_test
+  bash images/sandbox-desktop/smoke.sh "${image_ref}" "${expected_platform}"
+  # Nothing setuid: the microVM is the sandbox (ADR-20261124075005 §3).
+  setuid=$(docker run --rm --platform "${expected_platform}" --network none --entrypoint /usr/bin/find "${image_ref}" \
+    / -xdev -perm /6000 -type f)
+  if [[ -n "${setuid}" ]]; then
+    echo "::error::${image_ref} has setuid or setgid files: ${setuid}" >&2
+    exit 1
+  fi
+fi
 if [[ "${runtime_image}" == agent-base ]]; then
   # The image must carry this checkout's preset catalog, and every preset must
   # start as the tenant uid with no network and a read-only rootfs, reporting
@@ -175,6 +239,14 @@ for preset in catalog["presets"]:
     text = out.stdout + out.stderr
     assert out.returncode == 0 and preset["version"] in text, (preset["name"], text)
     print(preset["name"], preset["version"], "ok")
+'
+  # ADR-20261112121456 phase 2: the sandbox browser starts as the tenant uid
+  # on a read-only rootfs with no network and answers CDP through its relay.
+  docker run --rm --platform "${expected_platform}" --network none --read-only --tmpfs /tmp \
+    --user 1000:1000 -e HOME=/tmp --entrypoint /bin/sh "${image_ref}" -c '
+gregale-browser >/tmp/browser.log 2>&1 &
+if ! gregale-browser --wait 60; then cat /tmp/browser.log; exit 1; fi
+node -e "fetch(\"http://127.0.0.1:9222/json/version\").then(r => r.json()).then(v => { if (!v.webSocketDebuggerUrl.startsWith(\"ws://127.0.0.1:9222/\")) process.exit(1); console.log(\"browser\", v.Browser, \"ok\"); })"
 '
 fi
 echo "OK: ${image_ref} contains the ${runtime_image} rootfs contract"

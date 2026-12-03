@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/orgbilling"
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -24,17 +25,20 @@ func (s *server) getFinancialCosts(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, s.financialFailure(r, "costs", err))
 		return
 	}
-	invoices, err := s.store.ListInvoicesForAccount(r.Context(), acct.ID, &start, time.Time{}, api.MaxFOCUSExportInvoices+1)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not read billing invoices"))
-		return
-	}
-	if len(invoices) > api.MaxFOCUSExportInvoices {
-		api.WriteProblem(w, api.ErrValidation("invoice history exceeds the financial report limit"))
-		return
-	}
-	for _, invoice := range invoices {
-		report.Invoices = append(report.Invoices, invoiceResponse(invoice))
+	report.RedisCacheAppIDs = s.redisCacheAppIDs(r, acct)
+	if orgbilling.CanReadInvoices(r, acct) {
+		invoices, err := s.store.ListInvoicesForAccount(r.Context(), acct.ID, &start, time.Time{}, api.MaxFOCUSExportInvoices+1)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read billing invoices"))
+			return
+		}
+		if len(invoices) > api.MaxFOCUSExportInvoices {
+			api.WriteProblem(w, api.ErrValidation("invoice history exceeds the financial report limit"))
+			return
+		}
+		for _, invoice := range invoices {
+			report.Invoices = append(report.Invoices, invoiceResponse(invoice))
+		}
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, report)
@@ -124,4 +128,23 @@ func (s *server) previewFinancialBudget(w http.ResponseWriter, r *http.Request, 
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, preview)
+}
+
+// redisCacheAppIDs lists the account's managed Redis cache apps for the cost
+// report's labels. A failed read only drops the labels.
+func (s *server) redisCacheAppIDs(r *http.Request, acct state.Account) []string {
+	store, ok := s.store.(state.ManagedValkeyStore)
+	if !ok {
+		return nil
+	}
+	caches, err := store.ListManagedValkeyCaches(r.Context(), acct.ID)
+	if err != nil {
+		s.log.WarnContext(r.Context(), "apid: financial costs: list redis caches", "account_id", acct.ID, "err", err)
+		return nil
+	}
+	ids := make([]string, 0, len(caches))
+	for _, cache := range caches {
+		ids = append(ids, cache.AppID)
+	}
+	return ids
 }

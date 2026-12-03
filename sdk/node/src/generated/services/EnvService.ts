@@ -6,6 +6,7 @@ import type { AppEnvListResponse } from '../models/AppEnvListResponse.js';
 import type { AppEnvResponse } from '../models/AppEnvResponse.js';
 import type { ConfigGuard } from '../models/ConfigGuard.js';
 import type { ConfigRevisionDetail } from '../models/ConfigRevisionDetail.js';
+import type { ConfigRollbackReceipt } from '../models/ConfigRollbackReceipt.js';
 import type { ConfigRollbackRequest } from '../models/ConfigRollbackRequest.js';
 import type { ConfigRollbackResponse } from '../models/ConfigRollbackResponse.js';
 import type { EnvBatchRequest } from '../models/EnvBatchRequest.js';
@@ -17,6 +18,7 @@ import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class EnvService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * Render the env-diff matrix (presence / value-equality across scopes).
    * Returns the (rows × scopes) matrix of env vars + sealed
@@ -38,7 +40,7 @@ export class EnvService {
      */
     slug: string,
   }): CancelablePromise<EnvDiffResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/env-diff',
       path: {
@@ -50,7 +52,9 @@ export class EnvService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -58,7 +62,7 @@ export class EnvService {
   /**
    * List env vars on an app.
    * Returns every env var key + timestamps on the app. The plaintext
-   * value NEVER appears in the response — guest-init reads the value
+   * value appears only with `?values=true`; guest-init reads it
    * at process start from `/etc/faas/env.json` inside the guest.
    *
    * **scope filter.** The optional `?scope=`
@@ -76,6 +80,7 @@ export class EnvService {
   public static listEnv({
     slug,
     scope,
+    values,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -91,8 +96,12 @@ export class EnvService {
      *
      */
     scope?: string,
+    /**
+     * `true` includes each variable's plaintext `value`. Variables are non-sensitive by contract; sealed secrets are listed separately and never carry a value.
+     */
+    values?: 'true',
   }): CancelablePromise<AppEnvListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/env',
       path: {
@@ -100,6 +109,7 @@ export class EnvService {
       },
       query: {
         'scope': scope,
+        'values': values,
       },
       errors: {
         400: `code: env_scope_invalid — ?scope= failed the EnvScopePattern check (empty, too long, or out-of-shape slug). Applies to both env and secrets surfaces.`,
@@ -108,7 +118,9 @@ export class EnvService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -157,7 +169,7 @@ export class EnvService {
      */
     guard?: boolean,
   }): CancelablePromise<EnvBatchResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/env/batch',
       path: {
@@ -179,9 +191,74 @@ export class EnvService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Transaction unavailable; retry the original request ID and body.`,
+      },
+    });
+  }
+  /**
+   * Read an original value-free configuration batch receipt.
+   * Requires current app and scope read access. Named-environment receipts must contain the current immutable environment identity; legacy receipts without it are unavailable. This read does not replay a batch or prove current configuration or restart completion.
+   * @returns EnvBatchResponse Original retained value-free receipt.
+   * @throws ApiError
+   */
+  public static getEnvBatchReceipt({
+    slug,
+    requestId,
+    scope,
+    xGregaleEnvReceiptProof,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Original configuration batch request UUID.
+     */
+    requestId: string,
+    /**
+     * Env-var scope. A domain-valid slug (1..40 chars,
+     * lowercase alnum + dash, no leading/trailing dash) — e.g.
+     * `default`, `staging`, `prod-eu`. Or the reserved sentinel
+     * `__all__` on GET only, which returns the nested
+     * `env_by_scope` response shape (every scope on the app).
+     * Omitted = `scope=default` (legacy behaviour).
+     *
+     */
+    scope?: string,
+    /**
+     * Original private receipt proof when the batch supplied one. Never place this value in a URL.
+     */
+    xGregaleEnvReceiptProof?: string,
+  }): CancelablePromise<EnvBatchResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/env/batch/requests/{request_id}',
+      path: {
+        'slug': slug,
+        'request_id': requestId,
+      },
+      headers: {
+        'X-Gregale-Env-Receipt-Proof': xGregaleEnvReceiptProof,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Configuration batch receipt storage is unavailable.`,
       },
     });
   }
@@ -215,7 +292,7 @@ export class EnvService {
      */
     limit?: number,
   }): CancelablePromise<ListConfigRevisionsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/config/revisions',
       path: {
@@ -232,7 +309,9 @@ export class EnvService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -267,7 +346,7 @@ export class EnvService {
      */
     scope?: string,
   }): CancelablePromise<ConfigRevisionDetail> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/config/revisions/{revision}',
       path: {
@@ -284,7 +363,9 @@ export class EnvService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -314,7 +395,7 @@ export class EnvService {
      */
     scope?: string,
   }): CancelablePromise<ConfigGuard> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/config/guard',
       path: {
@@ -329,14 +410,16 @@ export class EnvService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
   }
   /**
    * Restore a scope's variables to a config revision.
-   * Sets and deletes variables until the scope matches the revision, as one guarded change. Secrets cannot be restored from a revision; those that differ are listed in `secrets_not_restored`.
+   * Sets and deletes variables until the scope matches the revision, as one guarded change. Secrets cannot be restored from a revision; those that differ are listed in `secrets_not_restored`. Reviewed requests may pin the current revision and immutable targets, and provide a private proof and request ID for passive receipt recovery.
    * @returns ConfigRollbackResponse What the rollback changed.
    * @throws ApiError
    */
@@ -361,7 +444,7 @@ export class EnvService {
      */
     scope?: string,
   }): CancelablePromise<ConfigRollbackResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/config/rollback',
       path: {
@@ -376,10 +459,79 @@ export class EnvService {
         400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a reviewed configuration rollback receipt.
+   * Returns value-free evidence for the original app and environment, subject to current read access. Never replays a rollback.
+   * @returns ConfigRollbackReceipt The original rollback receipt.
+   * @throws ApiError
+   */
+  public static getConfigRollbackReceipt({
+    slug,
+    requestId,
+    xGregaleEnvReceiptProof,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Original reviewed rollback request UUID.
+     */
+    requestId: string,
+    /**
+     * Original private receipt proof. Never put it in a URL.
+     */
+    xGregaleEnvReceiptProof: string,
+    /**
+     * Env-var scope. A domain-valid slug (1..40 chars,
+     * lowercase alnum + dash, no leading/trailing dash) — e.g.
+     * `default`, `staging`, `prod-eu`. Or the reserved sentinel
+     * `__all__` on GET only, which returns the nested
+     * `env_by_scope` response shape (every scope on the app).
+     * Omitted = `scope=default` (legacy behaviour).
+     *
+     */
+    scope?: string,
+  }): CancelablePromise<ConfigRollbackReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/config/rollback/requests/{request_id}',
+      path: {
+        'slug': slug,
+        'request_id': requestId,
+      },
+      headers: {
+        'X-Gregale-Env-Receipt-Proof': xGregaleEnvReceiptProof,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -408,6 +560,7 @@ export class EnvService {
     requestBody,
     guard,
     scope,
+    replaceKind,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -438,8 +591,15 @@ export class EnvService {
      *
      */
     scope?: string,
+    /**
+     * `true` lets this write change the key's kind: a sealed key becomes
+     * plain (or the reverse) and the other kind's row is removed. Omitted,
+     * a key held as the other kind answers 409 `env_key_kind_conflict`.
+     *
+     */
+    replaceKind?: boolean,
   }): CancelablePromise<AppEnvResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/env/{key}',
       path: {
@@ -449,6 +609,7 @@ export class EnvService {
       query: {
         'guard': guard,
         'scope': scope,
+        'replace_kind': replaceKind,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -456,11 +617,14 @@ export class EnvService {
         400: `400 on PUT /v1/apps/{slug}/env/{key}?scope=... — any of {env_var_invalid_key, env_scope_invalid, env_scope_reserved}.`,
         401: `code: unauthorized`,
         403: `code: plan_limit_env_vars`,
+        409: `env_key_kind_conflict: the key is a sealed secret in this scope; repeat with ?replace_kind=true to replace it with a plain value (takes the secret-write gate).`,
         413: `code: env_value_too_large`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -510,7 +674,7 @@ export class EnvService {
      */
     scope?: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/env/{key}',
       path: {
@@ -528,7 +692,9 @@ export class EnvService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

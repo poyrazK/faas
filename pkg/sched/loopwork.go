@@ -108,6 +108,25 @@ const (
 	workInstanceFailure workKind = "instance_failure"
 	workJobsReaper      workKind = "jobs_reaper"
 	workCronFireNow     workKind = "cron_fire_now"
+	// workCronSweep is the minute's cron sweep and its resumed passes,
+	// workRecentLoad the one-second gateway scrape behind scale-in,
+	// workOperatorIntents the operator-intent drain (a force park can wait
+	// 90 s on vmmd) and workHeartbeat the node probe (5 s per unanswered
+	// ping). Each held the select loop (ADR 20261104091530).
+	workCronSweep       workKind = "cron_sweep"
+	workRecentLoad      workKind = "recent_load"
+	workOperatorIntents workKind = "operator_intents"
+	workHeartbeat       workKind = "heartbeat"
+	// workInstanceEnforcement runs the stats tick's per-instance actions:
+	// disk-pressure and egress-abuse recycles (app lock plus a destroy) and
+	// CPU saturation captures (ADR 20261104143005).
+	workInstanceEnforcement workKind = "instance_enforcement"
+	// workReservationAudit releases ledger reservations whose instance a peer
+	// scheduler moved out of the resident states.
+	workReservationAudit workKind = "reservation_audit"
+	// workLayerVerify verifies a just-published layer before its prime
+	// (ADR-038 amendment 2026-11-17).
+	workLayerVerify workKind = "layer_verify"
 )
 
 // workKinds is the iteration order for metric pre-instantiation.
@@ -120,6 +139,8 @@ var workKinds = []workKind{
 	workTargets, workFloor, workPrewarm, workRetention, workWorkflowRetention, workTriggersRetention,
 	workAppPark, workAppDelete,
 	workInstanceFailure, workJobsReaper, workCronFireNow,
+	workCronSweep, workRecentLoad, workOperatorIntents, workHeartbeat,
+	workInstanceEnforcement, workReservationAudit, workLayerVerify,
 }
 
 // overflowPolicy decides what submit does when a kind has no free slot.
@@ -240,6 +261,26 @@ var workSpecs = map[workKind]workSpec{
 	// One fire-now drain at a time. A run-now that arrives during a drain
 	// asks for one more pass; the minute safety tick covers anything else.
 	workCronFireNow: {slots: 1, overflow: overflowDrop, rerunCoalesced: true},
+	// One cron pass at a time, so the minute's tried set has one writer. A
+	// tick or a resume that arrives during a pass runs once after it.
+	workCronSweep: {slots: 1, overflow: overflowDrop, rerunCoalesced: true},
+	// One scrape at a time; a second that fires during a slow scrape is
+	// dropped and the next second reads the cumulative counters again.
+	workRecentLoad: {slots: 1, overflow: overflowDrop},
+	// Intents run one after another, as before. One that arrives during a
+	// drain asks for one more; the 30 s safety tick covers anything else.
+	workOperatorIntents: {slots: 1, overflow: overflowDrop, rerunCoalesced: true},
+	// One probe pass at a time; the next 30 s tick probes again.
+	workHeartbeat: {slots: 1, overflow: overflowDrop},
+	// Keyed by action and instance. An action is recorded as taken only when
+	// it succeeds, so a dropped one is submitted again by the next 200 ms
+	// tick that still sees the condition.
+	workInstanceEnforcement: {slots: 4, overflow: overflowDrop},
+	workReservationAudit:    {slots: 1, overflow: overflowDrop},
+	// Keyed by deployment. Each verification reads and hashes a whole
+	// layer, so the slots match the attestation warm's workers. A dropped
+	// one leaves the hash to the deployment's prime, as before.
+	workLayerVerify: {slots: api.AttestationWarmWorkers, overflow: overflowDrop},
 }
 
 // workPool runs bounded, coalesced, off-loop tasks for Loop.

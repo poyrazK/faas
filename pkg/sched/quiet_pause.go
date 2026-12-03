@@ -1,6 +1,8 @@
 package sched
 
 import (
+	"fmt"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -19,6 +21,42 @@ func quietPauseAfterMS(app state.App, mode string, privateNetworkID string) int6
 		return 0
 	}
 	return api.QuietPauseAfterMillis
+}
+
+// SetQuietPauseAfterMillis applies runtime config quiet_pause_after_ms
+// (ADR-20261107122928 amendment 6): the quiet pause delay schedd asks vmmd
+// for on the instances quietPauseAfterMS pauses, from their next wake. 0
+// restores api.QuietPauseAfterMillis.
+func (e *Engine) SetQuietPauseAfterMillis(ms int) error {
+	if ms != 0 && !api.ValidQuietPauseAfterMillis(ms) {
+		return fmt.Errorf("quiet pause delay %d ms: must be between %d and %d", ms, api.QuietPauseAfterMillisMin, api.QuietPauseAfterMillis)
+	}
+	e.quietPauseAfterMS.Store(int64(ms))
+	return nil
+}
+
+// quietPauseAfterMSFor is quietPauseAfterMS with the engine's
+// quiet_pause_after_ms override applied.
+func (e *Engine) quietPauseAfterMSFor(app state.App, mode string, privateNetworkID string) int64 {
+	after := quietPauseAfterMS(app, mode, privateNetworkID)
+	if after <= 0 {
+		return after
+	}
+	if ms := e.quietPauseAfterMS.Load(); ms > 0 {
+		return ms
+	}
+	return after
+}
+
+// idleLadderGuardedPause reports whether vmmd may quiet-pause an instance
+// between requests behind the idle ladder's activity guard
+// (ADR-20261107122928 §6): a request-serving app that declared no pause and
+// is not a function (functions quiet-pause already). An app that declared
+// when_idle or never keeps what it declared. vmmd applies it only where its
+// idle_ladder_apps switch is on.
+func idleLadderGuardedPause(app state.App, mode, privateNetworkID string) bool {
+	return pauseTierWorkload(app, mode, privateNetworkID) &&
+		app.Type != state.AppTypeFunction && app.Manifest.Pause == ""
 }
 
 // pauseTierWorkload reports whether the pause tiers may pause an instance

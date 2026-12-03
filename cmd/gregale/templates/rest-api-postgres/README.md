@@ -56,7 +56,10 @@ connection is returned and destroyed.
 
 The existing restore hook aborts captured work, fences pending candidates and
 reloads the latest atomic snapshot even if its revision has not changed. It
-validates the schema and drains captured resources within its 1.5-second budget.
+drains captured resources within its 1.5-second budget and runs no SQL: the new
+pool connects on the first query, which reports `database_unavailable` if the
+database is unreachable, so a scale-to-zero database never holds the wake
+(ADR-20261109180000).
 A timeout cancels queued/active adoption, prevents late publication or applied
 ACKs from that attempt, and keeps readiness closed. A successful later restore
 can recover; the platform can otherwise fall back to cold boot.
@@ -72,15 +75,14 @@ accepted adoption. Redeploy existing apps to obtain the updated image and helper
 ## Deploy with Gregale managed PostgreSQL
 
 Use an existing database from Gregale's qualified Neon-backed preview, or create
-one with `gregale postgres create notes --region <region>`. Reserve the app and
+one with `gregale postgres create notes`. Reserve the app and
 attach both bindings before deploying:
 
 ```sh
 gregale deploy --create-only --template rest-api-postgres --name <slug>
 gregale postgres attach notes <slug> --access read_write --env DATABASE_URL
 gregale postgres attach notes <slug> --access migration --env MIGRATION_DATABASE_URL
-# Pro/Scale: permit PostgreSQL on TCP 5432 when required by your egress policy.
-gregale app <slug> egress-ports add 5432
+# postgres attach opened outbound TCP 5432 for the app; nothing else to do.
 gregale deploy --name <slug>
 ```
 
@@ -148,10 +150,10 @@ both PR CI and full CI run it against TLS/SCRAM PostgreSQL.
 ## Try it
 
 ```sh
-curl https://<slug>.gregale.dev/healthz
+curl https://<slug>.gregale.app/healthz
 curl -X POST -H 'content-type: application/json' -d '{"body":"hello"}' \
-  https://<slug>.gregale.dev/notes
-curl https://<slug>.gregale.dev/notes
+  https://<slug>.gregale.app/notes
+curl https://<slug>.gregale.app/notes
 ```
 
 After edits, deploy from this directory with `gregale deploy --name <slug>`.

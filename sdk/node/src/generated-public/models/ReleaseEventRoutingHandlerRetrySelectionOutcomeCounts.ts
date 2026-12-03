@@ -12,7 +12,7 @@ export type ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts = {
    */
   succeeded: number;
   /**
-   * The linked replay failed
+   * The linked replay failed, was dead-lettered, expired, or was superseded.
    */
   failed: number;
   /**

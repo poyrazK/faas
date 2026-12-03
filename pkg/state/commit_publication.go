@@ -84,14 +84,10 @@ func (s *PgStore) AcceptCommitPublication(ctx context.Context, account, source s
 	q := sqlc.New()
 	// Match pause/admission lock order; this also fences current account plan.
 	if _, err = q.LockExclusiveWorkAccount(ctx, tx, account); err != nil {
-		return CommitReceipt{}, mapErr(err)
+		return CommitReceipt{}, commitAdmissionAccountError(ctx, account, source, mapErr(err))
 	}
-	src, err := q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
-	if err != nil {
-		return CommitReceipt{}, mapErr(err)
-	}
-	if src.Destination != "event" {
-		return CommitReceipt{}, ErrInvalidArgument
+	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
+		return CommitReceipt{}, err
 	}
 	prior, err := q.CommitPublicationReplay(ctx, tx, sqlc.CommitPublicationReplayParams{AccountID: account, SourceID: source, EventID: event.ID, EventType: event.Type, Payload: event.Data, SchemaVersion: event.SchemaVersion})
 	if err == nil {
@@ -104,18 +100,34 @@ func (s *PgStore) AcceptCommitPublication(ctx context.Context, account, source s
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CommitReceipt{}, err
 	}
-	if !src.Enabled || src.ContractVersion != 3 || src.AllowTenantSelection || src.OperationPolicy != "" || src.PlatformTenantRequired {
+	src, err := q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
+	if err != nil {
+		return CommitReceipt{}, mapErr(err)
+	}
+	if src.Destination != "event" {
+		return CommitReceipt{}, ErrInvalidArgument
+	}
+	if !src.Enabled {
+		return CommitReceipt{}, ErrCommitSourcePaused
+	}
+	if src.ContractVersion != 3 || src.AllowTenantSelection || src.OperationPolicy != "" || src.PlatformTenantRequired {
 		return CommitReceipt{}, ErrInvalidArgument
 	}
 	if _, err = q.ExclusiveWorkAppScope(ctx, tx, sqlc.ExclusiveWorkAppScopeParams{AccountID: account, AppID: src.CAppID}); err != nil {
 		return CommitReceipt{}, mapErr(err)
+	}
+	if err := checkCommitReceiptCapacity(ctx, tx, account, event.Data); err != nil {
+		return CommitReceipt{}, err
 	}
 	// Normalize app and Commit UUIDs: textual UUID spelling must not change identity.
 	appUUID, err := uuid.Parse(src.CAppID)
 	if err != nil {
 		return CommitReceipt{}, ErrInvalidArgument
 	}
-	envelope, err := (eventcontract.Envelope{ID: "commit." + sourceUUID.String() + "." + event.ID, Source: "app." + appUUID.String(), Type: event.Type, Data: event.Data, SchemaVersion: event.SchemaVersion}).Normalize(account, time.Now().UTC())
+	envelope, err := (eventcontract.Envelope{ID: "commit." + sourceUUID.String() + "." + event.ID, Source: "app." + appUUID.String(),
+		// The app speaks for itself, so its company bounds the recipients
+		// (ADR-20261025211616), as for in-guest publishes.
+		Producer: eventcontract.AppProducer(appUUID.String()), Type: event.Type, Data: event.Data, SchemaVersion: event.SchemaVersion}).Normalize(account, time.Now().UTC())
 	if err != nil {
 		return CommitReceipt{}, ErrInvalidArgument
 	}

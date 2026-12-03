@@ -18,15 +18,34 @@ export function impersonated(claims) {
 // impersonationBlocked lists what an impersonated session may not do: change
 // the person's sign-in methods, password, email, second factors or
 // passkeys; link identities; approve third-party apps; end their other
-// sessions or delete their account. It may sign itself out.
+// sessions or delete their account. Nor may it leave access behind that
+// outlives its cap: in the person's organizations it may not issue
+// service-account secrets or invitations, change roles, or change the
+// organization's second-factor rule, identity providers or domains; team
+// actions that invite or change roles are refused by the team route, which
+// reads the action from the body (team.mjs). The operator does
+// those with the admin key, where they are recorded as the operator's. It
+// may sign itself out.
 export function impersonationBlocked(method, url) {
   // GoTrue's router serves /user/ as /user, so trailing slashes go first.
-  const path = url.split('?')[0].replace(/\/+$/, '')
+  // The /authz/v1 router reads //account as /account (and the front refuses
+  // such paths), so repeated slashes are read as one here too.
+  const path = url.split('?')[0].replace(/\/{2,}/g, '/').replace(/\/+$/, '')
   if (method === 'POST' && path === '/auth/v1/logout') return url !== '/auth/v1/logout?scope=local'
   if (method === 'PUT' && path === '/auth/v1/user') return true
   if (/^\/auth\/v1\/(factors|passkeys|user\/identities|reauthenticate)(\/|$)/.test(path)) return true
   if (/^\/auth\/v1\/oauth\/authorizations\/[^/]+\/consent$/.test(path)) return true
   if (method === 'DELETE' && (path === '/authz/v1/account' || path.startsWith('/authz/v1/sessions/'))) return true
+  if (method !== 'GET' && method !== 'HEAD') {
+    const org = /^\/authz\/v1\/orgs\/[^/]+(\/.*)?$/.exec(path)
+    if (org) {
+      const rest = org[1] ?? ''
+      if (rest === '' && method === 'PATCH') return true
+      if (/^\/(service-accounts|sso|domains)(\/|$)/.test(rest)) return true
+      if (rest === '/invitations' && method === 'POST') return true
+      if (/^\/members\/[^/]+$/.test(rest) && method === 'PATCH') return true
+    }
+  }
   return false
 }
 

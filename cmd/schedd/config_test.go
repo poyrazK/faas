@@ -378,6 +378,39 @@ func TestLoadConfig_OwnerCache(t *testing.T) {
 	}
 }
 
+// ADR-20261105090246: async wake finalize is off by default;
+// async_wake_finalize or FAAS_ASYNC_WAKE_FINALIZE turns it on, and the env wins.
+func TestLoadConfig_AsyncWakeFinalize(t *testing.T) {
+	for _, tc := range []struct {
+		name, toml, env string
+		want, wantErr   bool
+	}{
+		{name: "default off"},
+		{name: "toml on", toml: "async_wake_finalize = true\n", want: true},
+		{name: "env off over toml", toml: "async_wake_finalize = true\n", env: "false"},
+		{name: "env on", env: "true", want: true},
+		{name: "env not a boolean", env: "maybe", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAAS_ASYNC_WAKE_FINALIZE", tc.env)
+			path := filepath.Join(t.TempDir(), "schedd.toml")
+			if err := os.WriteFile(path, []byte(tc.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadConfig(path)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("LoadConfig accepted a non-boolean FAAS_ASYNC_WAKE_FINALIZE")
+				}
+				return
+			}
+			if err != nil || cfg.AsyncWakeFinalize != tc.want {
+				t.Fatalf("AsyncWakeFinalize = %v, %v; want %v", cfg != nil && cfg.AsyncWakeFinalize, err, tc.want)
+			}
+		})
+	}
+}
+
 // ADR-1151 step 3: frozen_tier_apps extends the tier to apps, on by default
 // since the 2026-10-27 amendment; TOML or FAAS_FROZEN_TIER_APPS turns it off.
 func TestLoadConfig_FrozenTierApps(t *testing.T) {
@@ -528,5 +561,31 @@ postgres_majors = [16, 17]
 	t.Setenv("FAAS_SCHEDD_DATABASE_CONFIG", filepath.Join(dir, "absent.toml"))
 	if _, err := LoadConfig(filepath.Join(dir, "missing.toml")); err == nil {
 		t.Fatal("a missing database file was accepted")
+	}
+}
+
+// ADR-20261119140000: readiness probes keep the instance address by default;
+// readiness_probe_app_host or FAAS_READINESS_PROBE_APP_HOST turns on the
+// app's public host, and the env wins.
+func TestLoadConfig_ReadinessProbeAppHost(t *testing.T) {
+	t.Setenv("FAAS_READINESS_PROBE_APP_HOST", "")
+	cfg, err := LoadConfig(filepath.Join(t.TempDir(), "missing.toml"))
+	if err != nil || cfg.ReadinessProbeAppHost {
+		t.Fatalf("default ReadinessProbeAppHost = %v, %v; want off", cfg != nil && cfg.ReadinessProbeAppHost, err)
+	}
+	tomlPath := filepath.Join(t.TempDir(), "schedd.toml")
+	if err := os.WriteFile(tomlPath, []byte("readiness_probe_app_host = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = LoadConfig(tomlPath); err != nil || !cfg.ReadinessProbeAppHost {
+		t.Fatalf("readiness_probe_app_host = true: %v, %v", cfg != nil && cfg.ReadinessProbeAppHost, err)
+	}
+	t.Setenv("FAAS_READINESS_PROBE_APP_HOST", "false")
+	if cfg, err = LoadConfig(tomlPath); err != nil || cfg.ReadinessProbeAppHost {
+		t.Fatalf("FAAS_READINESS_PROBE_APP_HOST=false over TOML: %v, %v", cfg != nil && cfg.ReadinessProbeAppHost, err)
+	}
+	t.Setenv("FAAS_READINESS_PROBE_APP_HOST", "maybe")
+	if _, err := LoadConfig(tomlPath); err == nil {
+		t.Fatal("FAAS_READINESS_PROBE_APP_HOST=maybe accepted")
 	}
 }

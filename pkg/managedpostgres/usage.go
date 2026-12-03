@@ -30,9 +30,12 @@ type UsageCollectionSummary struct {
 	Discovered            int
 	Recorded              int
 	IncludedInSourceUsage int
-	Deferred              int
-	Enabled               bool
-	CompletedAt           time.Time
+	// SettledUnreported counts deleted databases whose final window the
+	// provider never reported and this sweep settled at zero.
+	SettledUnreported int
+	Deferred          int
+	Enabled           bool
+	CompletedAt       time.Time
 }
 
 // UsageSummary is the provider-neutral account usage read model. It contains
@@ -58,6 +61,10 @@ type UsageCollectorOptions struct {
 	Logger       *slog.Logger
 	Observe      func(UsageCollectionObservation)
 	ObserveSweep func(UsageCollectionSummary, error)
+	// ObserveIdleTail, when set, gets each scale-to-zero database's newly
+	// collected latest window and its idle tail, read in a capped pass after
+	// the sweep and AfterSweep (readIdleTails).
+	ObserveIdleTail func(IdleTailObservation)
 	// AfterSweep runs after every sweep, successful or not, on the
 	// collector's goroutine (the compute cap enforcer, ADR-20261025094915).
 	AfterSweep func(context.Context)
@@ -65,6 +72,9 @@ type UsageCollectorOptions struct {
 	// gets it collects and runs AfterSweep, so apid replicas neither duplicate
 	// provider requests nor overwrite each other's quota writes.
 	Exclusive func(context.Context) (release func(), acquired bool, err error)
+	// NotifyAwake queues the weekly awake email for a recorded notice
+	// (ADR-20261125231222); nil records and mails none.
+	NotifyAwake func(context.Context, AwakeNotice) error
 }
 
 // UsageCollector imports complete provider windows into the durable ledger.
@@ -83,6 +93,22 @@ type UsageCollector struct {
 	observeSweep func(UsageCollectionSummary, error)
 	afterSweep   func(context.Context)
 	exclusive    func(context.Context) (func(), bool, error)
+
+	// publishedUntil and liveBackends are per sweep, by backend: how far the
+	// provider has reported any database that still exists there, and
+	// whether one exists at all (hourPublished).
+	publishedUntil map[string]time.Time
+	liveBackends   map[string]bool
+
+	idleTailObserver func(IdleTailObservation)
+	// pendingIdleTails is the last Collect's work for readIdleTails.
+	pendingIdleTails []pendingIdleTail
+	// activityPrunedAt is when the last prune of recorded compute starts
+	// ran.
+	activityPrunedAt time.Time
+	notifyAwake      func(context.Context, AwakeNotice) error
+	// awakeNoticedAt is when the last awake notice pass ran.
+	awakeNoticedAt time.Time
 }
 
 func NewUsageCollector(registry *Registry, store UsageStore, options UsageCollectorOptions) (*UsageCollector, error) {
@@ -123,6 +149,9 @@ func NewUsageCollector(registry *Registry, store UsageStore, options UsageCollec
 		observeSweep: options.ObserveSweep,
 		afterSweep:   options.AfterSweep,
 		exclusive:    options.Exclusive,
+
+		idleTailObserver: options.ObserveIdleTail,
+		notifyAwake:      options.NotifyAwake,
 	}, nil
 }
 
@@ -185,7 +214,10 @@ func (c *UsageCollector) Collect(ctx context.Context) (summary UsageCollectionSu
 	sort.SliceStable(work, func(i, j int) bool {
 		return work[i].observedAt.Before(work[j].observedAt)
 	})
-	if err := c.collectUsageRounds(ctx, work, now, false); err != nil {
+	c.startPublication(work)
+	err := c.collectUsageRounds(ctx, work, now, false)
+	c.queueIdleTails(work)
+	if err != nil {
 		return summary, err
 	}
 	// Exhaust every eligible recovery turn before any correction request.
@@ -202,10 +234,25 @@ type usageCollectionWork struct {
 	observedAt  time.Time
 	to          time.Time
 	completed   bool
-	discover    bool
-	requests    int
-	included    bool
-	err         error
+	// finalWindowOpen marks a deleted database whose final window has not
+	// closed: to stops at the last closed window and the database is not yet
+	// complete.
+	finalWindowOpen bool
+	discover        bool
+	requests        int
+	included        bool
+	err             error
+	// latest is the database's latest closed window when this sweep
+	// collected it for the first time.
+	latest *Usage
+	// collectedUntil is the database's durable coverage when the sweep began.
+	collectedUntil time.Time
+	// unreportedFrom, when set, is a deleted database's final window the
+	// provider reported nothing for. It waits, without another request, for
+	// evidence that the provider has published the hour (settleUnreported).
+	unreportedFrom time.Time
+	// settled marks a final window this sweep's main rounds settled at zero.
+	settled bool
 }
 
 func (c *UsageCollector) prepareUsageCollection(ctx context.Context, database Database, to time.Time) *usageCollectionWork {
@@ -241,10 +288,18 @@ func (c *UsageCollector) prepareUsageCollection(ctx context.Context, database Da
 			return work
 		}
 		work.to = usageEnd(*database.DeletedAt, c.policy.Window)
-		// Never ask the provider for a still-open final window.
-		if work.to.IsZero() || work.to.After(to) {
+		if work.to.IsZero() {
 			work.err = ErrUsageStale
 			return work
+		}
+		// Never ask the provider for a still-open final window, but collect
+		// the windows that have closed before it. Skipping them left a
+		// database deleted in the window after the one it was created in with
+		// no coverage at all until its final window closed, which admission
+		// reads as missing coverage: production 2026-11-17, every restore,
+		// create and resize on the account was refused for an hour.
+		if work.to.After(to) {
+			work.to, work.finalWindowOpen = to, true
 		}
 	}
 	progress, err := c.store.UsageProgress(ctx, database.AccountID, database.ID, c.policy.Window)
@@ -253,11 +308,12 @@ func (c *UsageCollector) prepareUsageCollection(ctx context.Context, database Da
 		return work
 	}
 	work.observedAt = progress.ObservedAt
+	work.collectedUntil = progress.CollectedUntil
 	to = work.to
 	// Keep replaying the final correction tail until every window has an
 	// observation beyond the existing three-window correction horizon. Retained
 	// tombstones remain in admission checks, but stop consuming provider calls.
-	work.completed = database.State == StateDeleted && !progress.CollectedUntil.Before(to) &&
+	work.completed = database.State == StateDeleted && !work.finalWindowOpen && !progress.CollectedUntil.Before(to) &&
 		!progress.CorrectionObservedAt.Before(to.Add(recentUsageCorrectionWindows*c.policy.Window))
 	work.from = to.Add(-c.policy.Window)
 	if !progress.CollectedUntil.IsZero() {
@@ -266,7 +322,12 @@ func (c *UsageCollector) prepareUsageCollection(ctx context.Context, database Da
 		work.from = database.CreatedAt.UTC().Truncate(c.policy.Window)
 	}
 	if !work.from.Before(to) && progress.CollectedUntil.IsZero() {
-		work.err = ErrUsageStale
+		// Created in the window that is still open: no complete window is due
+		// yet, so the database is current, as the admission snapshot already
+		// treats it. Reporting it stale deferred every sweep until the hour
+		// closed and fired FaasManagedPostgresUsageCollectionDeferred for each
+		// new database (production 2026-11-16).
+		work.from = to
 		return work
 	}
 	collectedFrom := progress.CollectedFrom
@@ -299,14 +360,34 @@ func (c *UsageCollector) collectUsageRounds(ctx context.Context, work []*usageCo
 	if corrections {
 		rounds = recentUsageCorrectionWindows
 	}
+	// A final window still waiting for evidence when the rounds end stays
+	// unreported, and the database is deferred to a later sweep.
+	defer func() {
+		for _, item := range work {
+			if !item.unreportedFrom.IsZero() {
+				item.unreportedFrom, item.err = time.Time{}, ErrUsageNotReported
+			}
+		}
+	}()
 	for round := 0; round < rounds; round++ {
 		attempted := false
 		for _, item := range work {
-			if item.err != nil || item.included || item.completed || item.requests >= maximumUsageWindowsPerSweep {
+			if item.err != nil || item.included || item.completed {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if !item.unreportedFrom.IsZero() {
+				// No new request: a later report of the hour, by another
+				// database in this sweep, may settle it.
+				if c.settleUnreported(ctx, item, corrections, observedAt) {
+					attempted = true
+				}
+				continue
+			}
+			if item.requests >= maximumUsageWindowsPerSweep {
+				continue
 			}
 			if item.discover {
 				if !corrections {
@@ -328,7 +409,19 @@ func (c *UsageCollector) collectUsageRounds(ctx context.Context, work []*usageCo
 			}
 			attempted = true
 			item.requests++
-			item.err = c.collectWindow(ctx, item.database, item.backend, from, from.Add(c.policy.Window), observedAt)
+			var usage Usage
+			usage, item.err = c.collectWindow(ctx, item.database, item.backend, from, from.Add(c.policy.Window), observedAt)
+			if errors.Is(item.err, ErrUsageNotReported) && c.finalWindowUnreported(item.database, from.Add(c.policy.Window)) {
+				item.err, item.unreportedFrom = nil, from
+				c.settleUnreported(ctx, item, corrections, observedAt)
+				continue
+			}
+			if item.err == nil {
+				c.notePublished(item.database.BackendID, from.Add(c.policy.Window))
+			}
+			if item.err == nil && !corrections && usage.Window.To.Equal(item.to) {
+				item.latest = &usage
+			}
 			if item.err == nil {
 				if corrections {
 					item.replayUntil = from
@@ -384,6 +477,9 @@ func (c *UsageCollector) finishUsageCollection(ctx context.Context, work []*usag
 		case item.included:
 			outcome = "included_in_source"
 			summary.IncludedInSourceUsage++
+		case item.settled:
+			outcome = metricsUsageSettledUnreported
+			summary.SettledUnreported++
 		default:
 			summary.Recorded++
 		}
@@ -414,18 +510,28 @@ func (c *UsageCollector) recordSharedUsage(ctx context.Context, database Databas
 	return c.store.RecordSharedUsage(ctx, database.AccountID, database.ID, source.ID, c.policy.Window)
 }
 
-func (c *UsageCollector) collectWindow(ctx context.Context, database Database, backend Backend, from, to, observedAt time.Time) error {
+func (c *UsageCollector) collectWindow(ctx context.Context, database Database, backend Backend, from, to, observedAt time.Time) (Usage, error) {
 	usage, err := backend.Provider.Usage(ctx, database.ProviderResourceID, UsageWindow{From: from, To: to})
-	if err != nil {
-		return normalizeProviderError(err)
+	if errors.Is(err, ErrUsageNotReported) {
+		// Kept apart from other unavailability: a deleted database's final
+		// window may settle at zero (settleUnreported).
+		return Usage{}, ErrUsageNotReported
 	}
+	if err != nil {
+		return Usage{}, normalizeProviderError(err)
+	}
+	return c.recordWindow(ctx, database, backend, usage, from, to, observedAt)
+}
+
+// recordWindow validates one complete window and commits it to the ledger.
+func (c *UsageCollector) recordWindow(ctx context.Context, database Database, backend Backend, usage Usage, from, to, observedAt time.Time) (Usage, error) {
 	if err := usage.Validate(); err != nil {
-		return ErrUnavailable
+		return Usage{}, ErrUnavailable
 	}
 	// PostgreSQL checkpoints can carry time.Local; compare instants rather
 	// than time.Time's location pointer or monotonic clock representation.
 	if !usage.Window.From.Equal(from) || !usage.Window.To.Equal(to) {
-		return ErrUnavailable
+		return Usage{}, ErrUnavailable
 	}
 	for _, meter := range backend.Capabilities.UsageMeters {
 		found := false
@@ -436,14 +542,14 @@ func (c *UsageCollector) collectWindow(ctx context.Context, database Database, b
 			}
 		}
 		if !found {
-			return ErrUnavailable
+			return Usage{}, ErrUnavailable
 		}
 	}
 	records := make([]UsageRecord, 0, len(usage.Readings))
 	for _, reading := range usage.Readings {
 		cost, err := c.policy.Cost(reading)
 		if err != nil {
-			return err
+			return Usage{}, err
 		}
 		record := UsageRecord{
 			AccountID: database.AccountID, DatabaseID: database.ID,
@@ -452,14 +558,102 @@ func (c *UsageCollector) collectWindow(ctx context.Context, database Database, b
 			Meter: reading.Meter, Quantity: reading.Quantity, CostMillicents: cost,
 		}
 		if err := record.Validate(); err != nil {
-			return err
+			return Usage{}, err
 		}
 		records = append(records, record)
 	}
 	if len(records) == 0 {
-		return ErrUnavailable
+		return Usage{}, ErrUnavailable
 	}
-	return c.store.RecordUsage(ctx, records)
+	if err := c.store.RecordUsage(ctx, records); err != nil {
+		return Usage{}, err
+	}
+	return usage, nil
+}
+
+// finalWindowUnreported reports whether a window the provider reported no
+// consumption for is a deleted database's final window, now closed. Neon
+// reports nothing for the hour a project was deleted in (production
+// 2026-11-27). Without settling it the final window never completes: every
+// sweep deferred it, FaasManagedPostgresUsageCollectionStale fired, and
+// admission refused the account's new databases as stale. Earlier windows
+// and existing databases always wait for a report.
+func (c *UsageCollector) finalWindowUnreported(database Database, to time.Time) bool {
+	if database.State != StateDeleted || database.DeletedAt == nil {
+		return false
+	}
+	end := usageEnd(*database.DeletedAt, c.policy.Window)
+	return !end.IsZero() && to.Equal(end) && !c.now().Before(end)
+}
+
+// settleUnreported records a waiting final window as zero once the provider
+// has published that hour, and reports whether it acted. Neon bills from the
+// same consumption data, so an hour it published without this project is
+// zero on both sides. A provider that is merely slow or failing has published
+// nothing for the hour, so the database waits rather than losing usage, and
+// the correction tail asks for the window again, so a late report still
+// replaces the zeros. Only the main rounds count and log a settlement; a
+// correction that settles the same window again only confirms it.
+func (c *UsageCollector) settleUnreported(ctx context.Context, item *usageCollectionWork, corrections bool, observedAt time.Time) bool {
+	from := item.unreportedFrom
+	to := from.Add(c.policy.Window)
+	if !c.hourPublished(item.database.BackendID, to) {
+		return false
+	}
+	item.unreportedFrom = time.Time{}
+	if _, item.err = c.recordWindow(ctx, item.database, item.backend, unreportedUsage(item.backend, from, to), from, to, observedAt); item.err != nil {
+		return true
+	}
+	if corrections {
+		item.replayUntil = from
+		return true
+	}
+	item.from, item.settled = to, true
+	c.logger.Info("managed postgres usage settled a deleted database's unreported final window",
+		"database_id", item.database.ID, "window_from", from, "window_to", to)
+	return true
+}
+
+// startPublication seeds, per backend, how far the provider has reported
+// databases that still exist there, from their durable coverage. A deleted
+// database's coverage may hold settled zeros, so it is never evidence.
+func (c *UsageCollector) startPublication(work []*usageCollectionWork) {
+	c.publishedUntil, c.liveBackends = map[string]time.Time{}, map[string]bool{}
+	for _, item := range work {
+		if item.included || item.err != nil || item.database.State == StateDeleted {
+			continue
+		}
+		c.liveBackends[item.database.BackendID] = true
+		c.notePublished(item.database.BackendID, item.collectedUntil)
+	}
+}
+
+// notePublished raises a backend's published hour after a real report.
+func (c *UsageCollector) notePublished(backendID string, until time.Time) {
+	if until.After(c.publishedUntil[backendID]) {
+		c.publishedUntil[backendID] = until
+	}
+}
+
+// hourPublished reports whether the provider has published the window ending
+// at to: another database on the backend has a report through it. With no
+// other database there to report, the correction horizon is the longest a
+// report is worth waiting for.
+func (c *UsageCollector) hourPublished(backendID string, to time.Time) bool {
+	if !c.publishedUntil[backendID].Before(to) {
+		return true
+	}
+	return !c.liveBackends[backendID] && !c.now().Before(to.Add(recentUsageCorrectionWindows*c.policy.Window))
+}
+
+// unreportedUsage is a zero reading for every meter the backend promises, so
+// the settled window passes the same completeness checks as a reported one.
+func unreportedUsage(backend Backend, from, to time.Time) Usage {
+	readings := make([]MeterReading, 0, len(backend.Capabilities.UsageMeters))
+	for _, meter := range backend.Capabilities.UsageMeters {
+		readings = append(readings, MeterReading{Meter: meter})
+	}
+	return Usage{Window: UsageWindow{From: from, To: to}, Readings: readings}
 }
 
 func (c *UsageCollector) Run(ctx context.Context) error {
@@ -500,6 +694,7 @@ func (c *UsageCollector) sweep(ctx context.Context) {
 	if c.afterSweep != nil && ctx.Err() == nil {
 		c.afterSweep(ctx)
 	}
+	c.readIdleTails(ctx)
 }
 
 // Admit rejects new database reservations when the account's observed usage
@@ -529,7 +724,7 @@ func (p UsagePolicy) AdmitWithCeilings(ctx context.Context, store UsageStore, ac
 		return ErrUsageStale
 	}
 	if snapshot.Exceeds(p) {
-		return ErrQuotaExceeded
+		return ErrUsageLimitReached
 	}
 	return nil
 }
@@ -568,6 +763,22 @@ func (s *Service) UsageSummary(ctx context.Context, accountID string, now time.T
 	return summary, nil
 }
 
+// EffectiveComputeCeiling intersects a plan compute ceiling with the
+// operator's usage policy, the same intersection admission and `postgres
+// usage` apply. `postgres overage` reported the plan figure alone, so it
+// promised 1,440,000 unit-seconds while admission stopped at the operator's
+// 36,000 (ChronoLake finding 18).
+func (s *Service) EffectiveComputeCeiling(plan int64) int64 {
+	if s == nil || s.registry == nil {
+		return plan
+	}
+	policy := s.registry.UsagePolicy()
+	if !policy.Enabled {
+		return plan
+	}
+	return policy.WithCeilings(UsageCeilings{MaxMonthlyComputeUnitSeconds: plan}).MaxMonthlyComputeUnitSeconds
+}
+
 // EnforcedDatabaseLimit caps a plan's database maximum by the reservation
 // limit Create enforces, so usage reports the same limit as capabilities when
 // the operator holds accounts below their plan.
@@ -588,7 +799,9 @@ func (p UsagePolicy) Cost(reading MeterReading) (int64, error) {
 		rate, denominator = p.ComputeUnitHourMillicents, secondsPerHour
 	case MeterStorageByteSeconds:
 		rate, denominator = p.StorageGiBHourMillicents, byteSecondsPerGiBHour
-	case MeterHistoryByteSeconds:
+	case MeterHistoryByteSeconds, MeterSnapshotByteSeconds:
+		// Snapshots cost the provider less than restore history; the
+		// operator's estimate uses the history rate, an upper bound.
 		rate, denominator = p.HistoryGiBHourMillicents, byteSecondsPerGiBHour
 	case MeterEgressBytes:
 		rate, denominator = p.EgressGiBMillicents, bytesPerGiB

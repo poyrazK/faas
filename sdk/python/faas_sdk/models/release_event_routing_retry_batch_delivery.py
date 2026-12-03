@@ -46,7 +46,7 @@ class ReleaseEventRoutingRetryBatchDelivery:
     for routing recovery and items not admitted."""
     handler_retry: ReleaseEventRoutingRetryBatchHandlerRequest | Unset = UNSET
     handler_replay: ReleaseEventRoutingRetryBatchHandlerReplay | Unset = UNSET
-    """The follow-up subscriber execution linked to the original failed delivery."""
+    """A subscriber invocation identifier and its observed execution outcome."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

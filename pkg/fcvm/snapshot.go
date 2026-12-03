@@ -67,6 +67,10 @@ type Snapshot struct {
 	// Manager opens the key and sets Storage before restoring.
 	CaptureID string
 	SealedKey []byte
+	// SealedCache marks a sealed park or warm snapshot (ADR-20261110210000
+	// slice 3d-3) rather than a crash capture: it is cache, so a key that
+	// cannot be opened or a failed restore cold boots (ADR-005).
+	SealedCache bool
 	// Storage, when set, carries a sealed crash capture's objects
 	// (ADR-733): the backing identity is verified and the capture restored
 	// through it instead of the shared store.
@@ -165,9 +169,14 @@ type RestoreSpec struct {
 	// Park→Kill). Names changed from *Path → *Key to match the new
 	// semantics; type stays string so call sites only need a name
 	// update.
-	KernelKey   string
-	BaseKey     string
-	LayerKey    string
+	KernelKey string
+	BaseKey   string
+	LayerKey  string
+	// VCPUs is the guest vCPU count the wake asked for (ADR-20261101160231).
+	// Firecracker restores the count the snapshot was captured with, so a
+	// restore that comes up with another count is refused and the wake
+	// cold-boots. Zero skips the check.
+	VCPUs       int
 	VsockDevice *VsockDevice
 	// Workloads (issue #463 / ADR-069 / PR-B) is the per-workload
 	// drive set, mirroring ColdBootSpec.Workloads. Restore
@@ -204,6 +213,9 @@ type RestoreSpec struct {
 	// health.v1 Check action. Both probe types target <HostIP>:8080.
 	// Forwarded from WakeRequest by Manager.bringUp.
 	HealthcheckPath string
+	// ProbeHost (ADR-20261119140000) is the Host header readiness GETs
+	// send; empty sends the instance address.
+	ProbeHost string
 	// HealthcheckGRPC selects standard gRPC health.v1 Check readiness. An
 	// empty service checks overall server health.
 	HealthcheckGRPC        bool
@@ -235,6 +247,15 @@ type RestoreSpec struct {
 	// capacity so it matches the drive the snapshot was captured with.
 	AgentInput bool
 	InputKey   string
+	// SandboxVolume is the restore counterpart of ColdBootSpec's: the
+	// session's workspace volume, bound in under the name its capture
+	// recorded.
+	SandboxVolume string
+	// sandboxTrackDirty marks a sandbox session's restore from a snapshot,
+	// its own capture or a warm one; vmmd loads it with dirty page tracking
+	// when diff captures are on (ADR-20261122132055, ADR-20261124075005
+	// amendment 6), and the restored image is its first capture's parent.
+	sandboxTrackDirty bool
 	// Storage, when set, carries a sealed crash capture's memory, vmstate,
 	// private drive and backing identity (a crashcrypt.Backend decrypting
 	// on read). Those objects are copied into this instance's staging and
@@ -252,6 +273,9 @@ type WakePrepareTimings struct {
 	EnvPrepareMs   int64
 	PreNetworkMs   int64
 	SetupNetworkMs int64
+	// Backing is the ADR-510 snapshot backing check bringUp runs after the
+	// network and before the restore. Zero when no check ran.
+	Backing BackingCheckTimings
 }
 
 // SnapshotSpec is where to write a new snapshot's files (spec §4.4).
@@ -305,6 +329,10 @@ type SnapshotSpec struct {
 	// shared backend (ADR-733 sealed crash captures: a crashcrypt.Backend
 	// that stores only ciphertext). Local-path publication is disabled.
 	Storage storage.StorageBackend
+	// whilePaused runs once the snapshot files exist and before the guest
+	// resumes (a sandbox fork clones the session's volume there,
+	// ADR-20261122132055 §3). Its error fails the capture.
+	whilePaused func() error
 }
 
 // SnapshotInfo is the result of a snapshot create.

@@ -1,0 +1,179 @@
+package sched
+
+// Pre-captured warm sandbox snapshots (ADR-20261128180407 amendment 2 §5).
+// A session's warm snapshot is otherwise captured only after the shape's
+// first cold-booted session on a node ends cleanly, and schedd keeps the
+// slots in memory, so every first session of a shape on a node, and every
+// session after a restart, cold-boots. The operator lists the shapes worth
+// keeping warm; schedd captures each on each active agent-pool node whose
+// slot is empty, at start and every SandboxPrewarmEverySec. A capture is
+// admitted like a session pinned to its node, so a node without room is
+// skipped and a capture never displaces a session; it runs only while the
+// node's admitted RAM stays within SandboxPrewarmMaxResidencyPct, since it
+// holds its reservation until the capture ends. schedds do not elect a
+// leader, so the operator sets the prewarm list on one agent-run schedd; the
+// salt in each capture's instance ID keeps a second one from clashing.
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// SandboxPrewarmShape is one shape to keep warm on every agent-pool node.
+// Base is a SandboxBases name, empty for the agent base.
+type SandboxPrewarmShape struct {
+	Base    string
+	RAMMB   int
+	VCPU    int
+	Network string
+}
+
+// sandboxPrewarmAccount is the account a pre-capture boots under: platform
+// snapshots (the sandbox-preset namespace) belong to no tenant.
+const sandboxPrewarmAccount = "00000000-0000-0000-0000-000000000000"
+
+// ParseSandboxPrewarm reads FAAS_SCHEDD_SANDBOX_PREWARM: comma-separated
+// base:ram_mb:vcpu:network shapes, base "agent" for the agent base.
+func ParseSandboxPrewarm(s string) ([]SandboxPrewarmShape, error) {
+	var out []SandboxPrewarmShape
+	for _, item := range strings.Split(s, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		parts := strings.Split(item, ":")
+		if len(parts) != 4 {
+			return nil, fmt.Errorf("sched: prewarm shape %q is not base:ram_mb:vcpu:network", item)
+		}
+		ram, err1 := strconv.Atoi(parts[1])
+		vcpu, err2 := strconv.Atoi(parts[2])
+		switch {
+		case err1 != nil || ram < api.AgentRunRAMMBMin || ram%api.AgentRunRAMMBMin != 0 || ram > api.SandboxEphemeralRAMMBBound:
+			return nil, fmt.Errorf("sched: prewarm shape %q: ram_mb must be a multiple of %d up to %d", item, api.AgentRunRAMMBMin, api.SandboxEphemeralRAMMBBound)
+		case err2 != nil || vcpu < 1 || vcpu > api.SandboxEphemeralVCPUBound:
+			return nil, fmt.Errorf("sched: prewarm shape %q: vcpu must be 1 to %d", item, api.SandboxEphemeralVCPUBound)
+		}
+		switch parts[3] {
+		case api.SandboxNetworkNone, api.SandboxNetworkRegistries, api.SandboxNetworkWeb:
+		default:
+			return nil, fmt.Errorf("sched: prewarm shape %q: network must be none, registries or web", item)
+		}
+		base := parts[0]
+		if base == "agent" {
+			base = ""
+		}
+		out = append(out, SandboxPrewarmShape{Base: base, RAMMB: ram, VCPU: vcpu, Network: parts[3]})
+	}
+	return out, nil
+}
+
+// prewarmSpec is the capture spec of shape on a node: the drives and
+// machine a preset session of that shape boots with, under the platform
+// account.
+func (r *AgentRunner) prewarmSpec(shape SandboxPrewarmShape) (SandboxSpec, bool) {
+	baseKey, err := r.sandboxBaseKey(SandboxAdmission{Base: shape.Base})
+	if err != nil {
+		return SandboxSpec{}, false
+	}
+	// The process's salt keeps two schedds' captures of one shape on one
+	// node from booting the same instance (amendment 2 §5).
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s", r.prewarmSalt, shape.Base, shape.RAMMB, shape.VCPU, shape.Network)))
+	h := fmt.Sprintf("%x", sum[:16])
+	id := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+	return SandboxSpec{Instance: SandboxInstanceID(id), SandboxID: id, AccountID: sandboxPrewarmAccount, Plan: api.PlanScale,
+		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: shape.VCPU, MemSizeMiB: shape.RAMMB,
+		CPUMillicores: shape.VCPU * 1000, Network: shape.Network}, true
+}
+
+// PrewarmSandboxesOnce captures each listed shape on each active agent-pool
+// node whose slot is empty, one at a time, and returns how many it
+// captured. A node without room for the capture is skipped until the next
+// pass.
+func (r *AgentRunner) PrewarmSandboxesOnce(ctx context.Context) int {
+	if !r.cfg.SandboxSnapshots || len(r.cfg.SandboxPrewarm) == 0 {
+		return 0
+	}
+	nodes := agentPoolNodes(r.engine.activeNodesForCPU(ctx), r.pool)
+	captured := 0
+	for _, shape := range r.cfg.SandboxPrewarm {
+		spec, ok := r.prewarmSpec(shape)
+		if !ok {
+			slog.Default().Warn("sched: prewarm shape names a base this schedd does not enable", "base", shape.Base)
+			continue
+		}
+		large := SandboxAdmission{RAMMB: shape.RAMMB, VCPU: shape.VCPU}.large()
+		for _, node := range nodes {
+			if ctx.Err() != nil {
+				return captured
+			}
+			if large && !r.largePool[node.ID] && !r.largePool[node.Name] ||
+				shape.Base != "" && !r.basePool[node.ID] && !r.basePool[node.Name] {
+				continue
+			}
+			if r.prewarmNode(ctx, node, spec) {
+				captured++
+			}
+		}
+	}
+	return captured
+}
+
+// prewarmNode captures spec on node unless its slot holds the shape or a
+// capture of it runs.
+func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, spec SandboxSpec) bool {
+	slot := r.sandboxShape(node.ID, spec)
+	if r.sandboxSnapshotFor(slot, spec) != nil || !prewarmHasHeadroom(r.engine.Ledger().ResidentRAMForNode(node.ID), node.AdmissionCeilingMB, spec.MemSizeMiB) ||
+		!r.claimSandboxCapture(slot, spec) {
+		return false
+	}
+	req := Request{Instance: spec.Instance, Plan: spec.Plan, RAMMB: spec.MemSizeMiB, VCPU: spec.VCPU,
+		CPUMillicores: spec.CPUMillicores, agentPool: map[string]bool{node.ID: true}}
+	if spec.BaseKey != r.cfg.BaseKey {
+		req.basePool = r.basePool
+	}
+	placement, release, err := r.admit(ctx, req)
+	if err != nil {
+		r.snapMu.Lock()
+		delete(r.sandboxCapturing, slot)
+		r.snapMu.Unlock()
+		slog.Default().Debug("sched: prewarm skipped a node without room", "node", node.ID, "err", err)
+		return false
+	}
+	r.captureSandbox(ctx, placement, spec, slot, release)
+	return r.sandboxSnapshotFor(slot, spec) != nil
+}
+
+// prewarmHasHeadroom reports whether a capture of ramMB keeps the node's
+// admitted RAM within SandboxPrewarmMaxResidencyPct of its ceiling: a capture
+// holds its reservation for up to sandboxCaptureTimeout, so it runs
+// only where sessions arriving meanwhile still find room.
+func prewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
+	return ceilingMB > 0 && (residentMB+api.BillableRAMMB(ramMB))*100 <= ceilingMB*api.SandboxPrewarmMaxResidencyPct
+}
+
+// RunSandboxPrewarm keeps the listed shapes warm until ctx ends.
+func (r *AgentRunner) RunSandboxPrewarm(ctx context.Context) {
+	if !r.cfg.SandboxSnapshots || len(r.cfg.SandboxPrewarm) == 0 {
+		return
+	}
+	t := time.NewTicker(time.Duration(api.SandboxPrewarmEverySec) * time.Second)
+	defer t.Stop()
+	for {
+		if n := r.PrewarmSandboxesOnce(ctx); n > 0 {
+			slog.Default().Info("sched: prewarmed sandbox snapshots", "captured", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	managedpostgresapi "github.com/onebox-faas/faas/pkg/apid/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/redact"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -39,6 +41,8 @@ func managedPostgresProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusServiceUnavailable, "managed_postgres_unavailable", "Managed PostgreSQL unavailable", managedpostgres.UnavailableDetail
 	case errors.Is(err, managedpostgres.ErrNotFound):
 		status, code, title = http.StatusNotFound, "managed_postgres_not_found", "Managed PostgreSQL resource not found"
+	case errors.Is(err, managedpostgres.ErrRestoreDrillQueueFull):
+		status, code, title = http.StatusConflict, "restore_drill_queue_full", "Restore drill queue is full"
 	case errors.Is(err, managedpostgres.ErrConflict):
 		status, code, title = http.StatusConflict, "managed_postgres_conflict", "Managed PostgreSQL resource conflict"
 	case errors.Is(err, managedpostgres.ErrInvalid):
@@ -50,6 +54,15 @@ func managedPostgresProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, managedpostgres.ErrUsageStale):
 		status, code, title, detail = http.StatusServiceUnavailable, "managed_postgres_usage_stale", "Managed PostgreSQL usage is stale", managedpostgres.UsageStaleDetail
 	}
+	if status >= 500 {
+		// The customer sees a generic detail, so the cause must reach the
+		// log: a branch create answered "temporarily unavailable" yet
+		// succeeded, and a restore failed generically, with no trace in
+		// apid's log (Hunt 33 H33-57). Provider errors carry no credentials;
+		// redact anyway.
+		cause, _ := redact.New(4096).Apply(err.Error())
+		slog.Default().Warn("managed postgres request failed", "status", status, "code", code, "err", cause)
+	}
 	if status >= 500 && !errors.Is(err, managedpostgres.ErrUsageStale) && !errors.Is(err, managedpostgres.ErrUnavailable) {
 		detail = "The managed PostgreSQL operation could not be completed."
 	}
@@ -60,8 +73,17 @@ func managedPostgresProblem(w http.ResponseWriter, err error) {
 	// Without a server hint the CLI fell back to its generic 403 advice to
 	// check credentials, which cannot help with a plan entitlement or quota.
 	switch {
+	case errors.Is(err, managedpostgres.ErrProvisioningClosed):
+		// Without a hint the CLI's *_not_enabled fallback said "ask its
+		// operator to enable it", beside a detail saying "retry later or
+		// contact support" (prod hunt 2026-11-21).
+		problem = problem.WithHint("Existing databases keep working. Provisioning is opened per account; contact support to ask for it, and `gregale postgres capabilities` shows provisioning_enabled once it is open.")
 	case errors.Is(err, managedpostgres.ErrNotInPlan):
 		problem = problem.WithHint("Choose what your plan includes (gregale postgres capabilities) or upgrade the plan.").WithDocs("https://gregale.dev/docs/plans")
+	case errors.Is(err, managedpostgres.ErrBranchLimit):
+		problem = problem.WithHint("Delete a branch (gregale postgres branch delete), wait for one to expire, or upgrade the plan.").WithDocs("https://gregale.dev/docs/postgres#branches")
+	case errors.Is(err, managedpostgres.ErrUsageLimitReached):
+		problem = problem.WithHint(managedpostgres.UsageLimitHint).WithDocs("https://gregale.dev/docs/managed-postgres")
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded):
 		problem = problem.WithHint("Delete a database you no longer need or upgrade the plan.").WithDocs("https://gregale.dev/docs/plans")
 	}
@@ -77,16 +99,13 @@ func managedPostgresNotConfiguredProblem(w http.ResponseWriter) {
 	).WithDocs("https://gregale.dev/docs/managed-postgres"))
 }
 
-// managedPostgresFreeClosed reports whether a Free-plan owner is refused a
-// new database. Free has no overage to pay for compute past its allowance,
-// and only enforced caps (FAAS_MANAGED_POSTGRES_CAP_ENFORCEMENT=on) suspend
-// it there. Under shadow or off a Free database with steady traffic ran its
-// provider compute all month (~730 compute-unit hours against 5) at
-// Gregale's cost, and Free sign-ups are unlimited. Every create path checks
-// it: the create route, Compose and dev databases here, and the service's
-// admission for the rest (bug hunt 33 H1).
-func managedPostgresFreeClosed(plan api.Plan, mode managedpostgres.CapEnforcementMode) bool {
-	return plan == api.PlanFree && mode != managedpostgres.CapEnforcementOn
+// managedPostgresNotInPlan reports whether the owner's plan includes no
+// managed PostgreSQL: Free (ADR-20261110184700), or an unknown plan. Every
+// create path checks it: the create route, Compose and dev databases here,
+// and the service's admission for the rest, restores and pipeline mirrors
+// included (bug hunt 33 H1).
+func managedPostgresNotInPlan(plan api.Plan) bool {
+	return !api.ManagedPostgresIncluded(plan)
 }
 
 func managedPostgresPlanDenied(w http.ResponseWriter, plan api.Plan, detail string) {
@@ -102,6 +121,21 @@ func managedPostgresSpecWithinPlan(limits api.ManagedPostgresPlanLimits, spec ma
 
 func managedPostgresPlanAllows(limits api.ManagedPostgresPlanLimits, spec managedpostgres.Spec) bool {
 	return managedpg.PlanAllowsClass(limits, spec.Class)
+}
+
+// decodeManagedPostgresCreate reads a create request. Placement is the
+// operator's choice: a create without a region lands in the platform
+// default, as dev sessions and manifests do.
+func (s *server) decodeManagedPostgresCreate(w http.ResponseWriter, r *http.Request) (api.CreateManagedPostgresDatabaseRequest, bool) {
+	var req api.CreateManagedPostgresDatabaseRequest
+	if err := decodeJSON(r, &req); err != nil {
+		managedPostgresProblem(w, managedpostgres.ErrInvalid)
+		return req, false
+	}
+	if strings.TrimSpace(req.Region) == "" {
+		req.Region = s.managedPostgres.DefaultRegion()
+	}
+	return req, true
 }
 
 func managedPostgresSpecFromRequest(req api.CreateManagedPostgresDatabaseRequest, limits api.ManagedPostgresPlanLimits) (managedpostgres.Spec, error) {
@@ -130,7 +164,7 @@ func managedPostgresSpecFromRequest(req api.CreateManagedPostgresDatabaseRequest
 	}
 	spec := managedpostgres.Spec{Region: req.Region, PostgresMajor: req.PostgresMajor, Class: class, Availability: availability, ScaleToZero: scaleToZero, StorageLimitBytes: storage, RestoreWindowSeconds: restoreWindow}
 	if spec.PostgresMajor == 0 {
-		spec.PostgresMajor = 16
+		spec.PostgresMajor = api.ManagedPostgresDefaultMajor
 	}
 	// Name the entitlement that refused the request; a bare "quota exceeded"
 	// read like usage and sent customers to check credentials (hunt #10).
@@ -153,7 +187,7 @@ func managedPostgresView(database managedpostgres.Database) api.ManagedPostgresD
 		ID: database.ID, Name: database.Name, Region: database.Spec.Region, PostgresMajor: database.Spec.PostgresMajor,
 		ServiceClass: string(database.Spec.Class), Availability: string(database.Spec.Availability), ScaleToZero: database.Spec.ScaleToZero,
 		StorageLimitBytes: database.Spec.StorageLimitBytes, RestoreWindowSeconds: database.Spec.RestoreWindowSeconds,
-		RestoreSourceDatabaseID: database.RestoreSourceDatabaseID, State: string(database.State), LastErrorCode: database.LastErrorCode,
+		RestoreSourceDatabaseID: database.RestoreSourceDatabaseID, MaskedBranch: database.IsMaskedBranch(), State: string(database.State), LastErrorCode: database.LastErrorCode,
 		CreatedAt: database.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: database.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
 	if !database.RestorePointInTime.IsZero() {
@@ -168,11 +202,20 @@ func managedPostgresView(database managedpostgres.Database) api.ManagedPostgresD
 	if managedPostgresDeleteScheduled(database) {
 		out.RestorableUntil = database.PurgeAfter.UTC().Format(time.RFC3339Nano)
 	}
+	if !database.ExpiresAt.IsZero() && database.State != managedpostgres.StateDeleted {
+		out.ExpiresAt = database.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
 	if !database.RestoreSlotUntil.IsZero() && database.State != managedpostgres.StateDeleted {
 		out.RestoreSlotUntil = database.RestoreSlotUntil.UTC().Format(time.RFC3339Nano)
 	}
 	if earliest, latest, ok := database.RestoreRange(time.Now().UTC()); ok {
 		out.RestoreRange = &api.ManagedPostgresRestoreRange{Earliest: earliest.UTC().Format(time.RFC3339Nano), Latest: latest.UTC().Format(time.RFC3339Nano)}
+	}
+	if database.Previews != "" && database.Previews != managedpostgres.PreviewsOff {
+		out.Previews = string(database.Previews)
+	}
+	if !database.Preview.IsZero() {
+		out.Preview = &api.ManagedPostgresPreviewOwner{SourceDatabaseID: database.Preview.SourceDatabaseID, PRNumber: database.Preview.PRNumber}
 	}
 	return out
 }
@@ -188,6 +231,19 @@ func (s *server) recordManagedPostgresRestoreSlotExpired(ctx context.Context, da
 	s.audit.Emit(ctx, "managed_postgres.database.restore_slot_expired", &accountID, map[string]any{
 		"database_id": database.ID, "source_database_id": database.RestoreSourceDatabaseID,
 		"restorable_until": database.PurgeAfter.UTC().Format(time.RFC3339Nano),
+	})
+}
+
+// recordManagedPostgresBranchExpired records a branch whose purge started
+// because its TTL ended (ADR-20261106103654).
+func (s *server) recordManagedPostgresBranchExpired(ctx context.Context, database managedpostgres.Database) {
+	if s.audit == nil {
+		return
+	}
+	accountID := database.AccountID
+	s.audit.Emit(ctx, "managed_postgres.database.expired", &accountID, map[string]any{
+		"database_id": database.ID, "source_database_id": database.RestoreSourceDatabaseID,
+		"expires_at": database.ExpiresAt.UTC().Format(time.RFC3339Nano), "state": database.State,
 	})
 }
 
@@ -221,12 +277,18 @@ func (s *server) listManagedPostgresDatabases(w http.ResponseWriter, r *http.Req
 		return
 	}
 	excess := s.managedPostgresPlanExcess(databases, acct.Plan)
+	in, holdOK := s.managedPostgresHoldInputsOrLog(r.Context(), acct)
+	timeouts := s.managedPostgresSuspendTimeoutsOrLog(r.Context(), databases)
+	wakeWithApp := s.managedPostgresWakeWithAppOrLog(r.Context(), databases)
 	items := make([]api.ManagedPostgresDatabase, 0, len(databases))
 	for _, database := range databases {
 		if filter.keep(database.ID) {
 			view := managedPostgresView(database)
 			view.Labels = filter.labelsOf(database.ID)
 			view.PlanExcess = excess[database.ID]
+			s.withManagedPostgresHold(&view, database, in, holdOK)
+			managedpg.ApplySuspendTimeout(&view, timeouts)
+			managedpg.ApplyWakeWithApp(&view, wakeWithApp)
 			items = append(items, view)
 		}
 	}
@@ -236,7 +298,7 @@ func (s *server) listManagedPostgresDatabases(w http.ResponseWriter, r *http.Req
 // managedPostgresUsageView projects the internal normalized usage summary to
 // the customer-safe API shape. In particular, it never serializes policy
 // rates, provider cost, backend IDs, or credential material.
-func managedPostgresUsageView(summary managedpostgres.UsageSummary, limits api.ManagedPostgresPlanLimits, capMode managedpostgres.CapEnforcementMode, overage bool) api.ManagedPostgresUsageResponse {
+func managedPostgresUsageView(summary managedpostgres.UsageSummary, limits api.ManagedPostgresPlanLimits, capMode, historyMode managedpostgres.CapEnforcementMode, overage bool) api.ManagedPostgresUsageResponse {
 	storageLimit := managedPostgresUsageCeilings(limits, false).MaxMonthlyStorageByteSeconds
 	remaining := int64(0)
 	if storageLimit > summary.Snapshot.StorageByteSeconds {
@@ -262,6 +324,9 @@ func managedPostgresUsageView(summary managedpostgres.UsageSummary, limits api.M
 		StorageByteSeconds:      summary.Snapshot.StorageByteSeconds,
 		StorageByteSecondsLimit: storageLimit, StorageByteSecondsRemaining: remaining,
 		HistoryByteSeconds: summary.Snapshot.HistoryByteSeconds, EgressBytes: summary.Snapshot.EgressBytes,
+		SnapshotByteSeconds:  summary.Snapshot.SnapshotByteSeconds,
+		IncludedHistoryBytes: api.ManagedPostgresIncludedHistoryBytes(limits.StorageLimitBytes),
+		HistoryState:         managedPostgresHistoryState(summary.Snapshot, limits, historyMode, overage),
 	}
 	if limits.MonthlyComputeUnitSeconds > 0 {
 		view.ComputeAllowanceUnitSeconds = limits.MonthlyComputeUnitSeconds
@@ -276,6 +341,20 @@ func managedPostgresUsageView(summary managedpostgres.UsageSummary, limits api.M
 		view.ObservedAt = &observed
 	}
 	return view
+}
+
+// managedPostgresHistoryState (ADR-20261123062111 D2) is judged from the
+// ledger the history pass reads, and reported only while the pass is on, so
+// shadow mode never tells a customer their restore window shrank.
+func managedPostgresHistoryState(snapshot managedpostgres.UsageSnapshot, limits api.ManagedPostgresPlanLimits, mode managedpostgres.CapEnforcementMode, overage bool) string {
+	switch {
+	case mode != managedpostgres.CapEnforcementOn || managedpostgres.HistoryLimitByteSeconds(limits.StorageLimitBytes) <= 0:
+		return ""
+	case managedpostgres.HistoryLimited(snapshot, limits.StorageLimitBytes, overage):
+		return "limited"
+	default:
+		return "normal"
+	}
 }
 
 // managedPostgresComputeCapState (ADR-20261025094915 decision 8). Suspension
@@ -324,18 +403,25 @@ func (s *server) getManagedPostgresUsage(w http.ResponseWriter, r *http.Request,
 		managedPostgresProblem(w, err)
 		return
 	}
-	view := managedPostgresUsageView(summary, limits, s.managedPostgresCapMode, overage)
+	view := managedPostgresUsageView(summary, limits, s.managedPostgresCapMode, s.managedPostgresHistoryMode, overage)
+	in, err := s.managedPostgresHoldInputsFrom(r.Context(), acct, subject, summary)
+	if err != nil {
+		managedPostgresProblem(w, err)
+		return
+	}
+	managedPostgresUsageHoldView(&view, in)
 	if view.ComputeCapState == api.ManagedPostgresComputeCapSuspended {
 		if view.ComputeSuspendedAt, err = s.managedPostgres.CapSuspendedAt(r.Context(), subject, time.Now().UTC()); err != nil {
 			managedPostgresProblem(w, err)
 			return
 		}
 	}
+	view.Databases = s.managedPostgresDatabaseUsageOrLog(r.Context(), acct, view.PeriodStart)
 	writeJSON(w, http.StatusOK, view)
 }
 
-func managedPostgresUsageOperatorView(accountID string, summary managedpostgres.UsageSummary, limits api.ManagedPostgresPlanLimits, capMode managedpostgres.CapEnforcementMode, overage bool) (api.ManagedPostgresUsageOperatorResponse, error) {
-	customer := managedPostgresUsageView(summary, limits, capMode, overage)
+func managedPostgresUsageOperatorView(accountID string, summary managedpostgres.UsageSummary, limits api.ManagedPostgresPlanLimits, capMode, historyMode managedpostgres.CapEnforcementMode, overage bool) (api.ManagedPostgresUsageOperatorResponse, error) {
+	customer := managedPostgresUsageView(summary, limits, capMode, historyMode, overage)
 	lineItems, err := summary.EffectivePolicy.LineItems(summary.Snapshot)
 	if err != nil {
 		return api.ManagedPostgresUsageOperatorResponse{}, err
@@ -358,7 +444,7 @@ func managedPostgresUsageOperatorView(accountID string, summary managedpostgres.
 		ReadyDatabases: customer.ReadyDatabases, DatabaseLimit: customer.DatabaseLimit,
 		StorageLimitBytes: customer.StorageLimitBytes, ComputeUnitSeconds: customer.ComputeUnitSeconds,
 		StorageByteSeconds: customer.StorageByteSeconds, StorageByteSecondsLimit: storageLimit,
-		StorageByteSecondsRemaining: remaining, HistoryByteSeconds: customer.HistoryByteSeconds,
+		StorageByteSecondsRemaining: remaining, HistoryByteSeconds: customer.HistoryByteSeconds, SnapshotByteSeconds: customer.SnapshotByteSeconds,
 		EgressBytes: customer.EgressBytes, CostMillicents: summary.Snapshot.CostMillicents,
 		MaxMonthlyCostMillicents:     summary.EffectivePolicy.MaxMonthlyCostMillicents,
 		MaxMonthlyComputeUnitSeconds: summary.EffectivePolicy.MaxMonthlyComputeUnitSeconds,
@@ -403,7 +489,7 @@ func (s *server) getManagedPostgresUsageOperator(w http.ResponseWriter, r *http.
 		managedPostgresProblem(w, err)
 		return
 	}
-	view, err := managedPostgresUsageOperatorView(target.ID, summary, limits, s.managedPostgresCapMode, overage)
+	view, err := managedPostgresUsageOperatorView(target.ID, summary, limits, s.managedPostgresCapMode, s.managedPostgresHistoryMode, overage)
 	if err != nil {
 		managedPostgresProblem(w, err)
 		return
@@ -416,18 +502,13 @@ func (s *server) createManagedPostgresDatabase(w http.ResponseWriter, r *http.Re
 		managedPostgresNotConfiguredProblem(w)
 		return
 	}
-	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
-	if !ok || limits.DatabasesMax == 0 {
+	limits, _ := api.ManagedPostgresLimitsFor(acct.Plan)
+	if managedPostgresNotInPlan(acct.Plan) {
 		managedPostgresPlanDenied(w, acct.Plan, "upgrade to a paid plan to create a database")
 		return
 	}
-	if managedPostgresFreeClosed(acct.Plan, s.managedPostgresCapMode) {
-		managedPostgresPlanDenied(w, acct.Plan, "managed PostgreSQL opens to the Free plan once compute caps are enforced; upgrade to a paid plan to create a database")
-		return
-	}
-	var req api.CreateManagedPostgresDatabaseRequest
-	if err := decodeJSON(r, &req); err != nil {
-		managedPostgresProblem(w, managedpostgres.ErrInvalid)
+	req, ok := s.decodeManagedPostgresCreate(w, r)
+	if !ok {
 		return
 	}
 	spec, err := managedPostgresSpecFromRequest(req, limits)
@@ -437,6 +518,10 @@ func (s *server) createManagedPostgresDatabase(w http.ResponseWriter, r *http.Re
 		} else {
 			managedPostgresProblem(w, err)
 		}
+		return
+	}
+	commitBudget, answered := s.chargePostgresCreate(w, r, acct, req.RequestID, spec)
+	if answered {
 		return
 	}
 	request := managedpostgres.CreateRequest{AccountID: acct.ID, Name: req.Name, Spec: spec}
@@ -455,6 +540,7 @@ func (s *server) createManagedPostgresDatabase(w http.ResponseWriter, r *http.Re
 		managedPostgresProblem(w, err)
 		return
 	}
+	commitBudget()
 	s.audit.Emit(r.Context(), "managed_postgres.database.created", &acct.ID, map[string]any{
 		"database_id": database.ID, "name": database.Name, "state": database.State,
 		"service_class": database.Spec.Class, "storage_limit_bytes": database.Spec.StorageLimitBytes,
@@ -473,8 +559,21 @@ func (s *server) getManagedPostgresDatabase(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	view := managedPostgresView(database)
+	readiness := s.managedPostgres.ReadRestoreReadiness(r.Context(), database)
+	view.RestoreReadiness = &readiness
+	if readiness.Status != "unknown" || readiness.EffectiveWindowSeconds != nil {
+		view.RestoreRange = readiness.Range
+	}
+	verification := s.managedPostgres.ReadLatestRestoreVerification(r.Context(), database)
+	view.LatestRestoreVerification = &verification
+	view.LatestRestoreDrillAttempt, view.LatestRestoreDrill = s.managedPostgres.ReadRestoreDrillSummary(r.Context(), database)
+	w.Header().Set("Cache-Control", "no-store")
 	view.Labels = s.resourceLabels(r, acct, state.LabelKindDatabase, database.ID)
 	view.PlanExcess = s.managedPostgresPlanExcessOf(r.Context(), acct, database.ID)
+	in, holdOK := s.managedPostgresHoldInputsOrLog(r.Context(), acct)
+	s.withManagedPostgresHold(&view, database, in, holdOK)
+	managedpg.ApplySuspendTimeout(&view, s.managedPostgresSuspendTimeoutsOrLog(r.Context(), []managedpostgres.Database{database}))
+	managedpg.ApplyWakeWithApp(&view, s.managedPostgresWakeWithAppOrLog(r.Context(), []managedpostgres.Database{database}))
 	writeJSON(w, http.StatusOK, view)
 }
 
@@ -491,10 +590,13 @@ func (s *server) deleteManagedPostgresDatabase(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var database managedpostgres.Database
-	if purge {
-		database, err = s.managedPostgres.Delete(r.Context(), acct.ID, r.PathValue("id"))
+	if previewDatabase, ok := s.previewDatabase(r.Context(), acct, r.PathValue("id")); ok {
+		// A PR preview environment's database has no undo window
+		// (ADR-20261102123523); the next preview build sets it up again.
+		purge = true
+		database, err = s.previewDatabaseManager().Purge(r.Context(), acct.ID, previewDatabase.ID)
 	} else {
-		database, err = s.managedPostgres.ScheduleDelete(r.Context(), acct.ID, r.PathValue("id"))
+		database, err = s.deleteCustomerManagedPostgresDatabase(r.Context(), acct, r.PathValue("id"), purge)
 	}
 	if err != nil {
 		managedPostgresProblem(w, err)
@@ -510,6 +612,18 @@ func (s *server) deleteManagedPostgresDatabase(w http.ResponseWriter, r *http.Re
 		})
 	}
 	writeJSON(w, http.StatusOK, managedPostgresView(database))
+}
+
+// deleteCustomerManagedPostgresDatabase deletes a customer's database, its
+// PR preview copies first (ADR-20261102123523 decision 4).
+func (s *server) deleteCustomerManagedPostgresDatabase(ctx context.Context, acct state.Account, id string, purge bool) (managedpostgres.Database, error) {
+	if err := s.purgePreviewCopies(ctx, acct, id); err != nil {
+		return managedpostgres.Database{}, err
+	}
+	if purge {
+		return s.managedPostgres.Delete(ctx, acct.ID, id)
+	}
+	return s.managedPostgres.ScheduleDelete(ctx, acct.ID, id)
 }
 
 func managedPostgresPurgeParam(r *http.Request) (bool, error) {
@@ -579,21 +693,67 @@ func (s *server) restoreManagedPostgresDatabase(w http.ResponseWriter, r *http.R
 		managedPostgresProblem(w, managedpostgres.ErrInvalid)
 		return
 	}
-	pit, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(req.PointInTime))
-	if err != nil {
-		managedPostgresProblem(w, managedpostgres.ErrInvalid)
+	if req.Region != "" && !s.nativePostgresOperationsEnabled(flagSubject(r, acct)) {
+		writeMissingRoute(w, r)
 		return
 	}
-	database, err := s.managedPostgres.Restore(r.Context(), managedpostgres.RestoreDatabaseRequest{AccountID: acct.ID, SourceDatabaseID: source.ID, Name: req.Name, PointInTime: pit})
+	restore, err := managedPostgresRestoreRequest(acct.ID, source.ID, req)
 	if err != nil {
 		managedPostgresProblem(w, err)
 		return
 	}
-	s.audit.Emit(r.Context(), "managed_postgres.database.restored", &acct.ID, map[string]any{
-		"database_id": database.ID, "source_database_id": source.ID,
-		"point_in_time": pit.UTC().Format(time.RFC3339Nano),
-	})
+	// The copy keeps the source's class and compute policy, so an
+	// always-on source makes an always-on copy (ADR-20261111114059).
+	commitBudget, answered := s.chargeAgentBudget(w, r, acct.Plan, 0, postgresStanding(source.Spec))
+	if answered {
+		return
+	}
+	database, err := s.managedPostgres.Restore(r.Context(), restore)
+	if err != nil {
+		managedPostgresProblem(w, err)
+		return
+	}
+	commitBudget()
+	s.audit.Emit(r.Context(), "managed_postgres.database.restored", &acct.ID, managedPostgresRestoredEvent(database, restore.Latest))
 	writeJSON(w, http.StatusCreated, managedPostgresView(database))
+}
+
+// managedPostgresRestoreRequest turns a restore body into a service request.
+// No point_in_time restores from the latest point; ttl_seconds makes the copy
+// a branch (ADR-20261106103654).
+func managedPostgresRestoreRequest(accountID, sourceID string, req api.RestoreManagedPostgresDatabaseRequest) (managedpostgres.RestoreDatabaseRequest, error) {
+	restore := managedpostgres.RestoreDatabaseRequest{AccountID: accountID, SourceDatabaseID: sourceID, Name: req.Name, RecoveryRegion: req.Region}
+	if raw := strings.TrimSpace(req.PointInTime); raw == "" {
+		restore.Latest = true
+	} else {
+		pit, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return restore, managedpostgres.ErrInvalid
+		}
+		restore.PointInTime = pit
+	}
+	if req.TTLSeconds != 0 {
+		if req.TTLSeconds < api.ManagedPostgresBranchTTLMinSeconds || req.TTLSeconds > api.ManagedPostgresBranchTTLMaxSeconds {
+			return restore, fmt.Errorf("%w: ttl_seconds must be from %d to %d (got %d)", managedpostgres.ErrInvalid,
+				api.ManagedPostgresBranchTTLMinSeconds, api.ManagedPostgresBranchTTLMaxSeconds, req.TTLSeconds)
+		}
+		restore.TTL = time.Duration(req.TTLSeconds) * time.Second
+	}
+	return restore, nil
+}
+
+func managedPostgresRestoredEvent(database managedpostgres.Database, latest bool) map[string]any {
+	event := map[string]any{
+		"database_id": database.ID, "source_database_id": database.RestoreSourceDatabaseID,
+		"point_in_time": database.RestorePointInTime.UTC().Format(time.RFC3339Nano), "latest": latest,
+	}
+	if database.RestoreFromRecovery {
+		event["recovery_region"] = database.Spec.Region
+	}
+	if !database.ExpiresAt.IsZero() {
+		event["expires_at"] = database.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	return event
 }
 
 func (s *server) listManagedPostgresBindings(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -628,8 +788,22 @@ func (s *server) createManagedPostgresBinding(w http.ResponseWriter, r *http.Req
 		s.notFound(w, "app not found")
 		return
 	}
+	// A PR preview runs unreviewed code: a binding would hand it the
+	// database's credentials (ADR-20261105090226).
+	if state.IsPRPreviewApp(app) {
+		api.WriteProblem(w, api.ErrPRPreviewResourceUnsupported("managed PostgreSQL bindings"))
+		return
+	}
+	if state.IsAPISandbox(app) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Sandbox database is fixed", "Gregale provisions a dedicated database for each API sandbox"))
+		return
+	}
 	// Application Auth is a dark launch: without it the mode is unknown.
 	if managedpostgres.CredentialAccess(req.Access) == managedpostgres.CredentialAuth && !s.applicationAuthEnabled(flagSubject(r, acct)) {
+		managedPostgresProblem(w, managedpostgres.ErrInvalid)
+		return
+	}
+	if managedpostgres.CredentialAccess(req.Access) == managedpostgres.CredentialReplicaOnly && !s.nativePostgresOperationsEnabled(flagSubject(r, acct)) {
 		managedPostgresProblem(w, managedpostgres.ErrInvalid)
 		return
 	}
@@ -637,7 +811,15 @@ func (s *server) createManagedPostgresBinding(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, problem)
 		return
 	}
-	binding, err := s.managedPostgresBindings.Create(r.Context(), managedpostgres.CreateBindingRequest{AccountID: app.AccountID, DatabaseAccountID: acct.ID, DatabaseID: r.PathValue("id"), AppID: req.AppID, Scope: req.Scope, EnvironmentKey: req.EnvironmentKey, Access: managedpostgres.CredentialAccess(req.Access)})
+	// The binding's credentials are delivered as a secret in its scope, so a
+	// project app's "production" binds into the lane production is served
+	// from, as a secret write does (appValueScope).
+	scope, prob := s.appValueScope(r.Context(), app, req.Scope)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	binding, err := s.managedPostgresBindings.Create(r.Context(), managedpostgres.CreateBindingRequest{AccountID: app.AccountID, DatabaseAccountID: acct.ID, DatabaseID: r.PathValue("id"), AppID: req.AppID, Scope: scope, EnvironmentKey: req.EnvironmentKey, Access: managedpostgres.CredentialAccess(req.Access)})
 	if err != nil {
 		managedPostgresProblem(w, err)
 		return

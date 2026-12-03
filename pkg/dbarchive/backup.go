@@ -126,7 +126,11 @@ func (s *LocalStore) baseDir(databaseID string) (string, error) {
 // PutBackup stores a pg_basebackup tar stream compressed, with its
 // manifest, and returns the backup id. Nothing is visible until both are
 // durable.
-func (s *LocalStore) PutBackup(_ context.Context, databaseID string, r io.Reader, now time.Time) (BackupManifest, error) {
+func (s *LocalStore) PutBackup(ctx context.Context, databaseID string, r io.Reader, now time.Time) (BackupManifest, error) {
+	return s.putBackup(ctx, databaseID, r, now, nil)
+}
+
+func (s *LocalStore) putBackup(_ context.Context, databaseID string, r io.Reader, now time.Time, quota *archiveQuota) (BackupManifest, error) {
 	dir, err := s.baseDir(databaseID)
 	if err != nil {
 		return BackupManifest{}, err
@@ -144,7 +148,11 @@ func (s *LocalStore) PutBackup(_ context.Context, databaseID string, r io.Reader
 		return BackupManifest{}, err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	enc, err := zstd.NewWriter(tmp)
+	var output io.Writer = tmp
+	if quota != nil {
+		output = quotaWriter{Writer: tmp, quota: quota}
+	}
+	enc, err := zstd.NewWriter(output)
 	if err != nil {
 		_ = tmp.Close()
 		return BackupManifest{}, err
@@ -179,6 +187,9 @@ func (s *LocalStore) PutBackup(_ context.Context, databaseID string, r io.Reader
 	manifest.ID, manifest.Bytes = id, n
 	raw, err := json.Marshal(manifest)
 	if err != nil {
+		return BackupManifest{}, err
+	}
+	if err := quota.reserve(int64(len(raw))); err != nil {
 		return BackupManifest{}, err
 	}
 	if err := writeFileSync(filepath.Join(dir, id+".json"), raw); err != nil {
@@ -305,30 +316,37 @@ type decodeCloser struct {
 func (d *decodeCloser) Read(p []byte) (int, error) { return d.dec.Read(p) }
 func (d *decodeCloser) Close() error               { d.dec.Close(); return d.f.Close() }
 
-// backupStopTime reads the stop time from the backup history file the
-// archive received at pg_backup_stop: recovery is consistent only past it.
-// wal reads the history file (a TieredStore falls back to the remote).
-func backupStopTime(ctx context.Context, wal Store, databaseID string, m BackupManifest) (time.Time, error) {
+// readBackupHistory opens the history file PostgreSQL archived at backup end.
+func readBackupHistory(ctx context.Context, wal walReader, databaseID string, m BackupManifest) ([]byte, error) {
 	parts := strings.SplitN(m.StartLSN, "/", 2)
 	if len(parts) != 2 {
-		return time.Time{}, errors.New("dbarchive: bad start lsn")
+		return nil, errors.New("dbarchive: bad start lsn")
 	}
 	// The history file is <start wal>.<offset within the segment>.backup;
 	// database VMs use PostgreSQL's default 16 MiB segments.
 	var lo uint64
 	if _, err := fmt.Sscanf(parts[1], "%X", &lo); err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
 	name := fmt.Sprintf("%s.%08X.backup", m.StartWAL, lo%(16<<20))
 	rc, _, err := wal.OpenWAL(ctx, databaseID, name)
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
 	defer func() { _ = rc.Close() }()
-	body, err := io.ReadAll(io.LimitReader(rc, 64<<10))
+	return io.ReadAll(io.LimitReader(rc, 64<<10))
+}
+
+// backupStopTime reports when the backup reached consistency for recovery.
+func backupStopTime(ctx context.Context, wal walReader, databaseID string, m BackupManifest) (time.Time, error) {
+	body, err := readBackupHistory(ctx, wal, databaseID, m)
 	if err != nil {
 		return time.Time{}, err
 	}
+	return backupHistoryStopTime(body)
+}
+
+func backupHistoryStopTime(body []byte) (time.Time, error) {
 	g := regexp.MustCompile(`(?m)^STOP TIME: (.+)$`).FindStringSubmatch(string(body))
 	if g == nil {
 		return time.Time{}, errors.New("dbarchive: backup history has no stop time")
@@ -347,7 +365,7 @@ func (s *LocalStore) SelectBackup(ctx context.Context, wal Store, databaseID str
 }
 
 // selectBackup picks from backups (oldest first).
-func selectBackup(ctx context.Context, wal Store, databaseID string, target time.Time, backups []BackupManifest) (BackupManifest, error) {
+func selectBackup(ctx context.Context, wal walReader, databaseID string, target time.Time, backups []BackupManifest) (BackupManifest, error) {
 	for i := len(backups) - 1; i >= 0; i-- {
 		stop, err := backupStopTime(ctx, wal, databaseID, backups[i])
 		if err == nil && !stop.After(target) {
@@ -355,6 +373,10 @@ func selectBackup(ctx context.Context, wal Store, databaseID string, target time
 		}
 	}
 	return BackupManifest{}, ErrNotFound
+}
+
+type walReader interface {
+	OpenWAL(context.Context, string, string) (io.ReadCloser, int64, error)
 }
 
 func writeFileSync(path string, body []byte) error {

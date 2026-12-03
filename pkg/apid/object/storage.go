@@ -181,7 +181,16 @@ func (s *Service) providerRefusingCredentials() bool {
 type BucketView = api.ObjectBucket
 
 func viewBucket(b state.ObjectBucket) BucketView {
-	return BucketView{ID: b.ID, Name: b.Name, Scope: b.Scope, Region: b.Region, State: b.State, Public: b.PublicRead, ServeAt: b.ServeAt, CreatedAt: b.CreatedAt}
+	return BucketView{ID: b.ID, Name: b.Name, Scope: b.Scope, Region: b.Region, State: b.State, Public: b.PublicRead, ServeAt: b.ServeAt, CreatedAt: b.CreatedAt, Retry: bucketRetry(b)}
+}
+
+// bucketRetry explains a create or delete that failed and is being retried.
+// A fresh claim clears last_error_code, so only a recorded failure shows.
+func bucketRetry(b state.ObjectBucket) *api.ObjectBucketRetry {
+	if b.State != "provisioning" && b.State != "deleting" || b.LastErrorCode == "" {
+		return nil
+	}
+	return &api.ObjectBucketRetry{Reason: b.LastErrorCode, Detail: api.ObjectBucketRetryDetail(b.LastErrorCode), Attempts: b.AttemptCount, RetryAt: b.RetryAt.UTC()}
 }
 
 // ErrObjectStorageDisabled marks the operator gate: the installation has
@@ -205,6 +214,10 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 503, "object_storage_checkpoint_active", "Bucket writes are temporarily paused for checkpoint capture."
 	case errors.Is(err, state.ErrObjectUsageStale):
 		status, code, detail = 503, "object_storage_usage_stale", "Storage accounting is not configured or usage data is stale; new provider requests and transfer authorizations are blocked."
+	case errors.Is(err, objectstorage.ErrObjectLockRequiresNewBucket):
+		status, code, detail = 409, "object_lock_requires_new_bucket", "This bucket's storage accepts Object Lock only when a bucket is created, and this bucket was created without it. Create a new bucket with Object Lock (`object_lock: true`, `gregale add bucket --object-lock`) and move the objects there."
+	case errors.Is(err, objectstorage.ErrObjectLockPlan):
+		status, code, detail = 403, "object_lock_plan_limit", "The bucket owner's plan does not include this much Object Lock protection: Free includes none, Hobby 90 days, Pro 1 year and Scale 7 years of retention. Choose a shorter retention or upgrade the plan."
 	case errors.Is(err, state.ErrObjectBudget):
 		status, code, detail = 402, "object_storage_budget_reached", "The object storage safety budget has been reached; new provider requests and transfer authorizations are blocked."
 	case errors.Is(err, state.ErrObjectStorageRegionFull):
@@ -214,7 +227,7 @@ func BucketProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, objectstorage.ErrNotFound):
 		status, code, detail = 404, "object_storage_not_found", "Bucket or object not found."
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
-		status, code, detail = 412, "object_storage_precondition_failed", "The completion condition was not satisfied."
+		status, code, detail = 412, "object_storage_precondition_failed", "The object no longer matches the requested condition."
 	case errors.Is(err, objectstorage.ErrConditionalConflict):
 		status, code, detail = 409, "object_storage_conditional_conflict", "Start a new multipart upload after a conflicting write."
 	case errors.Is(err, objectstorage.ErrConditionalNotFound):
@@ -227,15 +240,36 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 501, "object_storage_unsupported", "This object storage operation is not supported by the selected provider."
 	case errors.Is(err, objectstorage.ErrNotEmpty):
 		status, code, detail = 409, "bucket_not_empty", "Empty the bucket, including any versions, before deleting it."
+	case errors.Is(err, state.ErrObjectBucketTransition):
+		status, code, detail = 503, "object_storage_bucket_transition", "The bucket is finishing a versioning or capacity inventory; retry after the Retry-After delay."
+		w.Header().Set("Retry-After", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds))
+	case errors.Is(err, state.ErrObjectBucketBusy):
+		status, code, detail = 503, "object_storage_busy", "Other work on this object has not settled yet; retry after the Retry-After delay."
+		w.Header().Set("Retry-After", "1")
+	case errors.Is(err, state.ErrObjectMultipartResumeMismatch):
+		status, code, detail = 409, "object_multipart_resume_mismatch", "Choose the original file for this upload. To upload a different file, abort the unfinished session first."
+	case errors.Is(err, errMultipartChecksumMismatch):
+		status, code, detail = 409, "object_multipart_checksum_mismatch", "Storage could not verify the selected parts. Check the unfinished upload before completing it again."
 	case errors.Is(err, state.ErrConflict), errors.Is(err, objectstorage.ErrConflict):
 		status, code, detail = 409, "object_storage_conflict", "Bucket is busy, conflicts with this request, or the bucket limit was reached."
 	}
 	problem := api.NewProblem(status, code, http.StatusText(status), detail)
 	var limit *state.ObjectStorageLimitError
 	if errors.As(err, &limit) {
-		problem.Limit, problem.Observed = &limit.Limit, &limit.Observed
+		problem.Limit, problem.Observed, problem.LimitKind = &limit.Limit, &limit.Observed, limit.Kind
 		problem.Detail = detail + " Limit: " + limit.Kind + "."
 		problem.DocsURL = api.ObjectStorageLimitsDocsURL
+	}
+	if errors.Is(err, objectstorage.ErrNotEmpty) {
+		// The refusal named no way to empty the bucket, and the CLI has no
+		// one-step empty (prod hunt r25).
+		problem.Hint = "List what it holds with gregale bucket version list APP BUCKET_ID, delete each object with gregale bucket deletion create APP BUCKET_ID KEY REQUEST_UUID (retained versions with gregale bucket version delete), then delete the bucket again."
+	}
+	if errors.Is(err, ErrObjectStorageDisabled) {
+		// Without its own hint the CLI's 5xx fallback said "check Gregale's
+		// service status … before retrying a deploy" for a feature the
+		// installation does not run (prod hunt 2026-11-21).
+		problem.Hint = "Object storage is not enabled on this Gregale installation; retrying will not help. Ask its operator to enable it."
 	}
 	api.WriteProblem(w, problem)
 }
@@ -287,7 +321,15 @@ func (s *Service) ListBuckets(w http.ResponseWriter, r *http.Request, acct state
 	}
 	items := make([]BucketView, 0, len(buckets))
 	for _, b := range buckets {
-		items = append(items, viewBucket(b))
+		view := viewBucket(b)
+		backend := s.controlBucketBackend(b)
+		view.ConditionalMultipart = backend.ConditionalMultipart
+		view.MultipartChecksumSHA256 = backend.MultipartChecksumSHA256
+		view.SignedPutChecksumSHA256 = backend.SignedPutChecksumSHA256
+		view.VerifiedDownloadSHA256 = backend.VerifiedDownloadSHA256
+		view.VerifiedMultipartDownloadSHA256 = backend.VerifiedMultipartDownloadSHA256
+		view.ResumableVerifiedDownloads = backend.ResumableVerifiedDownloads
+		items = append(items, view)
 	}
 	httpkit.WriteJSON(w, 200, s.objectBucketCatalog(items))
 }
@@ -328,11 +370,21 @@ type CreateBucketRequest struct {
 	Region  string `json:"region"`
 	Public  bool   `json:"public"`
 	ServeAt string `json:"serve_at"`
+	// ObjectLock asks for a bucket created with Object Lock. Some providers
+	// accept Object Lock only at creation (ADR-20261119065000). The bucket
+	// is permanently versioned.
+	ObjectLock bool `json:"object_lock,omitempty"`
 }
 
 func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, st, ok := s.bucketStore(w, r, acct)
 	if !ok {
+		return
+	}
+	// A PR preview runs unreviewed code and is torn down with its pull
+	// request; a bucket on it would outlive it (ADR-20261105090226).
+	if state.IsPRPreviewApp(app) {
+		api.WriteProblem(w, api.ErrPRPreviewResourceUnsupported("object storage buckets"))
 		return
 	}
 	var req CreateBucketRequest
@@ -351,8 +403,29 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 		BucketProblem(w, ErrObjectStorageDisabled)
 		return
 	}
+	// A bucket's bindings are delivered as secrets in its scope, so a project
+	// app's "production" bucket lives in the lane production is served from,
+	// Only a serving deployment decides: before the first deploy a bucket
+	// keeps the scope it names, since the bucket is not a value the clone
+	// fallback (ProjectEnvironmentCloneValueScope) could see.
+	if app.ProjectID != "" && req.Scope == "production" {
+		serving, err := state.ResolveProductionDeployment(r.Context(), s.Host.Store(), app.ID)
+		switch {
+		case err == nil && serving.Scope == "":
+			req.Scope = api.DefaultEnvScope
+		case err == nil:
+			req.Scope = serving.Scope
+		case !errors.Is(err, state.ErrNotFound):
+			api.WriteProblem(w, api.ErrCapacity("could not resolve the production environment's scope"))
+			return
+		}
+	}
 	if s.providerRefusingCredentials() {
 		BucketProblem(w, ErrObjectStorageProviderRefused)
+		return
+	}
+	if req.ObjectLock && !s.objectLockCreationCapable(req.Region) {
+		BucketProblem(w, objectstorage.ErrUnsupported)
 		return
 	}
 	if req.Public && !s.Host.ObjectStorage().Accounting.Valid() {
@@ -377,10 +450,33 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	b, err = s.ProvisionBucket(r.Context(), st, b)
 	if err != nil {
+		if pending, ok := s.provisioningRetry(r.Context(), st, b, err); ok {
+			httpkit.WriteJSON(w, http.StatusAccepted, viewBucket(pending))
+			return
+		}
 		BucketProblem(w, err)
 		return
 	}
 	httpkit.WriteJSON(w, 201, viewBucket(b))
+}
+
+// provisioningRetry reports a bucket whose first provider attempt failed
+// temporarily and is scheduled for retry. The bucket exists and will become
+// ready, so the request is accepted and the client waits for it, as for any
+// provisioning bucket. Answering 503 made `gregale add bucket` exit before
+// attaching its binding, although the bucket was ready 30 s later (Hunt 33
+// H33-22).
+func (s *Service) provisioningRetry(ctx context.Context, st state.ObjectBucketStore, b state.ObjectBucket, cause error) (state.ObjectBucket, bool) {
+	if code, _ := ObjectRetryPolicy(cause, b.AttemptCount); code != "temporary" {
+		return b, false
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	current, err := st.GetObjectBucket(readCtx, b.AccountID, b.AppID, b.ID)
+	if err != nil || current.State != "provisioning" {
+		return b, false
+	}
+	return current, true
 }
 
 func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore, account, app string, req CreateBucketRequest) (state.ObjectBucket, error) {
@@ -391,12 +487,19 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 		return state.ObjectBucket{}, err
 	}
 	for _, old := range items {
-		if old.Name == req.Name && old.Scope == req.Scope {
+		// A deleted bucket frees its name (object_buckets_name_idx skips
+		// deleted rows); matching it refused every re-create with a conflict.
+		if old.Name == req.Name && old.Scope == req.Scope && old.State != "deleted" {
 			if req.Region != "" && old.Region != req.Region {
 				return old, state.ErrConflict
 			}
 			if old.PublicRead != req.Public || old.ServeAt != req.ServeAt {
 				return old, state.ErrConflict
+			}
+			if req.ObjectLock {
+				if locked, err := objectLockRequired(ctx, st, old); err != nil || !locked {
+					return old, errors.Join(state.ErrConflict, err)
+				}
 			}
 			return old, nil
 		}
@@ -409,23 +512,33 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 	if req.Region == "" {
 		req.Region = s.Host.ObjectStorage().DefaultRegion
 	}
+	id := uuid.NewString()
+	want := state.ObjectBucket{ID: id, AccountID: account, AppID: app, Name: req.Name, Scope: req.Scope, Region: req.Region, PhysicalName: objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""), PublicRead: req.Public, ServeAt: req.ServeAt, ObjectLockAtCreation: req.ObjectLock}
+	return s.ReserveRegionBucket(ctx, st, want)
+}
+
+// ReserveRegionBucket reserves want in its region the way a customer's new
+// bucket is reserved: on the region's placement pool when its backends have
+// bucket ceilings (ADR-20261029174627), else on the region's default
+// backend. Environment branch buckets (ADR-20261031193635) use it too, so
+// they never bypass a backend's ceiling.
+func (s *Service) ReserveRegionBucket(ctx context.Context, st state.ObjectBucketStore, want state.ObjectBucket) (state.ObjectBucket, error) {
 	if !s.Host.ObjectStorage().CanProvisionAllRegions() {
 		return state.ObjectBucket{}, state.ErrObjectUsageStale
 	}
-	id := uuid.NewString()
-	want := state.ObjectBucket{ID: id, AccountID: account, AppID: app, Name: req.Name, Scope: req.Scope, Region: req.Region, PhysicalName: objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""), PublicRead: req.Public, ServeAt: req.ServeAt}
 	var b state.ObjectBucket
-	if s.Host.ObjectStorage().PlacementLimited(req.Region) {
+	var err error
+	if s.Host.ObjectStorage().PlacementLimited(want.Region) {
 		b, err = s.reservePlacedBucket(ctx, st, want)
 	} else {
 		var backend objectstorage.Backend
-		if backend, err = s.Host.ObjectStorage().Default(req.Region); err != nil {
+		if backend, err = s.Host.ObjectStorage().Default(want.Region); err != nil {
 			return state.ObjectBucket{}, err
 		}
 		want.BackendID, want.BackendFingerprint = backend.ID, backend.Fingerprint
 		b, err = st.ReserveObjectBucket(ctx, want, s.Host.ObjectStorage().MaxBucketsPerApp)
 	}
-	if err == nil && b.Region != req.Region {
+	if err == nil && b.Region != want.Region {
 		return b, state.ErrConflict
 	}
 	return b, err
@@ -612,6 +725,14 @@ func (s *Service) ListBucketObjects(w http.ResponseWriter, r *http.Request, acct
 	}
 	if err != nil || limit < 1 || limit > 1000 || len(prefix) > 1024 || !utf8.ValidString(prefix) || len(cursor) > 8192 {
 		BucketProblem(w, objectstorage.ErrInvalid)
+		return
+	}
+	if page, handled, err := s.listOverlayBucketObjects(r.Context(), b, provider, prefix, cursor, int32(limit)); handled {
+		if err != nil {
+			BucketProblem(w, err)
+			return
+		}
+		httpkit.WriteJSON(w, 200, page)
 		return
 	}
 	if err := s.CustomerObjectRequestRecorder(b)(r.Context()); err != nil {

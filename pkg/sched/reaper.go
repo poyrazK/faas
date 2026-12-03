@@ -47,6 +47,10 @@ type InstanceInfo struct {
 	SidecarMBs  []int
 	LastRequest time.Time
 	Started     time.Time
+	// ProbeWakeDoneAt is when the unbilled baseline health probe that woke
+	// this instance finished (ADR-20261116120000 §3); zero when no recent
+	// probe woke it. See probe_wake_park.go.
+	ProbeWakeDoneAt time.Time
 	// EvictionPriority (issue #475) is the per-app tier, sourced from
 	// apps.eviction_priority at the loop tick. 'best_effort' (default
 	// for every pre-#475 row) keeps the pre-#475 LRU-by-last_request_at
@@ -61,7 +65,10 @@ type InstanceInfo struct {
 	// (the "idle-still-park" guarantee).
 	EvictionPriority string
 	IdleTimeoutS     int // app-configured; 0 => type default (Limits.DefaultIdleTimeoutS)
-	AppType          string
+	// ManagedCache marks a managed Redis cache, whose idle timeout follows
+	// the cache bounds instead of the plan's (idleTimeoutS).
+	ManagedCache bool
+	AppType      string
 	// NodeID is the compute_node the instance lives on
 	// (issue #97 / ADR-025 axis 3). Informational today: the
 	// reaper's selectors (ReapIdle, SelectEvictions) work on the
@@ -184,6 +191,13 @@ type InstanceInfo struct {
 	// pkg/meter sampler also skips these rows so the customer is
 	// never billed for the shadow VM.
 	Mode string
+	// IdleLadderLevel is the idle ladder level vmmd reported for the
+	// instance in a fresh sample, 0 when none (ADR-20261107122928).
+	IdleLadderLevel int
+	// IdleLadderHold is true when schedd's idle_ladder_idle_out is on and
+	// the quiet_pause_unbilled flag releases the app's account: the ladder
+	// then owns the idle period of an instance vmmd holds paused.
+	IdleLadderHold bool
 }
 
 func (i InstanceInfo) admissionMB() int {
@@ -196,6 +210,15 @@ func (i InstanceInfo) admissionMB() int {
 // spec §4.3).
 func EffectiveIdleTimeoutS(plan api.Plan, appType string, configured int) int {
 	return api.MustLimitsFor(plan).EffectiveIdleTimeoutS(appType, configured)
+}
+
+// idleTimeoutS is the instance's idle timeout in seconds: the cache bounds
+// for a managed cache, EffectiveIdleTimeoutS for everything else.
+func (i InstanceInfo) idleTimeoutS() int {
+	if i.ManagedCache {
+		return api.ManagedValkeyEffectiveIdleTimeoutS(i.IdleTimeoutS)
+	}
+	return EffectiveIdleTimeoutS(i.Plan, i.AppType, i.IdleTimeoutS)
 }
 
 // idleReference returns the safest timestamp for idle decisions. The database
@@ -233,6 +256,10 @@ func ReapEarlyFreeze(now time.Time, instances []InstanceInfo, quiet time.Duratio
 		if in.InflightRequests > 0 || in.OpenConns > 0 || in.TailCount > 0 {
 			continue
 		}
+		// ADR-20261107122928: the ladder owns this idle period in vmmd.
+		if in.idleLadderHeld() {
+			continue
+		}
 		if anchor := scaleInCooldownAnchor(in); anchor != nil && in.ScaleInCooldownS > 0 && now.Sub(*anchor) < time.Duration(in.ScaleInCooldownS)*time.Second {
 			continue
 		}
@@ -241,7 +268,7 @@ func ReapEarlyFreeze(now time.Time, instances []InstanceInfo, quiet time.Duratio
 			continue
 		}
 		idle := now.Sub(last)
-		timeout := time.Duration(EffectiveIdleTimeoutS(in.Plan, in.AppType, in.IdleTimeoutS)) * time.Second
+		timeout := time.Duration(in.idleTimeoutS()) * time.Second
 		if idle < quiet || idle >= timeout {
 			continue
 		}
@@ -432,7 +459,7 @@ func ReapIdle(now time.Time, instances []InstanceInfo, metrics *wire.OpsMetrics,
 		// customer's work and emits a false idle_timeout
 		// lifecycle_failure_reason.
 		switch state.InstanceMode(in.Mode) {
-		case state.InstanceModeWorker, state.InstanceModeService, state.InstanceModeJob, state.InstanceModeFork:
+		case state.InstanceModeWorker, state.InstanceModeService, state.InstanceModeJob, state.InstanceModeFork, state.InstanceModeRefresh:
 			continue
 		}
 		if in.State == state.StateRunning {
@@ -444,9 +471,14 @@ func ReapIdle(now time.Time, instances []InstanceInfo, metrics *wire.OpsMetrics,
 		if in.InflightRequests > 0 {
 			continue
 		}
+		// An instance only a baseline health probe woke parks once the
+		// probe is done (ADR-20261116120000 §3). Its open flows are the
+		// gateway's keep-alive connections, not customer work: a customer
+		// request would have moved its last request past the probe.
+		probeIdle := in.probeOnlyIdle(now)
 		// G7: an app with open TCP flows is active. Wins over stale
 		// LastRequest so a parked app mid-WebSocket isn't reaped.
-		if in.OpenConns > 0 {
+		if in.OpenConns > 0 && !probeIdle {
 			continue
 		}
 		// Issue #667 / ADR-078: an instance with active waitUntil
@@ -466,8 +498,8 @@ func ReapIdle(now time.Time, instances []InstanceInfo, metrics *wire.OpsMetrics,
 			// this is safer than interpreting unknown age as stale.
 			continue
 		}
-		timeout := time.Duration(EffectiveIdleTimeoutS(in.Plan, in.AppType, in.IdleTimeoutS)) * time.Second
-		if now.Sub(lastActivity) > timeout {
+		// ADR-20261107122928: an instance the ladder holds parks at L5.
+		if now.Sub(lastActivity) > in.idleTimeout() || probeIdle {
 			if in.State == state.StateWarm {
 				g.warmCands = append(g.warmCands, in)
 			} else {
@@ -654,7 +686,7 @@ func ReapAggressive(now time.Time, snapshot []InstanceInfo, desiredByApp map[str
 		// job-mode runs are bounded by JobMaxRuntimeS, not the
 		// reaper; scale-in mid-job loses the customer's work.
 		switch state.InstanceMode(in.Mode) {
-		case state.InstanceModeWorker, state.InstanceModeService, state.InstanceModeJob, state.InstanceModeFork:
+		case state.InstanceModeWorker, state.InstanceModeService, state.InstanceModeJob, state.InstanceModeFork, state.InstanceModeRefresh:
 			continue
 		}
 		g, ok := byApp[groupKey]
@@ -887,7 +919,10 @@ func evictionCandidates(now time.Time, instances []InstanceInfo) []InstanceInfo 
 	// through to the !reserved branch on both sides, preserving the
 	// historical LRU behaviour bit-for-bit.
 	sort.Slice(cands, func(a, b int) bool {
-		af, bf := cands[a].State == state.StateFrozen, cands[b].State == state.StateFrozen
+		// ADR-20261107122928: an instance the idle ladder holds past its
+		// idle timeout is idle residency like a frozen one, and goes with it.
+		af := cands[a].State == state.StateFrozen || cands[a].idleLadderSurplus(now)
+		bf := cands[b].State == state.StateFrozen || cands[b].idleLadderSurplus(now)
 		if af != bf {
 			return af // frozen first
 		}

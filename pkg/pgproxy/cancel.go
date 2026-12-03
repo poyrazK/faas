@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgproto3"
+
+	"github.com/onebox-faas/faas/pkg/dbquerycontrol"
 )
 
 // Query cancellation (ADR-1027). A client cancels its running query on a
@@ -50,9 +52,10 @@ type canceler interface {
 // backendKey reaches one PostgreSQL backend: the node's vmmd and the key
 // the backend sent at login.
 type backendKey struct {
-	target, databaseID string
-	pid                uint32
-	secret             []byte
+	target     Backend
+	databaseID string
+	pid        uint32
+	secret     []byte
 }
 
 // directCanceler cancels a direct session's backend.
@@ -67,9 +70,11 @@ func (d directCanceler) cancel(ctx context.Context) error { return d.p.cancelBac
 // returns a server only under mu, so a cancel in flight finishes before
 // the server can run another client's transaction.
 type pooledCanceler struct {
-	p   *Proxy
-	mu  sync.Mutex
-	srv *serverConn
+	p               *Proxy
+	mu              sync.Mutex
+	srv             *serverConn
+	applicationName string
+	activeQuery     dbquerycontrol.Target
 }
 
 func (c *pooledCanceler) cancel(ctx context.Context) error {
@@ -83,6 +88,7 @@ func (c *pooledCanceler) cancel(ctx context.Context) error {
 
 func (c *pooledCanceler) hold(srv *serverConn) {
 	c.mu.Lock()
+	c.endQueryLocked()
 	c.srv = srv
 	c.mu.Unlock()
 }
@@ -152,7 +158,7 @@ func (p *Proxy) handleCancel(ctx context.Context, pid uint32, secret []byte, for
 // session stream and waits for PostgreSQL to close it, by which time the
 // backend has been signalled. It never wakes a database.
 func (p *Proxy) cancelBackend(ctx context.Context, b backendKey) error {
-	if b.target == "" || len(b.secret) == 0 {
+	if b.target.Target == "" || len(b.secret) == 0 {
 		return fmt.Errorf("pgproxy: no backend key")
 	}
 	session, err := p.dialer.Dial(ctx, b.target, b.databaseID)

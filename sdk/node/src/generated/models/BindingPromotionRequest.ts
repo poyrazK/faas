@@ -8,6 +8,10 @@ import type { EventLossPromotionPolicy } from './EventLossPromotionPolicy.js';
  */
 export type BindingPromotionRequest = {
   event_loss_policy?: EventLossPromotionPolicy;
+  /**
+   * Discard an unused cache preparation for this deployment during promotion and let the saved refresh plan run.
+   */
+  use_regular_cache_refresh?: boolean;
   expected_serving_deployment_id?: string;
   /**
    * Positive Go duration; maximum age of passed verification evidence.

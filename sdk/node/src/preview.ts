@@ -13,11 +13,69 @@
 // sentinels + idempotency + SSE). Customers `import { ... } from
 // '@gregale/sdk-node'` and never touch `src/generated/` directly.
 //
-// The generated services call `OpenAPI.BASE/TOKEN/HEADERS` from
-// `src/generated/core/OpenAPI.ts` — the `FaaSClient` constructor
-// sets these once at construction time. Mutating methods receive a
-// fresh `Idempotency-Key` per logical call, preserved across retries, via
-// the fetch wrapper stack installed on `globalThis.fetch` (see `client.ts`).
+// createClient binds the full service surface to private configuration.
+// Static services and FaaSClient retain their legacy shared state.
+
+export { createClient, type GregaleClient } from './isolated-client-preview.js';
+export * from './files.js';
+export * from './file-pipelines.js';
+export * from './live-jobs.js';
+export * from './live-job-realtime.js';
+export {
+    LiveWorkInboxError, parseLiveWorkInboxSnapshot, watchWorkInbox, workInboxInvalidation, workInboxWatchTarget,
+    type LiveWorkInboxCode, type LiveWorkInboxOptions, type LiveWorkInboxSink, type LiveWorkInboxSnapshot,
+    type LiveWorkInboxSource, type WorkInboxInvalidation, type WorkInboxWatchTarget,
+} from './live-work-inbox.js';
+export * from './live-work-inbox-realtime.js';
+export * from './live-work-inbox-snapshot.js';
+export * from './live-job-bridge.js';
+export * from './job-pipelines.js';
+export * from './job-pipeline-client.js';
+export * from './job-pipeline-live.js';
+export type { ManagedFileBucket, FileHelpers } from './file-client.js';
+export { pathFileSource } from './file-client.js';
+export type { RequestOptions, ResponseInfo, ResponseObserver } from './request-options.js';
+export {
+  listTaskInbox, watchTaskInbox, McpTaskInboxError, type McpTaskInboxConnection,
+  type McpTaskInboxEntry, type McpTaskInboxPage, type McpTaskInboxStatus,
+  type McpTaskInboxListOptions, type McpTaskInboxWatchOptions, type McpTaskInboxFailureCode,
+} from './mcp-task-inbox.js';
+export {
+  getTaskInputReview, respondToReviewedTaskInput, McpTaskInputReviewError,
+  type McpTaskInputReviewConnection, type McpTaskInputReview, type McpTaskInputReviewOptions,
+  type McpTaskInputReviewFailureCode, type McpTaskReviewForm, type McpTaskReviewJSON, type McpTaskReviewJSONObject,
+  type McpTaskReviewAnswer, type McpTaskReviewAnswers, type McpTaskReviewOutcome,
+} from './mcp-task-input-review.js';
+export { createMcpTaskReviewFetch, McpTaskReviewNumber } from './mcp-task-review-json.js';
+export {
+  getMcpTask, waitForMcpTask, cancelMcpTask, McpTaskReadError, McpTaskCancellationError,
+  type McpTaskConnection, type McpTaskReadOptions, type McpTaskReadFailureCode,
+  type McpTaskCancellationConnection, type McpTaskCancellationOutcome, type McpTaskSnapshot, type McpTaskWaitResult,
+} from './mcp-task-result.js';
+export {
+  createMcpTaskSubmissionFetch, submitMcpTask, lookupMcpTaskBySubmissionKey, McpTaskSubmissionError,
+  type McpTaskArgument, type McpTaskArguments, type McpTaskSubmission, type McpTaskSubmissionOptions,
+  type McpTaskSubmissionConnection, type McpTaskSubmissionFailureCode, type McpTaskSubmissionOutcome,
+} from './mcp-task-submission.js';
+export {
+  createMcpTaskTransport, createMcpTaskReceiptTransport, submitMcpTaskWithReceipt, resumeMcpTaskFromReceipt, retryMcpTaskFromReceipt, McpTaskReceiptError,
+  type McpTaskReceiptConnection, type McpTaskReceiptFailureCode, type McpTaskReceiptSubmission,
+  type McpTaskReceiptSubmissionOutcome,
+} from './mcp-task-receipt.js';
+export {
+  watchMcpTask, watchMcpTasks, type McpTaskWatchConnection, type McpTaskWatchEvent, type McpTaskWatchOptions,
+} from './mcp-task-watch.js';
+export {
+  createMcpTaskGroup, getMcpTaskGroupResults, watchMcpTaskGroup, McpTaskGroupError,
+  type McpTaskGroupConnection, type McpTaskGroupEvent, type McpTaskGroupFailureCode, type McpTaskGroupResultEntry,
+  type McpTaskGroupWatchOptions,
+} from './mcp-task-group.js';
+export {
+  submitMcpTaskGroup, resumeMcpTaskGroupSubmission, continueMcpTaskGroupSubmission, type McpTaskGroupSubmissionEntry,
+} from './mcp-task-group-submission.js';
+export { stopMcpTaskGroup, type McpTaskGroupStopConnection, type McpTaskGroupStopEntry } from './mcp-task-group-stop.js';
+export { PaginationError, type PaginationOptions, type DeploymentPagination } from './deployment-pagination.js';
+export { WaiterError, type WaiterFailureCode, type WaiterOptions, type WaiterSnapshot, type WaiterProgress, type BuildWaitOptions, type DeploymentWaitOptions, type DeploymentWaiters } from './deployment-waiters.js';
 
 // Generated surface.
 export {
@@ -101,6 +159,7 @@ export {
   type ExecutionEvent,
   type ExecutionEventData,
   type ExecutionEventType,
+  type ExecutionHelpers,
   type RunExecutionOptions,
   type WatchExecutionOptions,
 } from './executions.js';
@@ -163,13 +222,17 @@ export {
 export {
   createGregaleFetch,
   currentGregaleRelease,
+  currentGregaleAsyncHop,
   currentGregaleRequestDeadline,
   gregaleReleaseMetaTag,
+  gregaleRequestTimeRemainingMs,
   withGregaleReleaseContext,
   withGregaleRequestContext,
   GREGALE_RELEASE_HEADER,
   GREGALE_REVISION_HEADER,
   GREGALE_REQUEST_DEADLINE_HEADER,
+  GREGALE_DEADLINE_MS_HEADER,
+  GREGALE_ASYNC_HOP_HEADER,
 } from './release-context.js';
 export { captureCrashSnapshot, CRASH_SNAPSHOT_ENDPOINT } from './crash-snapshots.js';
 export type { CrashSnapshotOptions, CrashSnapshotResult, CrashSnapshotStatus } from './crash-snapshots.js';
@@ -207,8 +270,13 @@ export {
   AI_TAGS_HEADER,
   AI_TRACE_HEADER,
   AI_CALL_HEADER,
+  AI_PROMPT_VERSION_HEADER,
   AIGatewayError,
   aiGatewayFeedback,
+  aiPrompt,
+  type AIPrompt,
+  type AIPromptResult,
+  type AIPromptRunOptions,
   aiGatewayHeaders,
   aiGatewayURL,
   isValidAIUserId,
@@ -227,8 +295,8 @@ export { createIssueReporter, type IssueContext, type IssueReporterOptions, type
 export { buildIssueSourceMapManifest, loadIssueSourceMapManifest, type IssueSourceMapManifestOptions } from './issue-source-map-manifest.js';
 export { createIssueContext, type IssueBreadcrumbEntry, type IssueContextSnapshot } from './issue-context.js';
 
-export { GregaleFlags, evaluateFlag, evaluateVariant, flagBucket, flagVariantBucket, flagSubjectBucket, flagSubjectVariantBucket, validFlagSubjectID, GREGALE_FLAG_EVIDENCE_HEADER, GREGALE_FLAG_CONTEXT_HEADER, GREGALE_FLAG_PROPAGATION_HEADER } from './flags.js';
-export type { FlagsBundle, FlagRule, VariantFlagRule, ProgressiveRollout, FeatureFlag, FlagDefinition, BooleanFeatureFlag, VariantFeatureFlag, WeightedVariant, BooleanFlagDecision, VariantFlagDecision, AnyFlagDecision, FlagDecision, FlagEvidence, VariantFlagEvidence, AnyFlagEvidence, FlagRequestHeaders, FlagDecisionOrigin, GregaleFlagsOptions } from './flags.js';
+export { GregaleFlags, evaluateFlag, evaluateVariant, flagBucket, flagVariantBucket, flagSubjectBucket, flagSubjectVariantBucket, validFlagSubjectID, validFlagAttributeValue, matchFlagConditions, GREGALE_FLAG_EVIDENCE_HEADER, GREGALE_FLAG_CONTEXT_HEADER, GREGALE_FLAG_PROPAGATION_HEADER, GREGALE_CLIENT_COUNTRY_HEADER, GREGALE_CLIENT_UA_FAMILY_HEADER, GREGALE_FLAG_KILLS_HEADER, parseFlagKills } from './flags.js';
+export type { FlagsBundle, FlagRule, VariantFlagRule, FlagCondition, FlagAttributes, ProgressiveRollout, FeatureFlag, FlagDefinition, BooleanFeatureFlag, VariantFeatureFlag, WeightedVariant, BooleanFlagDecision, VariantFlagDecision, AnyFlagDecision, FlagDecision, FlagEvidence, VariantFlagEvidence, AnyFlagEvidence, FlagRequestHeaders, FlagDecisionOrigin, GregaleFlagsOptions } from './flags.js';
 
 export { FlagsService } from './generated/services/FlagsService.js';
 
@@ -715,3 +783,91 @@ export { EventAcknowledgmentIntentRecoveryWorkerMetrics, recoverEventAcknowledgm
   type EventAcknowledgmentIntentRecoveryWorkerMetricsSnapshot } from './event-acknowledgment-intent-worker-metrics.js';
 export { formatEventAcknowledgmentIntentRecoveryWorkerMetrics,
   type EventAcknowledgmentIntentRecoveryWorkerPrometheusOptions } from './event-acknowledgment-intent-worker-prometheus.js';
+
+export { prepareExecutionFile, uploadPreparedExecutionFile, downloadExecutionFile, type PreparedExecutionFile } from './execution-files.js';
+
+export { watchExecutionEnvironment, type EnvironmentDiagnostic, type WatchEnvironmentOptions } from './execution-environments.js';
+
+export type { ExecutionPipelineOptions } from './generated/models/ExecutionPipelineOptions.js';
+export type { ExecutionRetryPolicy } from './generated/models/ExecutionRetryPolicy.js';
+export type { ExecutionTaskBatch } from './generated/models/ExecutionTaskBatch.js';
+export type { ExecutionTaskBatchItem } from './generated/models/ExecutionTaskBatchItem.js';
+export type { ExecutionPipelineResponse } from './generated/models/ExecutionPipelineResponse.js';
+export type { ExecutionPipelineStepResponse } from './generated/models/ExecutionPipelineStepResponse.js';
+export type { ExecutionPipelineAttemptResponse } from './generated/models/ExecutionPipelineAttemptResponse.js';
+
+export type { CreateManagedExecutionWorkflowRequest } from './generated/models/CreateManagedExecutionWorkflowRequest.js';
+export type { CreateManagedExecutionWorkflowStep } from './generated/models/CreateManagedExecutionWorkflowStep.js';
+export type { ManagedExecutionWorkflowResponse } from './generated/models/ManagedExecutionWorkflowResponse.js';
+export type { ManagedExecutionWorkflowArtifactInput } from './generated/models/ManagedExecutionWorkflowArtifactInput.js';
+
+export { watchExecutionPipeline, type PipelineProgressEvent, type WatchPipelineOptions } from './execution-pipeline-progress.js';
+
+export { Task, TaskRun, TaskExecutionError, TaskDeliveryError, TaskSubmissionError } from './task.js';
+export type { TaskOptions, TaskWaitOptions, TaskIntent, TaskDestination, TaskResult } from './task.js';
+
+export { SourceUploadError, parseSourceUploadCheckpoint, saveSourceUploadCheckpoint, loadSourceUploadCheckpoint, type SourceUploadCheckpoint, type SourceUploadOptions, type SourceUploadProgress, type SourceUploadStage, type SourceUploadCode, type SourceUploadInput, type SourceUploads } from './source-upload.js';
+export { inspectSource, prepareSource, SourcePreparationError, type SourcePreparationCode, type SourcePreparationOptions, type SourcePreparationProgress, type SourceIssue, type SourceEntry, type SourcePlan, type PreparedSource } from './source-preparation.js';
+export { SourceDeploymentError, loadSourceDeploymentState, parseSourceDeploymentState, type SourceDeploymentCode, type SourceDeploymentPhase, type SourceDeploymentArchive, type SourceDeploymentState, type SourceDeploymentProgress, type SourceDeploymentOptions, type SourceDeploymentPreparationOptions, type SourceDeploymentWaitOptions, type SourceDeploymentReleaseProgress, type SourceDeploymentInput, type SourceDeploymentResumeInput, type SourceDeploymentResult, type SourceDeployments } from './source-deployment.js';
+export { inspectProject, parseProjectPlan, validateProjectPlan, projectDeployOptions, ProjectInspectionError, type ProjectPlan, type ProjectInspectionOptions, type ProjectShape, type ProjectFramework, type ProjectIssue, type ProjectIssueCode, type ProjectInput, type ProjectSetting, type ProjectCandidate, type ProjectGeneratedFile, type ProjectBuild } from './project-inspection.js';
+
+export { parseReviewedProjectPlan, parseProjectApplicationState, loadProjectApplicationState, ProjectWorkflowError, type ReviewedProjectPlan, type ProjectPreviewInput, type ProjectPreviewOptions, type ProjectApplyOptions, type ProjectWorkflowOptions, type ProjectWorkflowCode, type ProjectWorkflowPhase, type ProjectWorkflowProgress, type ProjectApplicationState, type ProjectApplicationResult, type ProjectWorkloadOutcome, type ProjectWorkflows } from './project-workflows.js';
+export { parseProjectVerificationTarget, projectVerificationTarget, type VerificationOutcome, type VerificationCode, type VerificationWorkload, type ProjectVerificationTarget, type VerificationCheckResult, type VerificationCheckContext, type VerificationCheck, type VerificationCheckEvidence, type VerificationHealth, type VerificationTimeline, type VerificationWorkloadReport, type ProjectVerificationReport, type ProjectVerificationOptions, type ProjectVerification } from './project-verification.js';
+export { JobContract, JobError, prepareJobInput, readJobInput, decodeJobOutput, runLocalJobBatch, runJobTask, localJobStore, type JobCode, type JobSchema, type JobContractSpec, type JobInput, type JobInputBinding, type JobStore, type JobContext, type JobHandler, type JobArtifact, type LocalJobOutcome } from './job-runtime.js';
+export { parseJobCheckpoint, type JobCheckpoint, type JobProgress, type JobRunOptions, type JobSubmitOptions, type JobItemOutcome, type TypedJobRun, type TypedJob, type TypedJobs } from './typed-jobs.js';
+
+export { PipelineGateError, pipelineGateIntent, parsePipelineGateRecord, pipelineGateSchema, postgresPipelineGateStore, nativePipelineGateTransport, createPipelineGateService, type PipelineGateOptions, type PipelineGateStore, type PipelineGateTransport } from './pipeline-gates.js';
+export type * from './pipeline-gate-types.js';
+
+export { PipelineChildren, nativePipelineChildrenTransport, pipelineChildrenLiveSnapshot, type PipelineChild, type PipelineChildrenTransport } from './pipeline-children.js';
+export * from './pipeline-children-state.js';
+export type * from './pipeline-children-types.js';
+
+export { createEventPipeline, EventContract, EventPipelineError, eventPipelineIdentity, eventPipelineSchema, parseEventPipelineReceipt, postgresEventPipelineStore, type EventContractSpec, type EventPipeline, type EventPipelineDefinition, type EventPipelineDelivery, type PipelineEvent, type EventPipelineAction, type EventPipelineOutcome, type EventPipelineIntent, type EventPipelineReceipt, type EventPipelineStore } from './event-pipelines.js';
+
+export { createEventPublisher, createEventOutbox, eventOutboxSchema, withEventOutboxTransaction, EventOutboxError, type EventOutboxCode, type EventOutboxOptions, type EventPublicationOptions, type EventPublicationOutcome, type EventPublicationReceipt, type EventOutboxStatus, type EventOutboxOutcome, type EventOutboxRetryPolicy, type EventPublisherDefinition, type EventStageOptions, type TypedEventPublisher, type EventOutbox, type EventOutboxRecoveryOptions, type EventOutboxBatchOptions, type EventOutboxPool, type EventOutboxTransaction } from './event-outbox.js';
+
+export {definePipelineSchedule,createPipelineScheduleClient,PipelineScheduleError,type PipelineSchedule,type PipelineScheduleOptions,type PipelineScheduleCode,type PipelineScheduleClient,type PipelineScheduleAction,type PipelineScheduleHistory,type PipelineScheduleInspection,type PipelineSchedulePreview,type PipelineScheduleOccurrence,type PipelineScheduleReplayOutcome} from './pipeline-schedules.js';
+
+export {createStripeWebhookAdapter,stripeDeliveryContextFromHeaders,stripeReceiptId,stripeWebhookSchema,StripeWebhookError,type StripeWebhookCode,type StripeWebhookDefinition,type StripeWebhookAdapter,type StripeWebhookDelivery,type StripeDeliveryContext,type StripeWebhookEvent,type StripeWebhookAction,type StripeWebhookOptions,type StripeWebhookDecision,type StripeWebhookIgnoreReason,type StripeWebhookReceipt,type StripeWebhookOutcome} from './stripe-webhooks.js';
+
+export {definePipelineTool,PipelineToolError,postgresPipelineToolStore,pipelineToolSchema,pipelineToolIdentity,type PipelineTool,type PipelineToolDefinition,type PipelineToolRequest,type PipelineToolActor,type PipelineToolAction,type PipelineToolReceipt,type PipelineToolIntent,type PipelineToolStore,type PipelineToolStart,type PipelineToolResult,type PipelineToolStartMatch,type PipelineToolWithStartLookup,type PipelineToolWithResult,type PipelineToolStatus,type PipelineToolApproval,type PipelineToolCode} from './pipeline-tools.js';
+export type { PipelineStartPreview, PipelineStartPreviewPolicy } from "./pipeline-start-preview.js";
+export {createPipelineToolMCP,PipelineToolMCPError,type PipelineToolMCP,type PipelineToolMCPDescriptor,type PipelineToolMCPResult,type PipelineToolMCPWithResources} from './pipeline-tool-mcp.js';
+export type { PipelineOutputResource } from "./pipeline-output-resources.js";
+
+export {definePipelineCompensation,CompensationError,compensationContracts,postgresCompensationStore,pipelineCompensationSchema,type PipelineCompensation,type PipelineCompensationDefinition,type CompensationCommand,type CompensationOutcome,type CompensationTask,type CompensationInput,type CompensationResult,type CompensationPlan,type CompensationStore,type CompensationActor,type CompensationAction,type CompensationCode,type CompensationSource,type CompensationSourceStage} from './pipeline-compensations.js';
+export {createCompensationMCP} from './pipeline-compensation-mcp.js';
+
+export {defineOutboundAction,OutboundActionError,outboundActionContracts,outboundActionIdentity,parseOutboundActionRecord,postgresOutboundActionStore,outboundActionSchema,type OutboundAction,type OutboundActionDefinition,type OutboundActionProvider,type OutboundActionReader,type OutboundActionResponse,type OutboundActionActor,type OutboundActionIntent,type OutboundActionRecord,type OutboundActionStore,type OutboundActionRequest,type OutboundActionObservation,type OutboundActionReference,type OutboundActionReview,type OutboundActionView,type OutboundActionResult,type OutboundActionState,type OutboundActionOperation} from './outbound-actions.js';
+export {stripeRefundContract,stripeRefundActionProvider,type StripeRefundInput,type StripeRefundResult} from './stripe-refund-actions.js';
+export {createOutboundActionMCP} from './outbound-action-mcp.js';
+
+export {defineQueryTool,defineAuthorizedQueryTool,type AuthorizedQueryToolDefinition,defineQueryResource,QueryToolError,type QueryCode,type QueryActor,type QueryOptions,type QueryPageOptions,type QueryIterationOptions,type QueryPage,type QueryLoadPage,type QueryLoadContext,type QueryAuthorizedLoadContext,type QueryToolDefinition,type QueryTool,type QueryResourceLink,type QueryResourceDefinition,type QueryResource} from './query-tools.js';
+export {createQueryToolMCP,QueryMCPError,type QueryMCPResult,type QueryToolMCP} from './query-tool-mcp.js';
+
+export { createApplicationToolkit, ApplicationToolkitError, type ApplicationToolkit, type ApplicationToolkitWithWorkInbox, type ToolkitAccess, type ToolkitAdapter, type ToolkitMount, type WorkInboxFollowUp, type WorkInboxFollowUpOptions } from './application-toolkit.js';
+
+export { defineWorkInbox, outboundWorkInboxSource, pipelineWorkInboxSource, postgresWorkInboxStore, workInboxPosition, workInboxSchema, type WorkInboxKind, type WorkInboxState, type WorkInboxNextStep, type WorkInboxFilter, type WorkInbox, type WorkInboxEntry, type WorkInboxReference, type WorkInboxExactLookup, type WorkInboxCandidate, type WorkInboxSelector, type WorkInboxScan, type WorkInboxStore, type WorkInboxSource, type WorkInboxDefinition } from "./work-inbox.js";
+
+export * from "./pipeline-tasks.js";
+export { pipelineTaskHandoffSchema, postgresPipelineTaskHandoffStore, type PipelineTaskHandoff,
+  type PipelineTaskHandoffRecord, type PipelineTaskHandoffSettings, type PipelineTaskHandoffStore, type PipelineTaskHandoffView,
+  type PipelineTaskHandoffSummary, type PipelineTaskHandoffPage, type PipelineTaskHandoffSnapshot, type PipelineTaskHandoffCandidate,
+} from "./pipeline-task-handoffs.js";
+export type { PipelineTaskRecoveryPolicy, PipelineTaskRecoveryPreview, PipelineTaskRecoverySource } from "./pipeline-task-recovery.js";
+
+export { createPipelineTaskInputForm, type PipelineTaskInputForm, type PipelineTaskFormRequest } from "./pipeline-task-input.js";
+export {
+  createPipelineTaskClient, createPipelineTaskHandoffClient, createPipelineTaskApprovalClient, createPipelineTaskReviewerInbox, readPipelineTaskManifest, PipelineTaskClientError, type PipelineTaskCheckpoint,
+  type PipelineTaskClientCode, type PipelineTaskClientMethod, type PipelineTaskClientOptions,
+  type PipelineTaskObservation, type PipelineTaskReader, type PipelineTaskResource, type PipelineTaskTransport,
+  type PipelineTaskReviewerInboxPageOptions, type PipelineTaskReviewerInboxWatchOptions,
+} from "./pipeline-task-client.js";
+export { createPipelineTaskHttpTransport } from "./pipeline-task-http.js";
+export {
+  PIPELINE_TASK_MANIFEST_URI, parsePipelineTaskManifest, PipelineTaskManifestError,
+  type PipelineTaskManifest, type PipelineTaskManifestEntry, type PipelineTaskArtifactDescriptor, type PipelineTaskRevision,
+} from "./pipeline-task-manifest.js";
+
+export { createPipelineTaskApproval, type PipelineTaskApproval, type PipelineTaskApprovalChoice, type PipelineTaskApprovalView, type PipelineTaskApprovalReceipt } from "./pipeline-task-approvals.js";

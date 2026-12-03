@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -151,6 +152,11 @@ func workloadDiff(
 			continue
 		}
 		if _, ok := renamed[a.WorkloadName]; ok {
+			continue
+		}
+		// A function the repository no longer declares keeps its app; deleting
+		// it stays explicit (ADR-20261108160000 §2).
+		if a.Type == state.AppTypeFunction {
 			continue
 		}
 		removes = append(removes, Action{
@@ -295,6 +301,9 @@ func diffFieldsChanged(a state.App, w reposcan.Workload, startCmd string, availa
 	if a.Manifest.DockerfileBuild.SHA256() != w.DockerfileBuild.SHA256() {
 		changed = append(changed, "dockerfile_build")
 	}
+	if a.Manifest.BuildComposeContext != composeBuildContext(w) {
+		changed = append(changed, "build_compose_context")
+	}
 	if a.Manifest.BuildGoCommand != w.GoCommand {
 		changed = append(changed, "go_command")
 	}
@@ -360,6 +369,9 @@ func diffFieldsChanged(a state.App, w reposcan.Workload, startCmd string, availa
 	}
 	if internalPortsChanged(a.Manifest.Ports, w.InternalPorts) {
 		changed = append(changed, "internal_ports")
+	}
+	if !capgrant.Equal(a.Manifest.Uses, w.Uses) {
+		changed = append(changed, "uses")
 	}
 	return changed
 }
@@ -451,6 +463,7 @@ func DeriveScanSource(workloads []reposcan.Workload) state.ProjectScanSource {
 		{"render", state.ProjectScanSourceRender},
 		{"fly", state.ProjectScanSourceFly},
 		{"serverless", state.ProjectScanSourceServerless},
+		{"functions", state.ProjectScanSourceFunctions},
 	}
 	for _, candidate := range priority {
 		for _, workload := range workloads {
@@ -522,7 +535,7 @@ func tierRank(s state.ProjectScanSource) int {
 		return 8
 	case state.ProjectScanSourceFly:
 		return 8
-	case state.ProjectScanSourceServerless:
+	case state.ProjectScanSourceServerless, state.ProjectScanSourceFunctions:
 		return 8
 	case state.ProjectScanSourceProcfile:
 		return 6

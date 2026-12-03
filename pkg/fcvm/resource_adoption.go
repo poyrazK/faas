@@ -84,6 +84,11 @@ type resourceAdoption struct {
 	// Backing is the kernel, base and timer identity the guest booted with.
 	// A capture of the adopted guest needs it to be restorable.
 	Backing *BackingIdentity `json:"backing,omitempty"`
+	// DriveBase is the app layer key the guest's private drive was cloned
+	// from. A capture of the adopted guest uploads its drive as a delta
+	// against it (ADR-20261115213230); without it the whole drive goes up.
+	// Records written before it carry none.
+	DriveBase string `json:"drive_base,omitempty"`
 	// Bridge is the instance's bridge unit run (instance_bridge.go).
 	Bridge *resourceAdoptionBridge `json:"bridge,omitempty"`
 }
@@ -116,18 +121,33 @@ type resourceAdoptionInstance struct {
 	DeploymentID    string `json:"deployment_id,omitempty"`
 	Port            int    `json:"port,omitempty"`
 	HealthcheckPath string `json:"healthcheck_path,omitempty"`
+	// ProbeHost (ADR-20261119140000) keeps an adopted instance's liveness
+	// and readiness loops naming the app's public host after a vmmd restart.
+	// Records written before it carry none and keep the legacy probe.
+	ProbeHost string `json:"probe_host,omitempty"`
 	// HealthcheckGRPC selects gRPC readiness (main's health.v1 checks); later
 	// readers, such as rehearsal suspend, branch on it.
-	HealthcheckGRPC          bool            `json:"healthcheck_grpc,omitempty"`
-	ImageHealthcheckRequired bool            `json:"image_healthcheck_required,omitempty"`
-	StartupDeadlineS         int             `json:"startup_deadline_s,omitempty"`
-	ExecutionMode            string          `json:"execution_mode,omitempty"`
-	Runtime                  string          `json:"runtime,omitempty"`
-	WorkloadNames            []string        `json:"workload_names,omitempty"`
-	LivenessProbe            json.RawMessage `json:"liveness_probe,omitempty"`
-	ReadinessProbe           json.RawMessage `json:"readiness_probe,omitempty"`
-	QuietPauseAfterMs        int64           `json:"quiet_pause_after_ms,omitempty"`
-	FrameworkReadyAt         *time.Time      `json:"framework_ready_at,omitempty"`
+	HealthcheckGRPC bool `json:"healthcheck_grpc,omitempty"`
+	// HealthcheckGRPCService and RoutedPortRawTCP rebuild the plan-default
+	// liveness probe (ADR-079 amendment 1). Both are omitempty: an older
+	// vmmd refuses to adopt only an instance that carries one, and that
+	// instance is replaced.
+	HealthcheckGRPCService   string `json:"healthcheck_grpc_service,omitempty"`
+	RoutedPortRawTCP         bool   `json:"routed_port_raw_tcp,omitempty"`
+	ImageHealthcheckRequired bool   `json:"image_healthcheck_required,omitempty"`
+	StartupDeadlineS         int    `json:"startup_deadline_s,omitempty"`
+	// RequestConcurrency is the wake's per-instance request limit (0 = the
+	// plan's); without it an adopted guest falls back to the plan cap.
+	RequestConcurrency int             `json:"request_concurrency,omitempty"`
+	ExecutionMode      string          `json:"execution_mode,omitempty"`
+	Runtime            string          `json:"runtime,omitempty"`
+	WorkloadNames      []string        `json:"workload_names,omitempty"`
+	LivenessProbe      json.RawMessage `json:"liveness_probe,omitempty"`
+	ReadinessProbe     json.RawMessage `json:"readiness_probe,omitempty"`
+	QuietPauseAfterMs  int64           `json:"quiet_pause_after_ms,omitempty"`
+	IdleLadderEligible bool            `json:"idle_ladder_eligible,omitempty"`
+	IdleLadderGuarded  bool            `json:"idle_ladder_guarded_pause,omitempty"`
+	FrameworkReadyAt   *time.Time      `json:"framework_ready_at,omitempty"`
 	// WarmPaused is a resident warm-pool restore (Instance.Paused), claimed
 	// or not. WarmSpare is one not yet claimed: its pause must survive
 	// adoption, unlike a quiet pause, which is resumed.
@@ -208,11 +228,18 @@ type resourceAdoptionNetwork struct {
 	EgressAllowlist      []string `json:"egress_allowlist,omitempty"`
 	StaticEgressIP       string   `json:"static_egress_ip,omitempty"`
 	StaticEgressExcluded bool     `json:"static_egress_excluded,omitempty"`
-	StaticEgressBlocked  bool     `json:"static_egress_blocked,omitempty"`
+	// PrivateNetworkExcluded keeps an adopted branch instance off its app's
+	// private networks (ADR-20261031193635 section 6).
+	PrivateNetworkExcluded bool `json:"private_network_excluded,omitempty"`
+	StaticEgressBlocked    bool `json:"static_egress_blocked,omitempty"`
 	// RehearsalRunID is the run whose outbound containment the guest's
 	// network carries (ADR-20261017201005). Adoption refuses such a guest:
 	// the containment and the run's recorder are not rebuilt.
 	RehearsalRunID string `json:"rehearsal_run_id,omitempty"`
+	// EnvironmentBranchContained: the guest runs in a contained environment
+	// branch (ADR-20261031193635). Adoption refuses it: its branch database
+	// set and policy are not rebuilt.
+	EnvironmentBranchContained bool `json:"environment_branch_contained,omitempty"`
 	// EgressCircuits: the guest's netns carries ADR-570 egress-circuit sets.
 	// Adoption refuses such a guest: its circuit registration is not rebuilt.
 	EgressCircuits bool `json:"egress_circuits,omitempty"`
@@ -354,12 +381,13 @@ func (r resourceJournalRecord) validateAdoption() error {
 		return errors.New("invalid adoption memory.max")
 	}
 	in := a.Instance
-	for _, s := range []string{in.AppID, in.AccountID, in.DeploymentID, in.HealthcheckPath, in.ExecutionMode, in.Runtime, in.ObservedClass} {
+	for _, s := range []string{in.AppID, in.AccountID, in.DeploymentID, in.HealthcheckPath, in.ProbeHost, in.ExecutionMode, in.Runtime, in.ObservedClass} {
 		if !adoptionString(s) {
 			return errors.New("invalid adoption instance string")
 		}
 	}
-	if len(in.WorkloadNames) > adoptionMaxWorkloads || in.Port < 0 || in.Port > 65535 || in.StartupDeadlineS < 0 || in.QuietPauseAfterMs < 0 {
+	if len(in.WorkloadNames) > adoptionMaxWorkloads || in.Port < 0 || in.Port > 65535 || in.StartupDeadlineS < 0 || in.QuietPauseAfterMs < 0 ||
+		in.RequestConcurrency < 0 || in.RequestConcurrency > api.AppRequestConcurrencyBound {
 		return errors.New("invalid adoption instance configuration")
 	}
 	for _, name := range in.WorkloadNames {
@@ -408,6 +436,9 @@ func (r resourceJournalRecord) validateAdoption() error {
 	}
 	if b := a.Backing; b != nil && (!b.complete() || !adoptionString(b.Kernel) || !adoptionString(b.Base) || !adoptionString(b.Timer)) {
 		return errors.New("invalid adoption backing identity")
+	}
+	if !validAdoptionDriveBase(a.DriveBase) {
+		return errors.New("invalid adoption drive base")
 	}
 	if err := a.Bridge.validate(r.Lease); err != nil {
 		return err
@@ -498,15 +529,21 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			DeploymentID:             inst.DeploymentID,
 			Port:                     inst.Port,
 			HealthcheckPath:          inst.HealthcheckPath,
+			ProbeHost:                inst.ProbeHost,
 			HealthcheckGRPC:          inst.HealthcheckGRPC,
+			HealthcheckGRPCService:   inst.HealthcheckGRPCService,
+			RoutedPortRawTCP:         inst.RoutedPortRawTCP,
 			ImageHealthcheckRequired: inst.ImageHealthcheckRequired,
 			StartupDeadlineS:         inst.StartupDeadlineS,
+			RequestConcurrency:       inst.RequestConcurrency,
 			ExecutionMode:            inst.ExecutionMode,
 			Runtime:                  inst.Runtime,
 			WorkloadNames:            append([]string(nil), inst.WorkloadNames...),
 			LivenessProbe:            append(json.RawMessage(nil), inst.LivenessProbe...),
 			ReadinessProbe:           append(json.RawMessage(nil), inst.ReadinessProbe...),
 			QuietPauseAfterMs:        inst.QuietPauseAfter.Milliseconds(),
+			IdleLadderEligible:       inst.IdleLadderEligible,
+			IdleLadderGuarded:        inst.IdleLadderGuardedPause,
 			WarmPaused:               inst.Paused,
 			WarmSpare:                inst.warmSpare,
 			DevPatched:               inst.devPatched,
@@ -515,14 +552,16 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			ObservedClass:            inst.Characterization.ObservedClass,
 		},
 		Network: resourceAdoptionNetwork{
-			AllowlistHandleV4:      inst.AllowlistHandleV4,
-			AllowlistHandleV6:      inst.AllowlistHandleV6,
-			PrivateNetworkHandleV4: inst.PrivateNetworkHandleV4,
-			PrivateNetworkHandleV6: inst.PrivateNetworkHandleV6,
-			Private:                adoptionPrivateNetworkFor(inst.Net),
-			StaticEgressExcluded:   inst.StaticEgressExcluded,
-			RehearsalRunID:         inst.Net.RehearsalRunID,
-			EgressCircuits:         inst.Net.EgressCircuitEnabled,
+			AllowlistHandleV4:          inst.AllowlistHandleV4,
+			AllowlistHandleV6:          inst.AllowlistHandleV6,
+			PrivateNetworkHandleV4:     inst.PrivateNetworkHandleV4,
+			PrivateNetworkHandleV6:     inst.PrivateNetworkHandleV6,
+			Private:                    adoptionPrivateNetworkFor(inst.Net),
+			StaticEgressExcluded:       inst.StaticEgressExcluded,
+			PrivateNetworkExcluded:     inst.PrivateNetworkExcluded,
+			RehearsalRunID:             inst.Net.RehearsalRunID,
+			EnvironmentBranchContained: inst.Net.EnvironmentBranchContained,
+			EgressCircuits:             inst.Net.EgressCircuitEnabled,
 		},
 		Lifecycle: resourceAdoptionLifecycle{State: adoptionStateReady},
 	}
@@ -662,6 +701,25 @@ func (m *Manager) adoptionPolicyFor(instance, appID string, block *resourceAdopt
 		block.Backing = &b
 	}
 	m.backingMu.Unlock()
+	if k, ok := m.vmm.(driveBaseKeeper); ok && m.adoptionDriveBase {
+		// The field is optional: a key the block cannot carry costs only a
+		// whole-drive upload at the adopted guest's park, never adoption.
+		if key := k.driveBaseKey(instance); validAdoptionDriveBase(key) {
+			block.DriveBase = key
+		}
+	}
+}
+
+func validAdoptionDriveBase(key string) bool {
+	return adoptionString(key) && !strings.HasPrefix(key, "snap/")
+}
+
+// driveBaseKeeper is a VMM that records the layer each guest's private
+// drive was cloned from (JailerVMM). Adoption carries it across a vmmd
+// restart.
+type driveBaseKeeper interface {
+	driveBaseKey(instance string) string
+	setDriveBaseKey(instance, key string)
 }
 
 // fenceMemoryMaxFor is the memory.max newCgroupFence writes for l.
@@ -669,7 +727,7 @@ func fenceMemoryMaxFor(l Lease) string {
 	if l.IsBuilder {
 		return memoryMaxValue(api.BuilderMemoryMaxMB(l.MemoryMaxMiB))
 	}
-	return memoryMaxValue(api.BillableRAMMB(l.MemoryMaxMiB))
+	return memoryMaxValue(api.AppVMMemoryMaxMB(l.MemoryMaxMiB))
 }
 
 // adoptionWriter commits adoption blocks off the wake critical path. Marks

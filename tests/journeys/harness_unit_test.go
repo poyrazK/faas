@@ -3,10 +3,13 @@ package journeys
 import (
 	"errors"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/apid/inboundverify"
 )
 
 // These tests cover the harness itself and need no target. The runner
@@ -277,10 +280,13 @@ func TestHarnessIdempotentCommandRetriesOnlySafeCommands(t *testing.T) {
 		{"bucket", "list", "x"}, {"bucket", "delete", "x", "id", "--yes"}, {"add", "bucket", "b", "--app", "x"},
 		{"app", "label", "set", "x", "k=v"}, {"cron", "label", "unset", "id", "k"}, {"job", "label", "set", "j", "k=v"},
 		{"job", "list", "-l", "k"}, {"domain", "list", "-l", "k"},
+		{"event", "get", "--source", "s", "--id", "i"}, {"event", "subscription", "list", "x"},
+		{"event", "publish", "s", "t", "--data", "{}", "--id", "i"}, {"dlq", "list", "x"},
 	}
 	once := [][]string{
 		{"deploy", "--name", "x"}, {"rollback", "x"}, {"key", "create", "l"}, {"cron", "create"},
 		{"cron", "run", "id"}, {"app", "restore", "x"}, {"release", "wait", "x"}, {"add", "postgres", "--app", "x"}, {"job", "create", "j"}, {"job", "run", "j"}, {},
+		{"event", "publish", "s", "t", "--data", "{}"}, {"dlq", "replay", "x", "id"},
 	}
 	for _, args := range retry {
 		if !idempotentCommand(args) {
@@ -353,5 +359,27 @@ func TestHarnessStalePreviewsOnlyJourneyPreviews(t *testing.T) {
 	got := stalePreviews(apps, now.Add(-3*time.Hour), newRunID(now))
 	if len(got) != 1 || got[0] != "pr-3-e2ej-"+old+"-github" {
 		t.Fatalf("stalePreviews = %v", got)
+	}
+}
+
+// The journey's provider signers must produce deliveries Gregale verifies, or
+// TestInboundWebhookProviders would fail for the harness, not the product.
+func TestHarnessWebhookSignersVerify(t *testing.T) {
+	for _, p := range webhookProviders(t) {
+		d := p.sign(p.secret, "evt-1", []byte(`{"type":"journey.ping","action":"created"}`))
+		headers := http.Header{}
+		for k, v := range d.headers {
+			headers.Set(k, v)
+		}
+		if err := inboundverify.ValidateSecret(p.name, p.secret); err != nil {
+			t.Fatalf("%s secret: %v", p.name, err)
+		}
+		event, err := inboundverify.Verify(p.name, headers, d.body, []string{p.secret}, time.Now(), 5*time.Minute)
+		if err != nil || event.ID != "evt-1" {
+			t.Fatalf("%s: Verify = %+v, %v", p.name, event, err)
+		}
+		if _, err := inboundverify.Verify(p.name, headers, []byte(`{"type":"other"}`), []string{p.secret}, time.Now(), 5*time.Minute); err == nil {
+			t.Fatalf("%s: a changed body verified", p.name)
+		}
 	}
 }

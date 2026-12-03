@@ -17,16 +17,18 @@ import (
 )
 
 type testReportComparison struct {
-	Rehearsal      *testRehearsalIdentity    `json:"rehearsal,omitempty"`
-	BehaviorStatus string                    `json:"behavior_status,omitempty"`
-	ActionStatus   string                    `json:"action_status,omitempty"`
-	ObjectStatus   string                    `json:"object_status,omitempty"`
-	PostgresStatus string                    `json:"postgres_status,omitempty"`
-	Before         string                    `json:"before"`
-	After          string                    `json:"after"`
-	Summary        testReportComparisonStats `json:"summary"`
-	Runs           []testRunComparison       `json:"runs"`
-	Gate           *testComparisonGate       `json:"gate,omitempty"`
+	Efficiency           []testEfficiencyComparison      `json:"efficiency,omitempty"`
+	EfficiencyRegression []testEfficiencyRegressionCheck `json:"efficiency_regression,omitempty"`
+	Rehearsal            *testRehearsalIdentity          `json:"rehearsal,omitempty"`
+	BehaviorStatus       string                          `json:"behavior_status,omitempty"`
+	ActionStatus         string                          `json:"action_status,omitempty"`
+	ObjectStatus         string                          `json:"object_status,omitempty"`
+	PostgresStatus       string                          `json:"postgres_status,omitempty"`
+	Before               string                          `json:"before"`
+	After                string                          `json:"after"`
+	Summary              testReportComparisonStats       `json:"summary"`
+	Runs                 []testRunComparison             `json:"runs"`
+	Gate                 *testComparisonGate             `json:"gate,omitempty"`
 }
 
 type testReportComparisonStats struct {
@@ -214,36 +216,25 @@ func cmdTestCompare(args []string) int {
 		}
 		comparison.Gate = &gate
 	}
-	if *htmlPath != "" {
-		if err := writeTestComparisonHTML(*htmlPath, comparison); err != nil {
-			return printErr("Could not save HTML comparison", err)
-		}
-	}
-	if *markdownPath != "" {
-		if err := writeTestComparisonMarkdown(*markdownPath, comparison); err != nil {
-			return printErr("Could not save Markdown comparison", err)
-		}
-	}
-	if summaryPath != "" {
-		if err := appendTestComparisonGitHubSummary(summaryPath, comparison); err != nil {
-			return printErr("Could not update GitHub Actions summary", err)
-		}
-	}
+	outputErr := writeTestComparisonReports(comparison, *htmlPath, *markdownPath, summaryPath)
 	if jsonOutput {
 		if err := writeJSON(comparison); err != nil {
-			return printErr("Could not print report comparison", err)
+			outputErr = errors.Join(outputErr, fmt.Errorf("JSON stdout: %w", err))
 		}
 	} else {
 		printTestReportComparison(osStdout, comparison)
-		if *htmlPath != "" {
+		if *htmlPath != "" && outputErr == nil {
 			_, _ = fmt.Fprintf(osStdout, "HTML report: %s\n", *htmlPath)
 		}
-		if *markdownPath != "" {
+		if *markdownPath != "" && outputErr == nil {
 			_, _ = fmt.Fprintf(osStdout, "Markdown summary: %s\n", *markdownPath)
 		}
-		if summaryPath != "" {
+		if summaryPath != "" && outputErr == nil {
 			_, _ = fmt.Fprintln(osStdout, "GitHub Actions job summary updated")
 		}
+	}
+	if outputErr != nil {
+		return printErr("Could not save comparison reports", &exitErr{msg: outputErr.Error(), code: 1})
 	}
 	if comparison.Gate != nil && comparison.Gate.Status != "passed" {
 		return 1
@@ -261,6 +252,25 @@ func cmdTestCompare(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func writeTestComparisonReports(comparison testReportComparison, htmlPath, markdownPath, summaryPath string) error {
+	var outputErrors []error
+	for _, output := range []struct {
+		name, path string
+		write      func(string, testReportComparison) error
+	}{
+		{"HTML report", htmlPath, writeTestComparisonHTML},
+		{"Markdown report", markdownPath, writeTestComparisonMarkdown},
+		{"GitHub Actions summary", summaryPath, appendTestComparisonGitHubSummary},
+	} {
+		if output.path != "" {
+			if err := output.write(output.path, comparison); err != nil {
+				outputErrors = append(outputErrors, fmt.Errorf("%s: %w", output.name, err))
+			}
+		}
+	}
+	return errors.Join(outputErrors...)
 }
 
 func compareTestReports(beforeName, afterName string, before, after []testRunReceipt) (testReportComparison, error) {
@@ -608,6 +618,13 @@ func testLoadStepMetrics(step testLoadStepEvidence, after bool) []testMetricDelt
 }
 
 func printTestReportComparison(out io.Writer, comparison testReportComparison) {
+	printTestEfficiency(out, comparison.Efficiency)
+	if len(comparison.EfficiencyRegression) != 0 {
+		_, _ = fmt.Fprintln(out, "Advisory compute regression check")
+		for _, check := range comparison.EfficiencyRegression {
+			_, _ = fmt.Fprintln(out, "  "+check.Summary())
+		}
+	}
 	if r := comparison.Rehearsal; r != nil {
 		_, _ = fmt.Fprintf(out, "Rehearsal %s: %s\n  baseline %s\n  candidate %s\n  trusted manifest %s\n", r.ID, r.Status, r.Baseline.Commit, r.Candidate.Commit, r.ManifestSHA256)
 		if r.Error != "" || r.CleanupError != "" {
@@ -716,6 +733,8 @@ const testHTMLComparisonTemplate = `<!doctype html>
 <h2>Budget checks</h2><table><thead><tr><th>Run</th><th>Metric</th><th>Status</th><th>Earlier</th><th>Later</th><th>Limit</th><th>Earlier spread</th><th>Later spread</th><th>Reason</th></tr></thead><tbody>{{range .Gate.Checks}}<tr><td>{{.Run}}</td><td>{{.Metric}}</td><td>{{.Status}}</td><td>{{comparisonValue .Before .Unit}}</td><td>{{comparisonValue .After .Unit}}</td><td>{{comparisonValue .Limit .Unit}}</td><td>{{if .BeforeSpread}}{{comparisonValue .BeforeSpread .SpreadUnit}} ({{.BeforeRuns}} runs){{end}}</td><td>{{if .AfterSpread}}{{comparisonValue .AfterSpread .SpreadUnit}} ({{.AfterRuns}} runs){{end}}</td><td>{{.Reason}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="panel">Offline report diff. Metric changes are informational; pass <code>--budget</code> to enforce regression limits.</p>{{end}}
 <section class="summary"><div class="stat"><strong>{{.Summary.Matched}}</strong><span class="label">Matched runs</span></div><div class="stat"><strong>{{.Summary.Added}}</strong><span class="label">Added</span></div><div class="stat"><strong>{{.Summary.Removed}}</strong><span class="label">Removed</span></div><div class="stat"><strong>{{.Summary.StatusChanged}}</strong><span class="label">Status changes</span></div></section>
+{{if .Efficiency}}<h2>Release efficiency under the same staging load</h2><ul>{{range .Efficiency}}<li>{{.Pattern}} (attempt {{.Attempt}}) · {{.Summary}}</li>{{end}}</ul>{{end}}
+{{if .EfficiencyRegression}}<h2>Advisory compute regression check</h2><ul>{{range .EfficiencyRegression}}<li>{{.Summary}}</li>{{end}}</ul>{{end}}
 <h2>Run changes</h2><table><thead><tr><th>Run</th><th>Change</th><th>Earlier</th><th>Later</th><th>Duration</th></tr></thead><tbody>
 {{range .Runs}}<tr><td>{{.Key}}</td><td>{{.Change}}</td><td>{{if .BeforeStatus}}{{.BeforeStatus}}{{else}}—{{end}}{{if .BeforeBaselineStatus}} · baseline {{.BeforeBaselineStatus}}{{end}}</td><td>{{if .AfterStatus}}{{.AfterStatus}}{{else}}—{{end}}{{if .AfterBaselineStatus}} · baseline {{.AfterBaselineStatus}}{{end}}</td><td>{{range .Metrics}}{{if eq .Name "duration_ms"}}{{delta .}}{{end}}{{end}}</td></tr>{{end}}
 </tbody></table>

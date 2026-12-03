@@ -19,7 +19,7 @@
 //
 //   - TestE2E_QueueSend_PlanCap_QueueDepth
 //       Pre-fill the per-app queue to Hobby's MaxQueueDepth (pkg/api/limits.go)
-//       via direct INSERTs, then POST /queues/send → 403 + CodePlanQueueDepth.
+//       via direct INSERTs, then POST /queues/send → 429 + CodePlanQueueDepth.
 //       (Free's MaxQueueDepth=0 would short-circuit to 402/FeatureGated
 //       — use Hobby to actually exercise the depth branch.)
 //
@@ -327,7 +327,7 @@ func TestE2E_QueueSend_PlanCap_QueueDepth(t *testing.T) {
 	assertProblem(t, h, key, http.MethodPost,
 		"/v1/apps/"+slug+"/queues/send",
 		api.QueueSendRequest{Payload: json.RawMessage(`{"x":1}`)},
-		http.StatusForbidden, api.CodePlanQueueDepth)
+		http.StatusTooManyRequests, api.CodePlanQueueDepth)
 }
 
 // TestE2E_QueueSend_DrainLongPoll — bonus coverage: send a row, then
@@ -496,7 +496,7 @@ func pollUntilCompleted(t *testing.T, h *e2etest.Harness, key, id string, deadli
 			t.Fatalf("decode invocation: %v body=%s", err, body)
 		}
 		switch inv.State {
-		case "completed", "failed", "cancelled":
+		case "completed", "failed", "cancelled", "dead_letter":
 			return inv
 		}
 		if time.Now().After(end) {

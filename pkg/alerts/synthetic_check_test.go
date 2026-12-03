@@ -95,6 +95,38 @@ func TestEvaluator_SyntheticConsecutiveFailures(t *testing.T) {
 	}
 }
 
+// adr: 20261031144636 — a paused check, or one whose newest run is older
+// than SyntheticCheckStaleIntervals intervals, has no current value: its
+// alert goes unknown instead of re-paging on old failures.
+func TestEvaluator_SyntheticFailuresOfAPausedOrStaleCheckAreUnknown(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, tt := range []struct {
+		name   string
+		pause  bool
+		newest time.Time
+	}{
+		{"paused", true, now},
+		{"stale", false, now.Add(-11 * time.Minute)}, // interval 300 s: two intervals have passed
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := state.NewMemStore()
+			rule, check, ident := seedSyntheticRule(t, store, state.AlertMetricSyntheticConsecutiveFailures, state.AlertGte, 2)
+			recordRuns(t, store, check.ID, tt.newest, false, false, false)
+			if tt.pause {
+				if _, err := store.SetSyntheticCheckEnabled(context.Background(), check.AppID, check.ID, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stats := evaluateSynthetic(t, store, ident, now); stats.Fired != 0 {
+				t.Fatalf("stats = %+v; want no fire", stats)
+			}
+			if got, _ := store.AlertRuleByID(context.Background(), rule.ID); got.State != state.AlertStateUnknown {
+				t.Fatalf("state = %q; want unknown", got.State)
+			}
+		})
+	}
+}
+
 func TestEvaluator_SyntheticLatencyP95(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	store := state.NewMemStore()
@@ -103,5 +135,30 @@ func TestEvaluator_SyntheticLatencyP95(t *testing.T) {
 	recordRuns(t, store, check.ID, now, true, true, true)
 	if stats := evaluateSynthetic(t, store, ident, now); stats.Fired != 1 {
 		t.Fatalf("stats = %+v; want one fire", stats)
+	}
+}
+
+// Observe audit 2026-11-21 (finding 16): a latency rule on a check whose every
+// run timed out read unknown, exactly when the check was slowest. It now reads
+// the check's timeout; fast failures still read unknown.
+func TestEvaluator_SyntheticLatencyP95AllTimeouts(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		class string
+		fired int
+	}{{"timeout", 1}, {"status", 0}} {
+		t.Run(tc.class, func(t *testing.T) {
+			store := state.NewMemStore()
+			_, check, ident := seedSyntheticRule(t, store, state.AlertMetricSyntheticLatencyP95, state.AlertGt, 1000)
+			for i := range 3 {
+				run := state.SyntheticCheckRun{CheckID: check.ID, StartedAt: now.Add(-time.Duration(i) * 5 * time.Minute), ErrorClass: tc.class, LatencyMS: 5000}
+				if err := store.RecordSyntheticCheckRun(context.Background(), run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stats := evaluateSynthetic(t, store, ident, now); stats.Fired != tc.fired {
+				t.Fatalf("%s runs: stats = %+v; want %d fires", tc.class, stats, tc.fired)
+			}
+		})
 	}
 }

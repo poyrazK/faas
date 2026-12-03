@@ -50,8 +50,16 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 		return app
 	}
 	app := liveApp("inventory")
+	// Outbound app webhooks have no clone strategy yet; crons are copied
+	// paused (ADR-20261104120000 amendment 2026-11-12).
+	createWebhook := func(appID string) (any, error) {
+		return pool.Exec(ctx, `INSERT INTO app_webhooks(app_id, account_id, target_url, secret_sealed) VALUES($1, $2, 'https://hooks.example.test/deploys', '\x00')`, appID, account.ID)
+	}
 	// Another project's strategy-less rows are not this source's.
-	if _, err := s.CreateCron(ctx, liveApp("neighbour").ID, "*/5 * * * *", "/tick", true); err != nil {
+	if _, err := createWebhook(liveApp("neighbour").ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateCron(ctx, app.ID, "0 4 * * *", "/nightly", true); err != nil {
 		t.Fatal(err)
 	}
 	var qualified []string
@@ -81,10 +89,40 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 		return inventory.Blockers
 	}
 
-	if _, err := s.CreateCron(ctx, app.ID, "*/5 * * * *", "/tick", true); err != nil {
+	secret := clonePostgresSecretFixture(t, pool, account, app, "staging", "inventory-db", 1)
+	bindingID := secret.ManagedPostgresBindingID
+	if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_binding_timeouts
+		(binding_id, statement_timeout_ms, lock_timeout_ms, idle_in_transaction_session_timeout_ms, revision)
+		VALUES ($1, 500, 0, 0, 1)`, bindingID); err != nil {
 		t.Fatal(err)
 	}
-	want := []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "crons", Code: state.CloneBlockerStrategyUnavailable}}
+	if _, err := admit("staging-timeouts"); err != nil {
+		t.Fatalf("timeouts from staging blocked a production clone: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET scope = 'production' WHERE id = $1`, bindingID); err != nil {
+		t.Fatal(err)
+	}
+	secret.Scope = "production"
+	if err := s.PutManagedPostgresSecret(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	timeoutBlocker := []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "native_postgres_binding_timeouts", Code: state.CloneBlockerStrategyUnavailable}}
+	if got := blockers("live-timeouts"); !reflect.DeepEqual(got, timeoutBlocker) {
+		t.Fatalf("live timeout blockers = %+v, want %+v", got, timeoutBlocker)
+	}
+	if err := s.DeleteManagedPostgresSecret(ctx, secret.ManagedCredentialRef); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET state = 'deleted', deleted_at = now() WHERE id = $1`, bindingID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admit("deleted-timeouts"); err != nil {
+		t.Fatalf("timeouts from a deleted binding blocked a production clone: %v", err)
+	}
+	if _, err := createWebhook(app.ID); err != nil {
+		t.Fatal(err)
+	}
+	want := []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "app_webhooks", Code: state.CloneBlockerStrategyUnavailable}}
 	if got := blockers("cron-stage"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("blockers = %+v, want %+v", got, want)
 	}
@@ -101,14 +139,14 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 	}
 	// A bucket is named when its backend is not qualified for clones or it
 	// has no versioning (ADR-20261103160000).
-	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "crons", Code: state.CloneBlockerStrategyUnavailable},
+	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "app_webhooks", Code: state.CloneBlockerStrategyUnavailable},
 		{Table: "object_buckets", Resource: "assets", Code: state.CloneBlockerObjectStorageProviderUnqualified},
 		{Table: "object_buckets", Resource: "assets", Code: state.CloneBlockerObjectVersioningRequired}}
 	if got := blockers("data-stage"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("blockers = %+v, want %+v", got, want)
 	}
 	qualified = []string{"fixture"}
-	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "crons", Code: state.CloneBlockerStrategyUnavailable},
+	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "app_webhooks", Code: state.CloneBlockerStrategyUnavailable},
 		{Table: "object_buckets", Resource: "assets", Code: state.CloneBlockerObjectVersioningRequired}}
 	if got := blockers("qualified-stage"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("qualified backend blockers = %+v, want %+v", got, want)
@@ -124,11 +162,11 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 		VALUES ($1, 'Enabled', 'Enabled', 'ready', true, now() - interval '1 minute', $2)`, bucket.ID, inventory); err != nil {
 		t.Fatal(err)
 	}
-	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "crons", Code: state.CloneBlockerStrategyUnavailable}}
+	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "app_webhooks", Code: state.CloneBlockerStrategyUnavailable}}
 	if got := blockers("versioned-stage"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("a versioned bucket on a qualified backend blocks: %+v, want %+v", got, want)
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM crons WHERE app_id = $1`, app.ID); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM app_webhooks WHERE app_id = $1`, app.ID); err != nil {
 		t.Fatal(err)
 	}
 	var sized []string
@@ -141,11 +179,11 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 		t.Fatalf("storage limits must refuse the copy: %v, sized %v", err, sized)
 	}
 	checkCapacity = nil
-	if _, err := s.CreateCron(ctx, app.ID, "*/5 * * * *", "/tick", true); err != nil {
+	if _, err := createWebhook(app.ID); err != nil {
 		t.Fatal(err)
 	}
 	qualified = nil
-	if n := operations(); n != 1 {
+	if n := operations(); n != 3 {
 		t.Fatalf("a refused admission must not create an operation; have %d", n)
 	}
 	// A bucket scoped to another environment is not the source's, and a
@@ -167,7 +205,7 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 	if err := s.FinishObjectBucket(ctx, bucket.ID, "drop", "deleted"); err != nil {
 		t.Fatal(err)
 	}
-	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "crons", Code: state.CloneBlockerStrategyUnavailable}}
+	want = []state.ProjectEnvironmentCloneCoverageBlocker{{Table: "app_webhooks", Code: state.CloneBlockerStrategyUnavailable}}
 	if got := blockers("deleted-stage"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("deleted and other-environment buckets must not block: blockers = %+v, want %+v", got, want)
 	}

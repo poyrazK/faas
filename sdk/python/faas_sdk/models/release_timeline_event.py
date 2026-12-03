@@ -2,22 +2,17 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.release_timeline_event_kind import (
-    ReleaseTimelineEventKind,
-    check_release_timeline_event_kind,
-)
+from ..models.release_timeline_event_kind import ReleaseTimelineEventKind, check_release_timeline_event_kind
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.release_event_routing_receipt_watch import (
-        ReleaseEventRoutingReceiptWatch,
-    )
+    from ..models.release_event_routing_receipt_watch import ReleaseEventRoutingReceiptWatch
     from ..models.rollout_decision import RolloutDecision
 
 
@@ -31,19 +26,19 @@ class ReleaseTimelineEvent:
     at: datetime.datetime
     kind: ReleaseTimelineEventKind
     summary: str
-    """ What happened, in one sentence. """
+    """What happened, in one sentence."""
     actor: str | Unset = UNSET
-    """ A person's email, or Gregale for automatic steps. """
+    """A person's email, or Gregale for automatic steps."""
     routing_incident_id: UUID | Unset = UNSET
-    """ Incident identifier for the delivery impact report. """
+    """Incident identifier for the delivery impact report."""
     routing_receipt_watch: ReleaseEventRoutingReceiptWatch | Unset = UNSET
     traffic_percent: int | Unset = UNSET
-    """ The release's traffic share after this event. """
+    """The release's traffic share after this event."""
     repeats: int | Unset = UNSET
-    """ Further holds with the same rule this event stands for. """
+    """Further holds with the same rule this event stands for."""
     decision: RolloutDecision | Unset = UNSET
-    """ Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
-    decisions contain aggregates. Control-plane decisions can also include retained-event evidence. """
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -96,10 +91,8 @@ class ReleaseTimelineEvent:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
-        from ..models.release_event_routing_receipt_watch import (
-            ReleaseEventRoutingReceiptWatch,
-        )
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.release_event_routing_receipt_watch import ReleaseEventRoutingReceiptWatch
         from ..models.rollout_decision import RolloutDecision
 
         d = dict(src_dict)

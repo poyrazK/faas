@@ -13,8 +13,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/dbguest"
+	"github.com/onebox-faas/faas/pkg/dbguest/extensionpb"
+	"github.com/onebox-faas/faas/pkg/dbrefusal"
 	"github.com/onebox-faas/faas/pkg/dbsched"
+	"github.com/onebox-faas/faas/pkg/pgextension"
 )
 
 // Platform client identities allowed on the database RPCs.
@@ -44,6 +48,8 @@ type DatabaseScheduler interface {
 	CaptureSnapshot(ctx context.Context, id, name string, point time.Time) (dbsched.Snapshot, error)
 	GetSnapshot(ctx context.Context, id, name string) (dbsched.Snapshot, error)
 	DeleteSnapshot(ctx context.Context, id, name string) error
+	SetHold(ctx context.Context, id string, held bool) (dbsched.VM, error)
+	SetComputeQuota(ctx context.Context, id string, quotaUnitSeconds int64) (dbsched.VM, error)
 }
 
 // WithDatabases enables the database RPCs.
@@ -88,6 +94,11 @@ func databaseRuntime(vm dbsched.VM) *scheddpb.DatabaseRuntime {
 		PostgresMajor: int32(vm.Major), VcpuCount: int32(vm.VcpuCount), MemMib: int32(vm.MemMiB), VolumeBytes: vm.VolumeBytes,
 		AlwaysOn: vm.AlwaysOn, RestoreWindowSeconds: vm.RestoreWindowSeconds, RestoreSourceId: vm.RestoreSource,
 		ResizePending: vm.ResizePending, Replicated: vm.Replicated, StandbyNodeId: vm.StandbyNode, StandbySynced: vm.StandbySynced,
+		MajorHistoryComplete: true, Held: vm.Held, ComputeQuotaUnitSeconds: vm.ComputeQuotaUnitSeconds,
+		ReplicaVmmdTarget: vm.ReplicaTarget, PrimaryEpochMicros: vm.StateChangedAt.UnixMicro(),
+	}
+	for _, span := range vm.MajorHistory {
+		rt.MajorHistory = append(rt.MajorHistory, &scheddpb.DatabaseMajorSpan{PostgresMajor: int32(span.Major), Until: timestamppb.New(span.Until)}) //nolint:gosec // persisted majors are 14-18
 	}
 	if vm.RestoreSource != "" {
 		rt.RestoreTarget = timestamppb.New(vm.RestoreTarget)
@@ -141,11 +152,26 @@ func (s *Server) RestoreDatabase(ctx context.Context, req *scheddpb.RestoreDatab
 	if err != nil {
 		return nil, err
 	}
+	return s.restoreDatabase(ctx, d, req, "", 0)
+}
+
+func (s *Server) RestoreDatabaseFromRecovery(ctx context.Context, req *scheddpb.RestoreDatabaseFromRecoveryRequest) (*scheddpb.DatabaseRuntime, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID)
+	if err != nil {
+		return nil, err
+	}
+	if !dbsched.ValidRecoveryRegion(req.GetRecoveryRegion()) {
+		return nil, status.Error(codes.InvalidArgument, "invalid recovery region")
+	}
+	return s.restoreDatabase(ctx, d, req.GetRestore(), req.GetRecoveryRegion(), req.GetRecoveryTimeline())
+}
+
+func (s *Server) restoreDatabase(ctx context.Context, d DatabaseScheduler, req *scheddpb.RestoreDatabaseRequest, region string, timeline uint32) (*scheddpb.DatabaseRuntime, error) {
 	if req.GetDatabase() == nil || req.GetPointInTime().CheckValid() != nil {
 		return nil, status.Error(codes.InvalidArgument, "restore needs a database and a point in time")
 	}
 	rr := dbsched.RestoreRequest{ProvisionRequest: provisionRequest(req.GetDatabase()), Source: req.GetSourceDatabaseId(), Target: req.GetPointInTime().AsTime(),
-		Snapshot: req.GetSnapshot()}
+		Snapshot: req.GetSnapshot(), RecoveryRegion: region, RecoveryTimeline: timeline}
 	if err := rr.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -231,7 +257,21 @@ func (s *Server) UpgradeDatabase(ctx context.Context, req *scheddpb.UpgradeDatab
 	if err != nil {
 		return nil, err
 	}
-	vm, err := d.StartUpgrade(ctx, req.GetDatabaseId(), int(req.GetPostgresMajor()), req.GetOperationId())
+	var vm dbsched.VM
+	if req.GetDatabaseName() == "" {
+		vm, err = d.StartUpgrade(ctx, req.GetDatabaseId(), int(req.GetPostgresMajor()), req.GetOperationId())
+	} else {
+		checked, ok := d.(interface {
+			StartUpgradeChecked(context.Context, string, int, string, string) (dbsched.VM, error)
+		})
+		if !ok {
+			return nil, status.Error(codes.Unimplemented, "database extension check is unavailable")
+		}
+		vm, err = checked.StartUpgradeChecked(ctx, req.GetDatabaseId(), int(req.GetPostgresMajor()), req.GetOperationId(), req.GetDatabaseName())
+	}
+	if errors.Is(err, dbsched.ErrUpgradeExtensions) {
+		return nil, status.Error(codes.FailedPrecondition, pgextension.UpgradeUnavailable)
+	}
 	if err != nil {
 		return nil, s.databaseStatus("upgrade", err)
 	}
@@ -298,6 +338,31 @@ func (s *Server) GetDatabase(ctx context.Context, req *scheddpb.DatabaseRef) (*s
 	return databaseRuntime(vm), nil
 }
 
+func (s *Server) GetDatabaseReplica(ctx context.Context, req *scheddpb.DatabaseRef) (*scheddpb.DatabaseReplicaStatus, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID, callerPgproxy)
+	if err != nil {
+		return nil, err
+	}
+	reader, ok := d.(interface {
+		ReadReplica(context.Context, string) (dbsched.ReplicaStatus, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "database replica routing is disabled")
+	}
+	replica, err := reader.ReadReplica(ctx, req.GetDatabaseId())
+	if err != nil {
+		return nil, s.databaseStatus("read replica status", err)
+	}
+	out := &scheddpb.DatabaseReplicaStatus{
+		Available: replica.Available, ReplayLagBytes: replica.ReplayLagBytes,
+		StandbyNodeId: replica.StandbyNode, ReplicaVmmdTarget: replica.ReplicaTarget,
+	}
+	if !replica.ObservedAt.IsZero() {
+		out.ObservedAt = timestamppb.New(replica.ObservedAt)
+	}
+	return out, nil
+}
+
 func (s *Server) SetDatabaseAlwaysOn(ctx context.Context, req *scheddpb.SetDatabaseAlwaysOnRequest) (*scheddpb.DatabaseRuntime, error) {
 	d, err := s.databaseScheduler(ctx, callerAPID)
 	if err != nil {
@@ -306,6 +371,37 @@ func (s *Server) SetDatabaseAlwaysOn(ctx context.Context, req *scheddpb.SetDatab
 	vm, err := d.SetAlwaysOn(ctx, req.GetDatabaseId(), req.GetAlwaysOn())
 	if err != nil {
 		return nil, s.databaseStatus("set always-on", err)
+	}
+	return databaseRuntime(vm), nil
+}
+
+// HoldDatabase holds or releases a database for apid's delete grace period
+// and compute cap sweep (ADR-1027 amendment 2026-11-10).
+func (s *Server) HoldDatabase(ctx context.Context, req *scheddpb.HoldDatabaseRequest) (*scheddpb.DatabaseRuntime, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID)
+	if err != nil {
+		return nil, err
+	}
+	vm, err := d.SetHold(ctx, req.GetDatabaseId(), req.GetHeld())
+	if err != nil {
+		return nil, s.databaseStatus("hold", err)
+	}
+	return databaseRuntime(vm), nil
+}
+
+// SetDatabaseComputeQuota sets a database's monthly compute quota, the
+// compute cap's backstop between sweeps.
+func (s *Server) SetDatabaseComputeQuota(ctx context.Context, req *scheddpb.SetDatabaseComputeQuotaRequest) (*scheddpb.DatabaseRuntime, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetQuotaUnitSeconds() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "a compute quota is not negative")
+	}
+	vm, err := d.SetComputeQuota(ctx, req.GetDatabaseId(), req.GetQuotaUnitSeconds())
+	if err != nil {
+		return nil, s.databaseStatus("set compute quota", err)
 	}
 	return databaseRuntime(vm), nil
 }
@@ -360,13 +456,17 @@ func databaseSnapshot(snap dbsched.Snapshot) *scheddpb.DatabaseSnapshot {
 func (s *Server) databaseStatus(op string, err error) error {
 	var code codes.Code
 	switch {
+	case errors.Is(err, dbsched.ErrHeld):
+		return dbrefusal.Status(op, dbrefusal.Held)
+	case errors.Is(err, dbsched.ErrComputeQuota):
+		return dbrefusal.Status(op, dbrefusal.ComputeQuota)
 	case errors.Is(err, dbsched.ErrNotFound):
 		code = codes.NotFound
 	case errors.Is(err, dbsched.ErrNoCapacity), errors.Is(err, dbsched.ErrBootSlotsBusy):
 		code = codes.ResourceExhausted
 	case errors.Is(err, dbsched.ErrConflict):
 		code = codes.FailedPrecondition
-	case errors.Is(err, dbsched.ErrNodeUnavailable):
+	case errors.Is(err, dbsched.ErrNodeUnavailable), errors.Is(err, dbsched.ErrStorageResizePending):
 		code = codes.Unavailable
 	case errors.Is(err, dbsched.ErrInvalid):
 		code = codes.InvalidArgument
@@ -389,11 +489,7 @@ func (s *Server) ImportDatabase(ctx context.Context, req *scheddpb.ImportDatabas
 	if err != nil {
 		return nil, err
 	}
-	spec := dbsched.ImportSpec{Host: req.GetHost(), Port: int(req.GetPort()), Source: dbguest.ImportSource{
-		Database: req.GetSourceDatabase(), User: req.GetUser(), Password: req.GetPassword(),
-		TargetDatabase: req.GetTargetDatabase(), Owner: req.GetOwner(), SkipExtensions: req.GetSkipExtensions(),
-		OperationID: req.GetOperationId(),
-	}}
+	spec := importSpec(req)
 	if err := spec.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid import source")
 	}
@@ -402,6 +498,68 @@ func (s *Server) ImportDatabase(ctx context.Context, req *scheddpb.ImportDatabas
 		return nil, s.databaseStatus("import", err)
 	}
 	return importProgress(progress), nil
+}
+
+func (s *Server) CustomerDatabaseImport(ctx context.Context, req *scheddpb.CustomerDatabaseImportRequest) (*scheddpb.DatabaseImportProgress, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID)
+	if err != nil {
+		return nil, err
+	}
+	client, ok := d.(interface {
+		CustomerImport(context.Context, string, dbsched.ImportSpec, bool) (dbguest.ImportStatus, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "customer import is unavailable")
+	}
+	source := req.GetSource()
+	if source == nil {
+		return nil, status.Error(codes.InvalidArgument, "an import source is required")
+	}
+	spec := importSpec(source)
+	if err := spec.Validate(); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid import source")
+	}
+	progress, err := client.CustomerImport(ctx, source.GetDatabaseId(), spec, req.GetCheckOnly())
+	if errors.Is(err, dbsched.ErrImportUnsupported) {
+		return nil, status.Error(codes.Unimplemented, "customer import is unavailable")
+	}
+	if err != nil {
+		return nil, s.databaseStatus("customer import", err)
+	}
+	return importProgress(progress), nil
+}
+
+func (s *Server) CheckDatabaseMigration(ctx context.Context, req *scheddpb.ImportDatabaseRequest) (*vmmdpb.DatabaseMigrationCheck, error) {
+	d, err := s.databaseScheduler(ctx, callerAPID)
+	if err != nil {
+		return nil, err
+	}
+	client, ok := d.(interface {
+		CheckMigration(context.Context, string, dbsched.ImportSpec) (*vmmdpb.DatabaseMigrationCheck, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "migration check is unavailable")
+	}
+	spec := importSpec(req)
+	if err := spec.Validate(); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid migration source")
+	}
+	check, err := client.CheckMigration(ctx, req.GetDatabaseId(), spec)
+	if errors.Is(err, dbsched.ErrImportUnsupported) {
+		return nil, status.Error(codes.Unimplemented, "migration check is unavailable")
+	}
+	if err != nil {
+		return nil, s.databaseStatus("migration check", err)
+	}
+	return check, nil
+}
+
+func importSpec(req *scheddpb.ImportDatabaseRequest) dbsched.ImportSpec {
+	return dbsched.ImportSpec{Host: req.GetHost(), Port: int(req.GetPort()), Source: dbguest.ImportSource{
+		Database: req.GetSourceDatabase(), User: req.GetUser(), Password: req.GetPassword(),
+		TargetDatabase: req.GetTargetDatabase(), Owner: req.GetOwner(), SkipExtensions: req.GetSkipExtensions(),
+		OperationID: req.GetOperationId(),
+	}}
 }
 
 func (s *Server) DatabaseImportStatus(ctx context.Context, req *scheddpb.DatabaseRef) (*scheddpb.DatabaseImportProgress, error) {
@@ -418,7 +576,8 @@ func (s *Server) DatabaseImportStatus(ctx context.Context, req *scheddpb.Databas
 
 func importProgress(in dbguest.ImportStatus) *scheddpb.DatabaseImportProgress {
 	out := &scheddpb.DatabaseImportProgress{State: string(in.State), ErrorCode: in.Error, SourceMajor: int32(in.SourceMajor), OperationId: in.OperationID, //nolint:gosec // a PostgreSQL major
-		MissingExtensions: in.MissingExtensions, RequiredVolumeBytes: in.RequiredVolumeBytes}
+		MissingExtensions: in.MissingExtensions, RequiredVolumeBytes: in.RequiredVolumeBytes,
+		IncompatibleExtensions: extensionpb.EncodeInstalled(in.IncompatibleExtensions)}
 	if !in.StartedAt.IsZero() {
 		out.StartedAt = timestamppb.New(in.StartedAt)
 	}

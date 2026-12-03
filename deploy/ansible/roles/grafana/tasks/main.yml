@@ -293,6 +293,17 @@
     - restart grafana-server
     - reload grafana provisioning
 
+- name: grafana — drop managed PostgreSQL scale-to-zero dashboard JSON
+  ansible.builtin.copy:
+    src: managed-postgres-scale-to-zero.json
+    dest: "{{ gv_dashboards_dir }}/managed-postgres-scale-to-zero.json"
+    owner: grafana
+    group: grafana
+    mode: "0640"
+  notify:
+    - restart grafana-server
+    - reload grafana provisioning
+
 - name: grafana — drop warm-snapshot dashboard JSON
   ansible.builtin.copy:
     src: warm-snapshot.json
@@ -308,11 +319,10 @@
 # Byte-identical copy of deploy/grafana/top-throttled-apps.json; the
 # deploy/grafana/ tree is the operator-visible source-of-truth, the
 # ansible role's files/ tree is the production wire destination. Same
-# shape as faas-fleet.json: 4 panels (top-10 throttled apps, per-slice
-# throttle ratio gauge, customer share of fleet throttling, other bucket
-# growth) keyed off vmmd_cpu_throttle_seconds_total{account_id, app_id}
-# and vmmd_cpu_throttle_ratio{slice}. Reference: docs/runbooks/FaasCpuStarvation.md
-# §Verify (panel IDs + expressions).
+# shape as faas-fleet.json: throttle panels (top-10 throttled apps,
+# customer share of fleet throttling, other bucket growth) keyed off
+# vmmd_cpu_throttle_seconds_total{account_id, app_id}, plus the
+# streaming panels.
 - name: grafana — drop top-throttled-apps dashboard JSON (issue # 301)
   ansible.builtin.copy:
     src: top-throttled-apps.json
@@ -497,6 +507,7 @@
     - customer-operations.json
     - live-queries.json
     - agent-runs.json
+    - runtime-diagnostics.json
   notify:
     - restart grafana-server
     - reload grafana provisioning

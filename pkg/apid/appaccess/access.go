@@ -3,8 +3,10 @@ package appaccess
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -44,6 +46,14 @@ type Grant struct {
 	Actor state.Account
 	Owner state.Account
 	Fence state.OrgAccessFence
+}
+
+// WithBindingGrant records that a workload-identity binding token was
+// authorized for app (ADR-20261122191423): the handler acts on app as its
+// resource account owner, exactly as an API key of that account would. The
+// caller app's grants were checked before this is called.
+func WithBindingGrant(ctx context.Context, app state.App, owner state.Account) context.Context {
+	return context.WithValue(ctx, grantKey{}, Grant{App: app, Actor: owner, Owner: owner})
 }
 
 func From(r *http.Request) (Grant, bool) {
@@ -116,13 +126,15 @@ func Wrap(store Store, audit authz.AuditEmitter, next authmw.AccountHandler) aut
 func addressedApp(r *http.Request, store Store, actorID string) (state.App, bool, error) {
 	// No app lookup is needed on account, authentication or organization
 	// management endpoints, including degraded-server health tests.
-	if r.PathValue("organization") != "" && strings.Contains(r.Pattern, "/apps/{slug}") {
+	// An organization path, or an organization storage path apid's mirror
+	// dispatched to the /v1/apps/{slug}/... handler (object storage audit OS-4).
+	if organization := authmw.OrganizationSlug(r); organization != "" && strings.Contains(r.Pattern, "/apps/{slug}") {
 		app, err := store.AppBySlug(r.Context(), r.PathValue("slug"))
 		if err != nil {
 			return state.App{}, true, err
 		}
 		org, err := store.OrgByID(r.Context(), app.OrgID)
-		if err != nil || org.Personal || org.Slug != r.PathValue("organization") {
+		if err != nil || org.Personal || org.Slug != organization {
 			return state.App{}, true, state.ErrNotFound
 		}
 		return app, true, nil
@@ -192,6 +204,9 @@ func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor sta
 	_, key, _, ok := authmw.PrincipalFrom(r)
 	if !ok {
 		return state.Account{}, api.ErrCapacity("application authorization requires an authenticated principal")
+	}
+	if support, ok := SupportFrom(r.Context()); ok {
+		return authorizeSupport(r, store, actor, key, app, support)
 	}
 	// A key limited to projects reaches only their apps (ADR-20261104085712).
 	if key != nil && (key.AppID != "" && key.AppID != app.ID || key.OrgID != "" && app.OrgID != "" && key.OrgID != app.OrgID || authmw.AppOutsideKeyProjects(key, app)) {
@@ -343,6 +358,12 @@ func notFound(r *http.Request) *api.Problem {
 		what = "no such trigger"
 	case strings.HasPrefix(path, "/v1/deleted-apps/"):
 		what = "no such deleted app"
+	case strings.HasPrefix(path, "/v1/apps/") && r.PathValue("slug") != "":
+		// Name the app the caller addressed: `bucket upload BUCKET …` read
+		// the bucket as the app and answered only "no such application
+		// resource" (prod hunt r28). Absent and foreign apps still read
+		// alike, so this enumerates nothing.
+		what = "no app named " + strconv.Quote(r.PathValue("slug")) + " in this workspace"
 	}
 	return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", what)
 }
@@ -352,9 +373,22 @@ func lookupProblem(r *http.Request, err error) *api.Problem {
 	if errors.Is(err, state.ErrNotFound) || state.IsMalformedID(err) {
 		return notFound(r)
 	}
+	// The caller only sees a generic 503; this line is the only record of
+	// why (a gregale logs call failed this way with no trace, 2026-11-16).
+	if !errors.Is(err, context.Canceled) {
+		slog.Default().WarnContext(r.Context(), "appaccess: authorization lookup failed; answering 503",
+			"method", r.Method, "path", r.URL.Path, "err", err)
+	}
 	return api.ErrCapacity("could not authorize application access")
 }
 
 func writeLookupError(w http.ResponseWriter, r *http.Request, err error) {
 	api.WriteProblem(w, lookupProblem(r, err))
+}
+
+// AddressedApp is the app a request's URL addresses, resolved as Wrap
+// resolves it, for a check that runs after Wrap authorized the request.
+// addressed is false for a route that names no app.
+func AddressedApp(r *http.Request, store Store, actorID string) (app state.App, addressed bool, err error) {
+	return addressedApp(r, store, actorID)
 }

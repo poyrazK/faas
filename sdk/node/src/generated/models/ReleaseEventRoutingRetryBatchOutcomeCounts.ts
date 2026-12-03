@@ -13,11 +13,11 @@ export type ReleaseEventRoutingRetryBatchOutcomeCounts = {
   succeeded: number;
   routing_failed: number;
   /**
-   * The exact subscriber invocation failed
+   * The exact subscriber invocation failed, was dead-lettered, expired, or was superseded.
    */
   handler_failed: number;
   /**
-   * Cancelled by an operator
+   * Cancelled by an operator, during routing, or in the subscriber.
    */
   cancelled: number;
   filtered: number;

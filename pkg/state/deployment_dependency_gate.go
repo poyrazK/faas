@@ -14,6 +14,12 @@ import (
 
 // DeploymentDependencyPin is captured by admission. It never follows a later
 // deployment, an environment fallback, or a changed Compose declaration.
+// Admission pins the dependency's newest release that is serving or still
+// on its way, never a failed, superseded or cancelled one: a rollback reuses
+// the older release's row, so the newest by revision after a rollback, or
+// after a failed deploy, is a release that will never serve again, and pinning
+// it failed every later deploy of the services waiting for it
+// (ADR-20261105104500).
 type DeploymentDependencyPin struct {
 	Service      string `json:"service"`
 	AppID        string `json:"app_id"`
@@ -32,6 +38,23 @@ type DeploymentDependencyGate struct {
 
 type DeploymentDependencyGateStore interface {
 	CheckDeploymentDependencies(context.Context, string, time.Time) (*DeploymentDependencyGate, error)
+}
+
+// DeploymentDependencyPreviewStore evaluates a candidate's gate without
+// starting its deadline or persisting progress, so the image pipeline can
+// stop a candidate whose pinned dependency already failed before it spends
+// minutes on build, scan and snapshot preparation. Only a terminal
+// CodeDependencyFailed result is a reason to stop early; a pending result
+// means nothing until the activation-time check.
+type DeploymentDependencyPreviewStore interface {
+	PreviewDeploymentDependencies(context.Context, string, time.Time) error
+}
+
+func (m *MemStore) PreviewDeploymentDependencies(_ context.Context, id string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, err := m.checkDeploymentDependenciesLocked(id, now, false)
+	return err
 }
 
 // DependencyGateError exposes only source service names and public deployment
@@ -149,7 +172,7 @@ func (m *MemStore) captureDeploymentDependenciesLocked(app App, candidate Deploy
 		var latest Deployment
 		for _, other := range m.deployments {
 			if other.AppID == target.ID && normalizedDeploymentScope(other.Scope) == normalizedDeploymentScope(candidate.Scope) &&
-				!other.EnvironmentWorkloadHeld() && other.Revision > latest.Revision {
+				!other.EnvironmentWorkloadHeld() && !other.Status.IsTerminal() && other.Revision > latest.Revision {
 				latest = other
 			}
 		}

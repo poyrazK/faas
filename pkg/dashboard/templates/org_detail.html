@@ -59,6 +59,10 @@
         {{- end}}
       </p>
 
+      {{if and ($.On "customer-support") (or (eq $d.CallersRole "owner") (eq $d.CallersRole "admin"))}}
+      <p><a href="/dashboard/orgs/{{$d.Org.Slug}}/support">Organization support conversations</a></p>
+      {{end}}
+
       {{if $d.Error}}
         <div class="banner">
           Some sections failed to load: <code>{{$d.Error}}</code>
@@ -132,11 +136,54 @@
         <p class="muted">No activity matches these filters.</p>
       {{end}}
 
+      {{with $d.GitHub}}
+      <h2>GitHub</h2>
+      <p class="muted">Company projects link repositories only through installations the company owns, never a member's personal one.</p>
+      {{if .Unavailable}}
+        <p class="muted">{{.Unavailable}}</p>
+      {{else}}
+        {{if .Error}}<p class="muted">{{.Error}}</p>{{end}}
+        {{if .Installations}}
+          <table>
+            <thead><tr><th>Installation</th><th>Connected by</th><th>Connected</th>{{if .CanManage}}<th></th>{{end}}</tr></thead>
+            <tbody>
+              {{$panel := .}}
+              {{range .Installations}}
+                <tr>
+                  <td><code>{{.ID}}</code></td>
+                  <td>{{.ConnectedBy}}</td>
+                  <td>{{.ConnectedAt}}</td>
+                  {{if $panel.CanManage}}
+                  <td>
+                    <form method="POST" action="/dashboard/orgs/{{$d.Org.Slug}}/github/{{.ID}}/disconnect">
+                      <input type="hidden" name="csrf_token" value="{{$panel.DisconnectToken}}">
+                      <button type="submit">Disconnect</button>
+                    </form>
+                  </td>
+                  {{end}}
+                </tr>
+              {{end}}
+            </tbody>
+          </table>
+        {{else}}
+          <p class="muted">No GitHub installation is connected for this organization.</p>
+        {{end}}
+        {{if .CanManage}}
+          <form method="POST" action="/dashboard/install/connect">
+            <input type="hidden" name="csrf_token" value="{{.ConnectToken}}">
+            <input type="hidden" name="organization" value="{{$d.Org.Slug}}">
+            <input type="hidden" name="return_to" value="/dashboard/orgs/{{$d.Org.Slug}}">
+            <button type="submit" class="btn-cta">Connect GitHub for {{$d.Org.Name}}</button>
+          </form>
+        {{end}}
+      {{end}}
+      {{end}}
+
       <h2>Members</h2>
       {{if $d.Members}}
         <table>
           <thead>
-            <tr><th>Email</th><th>Role</th><th>Joined</th></tr>
+            <tr><th>Email</th><th>Role</th><th>Joined</th>{{if eq $d.CallersRole "owner"}}<th></th>{{end}}</tr>
           </thead>
           <tbody>
             {{range $d.Members}}
@@ -144,6 +191,7 @@
                 <td>{{.Email}}</td>
                 <td>{{.Role}}</td>
                 <td>{{.JoinedAt}}</td>
+                {{if eq $d.CallersRole "owner"}}<td>{{if ne .Role "owner"}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/transfer?to={{.AccountID}}">Make owner</a>{{if $d.MultipleOwners}} · <a href="/dashboard/orgs/{{$d.Org.Slug}}/owners/add?member={{.AccountID}}">Add as owner</a>{{end}}{{else if $d.RemovableOwners}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/owners/remove?member={{.AccountID}}">Remove as owner</a>{{end}}</td>{{end}}
               </tr>
             {{end}}
           </tbody>
@@ -175,11 +223,11 @@
           </tbody>
         </table>
       {{else}}
-        <p class="muted">No invitations yet. Use the CLI (<code>gregale orgs invite {{$d.Org.Slug}} &lt;email&gt;</code>) or the API (<code>POST /v1/orgs/{{$d.Org.Slug}}/members</code>) to create one.</p>
+        <p class="muted">No invitations yet. Use the CLI (<code>gregale org members invite --org {{$d.Org.Slug}} --email &lt;email&gt;</code>) or the API (<code>POST /v1/orgs/{{$d.Org.Slug}}/members</code>) to create one.</p>
       {{end}}
 
       {{if eq $d.CallersRole "owner"}}
-        <p class="muted">As an owner you can transfer ownership via <code>POST /v1/orgs/{{$d.Org.Slug}}/transfer_ownership</code>. SSO settings (when enabled) will appear here in a later PR.</p>
+        <p class="muted">As the owner you can hand the organization to a member (<strong>Make owner</strong> above, or <code>gregale org owner set --org {{$d.Org.Slug}} --to USER_ID</code>){{if $d.MultipleOwners}}, add another owner (<strong>Add as owner</strong>, or <code>gregale org owner grant --org {{$d.Org.Slug}} --member USER_ID</code>){{end}} or <a href="/dashboard/orgs/{{$d.Org.Slug}}/delete">delete the organization</a> once its apps are gone.</p>
       {{end}}
     {{end}}
   </main>

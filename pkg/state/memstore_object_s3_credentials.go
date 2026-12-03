@@ -73,7 +73,7 @@ func (m *MemStore) CreateObjectS3ComputeBinding(ctx context.Context, req ObjectS
 func (m *MemStore) createObjectS3ComputeBindingLocked(req ObjectS3ComputeBindingCreateRequest, cloneAuthorized bool) (ObjectS3Credential, error) {
 	c := req.Credential
 	bucket, ok := m.objectBuckets[c.BucketID]
-	if !ok || bucket.AccountID != c.AccountID || bucket.AppID != c.ManagedAppID || bucket.State != "ready" || !cloneAuthorized && !m.cloneBucketAccessibleLocked(bucket) {
+	if !ok || bucket.AccountID != c.AccountID || (bucket.AppID == c.ManagedAppID) == req.Borrowed || bucket.State != "ready" || !cloneAuthorized && !m.cloneBucketAccessibleLocked(bucket) {
 		return ObjectS3Credential{}, ErrNotFound
 	}
 	app, ok := m.apps[c.ManagedAppID]
@@ -94,13 +94,15 @@ func (m *MemStore) createObjectS3ComputeBindingLocked(req ObjectS3ComputeBinding
 	if active >= req.MaxCredentialsPerBucket {
 		return ObjectS3Credential{}, ErrConflict
 	}
+	// Managed binding values are bounded by the binding limits, not the plan's
+	// secret count (ADR-20261109180000): only customer-authored secrets count.
 	secretCount := 0
 	for _, existing := range m.secrets {
-		if existing.AccountID == c.AccountID && existing.AppID == c.ManagedAppID {
+		if existing.AccountID == c.AccountID && existing.AppID == c.ManagedAppID && existing.ManagedPostgresBindingID == "" && existing.ManagedObjectStorageCredentialID == "" {
 			secretCount++
 		}
 	}
-	if secretCount+len(req.Secrets) > req.MaxSecretsPerApp {
+	if secretCount > req.MaxSecretsPerApp {
 		return ObjectS3Credential{}, ErrConflict
 	}
 	for _, secret := range req.Secrets {
@@ -277,6 +279,21 @@ func (m *MemStore) PendingObjectS3CredentialRotation(ctx context.Context, accoun
 	return "", nil
 }
 
+func (m *MemStore) PendingObjectS3CredentialRotations(ctx context.Context, accountID, bucketID string) (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, c := range m.objectS3Credentials {
+		if c.AccountID == accountID && c.BucketID == bucketID && c.RotationParentID != "" && c.Status == ObjectS3CredentialStatusActive {
+			out[c.RotationParentID] = c.RotationWakeID
+		}
+	}
+	return out, nil
+}
+
 func (m *MemStore) StageObjectS3CredentialRotation(ctx context.Context, req ObjectS3CredentialRotationRequest) (ObjectS3Credential, error) {
 	if !validObjectS3CredentialRotationRequest(req) {
 		return ObjectS3Credential{}, ErrInvalidArgument
@@ -397,6 +414,9 @@ func (m *MemStore) ResolveObjectS3Credential(ctx context.Context, accessKeyID st
 		var zero1 ObjectBucket
 		return zero0, zero1, err
 	}
+	if isObjectWorkloadAccessKey(accessKeyID) {
+		return m.resolveObjectWorkloadCredentialLocked(accessKeyID)
+	}
 
 	for _, c := range m.objectS3Credentials {
 		if c.AccessKeyID != accessKeyID || c.Status != ObjectS3CredentialStatusActive || !m.objectURLCredentialLiveLocked(c) {
@@ -418,6 +438,10 @@ func (m *MemStore) TouchObjectS3Credential(ctx context.Context, credentialID str
 		return err
 	}
 
+	if m.isObjectWorkloadCredentialLocked(credentialID) {
+		// Workload credentials record no last use; they expire within the hour.
+		return nil
+	}
 	c, ok := m.objectS3Credentials[credentialID]
 	if !ok || c.Status != ObjectS3CredentialStatusActive {
 		return ErrNotFound
@@ -490,4 +514,31 @@ func cloneObjectS3Credential(c ObjectS3Credential) ObjectS3Credential {
 		c.RotationStampedAt = &v
 	}
 	return c
+}
+
+func (m *MemStore) ObjectS3ComputeBindingsHeldBy(ctx context.Context, accountID, appID string) ([]HeldObjectS3ComputeBinding, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return nil, err
+	}
+	var out []HeldObjectS3ComputeBinding
+	for _, c := range m.objectS3Credentials {
+		if c.AccountID != accountID || c.ManagedAppID != appID || c.Status != ObjectS3CredentialStatusActive || c.RotationParentID != "" || c.URL != nil {
+			continue
+		}
+		bucket, ok := m.objectBuckets[c.BucketID]
+		if !ok || bucket.AccountID != accountID {
+			continue
+		}
+		out = append(out, HeldObjectS3ComputeBinding{Credential: c, BucketAppID: bucket.AppID})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i].Credential, out[j].Credential
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		return a.ID < b.ID
+	})
+	return out, nil
 }

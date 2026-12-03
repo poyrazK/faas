@@ -32,6 +32,7 @@ type localFixture struct {
 	env         map[string]string
 	calls       [][]string
 	stdins      []string
+	account     api.AccountResponse
 	cliProblem  *api.Problem
 	failAfter   bool
 }
@@ -87,7 +88,9 @@ func (f *localFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/v1/account":
-		_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-one"})
+		account := f.account
+		account.ID = "account-one"
+		_ = json.NewEncoder(w).Encode(account)
 	case "/v1/apps/alpha":
 		_ = json.NewEncoder(w).Encode(f.app)
 	case "/v1/apps/alpha/health":
@@ -344,7 +347,7 @@ func TestLocalDeployRefusesUnsafeDirectories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(home, "linked", ".gregale", "project.json"), []byte("{}"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "linked", ".gregale", "project.json"), []byte(`{"version":2,"project":"shop","environment":"production"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	f := newLocalFixture(t, false, "")
@@ -396,7 +399,7 @@ func TestEnvChangeRefusesSecretsAndBadInput(t *testing.T) {
 	for i := 0; i <= maxEnvChangeKeys; i++ {
 		many[fmt.Sprintf("KEY_%d", i)] = "v"
 	}
-	for _, values := range []map[string]any{{"lower": "v"}, {"MULTI": "a\nB=b"}, many, {}} {
+	for _, values := range []map[string]any{{"9lives": "v"}, {"MULTI": "a\nB=b"}, many, {}} {
 		if out := callTool(t, ctx, cs, "gregale_plan_env_change", map[string]any{"app": "alpha", "values": values, "reason": "x"}, true); toolCode(t, out) != "invalid_argument" {
 			t.Errorf("values %v: %v", values, out)
 		}
@@ -423,5 +426,89 @@ func TestFingerprintTreeTracksFilesAndSkipsGit(t *testing.T) {
 	}
 	if changed, _, _, _ := fingerprintTree(dir); changed == first {
 		t.Fatal("a new file kept the fingerprint")
+	}
+}
+
+// The deploy under review links a new app's directory; only what the CLI
+// writes for itself leaves the fingerprint unchanged.
+func TestFingerprintTreeIgnoresTheCLIsOwnLink(t *testing.T) {
+	write := func(t *testing.T, dir, rel, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, gitignore string
+		change          func(t *testing.T, dir string)
+		same            bool
+	}{
+		{name: "CLI creates the .gitignore", change: func(t *testing.T, dir string) { linkCreatedApp(t, dir, "alpha") }, same: true},
+		{name: "CLI appends to a .gitignore", gitignore: "venv/\n", change: func(t *testing.T, dir string) { linkCreatedApp(t, dir, "alpha") }, same: true},
+		{name: "CLI appends after a missing newline", gitignore: "venv/", change: func(t *testing.T, dir string) { linkCreatedApp(t, dir, "alpha") }, same: true},
+		{name: "CLI-local files in a subdirectory", change: func(t *testing.T, dir string) {
+			write(t, dir, "web/.gregale/project.json", `{"version":2,"app":"web"}`)
+			write(t, dir, ".gregale/jobs.json", "{}")
+			write(t, dir, ".gregale/accepted-runs/run.json", "{}")
+		}, same: true},
+		{name: "customer edits the .gitignore", gitignore: "venv/\n", change: func(t *testing.T, dir string) { write(t, dir, ".gitignore", "venv/\nbuild/\n") }},
+		{name: "customer adds a .gitignore", change: func(t *testing.T, dir string) { write(t, dir, ".gitignore", "build/\n") }},
+		{name: "shipped .gregale file", change: func(t *testing.T, dir string) { write(t, dir, ".gregale/required-secrets.json", "[]") }},
+		{name: "source file", change: func(t *testing.T, dir string) { write(t, dir, "added.py", "x") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := projectDir(t)
+			if tc.gitignore != "" {
+				write(t, dir, ".gitignore", tc.gitignore)
+			}
+			before, _, _, err := fingerprintTree(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(t, dir)
+			after, _, _, err := fingerprintTree(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (before == after) != tc.same {
+				t.Fatalf("fingerprint unchanged = %v, want %v", before == after, tc.same)
+			}
+		})
+	}
+}
+
+// `gregale deploy` links every directory it deploys to its app. Refusing any
+// link let an agent deploy a directory once: its fix could never ship.
+func TestLocalDeployAcceptsItsOwnAppLink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "work", "api")
+	if err := os.MkdirAll(filepath.Join(dir, ".gregale"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gregale", "project.json"), []byte(`{"version":2,"app":"alpha"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newLocalFixture(t, false, "")
+	cs, ctx := f.connect(t, true)
+	callTool(t, ctx, cs, "gregale_plan_local_deploy", map[string]any{"path": dir, "app": "alpha", "reason": "redeploy"}, false)
+	out := callTool(t, ctx, cs, "gregale_plan_local_deploy", map[string]any{"path": dir, "app": "beta", "reason": "deploy elsewhere"}, true)
+	if got := toolCode(t, out); got != "linked_app" {
+		t.Fatalf("another app's link: code %q, want linked_app", got)
+	}
+}
+
+// verify_plan before apply answered "no such application resource" for a
+// new app's deploy plan; with nothing applied it now reports the plan.
+func TestVerifyPlanBeforeApplyReportsThePlan(t *testing.T) {
+	f := newLocalFixture(t, false, "")
+	cs, ctx := f.connect(t, true)
+	id := planID(t, callTool(t, ctx, cs, "gregale_plan_local_deploy", map[string]any{"path": projectDir(t), "app": "fresh-app", "reason": "deploy"}, false))
+	out := callTool(t, ctx, cs, "gregale_verify_plan", map[string]any{"plan_id": id}, false)
+	if string(out["plan_id"]) != `"`+id+`"` || string(out["status"]) == "" {
+		t.Fatalf("verify before apply = %s", out)
 	}
 }

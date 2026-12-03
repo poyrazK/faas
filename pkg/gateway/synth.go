@@ -150,7 +150,11 @@ type SynthServer struct {
 	// drain lets connections accepted before Stop deliver their requests.
 	drain *wire.HTTPDrain
 	mux   *http.ServeMux
-	calls atomic.Int64
+	// hopPath, when set, is a second socket serving the same handler in
+	// binary HTTP to this node's compute edge (ADR-20261110081523).
+	hopPath string
+	hop     *BinaryHopServer
+	calls   atomic.Int64
 	// internalSvcVerifier (ADR-119) is the per-service
 	// public-key allowlist consulted by the synth-side gate
 	// (synth_internal_only.go). nil = gate disabled; an
@@ -303,29 +307,78 @@ func (s *SynthServer) Start() error {
 	}
 	if ok {
 		s.serve(inherited)
+		s.startBinaryHop()
 		return nil
 	}
-	// Remove any stale socket from a previous run (server crashed, etc).
-	// The platform treats the socket as owned by this process; recreate
-	// is safer than failing on EADDRINUSE.
-	if err := os.Remove(s.socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("gateway synth: remove stale socket: %w", err)
-	}
-	lis, err := net.Listen("unix", s.socketPath)
+	lis, err := listenSynthSocket(s.socketPath)
 	if err != nil {
-		return fmt.Errorf("gateway synth: listen %s: %w", s.socketPath, err)
+		return err
 	}
-	// Mode 0660 group `faas` — only schedd in that group can dial.
-	// The wire package's ListenOrRecreateByName handles chmod in
-	// production; this server keeps the lock tight regardless of who
-	// ran cmd/gatewayd-internal/
-	if err := os.Chmod(s.socketPath, 0o660); err != nil {
-		_ = lis.Close()
-		return fmt.Errorf("gateway synth: chmod: %w", err)
-	}
-	wire.Share(lis) // a hand-off successor serves the same socket (ADR-1736)
 	s.serve(lis)
+	s.startBinaryHop()
 	return nil
+}
+
+// listenSynthSocket listens on path for this process. Any stale socket from
+// a previous run (server crashed, etc.) is removed first: the platform treats
+// the socket as owned by this process, and recreating it is safer than
+// failing on EADDRINUSE. Mode 0660, group `faas`: only that group's daemons
+// can dial, whoever ran cmd/gatewayd-internal. A hand-off successor serves
+// the same socket (ADR-1736).
+func listenSynthSocket(path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("gateway synth: remove stale socket: %w", err)
+	}
+	lis, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("gateway synth: listen %s: %w", path, err)
+	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		_ = lis.Close()
+		return nil, fmt.Errorf("gateway synth: chmod: %w", err)
+	}
+	wire.Share(lis)
+	return lis, nil
+}
+
+// WithBinaryHop also serves the handler in binary HTTP on path, for this
+// node's compute edge (ADR-20261110081523). Call before Start.
+func (s *SynthServer) WithBinaryHop(path string) *SynthServer {
+	s.hopPath = path
+	return s
+}
+
+// startBinaryHop serves the binary hop with the HTTP/1.1 listener's handler
+// and limits. A failure only logs: the edge then uses HTTP/1.1. No systemd
+// socket unit holds this socket, so while gatewayd-internal restarts the
+// edge's dials fail and it uses the HTTP/1.1 socket, which one does hold.
+func (s *SynthServer) startBinaryHop() {
+	if s.hopPath == "" {
+		return
+	}
+	lis, ok, err := inheritedSynthListener("unix", s.hopPath)
+	if err == nil && !ok {
+		lis, err = listenSynthSocket(s.hopPath)
+	}
+	if err != nil {
+		s.log.Warn("gateway synth: binary hop not served; the edge uses HTTP/1.1", "socket", s.hopPath, "err", err)
+		return
+	}
+	s.hop = &BinaryHopServer{
+		Handler:           func() http.Handler { return s.srv.Handler },
+		ReadHeaderTimeout: s.srv.ReadHeaderTimeout,
+		ReadTimeout:       s.srv.ReadTimeout,
+		WriteTimeout:      s.srv.WriteTimeout,
+		IdleTimeout:       s.srv.IdleTimeout,
+		MaxHeaderBytes:    s.srv.MaxHeaderBytes,
+		Log:               s.log,
+	}
+	s.log.Info("gateway synth: binary hop listening", "socket", s.hopPath)
+	go func() {
+		if err := s.hop.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.log.Warn("gateway synth: binary hop serve", "err", err)
+		}
+	}()
 }
 
 func (s *SynthServer) serve(lis net.Listener) {
@@ -347,6 +400,14 @@ var inheritedSynthListener = wire.InheritedListener
 func (s *SynthServer) Stop(ctx context.Context) error {
 	if s.srv == nil {
 		return nil
+	}
+	if s.hop != nil {
+		hopDone := make(chan struct{})
+		go func() {
+			defer close(hopDone)
+			_ = s.hop.Shutdown(ctx)
+		}()
+		defer func() { <-hopDone }()
 	}
 	if s.drain != nil {
 		return s.drain.Shutdown(ctx, s.srv)
@@ -681,12 +742,10 @@ func (s *SynthServer) handleInvocationDispatch(w http.ResponseWriter, r *http.Re
 	// Echo the post-dispatch state + result back so the drain can
 	// call CompleteInvocation(result) on the same transaction.
 	encoder := json.NewEncoder(w)
-	if state.InvocationHasOperation(out) || ((req.ExclusiveClaim != nil || inv.ManagedOperationID != "") && req.OperationResultVersion == api.ManagedOperationResultVersion) {
-		// This authenticated JSON transport is not an HTML context. Preserve
-		// the handler's byte budget: HTML escaping could expand a valid 1 MiB
-		// result beyond the scheduler's bounded response envelope.
-		encoder.SetEscapeHTML(false)
-	}
+	// This authenticated JSON transport is not an HTML context. Preserve the
+	// handler's byte budget: HTML escaping could expand a result that fits
+	// its limit beyond the scheduler's bounded response envelope.
+	encoder.SetEscapeHTML(false)
 	_ = encoder.Encode(struct {
 		State       string          `json:"state"`
 		Result      json.RawMessage `json:"result,omitempty"`
@@ -1055,7 +1114,7 @@ func (s *SynthServer) dispatchBatchRecordWithin(ctx context.Context, req batchDi
 		AccountID: req.AccountID,
 		Source:    state.InvocationSource(req.Source),
 		Method:    http.MethodPost,
-		Path:      "/_triggers/" + req.Source + "/" + req.TriggerID,
+		Path:      api.TriggerDeliveryPathPrefix + req.Source + "/" + req.TriggerID,
 		Payload:   payload,
 		Headers:   jsonOrEmpty(rec.Headers),
 	}
@@ -1151,12 +1210,53 @@ func (s *SynthServer) dispatchBatchRecordWithin(ctx context.Context, req batchDi
 			DeploymentID:   out.ResolvedDeploymentID,
 		}
 	}
+	status, code := batchDispatchStatusRetry, "function_state_"+string(out.State)
+	if rec.InvocationID != "" && invocationRefusedInput(statusCode) {
+		// docs/dead-letters.md: a queue message whose handler refused its
+		// input with a 4xx is dead-lettered, not retried. A 400 was retried
+		// to max_attempts like a 503 (prod 2026-11-19). 408 and 429 remain
+		// retryable, as for webhook receivers. Its own code keeps the
+		// dead letter from reading "max_attempts" after one attempt
+		// (prod 2026-11-20); an older schedd files the unknown code as
+		// poison_record, the same reason.
+		status, code = "dead_letter", batchCodeRefusedInput
+	}
 	return batchDispatchResult{
 		ItemIdentifier: rec.ItemIdentifier,
-		Status:         batchDispatchStatusRetry,
-		Error:          fmt.Sprintf("function state=%s", out.State),
-		Code:           "function_state_" + string(out.State),
+		Status:         status,
+		Error:          batchFailureDetail(out.State, statusCode, out.Result),
+		Code:           code,
 	}
+}
+
+// batchCodeRefusedInput marks a record its handler refused with a 4xx.
+const batchCodeRefusedInput = "function_refused_input"
+
+// invocationRefusedInput reports a 4xx that retrying the same input cannot fix.
+func invocationRefusedInput(statusCode int) bool {
+	return statusCode >= 400 && statusCode < 500 && statusCode != http.StatusRequestTimeout && statusCode != http.StatusTooManyRequests
+}
+
+// batchFailureDetailMaxBytes bounds the response excerpt a dead letter keeps.
+const batchFailureDetailMaxBytes = 300
+
+// batchFailureDetail names what the function answered. A dead letter said
+// only "max_attempts: function state=failed", without the status or the
+// handler's message (prod 2026-11-19); the invocation record of the same
+// delivery already kept "application returned HTTP 404: {…}".
+func batchFailureDetail(state any, statusCode int, result []byte) string {
+	detail := fmt.Sprintf("function state=%v", state)
+	if statusCode != 0 {
+		detail = fmt.Sprintf("function returned HTTP %d", statusCode)
+	}
+	excerpt := strings.TrimSpace(string(result))
+	if excerpt == "" {
+		return detail
+	}
+	if len(excerpt) > batchFailureDetailMaxBytes {
+		excerpt = strings.ToValidUTF8(excerpt[:batchFailureDetailMaxBytes], "") + "…"
+	}
+	return detail + ": " + excerpt
 }
 
 // batchFailuresEnvelope is the function's response shape for
@@ -1278,6 +1378,15 @@ func (s *SynthServer) WithWorkerJobEvidence(record func(context.Context, state.I
 	return s
 }
 
+// ErrInvocationResultTooLarge reports a workflow step or operation whose
+// handler returned more than its result limit. The handler already ran, so
+// the dispatch is permanent, not a retry (2026-11-29 async review).
+var ErrInvocationResultTooLarge = errors.New("invocation result too large")
+
+// InvocationResultTooLargeCode is the problem code schedd records on such an
+// invocation's last error.
+const InvocationResultTooLargeCode = "invocation_result_too_large"
+
 // writeSynthDispatchFailure answers a dispatch the runner never received. The
 // status stays 502 so schedd keeps treating it as retryable. When the cause is
 // a customer-facing problem (for example plan_limit_concurrency while an older
@@ -1286,6 +1395,18 @@ func (s *SynthServer) WithWorkerJobEvidence(record func(context.Context, state.I
 // instead of a bare "gateway returned 502" (production-us hunt #9, H9-153).
 // Other errors keep the plain-text body schedd never surfaces.
 func writeSynthDispatchFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrInvocationResultTooLarge) {
+		// The handler ran and finished; only its result is unusable. A 4xx
+		// makes schedd end the invocation instead of running it again.
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(struct {
+			Code   string `json:"code"`
+			Detail string `json:"detail,omitempty"`
+			Status int    `json:"status"`
+		}{Code: InvocationResultTooLargeCode, Detail: err.Error(), Status: http.StatusUnprocessableEntity})
+		return
+	}
 	var p *api.Problem
 	if !errors.As(err, &p) || p == nil || p.Code == "" {
 		http.Error(w, err.Error(), http.StatusBadGateway)

@@ -77,7 +77,9 @@ WHERE o.account_id=$3::uuid
   AND o.created_at >= $4::timestamptz AND o.created_at < $5::timestamptz
   AND (o.created_at,o.id) > ($6::timestamptz,$7::bigint)
   AND event_app_in_producer_reach(o.account_id, o.payload->>'producer', $2::text)
-ORDER BY o.created_at, o.id LIMIT $8::integer
+  -- ADR-20261104120000: a subscription replays only its environment's events.
+  AND coalesce(o.payload->>'environmentid','') = $8::text
+ORDER BY o.created_at, o.id LIMIT $9::integer
 `
 
 type EventReplayPreviewCandidatesParams struct {
@@ -88,6 +90,7 @@ type EventReplayPreviewCandidatesParams struct {
 	CutoffAt       pgtype.Timestamptz
 	AfterAt        pgtype.Timestamptz
 	AfterID        int64
+	EnvironmentID  string
 	PageLimit      int32
 }
 
@@ -107,6 +110,7 @@ func (q *Queries) EventReplayPreviewCandidates(ctx context.Context, db DBTX, arg
 		arg.CutoffAt,
 		arg.AfterAt,
 		arg.AfterID,
+		arg.EnvironmentID,
 		arg.PageLimit,
 	)
 	if err != nil {
@@ -145,7 +149,7 @@ func (q *Queries) EventReplayPreviewEarliestRetained(ctx context.Context, db DBT
 }
 
 const eventReplayPreviewTarget = `-- name: EventReplayPreviewTarget :one
-SELECT s.id, s.account_id, s.app_id, s.source, s.type, s.filter, s.enabled, s.created_at, s.updated_at, s.routing_retry_policy, s.schema_versions, s.acknowledgment_lease_seconds, a.slug AS app_slug,
+SELECT s.id, s.account_id, s.app_id, s.source, s.type, s.filter, s.enabled, s.created_at, s.updated_at, s.routing_retry_policy, s.schema_versions, s.acknowledgment_lease_seconds, s.deployment_scope, s.environment_id, s.clone_paused, a.slug AS app_slug,
        EXISTS (SELECT 1 FROM event_subscription_work_bindings b WHERE b.subscription_id=s.id) AS work_bound
 FROM event_subscriptions s JOIN apps a ON a.id=s.app_id AND a.account_id=s.account_id
 WHERE s.id=$1::uuid AND s.app_id=$2::uuid
@@ -171,6 +175,9 @@ type EventReplayPreviewTargetRow struct {
 	RoutingRetryPolicy         []byte
 	SchemaVersions             []string
 	AcknowledgmentLeaseSeconds int32
+	DeploymentScope            string
+	EnvironmentID              pgtype.UUID
+	ClonePaused                bool
 	AppSlug                    string
 	WorkBound                  bool
 }
@@ -191,6 +198,9 @@ func (q *Queries) EventReplayPreviewTarget(ctx context.Context, db DBTX, arg Eve
 		&i.RoutingRetryPolicy,
 		&i.SchemaVersions,
 		&i.AcknowledgmentLeaseSeconds,
+		&i.DeploymentScope,
+		&i.EnvironmentID,
+		&i.ClonePaused,
 		&i.AppSlug,
 		&i.WorkBound,
 	)
@@ -340,7 +350,7 @@ func (q *Queries) LockEventLossPromotionRelease(ctx context.Context, db DBTX, ar
 }
 
 const lockEventLossPromotionSubscriptions = `-- name: LockEventLossPromotionSubscriptions :many
-SELECT id, account_id, app_id, source, type, filter, enabled, created_at, updated_at, routing_retry_policy, schema_versions, acknowledgment_lease_seconds FROM event_subscriptions WHERE app_id = $1 ORDER BY id FOR UPDATE
+SELECT id, account_id, app_id, source, type, filter, enabled, created_at, updated_at, routing_retry_policy, schema_versions, acknowledgment_lease_seconds, deployment_scope, environment_id, clone_paused FROM event_subscriptions WHERE app_id = $1 AND deployment_scope = '' ORDER BY id FOR UPDATE
 `
 
 func (q *Queries) LockEventLossPromotionSubscriptions(ctx context.Context, db DBTX, appID pgtype.UUID) ([]EventSubscription, error) {
@@ -365,6 +375,9 @@ func (q *Queries) LockEventLossPromotionSubscriptions(ctx context.Context, db DB
 			&i.RoutingRetryPolicy,
 			&i.SchemaVersions,
 			&i.AcknowledgmentLeaseSeconds,
+			&i.DeploymentScope,
+			&i.EnvironmentID,
+			&i.ClonePaused,
 		); err != nil {
 			return nil, err
 		}
@@ -485,6 +498,8 @@ WHERE o.account_id=$3::uuid
   AND o.created_at >= $4::timestamptz AND o.created_at < $5::timestamptz
   AND (o.created_at,o.id) > ($6::timestamptz,$7::bigint)
   AND event_app_in_producer_reach(o.account_id, o.payload->>'producer', $1::text)
+  -- Workflows are production's (ADR-20261104120000).
+  AND coalesce(o.payload->>'environmentid','') = ''
 ORDER BY o.created_at, o.id LIMIT $8::integer
 `
 

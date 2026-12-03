@@ -33,7 +33,9 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/orgseats"
 	"github.com/onebox-faas/faas/pkg/authz"
+	mailpkg "github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -72,17 +74,32 @@ func (s *server) listOrgMembers(w http.ResponseWriter, r *http.Request, _ state.
 		return
 	}
 	out := api.ListMembersResponse{Members: make([]api.OrgMemberResponse, 0, len(rows))}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.RemovedAt == nil {
+			ids = append(ids, row.AccountID)
+		}
+	}
+	names := s.displayNames(r.Context(), ids)
+	// One batch read for every member's email instead of one
+	// AccountByID per row. A failed read leaves emails blank, as a
+	// failed per-row read did.
+	accounts, err := s.store.AccountsByIDs(r.Context(), ids)
+	if err != nil {
+		s.log.Warn("org_members.accounts", "err", err)
+	}
 	for _, row := range rows {
 		if row.RemovedAt != nil {
 			continue // Filter at the API boundary; removed rows stay in DB for audit.
 		}
-		// TODO(perf, PR-6+): memberToRow issues AccountByID per
-		// row, which is N+1. For a 50-member org the read costs
-		// 51 round-trips. Replace with a Store.ListOrgMembersWithEmail
-		// that JOINs org_memberships.account_id = accounts.id in
-		// a single query. Acceptable for PR 5 (small orgs); flag
-		// here so PR 6 picks it up alongside the api_keys cut-over.
-		out.Members = append(out.Members, api.OrgMemberResponseFromRow(s.memberToRow(r.Context(), row)))
+		member := api.OrgMemberRow{
+			AccountID: row.AccountID,
+			Email:     accounts[row.AccountID].Email,
+			Role:      string(row.Role),
+			JoinedAt:  row.JoinedAt,
+		}
+		member.DisplayName = names[row.AccountID]
+		out.Members = append(out.Members, api.OrgMemberResponseFromRow(member))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -117,6 +134,13 @@ func (s *server) inviteOrgMember(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrOrgRoleForbidden("invite members"))
 		return
 	}
+	// Only an owner may promote anyone to admin, so only an owner may
+	// invite an admin: an admin could otherwise add a second admin
+	// identity of their own (account-flow audit 2026-11-10).
+	if role == state.OrgRoleAdmin && mem.Role != state.OrgRoleOwner {
+		api.WriteProblem(w, api.ErrOrgRoleForbidden("invite admins"))
+		return
+	}
 	org, ok := s.loadMutableOrgByMembership(r.Context(), w, mem)
 	if !ok {
 		return
@@ -124,14 +148,15 @@ func (s *server) inviteOrgMember(w http.ResponseWriter, r *http.Request, acct st
 	if !s.enforcePendingInvitationCap(r.Context(), w, org) {
 		return
 	}
-	// Note: enforceMemberCap is NOT called here. Pending invitations
-	// are not members — checking the member cap on the invite path
-	// would block invites above `active == limit`, contradicting the
-	// plan shape (members + pending invitations are two distinct
-	// caps). The store-side `consumeOrgInvitation` guard remains
-	// the load-bearing back-stop for accepts past the member cap;
-	// the wire flow refuses at accept time with the same 403 code
-	// the customer expects from "I tried to add and was over".
+	// An invitation that could never be accepted is refused here, not at
+	// accept: one to a member or an email already invited, and one past the
+	// seats members and pending invitations already fill
+	// (ADR-20261128120000). The store's cap inside ConsumeOrgInvitation stays
+	// the back-stop for accepts racing each other.
+	if problem := orgseats.InviteProblem(r.Context(), s.store, org, email, time.Now()); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	token, tokenHash, mintErr := s.mintOrgInvitationToken(w)
 	if mintErr {
 		return
@@ -152,9 +177,18 @@ func (s *server) inviteOrgMember(w http.ResponseWriter, r *http.Request, acct st
 		"org_id": org.ID, "slug": org.Slug, "email": email,
 		"role": string(role), "expires_at": inv.ExpiresAt,
 	})
+	if role == state.OrgRoleAdmin {
+		s.mailOrgSecurityEvent(r.Context(), "org_admin_invited", org.ID,
+			s.orgMemberLabel(r.Context(), acct.ID)+" invited "+mailpkg.MaskEmail(email)+" as an admin", acct.ID)
+	}
+	emailed := false
+	if req.SendEmail == nil || *req.SendEmail {
+		emailed = s.mailOrgInvitation(r, acct, org, inv, token)
+	}
 	writeJSON(w, http.StatusCreated, api.OrgInvitationWithToken{
 		OrgInvitationResponse: api.OrgInvitationResponseFromRow(invitationToRow(inv, org.Slug, now)),
 		Token:                 token,
+		Emailed:               emailed,
 	})
 }
 
@@ -262,6 +296,8 @@ func (s *server) changeOrgMemberRole(w http.ResponseWriter, r *http.Request, acc
 		"target_account": targetID,
 		"new_role":       string(role),
 	})
+	s.mailOrgSecurityEvent(r.Context(), "org_role_changed", mem.OrgID,
+		s.orgMemberLabel(r.Context(), acct.ID)+" changed the role of "+s.orgMemberLabel(r.Context(), targetID)+" to "+string(role), targetID)
 	// Re-read the row so the response carries the joined account
 	// email / role pair (the store doesn't return the updated
 	// row, so a single-org lookup is the only way to surface it).
@@ -269,12 +305,13 @@ func (s *server) changeOrgMemberRole(w http.ResponseWriter, r *http.Request, acc
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, api.OrgMemberResponseFromRow(s.memberToRow(r.Context(), updated)))
+	writeJSON(w, http.StatusOK, api.OrgMemberResponseFromRow(s.memberRowWithName(r.Context(), updated)))
 }
 
 // removeOrgMember stamps removed_at on the membership row. The
-// exactly-one-owner invariant lives in pkg/state::RemoveOrgMember's
-// tx — the handler maps the sentinel to ErrOrgLastOwner.
+// last-owner rule lives in pkg/state::RemoveOrgMember's tx — the handler
+// maps the sentinel to ErrOrgLastOwner. Removing an owner passes
+// ownerTargetChecks first (ADR-20261201201442).
 //
 // Mounted at DELETE /v1/orgs/{slug}/members/{user_id}.
 func (s *server) removeOrgMember(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -327,7 +364,66 @@ func (s *server) removeOrgMember(w http.ResponseWriter, r *http.Request, acct st
 		"org_id":         mem.OrgID,
 		"target_account": targetID,
 	})
+	s.mailOrgSecurityEvent(r.Context(), "org_member_removed", mem.OrgID,
+		s.orgMemberLabel(r.Context(), acct.ID)+" removed "+s.orgMemberLabel(r.Context(), targetID), targetID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// leaveOrg lets the caller end their own membership. DELETE on
+// /members/{user_id} refuses self-removal because an admin removing
+// themselves by accident locks them out; leaving is a separate, explicit
+// verb any role may use. The last owner must add an owner or transfer
+// ownership first, nobody leaves their personal org, and the billing
+// contact must be replaced first, as with removal.
+//
+// Mounted at POST /v1/orgs/{slug}/leave.
+func (s *server) leaveOrg(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	mem, ok := s.requireMembership(w, r)
+	if !ok {
+		return
+	}
+	if problem := s.leaveOrgRefusal(r.Context(), mem); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if s.refuseBillingContactRemoval(r.Context(), w, mem.OrgID, acct.ID) {
+		return
+	}
+	activity := newOrgAccessActivity(r, acct, mem.OrgID, "org.member.left", "member", nil)
+	if err := s.removeOrgMemberWithActivity(r.Context(), mem.OrgID, acct.ID, activity); err != nil {
+		switch {
+		case errors.Is(err, state.ErrOrgLastOwner):
+			api.WriteProblem(w, api.ErrOrgLastOwner())
+		case errors.Is(err, state.ErrNotFound):
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound,
+				"Not a member", "you are not an active member of this org"))
+		default:
+			api.WriteProblem(w, api.ErrCapacity("could not leave the org; try again"))
+		}
+		return
+	}
+	s.audit.Emit(r.Context(), "org.member.left", &acct.ID, map[string]any{"org_id": mem.OrgID})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) leaveOrgRefusal(ctx context.Context, mem *state.OrgMembership) *api.Problem {
+	// An organization-owned key is not its minter: it cannot make them leave
+	// (ADR-20261129100000).
+	if _, ok := state.OrgKeyPrincipalFrom(ctx); ok {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+			"Organization key cannot leave", "an organization's API key acts for the organization; leave with your own sign-in or personal key")
+	}
+	// An owner leaves when another owner remains; the store refuses the last
+	// one with org_last_owner (ADR-20261201201442).
+	org, err := s.store.OrgByID(ctx, mem.OrgID)
+	if err != nil {
+		return api.ErrCapacity("could not read the org; try again")
+	}
+	if org.Personal {
+		return api.NewProblem(http.StatusConflict, api.CodeValidation,
+			"Personal org", "you cannot leave your personal org")
+	}
+	return nil
 }
 
 // containsOrgMemberRoleForInvite is the membership check for the

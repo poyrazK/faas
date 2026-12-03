@@ -114,7 +114,7 @@ func runConfigurationPreflight(getenv func(string) string, output, errorOutput i
 
 	regions := registry.Regions()
 	addCheck("single_default_backend", len(regions) == 1, "default_backend_count_invalid")
-	addCheck("provisioning_disabled", !registry.ProvisioningEnabled, "provisioning_must_remain_disabled")
+	addCheck("provisioning_disabled", !registry.ProvisioningEnabled(), "provisioning_must_remain_disabled")
 
 	backend, backendErr := registry.Default(registry.DefaultRegion)
 	addCheck("default_backend", backendErr == nil, "default_backend_unavailable")
@@ -133,7 +133,7 @@ func runConfigurationPreflight(getenv func(string) string, output, errorOutput i
 	}
 	addCheck("plan_entitlements", preflightPlanEntitlements(backend), "plan_entitlement_unsupported")
 	scaleLimits, scalePlanOK := api.ManagedPostgresLimitsFor(api.PlanScale)
-	addCheck("global_database_ceiling", scalePlanOK && registry.MaxDatabasesPerAccount <= scaleLimits.DatabasesMax, "global_database_ceiling_invalid")
+	addCheck("global_database_ceiling", scalePlanOK && registry.MaxDatabasesPerAccount() <= scaleLimits.DatabasesMax, "global_database_ceiling_invalid")
 
 	_, canaryErr := managedpostgres.ParseStagingCanaryAccounts(getenv(managedpostgres.CanaryAccountsEnv))
 	addCheck("canary_accounts", canaryErr == nil, "canary_accounts_invalid")
@@ -278,7 +278,8 @@ func loadLiveQualification(getenv func(string) string, errorOutput io.Writer) (l
 		_, _ = fmt.Fprintln(errorOutput, "configured backend cannot produce a qualification spec")
 		return liveQualification{}, false
 	}
-	timeout := 20 * time.Minute
+	// The usage check waits for the hour the resource was created in to close.
+	timeout := 90 * time.Minute
 	if value := strings.TrimSpace(getenv("FAAS_MANAGED_POSTGRES_QUALIFY_TIMEOUT")); value != "" {
 		timeout, err = time.ParseDuration(value)
 		if err != nil || timeout <= 0 {
@@ -290,6 +291,18 @@ func loadLiveQualification(getenv func(string) string, errorOutput io.Writer) (l
 	return liveQualification{registry: registry, backend: backend, resourceID: resourceID, spec: spec, timeout: timeout, close: closeFactories}, true
 }
 
+// computeCapQualifyTimeout covers the compute cap probe (about 20 minutes:
+// a 12-minute report reading and the hold) on top of provisioning and the
+// usage checks, which took about 50 minutes in production on 2026-11-05.
+// FAAS_MANAGED_POSTGRES_QUALIFY_TIMEOUT still overrides it.
+const computeCapQualifyTimeout = 120 * time.Minute
+
+// storageCapQualifyTimeout covers the storage pool probe (up to 20 minutes
+// for Neon to report the grown size, measured at 7.5 on 2026-11-22, plus the
+// limit and raise waits) on top of provisioning and the usage checks.
+// FAAS_MANAGED_POSTGRES_QUALIFY_TIMEOUT still overrides it.
+const storageCapQualifyTimeout = 120 * time.Minute
+
 // runComputeCap qualifies compute caps (ADR-20261025094915 decision 10) on a
 // disposable resource and writes the artifact that
 // FAAS_MANAGED_POSTGRES_CAP_ENFORCEMENT=on requires. It is separate from the
@@ -300,13 +313,18 @@ func runComputeCap(getenv func(string) string, output, errorOutput io.Writer) in
 		return 2
 	}
 	defer live.close()
+	timeout := live.timeout
+	if strings.TrimSpace(getenv("FAAS_MANAGED_POSTGRES_QUALIFY_TIMEOUT")) == "" {
+		timeout = computeCapQualifyTimeout
+	}
 	report, qualificationErr := managedpostgres.QualifyProvider(context.Background(), live.backend.Provider, managedpostgres.QualificationOptions{
 		ProviderName: live.backend.Driver,
 		ResourceID:   live.resourceID,
 		Spec:         live.spec,
-		Timeout:      live.timeout,
+		Timeout:      timeout,
 		Mutating:     true,
 		ComputeCap:   true,
+		WaitForUsage: true,
 	})
 	artifact := managedpostgres.ComputeCapQualification{
 		Version: managedpostgres.ComputeCapQualificationVersion, BackendID: live.backend.ID,
@@ -336,13 +354,18 @@ func runStorageCap(getenv func(string) string, output, errorOutput io.Writer) in
 		return 2
 	}
 	defer live.close()
+	timeout := live.timeout
+	if strings.TrimSpace(getenv("FAAS_MANAGED_POSTGRES_QUALIFY_TIMEOUT")) == "" {
+		timeout = storageCapQualifyTimeout
+	}
 	report, qualificationErr := managedpostgres.QualifyProvider(context.Background(), live.backend.Provider, managedpostgres.QualificationOptions{
 		ProviderName: live.backend.Driver,
 		ResourceID:   live.resourceID,
 		Spec:         live.spec,
-		Timeout:      live.timeout,
+		Timeout:      timeout,
 		Mutating:     true,
 		StorageCap:   true,
+		WaitForUsage: true,
 	})
 	artifact := managedpostgres.StorageCapQualification{
 		Version: managedpostgres.StorageCapQualificationVersion, BackendID: live.backend.ID,
@@ -402,6 +425,7 @@ func run(getenv func(string) string, output, errorOutput io.Writer) int {
 		Timeout:                   timeout,
 		Mutating:                  true,
 		ContinueAfterUsageFailure: continueAfterUsageFailure,
+		WaitForUsage:              true,
 	})
 	result := qualificationOutput{BackendID: backend.ID, BackendFingerprint: backend.Fingerprint, Spec: spec, Report: report}
 	if qualificationErr == nil && durableQualificationEnabled(getenv) {

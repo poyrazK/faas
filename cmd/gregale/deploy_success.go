@@ -87,6 +87,10 @@ func deploymentApp(ctx context.Context, c *Client, appSlug string) (api.AppRespo
 // verifier authenticates, so "verified, 200" followed by a 401 from curl
 // looked like a broken deploy (issue #3362).
 func renderDeploymentAccess(w io.Writer, app api.AppResponse, appSlug string) {
+	if api.NormalizeAppVisibility(api.AppVisibility(app.Visibility)) == api.AppVisibilityInternal {
+		PrintProgress(w, "Access: internal app; there is no public endpoint. Use an owner-authorized response check.")
+		return
+	}
 	if !app.RequireAuthn {
 		return
 	}
@@ -95,6 +99,7 @@ func renderDeploymentAccess(w io.Writer, app api.AppResponse, appSlug string) {
 	} else {
 		PrintProgress(w, "Access: requests need Authorization: Bearer <api-key> (%s).", formatAppAuth(app))
 	}
+	PrintProgress(w, "A browser without the required credentials may return 401. This does not mean the deployment failed.")
 	PrintProgress(w, "  make the URL public: gregale app %s --no-require-authn", appSlug)
 }
 
@@ -180,7 +185,7 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 		appURL = canonicalAppURL(app)
 	}
 	noHTTP := appOK && servesNoHTTP(app.Manifest.ExecutionMode)
-	if final.CanaryTotalSteps > 0 && final.RolloutState == rolloutStateAborted {
+	if final.RolloutState == rolloutStateAborted {
 		reason := final.RolloutAbortedReason
 		if reason == "" {
 			reason = "the rollout was aborted"
@@ -197,10 +202,12 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 		// ADR-198: name the revision that just went live. During a canary the
 		// customer is watching two revisions at once, so "candidate" without
 		// saying WHICH one is the least useful moment to omit it.
+		// Prod hunt r88: "live" at 1% read as fully released; say how much
+		// traffic it takes.
 		if label := renderRevision(final.Revision); label != "" {
-			PrintOK(osStdout, "Candidate %s live. %s", label, appURL)
+			PrintOK(osStdout, "Candidate %s serving %d%% of traffic. %s", label, final.TrafficPercent, appURL)
 		} else {
-			PrintOK(osStdout, "Candidate live. %s", appURL)
+			PrintOK(osStdout, "Candidate serving %d%% of traffic. %s", final.TrafficPercent, appURL)
 		}
 		PrintProgress(osStdout, "Rollout: %d%% traffic · step %d/%d · in progress", final.TrafficPercent, step, final.CanaryTotalSteps)
 		PrintProgress(osStdout, "follow: gregale release wait %s --rollout", final.ID)
@@ -211,6 +218,10 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 		if appOK && app.ReleasePolicy != api.ReleasePolicyImmediate && final.CanaryPreset == api.ReleasePolicyCanaryPreset(app.ReleasePolicy) {
 			PrintProgress(osStdout, "A health-gated rollout is this app's default: skip it once with --rollout immediate, or always with gregale app %s --release-policy immediate", appSlug)
 		}
+	} else if final.RolloutState == "rolling_out" {
+		PrintOK(osStdout, "Candidate %s ready. %s", deploymentCommandRef(final), appURL)
+		PrintProgress(osStdout, "Service rollout: %d%% traffic · cutover in progress", final.TrafficPercent)
+		PrintProgress(osStdout, "follow: gregale release wait %s --rollout", final.ID)
 	} else if darkDeploy {
 		if final.TrafficPercent != 0 {
 			// A scheduled release whose time passed during its build starts
@@ -265,13 +276,20 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 	default:
 		printDeployColdWakeSentence()
 	}
+	if appOK && !darkDeploy {
+		printFunctionLimits(osStdout, app)
+	}
 	if appOK && !noHTTP {
 		renderDeploymentAccess(osStdout, app, appSlug)
 	}
 	if cache := formatArtifactCacheSummary(final.BuildCacheStatus, final.CacheKeySHA256); cache != "" {
 		PrintProgress(osStdout, "Artifact cache: %s", cache)
 	}
-	renderDeploymentHostingReceipt(osStdout, final.APIHostingReceipt)
+	renderDeploymentHostingReceiptFor(osStdout, final.APIHostingReceipt, appOK && app.Type == "function")
+	if !noHTTP {
+		PrintProgress(osStdout, "Deployment readiness and platform health checks do not establish public access.")
+		PrintProgress(osStdout, "Verify application response: %s", deploymentResponseCheckCommand(appSlug, final.ID, "/", "", ""))
+	}
 	if !darkDeploy {
 		if summary, ok := deploymentWithReleaseSummary(ctx, c, appSlug, final.ID); ok {
 			renderDeploymentReleaseSummary(osStdout, summary, appSlug)
@@ -280,25 +298,24 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 	return 0
 }
 
-// deploymentRolloutComplete is deliberately separate from readiness
-// completion. A canary deployment can be live and routable while it is still
-// below 100% traffic; safe deploys must wait for the rollout state machine to
-// finish before reporting success.
+// Readiness can finish before a canary's traffic progression or a service's
+// acknowledged routing and drain handoff. Both must close before a rollout
+// wait reports success; plain releases without a rollout remain complete.
 func deploymentRolloutComplete(dep api.DeploymentResponse) bool {
 	if dep.Status != statusLive {
 		return false
 	}
-	if dep.CanaryTotalSteps <= 0 {
+	if dep.RolloutState == rolloutStateComplete {
 		return true
 	}
-	return dep.RolloutState == rolloutStateComplete
+	return dep.CanaryTotalSteps <= 0 && dep.RolloutState != "rolling_out" && dep.RolloutState != rolloutStateAborted
 }
 
 func deploymentRolloutTerminal(dep api.DeploymentResponse) bool {
 	if dep.Status != statusLive {
 		return isTerminalDeploymentStatus(dep.Status)
 	}
-	return dep.CanaryTotalSteps <= 0 || dep.RolloutState == rolloutStateComplete || dep.RolloutState == rolloutStateAborted
+	return deploymentRolloutComplete(dep) || dep.RolloutState == rolloutStateAborted
 }
 
 // waitForDeploymentRollout polls the durable deployment row after readiness
@@ -339,16 +356,16 @@ func waitForDeploymentRollout(ctx context.Context, c *Client, dep api.Deployment
 
 func renderDeploymentReleaseSummary(w io.Writer, summary api.DeploymentSummaryResponse, appSlug string) {
 	_, _ = fmt.Fprintln(w, "Release summary:")
+	changes := releaseChangeLines(summary.Changes)
 	switch {
 	case summary.Previous == nil:
 		_, _ = fmt.Fprintln(w, "  Changes: initial release")
-	case len(summary.Changes) == 0:
+	case len(changes) == 0:
 		_, _ = fmt.Fprintf(w, "  Changes since %s: none\n", deploymentLabel(*summary.Previous))
 	default:
 		_, _ = fmt.Fprintf(w, "  Changes since %s:\n", deploymentLabel(*summary.Previous))
-		for _, change := range summary.Changes {
-			_, _ = fmt.Fprintf(w, "    %-18s %s -> %s\n", change.Field,
-				formatSummaryValue(change.Before), formatSummaryValue(change.After))
+		for _, line := range changes {
+			_, _ = fmt.Fprintf(w, "    %s\n", line)
 		}
 	}
 	// production-us hunt #8: during a canary the previous release still
@@ -416,7 +433,7 @@ func deploymentWaitResumeCommandWithRollout(deploymentID string, deadline time.D
 	if rollout {
 		rolloutFlag = " --rollout"
 	}
-	return fmt.Sprintf("%s release wait %s%s --timeout %d", recoveryCLI(), recoveryArgument(deploymentID), rolloutFlag, seconds)
+	return fmt.Sprintf("%s release wait %s%s --timeout %d", deployRecoveryCLI(), recoveryArgument(deploymentID), rolloutFlag, seconds)
 }
 
 func warnDeploymentWaitTimeout(appSlug, deploymentID string, deadline time.Duration) {
@@ -463,7 +480,6 @@ func writeWaitedDeploymentReceiptUntilWithSourceMaps(ctx context.Context, c *Cli
 		final, ok = waitForDeploymentRollout(waitCtx, c, final)
 	}
 	if !ok {
-		resumeCommand := deploymentWaitResumeCommandWithRollout(dep.ID, deadline, waitForRollout)
 		receiptDep := dep
 		if final.ID != "" {
 			receiptDep = final
@@ -473,8 +489,11 @@ func writeWaitedDeploymentReceiptUntilWithSourceMaps(ctx context.Context, c *Cli
 		receipt.Interrupted = errors.Is(ctx.Err(), context.Canceled)
 		receipt.TimedOut = !receipt.Interrupted
 		receipt.WaitStage = stage
-		receipt.ResumeCommand = resumeCommand
 		receipt.Recovery = newDeployRecovery(stage, appSlug, receiptDep.ID, "", deadline, waitForRollout)
+		if session := sessionFromContext(ctx); session != nil {
+			receipt.Recovery.setResumeCommand(session.resumeCommandWithTimeout(deadline))
+		}
+		receipt.ResumeCommand = receipt.Recovery.ResumeCommand
 		if code := jsonOut(writeJSON(sessionDeployReceipt(ctx, receipt))); code != 0 {
 			return code
 		}
@@ -486,6 +505,9 @@ func writeWaitedDeploymentReceiptUntilWithSourceMaps(ctx context.Context, c *Cli
 	var configurationErr error
 	if session := sessionFromContext(ctx); session != nil && final.Status == statusLive && (!waitForRollout || final.RolloutState != rolloutStateAborted) && (!darkDeploy || final.TrafficPercent == 0) {
 		configurationErr = session.applySettings(ctx, c)
+		if configurationErr == nil {
+			configurationErr = session.applyActivatedPostgresChanges(ctx, c, final)
+		}
 	}
 	receipt := newDeployReceipt(final, prov, appURL, sourceSHA256, simplePlans...)
 	receipt.IssueSourceMaps = sourceMaps
@@ -504,22 +526,21 @@ func writeWaitedDeploymentReceiptUntilWithSourceMaps(ctx context.Context, c *Cli
 		receipt.WaitStage = "rollout"
 	}
 	if receipt.WaitStage != "" {
-		receipt.Recovery = newDeployRecovery(receipt.WaitStage, appSlug, final.ID, "", deadline, waitForRollout)
-		receipt.Recovery.ResumeCommand = ""
-		receipt.Recovery.NextCommand = failedDeploymentRecovery(appSlug, final).NextCommand
+		receipt.Recovery = failedDeploymentRecovery(appSlug, final)
+		receipt.Recovery.Stage = receipt.WaitStage
 		receipt.Recovery.Hint = "The deployment or rollout reached a failed terminal state. Inspect the deployment and its logs before submitting a corrected deployment."
 	}
 	if configurationErr != nil {
 		receipt.WaitStage = "configuration"
-		receipt.Recovery = sessionFromContext(ctx).recoveryWithTimeout("configuration", deadline)
+		receipt.Recovery = sessionFromContext(ctx).recoveryForError("configuration", deadline, configurationErr)
 	}
 	if code := jsonOut(writeJSON(sessionDeployReceipt(ctx, receipt))); code != 0 {
 		return code
 	}
 	if configurationErr != nil {
-		return sessionFromContext(ctx).failure("Saved deploy settings remain pending", "configuration", configurationErr)
+		return printErr("Saved deploy settings remain pending", &deployRecoveryError{err: configurationErr, recovery: receipt.Recovery})
 	}
-	if waitForRollout && final.CanaryTotalSteps > 0 && final.RolloutState == rolloutStateAborted {
+	if waitForRollout && final.RolloutState == rolloutStateAborted {
 		return 1
 	}
 	if final.Status != statusLive {

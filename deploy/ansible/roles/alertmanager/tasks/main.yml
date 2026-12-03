@@ -134,6 +134,7 @@
     - "{{ am_discord_warn_webhook_url_file }}"
     - "{{ am_slack_warn_webhook_url_file }}"
     - "{{ am_heartbeat_url_file }}"
+    - "{{ am_delivery_pagerduty_key_file | trim }}"
   failed_when:
     - not am_dev_mode | bool
     - item | length > 0
@@ -190,6 +191,15 @@
   when: not am_dev_mode | bool
   no_log: true
 
+- name: alertmanager — name the fleet for delivery escalation
+  ansible.builtin.assert:
+    that:
+      - am_fleet_name | default('') | trim is match('^[a-z0-9][a-z0-9-]{0,62}$')
+    fail_msg: Set am_fleet_name to the fleet identifier before enabling PagerDuty delivery escalation.
+  when:
+    - not am_dev_mode | bool
+    - am_delivery_pagerduty_key_file | trim | length > 0
+
 - name: alertmanager — render config
   ansible.builtin.template:
     src: alertmanager.yml.j2
@@ -245,6 +255,31 @@
       alert reaches anyone. Run with -e am_dev_mode=false and
       operator-provisioned secret files (a chat webhook, SMTP or Pushover,
       plus am_heartbeat_url_file) to enable production notifications.
+  when: am_dev_mode | bool
+
+- name: alertmanager — observe completed requests per receiver
+  ansible.builtin.include_role:
+    name: notification_receiver_metrics
+  when: not am_dev_mode | bool
+
+- name: alertmanager — stop receiver observations in dev mode
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - faas-notification-receiver-metrics.timer
+    - faas-notification-receiver-metrics.service
+  failed_when: false
+  when: am_dev_mode | bool
+
+- name: alertmanager — remove receiver observations in dev mode
+  ansible.builtin.file:
+    path: "/var/lib/node_exporter/textfile_collector/{{ item }}"
+    state: absent
+  loop:
+    - notification-receivers.prom
+    - notification-receiver-inventory.prom
   when: am_dev_mode | bool
 
 - name: alertmanager — remove downloaded tarball

@@ -1,8 +1,7 @@
 package apidserver
 
 import (
-	"bytes"
-	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,8 +15,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/stagealerts"
+	"github.com/onebox-faas/faas/pkg/apid/stageworkflows"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/workflowstart"
 )
 
 func workflowRunResponse(r *state.WorkflowRun) api.WorkflowRunResponse {
@@ -193,6 +195,22 @@ func (s *server) createWorkflowRunWithTenant(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	// ?environment starts the run on that stage's live deployment, with the
+	// stage's own stored workflows (ADR-20261104120000), once operators turn
+	// stage stored workflows on.
+	scope := ""
+	if requested := strings.TrimSpace(r.URL.Query().Get("environment")); requested != "" && !state.IsProductionScope(requested) {
+		envID, prob := stagealerts.Environment(r.Context(), s.store, app, requested)
+		if prob == nil {
+			prob = stageworkflows.Check(stageworkflows.Request{Requested: envID, StageReady: true, Write: true,
+				Open: s.runtimeBool(runtimeConfigStageStoredWorkflows, false)})
+		}
+		if prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+		scope = requested
+	}
 
 	keyHeader := r.Header.Get("Idempotency-Key")
 	idempotencyKey := strings.TrimSpace(keyHeader)
@@ -223,36 +241,6 @@ func (s *server) createWorkflowRunWithTenant(w http.ResponseWriter, r *http.Requ
 		inputRaw = bodyBytes
 	}
 
-	var requestFingerprint []byte
-	if idempotencyKey != "" {
-		requestFingerprint = workflowRunCreateRequestFingerprint(inputRaw)
-		original, err := s.store.GetWorkflowRunByIdempotencyKey(r.Context(), app.ID, workflowName, idempotencyKey, requestFingerprint)
-		if err == nil {
-			w.Header().Set("Idempotent-Replayed", "true")
-			writeJSON(w, http.StatusCreated, workflowRunResponse(original))
-			return
-		}
-		if errors.Is(err, state.ErrWorkflowRunIdempotencyConflict) {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-				"Idempotency key already used", "use a new Idempotency-Key when starting a run with different input"))
-			return
-		}
-		if !errors.Is(err, state.ErrWorkflowRunNotFound) {
-			s.log.Error("look up idempotent workflow run failed", "app_id", app.ID, "err", err)
-			api.WriteProblem(w, api.ErrCapacity("failed to look up workflow run idempotency key"))
-			return
-		}
-	}
-
-	// Gating: check plan allows workflows
-	if !acct.Plan.WorkflowsAllowed() {
-		api.WriteProblem(w, api.ErrPlanWorkflowsNotAllowed(acct.Plan))
-		return
-	}
-	if !s.workflowRuntimeEnabled {
-		api.WriteProblem(w, api.ErrWorkflowDeploymentUnavailable())
-		return
-	}
 	if app.PlatformTenantRequired && tenantID == "" || tenantID != "" && !app.PlatformTenantRequired {
 		api.WriteProblem(w, api.ErrWorkflowTenantIdentityUnavailable())
 		return
@@ -273,103 +261,67 @@ func (s *server) createWorkflowRunWithTenant(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	// Runs must snapshot a definition from the current live deployment.
-	// This keeps a run deterministic even when a later deployment changes
-	// the workflow, and avoids accepting a name that was never deployed.
-	dep, err := s.store.LiveDeploymentForScope(r.Context(), app.ID, "default")
-	if err != nil {
-		api.WriteProblem(w, api.ErrWorkflowDefinitionNotFound())
-		return
-	}
-	if store, ok := s.store.(state.AutomationStore); ok {
-		dep.Workflows, err = store.EffectiveWorkflowDefinitions(r.Context(), app.ID, dep.Workflows)
-		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("failed to read published automations"))
-			return
-		}
-	}
-	var definitions []api.WorkflowSpec
-	if err := json.Unmarshal(dep.Workflows, &definitions); err != nil {
-		api.WriteProblem(w, api.ErrCapacity("deployed workflow definitions are invalid"))
-		return
-	}
-	var definition *api.WorkflowSpec
-	for i := range definitions {
-		if definitions[i].Name == workflowName {
-			definition = &definitions[i]
-			break
-		}
-	}
-	if definition == nil {
-		api.WriteProblem(w, api.ErrWorkflowDefinitionNotFound())
-		return
-	}
-	defSnapshot, err := json.Marshal(definition)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("failed to snapshot workflow definition"))
-		return
-	}
-
-	maxConcurrent, maxParked := acct.Plan.WorkflowMaxConcurrentRuns(), acct.Plan.WorkflowMaxParkedRuns()
-
-	run := &state.WorkflowRun{
-		DeploymentID:       dep.ID,
-		AppID:              app.ID,
-		PlatformTenantID:   tenantID,
-		WorkflowName:       workflowName,
-		Input:              inputRaw,
-		DefinitionSnapshot: defSnapshot,
-		Status:             state.WorkflowRunStatusPending,
-		ScheduledFor:       time.Now().UTC(),
-	}
-
-	var activeRuns int
-	var replayed bool
-	if idempotencyKey != "" {
-		activeRuns, replayed, err = s.store.CreateWorkflowRunAdmittedWithIdempotencyKey(r.Context(), run, maxConcurrent, maxParked, idempotencyKey, requestFingerprint)
-	} else {
-		activeRuns, err = s.store.CreateWorkflowRunAdmitted(r.Context(), run, maxConcurrent, maxParked)
-	}
-	if errors.Is(err, state.ErrWorkflowRunQuotaExceeded) {
-		api.WriteProblem(w, api.ErrPlanWorkflowsQuota(acct.Plan, maxConcurrent, activeRuns))
-		return
-	}
-	if errors.Is(err, state.ErrWorkflowRunIdempotencyConflict) {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-			"Idempotency key already used", "use a new Idempotency-Key when starting a run with different input"))
-		return
-	}
-	if errors.Is(err, state.ErrWorkflowDeploymentUnavailable) {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-			"Workflow deployment changed", "the captured deployment is unavailable; retry starting a new run"))
-		return
-	}
+	// The run is admitted exactly as a function's start() is
+	// (ADR-20261113120824 §3).
+	result, err := workflowstart.Start(r.Context(), s.store, workflowstart.Request{
+		Plan: acct.Plan, App: app, Workflow: workflowName, Input: inputRaw,
+		IdempotencyKey: idempotencyKey, TenantID: tenantID, RuntimeDisabled: !s.workflowRuntimeEnabled, Scope: scope,
+	})
 	if err != nil {
 		s.log.Error("create workflow run failed", "app_id", app.ID, "err", err)
 		api.WriteProblem(w, api.ErrCapacity("failed to persist workflow run"))
 		return
 	}
-
-	if replayed {
+	if result.Problem != nil {
+		api.WriteProblem(w, result.Problem)
+		return
+	}
+	if result.Replayed {
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
-	writeJSON(w, http.StatusCreated, workflowRunResponse(run))
+	writeJSON(w, http.StatusCreated, workflowRunResponse(result.Run))
 }
 
-func workflowRunCreateRequestFingerprint(input json.RawMessage) []byte {
-	var value any
-	decoder := json.NewDecoder(bytes.NewReader(input))
-	decoder.UseNumber()
-	canonical := input
-	if err := decoder.Decode(&value); err == nil {
-		if encoded, err := json.Marshal(value); err == nil {
-			canonical = encoded
-		}
+// lookupWorkflowRunStart reads an accepted pipeline-tool run by its original start key.
+func (s *server) lookupWorkflowRunStart(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	w.Header().Set("Cache-Control", "no-store")
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
 	}
-	hash := sha256.New()
-	_, _ = hash.Write([]byte("gregale.workflow-run.create:v1\x00"))
-	_, _ = hash.Write(canonical)
-	return hash.Sum(nil)
+	keys := r.Header.Values("Idempotency-Key")
+	if len(keys) != 1 {
+		api.WriteProblem(w, api.ErrValidation("a single pipeline tool Idempotency-Key is required"))
+		return
+	}
+	digest, prefixed := strings.CutPrefix(keys[0], "pipeline-tool:")
+	if _, err := hex.DecodeString(digest); !prefixed || len(digest) != 64 || digest != strings.ToLower(digest) || err != nil {
+		api.WriteProblem(w, api.ErrValidation("expected a pipeline tool Idempotency-Key"))
+		return
+	}
+	name := r.PathValue("name")
+	if len(name) == 0 || len(name) > 128 {
+		api.WriteProblem(w, api.ErrValidation("invalid workflow name"))
+		return
+	}
+	if app.PlatformTenantRequired {
+		api.WriteProblem(w, api.ErrWorkflowRunNotFound())
+		return
+	}
+	store, ok := s.store.(state.WorkflowRunStartLookup)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("workflow start lookup unavailable"))
+		return
+	}
+	id, err := store.LookupWorkflowRunIDByStartKey(r.Context(), app.ID, name, keys[0])
+	switch {
+	case errors.Is(err, state.ErrWorkflowRunNotFound):
+		api.WriteProblem(w, api.ErrWorkflowRunNotFound())
+	case err != nil:
+		api.WriteProblem(w, api.ErrCapacity("failed to look up workflow start"))
+	default:
+		writeJSON(w, http.StatusOK, api.WorkflowRunStartLookupResponse{RunID: id})
+	}
 }
 
 // listWorkflowRuns handles GET /v1/apps/{slug}/workflows/runs
@@ -642,7 +594,7 @@ func (s *server) injectWorkflowEventForRun(w http.ResponseWriter, r *http.Reques
 	}
 	if err != nil {
 		if errors.Is(err, state.ErrWorkflowInvalidInput) {
-			api.WriteProblem(w, api.ErrValidation("Event payload exceeds the supported size or numeric range."))
+			api.WriteProblem(w, api.ErrValidation("Event payload exceeds the supported size or numeric range, or uses the reserved timeout marker."))
 			return
 		}
 		if errors.Is(err, state.ErrConflict) {
@@ -812,7 +764,7 @@ func (s *server) completeWorkflowCallbackForRun(w http.ResponseWriter, r *http.R
 		case errors.Is(err, state.ErrConflict):
 			api.WriteProblem(w, api.ErrWorkflowCallbackPayloadConflict())
 		case errors.Is(err, state.ErrWorkflowInvalidInput):
-			api.WriteProblem(w, api.ErrValidation("Callback payload exceeds the supported size or numeric range."))
+			api.WriteProblem(w, api.ErrValidation("Callback payload exceeds the supported size or numeric range, or uses the reserved timeout marker."))
 		default:
 			s.log.Error("complete workflow callback failed", "run_id", run.ID, "err", err)
 			api.WriteProblem(w, api.ErrCapacity("failed to complete workflow callback"))

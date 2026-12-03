@@ -22,8 +22,9 @@ type UploadDeployOptions struct {
 	Runtime     string                 `json:"runtime,omitempty"`
 	Handler     string                 `json:"handler,omitempty"`
 	Dockerfile  bool                   `json:"dockerfile,omitempty"`
-	SourceRoot  string                 `json:"source_root,omitempty"`
-	Scope       string                 `json:"scope,omitempty"`
+	// SourceRoot defaults to the app's configured root; "." selects the archive root.
+	SourceRoot string `json:"source_root,omitempty"`
+	Scope      string `json:"scope,omitempty"`
 	// SourceURL and CommitSHA preserve local Git provenance across the
 	// resumable session boundary. The values are informational only; the
 	// uploaded archive remains the source of truth and apid never fetches
@@ -54,14 +55,25 @@ type UploadDeployOptions struct {
 	// the upload commits.
 	ReleaseAt     string   `json:"release_at,omitempty"`
 	ReleaseNotify []string `json:"release_notify,omitempty"`
+	// SourceFormat selects what the uploaded archive is. Empty is a source
+	// tarball; UploadSourceFormatOCIImageArchive is a single-image OCI layout
+	// the CLI made from a local Docker image (ADR-20261127120000).
+	SourceFormat string `json:"source_format,omitempty"`
+	// ImageName is the local image's repository tag: informational, and
+	// checked against the stateful-image denylist. Image archives only.
+	ImageName string `json:"image_name,omitempty"`
+	// ReuseImageBase marks an image archive that leaves out layers the app's
+	// image base holds; apid rebuilds the full archive at commit
+	// (ADR-20261127120000 amendment 1). It requires SourceFormat.
+	ReuseImageBase bool `json:"reuse_image_base,omitempty"`
 }
 
 // UploadStartRequest is the JSON body of POST /v1/uploads. total_size
 // is required and must be ≤ the per-plan SourceTarballMaxMB cap (Free
 // / Hobby 100 MB, Pro / Scale 250 MB); the handler returns 413 +
-// source_too_large otherwise. sha256_hex is recorded for the
-// build_provenance audit row only — the server does NOT re-verify it
-// at commit time (ADR-115 trust boundary).
+// source_too_large otherwise. sha256_hex is optional; when set it must
+// be 64 hex digits, and commit refuses an archive whose SHA-256 differs
+// (410 upload_checksum_mismatch; the session is cancelled).
 type UploadStartRequest struct {
 	AppSlug       string               `json:"app_slug"`
 	TotalSize     int64                `json:"total_size"`

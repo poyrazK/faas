@@ -8,9 +8,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.problem import Problem
-from ...models.release_event_routing_receipt_evidence import (
-    ReleaseEventRoutingReceiptEvidence,
-)
+from ...models.release_event_routing_receipt_evidence import ReleaseEventRoutingReceiptEvidence
 from ...types import Response
 
 
@@ -101,9 +99,9 @@ def sync_detailed(
 ) -> Response[Problem | ReleaseEventRoutingReceiptEvidence]:
     """Recheck the exact receipt from an eligible routing watch.
 
-     Reads current evidence using the original receipt identity stored by the watch. A receipt that is
-    still eligible returns a one-receipt selection for separate approval. Requires read access to the
-    publisher and tested subscriber apps.
+     Reads current evidence using the original receipt identity stored by the watch. An approved backfill
+    returns its exact item and available handler evidence. An eligible receipt awaiting approval returns
+    a one-receipt selection. Requires read access to the publisher and tested subscriber apps.
 
     Args:
         id (str):
@@ -140,9 +138,9 @@ def sync(
 ) -> Problem | ReleaseEventRoutingReceiptEvidence | None:
     """Recheck the exact receipt from an eligible routing watch.
 
-     Reads current evidence using the original receipt identity stored by the watch. A receipt that is
-    still eligible returns a one-receipt selection for separate approval. Requires read access to the
-    publisher and tested subscriber apps.
+     Reads current evidence using the original receipt identity stored by the watch. An approved backfill
+    returns its exact item and available handler evidence. An eligible receipt awaiting approval returns
+    a one-receipt selection. Requires read access to the publisher and tested subscriber apps.
 
     Args:
         id (str):
@@ -174,9 +172,9 @@ async def asyncio_detailed(
 ) -> Response[Problem | ReleaseEventRoutingReceiptEvidence]:
     """Recheck the exact receipt from an eligible routing watch.
 
-     Reads current evidence using the original receipt identity stored by the watch. A receipt that is
-    still eligible returns a one-receipt selection for separate approval. Requires read access to the
-    publisher and tested subscriber apps.
+     Reads current evidence using the original receipt identity stored by the watch. An approved backfill
+    returns its exact item and available handler evidence. An eligible receipt awaiting approval returns
+    a one-receipt selection. Requires read access to the publisher and tested subscriber apps.
 
     Args:
         id (str):
@@ -211,9 +209,9 @@ async def asyncio(
 ) -> Problem | ReleaseEventRoutingReceiptEvidence | None:
     """Recheck the exact receipt from an eligible routing watch.
 
-     Reads current evidence using the original receipt identity stored by the watch. A receipt that is
-    still eligible returns a one-receipt selection for separate approval. Requires read access to the
-    publisher and tested subscriber apps.
+     Reads current evidence using the original receipt identity stored by the watch. An approved backfill
+    returns its exact item and available handler evidence. An eligible receipt awaiting approval returns
+    a one-receipt selection. Requires read access to the publisher and tested subscriber apps.
 
     Args:
         id (str):

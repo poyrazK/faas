@@ -1,0 +1,70 @@
+"""An E2B-compatible client for Gregale sandbox sessions (ADR-20261027090013 §12).
+
+Written from E2B's public documentation; it copies no E2B code and is not
+affiliated with E2B. Not published until sandbox sessions launch.
+"""
+
+from .api import DEFAULT_API_BASE, ApiError
+from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
+from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
+from .desktop import DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT, Desktop, DesktopStream
+from .errors import (
+    AuthenticationException,
+    CommandExitException,
+    CommandResult,
+    InvalidArgumentException,
+    NotEnoughSpaceException,
+    NotFoundException,
+    RateLimitException,
+    SandboxException,
+    SandboxNotFoundException,
+    TimeoutException,
+    UnsupportedException,
+)
+from .filesystem import OUTSIDE_MAX_BYTES, WORKSPACE, EntryInfo, FileType, Filesystem, WriteEntry, WriteInfo
+from .sandbox import BrowserEndpoint, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo
+
+__all__ = [
+    "DEFAULT_API_BASE",
+    "DESKTOP_VIEW_ONLY_PORT",
+    "DESKTOP_VIEW_PORT",
+    "OUTSIDE_MAX_BYTES",
+    "WORKSPACE",
+    "ApiError",
+    "AuthenticationException",
+    "BrowserEndpoint",
+    "CommandExitException",
+    "CommandHandle",
+    "CommandResult",
+    "Commands",
+    "Desktop",
+    "DesktopStream",
+    "EntryInfo",
+    "FileType",
+    "Filesystem",
+    "InvalidArgumentException",
+    "NotEnoughSpaceException",
+    "NotFoundException",
+    "ProcessInfo",
+    "Context",
+    "Execution",
+    "ExecutionError",
+    "Logs",
+    "OutputMessage",
+    "Result",
+    "Pty",
+    "PtySize",
+    "RateLimitException",
+    "Sandbox",
+    "SandboxException",
+    "SandboxInfo",
+    "SandboxNotFoundException",
+    "SandboxPaginator",
+    "SandboxQuery",
+    "SandboxState",
+    "SnapshotInfo",
+    "TimeoutException",
+    "UnsupportedException",
+    "WriteEntry",
+    "WriteInfo",
+]

@@ -193,7 +193,7 @@ journalctl -u faas-gatewayd-internal | grep 'guest DNS lookup blocked'
 
 A `miner` hit is a mining pool: the app is trying to mine. An operator-feed hit
 carries the feed's category. Review the app and, for mining or C2, hold the
-account (`gregale admin abuse-hold place`).
+account (`gregalectl accounts abuse-hold place`).
 
 ## Unresolved-address drops (DNS-gated egress)
 
@@ -217,10 +217,31 @@ The egress flow log (ADR-371) keeps 30 days of every destination and TCP port ea
 tenant instance opened a flow to:
 
 ```
-gregale admin egress-flows --remote <B> --from <T-15m> --to <T+15m>
+gregalectl accounts egress-flows --remote <B> --from <T-15m> --to <T+15m>
 ```
 
 Each row names the node, account, app and instance. Pick the rows whose node owns
 address A. Widen `--remote` to the reported CIDR if the report names a range.
-Then hold the account (`gregale admin abuse-hold place`) and reply to the report
+Then hold the account (`gregalectl accounts abuse-hold place`) and reply to the report
 with the action taken.
+
+## What a tenant tried and was blocked from
+
+The same log also keeps the attempts the egress policy blocked: internal and
+metadata addresses, mail ports (25/465/587), ports outside the plan, destinations
+never resolved through the platform resolver, and anything outside an app's
+allowlist. Blocked rows carry `verdict=blocked` and the protocol (TCP or UDP):
+
+```
+gregalectl accounts egress-flows --account-id <id> --verdict blocked --from <T-1h>
+```
+
+Port 25/465/587 rows mean the workload tried to send mail; `10.*`, `172.16.*`,
+`192.168.*`, `100.64.*` or `169.254.*` rows mean it probed internal or metadata
+addresses. A pair is logged once and again only after 10 minutes without another
+attempt, so the rows show which destinations were tried, not how often; the
+`vmmd_egress_denied_total{class}` counters give the volume. Rate- and flood-limited
+connections, and ICMP, are counted but not logged. Recording is capped per instance
+(about 20 attempts a second), so a scan of an internal range shows its first
+destinations, not all of them. Instances started before this
+was deployed log no blocked rows until they are recycled.

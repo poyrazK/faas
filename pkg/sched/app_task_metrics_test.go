@@ -71,7 +71,7 @@ func TestAppTaskMetricsFreshnessAndIntegrity(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := taskGauges(t, reg)
-	if len(got) != 90 || got[count] != 2 || got["schedd_app_task_age_unknown/queued/release"] != 1 || got["schedd_app_task_dispatch_enabled"] != 0 || got["schedd_app_task_slots_configured"] != 1 {
+	if len(got) != 117 || got[count] != 2 || got["schedd_app_task_age_unknown/queued/release"] != 1 || got["schedd_app_task_dispatch_enabled"] != 0 || got["schedd_app_task_slots_configured"] != 1 {
 		t.Fatal(got)
 	}
 	observed := got[last]

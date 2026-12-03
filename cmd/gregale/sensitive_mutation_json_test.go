@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -73,6 +74,12 @@ func TestSensitiveMutationJSONContract(t *testing.T) {
 			method: http.MethodPost, path: "/v1/keys",
 		},
 		{
+			// --agent before the label must not swallow it (#7696 regression).
+			name:   "api key add agent before label",
+			args:   []string{"--json", "keys", "add", "--agent", "ci"},
+			method: http.MethodPost, path: "/v1/keys",
+		},
+		{
 			name: "api key remove with environment",
 			args: []string{"keys", "rm", "key-old"}, jsonEnv: true,
 			method: http.MethodDelete, path: "/v1/keys/key-old",
@@ -99,8 +106,19 @@ func TestSensitiveMutationJSONContract(t *testing.T) {
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
+				// A rotation first checks the key is set (Hunt 32 H32-82).
+				if strings.HasPrefix(tc.path, "/v1/apps/demo/secrets/") && strings.HasSuffix(tc.path, "/rotate") && r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/secrets" {
+					main.WriteJSONTest(w, api.AppSecretListResponse{Secrets: []api.AppSecretResponse{{Key: "TOKEN"}}})
+					return
+				}
 				if tc.restart && r.Method == http.MethodPost && r.URL.Path == "/v1/apps/demo/restart" && r.URL.RawQuery == "fresh=true" {
 					main.WriteJSONTest(w, api.AppRestartResponse{WakeID: "wake-json-1"})
+					return
+				}
+				// `secrets set --restart` follows the rolling refresh it requested.
+				if tc.restart && r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/runtime-config-restarts/wake-json-1" {
+					now := time.Now()
+					main.WriteJSONTest(w, api.RuntimeConfigRestartStatusResponse{WakeID: "wake-json-1", Status: "completed", RequestedAt: now, CompletedAt: &now})
 					return
 				}
 				if r.Method != tc.method || r.URL.Path != tc.path || r.URL.RawQuery != tc.query {
@@ -149,6 +167,12 @@ func TestSensitiveMutationJSONContract(t *testing.T) {
 			wantCalls := 1
 			if tc.restart {
 				wantCalls++
+			}
+			if tc.name == "secrets set with restart" {
+				wantCalls++ // the restart status read
+			}
+			if strings.HasPrefix(tc.path, "/v1/apps/demo/secrets/") && strings.HasSuffix(tc.path, "/rotate") {
+				wantCalls++ // the key-is-set check
 			}
 			if calls != wantCalls {
 				t.Fatalf("made %d API requests, want %d", calls, wantCalls)
@@ -203,7 +227,7 @@ func TestSensitiveMutationJSONContract(t *testing.T) {
 				if receipt["app"] != "demo" || receipt["id"] != alertID || receipt["deleted"] != true {
 					t.Fatalf("alert remove receipt = %#v", receipt)
 				}
-			case "api key add":
+			case "api key add", "api key add agent before label":
 				if receipt["id"] != "key-new" || receipt["plaintext"] != "fp_live_one_time" {
 					t.Fatalf("key add receipt = %#v", receipt)
 				}

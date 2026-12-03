@@ -56,6 +56,12 @@ func ProjectImageLifecycleAdmissionReasons(plan api.Plan, workloads []reposcan.W
 	var reasons []string
 	for _, workload := range workloads {
 		reasons = append(reasons, composeResourcesAdmissionReasons(plan, workload)...)
+		if workload.AppProtocol != "" && !plan.AppProtocolAllowed(workload.AppProtocol) {
+			reasons = append(reasons, fmt.Sprintf("workload %q: the %s plan does not include x-gregale-app-protocol %s", workload.Name, plan, workload.AppProtocol))
+		}
+		if workload.Streaming != nil && *workload.Streaming && !plan.StreamingResponseAllowed() {
+			reasons = append(reasons, fmt.Sprintf("workload %q: the %s plan does not include x-gregale-streaming", workload.Name, plan))
+		}
 		// Built services carry Compose process overrides too (ADR-20261022160000).
 		if err := workload.ImageProcess.ValidatePlan(plan); err != nil {
 			reasons = append(reasons, fmt.Sprintf("workload %q: image process: %s", workload.Name, err))
@@ -161,7 +167,7 @@ func WorkloadAdmissionReasonsWithManaged(workloads []reposcan.Workload, managed 
 			continue
 		}
 		seen[slug] = workload.RootDir
-		if app, exists := bySlug[slug]; exists &&
+		if app, exists := bySlug[slug]; exists && !adoptableFunctionApp(app, workload) &&
 			(projectID == "" || app.ProjectID != projectID || !member(app, workload) || app.PreviewOfSlug != "") {
 			reasons = append(reasons, fmt.Sprintf(
 				"workload %q conflicts with existing app slug %q outside this project member",
@@ -204,4 +210,53 @@ func validateWorkloadAdmissionWithManaged(workloads []reposcan.Workload, managed
 		return nil
 	}
 	return fmt.Errorf("%w: %s", ErrInvalidWorkloadPlan, strings.Join(reasons, "; "))
+}
+
+// BlockedAppNameReasons refuses workloads whose app name blocklist (the
+// app_name_blocklist runtime setting, api.ParseAppNameBlocklist) matches. The
+// list binds only new names: a project member that already has the name, or a
+// standalone function app of the account the import adopts, keeps it.
+func BlockedAppNameReasons(workloads []reposcan.Workload, accountApps []state.App, projectID string, blocklist []string) []string {
+	if len(blocklist) == 0 || len(workloads) == 0 {
+		return nil
+	}
+	bySlug := make(map[string]state.App, len(accountApps))
+	var projectApps []state.App
+	for _, app := range accountApps {
+		bySlug[app.Slug] = app
+		if projectID != "" && app.ProjectID == projectID {
+			projectApps = append(projectApps, app)
+		}
+	}
+	renamed := RenamedWorkloads(workloads, projectApps)
+	var reasons []string
+	for _, workload := range PreserveAppSlugs(workloads, accountApps, projectID) {
+		slug := AppSlug(workload)
+		// An invalid slug already has its own reason.
+		if !api.ValidAppSlug(slug) {
+			continue
+		}
+		if _, blocked := api.MatchAppNameBlocklist(slug, blocklist); !blocked {
+			continue
+		}
+		if app, exists := bySlug[slug]; exists {
+			member := app.WorkloadName == workload.Name || renamed[app.WorkloadName] == workload.Name
+			if adoptableFunctionApp(app, workload) ||
+				(projectID != "" && app.ProjectID == projectID && member && app.PreviewOfSlug == "") {
+				continue
+			}
+		}
+		reasons = append(reasons, fmt.Sprintf(
+			"workload %q uses app name %q, which is not available; set another name for it",
+			workload.Name, slug))
+	}
+	return reasons
+}
+
+// adoptableFunctionApp reports whether app is a function app of the
+// account outside any project that a function workload takes over: the app
+// `gregale deploy` made under the same slug (ADR-20261108160000 §1).
+func adoptableFunctionApp(app state.App, workload reposcan.Workload) bool {
+	return workload.Function != nil && app.Type == state.AppTypeFunction && app.ProjectID == "" &&
+		app.Status != state.AppDeleted && app.PreviewOfSlug == ""
 }

@@ -9,7 +9,7 @@ import (
 
 var _ OrgActivityAPIKeyMutationStore = (*MemStore)(nil)
 
-func (m *MemStore) CreateOrgAPIKeyWithActivity(_ context.Context, orgID, accountID string, hash []byte, label string, scopes []string, expiresAt *time.Time, createdIP, createdUA string, parent *string, activity OrgActivity) (APIKey, int64, error) {
+func (m *MemStore) CreateOrgAPIKeyWithActivity(ctx context.Context, orgID, accountID string, hash []byte, label string, scopes []string, expiresAt *time.Time, createdIP, createdUA string, parent *string, activity OrgActivity) (APIKey, int64, error) {
 	hash = storedCredential(credTagAPIKey, hash)
 	activity, err := normalizeOrgActivity(activity, time.Now())
 	if err != nil {
@@ -38,6 +38,10 @@ func (m *MemStore) CreateOrgAPIKeyWithActivity(_ context.Context, orgID, account
 	activity, err = bindOrgActivityToAPIKey(activity, key)
 	if err != nil {
 		return APIKey{}, 0, err
+	}
+	m.assignOrgKeyRoleLocked(&key)
+	if role := orgKeyRoleFrom(ctx); role != "" && key.OrgRole != "" {
+		key.OrgRole, key.OrgRoleChosen = role, true
 	}
 	m.keys[key.ID] = key
 	m.keyByHash[hashKey] = key
@@ -89,11 +93,15 @@ func (m *MemStore) RotateOrgAPIKeyWithActivity(_ context.Context, orgID, oldKeyI
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, 0, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, 0, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
 		return APIKey{}, APIKey{}, 0, ErrAPIKeyRevoked
+	}
+	// Expiry is lazy (see RotateAPIKey): an expired key must not be reopened.
+	if old.ExpiresAt != nil && !old.ExpiresAt.After(time.Now()) {
+		return APIKey{}, APIKey{}, 0, ErrAPIKeyExpired
 	}
 	if _, exists := m.keyByHash[hex.EncodeToString(newHash)]; exists {
 		return APIKey{}, APIKey{}, 0, errors.New("state: duplicate key hash")
@@ -126,9 +134,11 @@ func (m *MemStore) RotateOrgAPIKeyWithActivity(_ context.Context, orgID, oldKeyI
 		deadline := now.Add(graceWindow)
 		old.ExpiresAt = &deadline
 	}
+	m.assignOrgKeyRoleLocked(&newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)
+	m.copyKeyProjectLimitLocked(old.ID, newKey.ID)
 	m.keys[old.ID] = old
 	m.keyByHash[hex.EncodeToString(old.Hash)] = old
 	return newKey, old, m.enqueueOrgActivityOutboxLocked(activity), nil

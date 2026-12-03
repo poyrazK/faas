@@ -13,7 +13,7 @@ func customerDatabase(ctx context.Context, store Store, accountID, databaseID st
 		return customers.GetCustomerDatabase(ctx, accountID, databaseID)
 	}
 	database, err := store.Get(ctx, accountID, databaseID)
-	if err == nil && (database.EnvironmentCloneOperationID != "" || !inOwnershipScope(ctx, database, accountID)) {
+	if err == nil && (database.EnvironmentCloneOperationID != "" || isMigrationRehearsalDatabase(database) || isRestoreDrillDatabase(database) || !inOwnershipScope(ctx, database, accountID)) {
 		return Database{}, ErrNotFound
 	}
 	return database, err
@@ -21,7 +21,7 @@ func customerDatabase(ctx context.Context, store Store, accountID, databaseID st
 
 func (s *MemoryStore) GetCustomerDatabase(ctx context.Context, accountID, databaseID string) (Database, error) {
 	database, err := s.Get(ctx, accountID, databaseID)
-	if err == nil && database.EnvironmentCloneOperationID != "" {
+	if err == nil && (database.EnvironmentCloneOperationID != "" || isMigrationRehearsalDatabase(database) || isRestoreDrillDatabase(database)) {
 		// MemoryStore has no durable clone catalogue. Unknown owners stay private.
 		return Database{}, ErrNotFound
 	}
@@ -32,7 +32,7 @@ func (s *MemoryStore) ListCustomerDatabases(ctx context.Context, accountID strin
 	items, err := s.List(ctx, accountID)
 	visible := make([]Database, 0, len(items))
 	for _, database := range items {
-		if database.EnvironmentCloneOperationID == "" {
+		if database.EnvironmentCloneOperationID == "" && !isMigrationRehearsalDatabase(database) && !isRestoreDrillDatabase(database) {
 			visible = append(visible, database)
 		}
 	}
@@ -50,7 +50,7 @@ func (s *PostgresStore) GetCustomerDatabase(ctx context.Context, accountID, data
 	}
 	row, err := new(sqlc.Queries).GetManagedPostgresCustomerDatabase(ctx, s.catalog, sqlc.GetManagedPostgresCustomerDatabaseParams{AccountID: account, ID: id})
 	database := databaseFromSQL(row)
-	if err == nil && !inOwnershipScope(ctx, database, accountID) {
+	if err == nil && (isMigrationRehearsalDatabase(database) || !inOwnershipScope(ctx, database, accountID)) {
 		return Database{}, ErrNotFound
 	}
 	return database, mapPostgresError(err)
@@ -67,7 +67,9 @@ func (s *PostgresStore) ListCustomerDatabases(ctx context.Context, accountID str
 	}
 	items := make([]Database, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, databaseFromSQL(row))
+		if database := databaseFromSQL(row); !isMigrationRehearsalDatabase(database) {
+			items = append(items, database)
+		}
 	}
 	return items, nil
 }
@@ -85,6 +87,9 @@ func databaseFromSQL(row sqlc.ManagedPostgresDatabase) Database {
 			ScaleToZero: row.ScaleToZero, StorageLimitBytes: row.StorageLimitBytes, RestoreWindowSeconds: row.RestoreWindowSeconds},
 		BackendID: row.BackendID, BackendFingerprint: row.BackendFingerprint, ProviderResourceID: row.ProviderResourceID.String, DataResourceID: row.DataResourceID.String,
 		AccountingRequired:      row.AccountingRequired,
+		RecoveryRegion:          row.RecoveryRegion,
+		RestoreFromRecovery:     row.RestoreFromRecovery,
+		RestoreRecoveryTimeline: uint32(row.RestoreRecoveryTimeline),
 		RestoreSourceDatabaseID: databaseUUID(row.RestoreSourceDatabaseID), RestoreSourceResourceID: row.RestoreSourceResourceID.String,
 		RestorePointInTime: row.RestorePointInTime.Time, EnvironmentCloneOperationID: databaseUUID(row.EnvironmentCloneOperationID),
 		State: State(row.State), DesiredGeneration: row.DesiredGeneration, ObservedGeneration: row.ObservedGeneration, LastErrorCode: row.LastErrorCode.String,
@@ -99,6 +104,16 @@ func databaseFromSQL(row sqlc.ManagedPostgresDatabase) Database {
 	}
 	if row.RestoreSlotUntil.Valid {
 		database.RestoreSlotUntil = row.RestoreSlotUntil.Time
+	}
+	if row.ExpiresAt.Valid {
+		database.ExpiresAt = row.ExpiresAt.Time
+	}
+	if row.Previews != string(PreviewsOff) {
+		database.Previews = PreviewMode(row.Previews)
+	}
+	if row.PreviewSourceDatabaseID.Valid {
+		database.Preview = PreviewOwner{SourceDatabaseID: databaseUUID(row.PreviewSourceDatabaseID),
+			EnvironmentID: row.PreviewEnvironmentID.String, PRNumber: int(row.PreviewPrNumber.Int32)}
 	}
 	return database
 }

@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/netip"
@@ -34,7 +35,18 @@ type appNetworkSnapshot struct {
 	ServiceDiscovery appNetworkServiceDiscovery `json:"service_discovery"`
 	PrivateNetwork   appNetworkPrivateNetwork   `json:"private_network"`
 	Upstreams        appNetworkUpstreams        `json:"upstreams"`
+	BlockedEgress    appNetworkBlockedEgress    `json:"blocked_egress"`
 	ObservedAt       string                     `json:"observed_at"`
+}
+
+// appNetworkBlockedEgress is the app's blocked outbound destinations over
+// the last 24 hours.
+type appNetworkBlockedEgress struct {
+	Available    bool                              `json:"available"`
+	Destinations []api.AppBlockedEgressDestination `json:"destinations"`
+	Total        int                               `json:"total"`
+	Truncated    bool                              `json:"truncated,omitempty"`
+	Error        string                            `json:"error,omitempty"`
 }
 
 type appNetworkApp struct {
@@ -70,14 +82,17 @@ type appNetworkPrivateNetwork struct {
 	Detail       string   `json:"detail"`
 	StatusDetail string   `json:"status_detail,omitempty"`
 	Error        string   `json:"error,omitempty"`
+	NotOffered   bool     `json:"not_offered,omitempty"`
+	PlanDenied   bool     `json:"plan_denied,omitempty"`
 }
 
 type appNetworkUpstreams struct {
-	Available bool                       `json:"available"`
-	Count     int                        `json:"count"`
-	Quota     int                        `json:"quota"`
-	Items     []api.DataUpstreamResponse `json:"items"`
-	Error     string                     `json:"error,omitempty"`
+	Available  bool                       `json:"available"`
+	Count      int                        `json:"count"`
+	Quota      int                        `json:"quota"`
+	Items      []api.DataUpstreamResponse `json:"items"`
+	Error      string                     `json:"error,omitempty"`
+	NotOffered bool                       `json:"not_offered,omitempty"`
 }
 
 type appNetworkCheck struct {
@@ -99,7 +114,7 @@ type appNetworkDoctorReport struct {
 // intent actions.
 func cmdAppNetwork(slug string, args []string) int {
 	if slug == "" || len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
 		return 1
 	}
 	if args[0] == "attach" {
@@ -108,8 +123,11 @@ func cmdAppNetwork(slug string, args []string) int {
 	if args[0] == "detach" {
 		return cmdAppNetworkDetach(slug, args[1:])
 	}
+	if args[0] == "blocked" {
+		return cmdAppNetworkBlocked(slug, args[1:])
+	}
 	if (args[0] != "show" && args[0] != "doctor") || len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
 		return 1
 	}
 
@@ -154,8 +172,9 @@ func loadAppNetworkSnapshot(ctx context.Context, client *Client, slug string) (a
 			Status:    "unavailable",
 			Detail:    "private network attachment status is unavailable",
 		},
-		Upstreams:  appNetworkUpstreams{Items: []api.DataUpstreamResponse{}},
-		ObservedAt: time.Now().UTC().Format(time.RFC3339),
+		Upstreams:     appNetworkUpstreams{Items: []api.DataUpstreamResponse{}},
+		BlockedEgress: appNetworkBlockedEgress{Destinations: []api.AppBlockedEgressDestination{}},
+		ObservedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
 
 	static, staticErr := client.GetAppStaticEgressIP(ctx, slug)
@@ -175,6 +194,8 @@ func loadAppNetworkSnapshot(ctx context.Context, client *Client, slug string) (a
 	if privateErr != nil {
 		snapshot.PrivateNetwork.Error = privateErr.Error()
 		snapshot.PrivateNetwork.Detail = "private network attachment status could not be read"
+		snapshot.PrivateNetwork.NotOffered = apiErrorCodeIs(privateErr, api.CodePrivateNetworkNotEnabled)
+		snapshot.PrivateNetwork.PlanDenied = apiErrorCodeIs(privateErr, api.CodePlanPrivateNetworkNotAllowed)
 	} else {
 		snapshot.PrivateNetwork.Available = true
 		snapshot.PrivateNetwork.Status = "not_configured"
@@ -194,6 +215,7 @@ func loadAppNetworkSnapshot(ctx context.Context, client *Client, slug string) (a
 	rows, count, quota, upstreamErr := client.ListAppDataUpstreamsWithQuota(ctx, slug, "")
 	if upstreamErr != nil {
 		snapshot.Upstreams.Error = upstreamErr.Error()
+		snapshot.Upstreams.NotOffered = apiErrorCodeIs(upstreamErr, api.CodeDataUpstreamsDisabled)
 	} else {
 		snapshot.Upstreams = appNetworkUpstreams{
 			Available: true,
@@ -201,6 +223,13 @@ func loadAppNetworkSnapshot(ctx context.Context, client *Client, slug string) (a
 			Quota:     quota,
 			Items:     rows,
 		}
+	}
+
+	blocked, blockedErr := client.GetAppBlockedEgress(ctx, slug, "24h", 0)
+	if blockedErr != nil {
+		snapshot.BlockedEgress.Error = blockedErr.Error()
+	} else {
+		snapshot.BlockedEgress = appNetworkBlockedEgress{Available: true, Destinations: blocked.Destinations, Total: blocked.Total, Truncated: blocked.Truncated}
 	}
 	return snapshot, nil
 }
@@ -211,7 +240,9 @@ func renderAppNetworkSnapshot(snapshot appNetworkSnapshot) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "App network: %s\n", snapshot.App.Slug)
 	_, _ = fmt.Fprintf(osStdout, "  status:              %s\n", snapshot.App.Status)
-	if !snapshot.PrivateNetwork.Available {
+	if snapshot.PrivateNetwork.NotOffered {
+		_, _ = fmt.Fprintln(osStdout, "  private network:     not offered on this installation")
+	} else if !snapshot.PrivateNetwork.Available {
 		_, _ = fmt.Fprintf(osStdout, "  private network:     unavailable (%s)\n", snapshot.PrivateNetwork.Error)
 	} else if !snapshot.PrivateNetwork.Attached {
 		_, _ = fmt.Fprintf(osStdout, "  private network:     not configured\n")
@@ -221,7 +252,9 @@ func renderAppNetworkSnapshot(snapshot appNetworkSnapshot) int {
 			_, _ = fmt.Fprintf(osStdout, "    detail: %s\n", snapshot.PrivateNetwork.StatusDetail)
 		}
 	}
-	_, _ = fmt.Fprintf(osStdout, "  service discovery:   %s (<app-slug>.%s:%d)\n", enabledLabel(snapshot.ServiceDiscovery.Enabled), appNetworkServiceDomain, appNetworkServiceProxyPort)
+	// The app's own address, not the form: `<app-slug>` read as a value
+	// the CLI failed to fill in (prod hunt r58).
+	_, _ = fmt.Fprintf(osStdout, "  service discovery:   %s (%s.%s:%d)\n", enabledLabel(snapshot.ServiceDiscovery.Enabled), snapshot.App.Slug, appNetworkServiceDomain, appNetworkServiceProxyPort)
 	if len(snapshot.EgressAllowlist) == 0 {
 		_, _ = fmt.Fprintln(osStdout, "  egress policy:       unrestricted (no CIDR allowlist)")
 	} else {
@@ -237,7 +270,9 @@ func renderAppNetworkSnapshot(snapshot appNetworkSnapshot) int {
 	} else {
 		_, _ = fmt.Fprintf(osStdout, "  static egress:       %s\n", snapshot.StaticEgress.IP.String())
 	}
-	if !snapshot.Upstreams.Available {
+	if snapshot.Upstreams.NotOffered {
+		_, _ = fmt.Fprintln(osStdout, "  upstream telemetry:  not offered on this installation")
+	} else if !snapshot.Upstreams.Available {
 		_, _ = fmt.Fprintf(osStdout, "  upstream telemetry:  unavailable (%s)\n", snapshot.Upstreams.Error)
 	} else {
 		_, _ = fmt.Fprintf(osStdout, "  upstream telemetry:  %d/%d captured\n", snapshot.Upstreams.Count, snapshot.Upstreams.Quota)
@@ -297,7 +332,7 @@ func buildAppNetworkDoctorReport(snapshot appNetworkSnapshot, now time.Time) app
 		Name:        "service-discovery",
 		Status:      "ok",
 		Detail:      "same-account service discovery is enabled",
-		Observed:    fmt.Sprintf("<app-slug>.%s:%d", appNetworkServiceDomain, appNetworkServiceProxyPort),
+		Observed:    fmt.Sprintf("%s.%s:%d", snapshot.App.Slug, appNetworkServiceDomain, appNetworkServiceProxyPort),
 		Remediation: "",
 	})
 	if len(snapshot.EgressAllowlist) == 0 {
@@ -347,7 +382,15 @@ func buildAppNetworkDoctorReport(snapshot appNetworkSnapshot, now time.Time) app
 		})
 	}
 
-	if !snapshot.Upstreams.Available {
+	if !snapshot.Upstreams.Available && snapshot.Upstreams.NotOffered {
+		// Off on this installation: a warning with "retry later" sent
+		// every reader of a healthy app hunting a fault (prod hunt r58).
+		report.Checks = append(report.Checks, appNetworkCheck{
+			Name:   "upstream-telemetry",
+			Status: "skipped",
+			Detail: "upstream telemetry is not offered on this installation",
+		})
+	} else if !snapshot.Upstreams.Available {
 		report.Checks = append(report.Checks, appNetworkCheck{
 			Name:        "upstream-telemetry",
 			Status:      "warn",
@@ -399,14 +442,31 @@ func buildAppNetworkDoctorReport(snapshot appNetworkSnapshot, now time.Time) app
 		}
 	}
 
+	report.Checks = append(report.Checks, blockedEgressCheck(snapshot))
+
 	switch {
+	case !snapshot.PrivateNetwork.Available && snapshot.PrivateNetwork.NotOffered:
+		report.Checks = append(report.Checks, appNetworkCheck{
+			Name:   "private-network",
+			Status: "skipped",
+			Detail: "private network attachments are not offered on this installation",
+		})
+	case !snapshot.PrivateNetwork.Available && snapshot.PrivateNetwork.PlanDenied:
+		// Retrying never helps a plan denial (review of r58).
+		report.Checks = append(report.Checks, appNetworkCheck{
+			Name:        "private-network",
+			Status:      "warn",
+			Detail:      snapshot.PrivateNetwork.Detail,
+			Observed:    snapshot.PrivateNetwork.Error,
+			Remediation: "Private networks need a higher plan; upgrade with `gregale billing plan pro`.",
+		})
 	case !snapshot.PrivateNetwork.Available:
 		report.Checks = append(report.Checks, appNetworkCheck{
 			Name:        "private-network",
 			Status:      "warn",
 			Detail:      snapshot.PrivateNetwork.Detail,
 			Observed:    snapshot.PrivateNetwork.Error,
-			Remediation: "Enable the private-network attachment surface or retry after the API is available.",
+			Remediation: "Retry after the private-network API is available.",
 		})
 	case !snapshot.PrivateNetwork.Attached:
 		report.Checks = append(report.Checks, appNetworkCheck{
@@ -529,4 +589,10 @@ func enabledLabel(enabled bool) string {
 		return "enabled"
 	}
 	return "disabled"
+}
+
+// apiErrorCodeIs reports whether err is an API problem with code.
+func apiErrorCodeIs(err error, code string) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Problem.Code == code
 }

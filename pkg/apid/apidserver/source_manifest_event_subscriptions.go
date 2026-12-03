@@ -26,7 +26,6 @@ func (s *server) stageReleaseEventSubscriptions(ctx context.Context, acct state.
 		return problem
 	}
 	limits := api.MustLimitsFor(acct.Plan)
-	config.MaxApp, config.MaxAccount = limits.EventSubscriptionsPerApp, limits.EventSubscriptionsPerAccount
 	counter, ok := s.store.(state.EventSubscriptionReconcileStore)
 	if !ok {
 		return api.ErrCapacity("event subscription counts are unavailable")
@@ -35,12 +34,26 @@ func (s *server) stageReleaseEventSubscriptions(ctx context.Context, acct state.
 	if err != nil {
 		return api.ErrCapacity("could not count event subscriptions")
 	}
-	if count := len(config.Subscriptions); count > appCount {
-		if count > config.MaxApp {
-			return api.ErrPlanEventSubscriptionQuota(acct.Plan, api.PlanQuotaScopeApp, config.MaxApp, count)
+	store, ok := s.store.(state.EventSubscriptionStore)
+	if !ok {
+		return api.ErrCapacity("event subscriptions are unavailable")
+	}
+	subscriptions, err := store.ListEventSubscriptionsForApp(ctx, app.ID)
+	if err != nil {
+		return api.ErrCapacity("could not list app event subscriptions")
+	}
+	activeProduction := 0
+	for _, subscription := range subscriptions {
+		if subscription.Enabled && subscription.DeploymentScope == "" {
+			activeProduction++
 		}
-		if projected := accountCount - appCount + count; projected > config.MaxAccount {
-			return api.ErrPlanEventSubscriptionQuota(acct.Plan, api.PlanQuotaScopeAccount, config.MaxAccount, projected)
+	}
+	if added := len(config.Subscriptions) - activeProduction; added > 0 {
+		if projected := appCount + added; projected > limits.EventSubscriptionsPerApp {
+			return api.ErrPlanEventSubscriptionQuota(acct.Plan, api.PlanQuotaScopeApp, limits.EventSubscriptionsPerApp, projected)
+		}
+		if projected := accountCount + added; projected > limits.EventSubscriptionsPerAccount {
+			return api.ErrPlanEventSubscriptionQuota(acct.Plan, api.PlanQuotaScopeAccount, limits.EventSubscriptionsPerAccount, projected)
 		}
 	}
 	staged.eventSubscriptionIntent = config

@@ -99,10 +99,7 @@ func (m *MemStore) beginTrackedUploadLocked(c ObjectUploadCompletion, p api.Obje
 	if credential, ok := m.objectS3Credentials[c.SubjectID]; ok && credential.URL != nil {
 		c.RecoveryRetryAt = credential.URL.ExpiresAt
 	}
-	if m.objectMutations == nil {
-		m.objectMutations = map[string]ObjectBucketMutation{}
-	}
-	m.objectMutations[c.ID] = ObjectBucketMutation{ID: c.ID, UploadID: c.ID, Bucket: m.objectBuckets[c.BucketID], Kind: ObjectBucketMutationRequest, CreatedAt: c.CreatedAt}
+	m.putObjectMutationLocked(ObjectBucketMutation{ID: c.ID, UploadID: c.ID, Bucket: m.objectBuckets[c.BucketID], Kind: ObjectBucketMutationRequest, CreatedAt: c.CreatedAt})
 	m.enrollObjectNodeSettlementLocked(job)
 	m.objectUploadCompletions[c.ID] = cloneObjectUploadCompletion(c)
 	return cloneObjectUploadCompletion(c), true, nil
@@ -131,7 +128,7 @@ func (m *MemStore) DispatchTrackedObjectUpload(ctx context.Context, account, buc
 	return cloneObjectUploadCompletion(c), nil
 }
 func (m *MemStore) finishTrackedObjectUploadLocked(old, c ObjectUploadCompletion) (ObjectUploadCompletion, error) {
-	if !validTrackedEncryptionResult(old, c) {
+	if !validTrackedEncryptionResult(old, c) || !validTrackedUploadChecksumResult(old, c) {
 		return cloneObjectUploadCompletion(old), ErrConflict
 	}
 	if old.WritePhase == ObjectUploadSettled {
@@ -156,6 +153,7 @@ func (m *MemStore) finishTrackedObjectUploadLocked(old, c ObjectUploadCompletion
 	old.RecoveryVersionsObserved = old.RecoveryVersionsObserved || c.RecoveryVersionsObserved || c.ProviderVersionID != "" && c.ProviderVersionID != "null"
 	old.ETag = c.ETag
 	old.Status = c.Status
+	old.ChecksumVerified = c.Status == "completed" && old.ChecksumSHA256 != ""
 	old.ErrorCode = c.ErrorCode
 	dispatched := old.WritePhase == ObjectUploadDispatched
 	old.WritePhase = ObjectUploadSettled
@@ -178,7 +176,7 @@ func (m *MemStore) finishTrackedObjectUploadLocked(old, c ObjectUploadCompletion
 	m.objectUploadCompletions[old.ID] = old
 	commitSettlement()
 	if receipt, exists := m.objectMutations[old.ID]; exists && receipt.UploadID == old.ID {
-		delete(m.objectMutations, old.ID)
+		m.dropObjectMutationLocked(old.ID)
 	}
 	return cloneObjectUploadCompletion(old), nil
 }
@@ -304,7 +302,7 @@ func (m *MemStore) GetObjectUploadReceipt(ctx context.Context, account, app, rou
 var _ ObjectTrackedGatewayUploadStore = (*MemStore)(nil)
 
 func (m *MemStore) BeginTrackedGatewayUpload(_ context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
-	if c.EncryptionDefaultRevision != 0 || !validTrackedGatewayUpload(c) {
+	if c.EncryptionDefaultRevision != 0 || c.ChecksumSHA256 != "" || !validTrackedGatewayUpload(c) {
 		return cloneObjectUploadCompletion(c), ErrConflict
 	}
 	c.Origin = "gateway"

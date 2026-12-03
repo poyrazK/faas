@@ -28,6 +28,8 @@ package whycopy
 import (
 	"fmt"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -59,6 +61,11 @@ type Render struct {
 	Observed func(observed any) (why, fix string)
 }
 
+// ReleaseTaskLeaseExpired is the app-task failure code schedd's sweep records
+// when a running task's worker lease expires: the command started and its
+// outcome is unknown (ADR-1448 amendment 1 calls it uncertain).
+const ReleaseTaskLeaseExpired = "lease_expired"
+
 const (
 	executionModeConflictWhy = "a worker must keep running without listening on a port, and a job must run to completion without serving; at startup your app did the other thing (the detail shows the port it bound or the code it exited with)"
 	executionModeConflictFix = "• set `execution_mode` in gregale.yaml to match the app: `request` or `service` for a server, `worker` for a long-running consumer, `job` for a run-to-completion task\n• or change the start command so the process matches the mode you declared"
@@ -71,6 +78,13 @@ const (
 type ProjectServiceModeConflict struct {
 	Service  string
 	Conflict api.ExecutionModeConflict
+}
+
+// SnapshotCaptureTimeout is the observed value for a
+// CodeStageSnapshotPrepareTimeout whose app booted and passed its health
+// check, and whose first snapshot capture then ran out of its budget.
+type SnapshotCaptureTimeout struct {
+	Budget time.Duration
 }
 
 // catalog is the static explanation table. Order does not matter;
@@ -111,7 +125,7 @@ var catalog = map[string]Render{
 		Title: "Missing environment variable",
 		Hint:  "your code references an env var we haven't been given",
 		Why:   "the preflight scanner found a reference to $ENV_VAR_NAME in your source that is not declared in the app's env config; the runtime would crash on first access",
-		Fix:   "• `gregale env push --app <app-slug> -f .env` for non-secret values\n• `gregale secrets set --app <app-slug> ENV_VAR_NAME=<value>` for sensitive values\n• add a source fallback or declare it optional when absence is intentional",
+		Fix:   "• `gregale env push --app <app-slug> -f .env` for non-secret values\n• `gregale env set --app <app-slug> ENV_VAR_NAME=<value>` for sensitive values\n• add a source fallback or declare it optional when absence is intentional",
 		Observed: func(observed any) (why, fix string) {
 			if observed == nil {
 				return "", ""
@@ -121,7 +135,7 @@ var catalog = map[string]Render{
 				return "", ""
 			}
 			return fmt.Sprintf("source references $%s but it is not declared in the app's env config.", name),
-				fmt.Sprintf("• `gregale env push --app <app-slug> -f .env` (add %s=... to .env)\n• or `gregale secrets set --app <app-slug> %s=<value>`\n• if absence is intentional, add a source fallback or list %s under optional in `.gregale/env.json`", name, name, name)
+				fmt.Sprintf("• `gregale env push --app <app-slug> -f .env` (add %s=... to .env)\n• or `gregale env set --app <app-slug> %s=<value>`\n• if absence is intentional, add a source fallback or list %s under optional in `.gregale/env.json`", name, name, name)
 		},
 	},
 	api.CodeAppHealthzUnauthorized: {
@@ -132,9 +146,9 @@ var catalog = map[string]Render{
 	},
 	api.CodeAppRuntimeOOM: {
 		Title: "Container out of memory",
-		Hint:  "your app exceeded the plan's RAM cap and was killed",
+		Hint:  "your app used more than its RAM limit and was killed",
 		Why:   "the cgroup memory controller killed the process because it exceeded memory.max (plan + 8 MB); the kernel OOM-killer fired inside the microVM",
-		Fix:   "• upgrade to a plan with more RAM\n• trim in-memory state (caches, buffers, large request bodies held in memory)",
+		Fix:   "• raise the app's memory: `gregale app <app> --ram <MB>` (your account plan sets the per-app maximum)\n• trim in-memory state (caches, buffers, large request bodies held in memory)",
 		Observed: func(observed any) (why, fix string) {
 			if observed == nil {
 				return "", ""
@@ -150,10 +164,21 @@ var catalog = map[string]Render{
 			if !ok {
 				return "", ""
 			}
+			// The VM's RAM is the app's plan RAM, and the guest kernel and
+			// init use part of it, so a small app is killed with its own peak
+			// well under the plan figure. "Killed at 76 MB (plan cap 128 MB)"
+			// with "raise to at least 84 MB" read as a contradiction
+			// (deploy-path probe 2026-11-21, R4-2: gunicorn apps at 128 MB).
+			if v.PeakMB > 0 && v.PeakMB < v.PlanMB {
+				return fmt.Sprintf("your app's processes reached %d MB and the microVM ran out of memory: its %d MB also holds the guest kernel and runtime, which leave a small app noticeably less than its plan figure",
+						v.PeakMB, v.PlanMB),
+					fmt.Sprintf("• raise the app's memory, e.g. `gregale app <app> --ram %d` (your account plan sets the per-app maximum)\n• trim startup memory (fewer worker processes, lazy imports)",
+						OOMSuggestedRAMMB(v.PeakMB, v.PlanMB))
+			}
 			return fmt.Sprintf("the cgroup memory controller killed the process at %d MB (plan cap %d MB + 8 MB overhead); the kernel OOM-killer fired inside the microVM",
 					v.PeakMB, v.PlanMB),
-				fmt.Sprintf("• upgrade from a %d MB plan to a plan with at least %d MB of RAM\n• trim in-memory state (caches, buffers, large request bodies held in memory)",
-					v.PlanMB, v.PeakMB+8)
+				fmt.Sprintf("• raise the app's memory from %d MB to at least %d MB, e.g. `gregale app <app> --ram %d` (your account plan sets the per-app maximum)\n• trim in-memory state (caches, buffers, large request bodies held in memory)",
+					v.PlanMB, v.PeakMB+8, OOMSuggestedRAMMB(v.PeakMB, v.PlanMB))
 		},
 	},
 	api.CodeDepInstallFailed: {
@@ -177,16 +202,25 @@ var catalog = map[string]Render{
 		Title: "Application startup timeout",
 		Hint:  "your app didn't become ready in time",
 		Why:   "the application did not satisfy its configured readiness check before the startup deadline; the app's startup deadline (`startup_deadline_s` in gregale.yaml, `--startup-deadline-s` on deploy) controls this window, while its idle timeout controls parking",
-		// The deadline cannot exceed the cold-boot window every later wake must
-		// meet (H12-10), so "raise the deadline" was advice no app could follow
-		// (Hunt 14 H14-4).
-		Fix: fmt.Sprintf("• check `gregale logs <slug>` for startup failures and verify the configured readiness check\n• listen first and defer expensive initialization: the app must answer within %d s, the cold-boot window every later wake must also meet, and `startup_deadline_s` cannot be raised above it", api.ColdBootReadyWindowS),
+		// Every later cold boot gets the same deadline (H12-10,
+		// ADR-20261114120000), so name the plan windows rather than an
+		// open-ended "raise the deadline" (Hunt 14 H14-4).
+		// A server on a hard-coded port never answers the probe and prints
+		// nothing, so the timeout was all the customer saw (prod
+		// 2026-11-19: listen(8081) under PORT=3000).
+		Fix: "• make the server listen on the PORT environment variable (the deploy output's `listener:` line shows the port Gregale probes); a hard-coded port never becomes ready\n• check `gregale logs <slug>` for startup failures and verify the configured readiness check\n• listen first and defer expensive initialization: " + startupWindowCopy("answer", "every later cold boot gets the same window"),
 	},
 	api.CodeAppStartupCrash: {
 		Title: "Application exited during startup",
 		Hint:  "your app crashed before it became ready",
-		Why:   "your app's process exited before it accepted traffic, after any restarts its restart policy allows; the last lines it printed are in the error detail",
-		Fix:   "• read the error in the detail (`gregale logs <slug>` has the full startup log)\n• run the start command locally with the same environment to reproduce\n• check that every required env var and secret is set (`gregale secrets list --app <slug>`)",
+		Why:   "your app's process exited before it accepted traffic, after any restarts its restart policy allows",
+		Fix:   "• read what it printed with the logs command in the detail (`gregale logs <slug> --since 30m`); the build log does not have it\n• run the start command locally with the same environment to reproduce\n• check that every required env var and secret is set (`gregale secrets list --app <slug>`)",
+	},
+	api.CodeFunctionInitFailed: {
+		Title: "Function init failed",
+		Hint:  "your function's init hook failed before it became ready",
+		Why:   "init runs in every worker before the worker is ready, so the deployment is not snapshotted with setup half done; it threw, and its error is in the detail (an init that never finishes fails as app_startup_timeout instead)",
+		Fix:   "• read the error in the detail (`gregale logs <slug>` has the full startup log)\n• run the function with `gregale dev --local` to reproduce\n• keep init to setup that can finish within the startup deadline, and check every env var and secret it reads is set",
 	},
 	api.CodeExecutionModeConflict: {
 		Title: "Execution mode conflict",
@@ -248,14 +282,37 @@ var catalog = map[string]Render{
 	api.CodeBuildInfrastructure: {
 		Title: "Build could not run",
 		Hint:  "a platform problem stopped the build; your code did not cause it",
-		Why:   "the build failed in Gregale's build infrastructure (builder VM, build disk, or control plane) before your build steps could finish",
+		Why:   "the build failed in Gregale's build infrastructure (builder VM, build disk, or control plane), or a toolchain or package registry download the build tooling needs failed upstream, before your build steps could finish",
 		Fix:   "• deploy again; the build is retried from the start\n• if it keeps failing, contact support with the deployment id",
+	},
+	api.CodeReleaseInfrastructure: {
+		Title: "Release command could not run",
+		Hint:  "a platform problem stopped the release task; your release command did not cause it",
+		Why:   "Gregale could not prepare the release task's environment in time, lost the task's result channel, or got an invalid answer from the task VM, so the release command did not run to a result; the previous deployment is still live",
+		Fix:   "• deploy again; the release task runs from the start\n• if the release command changes data, read `gregale release summary <deployment-id>` first: when the result channel broke, the command may have run\n• if it keeps failing, contact support with the deployment id",
+		// observed is the release task's failure code. After a worker lease
+		// expired the command may have finished, and the next release
+		// command waits until a person records a check (ADR-1448).
+		Observed: func(observed any) (why, fix string) {
+			if code, _ := observed.(string); code != ReleaseTaskLeaseExpired {
+				return "", ""
+			}
+			return "Gregale lost track of the release task after your release command started, so whether it finished, and what it changed, is unknown; the previous deployment is still live",
+				"• check what the release command changed (for a migration, the database's migration table)\n• record the check with `gregale release resolve <deployment-id> --app <slug> --note TEXT`; until then no later release command runs\n• then deploy again; if it happens again, contact support with the deployment id"
+		},
 	},
 	api.CodeAppLayerTooBig: {
 		Title: "App too large",
 		Hint:  "the built app is larger than your plan's app filesystem",
 		Why:   "your dependencies and code go into the app's own layer, apart from the shared runtime base, and each plan caps that layer; the error names the cap and the size this build needed",
 		Fix:   "• install production dependencies only, and keep build caches, test data and other large files out of the deployed source\n• or move to a plan with a larger app filesystem",
+		Observed: func(observed any) (why, fix string) {
+			b, ok := observed.(api.AppLayerBreakdown)
+			if !ok || len(b.Parts) == 0 {
+				return "", ""
+			}
+			return appLayerWhy(b), appLayerFix(b)
+		},
 	},
 	api.CodeStageSecurityScanFindings: {
 		Title: "Security scan flagged findings",
@@ -267,7 +324,15 @@ var catalog = map[string]Render{
 		Title: "Snapshot prepare timed out",
 		Hint:  "the snapshot_prepare stage exceeded the scheduler's wall-clock ceiling",
 		Why:   "snapshot_prepare boots the generated guest, waits for its handler, and captures the first snapshot; the scheduler deadline elapsed before vmmd completed that sequence",
-		Fix:   "• check `gregale deploys status <id>` and `gregale logs <slug>` for the last completed startup step\n• retry once in case the compute node was temporarily saturated\n• if the same artifact fails again, include the deployment id in a support report",
+		Fix:   "• check `gregale logs <slug>` for how far startup got\n• if your app needs longer to start, raise `startup_deadline_s` in gregale.yaml (or `--startup-deadline-s` on deploy)\n• otherwise retry once in case the node was saturated; include the deployment id in a support report if it repeats",
+		Observed: func(observed any) (why, fix string) {
+			capture, ok := observed.(SnapshotCaptureTimeout)
+			if !ok {
+				return "", ""
+			}
+			return fmt.Sprintf("your app started and passed its health check; saving its first snapshot (its memory and app layer) then took longer than the %s capture budget. This is a platform limit, not your app's startup time", capture.Budget),
+				"• retry the deployment once; include the deployment id in a support report if it repeats\n• a smaller image shortens the capture\n• raising `startup_deadline_s` does not help here: the app had already started"
+		},
 	},
 	api.CodeBeforeCheckpointFailed: {
 		Title: "Before checkpoint callback failed",
@@ -280,6 +345,43 @@ var catalog = map[string]Render{
 		Hint:  "the deployed VM's /healthz never returned 200",
 		Why:   "the readiness stage boots the VM and polls /healthz on the plan's readiness timeout (default 35s). The VM reached the snapshot boot but the application inside did not become ready in time — distinct from CodeAppStartupTimeout which is the wake-side counterpart",
 		Fix:   "• check `gregale logs <slug>` for the boot sequence inside the guest\n• defer heavy init work until after /healthz starts listening\n• if your app genuinely needs more time, raise `startup_deadline_s` in gregale.yaml (or `--startup-deadline-s` on deploy)",
+	},
+	// Deploy failure codes that reached customers with no why/fix (deploy-path
+	// probe 2026-11-21, R4-3: 15, 5, 3 and 6 prod failures in 30 days).
+	api.CodeDeploymentVerificationUnavailable: {
+		Hint: "Gregale could not start your new release to check it; your current release keeps serving",
+		Why:  "the platform check that boots the new release once before it takes traffic could not get a slot or a node in time, usually because the app's instances were all busy or a node was being replaced; nothing in your code was tested",
+		Fix:  "• deploy again; the previous release is still serving\n• if it repeats, check `gregale app health <slug> --explain` for instances held at the app's concurrency limit\n• include the deployment id in a support report if a third attempt fails",
+	},
+	api.CodeReleaseCommandFailed: {
+		Hint: "your release command exited non-zero or timed out; the previous release keeps serving",
+		Why:  "the deployment's release_command (often a database migration) ran before the new release took traffic and did not succeed; its output is in the release log",
+		Fix:  "• read its output: `gregale release logs <id> --app <slug>`\n• fix the command or the migration, then deploy again\n• keep migrations compatible with the previous release, which serves while the command runs",
+	},
+	api.CodeDeploymentSmokeFailed: {
+		Hint: "your new release started but did not answer its first request correctly",
+		Why:  "before taking traffic Gregale sends the new release one request on its health path; the app answered with an error or closed the connection, so the release was not promoted",
+		Fix:  "• check `gregale logs <slug> --since 30m` for the error the request hit\n• make sure the health path answers 2xx without external dependencies being slow\n• set hosting.health in gregale.yaml if your app serves health elsewhere",
+	},
+	api.CodeDeploymentVerificationContractFailed: {
+		Hint: "your new release failed a required check in gregale.verify.yaml",
+		Why:  "before taking traffic Gregale ran the app's verification contract against the new release; a required check failed or could not run, so the release was not promoted and the previous one keeps serving",
+		Fix:  "• run `gregale deployment <id> --json` and read hosting_receipt.smoke.verification_contract for the failing check\n• fix the app or the check, then deploy again\n• mark a check `advisory: true` to report it without blocking",
+	},
+	api.CodeMCPContractBreaking: {
+		Hint: "your new release breaks the MCP tools your paying customers rely on",
+		Why:  "the MCP server has a published listing, so before taking traffic Gregale compared the new release's tools with the contract the listing promised; a tool was removed or its input narrowed, so the release was not promoted and the previous one keeps serving",
+		Fix:  "• run `gregale deployment <id> --json` and read hosting_receipt.smoke.mcp_contract for the breaking changes\n• keep the old tool or argument working, or make the new argument optional\n• to ship the break on purpose: `gregale mcp server deploy --allow-breaking --reason \"...\"`; customers are told through mcp.contract.changed and the listing's changelog",
+	},
+	api.CodeImageNotFound: {
+		Hint: "the container image you asked for could not be pulled",
+		Why:  "the registry answered that the image or tag does not exist, or it is private and Gregale had no credentials for it",
+		Fix:  "• check the image name and tag (`docker pull <image>` locally)\n• for a private registry, add its credentials: `gregale registry set --app <slug> --registry <host> --user <user> --password-stdin`\n• pin a digest (`image@sha256:…`) to avoid a moved tag",
+	},
+	api.CodeApplicationStandardsPending: {
+		Hint: "your organization's application standards are still being applied to this app",
+		Why:  "the organization requires standards (such as security settings) on every app, and this app's enrollment had not finished when the deploy started",
+		Fix:  "• wait a minute and deploy again\n• if it persists, check `gregale app get <slug>` for the standards status, or ask your organization admin",
 	},
 }
 
@@ -306,21 +408,22 @@ func Decorate(p *api.Problem, code string, observed any) *api.Problem {
 	if row.Hint != "" {
 		p.Hint = row.Hint
 	}
+	why, fix := row.Why, row.Fix
 	if observed != nil && row.Observed != nil {
-		why, fix := row.Observed(observed)
-		if why != "" {
-			p.Why = why
+		// An empty templated half keeps the static one.
+		w, f := row.Observed(observed)
+		if w != "" {
+			why = w
 		}
-		if fix != "" {
-			p.Fix = fix
+		if f != "" {
+			fix = f
 		}
-	} else {
-		if row.Why != "" {
-			p.Why = row.Why
-		}
-		if row.Fix != "" {
-			p.Fix = row.Fix
-		}
+	}
+	if why != "" {
+		p.Why = why
+	}
+	if fix != "" {
+		p.Fix = fix
 	}
 	if code == api.CodeAppStartupTimeout {
 		if why, fix := startupFailureGuidance(p.Detail); why != "" {
@@ -330,7 +433,9 @@ func Decorate(p *api.Problem, code string, observed any) *api.Problem {
 	if row.DocsURL != "" {
 		p.DocsURL = row.DocsURL
 	}
-	return p
+	// Runnable commands and retryability come with the prose; a caller that
+	// knows the app fills placeholders with Complete (ADR-20261123230000).
+	return Complete(p, Values{})
 }
 
 // Lookup returns the catalog row for code (used by tests + the
@@ -352,19 +457,102 @@ func Codes() []string {
 	return out
 }
 
+// rawTCPServerFix is the way out for a server that speaks its own TCP
+// protocol: a directly deployed image is ready once its port accepts
+// connections, with no HTTP probe (ADR-20261112223000 §2).
+const rawTCPServerFix = "• Gregale does not run datastores (Redis, PostgreSQL, MySQL, MongoDB): an app parks to a snapshot and keeps no data. Use managed PostgreSQL (`gregale postgres create <name>`) or a hosted service, and read its URL from the environment (`gregale env set --app <slug> REDIS_URL=<url>`)\n• another raw TCP server (a message broker, memcached) never answers HTTP: deploy its published image with `gregale deploy --image <image>@sha256:<digest> --name <slug>`, which is ready once the port accepts connections, then keep it private with `gregale app <slug> --visibility internal --ports <name>=tcp:<port>:internal`"
+
 // startupFailureGuidance uses only known phase markers emitted by fcvm/schedd.
 // Raw error text can contain guest output; never interpolate it into guidance.
+// startupWindowCopy states how long an app may take to start: the spec
+// cold-boot window by default, and the plan windows startup_deadline_s may
+// raise it to (ADR-20261114120000).
+func startupWindowCopy(verb, tail string) string {
+	pro, scale := api.MustLimitsFor(api.PlanPro).MaxStartupDeadlineS, api.MustLimitsFor(api.PlanScale).MaxStartupDeadlineS
+	text := fmt.Sprintf("the app must %s within its startup deadline, %d s by default; `startup_deadline_s` can raise it to %d s on Pro and %d s on Scale, not above", verb, api.ColdBootReadyWindowS, pro, scale)
+	if tail != "" {
+		text += ", and " + tail
+	}
+	return text
+}
+
 func startupFailureGuidance(detail string) (why, fix string) {
 	for _, field := range strings.Fields(detail) {
 		switch strings.TrimRight(field, ":;,") {
 		case "startup_phase=guest_startup":
-			return "The guest did not answer the readiness probe before the startup deadline. This does not establish that an HTTP health endpoint returned an unhealthy response.", fmt.Sprintf("• check `gregale logs <slug>` for process launch, image user, permissions and initialization failures\n• verify the expected listener and bind address\n• listen first and defer expensive initialization: the app must answer within %d s, and `startup_deadline_s` cannot be raised above that", api.ColdBootReadyWindowS)
+			return "The guest did not answer the readiness probe before the startup deadline. This does not establish that an HTTP health endpoint returned an unhealthy response.", fmt.Sprintf("• check `gregale logs <slug>` for process launch, image user, permissions and initialization failures\n• verify the expected listener and bind address\n• listen first and defer expensive initialization: %s\n%s", startupWindowCopy("answer", ""), rawTCPServerFix)
 		case "startup_phase=handler_healthcheck":
-			return "The application answered readiness probes but did not report ready before the startup deadline. HTTP readiness requires a 2xx response; gRPC readiness requires SERVING.", fmt.Sprintf("• verify the configured readiness path or gRPC service and allow unauthenticated probes\n• check startup logs and required dependencies\n• report ready sooner: the app must be ready within %d s, and `startup_deadline_s` cannot be raised above that", api.ColdBootReadyWindowS)
+			if strings.Contains(detail, "answered without HTTP") {
+				return "The app accepted the readiness probe on its serving port and answered with something other than HTTP, as a raw TCP server (a datastore or a message broker) does. A source build must answer HTTP on that port.", rawTCPServerFix
+			}
+			return "The application answered readiness probes but did not report ready before the startup deadline. HTTP readiness requires a 2xx response; gRPC readiness requires SERVING.", fmt.Sprintf("• verify the configured readiness path or gRPC service and allow unauthenticated probes\n• check startup logs and required dependencies\n• report ready sooner: %s", startupWindowCopy("be ready", ""))
 		case "startup_phase=image_healthcheck":
-			return "The image's command healthcheck did not produce a fresh successful result for this boot or restore. A listening port alone cannot pass this check.", fmt.Sprintf("• run the declared HEALTHCHECK inside the image with its configured user, working directory and environment\n• verify the check executable and required dependencies exist\n• review command timeouts, retries and startup grace: the check must pass within %d s, and `startup_deadline_s` cannot be raised above that", api.ColdBootReadyWindowS)
+			return "The image's command healthcheck did not produce a fresh successful result for this boot or restore. A listening port alone cannot pass this check.", fmt.Sprintf("• run the declared HEALTHCHECK inside the image with its configured user, working directory and environment\n• verify the check executable and required dependencies exist\n• review command timeouts, retries and startup grace: %s", startupWindowCopy("pass its check", ""))
 
 		}
 	}
 	return "", ""
+}
+
+// OOMSuggestedRAMMB is the memory to suggest after an out-of-memory kill at
+// peakMB on a planMB limit: double the limit, and never less than the peak
+// plus the 8 MB in-VM overhead, rounded up to 128 MB. Doubling leaves room
+// for runtimes such as the JVM whose peak exceeds steady use; the kill only
+// shows the limit was too small, not by how much. Zero when neither is known.
+func OOMSuggestedRAMMB(peakMB, planMB int) int {
+	want := max(planMB*2, peakMB+8)
+	if want <= 8 {
+		return 0
+	}
+	return (want + 127) / 128 * 128
+}
+
+// appLayerWhy names what fills an app layer over its plan's cap
+// (ADR-20261130120000): the size it needs and its largest parts.
+func appLayerWhy(b api.AppLayerBreakdown) string {
+	names := make([]string, 0, len(b.Parts))
+	for _, part := range b.Parts {
+		names = append(names, fmt.Sprintf("%s %s", shortPartName(part.Name), layerPartSize(part.Bytes)))
+	}
+	if b.Ceiling {
+		return fmt.Sprintf("this image's files take %d MB and the %s plan allows %d MB of files in a full-rootfs image; the largest parts are %s",
+			b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+	}
+	return fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
+		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+}
+
+// shortPartName keeps a part's name valid UTF-8 and at most 60 bytes, with
+// its end (the most specific part of a path) kept and cut on a character
+// boundary. The copy goes to a Postgres text column and the CLI's 512 bytes.
+func shortPartName(name string) string {
+	name = strings.ToValidUTF8(name, "?")
+	if len(name) <= 60 {
+		return name
+	}
+	cut := len(name) - 57
+	for cut < len(name) && !utf8.RuneStart(name[cut]) {
+		cut++
+	}
+	return "…" + name[cut:]
+}
+
+// appLayerFix leads with the smallest plan that holds the layer.
+func appLayerFix(b api.AppLayerBreakdown) string {
+	trim := "• remove or replace the largest dependencies, leave build-only tools (CLIs, bundlers, test tools) out of the runtime install, and keep build caches and test data out of the image"
+	switch b.FitsPlan {
+	case "":
+		return trim + "\n• no plan's app filesystem holds this build, so it has to get smaller"
+	case b.Plan:
+		return trim
+	}
+	return trim + fmt.Sprintf("\n• or move to the %s plan, which holds it: `gregale billing plan %s`", b.FitsPlan, b.FitsPlan)
+}
+
+// layerPartSize prints bytes as whole MB, or KB under 1 MB.
+func layerPartSize(bytes int64) string {
+	if bytes < 1<<20 {
+		return fmt.Sprintf("%d KB", (bytes+1023)>>10)
+	}
+	return fmt.Sprintf("%d MB", (bytes+(1<<19))>>20)
 }

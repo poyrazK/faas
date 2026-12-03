@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -19,17 +20,18 @@ import (
 
 // fakeFunctionSetClient records the reconcile calls the fan-out makes.
 type fakeFunctionSetClient struct {
-	apps          map[string]api.AppResponse
-	listApps      []api.AppResponse
-	crons         map[string][]api.CronResponse
-	buckets       map[string][]api.ObjectBucket
-	notifications map[string][]api.ObjectNotificationRule // key: owner/bucket
-	endpoints     map[string][]api.InboundWebhookEndpointResponse
-	puts          []string
-	created       []api.CreateInboundWebhookEndpointRequest
-	updatedPaths  []string
-	idleUpdates   map[string]int
-	nextID        int
+	apps           map[string]api.AppResponse
+	listApps       []api.AppResponse
+	crons          map[string][]api.CronResponse
+	buckets        map[string][]api.ObjectBucket
+	notifications  map[string][]api.ObjectNotificationRule // key: owner/bucket
+	endpoints      map[string][]api.InboundWebhookEndpointResponse
+	puts           []string
+	created        []api.CreateInboundWebhookEndpointRequest
+	updatedPaths   []string
+	updatedSecrets []string
+	idleUpdates    map[string]int
+	nextID         int
 	// ADR-1342 settings and routes.
 	updates  map[string][]api.UpdateAppRequest
 	env      map[string]map[string]string
@@ -221,7 +223,12 @@ func (f *fakeFunctionSetClient) CreateInboundWebhookEndpoint(_ context.Context, 
 	return endpoint, nil
 }
 func (f *fakeFunctionSetClient) UpdateInboundWebhookEndpoint(_ context.Context, slug, id string, req api.UpdateInboundWebhookEndpointRequest) (api.InboundWebhookEndpointResponse, error) {
-	f.updatedPaths = append(f.updatedPaths, slug+":"+id+":"+*req.DeliveryPath)
+	if req.DeliveryPath != nil {
+		f.updatedPaths = append(f.updatedPaths, slug+":"+id+":"+*req.DeliveryPath)
+	}
+	if req.SigningSecret != nil {
+		f.updatedSecrets = append(f.updatedSecrets, slug+":"+id+":"+*req.SigningSecret)
+	}
 	return api.InboundWebhookEndpointResponse{ID: id}, nil
 }
 
@@ -533,6 +540,31 @@ func TestReconcileFunctionWebhooks(t *testing.T) {
 	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", missing, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "set NEW_SECRET") {
 		t.Fatalf("missing secret error = %v", err)
 	}
+	// Code review of r91: a plain redeploy keeps the stored secret, so a
+	// rotation made with `webhook inbound update` survives it.
+	rotated := []gregalemanifest.FunctionWebhook{{Name: "stripe", Provider: "stripe", SigningSecretEnv: "STRIPE_SECRET", DeliveryPath: "/old"}}
+	out.Reset()
+	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", rotated, func(k string) string {
+		return map[string]string{"STRIPE_SECRET": "whsec_old"}[k]
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.updatedSecrets) != 0 || !strings.Contains(out.String(), "signing secret kept; set GREGALE_APPLY_WEBHOOK_SECRETS=1") {
+		t.Fatalf("plain redeploy secret updates = %v, output:\n%s", client.updatedSecrets, out.String())
+	}
+	// Prod hunt r91: a redeploy asked to apply a new signing secret applies it.
+	out.Reset()
+	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", rotated, func(k string) string {
+		return map[string]string{"STRIPE_SECRET": "whsec_new", "GREGALE_APPLY_WEBHOOK_SECRETS": "1"}[k]
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"shop-pay:e1:whsec_new"}; !reflect.DeepEqual(client.updatedSecrets, want) {
+		t.Fatalf("secret updates = %v, want %v", client.updatedSecrets, want)
+	}
+	if !strings.Contains(out.String(), "signing secret set from STRIPE_SECRET") || strings.Contains(out.String(), "whsec_new") {
+		t.Fatalf("rotation output:\n%s", out.String())
+	}
 	changed := []gregalemanifest.FunctionWebhook{{Name: "legacy", Provider: "stripe", SigningSecretEnv: "S"}}
 	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", changed, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "cannot change") {
 		t.Fatalf("provider change error = %v", err)
@@ -799,5 +831,187 @@ func TestFunctionSetReconcilesRoutes(t *testing.T) {
 	client.ruleLog = nil
 	if code := d.run(context.Background(), client); code != 0 || len(client.ruleLog) != 0 {
 		t.Fatalf("idempotent run: exit %d, rule writes %v", code, client.ruleLog)
+	}
+}
+
+// ADR-20261111150000 §2: before each function's build, the deploy binds it to
+// its siblings and its `calls:` apps under the declared policy and sets the
+// GREGALE_FUNCTIONS map its typed client reads.
+func TestFunctionSetBindsSiblingsForTypedClients(t *testing.T) {
+	manifest := "functions:\n  - name: web\n    root: w\n    runtime: node24\n    calls: [billing-api]\n  - name: users\n    root: u\n    runtime: node24\n"
+	dir := writeFunctionProject(t, manifest, "w", "u")
+	m, _, _ := functionSetManifest(dir)
+	client := newFakeFunctionSetClient()
+	for _, slug := range []string{"shop-web", "shop-users"} {
+		client.apps[slug] = api.AppResponse{ID: testFunctionAppID, Slug: slug, Type: "function", ServiceBindingPolicy: api.ServiceBindingPolicyAccount}
+	}
+	var out bytes.Buffer
+	d := functionSetDeploy{cwd: dir, projectDir: dir, projectSlug: "shop", manifest: m, out: &out,
+		deployOne: func([]string) int { return 0 }}
+	if code := d.run(context.Background(), client); code != 0 {
+		t.Fatalf("exit = %d\n%s", code, out.String())
+	}
+	for slug, want := range map[string][]string{"shop-web": {"billing-api", "shop-users"}, "shop-users": {"shop-web"}} {
+		var bound *api.UpdateAppRequest
+		for i, u := range client.updates[slug] {
+			if u.ServiceBindingTargets != nil {
+				bound = &client.updates[slug][i]
+			}
+		}
+		if bound == nil || !slices.Equal(*bound.ServiceBindingTargets, want) || bound.ServiceBindingPolicy == nil || *bound.ServiceBindingPolicy != api.ServiceBindingPolicyDeclared {
+			t.Errorf("%s bindings = %+v, want %v under the declared policy", slug, bound, want)
+		}
+	}
+	callables := func(slug string) map[string]string {
+		for _, u := range client.updates[slug] {
+			if u.FunctionCallables != nil {
+				return *u.FunctionCallables
+			}
+		}
+		return nil
+	}
+	if got := callables("shop-web"); !maps.Equal(got, map[string]string{"billing-api": "billing-api", "users": "shop-users"}) {
+		t.Errorf("shop-web function_callables = %v", got)
+	}
+	if got := callables("shop-users"); !maps.Equal(got, map[string]string{"web": "shop-web"}) {
+		t.Errorf("shop-users function_callables = %v", got)
+	}
+	if len(client.env["shop-web"]) != 0 {
+		t.Errorf("GREGALE_FUNCTIONS must not be written as user env: %v", client.env["shop-web"])
+	}
+}
+
+// ADR-20261111150000 §1: the deploy sets each function's input schema from
+// gregale.yaml before its build.
+func TestFunctionSetSetsInputSchema(t *testing.T) {
+	manifest := "functions:\n  - name: users\n    root: u\n    runtime: node24\n    input:\n      type: object\n      required: [email]\n"
+	dir := writeFunctionProject(t, manifest, "u")
+	m, _, _ := functionSetManifest(dir)
+	client := newFakeFunctionSetClient()
+	client.apps["shop-users"] = api.AppResponse{ID: testFunctionAppID, Slug: "shop-users", Type: "function"}
+	var out bytes.Buffer
+	d := functionSetDeploy{cwd: dir, projectDir: dir, projectSlug: "shop", manifest: m, out: &out,
+		deployOne: func([]string) int { return 0 }}
+	if code := d.run(context.Background(), client); code != 0 {
+		t.Fatalf("exit = %d\n%s", code, out.String())
+	}
+	var got json.RawMessage
+	for _, u := range client.updates["shop-users"] {
+		if u.FunctionInputSchema != nil {
+			got = *u.FunctionInputSchema
+		}
+	}
+	if !jsonEqual(got, json.RawMessage(`{"type":"object","required":["email"]}`)) {
+		t.Fatalf("function_input_schema = %s", got)
+	}
+}
+
+// A schema the config no longer declares is cleared with {}; an unchanged one
+// is not rewritten.
+func TestFunctionInputSchemaUpdate(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object"}`)
+	for _, tc := range []struct {
+		name              string
+		current, declared json.RawMessage
+		want              string
+		set               bool
+	}{
+		{"neither", nil, nil, "", false},
+		{"new", nil, schema, `{"type":"object"}`, true},
+		{"same up to spacing", json.RawMessage(`{ "type": "object" }`), schema, "", false},
+		{"changed", json.RawMessage(`{"type":"array"}`), schema, `{"type":"object"}`, true},
+		{"dropped", schema, nil, `{}`, true},
+	} {
+		got, set := functionInputSchemaUpdate(tc.current, tc.declared)
+		if set != tc.set || string(got) != tc.want {
+			t.Errorf("%s: got %s %v, want %s %v", tc.name, got, set, tc.want, tc.set)
+		}
+	}
+}
+
+// ADR-20261111150000 §1: `gregale function types` writes each function's
+// typed client, --check fails once a schema changes, and a deploy refreshes a
+// file the author already generated.
+func TestFunctionTypesWriteCheckAndDeployRefresh(t *testing.T) {
+	manifest := "functions:\n  - name: web\n    root: w\n    runtime: node24\n  - name: users\n    root: u\n    runtime: node24\n    input:\n      type: object\n      required: [email]\n      properties:\n        email: {type: string}\n"
+	dir := writeFunctionProject(t, manifest, "w", "u")
+	var out bytes.Buffer
+	if code := cmdFunctionTypes([]string{"--path", dir}, &out); code != 0 {
+		t.Fatalf("types exit %d\n%s", code, out.String())
+	}
+	webTypes := filepath.Join(dir, "w", gregalemanifest.NodeFunctionTypesFile)
+	got, err := os.ReadFile(webTypes)
+	if err != nil || !strings.Contains(string(got), "export type UsersInput = {\n  email: string;\n};") {
+		t.Fatalf("web types = %s, %v", got, err)
+	}
+	out.Reset()
+	if code := cmdFunctionTypes([]string{"--path", dir, "--check"}, &out); code != 0 {
+		t.Fatalf("fresh --check exit %d\n%s", code, out.String())
+	}
+	changed := strings.Replace(manifest, "email: {type: string}", "email: {type: string}\n        age: {type: integer}", 1)
+	if err := os.WriteFile(filepath.Join(dir, "gregale.yaml"), []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := cmdFunctionTypes([]string{"--path", dir, "--check"}, &out); code == 0 || !strings.Contains(out.String(), "out of date") {
+		t.Fatalf("stale --check exit %d\n%s", code, out.String())
+	}
+	m, _, _ := functionSetManifest(dir)
+	client := newFakeFunctionSetClient()
+	for _, slug := range []string{"shop-web", "shop-users"} {
+		client.apps[slug] = api.AppResponse{ID: testFunctionAppID, Slug: slug, Type: "function"}
+	}
+	d := functionSetDeploy{cwd: dir, projectDir: dir, projectSlug: "shop", manifest: m, out: &out, deployOne: func([]string) int { return 0 }}
+	if code := d.run(context.Background(), client); code != 0 {
+		t.Fatalf("deploy exit %d\n%s", code, out.String())
+	}
+	if got, _ := os.ReadFile(webTypes); !strings.Contains(string(got), "age?: number;") {
+		t.Fatalf("deploy did not refresh the existing types:\n%s", got)
+	}
+}
+
+// ADR-20261113120824 §1: a functions-project deploy hands each workflow
+// function's code workflow to that function's deploy; other members send an
+// empty set (removing a workflow turned off), and a gregale.yaml beside the
+// function still wins.
+func TestFunctionSetHandsWorkflowsToMemberDeploys(t *testing.T) {
+	dir := writeFunctionProject(t, "functions:\n  - name: orders\n    root: fo\n    runtime: node24\n    workflow: {timeout: 45s}\n  - name: web\n    root: fw\n    runtime: node24\n", "fo", "fw")
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"dependencies":{"@gregale/sdk-node":"*"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := functionSetManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := &functionSetWorkflows{}
+	d := functionSetDeploy{cwd: dir, projectDir: dir, projectSlug: "shop", manifest: m, workflows: holder}
+	planned, err := d.plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.recordWorkflows(planned); err != nil {
+		t.Fatal(err)
+	}
+	ctx := withFunctionSetWorkflows(withFunctionSetMember(context.Background()), holder)
+	orders := memberWorkflows(ctx, "shop-orders", nil)
+	if len(orders) != 1 || orders[0].Name != "orders" || orders[0].Code == nil || orders[0].Code.Path != "/" || orders[0].Code.Timeout != 45*time.Second {
+		t.Fatalf("orders workflows = %+v", orders)
+	}
+	if web := memberWorkflows(ctx, "shop-web", nil); web == nil || len(web) != 0 {
+		t.Fatalf("web workflows = %#v, want an explicit empty set", web)
+	}
+	own := []api.WorkflowSpec{{Name: "mine"}}
+	if got := memberWorkflows(ctx, "shop-orders", own); len(got) != 1 || got[0].Name != "mine" {
+		t.Fatalf("a gregale.yaml beside the function lost: %+v", got)
+	}
+	if got := memberWorkflows(context.Background(), "shop-orders", nil); got != nil {
+		t.Fatalf("a plain deploy got %+v", got)
+	}
+
+	if err := os.Remove(filepath.Join(dir, "package.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.plan(); err == nil || !strings.Contains(err.Error(), "@gregale/sdk-node") {
+		t.Fatalf("plan without the SDK = %v", err)
 	}
 }

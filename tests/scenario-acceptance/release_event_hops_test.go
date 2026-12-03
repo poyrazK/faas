@@ -72,15 +72,13 @@ func TestReleaseEventHandlerHops(t *testing.T) {
 				subscription.Filter = json.RawMessage(`{"data":{"invoice_id":"invoice-99"}}`)
 			}
 			accounting, target := stage("accounting-"+tag, state.DeploymentEventSubscriptionConfig{
-				Subscriptions: []api.EventSubscriptionSpec{subscription}, MaxApp: 10, MaxAccount: 20,
-			})
+				Subscriptions: []api.EventSubscriptionSpec{subscription}})
 			routes := []api.EventSubscriptionSpec{}
 			if tc.name == "unexpected_route" {
 				routes = append(routes, targetRoute)
 			}
 			publisher, candidate := stage("billing-"+tag, state.DeploymentEventSubscriptionConfig{
-				Subscriptions: routes, MaxApp: 10, MaxAccount: 20,
-				EventHandlerCheck: &api.ReleaseEventHandlerCheckPolicy{TimeoutSeconds: 60,
+				Subscriptions: routes, EventHandlerCheck: &api.ReleaseEventHandlerCheckPolicy{TimeoutSeconds: 60,
 					Subscriber: &api.ReleaseEventHandlerSubscriber{App: accounting.Slug, DeploymentID: target.ID},
 					Fixtures: []api.ReleaseEventHandlerFixture{{Name: "invoice-chain", Source: "billing.us", Type: "invoice.paid", Data: payload,
 						ExpectEvent: &api.ReleaseEventHandlerExpectedEvent{Source: "ledger", Type: "invoice.recorded", Data: payload}}},

@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/sealsig"
 	"github.com/onebox-faas/faas/pkg/secretbox"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
@@ -266,17 +267,17 @@ type Paths struct {
 	Kernel string // /srv/fc/base/vmlinux-6.1.x
 }
 
-// AdvisoryEvent is one fanotify event the guest-init
-// stateless_advisory_linux.go observed and shipped over vsock DGRAM.
+// AdvisoryEvent is one write guest-init's stateless advisory observed and
+// shipped over a guest-initiated vsock stream (DecodeStatelessAdvisoryFrame).
 // Wire-shaped at guest/init/stateless_advisory_linux.go::advisoryEvent
 // and forwarded to apid via pkg/vmmdgrpc/advisory_client.go. ADR-047
 // records the chain end-to-end; spec §17 G13 names the closed path
 // set this event belongs to.
 type AdvisoryEvent struct {
-	Path   string   // path observed (resolved from fanotify fd)
-	Masks  []string // canonical verbs: "create" | "modify" | "move" | "access" | "delete" | "other"
-	PID    int      // host-side process id at event time (best effort)
-	TsUnix int64    // ms since unix epoch
+	Path   string   // path written
+	Masks  []string // canonical verbs: "create" | "modify" | "move" | "other"
+	PID    int      // writer pid; 0 since the guest watches with inotify (ADR-047 amendment 2026-11-12)
+	TsUnix int64    // ms since unix epoch (guest clock)
 }
 
 // AdvisoryForwarder is the seam the Manager uses to ship a guest-init
@@ -327,9 +328,12 @@ type bringUpTimings struct {
 	// after_restore failure. RestoreFallbackNodeLocal tells schedd to keep the
 	// snapshot; other restore diagnostics stay operator-only.
 	restoreFallbackReason string
+	// baseScanGrace: the base scan gate admitted a fixable CRITICAL inside
+	// api.BaseScanCriticalBootGrace.
+	baseScanGrace bool
 	// prepare is filled by Wake from wakePhases just before bringUp so the
 	// RestoreSpec can carry the pre-restore phases onto the timeline
-	// (ADR-192).
+	// (ADR-192). bringUp adds the ADR-510 backing check to it.
 	prepare WakePrepareTimings
 }
 
@@ -423,7 +427,18 @@ func (w *wakePhases) attrs() []any {
 }
 
 type Instance struct {
-	publicForwardTarget *netns.PublicForwardTarget
+	resolvedEgressGeneration string // immutable once captured, guarded by Manager.mu
+	// booting marks a network owner registered before publication
+	// (booting_egress.go); it is never in live.
+	booting bool
+	// awaitingExit: teardown has recorded its cleanup intent but is waiting
+	// for the guest to exit by itself (a builder finishing its build), so
+	// its DNS answers are still granted. Guarded by Manager.mu.
+	awaitingExit bool
+	// Cached contents do not establish convergence after an uncertain nft write.
+	egressAllowlistUncertain bool // guarded by Manager.mu
+	egressPortsUncertain     bool // guarded by Manager.mu
+	publicForwardTarget      *netns.PublicForwardTarget
 	// Immutable launch identity; late network work cannot acquire a replacement VM.
 	nativeGeneration          string
 	operatorRestartGeneration string
@@ -444,11 +459,20 @@ type Instance struct {
 	// restore/cold-boot path. ExecuteExecution refuses ordinary app instances;
 	// this prevents a caller from turning a networked long-lived app VM into a
 	// one-shot guest by guessing its instance id.
-	ExecutionOnly  bool
-	DataRepairOnly bool
+	ExecutionOnly         bool
+	executionTemplateOnly bool
+	DataRepairOnly        bool
 	// AgentRunOnly marks a VM WakeAgentRun booted for one agent run. It is
 	// also ExecutionOnly; ExecuteExecution refuses it and RunAgent requires it.
 	AgentRunOnly bool
+	// SandboxID is the sandbox session a VM was booted for
+	// (ADR-20261027090013); empty for every other VM. Only a VM that carries
+	// it serves sandbox calls, and only for that session. WakeSandbox sets
+	// it.
+	SandboxID string
+	// agentEgressIP is the VM's address in this node's agent tunnel slice
+	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
+	agentEgressIP netip.Addr
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
@@ -472,16 +496,30 @@ type Instance struct {
 	// QuietPauseAfter is the ADR-1151 quiet pause delay; zero means the
 	// instance keeps running between requests (quiet_pause.go).
 	QuietPauseAfter time.Duration
+	// IdleLadderEligible marks a request-serving instance the idle ladder's
+	// observe mode measures (ADR-20261107122928; idle_ladder.go).
+	IdleLadderEligible bool
+	// IdleLadderGuardedPause marks an app the idle ladder may quiet-pause
+	// behind its activity guard (idle_ladder_apps.go).
+	IdleLadderGuardedPause bool
 	// AgentWaitPauseAfter is an agent run's model-wait pause delay
 	// (ADR-20261027090012; agent_wait_pause.go); zero means the run VM keeps
 	// running while it waits on the model.
 	AgentWaitPauseAfter time.Duration
+	// AgentRunDeadline is an agent run's seller deadline when it is below
+	// the request's timeout, the guest ceiling (ADR-20261027090016
+	// amendment 3; agent_run_deadline.go). Zero: the request's timeout.
+	// Guarded by Manager.mu.
+	AgentRunDeadline time.Duration
 	// Frozen (ADR-1151; freeze.go) marks an instance Freeze paused in place
 	// for the frozen tier, until Thaw resumes it or teardown kills it.
 	// FrozenSince is when that pause took effect. Both are guarded by
 	// Manager.mu. Not to be confused with Paused, a warm-pool restore.
 	Frozen      bool
 	FrozenSince time.Time
+	// FrozenTotal sums this instance's completed freezes, for the sandbox
+	// session meter (sandbox_usage.go). Guarded by Manager.mu.
+	FrozenTotal time.Duration
 	// freezing is non-nil while a Freeze decides and pauses, and closes once
 	// that freeze has settled either way. Guarded by Manager.mu.
 	freezing chan struct{}
@@ -515,6 +553,11 @@ type Instance struct {
 	RestoreMs    int64
 	NetnsTapMs   int64
 	GuestReadyMs int64
+	// StartupOOM: the guest reported a workload OOM kill (ADR-121) before
+	// this wake returned, yet the instance became ready. The wake's latency
+	// includes the app's memory exhaustion, which is the app's fault, not
+	// the platform's.
+	StartupOOM bool
 	// RestoreError is populated when a requested snapshot restore falls
 	// back to a successful cold boot. It is diagnostic-only: the fallback
 	// remains a successful wake, but vmmd must retain the reason so an
@@ -527,6 +570,9 @@ type Instance struct {
 	// only) when the failure was this node's. Empty for other failures,
 	// planned cold boots, and successful restores.
 	RestoreFallbackReason string
+	// BaseScanGrace reports that the base scan gate admitted this boot only
+	// inside api.BaseScanCriticalBootGrace (a fixable CRITICAL on its base).
+	BaseScanGrace bool
 	// AppID is the apps.id UUID the instance was woken for.
 	// UpdateEgressAllowlist (PR-B, ADR-031+033) uses it to walk
 	// the live map keyed by app instead of by instance, so a
@@ -559,6 +605,10 @@ type Instance struct {
 	// the dispatch path is tolerant of "" and skips the flip.
 	DeploymentID         string
 	StaticEgressExcluded bool // non-production deployments never use the app pin
+	// PrivateNetworkExcluded keeps an environment branch instance off its
+	// app's private networks: replays of the app's attachment skip it
+	// (ADR-20261031193635 section 6).
+	PrivateNetworkExcluded bool
 
 	// LivenessProbe preserves the per-deployment probe override across a
 	// migration pause/resume cycle. It is copied from WakeRequest so ResumeVM
@@ -593,7 +643,12 @@ type Instance struct {
 	// needing to thread the plan through the vmm-side Lease type.
 	// The Lease stays allocator-owned and instance-id-keyed; the Plan
 	// is schedd-owned and recorded at Wake time.
-	Plan                  api.Plan
+	Plan api.Plan
+	// RequestConcurrency is the HTTP admission limit schedd sent with the
+	// wake (ADR-20261101215228); 0 keeps the plan's concurrency_per_vm. It
+	// is not journaled: an instance adopted after a vmmd restart keeps the
+	// plan bound until its next wake.
+	RequestConcurrency    int
 	httpForwardGeneration string
 
 	// Port (issue #460 / ADR-053, PR-C) is the per-deployment
@@ -610,8 +665,16 @@ type Instance struct {
 	// WakeRequest. It remains empty for either gRPC readiness or legacy
 	// TCP readiness. Stamped on Instance for readers that resolve it
 	// without a second request lookup (PR-C mirror).
-	HealthcheckPath          string
-	HealthcheckGRPC          bool
+	HealthcheckPath string
+	// ProbeHost is WakeRequest.ProbeHost, kept for the prime burst.
+	ProbeHost       string
+	HealthcheckGRPC bool
+	// HealthcheckGRPCService is the health.v1 service gRPC readiness checked;
+	// plan-default liveness checks the same service.
+	HealthcheckGRPCService string
+	// RoutedPortRawTCP is WakeRequest.RoutedPortRawTCP: a raw TCP server
+	// gets no plan-default HTTP liveness probe.
+	RoutedPortRawTCP         bool
 	ImageHealthcheckRequired bool
 	// StartupDeadlineS is the per-app readiness budget from the lifecycle
 	// contract. 0 preserves the vmmd default for legacy callers.
@@ -688,6 +751,12 @@ type Instance struct {
 	// first window has been observed.
 	EgressNewDstPerMin int64
 	EgressFanoutValid  bool
+	// InternalTxBytes is the cumulative bytes this instance sent to
+	// Gregale-internal destinations (billing review R8-2), accumulated from
+	// the per-namespace faas_internal_tx counter deltas so a counter reset
+	// does not lower it. InternalTxValid is false until the first poll.
+	InternalTxBytes uint64
+	InternalTxValid bool
 	// EgressFloodDropsPerMin is the new flows dropped in the last minute for
 	// exceeding the per-destination rate (ADR-361 decision 9). It is
 	// recorded in the same poll tick as the fan-out sample.
@@ -700,6 +769,23 @@ type Instance struct {
 	// databaseEgress is when each address . port pair in this instance's
 	// egress_db set expires (ADR 20261026150000), on the same rule.
 	databaseEgress map[databaseEgressKey]time.Time
+	// environmentBranch names the branch databases a contained branch
+	// instance may reach; branchDatabaseEgress is when each pair in its
+	// branch_db set expires (ADR-20261031193635).
+	environmentBranch    *environmentBranchContainment
+	branchDatabaseEgress map[databaseEgressKey]time.Time
+	// webDomains are the registrable domains a web-mode sandbox session
+	// was granted, which SandboxWebDistinctDomains bounds
+	// (ADR-20261112121456 §4).
+	webDomains map[string]struct{}
+	// webAllow and webDeny are the session's domain policy
+	// (ADR-20261117091026 §3); both empty is none.
+	webAllow, webDeny []string
+	// webLog holds the domains granted or refused since vmmd last drained
+	// them (ADR-20261117091026 §4); webRefusedLogged bounds the refused
+	// ones a session reports.
+	webLog           []SandboxWebDomain
+	webRefusedLogged map[string]bool
 	// TailCount (issue #667 / ADR-078) is the in-memory
 	// mirror of the per-instance `tail_count` SQL column.
 	// Incremented by the runner's WaitGroup each time a
@@ -752,6 +838,10 @@ type Instance struct {
 	// set on a claimed warm instance. Recorded in the adoption block.
 	// Guarded by Manager.mu.
 	warmSpare bool
+	// resumeIdentity is the identity schedd assigned this instance at wake.
+	// Every later resume hook carries it (ADR-20261107160000): a warm-pool
+	// restore sends no hook until it is promoted.
+	resumeIdentity ResumeIdentity
 }
 
 // LiveEgressInstance is the minimal live-instance view needed by vmmd's
@@ -761,11 +851,24 @@ type LiveEgressInstance struct {
 	AppID     string
 	AccountID string
 	Netns     string
+	// StaticEgressIP is the static egress address the instance's flows
+	// leave from (ADR-20261128090000); zero is the node's shared egress
+	// address. It follows the same rule as the host SNAT render.
+	StaticEgressIP netip.Addr
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
 // copy lets callers perform namespace I/O without holding Manager.mu.
 func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
+	// Same lock order as the host policy render: the pin map, then m.mu.
+	m.perAppStaticIPMu.RLock()
+	pins := make(map[string]netip.Addr, len(m.perAppStaticIP))
+	for appID, ip := range m.perAppStaticIP {
+		if ip != nil && !m.perAppStaticBlocked[appID] {
+			pins[appID] = *ip
+		}
+	}
+	m.perAppStaticIPMu.RUnlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]LiveEgressInstance, len(m.live))
@@ -773,7 +876,12 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		out[instance] = LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
+			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
+			entry.StaticEgressIP = ip
+		}
+		out[instance] = entry
 	}
 	return out
 }
@@ -837,6 +945,7 @@ func ClassifyDiskPressure(used, capacity int64) DiskPressure {
 // Manager tracks live instances and serialises nothing on the hot path beyond a
 // short-held map lock. Safe for concurrent Wake/Destroy.
 type Manager struct {
+	executionTemplateCaptureActive  atomic.Int32
 	financialEgressRead             func(string) (uint64, error)
 	computeAuthority                FinancialComputeAuthority
 	computeNode, computeIncarnation string
@@ -845,10 +954,16 @@ type Manager struct {
 	computeBypassGuard              func(context.Context, string) error
 	dataRepair                      *dataRepairRuntime
 	rehearsalNetworkPolicies        RehearsalNetworkPolicyStore
-	rehearsalRecorders              map[string]*rehearsalrecorder.Session
+	// environmentBranchEgress is the durable contained-branch authority
+	// (ADR-20261031193635); environmentBranchPolicies caches deployments
+	// read as uncontained.
+	environmentBranchEgress   EnvironmentBranchEgressAuthority
+	environmentBranchPolicies environmentBranchPolicyCache
+	rehearsalRecorders        map[string]*rehearsalrecorder.Session
 	// outboundRelayEnabled advertises vmmd's streaming relay to
 	// outbound-enabled Runs (ADR-990).
 	outboundRelayEnabled      atomic.Bool
+	scanRefresh               scanRefreshCoalescer // O36: one canonical scan re-read per refusal burst
 	alloc                     *Allocator
 	nativeRecoveryReady       bool // guarded by mu; precedes all native admission
 	nativeRecoveryFlight      *nativeRecoveryInitFlight
@@ -910,6 +1025,13 @@ type Manager struct {
 	// egress on this node (FAAS_EGRESS_DNS_GATING=off). Gating is on by
 	// default; turning it off keeps every other egress control.
 	dnsGatingOff bool
+	// sandboxWebNodeEgress lets web-mode sandbox sessions boot on a node
+	// without the ADR-372 tenant egress gateway (FAAS_SANDBOX_WEB_NODE_EGRESS,
+	// development and test fleets only; ADR-20261112121456 §3).
+	sandboxWebNodeEgress bool
+	// releaseConnectionsOnDestroy resets an app guest's TCP connections
+	// before teardown destroys it (ADR-20261109130000).
+	releaseConnectionsOnDestroy bool
 	// appCPUPolicyUpdates serializes concurrent desired-policy changes so an
 	// older request cannot finish after a newer one and leave existing VMs at
 	// the stale quota. appCPUPolicies is guarded by mu and also fences a Wake
@@ -947,12 +1069,19 @@ type Manager struct {
 	// anchorNetns re-creates an adopted guest's netns binding; tests replace
 	// it. nil uses anchorAdoptedNetns.
 	anchorNetns func(name string, pid int, want resourceFileIdentity) (*resourceAsset, error)
+	// killRefused ends a proven guest that adoption refused
+	// (killRefusedSurvivor); nil uses killProvenGuest. Tests replace it.
+	killRefused func(resourceProcessIdentity) error
 	// adoption writes version-7 adoption blocks once EnableAdoptionRecords
 	// is called; nil writes none. Atomic so state changes can mark an
 	// instance whether or not they hold mu.
 	adoption atomic.Pointer[adoptionWriter]
 	// adoptAdmittedRuntimes: see WithAdoptAdmittedRuntimes.
-	adoptAdmittedRuntimes      bool
+	adoptAdmittedRuntimes bool
+	// adoptionDriveBase: see WithAdoptionDriveBase.
+	adoptionDriveBase bool
+	// flatTenantCgroups: see WithFlatTenantCgroups.
+	flatTenantCgroups          bool
 	resourceLinks              map[string]ownedResourceLink
 	linkProbe                  func(string, int) (*resourceLinkIdentity, error)
 	linkContext                func() (*resourceMountIdentity, error)
@@ -971,6 +1100,10 @@ type Manager struct {
 	// request's runtime identity so a booting guest can register its
 	// secret execution before exec (ADR-508), ahead of publication.
 	waking map[string]wakingInstance
+	// bootingEgress is the network owner of each booting guest whose
+	// namespace exists, until publication or teardown (booting_egress.go).
+	// Guarded by mu.
+	bootingEgress map[string]*Instance
 	// provenWorkers holds the deployments whose declared worker passed the
 	// full characterization window on this node; their later cold boots
 	// use the short window (ADR-20261018101500). Guarded by mu. Losing it on restart
@@ -1125,6 +1258,9 @@ type Manager struct {
 	lifecycleCtx         context.Context
 	frameworkReadyReader func(context.Context, string) (frameworkready.Status, error)
 	frameworkReadyRuns   map[string]*frameworkReadyRun
+	// qualificationFrameworkReadyRecorder stores a restored qualification
+	// target's framework-ready receipt (ADR 20261023093000).
+	qualificationFrameworkReadyRecorder func(context.Context, state.EnvironmentQualificationExecution, string, int64) error
 	// hostIdentities is the slice of X25519 secret keys used to
 	// unseal per-app sealed env blobs at wake time (spec §11/G2).
 	// Holds the current identity alone in the normal pre-rotation
@@ -1138,6 +1274,9 @@ type Manager struct {
 	// base images with (ADR-20261026091500): the build seal domain, then
 	// the fleet and host identities. nil leaves builders anonymous.
 	registryIdentities []*age.X25519Identity
+	// buildRegistryMirror, when set, serves builders their private
+	// registries through secretd instead (ADR-20261110210000 slice 3j-3).
+	buildRegistryMirror BuildRegistryMirror
 	// requireSecretBinding refuses runtime envelopes that carry no account
 	// binding (ADR-20261023173624, contract step). Off until every stored
 	// envelope is bound.
@@ -1146,6 +1285,20 @@ type Manager struct {
 	// envelopes before any is opened (ADR 20261028161502, amendment 1).
 	// nil checks nothing.
 	runtimeSignatures *sealsig.RuntimeChecker
+	// runtimeOpener, when set, opens app-secret entries in place of
+	// hostIdentities: the control plane's secretd (ADR-20261110210000 §3).
+	// nil opens them on this node.
+	runtimeOpener RuntimeSecretOpener
+	// captureRecipient, when set, is what crash-capture keys are sealed to
+	// in place of the first host identity's recipient (slice 3e).
+	captureRecipient *age.X25519Recipient
+	// sealChunked makes sealed captures use crashcrypt's v2 format (slice
+	// 3d-5).
+	sealChunked bool
+	// captureKeys caches sealed snapshot keys opened through secretd
+	// (ADR-20261110210000 slice 3d-3) so a sealed wake pays the round trip
+	// once per capture, not on every restore.
+	captureKeys captureKeyCache
 	// conntrackCap is the effective per-instance conntrack cap. Probed once
 	// at construction from api.ConntrackCapProbe(): DefaultConntrackCap when
 	// the kernel supports ct expressions in netns (CONFIG_NF_CONNTRACK_NET_NS),
@@ -1177,6 +1330,12 @@ type Manager struct {
 	// beforeBackingHash, when set, runs before a file version is hashed.
 	// Tests use it to hold a hash in flight.
 	beforeBackingHash func(path string)
+	// backingRecorder keeps digests with the files across vmmd restarts
+	// (ADR-510 amendment 2); nil uses the platform's (a trusted xattr on
+	// Linux). backingKeys are the base keys this vmmd attached, which the
+	// digest primer follows. Both guarded by backingMu where mutable.
+	backingRecorder backingDigestRecorder
+	backingKeys     map[string]struct{}
 	// baseGenerations binds each logical runtime base key to the immutable
 	// OCI reference configured for this node. The separate mutex serializes
 	// the rare cross-node cache adoption path without holding Manager.mu
@@ -1293,8 +1452,9 @@ type Manager struct {
 	// reconciled through the vmmd control surface. The map is only a cache for
 	// idempotent command planning; the kernel remains the source of truth and
 	// the capture runner probes it after a vmmd restart.
-	privateNetworkFabric   map[string]netip.Prefix
-	privateNetworkFabricMu sync.Mutex
+	privateNetworkFabric          map[string]netip.Prefix
+	privateNetworkPeeringPolicies map[string][]privatenetwork.PeeringRoute // guarded by privateNetworkFabricMu
+	privateNetworkFabricMu        sync.Mutex
 	// privateNetworkTransport records the node-local VXLAN links that have
 	// been reconciled for each account/network. It is only an idempotency
 	// cache; ReconcilePrivateNetworkFabric probes the kernel after restart.
@@ -1316,6 +1476,9 @@ type Manager struct {
 	// host policy so concurrent static-egress and SMTP allowlist changes
 	// cannot overwrite each other's fields.
 	hostPolicyMu sync.Mutex
+	// agentEgress is the agent tunnel (ADR-20261117185346, agent_egress.go);
+	// its maps are guarded by mu. Zero keeps sandboxes on the tenant path.
+	agentEgress agentEgressState
 
 	// Quiet pause (ADR-1151; quiet_pause.go). quietActivity is nil unless
 	// vmmd.toml enables quiet pause. quietMu guards quietStates and is a
@@ -1327,6 +1490,27 @@ type Manager struct {
 	quietMu       sync.Mutex
 	quietStates   map[string]*quietState
 
+	// Idle ladder (ADR-20261107122928; idle_ladder.go). idleActivity is nil
+	// unless vmmd.toml sets idle_ladder; idleLadderOn applies levels L1 and
+	// L2. idleMu guards idleStates and idleLast and is a leaf lock: it is
+	// never held while m.mu is taken.
+	idleActivity QuietActivity
+	idleLadderOn bool
+	idleAppsOn   bool
+	idleCPU      IdleLadderCPU
+	idleNet      IdleLadderNet
+	idleMetrics  *IdleLadderMetrics
+	idleTick     time.Duration
+	idleMu       sync.Mutex
+	idleStates   map[string]*idleLadderState
+	idleLast     time.Time
+	// idleCompressOn applies L3/L4 (idle_compress.go). idleColdMu guards
+	// idleColdCeilings, each app's compression ceiling, and is a leaf lock.
+	idleCompressOn      bool
+	idleCompressMetrics *IdleCompressMetrics
+	idleColdMu          sync.Mutex
+	idleColdCeilings    map[string]coldCeiling
+
 	// Model-wait pause of agent runs (ADR-20261027090012;
 	// agent_wait_pause.go). agentWaitCPU is nil unless vmmd.toml enables it.
 	// agentWaitMu guards agentWaits and is a leaf lock, like quietMu.
@@ -1334,6 +1518,9 @@ type Manager struct {
 	agentWaitMetrics *AgentWaitMetrics
 	agentWaitMu      sync.Mutex
 	agentWaits       map[string]*agentWaitState
+	// agentDeadlineMu guards agentDeadlines, a leaf lock like agentWaitMu.
+	agentDeadlineMu sync.Mutex
+	agentDeadlines  map[string]*agentDeadline
 	// agentUsageTick is the agent run usage sample interval
 	// (agent_run_usage.go); zero is api.AgentRunUsageSampleMillis.
 	agentUsageTick time.Duration
@@ -1535,6 +1722,7 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 			AppID:        inst.AppID,
 		})
 	}
+	agentRules := m.agentEgressRulesLocked()
 	for id, starting := range m.staticEgressStarting {
 		if m.live[id] != nil {
 			continue
@@ -1560,6 +1748,9 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 	next := *cur
 	next.SMTPAllowlistRules = rules
 	next.StaticEgressRules = staticRules
+	if cfg := m.agentEgress.cfg; cfg != nil {
+		next.AgentEgressIface, next.AgentEgressRules = cfg.Iface, agentRules
+	}
 	next.StaticEgressBlockedSources = blockedSources
 	next.PrivateNetworkBridges = privateBridges
 	if next.TenantEgressIface != "" && len(staticRules) > 0 {
@@ -1623,6 +1814,23 @@ func (m *Manager) SetHostIdentities(ids []*age.X25519Identity) {
 // production wires it before serving traffic.
 func (m *Manager) RequireSecretBinding(required bool) {
 	m.requireSecretBinding = required
+}
+
+// RuntimeSecretOpener opens an app's selected app-secret entries somewhere
+// other than this node (ADR-20261110210000 §3: the control plane's secretd).
+// It returns one value per entry, keyed by entry.Key, and refuses any entry
+// whose envelope is not bound to the app's account or does not hold exactly
+// its selected source key.
+type RuntimeSecretOpener interface {
+	OpenAppSecrets(ctx context.Context, appID string, entries []SealedEnvEntry) (map[string]string, error)
+}
+
+// SetRuntimeSecretOpener routes every app-secret open (wake env, sidecar app
+// secrets, live secret reload) through o instead of this node's runtime
+// identities. Writer signatures are still checked here first. nil restores
+// local opening. NOT safe to call concurrently with Wake.
+func (m *Manager) SetRuntimeSecretOpener(o RuntimeSecretOpener) {
+	m.runtimeOpener = o
 }
 
 // WithRuntimeSecretSignatures makes every path that opens runtime secrets
@@ -1749,6 +1957,14 @@ func (m *Manager) SetParentMountRegistry(r *vmmdmount.Registry) {
 // for tenant VMs created from now on.
 func (m *Manager) WithDNSGatedEgress(enabled bool) *Manager {
 	m.dnsGatingOff = !enabled
+	return m
+}
+
+// WithSandboxWebNodeEgress lets web-mode sandbox sessions leave from the
+// node's own address when the host has no tenant egress gateway
+// (ADR-20261112121456 §3). Only development and test fleets set it.
+func (m *Manager) WithSandboxWebNodeEgress(allowed bool) *Manager {
+	m.sandboxWebNodeEgress = allowed
 	return m
 }
 
@@ -2242,17 +2458,21 @@ type LivenessProbeConfig struct {
 	GRPC                     bool
 	GRPCService              string
 	Port                     int
-	PeriodSeconds            int
-	TimeoutSeconds           int
-	ConsecutiveFailures      int
-	CooldownSeconds          int
-	IdleResetOnDestroy       bool
-	// NotFoundIsAlive accepts a 404 from the plan-default probe path. It is
-	// set for an instance whose readiness contract is its TCP listener (a
-	// direct OCI image with no health path) and no liveness override: such
-	// an image never promised /healthz, and a 404 proves it serves HTTP, as
-	// deploy verification already accepts (H10-23).
-	NotFoundIsAlive bool
+	// Host (ADR-20261119140000) is the Host header guest-init's HTTP probe
+	// sends, with X-Forwarded-Proto: https; empty keeps 127.0.0.1:<port>.
+	Host                string
+	PeriodSeconds       int
+	TimeoutSeconds      int
+	ConsecutiveFailures int
+	CooldownSeconds     int
+	IdleResetOnDestroy  bool
+	// UnpromisedPath marks an HTTP probe of the plan-default path on an app
+	// whose startup contract never proved that path: its readiness was a
+	// declared path such as /actuator/health, or its TCP listener (a direct
+	// OCI image with no health path, H10-23). Any answer below 500 (404,
+	// 401, 400, ...) then proves the server is alive; a timeout, a refused
+	// connection or a 5xx still fails (ADR-079 amendment 1).
+	UnpromisedPath bool
 }
 
 // LivenessRegistry owns the per-instance liveness-probe poll
@@ -2473,11 +2693,64 @@ func instanceHasNoHTTPContract(inst *Instance) bool {
 	return false
 }
 
+// livenessReadiness is the startup probe an instance passed: an HTTP path,
+// gRPC health, or (neither) its TCP listener, which rawTCP marks as a
+// declared raw TCP listener rather than an HTTP image.
+type livenessReadiness struct {
+	path        string
+	grpc        bool
+	grpcService string
+	rawTCP      bool
+	plan        api.Plan
+}
+
+// planDefaultLivenessAction picks what the plan-default liveness probe checks
+// when the deployment declares no liveness path or gRPC action (ADR-079
+// amendment 1). Liveness asks whether the server still answers, never whether
+// its dependencies are healthy, so a database outage cannot restart or park
+// an app:
+//   - gRPC readiness: the same health.v1 Check readiness proved. A gRPC
+//     server cannot answer an HTTP/1.1 GET, so the HTTP default killed every
+//     gRPC app ~10 s after boot (pulsewatch-grpc, liveness_conn_err). gRPC
+//     liveness is a Pro/Scale capability (api.Plan.GRPCLivenessAllowed), so
+//     on other plans the app gets no default probe; process exit still
+//     reports through ProcessExited, as for a worker.
+//   - TCP readiness on a declared raw TCP listener (a database, a game
+//     server): no default probe. Such a server answers an HTTP GET in its
+//     own protocol, or waits silently for a frame, so HTTP cannot judge it;
+//     process exit still reports through ProcessExited.
+//   - HTTP readiness on the plan-default path: strict, startup proved it.
+//   - any other readiness (a declared path such as /actuator/health, or the
+//     TCP listener of an HTTP image): the plan-default path is one the app
+//     never promised. Spring answered /healthz with 404 and every retail-*
+//     app was destroyed ~10 s after each boot, so every request paid a 12 s
+//     cold boot.
+func planDefaultLivenessAction(cfg LivenessProbeConfig, readiness livenessReadiness) LivenessProbeConfig {
+	if cfg.GRPC {
+		return cfg
+	}
+	if readiness.rawTCP && readiness.path == "" && !readiness.grpc {
+		cfg.PeriodSeconds = 0
+		return cfg
+	}
+	if readiness.grpc {
+		if !readiness.plan.GRPCLivenessAllowed() {
+			cfg.PeriodSeconds = 0
+			return cfg
+		}
+		cfg.Path, cfg.GRPC, cfg.GRPCService = "", true, readiness.grpcService
+		return cfg
+	}
+	cfg.UnpromisedPath = readiness.path != cfg.Path
+	return cfg
+}
+
 func (m *Manager) startLivenessLoop(ctx context.Context, instance string, slot int, override json.RawMessage) {
 	if m.livenessRegistry == nil {
 		return
 	}
 	cfg := m.livenessDefaultCfg
+	overrideAction := false
 	// Per-deployment override (api.DeploymentLivenessProbe) merges
 	// over the plan defaults. Same fail-soft shape as
 	// healthcheckPathFromDep (engine.go:3360): a malformed override
@@ -2495,10 +2768,12 @@ func (m *Manager) startLivenessLoop(ctx context.Context, instance string, slot i
 				cfg.Path = ""
 				cfg.GRPC = true
 				cfg.GRPCService = ov.GRPC.Service
+				overrideAction = true
 			} else if ov.Path != "" {
 				cfg.Path = ov.Path
 				cfg.GRPC = false
 				cfg.GRPCService = ""
+				overrideAction = true
 			}
 			if ov.IntervalS > 0 {
 				cfg.PeriodSeconds = ov.IntervalS
@@ -2526,19 +2801,17 @@ func (m *Manager) startLivenessLoop(ctx context.Context, instance string, slot i
 		}
 	}
 	noHTTPContract := false
-	tcpReadiness := false
+	var readiness *livenessReadiness
 	m.mu.Lock()
 	if inst := m.live[instance]; inst != nil {
 		cfg.ImageHealthcheckRequired = inst.ImageHealthcheckRequired
 		noHTTPContract = instanceHasNoHTTPContract(inst)
-		tcpReadiness = inst.HealthcheckPath == ""
+		readiness = &livenessReadiness{path: inst.HealthcheckPath, grpc: inst.HealthcheckGRPC, grpcService: inst.HealthcheckGRPCService,
+			rawTCP: inst.RoutedPortRawTCP, plan: inst.Plan}
 	}
 	m.mu.Unlock()
-	// On prod the default /healthz probe got 404 from nginx-unprivileged,
-	// parked its stable release as liveness_exhausted mid-canary and served
-	// 503s; a hang still fails the probe by timeout or refused connection.
-	if tcpReadiness && len(override) == 0 && !cfg.GRPC {
-		cfg.NotFoundIsAlive = true
+	if !overrideAction && readiness != nil {
+		cfg = planDefaultLivenessAction(cfg, *readiness)
 	}
 	// A declared image command is its liveness contract. Do not invent the
 	// plan-default /healthz endpoint for that image; explicit HTTP/gRPC
@@ -2559,7 +2832,8 @@ func (m *Manager) startLivenessLoop(ctx context.Context, instance string, slot i
 	m.log.Debug("liveness: starting probe loop",
 		"instance", instance, "slot", slot,
 		"period_s", cfg.PeriodSeconds,
-		"consecutive", cfg.ConsecutiveFailures)
+		"consecutive", cfg.ConsecutiveFailures,
+		"path", cfg.Path, "grpc", cfg.GRPC, "unpromised_path", cfg.UnpromisedPath)
 	// The actual goroutine spawn + vsock dial logic lives in
 	// cmd/vmmd/liveness_recv.go (cmd-level binding). We hand the
 	// cmd helper a closure that knows how to launch the loop and
@@ -2582,6 +2856,7 @@ func (m *Manager) startLivenessLoop(ctx context.Context, instance string, slot i
 		if inst.Port > 0 && inst.Port <= 65535 {
 			cfg.Port = inst.Port
 		}
+		cfg.Host = inst.ProbeHost
 	}
 	m.mu.Unlock()
 	if m.livenessStarter == nil {
@@ -2793,6 +3068,36 @@ func (m *Manager) RecordEgressFanout(instance string, perMinute int64) {
 	if inst, ok := m.live[instance]; ok {
 		inst.EgressNewDstPerMin, inst.EgressFanoutValid = perMinute, true
 	}
+}
+
+// RecordInternalEgress adds delta bytes the instance sent to internal
+// destinations (billing review R8-2) and marks the total observed. Unknown
+// instances are ignored: the poll raced a teardown.
+func (m *Manager) RecordInternalEgress(instance string, delta uint64) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if inst, ok := m.live[instance]; ok {
+		inst.InternalTxBytes += delta
+		inst.InternalTxValid = true
+	}
+}
+
+// InternalEgressBytes returns the instance's cumulative internal egress
+// bytes; ok is false until the first per-namespace poll observed it.
+func (m *Manager) InternalEgressBytes(instance string) (uint64, bool) {
+	if m == nil {
+		return 0, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.live[instance]
+	if !ok || !inst.InternalTxValid {
+		return 0, false
+	}
+	return inst.InternalTxBytes, true
 }
 
 // EgressFanout returns the instance's latest fan-out sample and its plan's
@@ -3009,9 +3314,15 @@ type wakingInstance struct {
 	appID        string
 	accountID    string
 	contained    bool // a rehearsal run contains it (ADR-20261017201005)
+	// branchContained: a contained environment branch (ADR-20261031193635).
+	branchContained bool
 	// qualification marks a held GitOps qualification candidate (ADR-568):
 	// it boots with its app's identity but takes no external action.
 	qualification bool
+	// restoreIdentity is set while an identity-reload restore runs
+	// (ADR-20261031193635); the runtime-config receiver records the served
+	// identity digest on it.
+	restoreIdentity *RestoreIdentityExpectation
 }
 
 // WorkloadTokenIdentity resolves the identity a workload-identity token is
@@ -3232,8 +3543,8 @@ func (m *Manager) InstanceSidecarOwner(instance, sidecar string) (deploymentID, 
 }
 
 // ForwardStatelessAdvisory is the public Manager seam that turns
-// one guest-init fanotify batch into one apid audit row. The vsock
-// DGRAM receiver in cmd/vmmd calls this with the parsed batch.
+// one guest-init advisory batch into one apid audit row. vmmd's port-1025
+// stream receiver (cmd/vmmd) calls this with the decoded batch.
 //
 // ADR-035 best-effort: returns nil on a nil client (default-local)
 // and on a forward failure — the advisory is observation, not
@@ -3496,15 +3807,26 @@ func jsonMarshalEnvelope(e secretbox.Envelope) ([]byte, error) {
 func (m *Manager) prepareWakeFiles(ctx context.Context, req WakeRequest) (secretsJSON, apiJSON []byte, err error) {
 	var merged secretbox.Envelope
 	if len(req.SealedEnvEntries) > 0 {
-		merged, err = m.openSealedEnvEntries(ctx, req.SealedEnvEntries, req.AccountID)
+		merged, err = m.openSealedEnvEntries(ctx, req.AppID, req.SealedEnvEntries, req.AccountID)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	// ADR-20261026091500: a builder's Docker config rides in its
 	// secrets.env, written after the build's own secrets.
+	// ADR-20261110210000 slice 3j-3: with a build registry mirror the
+	// builder gets only the mirror plan, and no password is opened here.
 	if req.ExportDir != "" {
-		if config, ok := m.buildRegistryAuth(req.BuildRegistryCredentials); ok {
+		if plan := m.buildMirrorPlan(req); len(plan) > 0 {
+			config, err := buildMirrorConfig(plan)
+			if err != nil {
+				return nil, nil, err
+			}
+			if merged == nil {
+				merged = secretbox.Envelope{}
+			}
+			merged[api.BuildRegistryMirrorsKey] = config
+		} else if config, ok := m.buildRegistryAuth(req.BuildRegistryCredentials); ok {
 			if merged == nil {
 				merged = secretbox.Envelope{}
 			}
@@ -3534,9 +3856,16 @@ func (m *Manager) prepareWakeFiles(ctx context.Context, req WakeRequest) (secret
 // openSealedEnvEntries opens a workload's selected ciphertext for accountID,
 // the account the workload runs for. An envelope bound to another account
 // (ADR-20261023173624) is refused before any of its values are used.
-func (m *Manager) openSealedEnvEntries(ctx context.Context, entries []SealedEnvEntry, accountID string) (secretbox.Envelope, error) {
+func (m *Manager) openSealedEnvEntries(ctx context.Context, appID string, entries []SealedEnvEntry, accountID string) (secretbox.Envelope, error) {
 	if len(entries) == 0 {
 		return nil, nil
+	}
+	if m.runtimeOpener != nil {
+		values, err := m.openRemote(ctx, appID, entries)
+		if err != nil {
+			return nil, fmt.Errorf("open sealed env: %w", err)
+		}
+		return secretbox.Envelope(values), nil
 	}
 	if len(m.hostIdentities) == 0 {
 		return nil, ErrNoHostKey
@@ -3570,10 +3899,18 @@ func (m *Manager) openSealedEnvEntries(ctx context.Context, entries []SealedEnvE
 // requires each envelope to contain exactly its selected source key. Plaintext
 // remains in caller memory only; callers must not log or persist it outside
 // the guest's runtime projection. accountID is the account the workload runs
-// for; an envelope bound to another account is refused.
-func (m *Manager) UnsealRuntimeSecrets(ctx context.Context, entries []SealedEnvEntry, accountID string) (map[string]string, error) {
+// for; an envelope bound to another account is refused. appID names the app
+// the entries belong to, which a remote opener authorizes the node for.
+func (m *Manager) UnsealRuntimeSecrets(ctx context.Context, appID string, entries []SealedEnvEntry, accountID string) (map[string]string, error) {
 	if len(entries) == 0 {
 		return map[string]string{}, nil
+	}
+	if m.runtimeOpener != nil {
+		secrets, err := m.openRemote(ctx, appID, entries)
+		if err != nil {
+			return nil, fmt.Errorf("open runtime secrets: %w", err)
+		}
+		return secrets, nil
 	}
 	if len(m.hostIdentities) == 0 {
 		return nil, ErrNoHostKey
@@ -3597,6 +3934,33 @@ func (m *Manager) UnsealRuntimeSecrets(ctx context.Context, entries []SealedEnvE
 		secrets[entry.Key] = value
 	}
 	return secrets, nil
+}
+
+// openRemote checks the writer signatures here, then has the remote opener
+// open the entries. Every entry must come back exactly once, under its key:
+// a partial answer is refused rather than run with a missing secret.
+func (m *Manager) openRemote(ctx context.Context, appID string, entries []SealedEnvEntry) (map[string]string, error) {
+	if appID == "" {
+		return nil, errors.New("remote secret open needs the app id")
+	}
+	if err := m.checkRuntimeSignatures(ctx, entries); err != nil {
+		return nil, err
+	}
+	values, err := m.runtimeOpener.OpenAppSecrets(ctx, appID, entries)
+	if err != nil {
+		return nil, err
+	}
+	if got := len(values); got != len(entries) {
+		clear(values)
+		return nil, fmt.Errorf("remote opener returned %d values for %d entries", got, len(entries))
+	}
+	for _, entry := range entries {
+		if _, ok := values[entry.Key]; !ok {
+			clear(values)
+			return nil, fmt.Errorf("remote opener returned no value for %s", logsanitize.Field(entry.Key))
+		}
+	}
+	return values, nil
 }
 
 // openBoundEntry opens one entry and enforces its account binding. With
@@ -3630,6 +3994,38 @@ func selectedSealedValue(entry SealedEnvEntry, inner secretbox.Envelope) (string
 // by apid and keeps plaintext only in the wake request until the concrete VMM
 // writes it to that sidecar's workload-specific env file in the instance's
 // writable main upper. It never modifies the shared sidecar image.
+// SidecarEnvOpener opens one sidecar's direct env by reference
+// (ADR-20261110210000 slice 3d): the remote opener reads the sealed values
+// from the deployment itself. A RuntimeSecretOpener that also implements it
+// opens sidecar env too.
+type SidecarEnvOpener interface {
+	OpenSidecarEnv(ctx context.Context, appID, deploymentID, sidecarName string) (map[string]string, error)
+}
+
+// openSidecarEnvRemote asks the remote opener for a sidecar's direct env and
+// requires exactly the keys schedd delivered: a deployment that changed
+// between them fails the wake instead of running with other values.
+func (m *Manager) openSidecarEnvRemote(ctx context.Context, remote SidecarEnvOpener, req *WakeRequest, sidecar string, entries []SealedEnvEntry) (map[string]string, error) {
+	if req.AppID == "" || req.DeploymentID == "" || sidecar == "" {
+		return nil, errors.New("open sidecar env: remote open needs the app, deployment and sidecar")
+	}
+	values, err := remote.OpenSidecarEnv(ctx, req.AppID, req.DeploymentID, sidecar)
+	if err != nil {
+		return nil, fmt.Errorf("open sidecar env: %w", err)
+	}
+	if got := len(values); got != len(entries) {
+		clear(values)
+		return nil, fmt.Errorf("open sidecar env: remote opener returned %d values for %d entries", got, len(entries))
+	}
+	for _, entry := range entries {
+		if _, ok := values[entry.Key]; !ok {
+			clear(values)
+			return nil, fmt.Errorf("open sidecar env: remote opener returned no value for %s", logsanitize.Field(entry.Key))
+		}
+	}
+	return values, nil
+}
+
 func (m *Manager) prepareSidecarEnvFiles(ctx context.Context, req *WakeRequest) error {
 	for i := range req.Sidecars {
 		entries := req.Sidecars[i].SealedEnv
@@ -3648,10 +4044,23 @@ func (m *Manager) prepareSidecarEnvFiles(ctx context.Context, req *WakeRequest) 
 		if len(entries) == 0 && len(secretEntries) == 0 {
 			continue
 		}
-		if len(m.hostIdentities) == 0 {
+		// With a runtime opener that opens sidecar env by reference, both the
+		// direct env and the app secrets come from it; otherwise this node
+		// opens them with its runtime identity.
+		remote, byReference := m.runtimeOpener.(SidecarEnvOpener)
+		byReference = byReference && m.runtimeOpener != nil
+		if len(m.hostIdentities) == 0 && ((len(entries) > 0 && !byReference) || m.runtimeOpener == nil) {
 			return ErrNoHostKey
 		}
 		merged := make(map[string]string)
+		if len(entries) > 0 && byReference {
+			values, err := m.openSidecarEnvRemote(ctx, remote, req, req.Sidecars[i].Name, entries)
+			if err != nil {
+				return err
+			}
+			merged = values
+			entries = nil
+		}
 		for _, entry := range entries {
 			namespace, plaintext, err := secretbox.OpenBytesMulti(m.hostIdentities, entry.Ciphertext)
 			if err != nil {
@@ -3665,7 +4074,7 @@ func (m *Manager) prepareSidecarEnvFiles(ctx context.Context, req *WakeRequest) 
 			}
 			merged[entry.Key] = string(plaintext)
 		}
-		secrets, err := m.UnsealRuntimeSecrets(ctx, secretEntries, req.AccountID)
+		secrets, err := m.UnsealRuntimeSecrets(ctx, req.AppID, secretEntries, req.AccountID)
 		if err != nil {
 			return fmt.Errorf("open sidecar app secrets: %w", err)
 		}
@@ -3733,10 +4142,44 @@ type WakeRequest struct {
 	agentRunOnly     bool
 	agentRunRelay    *AgentRunRelay
 	agentRunInputKey string
+	// sandboxVolume is a persistent sandbox session's workspace volume
+	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
+	sandboxVolume string
+	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
+	// its own capture or a warm one; its restore tracks dirty pages for
+	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
+	sandboxTrackDirty bool
 	// agentRunWaitPauseAfter is the run's model-wait pause delay, accepted
 	// only with agentRunOnly (ADR-20261027090012).
 	agentRunWaitPauseAfter time.Duration
-	RehearsalRunID         string // exact durable containment run; ordinary legacy callers may omit it
+	// sandboxID is set only by WakeSandbox (ADR-20261027090013), on top of
+	// ExecutionOnly; it becomes Instance.SandboxID. sandboxNetwork gives
+	// that VM a network: api.SandboxNetworkRegistries (§6: DNS-gated, TCP 443
+	// only, through the registries-only resolver) or api.SandboxNetworkWeb
+	// (ADR-20261112121456: DNS-gated, TCP 80 and 443, through the
+	// public-names resolver). Empty is no network.
+	sandboxID      string
+	sandboxNetwork string
+	// sandboxEgressAllow and sandboxEgressDeny are a web-mode session's
+	// domain policy (ADR-20261117091026 §3), set on the instance before it
+	// boots so no name escapes it.
+	sandboxEgressAllow []string
+	sandboxEgressDeny  []string
+	// sandboxManifest marks a session booted from an image: LayerKey is
+	// a full-rootfs job image, and vmmd stages sandbox.json on its private
+	// drive1 before boot (Lease.SandboxManifest). It holds that file.
+	sandboxManifest string
+	RehearsalRunID  string // exact durable containment run; ordinary legacy callers may omit it
+	// EnvironmentBranchContained asks for the contained branch profile
+	// (ADR-20261031193635). It can only add containment: vmmd reads the
+	// deployment's policy either way, and refuses a mismatch.
+	EnvironmentBranchContained bool
+	// environmentBranch is set by applyEnvironmentBranchEgress for a
+	// contained branch wake.
+	environmentBranch *environmentBranchContainment
+	// privateNetworkExcluded is set by applyEnvironmentBranchEgress for a
+	// branch that stays off its app's private networks.
+	privateNetworkExcluded bool
 	Instance               string
 	// Set only by WakeAdmitted after validating and consuming its grant.
 	admission *runtimeadmission.Binding
@@ -3747,7 +4190,8 @@ type WakeRequest struct {
 	// ExecutionOnly is an internal vmmd/schedd fence for the disposable
 	// one-shot path. Ordinary app wakes leave it false and can never be used by
 	// ExecuteExecution. It is not accepted from the public app wake proto.
-	ExecutionOnly bool
+	ExecutionOnly         bool
+	executionTemplateOnly bool
 	// Runs broker metadata is host-only and is accepted only from
 	// WakeExecution. Ordinary app wake paths leave these fields empty.
 	ExecutionLeaseToken             string   `json:"-"`
@@ -3773,6 +4217,9 @@ type WakeRequest struct {
 	CPUMillicores int
 	EgressMbit    int       // per-plan tc cap (pkg/api/limits.EgressMbit); 0 = no cap
 	Snapshot      *Snapshot // nil => cold boot
+	// RequestConcurrency is the instance's HTTP admission limit
+	// (ADR-20261101215228); 0 keeps the plan's concurrency_per_vm.
+	RequestConcurrency int
 	// KeepPaused restores a snapshot into the warm pool without resuming the
 	// guest. It is intentionally valid only with Snapshot; cold boots cannot
 	// produce a paused pool entry.
@@ -3783,6 +4230,15 @@ type WakeRequest struct {
 	// Manager ignores it for instances that cannot be paused safely; see
 	// quietPauseAfterFor.
 	QuietPauseAfter time.Duration
+	// IdleLadderEligible (ADR-20261107122928) marks a request-serving
+	// workload the pause tiers may pause, whatever its declared pause.
+	// vmmd's idle_ladder observe mode measures it; see idleLadderEligibleFor.
+	IdleLadderEligible bool
+	// IdleLadderGuardedPause (ADR-20261107122928 §6) lets vmmd quiet-pause a
+	// request-serving app that declared no pause, behind the idle ladder's
+	// activity guard, when idle_ladder_apps is on; see
+	// idleLadderGuardedPauseFor.
+	IdleLadderGuardedPause bool
 	// Plan is the apps row's owning plan tier (issue #301, ADR-044).
 	// Drives the parent-cgroup path (ParentCgroupFor) and the
 	// --cgroup cpu.weight=N jailer argv, plus the per-instance
@@ -3800,11 +4256,29 @@ type WakeRequest struct {
 	// It must match the timeout written by builderd into the build manifest;
 	// vmmd uses it to retain the corresponding export/teardown headroom.
 	BuildTimeoutSec int
+	// BorrowedBuilder runs a builder VM in faas-borrowed.slice on a
+	// borrowed builder slot (ADR-20261118154632). Ignored for app VMs.
+	BorrowedBuilder bool
 	// BuildRegistryCredentials are the sealed registry credentials of the
 	// app a builder VM builds (ADR-20261026091500). prepareWakeFiles opens
 	// them into the builder's secrets.env as a Docker config. Ignored for
 	// every VM that is not a builder.
 	BuildRegistryCredentials []BuildRegistryCredential
+	// BuildID is the build a builder VM runs (ADR-20261110210000 slice
+	// 3j-3). With a build registry mirror set (SetBuildRegistryMirror), the
+	// builder pulls BuildRegistryCredentials' registries through the mirror
+	// by this id and is given no password. Empty from an older builderd.
+	BuildID string
+	// BuildKitSeedDrive is a builder VM's writable drive2: builderd's copy of
+	// the node's BuildKit seed, beside drive1 (ADR-20261030122204). Empty for
+	// a two-drive builder and for every VM that is not a builder.
+	BuildKitSeedDrive string
+	// CacheExportManifest is a deferred dependency cache export run's
+	// build.json (ADR-20261029171525 amendment 2). The run boots on the
+	// drive its build left; before boot vmmd stages this manifest and a
+	// fresh entropy seed there and removes the build's build-done.json, in
+	// the guest disk sandbox. Empty for every other VM.
+	CacheExportManifest []byte
 	// Port (issue #460 / ADR-053, PR-C) is the per-deployment runtime
 	// port the customer's app binds inside the guest. 0 = legacy 8080
 	// (netns.AppPort default). The host's published and readiness port
@@ -3819,17 +4293,36 @@ type WakeRequest struct {
 	// customer bind there. The path is stamped on Instance for readers
 	// that resolve it without a second request lookup.
 	HealthcheckPath string
+	// ProbeHost (ADR-20261119140000) is the Host header readiness and prime
+	// GETs send; empty sends the instance address (legacy).
+	ProbeHost string
 	// HealthcheckGRPC selects standard gRPC health.v1 Check readiness. An
 	// empty service checks overall server health.
 	HealthcheckGRPC        bool
 	HealthcheckGRPCService string
 	// ImageHealthcheckRequired requires a fresh guest command check before readiness (ADR-683).
 	ImageHealthcheckRequired bool
+	// RoutedPortRawTCP marks TCP readiness on a port the app declares as a
+	// public raw TCP listener (ADR-20261027090000). It gets no plan-default
+	// HTTP liveness probe (ADR-079 amendment 1).
+	RoutedPortRawTCP bool
 	// StartupDeadlineS is the per-app readiness budget. 0 preserves the
 	// vmmd default for legacy callers.
 	StartupDeadlineS int
 	// DisableStartupCPUBoost opts out of the bounded startup CPU allowance.
 	DisableStartupCPUBoost bool
+	// CPUWeight is the instance's cgroup cpu.weight (ADR-20261109172421);
+	// 0 gives an app instance its memory's weight (wakeLeaseCPU). The json
+	// tag keeps the checkpoint wake commitment of a request without it
+	// unchanged.
+	CPUWeight int `json:",omitempty"`
+	// CPUUncapped runs the instance with cpu.max = max and no startup boost
+	// while CPUMillicores is the app default; an app's 250 or 500 millicore
+	// choice stays a cap, also after a live CPU policy update
+	// (ADR-20261109172421). vmmd runs every app instance this way whatever
+	// the field says (wakeLeaseCPU, step 6.3); it stays on the wire for
+	// schedd N-1.
+	CPUUncapped bool `json:",omitempty"`
 	// ExecutionMode is the declared lifecycle mode used to constrain the
 	// cold-boot characterization result. Empty preserves legacy inference.
 	ExecutionMode string
@@ -3890,6 +4383,12 @@ type WakeRequest struct {
 	// FIFO. They are deliberately unexported and never cross the gRPC wire.
 	preparedSecretsEnvJSON []byte
 	preparedAPIEnvJSON     []byte
+	// qualificationRestoreReceipt is a native qualification restore's fresh
+	// guest receipt control. It is sent with the resume hook, never staged.
+	// The restore consumes the waiter's receipt before its private guest
+	// channels close.
+	qualificationRestoreReceipt       qualificationRestoreReceiptControl
+	qualificationRestoreReceiptWaiter *qualificationConfigReceiptWaiter
 	// EgressAllowlist (ADR-031, tier-2 of the network roadmap): per-app
 	// outbound IPv4/v6 allowlist. Each entry is a CIDR string (e.g.
 	// "1.2.3.0/24"); empty slice = current behaviour (no allowlist rule
@@ -3905,6 +4404,11 @@ type WakeRequest struct {
 	// on top of api.TenantEgressBasePorts. Forbidden ports are dropped
 	// again when the policy is applied.
 	EgressPorts []uint16
+	// EgressRevision is the apps.egress_allowlist_revision that
+	// EgressAllowlist/EgressPorts were read at. wake uses the cached app
+	// policy (UpdateAppEgressPolicy) unless this revision is newer than it;
+	// 0 = unknown (older scheduler), the cache wins.
+	EgressRevision int64
 	// PrivateNetworkCIDRs contains provider-verified VPC destinations. Empty
 	// means the attachment is pending/error (or not configured); vmmd keeps the
 	// default RFC1918 deny in that case. Ready CIDRs are validated again here
@@ -3927,6 +4431,11 @@ type WakeRequest struct {
 	// (allowlist, private network, static egress IP, operator bundle) so
 	// no other path can add reachability.
 	Quarantine bool
+	// IdentityReload (ADR-20261031193635) restores an environment branch
+	// from its parent's credential-free capture: the resume hook asks the
+	// guest to reload the branch's identity and requires the digest it was
+	// served back. Meaningful only for a snapshot restore.
+	IdentityReload bool
 	// StaticEgressIP (ADR-119) is the customer-supplied IPv4
 	// (BYOIP, Scale-only) the host MASQUERADE-sibling rule
 	// rewrites tenant source traffic to. Empty string = no
@@ -4081,6 +4590,11 @@ type SealedEnvEntry struct {
 	// SourceKey binds an alias to the single source in its sealed envelope.
 	// Empty retains the legacy envelope merge contract.
 	SourceKey string
+	// Scope is the app_secrets scope of the row this value comes from
+	// (ADR-20261110210000 slice 3d-4). Set, a remote opener opens the app's
+	// own row (app, Scope, SourceKey) by reference and ignores Ciphertext.
+	// Empty for values that are not the app's app_secrets rows.
+	Scope string
 }
 
 // APIEnvEntry is one (key, value) plaintext pair as stored in app_envs
@@ -4132,6 +4646,8 @@ type ColdBootRequest struct {
 	EgressAllowlist []string
 	// EgressPorts (ADR-361) — same shape as WakeRequest.
 	EgressPorts []uint16
+	// EgressRevision — same meaning as WakeRequest.EgressRevision.
+	EgressRevision int64
 	// PrivateNetworkCIDRs mirrors WakeRequest.PrivateNetworkCIDRs for callers
 	// that invoke ColdBoot directly instead of using the scheduler wire.
 	PrivateNetworkCIDRs         []string
@@ -4174,6 +4690,10 @@ type ColdBootRequest struct {
 	StartupDeadlineS int
 	// DisableStartupCPUBoost is forwarded to WakeRequest.
 	DisableStartupCPUBoost bool
+	// CPUWeight and CPUUncapped are forwarded to WakeRequest
+	// (ADR-20261109172421).
+	CPUWeight   int
+	CPUUncapped bool
 	// ExecutionMode is forwarded to WakeRequest. Empty preserves legacy
 	// characterization inference for direct callers predating ADR-137.
 	ExecutionMode string
@@ -4215,6 +4735,7 @@ func (m *Manager) ColdBoot(ctx context.Context, req ColdBootRequest) (*Instance,
 		APIEnvEntries:               req.APIEnvEntries,
 		EgressAllowlist:             req.EgressAllowlist,
 		EgressPorts:                 req.EgressPorts,
+		EgressRevision:              req.EgressRevision,
 		PrivateNetworkCIDRs:         req.PrivateNetworkCIDRs,
 		PrivateNetworkAllowedCIDRs:  req.PrivateNetworkAllowedCIDRs,
 		PrivateNetworkFirewallRules: req.PrivateNetworkFirewallRules,
@@ -4233,6 +4754,8 @@ func (m *Manager) ColdBoot(ctx context.Context, req ColdBootRequest) (*Instance,
 		ImageHealthcheckRequired: req.ImageHealthcheckRequired,
 		StartupDeadlineS:         req.StartupDeadlineS,
 		DisableStartupCPUBoost:   req.DisableStartupCPUBoost,
+		CPUWeight:                req.CPUWeight,
+		CPUUncapped:              req.CPUUncapped,
 		ExecutionMode:            req.ExecutionMode,
 		// PR #470-FU-B: forward the runtime id so the framework-ready
 		// receipt handler can label the warmup histogram. See
@@ -4326,6 +4849,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// cleans up via the same defer that releases the slot.
 	lease.Plan = req.Plan
 	lease.IsBuilder = false
+	m.stampCgroupParent(&lease)
 
 	// Stamp the per-instance memory cap (CLAUDE.md §11
 	// 'memory.max = plan + 8 MB'). Without this, l.MemoryMaxMiB
@@ -4335,6 +4859,11 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// fence and can OOM-kill the box. CR-2 / code-review #2.
 	// Mirrors manager.go:2581 in the Wake path.
 	lease.MemoryMaxMiB = req.MemSizeMiB
+	// A job's share of a busy host follows its memory, as an app
+	// instance's does; its cpu.max stays one core (ADR-20261109172421).
+	if req.MemSizeMiB > 0 {
+		lease.CPUWeight = api.SizeCPUWeight(req.MemSizeMiB)
+	}
 
 	// Match the wake path's defer-and-unwind pattern: any error
 	// after Acquire must release the slot AND tear down the netns.
@@ -4411,15 +4940,18 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 		MemSizeMiB:     req.MemSizeMiB,
 		Tap:            "tap0",
 		TaskTimeoutSec: req.TaskTimeoutSec,
-		StartHeld:      req.StartHeld,
-		LeaseToken:     req.LeaseToken,
-		AccountID:      req.AccountID,
-		RunID:          req.RunID,
-		TaskIndex:      req.TaskIndex,
-		Interactive:    req.Interactive,
-		ImageProcess:   req.ImageProcess,
-		ProcessUser:    req.ProcessUser,
-		ProcessWorkdir: req.ProcessWorkdir,
+		// Prod hunt r87: the job's egress is DNS-gated like an app's,
+		// so it needs the node resolver the app path stages.
+		ServiceDiscoveryIP: jobServiceDiscoveryIP(nc, qualificationOnly),
+		StartHeld:          req.StartHeld,
+		LeaseToken:         req.LeaseToken,
+		AccountID:          req.AccountID,
+		RunID:              req.RunID,
+		TaskIndex:          req.TaskIndex,
+		Interactive:        req.Interactive,
+		ImageProcess:       req.ImageProcess,
+		ProcessUser:        req.ProcessUser,
+		ProcessWorkdir:     req.ProcessWorkdir,
 	}
 	if err = m.vmm.BootColdBootForJob(bootCtx, lease, spec); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: vmm boot: %w", req.Instance, err)
@@ -4602,6 +5134,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if err := m.applyRehearsalNetwork(ctx, &req); err != nil {
 		return nil, err
 	}
+	if err := m.applyEnvironmentBranchEgress(ctx, &req); err != nil {
+		return nil, err
+	}
 	qualificationOnly := false
 	if permit, authorized := ctx.Value(nativeQualificationContextKey{}).(nativeQualificationRecord); authorized {
 		if req.RehearsalRunID != "" {
@@ -4619,6 +5154,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	req = quarantineWakeRequest(req)
 	if m.nativeVMM() != nil && !req.Plan.Valid() {
 		return nil, fmt.Errorf("wake %s: invalid plan %q", req.Instance, req.Plan)
+	}
+	if req.CPUWeight < 0 || req.CPUWeight > MaxCPUWeight {
+		return nil, fmt.Errorf("wake %s: invalid cpu_weight %d (ADR-20261109172421)", req.Instance, req.CPUWeight)
 	}
 	ctx, flight, err := m.beginInstanceBoot(ctx, req.Instance)
 	if err != nil {
@@ -4661,13 +5199,18 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			m.mu.Unlock()
 			return nil, err
 		}
-	} else if policy, ok := m.appEgressPolicies[req.AppID]; ok {
+	} else if policy, ok := m.appEgressPolicies[req.AppID]; ok && !wakeEgressNewerThanCache(req, policy) {
 		if err := validateAppEgressPolicyPlan(req.Plan, policy); err != nil {
 			m.mu.Unlock()
 			return nil, err
 		}
 		req.EgressAllowlist = egressPrefixStrings(policy.allowlist)
 		req.EgressPorts = append([]uint16{}, policy.ports...)
+	} else if ok && len(req.EgressPorts) > req.Plan.EgressExtraPortsMax() {
+		// The newer request replaces a cached policy that was plan-checked;
+		// hold it to the same bound.
+		m.mu.Unlock()
+		return nil, fmt.Errorf("fcvm: app egress policy exceeds live workload plan")
 	}
 	m.mu.Unlock()
 
@@ -4747,9 +5290,22 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// lifetime.
 	lease.Plan = req.Plan
 	lease.AccountID = req.AccountID
-	lease.Networkless = req.ExecutionOnly
+	lease.Networkless = req.networkless()
+	lease.AgentSized = req.sandboxNetwork != ""
+	lease.SandboxManifest = req.sandboxManifest
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
+	if req.IdentityReload && !req.ExecutionOnly {
+		lease.restoreIdentity = newRestoreIdentityExpectation()
+	}
 	lease.IsBuilder = req.ExportDir != ""
+	if lease.IsBuilder {
+		lease.cacheExportManifest = string(req.CacheExportManifest)
+	}
+	lease.buildMirrors = m.leaseBuildMirrors(req)
+	m.stampCgroupParent(&lease)
+	if lease.IsBuilder && req.BorrowedBuilder {
+		lease.cgroupParent = BorrowedBuilderCgroupParent
+	}
 	lease.BuildTimeoutSec = req.BuildTimeoutSec
 	if lease.IsBuilder && lease.BuildTimeoutSec <= 0 {
 		lease.BuildTimeoutSec = api.BuildTimeoutSeconds
@@ -4757,13 +5313,14 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.MemoryMaxMiB = wakeGuestMemoryMiB(req)
 	lease.CPUMillicores = req.CPUMillicores
 	lease.DisableStartupCPUBoost = req.DisableStartupCPUBoost
+	lease.CPUWeight, lease.CPUUncapped = wakeLeaseCPU(req, lease.IsBuilder)
 	lease.AppPort = req.Port
 	m.mu.Lock()
 	if m.waking == nil {
 		m.waking = make(map[string]wakingInstance)
 	}
 	m.waking[req.Instance] = wakingInstance{deploymentID: req.DeploymentID, appID: req.AppID, accountID: req.AccountID,
-		contained: req.RehearsalRunID != "", qualification: qualificationOnly}
+		contained: req.RehearsalRunID != "", branchContained: req.environmentBranch != nil, qualification: qualificationOnly, restoreIdentity: lease.restoreIdentity}
 	m.mu.Unlock()
 	lease = m.beginProcessAttempt(lease)
 	m.beginFunctionExecutionBoot(lease, req)
@@ -4784,7 +5341,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 				cleanupNet.PrivateNetworkAppID = req.AppID
 				cleanupNet.PrivateNetworkAccountID = req.AccountID
 			}
-			if req.ExecutionOnly {
+			if req.networkless() {
 				cleanupNet = netns.Config{Instance: lease.Instance}
 			}
 			err = errors.Join(err, m.cleanup(context.WithoutCancel(ctx), lease, cleanupNet, nil))
@@ -4801,7 +5358,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			return nil, err
 		}
 	}
-	if req.ExecutionOnly {
+	if req.networkless() {
 		// Keep the allocator-derived identity on Instance for diagnostics, but
 		// never pass a tenant network plan to setup/teardown or host policy.
 		nc = netns.Config{Instance: lease.Instance}
@@ -4861,6 +5418,8 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		err = fmt.Errorf("wake %s: prepare runtime env: %w", req.Instance, err)
 		return nil, err
 	}
+	resumeIdentity := resumeIdentityFromAPIEnv(req.preparedAPIEnvJSON)
+	ctx = withResumeIdentity(ctx, resumeIdentity)
 	if err = m.prepareSidecarEnvFiles(ctx, &req); err != nil {
 		err = fmt.Errorf("wake %s: prepare sidecar env: %w", req.Instance, err)
 		return nil, err
@@ -4875,9 +5434,21 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// netns.Config omits the rule when ConntrackCap <= 0 so a vmmd that
 	// hasn't been rebuilt still wakes cleanly.
 	nc.RehearsalRunID = req.RehearsalRunID
+	nc.EnvironmentBranchContained = req.environmentBranch != nil
 	nc.ConntrackCap = m.conntrackCap
 	// ADR-361: default-deny guest egress (base ports + per-plan rate).
-	if !req.ExecutionOnly {
+	switch {
+	case req.sandboxNetwork == api.SandboxNetworkRegistries:
+		if m.dnsGatingOff {
+			return nil, fmt.Errorf("wake %s: sandbox registries egress needs DNS-gated egress, which this vmmd has switched off", req.Instance)
+		}
+		applySandboxRegistriesEgress(&nc, req.Plan)
+	case req.sandboxNetwork == api.SandboxNetworkWeb:
+		if err := m.sandboxWebEgressRefusal(); err != nil {
+			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
+		}
+		applySandboxWebEgress(&nc, req.Plan)
+	case !req.ExecutionOnly:
 		applyTenantEgressPolicy(&nc, req.Plan, req.EgressPorts)
 		nc.DNSGated = nc.DNSGated && !m.dnsGatingOff
 		nc.EgressCircuitEnabled = m.egressCircuitEnabled && req.AppID != ""
@@ -4977,6 +5548,15 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if err := m.prepareStaticEgressWake(ctx, req, qualificationOnly); err != nil {
 		return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
 	}
+	undoAgentEgress, agentErr := m.prepareAgentEgressWake(ctx, req, lease)
+	if agentErr != nil {
+		return nil, fmt.Errorf("wake %s: %w", req.Instance, agentErr)
+	}
+	defer func() {
+		if err != nil {
+			undoAgentEgress()
+		}
+	}()
 	// Issue #679 / PR-A: cache the per-app slice BEFORE the
 	// operator-bundle merge so SetEgressOperatorBundle can read
 	// the authoritative per-app set on a subsequent bundle
@@ -5052,13 +5632,14 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// owner. Starting network helpers alongside jail provisioning can leave a
 	// helper in flight when image staging checks the owner's retired effects.
 	// Complete the network before provisioning on native-owned VMs.
-	if _, joins := m.vmm.(wakeNetworkJoiner); joins && !req.ExecutionOnly && m.nativeVMM() == nil {
+	if _, joins := m.vmm.(wakeNetworkJoiner); joins && !req.networkless() && m.nativeVMM() == nil {
 		// See wake_network.go: build the namespace while bringUp stages the
 		// jail; the VMM joins it before startJailer.
 		network := m.startWakeNetwork(ctx, nc, preparedNetwork, func() error {
 			// Circuit policy must be installed before the guest can boot.
 			return m.registerEgressCircuitNetwork(ctx, req.AppID, nc)
 		}, func() {
+			m.registerBootingEgressOwner(lease, nc, req, qualificationOnly)
 			if networkReady != nil {
 				networkReady(WakeNetworkReady{Instance: req.Instance, Netns: nc.Netns, JailUID: lease.UID})
 			}
@@ -5090,7 +5671,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		netnsStart := time.Now()
 		preparedHit := false
 		var networkErr error
-		if !req.ExecutionOnly {
+		if !req.networkless() {
 			preparedHit, networkErr = m.setupWakeNetwork(ctx, nc, preparedNetwork)
 			if networkErr == nil {
 				networkErr = m.registerEgressCircuitNetwork(ctx, req.AppID, nc)
@@ -5122,6 +5703,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 				return nil, err
 			}
 		}
+		m.registerBootingEgressOwner(lease, nc, req, qualificationOnly)
 		if networkReady != nil && !req.ExecutionOnly {
 			networkReady(WakeNetworkReady{Instance: req.Instance, Netns: nc.Netns, PublicTarget: publicTarget, JailUID: lease.UID})
 		}
@@ -5153,6 +5735,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	phases.mark("bring_up")
 	if err != nil {
 		return nil, err
+	}
+	if method == WakeRestore && !req.KeepPaused {
+		m.releaseInheritedConnections(ctx, lease, req.ExportDir != "" || lease.IsBuilder || req.ExecutionOnly || req.AppTaskOnly || qualificationOnly)
 	}
 
 	// Test VMMs retain the legacy observable staging hooks. Production
@@ -5252,7 +5837,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// teardown kills it and releases the lease.
 	if !m.preparesWakeStateBeforeBoot() {
 		if lease.IsBuilder {
-			err = writeBuildCgroup(req.Instance, req.MemSizeMiB)
+			err = writeBuildCgroup(builderCgroupParent(lease), req.Instance, req.MemSizeMiB)
 		} else {
 			err = writeLeaseCgroup(lease, wakeGuestMemoryMiB(req))
 		}
@@ -5288,10 +5873,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		// because the VM is already up and leaking a host-side cap is
 		// strictly better than failing the wake.
 		if len(req.Sidecars) > 0 {
-			parentCgroup := ParentCgroupFor(req.Plan)
-			if lease.IsBuilder {
-				parentCgroup = BuilderCgroupParent
-			}
+			parentCgroup := vmCgroupParent(lease)
 			parentScope := filepath.Join(cgroupRoot, parentCgroup, PerInstanceScope(req.Instance))
 			// Main workload: matches the per-instance memory.max (the
 			// customer pays for the plan RAM, not the +8 MB overhead).
@@ -5362,26 +5944,38 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	inst := &Instance{
 		functionDestination: m.functionDestinationForWake(req),
 		publicForwardTarget: publicTarget,
-		Lease:               lease, Net: nc, Method: method, wakeID: wakeID,
+		Lease:               lease, Net: nc, Method: method, wakeID: wakeID, resumeIdentity: resumeIdentity,
 		adoptionVCPUs: req.VcpuCount, adoptionMemSizeMiB: req.MemSizeMiB,
-		ExecutionOnly: req.ExecutionOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
+		ExecutionOnly: req.ExecutionOnly, executionTemplateOnly: req.executionTemplateOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, SandboxID: req.sandboxID, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
 		ExecutionID:                     executionID,
 		ExecutionLeaseToken:             req.ExecutionLeaseToken,
 		ExecutionOutboundIntegrationIDs: append([]string(nil), req.ExecutionOutboundIntegrationIDs...),
 		AppID:                           req.AppID, AccountID: req.AccountID, DeploymentID: req.DeploymentID,
-		StaticEgressExcluded: req.StaticEgressExcluded,
-		WakeID:               wakeID, NodeID: fields.NodeID,
-		Plan: req.Plan, Port: req.Port, HealthcheckPath: req.HealthcheckPath, HealthcheckGRPC: req.HealthcheckGRPC,
+		environmentBranch:      req.environmentBranch,
+		webAllow:               slices.Clone(req.sandboxEgressAllow),
+		webDeny:                slices.Clone(req.sandboxEgressDeny),
+		StaticEgressExcluded:   req.StaticEgressExcluded,
+		PrivateNetworkExcluded: req.privateNetworkExcluded,
+		WakeID:                 wakeID, NodeID: fields.NodeID,
+		Plan: req.Plan, RequestConcurrency: req.RequestConcurrency, Port: req.Port, HealthcheckPath: req.HealthcheckPath, ProbeHost: req.ProbeHost, HealthcheckGRPC: req.HealthcheckGRPC,
+		HealthcheckGRPCService:   req.HealthcheckGRPCService,
+		RoutedPortRawTCP:         req.RoutedPortRawTCP,
 		ImageHealthcheckRequired: req.ImageHealthcheckRequired,
 		LivenessProbe:            append(json.RawMessage(nil), req.LivenessProbe...),
 		ReadinessProbe:           append(json.RawMessage(nil), req.ReadinessProbe...),
 		StartupDeadlineS:         req.StartupDeadlineS, WorkloadNames: workloadNamesFor(req.Sidecars),
-		QuietPauseAfter:     quietPauseAfterFor(req, qualificationOnly),
-		AgentWaitPauseAfter: agentWaitPauseAfterFor(req),
-		ExecutionMode:       req.ExecutionMode,
-		Characterization:    report, Runtime: req.Runtime,
+		QuietPauseAfter:        quietPauseAfterFor(req, qualificationOnly),
+		IdleLadderEligible:     idleLadderEligibleFor(req, qualificationOnly),
+		IdleLadderGuardedPause: idleLadderGuardedPauseFor(req, qualificationOnly),
+		AgentWaitPauseAfter:    agentWaitPauseAfterFor(req),
+		ExecutionMode:          req.ExecutionMode,
+		Characterization:       report, Runtime: req.Runtime,
 		RestoreMs: timings.restoreMs, NetnsTapMs: timings.netnsTapMs, GuestReadyMs: guestReadyMs,
 		RestoreError: timings.restoreError, RestoreFallbackReason: timings.restoreFallbackReason,
+		BaseScanGrace: timings.baseScanGrace,
+	}
+	if oom, ok := m.vmm.(interface{ StartupOOMKilled(string) bool }); ok {
+		inst.StartupOOM = oom.StartupOOMKilled(req.Instance)
 	}
 	if err = m.stampNativeInstanceGeneration(inst); err != nil {
 		return nil, fmt.Errorf("wake %s: original launch identity: %w", req.Instance, err)
@@ -5485,7 +6079,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		needsPolicyApply := lease.CPUMillicores != policy.cpuMillicores || hasWorkloadName(inst.WorkloadNames, WorkloadNameMain)
 		if hasPolicy && !req.ExecutionOnly && needsPolicyApply {
 			if err := m.applyAppCPULimit(ctx, inst, policy.cpuMillicores); err != nil {
-				return nil, fmt.Errorf("wake %s: apply current app CPU policy: %w", req.Instance, err)
+				return nil, m.wakeStepError(lease, "apply current app CPU policy", err)
 			}
 			lease.CPUMillicores = policy.cpuMillicores
 			inst.Lease.CPUMillicores = policy.cpuMillicores
@@ -5510,10 +6104,12 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			delete(m.waking, req.Instance)
 			m.dropFunctionStartingLocked(req.Instance, inst.Lease.processGeneration)
 			m.mu.Unlock()
-			err = fmt.Errorf("wake %s: firecracker exited before lifecycle registration (exit code %d)", req.Instance, exitCode)
+			err = m.guestExitError(lease, exitCode, fmt.Errorf("wake %s: firecracker exited before lifecycle registration (exit code %d)", req.Instance, exitCode))
 			return nil, err
 		}
 		delete(m.waking, req.Instance)
+		m.adoptBootingEgressLocked(inst)
+		m.agentEgressStartedLocked(inst)
 		m.live[req.Instance] = inst
 		m.recordProvenWorkerLocked(inst)
 		if starting := m.functionStarting[req.Instance]; starting != nil && starting.Lease.processGeneration == inst.Lease.processGeneration {
@@ -5547,6 +6143,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		"restore_ms", timings.restoreMs, "cold_boot_ms", timings.coldBootMs,
 		"restore_prefetch_bytes", restorePrefetchBytes,
 	}
+	// ADR-510: the backing check runs inside bring_up but outside restore_ms
+	// and cold_boot_ms; without it the gap between them was unattributed.
+	wakeAttrs = append(wakeAttrs, timings.prepare.Backing.attrs()...)
 	// Include every outer phase measurement on successes too. A
 	// fallback can spend most of its wall time before Firecracker Boot (for
 	// example materializing runtime files); reporting only cold_boot_ms hid
@@ -5585,7 +6184,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 // that wire bringUp directly without a Wake frame.
 func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req WakeRequest, timings *bringUpTimings) (WakeMethod, error) {
 	serviceDiscoveryIP := ""
-	if !req.ExecutionOnly && !lease.IsBuilder && nc.HostBridgeIP.IsValid() {
+	if !req.networkless() && !lease.IsBuilder && nc.HostBridgeIP.IsValid() {
 		serviceDiscoveryIP = nc.HostBridgeIP.String()
 	}
 	// issue #299: refuse to bring up an instance whose base ext4
@@ -5599,19 +6198,31 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 	// error — the wake-error channel expects it). No-op when storage
 	// is nil (unit tests that don't wire WithStorage continue to pass).
 	scanCheckStartedAt := time.Now()
-	scanErr := m.bringUpScanCheck(ctx, req.BaseKey)
+	scanGrace, scanErr := m.bringUpScanCheck(ctx, req.BaseKey)
 	if timings != nil {
 		timings.scanCheckMs = time.Since(scanCheckStartedAt).Milliseconds()
+		timings.baseScanGrace = scanGrace
 	}
 	if scanErr != nil {
 		return WakeColdBoot, scanErr
 	}
 	// ADR-733: a sealed crash capture restores or fails. Cold booting would
-	// hand the caller a fresh instance that is not the capture.
-	sealed := req.Snapshot != nil && len(req.Snapshot.SealedKey) > 0
-	if sealed {
-		if err := m.openSealedSnapshot(req.Snapshot); err != nil {
-			return WakeRestore, fmt.Errorf("sealed crash capture: %w", err)
+	// hand the caller a fresh instance that is not the capture. A sealed park
+	// or warm snapshot (SealedCache, ADR-20261110210000 slice 3d-3) is cache
+	// like any snapshot: one that cannot be opened cold boots (ADR-005).
+	sealed := req.Snapshot != nil && len(req.Snapshot.SealedKey) > 0 && !req.Snapshot.SealedCache
+	if req.Snapshot != nil && len(req.Snapshot.SealedKey) > 0 {
+		if err := m.openSealedSnapshot(ctx, req.AppID, req.Snapshot); err != nil {
+			if sealed {
+				return WakeRestore, fmt.Errorf("sealed crash capture: %w", err)
+			}
+			m.log.Warn("sealed snapshot key not opened, cold booting instead of restoring",
+				"instance", req.Instance, "storage_key", req.Snapshot.StorageKey, "err", err)
+			if timings != nil {
+				timings.restoreError = err.Error()
+			}
+			m.metrics.ObserveFallback()
+			req.Snapshot.Stale = true
 		}
 	}
 	restorable := (len(req.ArtifactSources) == 0 || req.SnapshotRestore != nil) && PlanWake(req.Snapshot, m.fcVersion) == WakeRestore && companionSnapshotMemoryMatches(req)
@@ -5629,7 +6240,11 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 		// than the ones it was captured with. The refusal happens before any
 		// VM process starts, so there is nothing to kill; the wake cold-boots
 		// and schedd marks the snapshot stale.
-		if refusal := m.verifySnapshotBacking(ctx, req.Snapshot, req.BaseKey); refusal != nil {
+		backing, refusal := m.checkSnapshotBacking(ctx, req.Snapshot, req.BaseKey)
+		if timings != nil {
+			timings.prepare.Backing = backing
+		}
+		if refusal != nil {
 			if sealed {
 				return WakeRestore, fmt.Errorf("sealed crash capture: %w", refusal)
 			}
@@ -5675,6 +6290,7 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			KernelKey: m.paths.Kernel,
 			BaseKey:   req.BaseKey,
 			LayerKey:  req.LayerKey,
+			VCPUs:     req.VcpuCount,
 			// ADR-022: same vsock device the cold-boot path attaches, derived
 			// from the lease's slot so the guest's listener is reachable at a
 			// globally unique guest_cid.
@@ -5682,6 +6298,7 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// Per-deployment readiness action. The HTTP path and gRPC
 			// mode/service are forwarded together; both target :8080.
 			HealthcheckPath:          req.HealthcheckPath,
+			ProbeHost:                req.ProbeHost,
 			HealthcheckGRPC:          req.HealthcheckGRPC,
 			HealthcheckGRPCService:   req.HealthcheckGRPCService,
 			ImageHealthcheckRequired: req.ImageHealthcheckRequired,
@@ -5699,10 +6316,12 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
 			APIEnvJSON:         req.preparedAPIEnvJSON,
 			ServiceDiscoveryIP: serviceDiscoveryIP,
-			Networkless:        req.ExecutionOnly,
+			Networkless:        req.networkless(),
 			KeepPaused:         req.KeepPaused,
 			AgentInput:         req.agentRunOnly,
 			InputKey:           req.agentRunInputKey,
+			SandboxVolume:      req.sandboxVolume,
+			sandboxTrackDirty:  req.sandboxTrackDirty,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -5795,6 +6414,11 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 	}
 
 	spec := m.coldBootSpecForWake(nc, req, serviceDiscoveryIP)
+	if timings != nil {
+		// A check that refused the restore, or accepted one that then
+		// failed, delayed this cold boot too.
+		spec.Backing = timings.prepare.Backing
+	}
 	coldBootStartedAt := time.Now()
 	coldBootErr := m.bootColdBootWithSources(ctx, lease, spec, req.ArtifactSources)
 	if timings != nil {
@@ -5857,6 +6481,10 @@ type baseScanSidecar struct {
 	Image                string         `json:"image"`
 	Findings             map[string]int `json:"findings"`
 	FixAvailableFindings map[string]int `json:"fix_available_findings"`
+	// FixableCriticalSince is when a scan of this base generation first
+	// found a fixable CRITICAL; it starts api.BaseScanCriticalBootGrace.
+	// Absent (older imaged) means no grace.
+	FixableCriticalSince *time.Time `json:"fixable_critical_since,omitempty"`
 }
 
 func (m *Manager) readBaseScan(ctx context.Context, scanKey string) (baseScanSidecar, error) {
@@ -5980,9 +6608,9 @@ func (m *Manager) beginProcessAttempt(lease Lease) Lease {
 	return lease
 }
 
-func (m *Manager) bringUpScanCheck(ctx context.Context, baseKey string) error {
+func (m *Manager) bringUpScanCheck(ctx context.Context, baseKey string) (grace bool, err error) {
 	if m.storage == nil {
-		return nil
+		return false, nil
 	}
 	scanKey := wire.ScanKeyForBaseKey(baseKey)
 	if err := m.ensureBaseGeneration(ctx, baseKey, scanKey); err != nil {
@@ -5990,7 +6618,7 @@ func (m *Manager) bringUpScanCheck(ctx context.Context, baseKey string) error {
 		if m.log != nil {
 			m.log.Warn("fcvm: runtime base could not adopt its configured generation", "base", baseKey, "err", err)
 		}
-		return api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
+		return false, api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
 			"runtime base generation unavailable",
 			fmt.Sprintf("runtime base %q could not adopt its configured generation", baseKey))
 	}
@@ -6000,13 +6628,23 @@ func (m *Manager) bringUpScanCheck(ctx context.Context, baseKey string) error {
 	// have published a complete scan for the same base (H10-103 left a
 	// refusal cached on fsn-3 after fsn-2 rewrote it), so a refusal is
 	// re-checked once against the canonical copy before the boot fails.
-	if gateErr != nil && m.refreshCachedScan(ctx, baseKey, scanKey) {
+	if gateErr != nil && m.scanRefresh.do(ctx, scanKey, time.Now(), func(ctx context.Context) bool {
+		return m.refreshCachedScan(ctx, baseKey, scanKey)
+	}) {
 		scan, readErr = m.readBaseScan(ctx, scanKey)
 		reason, gateErr = m.baseScanVerdict(baseKey, scanKey, scan, readErr)
 	}
 	if gateErr != nil {
 		m.imageScanMetrics.ObserveBaseScanRefusal(baseKey, reason)
-		return gateErr
+		return false, gateErr
+	}
+	if reason == baseScanGraceReason {
+		m.imageScanMetrics.ObserveBaseScanGraceAdmit(baseKey)
+		if m.log != nil {
+			m.log.Warn("fcvm: booting a base with a fixable CRITICAL vulnerability inside its grace window",
+				"base", baseKey, "critical_since", scan.FixableCriticalSince)
+		}
+		grace = true
 	}
 	// Forward per-severity finding counts to the vmmd Prometheus
 	// counter. The image label is the OCI ref imaged wrote into
@@ -6015,11 +6653,15 @@ func (m *Manager) bringUpScanCheck(ctx context.Context, baseKey string) error {
 	for sev, n := range scan.Findings {
 		m.metricsImageScan(scan.Image, sev, n)
 	}
-	return nil
+	return grace, nil
 }
 
 // baseScanVerdict applies the boot gate to one read of a base's scan sidecar.
 // A refusal also returns its wire.BaseScanRefusalReasons reason.
+// baseScanGraceReason is baseScanVerdict's reason for a fixable CRITICAL
+// admitted inside api.BaseScanCriticalBootGrace.
+const baseScanGraceReason = "critical_grace"
+
 func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar, readErr error) (string, error) {
 	if readErr != nil {
 		return "sidecar_missing", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
@@ -6055,6 +6697,12 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 		return "scan_failed", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
 			"Base image scan unavailable",
 			fmt.Sprintf("Gregale could not finish the vulnerability scan of its base image %q, so Gregale will not start instances on it until the scan completes; this is a platform problem, not your code", baseKey))
+	}
+	if now := time.Now(); n > 0 && scan.FixableCriticalSince != nil && !scan.FixableCriticalSince.After(now) && now.Before(scan.FixableCriticalSince.Add(api.BaseScanCriticalBootGrace)) {
+		// Keep serving apps on the base while a patched one is published
+		// (deploy-path review P5). schedd refuses a new deployment's prime
+		// that comes back with this grace flag.
+		return baseScanGraceReason, nil
 	}
 	if n > 0 {
 		// The deploy and wake errors carry this detail to the customer, who
@@ -6102,7 +6750,17 @@ func (m *Manager) Park(ctx context.Context, instance string, spec SnapshotSpec) 
 }
 
 func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, spec SnapshotSpec) (SnapshotInfo, bool, error) {
+	phases := newParkPhases(time.Now())
+	info, cleaned, err := m.parkCapture(ctx, instance, spec, phases)
+	phases.report(m.log, instance, err, time.Now())
+	return info, cleaned, err
+}
+
+// parkCapture is parkWithCleanupResult's body; it marks each phase so a slow
+// or failed capture names the step that took the time (prod hunt r72).
+func (m *Manager) parkCapture(ctx context.Context, instance string, spec SnapshotSpec, phases *parkPhases) (SnapshotInfo, bool, error) {
 	operationCtx, inst, spec, flight, err := m.beginSnapshotFlight(ctx, instance, spec, snapshotTerminal)
+	phases.mark("flight", time.Now())
 	if err != nil {
 		return SnapshotInfo{}, false, fmt.Errorf("park %s: %w", instance, err)
 	}
@@ -6121,6 +6779,7 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 		m.log.Warn("park: forwards still in flight at the drain deadline", "instance", instance,
 			"forwards", remaining, "drain_s", parkForwardDrainTimeout.Seconds())
 	}
+	phases.mark("drain", time.Now())
 	m.mu.Lock()
 	flight.parking = true
 	m.mu.Unlock()
@@ -6132,6 +6791,7 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 		destroyErr := m.Destroy(context.WithoutCancel(ctx), instance)
 		return SnapshotInfo{}, destroyErr == nil, fmt.Errorf("park %s: drain forwarding: %w", instance, err)
 	}
+	phases.mark("forwards", time.Now())
 	// Stop liveness before pausing/snapshotting. A parked VM is expected to
 	// stop answering probes; leaving the loop active through Snapshot lets it
 	// race this teardown and report a second failure for the same instance.
@@ -6140,9 +6800,15 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 	m.cancelReadinessLoop(instance)
 	m.cancelFrameworkReadyLoop(instance)
 
+	// ADR-20261110160000: the capturing guest is torn down right after the
+	// snapshot. Reset its off-guest connections first so its peers free the
+	// sessions now and every restore wakes with failed sockets, not live ones.
+	m.releaseConnectionsBeforeCapture(operationCtx, inst)
 	spec.nativeRuntime = m.nativeRuntimeCapture(operationCtx, inst, spec)
+	phases.mark("prepare", time.Now())
 	info, snapshotErr := m.vmm.Snapshot(operationCtx, inst.Lease, spec)
 	info, snapshotErr = checkedNativeSnapshotResult(operationCtx, spec, info, snapshotErr)
+	phases.mark("snapshot", time.Now())
 	if snapshotErr != nil {
 		snapshotErr = fmt.Errorf("snapshot: %w", snapshotErr)
 	}
@@ -6155,13 +6821,21 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 		defer cancel()
 	}
 	cleanupErr := m.cleanup(cleanupCtx, inst.Lease, inst.Net, inst.WorkloadNames)
+	phases.mark("cleanup", time.Now())
 	if err := errors.Join(snapshotErr, cleanupErr); err != nil {
 		return SnapshotInfo{}, cleanupErr == nil, fmt.Errorf("park %s: %w", instance, err)
 	}
 	if spec.nativeRuntime == nil {
 		// The native producer already published the backing object exclusively.
-		m.writeSnapshotBacking(context.WithoutCancel(ctx), instance, spec.StorageKey)
+		// A sealed park (slice 3d-3) publishes its backing through the sealing
+		// store too, as WarmSnapshot does.
+		store := m.storage
+		if spec.Storage != nil {
+			store = spec.Storage
+		}
+		m.writeSnapshotBackingTo(context.WithoutCancel(ctx), store, instance, spec.StorageKey)
 	}
+	phases.mark("publish", time.Now())
 	m.log.Info("parked", "instance", instance, "mem_bytes", info.MemBytes)
 	return info, true, nil
 }
@@ -6463,9 +7137,11 @@ func (m *Manager) resumeAndProbe(ctx context.Context, op string, inst *Instance,
 		return fmt.Errorf("%s %s: %w", op, instance, err)
 	}
 	m.mu.Lock()
+	wasSpare := inst.warmSpare
 	inst.migrationPaused, inst.warmSpare = false, false
 	m.mu.Unlock()
 	m.clearFrozen(inst) // Rewrites the adoption block, clearing all three.
+
 	if inst.ImageHealthcheckRequired {
 		checker, ok := m.vmm.(interface {
 			WaitImageHealthcheck(context.Context, Lease, int) error
@@ -6473,19 +7149,24 @@ func (m *Manager) resumeAndProbe(ctx context.Context, op string, inst *Instance,
 		if !ok {
 			return fmt.Errorf("%s %s: image healthcheck capability unavailable", op, instance)
 		}
-		if err := m.vmm.TriggerResumeHook(ctx, inst.Lease, time.Now().UnixNano()); err != nil {
+		if err := m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano()); err != nil {
 			return fmt.Errorf("%s %s: resume hook: %w", op, instance, err)
 		}
 		if err := checker.WaitImageHealthcheck(ctx, inst.Lease, inst.StartupDeadlineS); err != nil {
 			return err
 		}
 	} else if runResumeHook {
-		if err := m.vmm.TriggerResumeHook(ctx, inst.Lease, time.Now().UnixNano()); err != nil {
+		if err := m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano()); err != nil {
 			return fmt.Errorf("%s %s: resume hook: %w", op, instance, err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%s %s: %w", op, instance, err)
+	}
+	if wasSpare {
+		// A warm-pool spare was restored from a snapshot and kept paused; it
+		// holds the capture's sockets (ADR-20261110160000).
+		m.releaseInheritedConnections(ctx, inst.Lease, false)
 	}
 	m.reopenHTTPForwards(inst)
 	m.startLivenessLoop(context.WithoutCancel(ctx), instance, inst.Lease.Slot, inst.LivenessProbe)
@@ -6606,11 +7287,21 @@ func (m *Manager) destroyWithReservation(ctx, cleanupCtx context.Context, instan
 		return m.vmm.DestroyWithExport(ctx, Lease{Instance: instance}, exportDir)
 	}
 	m.retireHTTPForwards(inst.Lease)
+	// The VMM lets a builder run to its own exit (builderd waits for a build
+	// with this call), so the guest keeps its DNS grants until it exits
+	// (ADR-373). A retried teardown has no running guest to wait for.
+	m.mu.Lock()
+	inst.awaitingExit = (exportDir != "" || inst.Lease.IsBuilder) && m.pendingCleanup[instance] == nil
+	m.mu.Unlock()
 	m.retainCleanup(inst.Lease, inst.Net, inst.WorkloadNames)
 	// A completed teardown retires the record; a failed one keeps this
 	// intent so a successor resumes it (adoption ADR §3).
 	m.beginAdoptionOp(instance, adoptionOpStop)
+	m.releaseConnectionsBeforeDestroy(ctx, inst, exportDir)
 	exitCode, destroyErr := m.vmm.DestroyWithExport(ctx, inst.Lease, exportDir)
+	m.mu.Lock()
+	inst.awaitingExit = false // Teardown proper refuses grants from here.
+	m.mu.Unlock()
 	cleanupErr := m.cleanup(cleanupCtx, inst.Lease, inst.Net, inst.WorkloadNames)
 	if err = errors.Join(destroyErr, cleanupErr); err != nil {
 		return exitCode, err
@@ -6900,9 +7591,23 @@ func (m *Manager) NetnsFor(instance string) (string, bool) {
 	defer m.mu.Unlock()
 	inst, ok := m.live[instance]
 	if !ok {
-		return "", false
+		if inst = m.restoredQualificationTargetLocked(instance); inst == nil {
+			return "", false
+		}
 	}
 	return inst.Lease.Netns, true
+}
+
+// restoredQualificationTargetLocked returns a restored qualification target
+// from the private registry. It stays out of the serving index, but its
+// isolated smoke must reach it the way a source candidate's does (ADR
+// 20261023093000). Held qualification Jobs stay unreachable. Caller holds m.mu.
+func (m *Manager) restoredQualificationTargetLocked(instance string) *Instance {
+	inst := m.qualificationInstances[instance]
+	if inst == nil || !inst.QualificationOnly || inst.Method != WakeRestore || inst.IsJob {
+		return nil
+	}
+	return inst
 }
 
 // operatorBundleSnapshot returns a copy of the current
@@ -7146,23 +7851,12 @@ func dedupSortedPrefixes(in []netip.Prefix) []netip.Prefix {
 //     priorAllowlistHandleV6) under m.mu. Released before any
 //     netns exec so Wake/Park/Destroy don't see a held Manager
 //     lock.
-//  2. Per family (v4 then v6):
-//     a. If the prior handle is non-empty, emit
-//     `nft delete rule ip[6] faas forward handle <H>`.
-//     b. Emit `nft add rule ip[6] faas forward … accept` (or
-//     skip when the new family half is empty) using the
-//     renderer's ForwardAllowlistRule / ForwardAllowlistRule6
-//     argv builders.
-//  3. On any nft failure mid-patch, revert by re-rendering the
-//     prior argv (the cached priorAllowlistHandle* is the
-//     invariant) and re-applying it. The revert runs synchronously
-//     before returning; a revert failure is returned to the
-//     caller as an Internal problem (the live netns is then in
-//     an undefined state and schedd's watchdog will Park + ColdBoot
-//     the affected instances on its next tick).
+//  2. Swap both families at their existing rule positions in one transaction.
+//     Shape changes and unknown handles require a full policy reconstruction.
+//  3. Publish each completed replica immediately. Uncertain writes or handle
+//     capture failures clear handles so retries reconstruct the policy.
 //
-// Idempotency: identical allowlist re-pushed → samePrefixSet
-// fast-path returns nil without running nft. The next cold boot
+// Idempotency: identical allowlists with known handles skip nft. The next cold boot
 // re-reads the column, so a snapshot-restore Wake always sees the
 // current allowlist. Durable scheduler repair uses UpdateAppEgressPolicy,
 // which also fences the physical CIDR/port projection by revision.
@@ -7171,10 +7865,8 @@ func dedupSortedPrefixes(in []netip.Prefix) []netip.Prefix {
 //   - m.mu held briefly to snapshot targets and to update the
 //     cached handles after a successful patch.
 //   - m.mu released before any per-netns nft exec. The kernel
-//     serialises nft operations per-netns (the netlink socket is
-//     per-call), so concurrent UpdateEgressAllowlist calls on
-//     different netns are safe; concurrent calls on the same
-//     netns serialise at the nft level.
+//     handles one atomic transaction for both families. App, circuit and
+//     instance policy gates serialize other live policy writes.
 //
 // On an empty allowlist, the per-family add argv is skipped
 // (matches the Wake contract for empty EgressAllowlist: no rule
@@ -7199,6 +7891,66 @@ func (m *Manager) applyAppCPULimit(ctx context.Context, inst *Instance, cpuMilli
 	return guestUpdater.UpdateAppWorkloadCPULimit(ctx, inst.Lease, cpuMillicores)
 }
 
+// wakeStepExitGrace bounds how long a failed post-boot wake step waits for
+// the process watcher to report a Firecracker exit. A VM that died fails the
+// step's vsock dial before the watcher has reaped it.
+var (
+	// Three seconds: a guest stopping right after readiness took longer than
+	// one to be reaped, so its refused vsock dial read as an internal CPU
+	// policy fault (deploy-path review P4, production h34b-comp 2026-11-12).
+	wakeStepExitGrace = 3 * time.Second
+	wakeStepExitPoll  = 20 * time.Millisecond
+)
+
+// wakeStepError reports a failed post-boot wake step. When Firecracker has
+// exited, the exit is the cause and the step's error (typically a refused
+// vsock dial) only a symptom, so the exit leads the message (Hunt 34 H34-35:
+// a guest that stopped during boot read as an app CPU policy fault).
+func (m *Manager) wakeStepError(lease Lease, step string, err error) error {
+	instance := lease.Instance
+	deadline := time.Now().Add(wakeStepExitGrace)
+	for {
+		m.mu.Lock()
+		exitCode, exited := m.pendingProcessExits[instance]
+		m.mu.Unlock()
+		if exited {
+			return m.guestExitError(lease, exitCode, fmt.Errorf("wake %s: firecracker exited during boot (exit code %d); %s then failed: %w", instance, exitCode, step, err))
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("wake %s: %s: %w", instance, step, err)
+		}
+		time.Sleep(wakeStepExitPoll)
+	}
+}
+
+// guestStopExplainer names why a guest stopped during its wake from what its
+// workloads printed (JailerVMM.ExplainGuestStop).
+type guestStopExplainer interface {
+	ExplainGuestStop(Lease) error
+}
+
+// guestExitError reports a Firecracker exit found after the guest passed
+// readiness. A guest stops on its own when guest-init exits, most often
+// because a supervised workload crash-looped, and the workload's output is
+// what the deploy needs to show: an essential companion whose command failed
+// stopped the guest just after the main workload became ready, and the
+// deploy said only that a vsock dial was refused (Hunt 34 H34-35). The
+// explainer's startup-crash problem carries that output to the caller; cause
+// stays in the chain for the operator log. Only a clean Firecracker exit is
+// the guest's own doing (guest-init's exit panics the kernel, which reboots,
+// and Firecracker exits 0); a signal or error exit stays a platform failure.
+func (m *Manager) guestExitError(lease Lease, exitCode int, cause error) error {
+	explainer, ok := m.vmm.(guestStopExplainer)
+	if !ok || exitCode != 0 {
+		return cause
+	}
+	explained := explainer.ExplainGuestStop(lease)
+	if explained == nil {
+		return cause
+	}
+	return fmt.Errorf("%w: %w", cause, explained)
+}
+
 func hasWorkloadName(names []string, want string) bool {
 	for _, name := range names {
 		if name == want {
@@ -7221,7 +7973,7 @@ func (m *Manager) UpdateAppCPULimit(ctx context.Context, appID string, revision 
 	if revision <= 0 {
 		return fmt.Errorf("fcvm: UpdateAppCPULimit: invalid revision %d", revision)
 	}
-	if !api.ValidAppCPUMillicores(cpuMillicores) {
+	if !api.ValidAnyAppCPUCeilingMillicores(cpuMillicores) {
 		return fmt.Errorf("fcvm: UpdateAppCPULimit: invalid cpu_millicores %d", cpuMillicores)
 	}
 	_, ok := m.vmm.(LiveAppCPULimitUpdater)
@@ -7337,6 +8089,7 @@ func (m *Manager) updateEgressAllowlist(ctx context.Context, appID string, allow
 		prior      []netip.Prefix
 		handleV4   uint64
 		handleV6   uint64
+		uncertain  bool
 	}
 	var targets []patchTarget
 	m.mu.Lock()
@@ -7348,11 +8101,12 @@ func (m *Manager) updateEgressAllowlist(ctx context.Context, appID string, allow
 		copy(prior, inst.Net.EgressAllowlist)
 		targets = append(targets, patchTarget{
 			instanceID: id, instance: inst, generation: inst.nativeGeneration,
-			netns:    inst.Net.Netns,
-			net:      inst.Net,
-			prior:    prior,
-			handleV4: inst.AllowlistHandleV4,
-			handleV6: inst.AllowlistHandleV6,
+			netns:     inst.Net.Netns,
+			net:       inst.Net,
+			prior:     prior,
+			handleV4:  inst.AllowlistHandleV4,
+			handleV6:  inst.AllowlistHandleV6,
+			uncertain: inst.egressAllowlistUncertain,
 		})
 	}
 	m.mu.Unlock()
@@ -7382,9 +8136,8 @@ func (m *Manager) updateEgressAllowlist(ctx context.Context, appID string, allow
 
 	// Apply per-instance. A failure on any one surfaces to the
 	// caller; the loop stops (the caller logs + retries on its
-	// next reconcile). Each nft step is atomic, so a failed
-	// instance keeps a consistent ruleset and its cached state.
-	newHandles := make(map[string]struct{ v4, v6 uint64 }, len(targets))
+	// next reconcile). Both families commit together, and an uncertain
+	// result clears handles so the retry reconstructs policy.
 	for _, t := range targets {
 		// Idempotent fast-path: if the prior allowlist is
 		// set-equal to the new one, the live netns already
@@ -7392,15 +8145,14 @@ func (m *Manager) updateEgressAllowlist(ctx context.Context, appID string, allow
 		// (delete-then-add the same rule). Skip both the
 		// argv build and the nft exec — schedd's pg_notify
 		// redelivery lands here on reconnect.
-		if samePrefixSet(t.prior, allowlist) {
-			newHandles[t.instanceID] = struct{ v4, v6 uint64 }{v4: t.handleV4, v6: t.handleV6}
+		if !t.uncertain && samePrefixSet(t.prior, allowlist) && !egressAllowlistNeedsReplacement(t.prior, allowlist, t.handleV4, t.handleV6) {
 			continue
 		}
 		ctx, err := m.nativeInstanceNetworkContext(ctx, t.instanceID, t.generation)
 		if err != nil {
 			return err
 		}
-		if egressAllowlistNeedsReplacement(t.prior, allowlist, t.handleV4, t.handleV6) {
+		if t.uncertain || egressAllowlistNeedsReplacement(t.prior, allowlist, t.handleV4, t.handleV6) {
 			nc := t.net
 			nc.EgressAllowlist = append([]netip.Prefix(nil), allowlist...)
 			if err := m.replaceNetworkPolicy(ctx, t.instance, nc); err != nil {
@@ -7409,39 +8161,37 @@ func (m *Manager) updateEgressAllowlist(ctx context.Context, appID string, allow
 			m.mu.Lock()
 			if inst := m.live[t.instanceID]; inst == t.instance {
 				inst.Net.EgressAllowlist = nc.EgressAllowlist
-				newHandles[t.instanceID] = struct{ v4, v6 uint64 }{inst.AllowlistHandleV4, inst.AllowlistHandleV6}
 				m.markAdoptionDirty(t.instanceID)
 			}
 			m.mu.Unlock()
 			continue
 		}
 		next := build(t)
-		newH, err := m.applyOneInstancePatch(ctx, t.netns, next.v4Argv, next.v6Argv, t.handleV4, t.handleV6)
+		newH, err := m.applyOneInstancePatch(ctx, t.instanceID, t.instance, t.netns, next.v4Argv, next.v6Argv, t.handleV4, t.handleV6)
 		if err != nil {
+			// The command may have committed before its error or handle-read
+			// failure arrived. Rebuild on retry instead of reusing uncertain IDs.
+			m.mu.Lock()
+			if inst := m.live[t.instanceID]; inst == t.instance {
+				inst.AllowlistHandleV4, inst.AllowlistHandleV6 = 0, 0
+				inst.egressAllowlistUncertain = true
+				m.markAdoptionDirty(t.instanceID)
+			}
+			m.mu.Unlock()
 			return fmt.Errorf("fcvm: UpdateEgressAllowlist app=%s netns=%s: %w", appID, t.netns, err)
 		}
-		newHandles[t.instanceID] = newH
-	}
-
-	// Update cached handles + prior lists so the next patch's
-	// fast-path compares against the new baseline.
-	m.mu.Lock()
-	for _, t := range targets {
+		// Retain each completed replica immediately. A later replica's error
+		// must not lose the handles installed on this one.
+		m.mu.Lock()
 		inst := m.live[t.instanceID]
-		if inst != t.instance {
-			continue
+		if inst == t.instance {
+			inst.Net.EgressAllowlist = append([]netip.Prefix(nil), allowlist...)
+			inst.AllowlistHandleV4, inst.AllowlistHandleV6 = newH.v4, newH.v6
+			inst.egressAllowlistUncertain = false
+			m.markAdoptionDirty(t.instanceID)
 		}
-		nh, ok := newHandles[t.instanceID]
-		if !ok {
-			continue
-		}
-		inst.Net.EgressAllowlist = make([]netip.Prefix, len(allowlist))
-		copy(inst.Net.EgressAllowlist, allowlist)
-		inst.AllowlistHandleV4 = nh.v4
-		inst.AllowlistHandleV6 = nh.v6
-		m.markAdoptionDirty(t.instanceID)
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
 	// Keep the defense-in-depth host exception in sync with the live
 	// per-netns allowlist. Port 25 remains denied by the host policy.
 	return m.renderHostSMTPAllowlistRules(ctx, false)
@@ -7529,7 +8279,7 @@ func (m *Manager) updatePrivateNetworkForTargets(ctx context.Context, appID stri
 	var targets []target
 	m.mu.Lock()
 	for id, inst := range m.live {
-		if inst.AppID != appID || inst.QualificationOnly {
+		if inst.AppID != appID || inst.QualificationOnly || inst.PrivateNetworkExcluded {
 			continue
 		}
 		if originalTargets != nil && originalTargets[id] != inst {
@@ -7556,7 +8306,7 @@ func (m *Manager) updatePrivateNetworkForTargets(ctx context.Context, appID stri
 		if err := errors.Join(m.checkOwnedNamespace(t.net.Netns), m.checkNetworkLinks(checked)); err != nil {
 			return fmt.Errorf("fcvm: private network resource identity: %w", err)
 		}
-		if samePrefixSet(t.prior, cidrs) && samePrefixSet(t.priorPolicy, allowedCIDRs) && sameFirewallRules(t.net.PrivateNetworkFirewallRules, renderedRules) && (len(cidrs) != 0 || t.net.PrivateVethHost == "") {
+		if samePrefixSet(t.prior, cidrs) && samePrefixSet(t.priorPolicy, allowedCIDRs) && sameFirewallRules(t.net.PrivateNetworkFirewallRules, renderedRules) && (len(cidrs) != 0 || (t.net.PrivateVethHost == "" && m.privateNetworkMemberRelease == nil)) {
 			newHandles[t.id] = struct{ h4, h6 uint64 }{t.h4, t.h6}
 			continue
 		}
@@ -7564,23 +8314,16 @@ func (m *Manager) updatePrivateNetworkForTargets(ctx context.Context, appID stri
 		if err != nil {
 			return err
 		}
-		cap, err := m.networkCaptureRunner(ctx)
-		if err != nil {
-			return err
-		}
 		nc := t.net
 		nc.PrivateNetworkCIDRs = cidrs
 		nc.PrivateNetworkAllowedCIDRs = allowedCIDRs
 		nc.PrivateNetworkFirewallRules = cloneNetnsPrivateNetworkFirewallRules(renderedRules)
-		nx := func(parts ...string) []string {
-			return append([]string{"ip", "netns", "exec", t.netns, "nft"}, parts...)
-		}
 		// Add routes first. The accept rule is still absent, so a partial
 		// update cannot expose a newly requested destination.
 		if err := m.runCommands(ctx, nc.PrivateNetworkRouteCommands()); err != nil {
 			return fmt.Errorf("fcvm: UpdatePrivateNetwork app=%s netns=%s routes: %w", appID, t.netns, err)
 		}
-		if len(cidrs) == 0 && t.net.PrivateVethHost != "" {
+		if len(cidrs) == 0 && (t.net.PrivateVethHost != "" || m.privateNetworkMemberRelease != nil) {
 			clean := nc
 			clean.PrivateNetworkBridge = ""
 			clean.PrivateVethHost, clean.PrivateVethPeer = "", ""
@@ -7597,10 +8340,14 @@ func (m *Manager) updatePrivateNetworkForTargets(ctx context.Context, appID stri
 				inst.PrivateNetworkHandleV4, inst.PrivateNetworkHandleV6 = 0, 0
 			}
 			m.mu.Unlock()
-			if err := m.removeNetworkLink(ctx, t.net.Instance, t.net.PrivateVethHost); err != nil {
+			link := t.net.PrivateVethHost
+			if link == "" {
+				link, _ = privateVethNames(t.instance.Lease.Slot)
+			}
+			if err := m.removeNetworkLink(ctx, t.net.Instance, link); err != nil {
 				return fmt.Errorf("fcvm: private side-link removal: %w", err)
 			}
-			if err := m.releasePrivateNetworkMember(ctx, t.net, t.id, false); err != nil {
+			if err := m.releaseAllPrivateNetworkMembers(ctx, t.net, t.id); err != nil {
 				return err
 			}
 			// Publish each detached target immediately: a later sibling failure
@@ -7621,72 +8368,11 @@ func (m *Manager) updatePrivateNetworkForTargets(ctx context.Context, appID stri
 			newHandles[t.id] = struct{ h4, h6 uint64 }{}
 			continue
 		}
-		if nc.PrivateVethHost != "" || len(renderedRules) > 0 || len(t.net.PrivateNetworkFirewallRules) > 0 {
-			// Multiple protocol/port rules cannot be tracked by the legacy
-			// single-handle patch path. Rebuild atomically so stale accepts and
-			// terminal drops are removed together, preserving fail-closed updates.
-			if err := m.replaceNetworkPolicy(ctx, t.instance, nc); err != nil {
-				return fmt.Errorf("fcvm: UpdatePrivateNetwork app=%s netns=%s firewall rebuild: %w", appID, t.netns, err)
-			}
-			for _, old := range t.prior {
-				if containsPrefix(cidrs, old) {
-					continue
-				}
-				if err := m.runNetworkCommand(ctx, []string{"ip", "netns", "exec", t.netns, "ip", "route", "del", old.String()}); err != nil {
-					m.log.Warn("fcvm: private network stale route removal failed", "netns", t.netns, "prefix", old, "err", err)
-				}
-			}
-			newHandles[t.id] = struct{ h4, h6 uint64 }{}
-			continue
+		// Rebuild even legacy provider attachments: replacing one accept
+		// handle leaves established flows authorized by conntrack.
+		if err := m.replaceNetworkPolicy(ctx, t.instance, nc); err != nil {
+			return fmt.Errorf("fcvm: UpdatePrivateNetwork app=%s netns=%s policy rebuild: %w", appID, t.netns, err)
 		}
-		h4, h6 := t.h4, t.h6
-		priorRuleCIDRs := t.prior
-		if len(t.priorPolicy) > 0 {
-			priorRuleCIDRs = t.priorPolicy
-		}
-		if h4 == 0 && hasFamily(priorRuleCIDRs, true) && cap != nil {
-			h4, err = listPrivateNetworkHandle(ctx, cap, t.netns, "ip", priorRuleCIDRs)
-			if err != nil && m.nativeVMM() != nil {
-				return err
-			}
-		}
-		if h6 == 0 && hasFamily(priorRuleCIDRs, false) && cap != nil {
-			h6, err = listPrivateNetworkHandle(ctx, cap, t.netns, "ip6", priorRuleCIDRs)
-			if err != nil && m.nativeVMM() != nil {
-				return err
-			}
-		}
-		if h4 > 0 {
-			if err := m.runCommands(ctx, [][]string{nx("delete", "rule", "ip", "faas", "forward", "handle", strconv.FormatUint(h4, 10))}); err != nil {
-				return fmt.Errorf("fcvm: UpdatePrivateNetwork app=%s netns=%s delete v4 rule: %w", appID, t.netns, err)
-			}
-		}
-		if h6 > 0 {
-			if err := m.runCommands(ctx, [][]string{nx("delete", "rule", "ip6", "faas", "forward", "handle", strconv.FormatUint(h6, 10))}); err != nil {
-				return fmt.Errorf("fcvm: UpdatePrivateNetwork app=%s netns=%s delete v6 rule: %w", appID, t.netns, err)
-			}
-		}
-
-		v4 := nc.ForwardPrivateNetworkRule(func(parts ...string) []string { return append([]string{}, nx(parts...)...) })
-		v6 := nc.ForwardPrivateNetworkRule6(func(parts ...string) []string { return append([]string{}, nx(parts...)...) })
-		// The boot renderer emits private accepts before lateral-movement
-		// denies. Preserve that ordering for a live patch by inserting at the
-		// chain head; appending would leave RFC1918 traffic matched by the
-		// deny rules first.
-		v4 = insertNftRule(v4)
-		v6 = insertNftRule(v6)
-		if v4 != nil {
-			if err := m.runCommands(ctx, [][]string{v4}); err != nil {
-				return fmt.Errorf("fcvm: UpdatePrivateNetwork app=%s netns=%s add v4 rule: %w", appID, t.netns, err)
-			}
-		}
-		if v6 != nil {
-			if err := m.runCommands(ctx, [][]string{v6}); err != nil {
-				return fmt.Errorf("fcvm: UpdatePrivateNetwork app=%s netns=%s add v6 rule: %w", appID, t.netns, err)
-			}
-		}
-		// Remove routes no longer requested only after the new accept rules
-		// are installed, preserving fail-closed behavior during transitions.
 		for _, old := range t.prior {
 			if containsPrefix(cidrs, old) {
 				continue
@@ -7695,30 +8381,7 @@ func (m *Manager) updatePrivateNetworkForTargets(ctx context.Context, appID stri
 				m.log.Warn("fcvm: private network stale route removal failed", "netns", t.netns, "prefix", old, "err", err)
 			}
 		}
-		if cap != nil {
-			nextRuleCIDRs := cidrs
-			if len(allowedCIDRs) > 0 {
-				nextRuleCIDRs = allowedCIDRs
-			}
-			if v4 != nil {
-				h4, err = listPrivateNetworkHandle(ctx, cap, t.netns, "ip", nextRuleCIDRs)
-				if err != nil && m.nativeVMM() != nil {
-					return err
-				}
-			} else {
-				h4 = 0
-			}
-			if v6 != nil {
-				h6, err = listPrivateNetworkHandle(ctx, cap, t.netns, "ip6", nextRuleCIDRs)
-				if err != nil && m.nativeVMM() != nil {
-					return err
-				}
-			} else {
-				h6 = 0
-			}
-		}
-
-		newHandles[t.id] = struct{ h4, h6 uint64 }{h4, h6}
+		newHandles[t.id] = struct{ h4, h6 uint64 }{}
 	}
 	m.mu.Lock()
 	for _, t := range targets {
@@ -7822,7 +8485,7 @@ func (m *Manager) updatePrivateNetworkAttachment(ctx context.Context, appID, net
 	var targets []target
 	m.mu.Lock()
 	for id, inst := range m.live {
-		if inst.AppID == appID && !inst.QualificationOnly {
+		if inst.AppID == appID && !inst.QualificationOnly && !inst.PrivateNetworkExcluded {
 			targets = append(targets, target{instance: inst, generation: inst.nativeGeneration, id: id, account: inst.AccountID, slot: inst.Lease.Slot, net: inst.Net})
 		}
 	}
@@ -7850,6 +8513,9 @@ func (m *Manager) updatePrivateNetworkAttachment(ctx context.Context, appID, net
 				return memberErr
 			}
 			memberAddress, serviceAddress = identity.Address, identity.Service
+			if nc.PrivateNetworkID == networkID && !serviceAddress.IsValid() && !nc.PrivateNetworkServiceAddress.IsValid() && identity.WithdrawService.IsValid() {
+				nc.PrivateNetworkServiceAddress = identity.WithdrawService
+			}
 		}
 		desiredBridge := privatenetwork.BridgeName(t.account, networkID)
 		nc.PrivateNetworkMTU = m.privateNetworkMTU()
@@ -7903,10 +8569,11 @@ func (m *Manager) updatePrivateNetworkAttachment(ctx context.Context, appID, net
 			if err := m.releasePrivateNetworkMember(ctx, nc, t.id, false); err != nil {
 				return err
 			}
-			nc.PrivateVethHost, nc.PrivateVethPeer, nc.PrivateNetworkBridge = "", "", ""
-			nc.PrivateNetworkAddress = netip.Addr{}
+			nc = clean
+			nc.PrivateNetworkID, nc.PrivateNetworkAppID, nc.PrivateNetworkAccountID = "", "", ""
 			m.mu.Lock()
 			if inst := m.live[t.id]; inst == t.instance {
+				inst.Net = nc
 				inst.PrivateNetworkHandleV4, inst.PrivateNetworkHandleV6 = 0, 0
 				m.markAdoptionDirty(t.id)
 			}
@@ -7924,7 +8591,7 @@ func (m *Manager) updatePrivateNetworkAttachment(ctx context.Context, appID, net
 		nc.PrivateNetworkFirewallRules = cloneNetnsPrivateNetworkFirewallRules(renderedRules)
 		nc.PrivateVethHost, nc.PrivateVethPeer = privateVethNames(t.slot)
 		if err := m.runJournalIPSetup(ctx, nc, nc.PrivateNetworkSetupCommands()); err != nil {
-			_ = m.removeNetworkLink(context.WithoutCancel(ctx), nc.Instance, nc.PrivateVethHost)
+			err = errors.Join(err, m.rollbackPrivateNetworkAttachment(context.WithoutCancel(ctx), nc, t.id))
 			return fmt.Errorf("fcvm: UpdatePrivateNetworkAttachment app=%s instance=%s side-link: %w", appID, t.id, err)
 		}
 		// A fresh side-link needs both directions of the complete policy. The
@@ -7932,7 +8599,7 @@ func (m *Manager) updatePrivateNetworkAttachment(ctx context.Context, appID, net
 		// established/reply accept and lateral deny rules, so rebuild the table
 		// fail-closed before publishing the link in the live instance state.
 		if err := m.replaceNetworkPolicy(ctx, t.instance, nc); err != nil {
-			_ = m.removeNetworkLink(context.WithoutCancel(ctx), nc.Instance, nc.PrivateVethHost)
+			err = errors.Join(err, m.rollbackPrivateNetworkAttachment(context.WithoutCancel(ctx), nc, t.id))
 			return fmt.Errorf("fcvm: UpdatePrivateNetworkAttachment app=%s instance=%s private policy: %w", appID, t.id, err)
 		}
 		m.mu.Lock()
@@ -7945,6 +8612,7 @@ func (m *Manager) updatePrivateNetworkAttachment(ctx context.Context, appID, net
 			inst.Net.PrivateNetworkAllowedCIDRs = append([]netip.Prefix(nil), allowedCIDRs...)
 			inst.Net.PrivateNetworkFirewallRules = cloneNetnsPrivateNetworkFirewallRules(renderedRules)
 			inst.Net.PrivateVethHost, inst.Net.PrivateVethPeer = nc.PrivateVethHost, nc.PrivateVethPeer
+			m.markAdoptionDirty(t.id)
 		}
 		m.mu.Unlock()
 	}
@@ -7953,24 +8621,6 @@ func (m *Manager) updatePrivateNetworkAttachment(ctx context.Context, appID, net
 		originalTargets[t.id] = t.instance
 	}
 	return m.updatePrivateNetworkForTargets(ctx, appID, cidrs, allowedCIDRs, firewallRules, originalTargets)
-}
-
-func insertNftRule(argv []string) []string {
-	if len(argv) < 7 || argv[5] != "add" || argv[6] != "rule" {
-		return argv
-	}
-	out := append([]string(nil), argv...)
-	out[5] = "insert"
-	return out
-}
-
-func hasFamily(prefixes []netip.Prefix, v4 bool) bool {
-	for _, p := range prefixes {
-		if p.Addr().Is4() == v4 {
-			return true
-		}
-	}
-	return false
 }
 
 func containsPrefix(prefixes []netip.Prefix, want netip.Prefix) bool {
@@ -8121,121 +8771,93 @@ func (m *Manager) applyStaticEgressIPLocked(ctx context.Context, accountID, appI
 	return nil
 }
 
-// applyOneInstancePatch runs the per-family patch sequence for a
-// single netns. Returns the handles of the freshly-installed v4 /
-// v6 allowlist rules (zero when the family half is empty / no
-// rule was emitted).
-//
-// The returned handle values come from the nft argv sequence we
-// emit: a fresh `nft add rule ip faas forward …` produces a
-// handle that the kernel assigns; we capture it by re-listing the
-// chain with `nft -a list chain` and matching on the argv
-// substring. That second read is what the unit suite's
-// fakeRunner can't simulate (the kernel isn't there), so for
-// tests we accept handle == 0 as "unknown, will be re-captured
-// on the next patch's pre-read" — the production runner with a
-// real `nft` resolves the handle.
-//
-// Sequence:
-//
-//  1. Delete prior v4 rule by handle (skip if handle == 0).
-//  2. Add new v4 rule (skip if new argv is nil).
-//  3. Same for v6.
-//  4. On any failure, run the revert: re-add the prior rule by
-//     re-rendering its argv. The prior argv was the one cached
-//     on the live-instance struct (kept across patches).
-//
-// Per-family revert: the v4 and v6 patch sequences are run
-// independently so that a v4 success isn't rolled back when the
-// v6 patch fails. The reverted family re-renders the prior
-// allowlist into its argv and re-adds the rule; the successful
-// family is left alone. The catch is that handle capture only
-// knows the new handle for the family that succeeded (the other
-// stays at the prior handle, which is still valid for the
-// reverted-on-failure family).
+// applyOneInstancePatch swaps both address families in a single nft transaction.
+// Rule positions are retained before the DNS and terminal drops. Any execution
+// or capture failure invalidates cached handles in the caller so retries rebuild.
 func (m *Manager) applyOneInstancePatch(
 	ctx context.Context,
+	instanceID string,
+	inst *Instance,
 	netnsName string,
 	v4New, v6New []string,
 	handleV4, handleV6 uint64,
 ) (struct{ v4, v6 uint64 }, error) {
 	var zero struct{ v4, v6 uint64 }
+	// Join DNS, circuit and cleanup effects in the same lock order used by a
+	// full policy replacement. Teardown cannot recycle this namespace mid-write.
+	m.egressCircuitMu.Lock()
+	defer m.egressCircuitMu.Unlock()
+	unlock := m.lockInstanceNetworkPolicy(inst)
+	defer unlock()
+	m.mu.Lock()
+	current := m.live[instanceID] == inst && m.pendingCleanup[instanceID] == nil
+	m.mu.Unlock()
+	if !current {
+		return zero, errors.New("fcvm: allowlist original live target changed")
+	}
 	// Caller already short-circuited the set-equal case via
-	// samePrefixSet and routed changes that need a restart away
+	// samePrefixSet and routed changes that need a full rebuild away
 	// (egressAllowlistNeedsReplacement), so every family here either has a
 	// rule to rewrite or a rule to drop.
 	nx := func(parts ...string) []string {
 		return append([]string{"ip", "netns", "exec", netnsName, "nft"}, parts...)
-	}
-	type familyOp struct {
-		family string // "v4" or "v6"
-		argv   []string
 	}
 	// The accept rule is swapped at its position before the DNS gate, SMTP
 	// and terminal allowlist drops; delete-then-add appended it after them
 	// (H10-36). See swapRuleArgv for why it is not `nft replace rule`.
 	// A family emptied while the other keeps entries is deleted: the
 	// terminal drop then rightly blocks that family.
-	var ops []familyOp
-	addFamily := func(family, nftFamily string, handle uint64, next []string) {
+	var ops [][]string
+	addFamily := func(nftFamily string, handle uint64, next []string) {
 		if handle == 0 {
 			return
 		}
 		h := fmt.Sprintf("%d", handle)
 		if next == nil {
-			ops = append(ops, familyOp{family: family, argv: nx("delete", "rule", nftFamily, "faas", "forward", "handle", h)})
+			ops = append(ops, nx("delete", "rule", nftFamily, "faas", "forward", "handle", h))
 			return
 		}
-		ops = append(ops, familyOp{family: family, argv: swapRuleArgv(next, nftFamily, h)})
+		ops = append(ops, swapRuleArgv(next, nftFamily, h))
 	}
-	addFamily("v4", "ip", handleV4, v4New)
-	addFamily("v6", "ip6", handleV6, v6New)
+	addFamily("ip", handleV4, v4New)
+	addFamily("ip6", handleV6, v6New)
 	// Idempotent fast-path: nothing to do.
 	if len(ops) == 0 {
 		return zero, nil
 	}
 
-	// Run per-family patches. replace and delete are atomic in nft, so a
-	// failed step leaves its family's rule as it was; the error goes to
-	// the caller, which keeps the instance's cached allowlist so the next
-	// update compares against what is live.
-	for _, op := range ops {
-		if err := m.runCommands(ctx, [][]string{op.argv}); err != nil {
-			return zero, fmt.Errorf("%s allowlist patch: %w", op.family, err)
-		}
+	// Both families commit together. A failed IPv6 operation cannot strand
+	// IPv4 on a new handle while the cache still points to its deleted rule.
+	if err := m.runAtomicNetworkPolicy(ctx, netnsName, ops); err != nil {
+		return zero, fmt.Errorf("allowlist patch: %w", err)
 	}
 
 	// Handle capture: re-list the chain (when captureRunner is wired)
 	// so the next patch targets the rule as the kernel now numbers it.
-	// A deleted family has no accept rule left; the last matching line
-	// would then be another `iifname tap0 <family> daddr` rule (the
-	// lateral-movement deny), so its handle is cleared instead. With a
-	// nil capture runner (unit tests), a kept rule's handle stays.
+	// A deleted family has no accept rule left. With a nil capture runner,
+	// the new identity is unknown and the next update rebuilds.
 	cap, err := m.networkCaptureRunner(ctx)
 	if err != nil {
 		return zero, err
 	}
-	capture := func(family string, handle uint64, next []string) (uint64, error) {
+	capture := func(family string, next []string) (uint64, error) {
 		if next == nil {
 			return 0, nil
 		}
 		if cap == nil {
-			return handle, nil
+			return 0, nil
 		}
 		h, err := listChainHandles(ctx, cap, netnsName, family, "faas", "forward")
 		if err != nil {
-			if m.nativeVMM() != nil {
-				return 0, err
-			}
-			return handle, nil
+			return 0, err
 		}
 		return h, nil
 	}
-	newH4, err := capture("ip", handleV4, v4New)
+	newH4, err := capture("ip", v4New)
 	if err != nil {
 		return zero, err
 	}
-	newH6, err := capture("ip6", handleV6, v6New)
+	newH6, err := capture("ip6", v6New)
 	if err != nil {
 		return zero, err
 	}
@@ -8512,8 +9134,8 @@ func (m *Manager) runCommands(ctx context.Context, cmds [][]string) error {
 // just-added rule. Production wires an adapter that wraps
 // exec.CommandContext with CombinedOutput; unit tests stub
 // through WithCaptureRunner. Nil is a valid value: the wake path
-// then leaves AllowlistHandle{V4,V6} at 0 (the orphan rule
-// stays correct, the next patch picks it up via listChainHandles).
+// then leaves AllowlistHandle{V4,V6} at 0. The next update reconstructs
+// any family whose live rule identity cannot be established.
 type CaptureRunner interface {
 	RunCapture(ctx context.Context, argv []string) ([]byte, error)
 }
@@ -8623,35 +9245,35 @@ func (m *Manager) capturePrivateNetworkHandlesForWake(ctx context.Context, netns
 // listChainHandles runs `ip netns exec <ns> nft -a list chain
 // <family> faas forward` and returns the handle of the rule that
 // matches the allowlist-renderer invariant
-// `iifname "<tap>" <family> daddr { … } accept`. Returns 0 when
-// no such rule is present (empty allowlist on that family half).
+// `iifname "<tap>" <family> daddr { … } tcp dport != <blocked> accept`.
+// Both the legacy port-25 guard and the current canonical blocked set qualify.
+// Returns 0 when the rule is absent or ambiguous.
 //
 // The renderer always emits tap0 (identical in every netns per
 // ADR-009) so the substring is well-defined. If a future renderer
 // lets tap vary per instance, this helper needs to take the tap
 // name as a parameter.
 func listChainHandles(ctx context.Context, cap CaptureRunner, netnsName, family, table, chain string) (uint64, error) {
-	argv := []string{"ip", "netns", "exec", netnsName, "nft", "-a", "list", "chain", family, table, chain}
+	argv := []string{"ip", "netns", "exec", netnsName, "nft", "-a", "-n", "list", "chain", family, table, chain}
 	out, err := cap.RunCapture(ctx, argv)
 	if err != nil {
 		return 0, fmt.Errorf("nft -a list chain %s %s %s: %w", family, table, chain, err)
 	}
-	// Match on the `iifname "tap0"` substring to anchor to the
-	// allowlist accept rule (the lateral-movement deny lines don't
-	// match). Modern nft prints handles at end-of-rule with
-	// `handle N`; the regex below extracts the integer.
+	// Match the public CIDR exception, including its explicit SMTP exclusion.
 	//
 	// Output sample:
 	//   chain forward {
 	//    type filter hook forward priority 0; policy accept;
-	//    iifname "tap0" ip daddr { 1.2.3.0/24 } accept # handle 42
+	//    iifname "tap0" ip daddr { 1.2.3.0/24 } tcp dport != 25 accept # handle 42
 	//   }
 	needleAllow := `iifname "tap0" ` + family + ` daddr`
 	var matched uint64
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.Contains(line, needleAllow) {
+		line := strings.Join(strings.Fields(scanner.Text()), " ")
+		// A legacy SMTP exclusion or the current blocked-port set identifies
+		// the public CIDR exception. Private/database accepts cannot supply it.
+		if !strings.Contains(line, needleAllow) || !publicAllowlistGuard(line) {
 			continue
 		}
 		idx := strings.LastIndex(line, "# handle ")
@@ -8668,12 +9290,27 @@ func listChainHandles(ctx context.Context, cap CaptureRunner, netnsName, family,
 		if perr != nil {
 			continue
 		}
+		if matched != 0 {
+			return 0, nil // Unknown/duplicate legacy rules require a full rebuild.
+		}
 		matched = h
 	}
-	// Private-network rules are emitted before public allowlists at boot,
-	// while a live allowlist patch is appended after them. Returning the last
-	// matching rule selects the public rule in both cases.
+	// Only one public allowlist rule may identify this address family.
 	return matched, nil
+}
+
+// Numeric listings make the current anonymous port set comparable to the
+// renderer, while legacy port-25 rules remain identifiable during upgrades.
+func publicAllowlistGuard(line string) bool {
+	_, tail, ok := strings.Cut(line, " tcp dport != ")
+	if !ok {
+		return false
+	}
+	guard, _, ok := strings.Cut(tail, " accept # handle ")
+	if !ok {
+		return false
+	}
+	return guard == "25" || strings.ReplaceAll(guard, " ", "") == "{"+netns.AllowlistBlockedPortsSet()+"}"
 }
 
 // listPrivateNetworkHandle resolves the handle for a private-network accept
@@ -8955,7 +9592,7 @@ func (m *Manager) updateEgressPorts(ctx context.Context, appID string, extra []u
 			continue
 		}
 		ports := tenantEgressPorts(inst.Plan, extra)
-		if slices.Equal(inst.Net.EgressPorts, ports) {
+		if !inst.egressPortsUncertain && slices.Equal(inst.Net.EgressPorts, ports) {
 			continue
 		}
 		nc := inst.Net
@@ -8971,12 +9608,18 @@ func (m *Manager) updateEgressPorts(ctx context.Context, appID string, extra []u
 			continue
 		}
 		if err := m.runNftCommands(ctx, t.nc.Netns, t.nc.EgressPortsUpdateCommands()); err != nil {
+			m.mu.Lock()
+			if inst := m.live[t.id]; inst == t.instance {
+				inst.egressPortsUncertain = true
+			}
+			m.mu.Unlock()
 			errs = append(errs, fmt.Errorf("fcvm: update egress ports for %s: %w", t.id, err))
 			continue
 		}
 		m.mu.Lock()
 		if inst := m.live[t.id]; inst == t.instance {
 			inst.Net.EgressPorts = t.nc.EgressPorts
+			inst.egressPortsUncertain = false
 		}
 		m.mu.Unlock()
 	}

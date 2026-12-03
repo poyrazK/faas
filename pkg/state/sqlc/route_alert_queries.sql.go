@@ -204,6 +204,32 @@ func (q *Queries) RouteLabelPins(ctx context.Context, db DBTX, appID string) ([]
 	return items, nil
 }
 
+const routeMonitorIncidentOpenedBy = `-- name: RouteMonitorIncidentOpenedBy :one
+SELECT id::text AS id
+FROM route_monitor_incidents
+WHERE app_id = $1::text::uuid
+  AND (status = 'open' OR closed_at >= $2)
+  AND opened_at <= $3
+ORDER BY opened_at DESC, id DESC
+LIMIT 1
+`
+
+type RouteMonitorIncidentOpenedByParams struct {
+	AppID    string
+	Since    pgtype.Timestamptz
+	OpenedBy pgtype.Timestamptz
+}
+
+// The newest of an app's monitor incidents open at any time at or after since
+// that had opened by opened_by: the incident a fired route alert links to,
+// however many opened after it fired.
+func (q *Queries) RouteMonitorIncidentOpenedBy(ctx context.Context, db DBTX, arg RouteMonitorIncidentOpenedByParams) (string, error) {
+	row := db.QueryRow(ctx, routeMonitorIncidentOpenedBy, arg.AppID, arg.Since, arg.OpenedBy)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const routeMonitorIncidentsSince = `-- name: RouteMonitorIncidentsSince :many
 SELECT id::text AS id, status, opened_at,
        COALESCE(entry #>> '{opening_report,reason}', '')::text AS reason,
@@ -266,6 +292,28 @@ func (q *Queries) RouteMonitorIncidentsSince(ctx context.Context, db DBTX, arg R
 		return nil, err
 	}
 	return items, nil
+}
+
+const routeRemovalBaselineDoc = `-- name: RouteRemovalBaselineDoc :one
+SELECT d.doc FROM app_route_removal_policies p
+JOIN deployment_openapi_docs d ON d.deployment_id = p.baseline_deployment_id AND d.app_id = p.app_id AND d.account_id = p.account_id
+WHERE p.app_id = $1::text::uuid AND p.account_id = $2::text::uuid AND NOT d.truncated
+`
+
+type RouteRemovalBaselineDocParams struct {
+	AppID     string
+	AccountID string
+}
+
+// ADR-20261028110044 amendment 6: the captured contract of the deployment an
+// app's route removal policy holds as its baseline. The gateway labels
+// requests with its templates when the app's current document no longer
+// declares them, so a removed route's traffic keeps its own label.
+func (q *Queries) RouteRemovalBaselineDoc(ctx context.Context, db DBTX, arg RouteRemovalBaselineDocParams) ([]byte, error) {
+	row := db.QueryRow(ctx, routeRemovalBaselineDoc, arg.AppID, arg.AccountID)
+	var doc []byte
+	err := row.Scan(&doc)
+	return doc, err
 }
 
 const routeTelemetryLost = `-- name: RouteTelemetryLost :one

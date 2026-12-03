@@ -45,19 +45,24 @@ func TestDataAPICreateDeploysRuntimeAfterScopedConfiguration(t *testing.T) {
 		name, mode string
 		resume     bool
 		readOnly   bool
+		separate   bool
+		bindings   string
 	}{
-		{name: "create"},
-		{name: "read-only", readOnly: true},
-		{name: "resume-bearer", resume: true, mode: "bearer"},
-		{name: "resume-ip-allowlist", resume: true, mode: "ip_allowlist"},
+		// New APIs are single-app (ADR-20261129120500): the serving login
+		// plus the release-only migration credential.
+		{name: "create", bindings: "data_api:DATABASE_URL,migration:MIGRATION_DATABASE_URL"},
+		{name: "separate-migrations", separate: true, bindings: "data_api:DATABASE_URL"},
+		{name: "read-only", readOnly: true, bindings: "read_only:DATABASE_URL"},
+		{name: "resume-bearer", resume: true, mode: "bearer", bindings: "data_api:DATABASE_URL"},
+		{name: "resume-ip-allowlist", resume: true, mode: "ip_allowlist", bindings: "data_api:DATABASE_URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testDataAPICreateDeploysRuntime(t, tc.resume, tc.mode, tc.readOnly)
+			testDataAPICreateDeploysRuntime(t, tc.resume, tc.mode, tc.readOnly, tc.separate, tc.bindings)
 		})
 	}
 }
 
-func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, readOnly bool) {
+func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, readOnly, separate bool, wantBindings string) {
 	resetJSONOut(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -72,6 +77,7 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	// The CLI deploys the runtime the control plane serves, not its own copy.
 	served := servedDataAPIRuntime(t, "served-by-the-control-plane")
 	var uploaded map[string]string
+	var bindings []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/notes-data/data-api/runtime":
@@ -97,13 +103,7 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Error(err)
 			}
-			expected := "data_api"
-			if readOnly {
-				expected = "read_only"
-			}
-			if req.Access != expected {
-				t.Errorf("binding access=%s want %s", req.Access, expected)
-			}
+			bindings = append(bindings, req.Access+":"+req.EnvironmentKey)
 			writeJSONTest(w, api.ManagedPostgresBinding{ID: "binding", State: "ready"})
 		case r.Method == "PATCH" || r.Method == "PUT":
 			if r.Method == "PATCH" && r.URL.Path == "/v1/apps/notes-data" {
@@ -124,9 +124,16 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 					t.Error("application JWTs would be blocked by owner-key public authentication")
 				}
 			}
+			// ChronoLake finding 21: --origins is optional; an empty secret
+			// write failed the create after the app and binding existed.
+			if strings.HasSuffix(r.URL.Path, "/DATA_API_ALLOWED_ORIGINS") {
+				t.Error("create wrote DATA_API_ALLOWED_ORIGINS without --origins")
+			}
 			settings++
 			writeJSONTest(w, map[string]any{})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments"):
+			// Seven settings: the six configured ones plus query shapes,
+			// on for new Data APIs (ADR-20261130200000).
 			if settings != 7 {
 				t.Errorf("deployment preceded configuration: %d writes", settings)
 			}
@@ -150,8 +157,14 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	if resume {
 		args = append(args, "--resume")
 	}
+	if separate {
+		args = append(args, "--separate-migrations")
+	}
 	if code := cmdDataAPI(args); code != 0 {
 		t.Fatal("create failed", code)
+	}
+	if got := strings.Join(bindings, ","); got != wantBindings {
+		t.Fatalf("bindings %s, want %s", got, wantBindings)
 	}
 	wantCreated := 1
 	if resume {
@@ -164,7 +177,9 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 		t.Fatal("create did not deploy the runtime the control plane serves")
 	}
 	for name := range uploaded {
-		if strings.Contains(name, "/test/") || strings.Contains(name, "/.") {
+		// Runtime tests stay out of deployments. Vendored dependencies may
+		// include their own test files in the control plane's runtime bundle.
+		if strings.HasPrefix(name, "data-api/test/") || strings.Contains(name, "/.") {
 			t.Fatalf("create uploaded %s", name)
 		}
 	}
@@ -178,6 +193,40 @@ func TestDataAPIRefreshUsesFreshLifecycle(t *testing.T) {
 	}
 	if f.sawMethod != "POST" || f.sawPath != "/v1/apps/notes/restart" || f.sawQuery != "fresh=true" {
 		t.Fatalf("wrong restart: %s %s?%s", f.sawMethod, f.sawPath, f.sawQuery)
+	}
+}
+
+// ADR-20261129120500: qualification and recovery verbs run under
+// `data-api advanced`, and their earlier names keep working.
+func TestDataAPIAdvancedVerbsKeepTheirEarlierNames(t *testing.T) {
+	for _, args := range [][]string{{"advanced", "refresh", "notes"}, {"refresh", "notes"}} {
+		resetJSONOut(t)
+		f := authedFakeAPI(t, `{"app_id":"id","wake_id":"wake"}`, http.StatusOK)
+		if code := cmdDataAPI(args); code != 0 {
+			t.Fatalf("%v failed: %d", args, code)
+		}
+		if f.sawPath != "/v1/apps/notes/restart" {
+			t.Fatalf("%v ran %s", args, f.sawPath)
+		}
+	}
+	// Earlier tree spellings still reach their command: write readiness
+	// without a collection fails its own usage check, not "unknown command".
+	for _, args := range [][]string{{"write", "readiness"}, {"advanced", "write", "readiness"}} {
+		resetJSONOut(t)
+		var stderr strings.Builder
+		old := osStderr
+		osStderr = &stderr
+		_ = cmdDataAPI(args)
+		osStderr = old
+		if strings.Contains(stderr.String(), "Unknown Data API command") {
+			t.Fatalf("%v is no longer a command: %s", args, stderr.String())
+		}
+	}
+	resetJSONOut(t)
+	for _, args := range [][]string{{"advanced"}, {"advanced", "create", "notes"}, {"advanced", "nope"}} {
+		if code := cmdDataAPI(args); code == 0 {
+			t.Fatalf("%v accepted", args)
+		}
 	}
 }
 
@@ -277,7 +326,8 @@ func TestDataAPIConfiguresBindingEgressAndScopedSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(writes) != 8 || !strings.HasSuffix(writes[0], "/bindings") || writes[1] != "PATCH /v1/apps/notes" {
+	// Seven writes: no empty DATA_API_ALLOWED_ORIGINS (ChronoLake finding 21).
+	if len(writes) != 7 || !strings.HasSuffix(writes[0], "/bindings") || writes[1] != "PATCH /v1/apps/notes" {
 		t.Fatalf("wrong configuration order: %v", writes)
 	}
 }
@@ -319,10 +369,25 @@ func TestDataAPIRuntimeBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, bound := range map[string]int{"userConcurrencyMaxSubjects": api.DataAPIUserConcurrencyMaxSubjects, "userConcurrencyCooldownMs": api.DataAPIUserConcurrencyCooldownMS, "connectionReportMs": int(api.DataAPIRuntimeConnectionReportTimeout.Milliseconds()), "connectionReportIntervalMs": int(api.DataAPIRuntimeConnectionReportInterval.Milliseconds()), "connectionReportBytes": api.DataAPIRuntimeConnectionReportMaxBytes, "pool": api.DataAPIDefaultPoolConnections, "poolMax": api.DataAPIMaxPoolConnections, "rows": api.DataAPIMaxRows, "bodyBytes": api.DataAPIMaxRequestBytes, "responseBytes": api.DataAPIMaxResponseBytes, "outputBytes": api.DataAPIMaxOutputBytes, "queryMs": api.DataAPIQueryTimeoutMS, "lockMs": api.DataAPILockTimeoutMS, "relations": api.DataAPIMaxRelations, "columns": api.DataAPIMaxColumns, "types": api.DataAPIMaxTypes, "queuedRequests": api.DataAPIMaxQueuedRequests, "admissionWaitMs": api.DataAPIAdmissionWaitMS, "overloadRetrySeconds": api.DataAPIOverloadRetrySeconds, "healthProbeMs": api.DataAPIHealthProbeMS, "healthBytes": api.DataAPIHealthMaxBytes, "rateLimitDefaultPerSecond": api.DataAPIRateLimitDefaultPerSecond, "rateLimitDefaultBurst": api.DataAPIRateLimitDefaultBurst, "rateLimitMaxPerSecond": api.DataAPIRateLimitMaxPerSecond, "rateLimitMaxBurst": api.DataAPIRateLimitMaxBurst, "rateLimitMaxSubjects": api.DataAPIRateLimitMaxSubjects, "rateLimitSweepMs": api.DataAPIRateLimitSweepMS, "anonymousCoarseSubjects": api.DataAPIAnonymousCoarseSubjects, "publicReadMaxRelations": api.DataAPIPublicReadMaxRelations, "publicRpcMaxFunctions": api.DataAPIPublicRPCMaxFunctions, "usageReportMs": int(api.DataAPIUsageReportTimeout.Milliseconds()), "usageReportIntervalMs": int(api.DataAPIUsageReportInterval.Milliseconds()), "usageReportMaxHours": api.DataAPIUsageReportMaxHours, "usageMonthlyCapMax": api.DataAPIUsageMonthlyCapMax, "usageRestoreJumpMs": int(api.DataAPIUsageRestoreJump.Milliseconds()), "serverKeySubjectMaxBytes": api.DataAPIServerKeySubjectMaxBytes, "publicReadMaxAgeSeconds": api.DataAPIPublicReadMaxAgeSeconds, "cacheTagMaxBytes": api.CacheTagMaxBytes, "cacheTagsMax": api.CacheTagMaxCount, "serverKeyPermissionsBytes": api.DataAPIServerKeyPermissionsMaxBytes, "serverKeyPermissionsEntries": api.DataAPIServerKeyPermissionsMaxEntries, "storageObjectDefaultBytes": api.DataAPIStorageObjectDefaultBytes, "storageObjectMaxBytes": api.DataAPIStorageObjectMaxBytes, "storageTransfers": api.DataAPIStorageTransfers, "storageTransferMs": int(api.DataAPIStorageTransferTimeout.Milliseconds()), "storageSignSeconds": int(api.DataAPIStorageSignedURLTTL.Seconds()), "changeEventsBatch": api.DataAPIChangeEventsBatchMaxEvents, "changeEventsBatchBytes": api.DataAPIChangeEventsBatchMaxBytes, "changeEventDataBytes": api.DataAPIChangeEventDataMaxBytes, "changeEventsLeaseMs": int(api.DataAPIChangeEventsLease.Milliseconds()), "changeEventsPublishMs": int(api.DataAPIChangeEventsPublishTimeout.Milliseconds()), "changeEventsIdleMinMs": int(api.DataAPIChangeEventsIdleMin.Milliseconds()), "changeEventsIdleMaxMs": int(api.DataAPIChangeEventsIdleMax.Milliseconds())} {
+	for name, bound := range map[string]int{"sharedBudgetMs": int(api.DataAPISharedBudgetTimeout.Milliseconds()), "sharedBudgetMaxRequests": api.DataAPISharedBudgetMaxRequests, "sharedBudgetMaxWindowSeconds": api.DataAPISharedBudgetMaxWindowSeconds, "storageChunkBytes": api.DataAPIStorageChunkBytes, "storageSessionMaxActive": api.DataAPIStorageSessionMaxActive, "storageSessionHours": int(api.DataAPIStorageSessionTTL.Hours()), "changeEventsOwnerRequests": api.DataAPIChangeEventsOwnerRequests, "userConcurrencyMaxSubjects": api.DataAPIUserConcurrencyMaxSubjects, "userConcurrencyCooldownMs": api.DataAPIUserConcurrencyCooldownMS, "connectionReportMs": int(api.DataAPIRuntimeConnectionReportTimeout.Milliseconds()), "connectionReportIntervalMs": int(api.DataAPIRuntimeConnectionReportInterval.Milliseconds()), "connectionReportBytes": api.DataAPIRuntimeConnectionReportMaxBytes, "pool": api.DataAPIDefaultPoolConnections, "poolMax": api.DataAPIMaxPoolConnections, "rows": api.DataAPIMaxRows, "bodyBytes": api.DataAPIMaxRequestBytes, "responseBytes": api.DataAPIMaxResponseBytes, "outputBytes": api.DataAPIMaxOutputBytes, "queryMs": api.DataAPIQueryTimeoutMS, "lockMs": api.DataAPILockTimeoutMS, "relations": api.DataAPIMaxRelations, "columns": api.DataAPIMaxColumns, "types": api.DataAPIMaxTypes, "queuedRequests": api.DataAPIMaxQueuedRequests, "admissionWaitMs": api.DataAPIAdmissionWaitMS, "overloadRetrySeconds": api.DataAPIOverloadRetrySeconds, "healthProbeMs": api.DataAPIHealthProbeMS, "healthBytes": api.DataAPIHealthMaxBytes, "rateLimitDefaultPerSecond": api.DataAPIRateLimitDefaultPerSecond, "rateLimitDefaultBurst": api.DataAPIRateLimitDefaultBurst, "rateLimitMaxPerSecond": api.DataAPIRateLimitMaxPerSecond, "rateLimitMaxBurst": api.DataAPIRateLimitMaxBurst, "rateLimitMaxSubjects": api.DataAPIRateLimitMaxSubjects, "rateLimitSweepMs": api.DataAPIRateLimitSweepMS, "anonymousCoarseSubjects": api.DataAPIAnonymousCoarseSubjects, "publicReadMaxRelations": api.DataAPIPublicReadMaxRelations, "publicRpcMaxFunctions": api.DataAPIPublicRPCMaxFunctions, "usageReportMs": int(api.DataAPIUsageReportTimeout.Milliseconds()), "usageReportIntervalMs": int(api.DataAPIUsageReportInterval.Milliseconds()), "usageReportMaxHours": api.DataAPIUsageReportMaxHours, "usageMonthlyCapMax": api.DataAPIUsageMonthlyCapMax, "usageRestoreJumpMs": int(api.DataAPIUsageRestoreJump.Milliseconds()), "serverKeySubjectMaxBytes": api.DataAPIServerKeySubjectMaxBytes, "publicReadMaxAgeSeconds": api.DataAPIPublicReadMaxAgeSeconds, "cacheTagMaxBytes": api.CacheTagMaxBytes, "cacheTagsMax": api.CacheTagMaxCount, "serverKeyPermissionsBytes": api.DataAPIServerKeyPermissionsMaxBytes, "serverKeyPermissionsEntries": api.DataAPIServerKeyPermissionsMaxEntries, "storageObjectDefaultBytes": api.DataAPIStorageObjectDefaultBytes, "storageObjectMaxBytes": api.DataAPIStorageObjectMaxBytes, "storageTransfers": api.DataAPIStorageTransfers, "storageTransferMs": int(api.DataAPIStorageTransferTimeout.Milliseconds()), "storageSignSeconds": int(api.DataAPIStorageSignedURLTTL.Seconds()), "changeEventsBatch": api.DataAPIChangeEventsBatchMaxEvents, "changeEventsBatchBytes": api.DataAPIChangeEventsBatchMaxBytes, "changeEventDataBytes": api.DataAPIChangeEventDataMaxBytes, "changeEventsLeaseMs": int(api.DataAPIChangeEventsLease.Milliseconds()), "changeEventsPublishMs": int(api.DataAPIChangeEventsPublishTimeout.Milliseconds()), "changeEventsIdleMinMs": int(api.DataAPIChangeEventsIdleMin.Milliseconds()), "changeEventsIdleMaxMs": int(api.DataAPIChangeEventsIdleMax.Milliseconds()), "changeHookReportBytes": api.DataAPIChangeHookReportMaxBytes, "changeHookReportIntervalMs": int(api.DataAPIChangeHookReportInterval.Milliseconds()), "changeHookReportHeartbeatMs": int(api.DataAPIChangeHookReportHeartbeat.Milliseconds()), "changeHooksDrainWaitMs": int(api.DataAPIChangeHooksDrainWait.Milliseconds()), "accessRecheckMs": int(api.DataAPIAccessRecheckInterval.Milliseconds()), "storageTransfersPerClient": api.DataAPIStorageTransfersPerClient, "healthCacheMs": int(api.DataAPIHealthCache.Milliseconds()), "sqlDeadlineClockSkewMs": int(api.DataAPISQLDeadlineClockSkew.Milliseconds()),
+		"embedBatch": api.DataAPIEmbedBatch, "embedLeaseMs": int(api.DataAPIEmbedLease.Milliseconds()), "embedRequestMs": int(api.DataAPIEmbedRequestTimeout.Milliseconds()),
+		"embedIdleMinMs": int(api.DataAPIEmbedIdleMin.Milliseconds()), "embedIdleMaxMs": int(api.DataAPIEmbedIdleMax.Milliseconds()), "embedRowsPerMinute": api.DataAPIEmbedRowsPerMinute,
+		"embedTextMaxChars": api.DataAPIEmbedTextMaxChars, "embedQueryMaxChars": api.DataAPIEmbedQueryMaxChars, "embedResponseBytes": api.DataAPIEmbedResponseMaxBytes,
+		"embedTargetsRefreshMs": int(api.DataAPIEmbedTargetsRefresh.Milliseconds()), "embedQueryCacheEntries": api.DataAPIEmbedQueryCacheEntries, "embedQueryCacheMs": int(api.DataAPIEmbedQueryCacheTTL.Milliseconds()),
+		"embedReportIntervalMs": int(api.DataAPIEmbeddingReportInterval.Milliseconds()), "embedReportHeartbeatMs": int(api.DataAPIEmbeddingReportHeartbeat.Milliseconds()),
+		"embedReportBytes": api.DataAPIEmbeddingReportMaxBytes, "embedReportTables": api.DataAPIEmbeddingReportTablesMax,
+		"jobDefinitionBytes": api.DataAPIJobDefinitionMaxBytes, "jobArgsBytes": api.DataAPIJobArgsMaxBytes, "jobResultBytes": api.DataAPIJobResultMaxBytes,
+		"indexesMaxTables": api.DataAPIIndexesMaxTables} {
 		if !strings.Contains(string(config), fmt.Sprintf("%s: %d", name, bound)) {
 			t.Fatalf("runtime %s differs from canonical limit", name)
 		}
+	}
+	changes, err := os.ReadFile("templates/data-api/changes.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(changes), fmt.Sprintf("changeHooksDrainPath = '%s'", api.DataAPIChangeHooksDrainPath)) {
+		t.Fatal("the runtime drain path differs from the one drain schedules call")
 	}
 }
 

@@ -48,6 +48,8 @@ invokes the app's `/generate_report` handler via the existing workflow executor.
 The [example manifest](../examples/scheduled-workflows/gregale.yaml) provides
 this two-step recipe.
 
+### Inspect schedules and runs
+
 Workflow execution is a preview feature and may not be enabled for your
 account. Inspect the configuration and latest scheduling outcome with:
 
@@ -70,6 +72,8 @@ records `armed`, `started`, `skipped_overlap`, or `skipped_quota`;
 `last_scheduled_for` and `last_run_id` connect an admission to its execution.
 This endpoint keeps the latest outcome, not every skipped occurrence.
 
+### Cron syntax and which deployment schedules
+
 Schedules use the same five-field cron grammar and daylight-saving behavior
 as application crons. UTC is the default timezone. Fixed `input` may be any
 JSON value within the ordinary 1 MiB run-input limit and defaults to `{}`.
@@ -90,10 +94,12 @@ mode block admission. Tenant-required apps start one run for each active linked
 tenant; their cursors and overlap checks are independent, while the app-wide
 workflow concurrency quota remains shared.
 
+### Let tenants set their own schedule
+
 An app owner can add `tenant_configurable: true` to a schedule trigger to let a
 linked customer manage its own cron expression, timezone, overlap behavior, and
-enabled state. The customer token needs `platform_tenant:automations:read` to
-list opted-in schedules and `platform_tenant:automations:manage` to update one:
+enabled state. The customer token needs `platform_tenant:stored_workflows:read` to
+list opted-in schedules and `platform_tenant:stored_workflows:manage` to update one:
 
 ```http
 GET /v1/platform-tenant-self/apps/{slug}/workflows/schedules
@@ -252,6 +258,8 @@ event cannot run a retry before its configured backoff expires. When a workflow
 has parallel waits and retries, the scheduler wakes it for the earliest due
 step.
 
+### Start and inspect a run
+
 Deploy the manifest, then start a run with:
 
 ```bash
@@ -270,6 +278,8 @@ The equivalent read-only API is
 `GET /v1/workflows/runs/{id}/steps/{step}/attempts`. Attempt history stores
 metadata, not request or response bodies; timer and callback waits do not
 create executor-attempt records.
+
+### Retry a failed step
 
 For a terminal run with one failed or dead HTTP step, retry that step in place:
 
@@ -290,6 +300,8 @@ request another manual attempt. Ordinary HTTP handlers still need their own
 idempotency because delivery remains at least once. The API is
 `POST /v1/workflows/runs/{id}/steps/{step}/retry`.
 
+### Wait for a duration
+
 The timer
 starts only when its dependencies succeed. It is stored in the workflow
 ledger and resumed by the scheduler when due; no application instance is
@@ -298,6 +310,8 @@ Hobby, `90d` on Pro, or `365d` on Scale. `wait_for_event` and
 `wait_for_callback` timeouts use the same per-plan horizon. A timer cannot be
 combined with `run`, `path`,
 `wait_for_event`, `timeout`, `on_timeout`, or `retry` in one step.
+
+### Wait for a callback
 
 For a one-time callback, declare a separate `wait_for_callback: true` step
 with a `timeout` and optionally an `on_timeout` handler:
@@ -322,6 +336,8 @@ starts when the step first becomes runnable, not when the run was created.
 The workflow stays parked between callbacks; no application instance is
 reserved for the wait. The callback ID is not an authentication token:
 both requests need the owning account's API authorization.
+
+### Poll an external condition
 
 If an external system cannot push an event, use a bounded condition checker:
 
@@ -349,6 +365,8 @@ present. Checker calls are at least once and get a per-check
 `Idempotency-Key` (`workflow/<run-id>/<step-name>/<attempt>`), so distinct
 polls remain distinct. A push event or
 callback remains preferable when the external system supports one.
+
+### Wait for an event
 
 For an unsupported external provider, receive and verify its webhook in your own handler,
 then use that authenticated Gregale API to complete the callback. Do not give
@@ -388,21 +406,26 @@ received earlier follows the normal app-delivery path. Use the binding's
 supports Stripe only; other providers still need a verifying application
 handler.
 
+### How workflow handlers run
+
 This is a declarative workflow, not a replayed single function: handlers are
 separate at-least-once invocations and must make external side effects
 idempotent. Gregale does not yet provide `ctx.sleep()` or year-long
 code-as-workflow executions. Its existing short-lived `ctx.waitUntil()`
 post-response tail is separate from durable `wait_for_condition` checks.
 
-Each async invocation attempt, including any wake it triggers, must answer
-within 30 seconds (`api.GatewaySynthDispatchTimeout`). A longer attempt is
-recorded as a timeout ("the invocation attempt exceeded the 30s dispatch
-limit") and retried under the invocation's retry policy, so work that needs
-longer belongs in a job.
+### Async invocations, jobs and crons
+
+Each async, queue or cron invocation attempt may run for the app's request
+timeout (`request_timeout_s`), clamped to its plan's ceiling (Free 30 s,
+Hobby 1 min, Pro 5 min, Scale 15 min) and never less than 30 s. An app
+without its own timeout gets 30 s. A longer attempt is recorded as a timeout
+and retried under the invocation's retry policy, so work that needs longer
+than the plan ceiling belongs in a job.
 
 ```bash
-gregale invoke --async --payload @payload.json APP_ID
-gregale invoke --async --on-success-webhook WEBHOOK_ID --on-failure-webhook DLQ_WEBHOOK_ID APP_ID
+gregale invocation run --async --payload @payload.json APP_ID
+gregale invocation run --async --on-success-webhook WEBHOOK_ID --on-failure-webhook DLQ_WEBHOOK_ID APP_ID
 gregale job run nightly --tasks 10
 gregale cron create --app APP_ID --schedule "0 * * * *" --path /jobs/nightly
 gregale cron create --app APP_ID --schedule "*/15 * * * *" --command bin/maintenance --arg=--compact
@@ -411,7 +434,7 @@ gregale job create nightly-export --image registry.example/exporter:v1 --schedul
 
 Use a scheduled job when work should run to completion in an isolated job
 environment, and an HTTP app cron when the schedule should make a request to
-an app route; see [Crons](crons). Command crons, which run a command from
+an app route; see [Crons](crons.md). Command crons, which run a command from
 the app's deployment on a schedule, are in preview and documented there too.
 Scheduled jobs create one task per occurrence and pick up the job's current
 configuration at fire time.
@@ -424,6 +447,8 @@ least 30 days, unless a record carries its own retention; after that they may
 be deleted. Retry or export dead letters you still need before then.
 
 Keep synchronous endpoints small and return an acknowledgement only after the event is durably accepted. Verify webhook signatures and record the source, schema version, and correlation id in application logs.
+
+### Notify webhooks and set retries for async invocations
 
 Async invocations may name existing app webhook subscriptions as terminal
 destinations. The success destination receives a durable `job.finished` event
@@ -496,7 +521,12 @@ from when it finished: Free 1 day, Hobby 7 days, Pro 30 days, Scale 90 days.
 This covers async invokes, queue and inbox messages, delayed tasks, cron runs,
 event deliveries, async edge routes and inbound webhooks. Async invokes and
 delayed tasks can ask for a shorter window with `retention_seconds`
-(`--retention` in the CLI).
+(`--retention` in the CLI); it also counts from when the work finished, so
+time spent waiting or retrying does not use it up.
+
+A completed queue message keeps its payload for 24 hours after a worker acks
+it; after that its history entry shows `"payload": null`, and its id, timings,
+attempts and outcome stay for the full retention.
 
 Failed and dead-lettered invocations are kept for at least 30 days, so you can
 inspect and replay them from the dead-letter queue (`gregale dlq list <app>`) on
@@ -509,7 +539,6 @@ idempotency keys, lasts as long as that invocation is kept.
 A failed queue or delayed-task message is one entry in `gregale dlq list <app>`: its
 invocation. When a push binding delivered it, the binding's receipt failure
 stays in `gregale trigger dlq list`, and replaying the entry re-arms that receipt.
-See [ADR-20261022203653](adr/20261022203653-one-dead-letter-entry-per-queue-message.md).
 
 ## Queue limits
 
@@ -529,14 +558,67 @@ worker holds under a lease still counts.
 ### Queue depth
 
 A send to an app whose pending messages are at its plan's limit fails with
-`403 plan_queue_depth`, carrying the limit and the observed count.
+`429 plan_queue_depth` and `Retry-After: 60`, carrying the limit and the
+observed count. The queue drains as workers settle messages, so retry the send
+later. (Before 2026-11-29 this answered `403`.)
 
 ### Queue backlog
 
 A send while the account's pending messages hold its plan's byte limit fails
-with `403 plan_queue_backlog_bytes`, carrying the limit and the observed bytes.
-The limit counts every app of the account. Two sends to different apps at the
+with `429 plan_queue_backlog_bytes` and `Retry-After: 60`, carrying the limit
+and the observed bytes.
+The limit counts every app of the account, and pending async invocations and
+delayed tasks share it with queue messages. Two sends to different apps at the
 same moment may pass it by their own sizes.
+
+### Async backlog
+
+Async invocations (`gregale invocation run --async`, async routes and a function's
+`send()`) wait in the same kind of backlog as queue messages, so they meet the
+same plan limits: an app holds at most its plan's queue depth of pending async
+invocations, and their payload bytes count towards the account's queue backlog.
+At either limit a new async invocation fails with `429 plan_async_backlog` or
+`plan_queue_backlog_bytes` and `Retry-After: 60`; nothing is queued. Retrying an
+async route request with the same `Idempotency-Key` still answers with the
+invocation it already accepted. The count is taken without serializing the
+app's enqueues, so concurrent requests may pass the limit by the requests in
+flight. A function's `send()` is also held to the target app's plan request
+rate (`429 function_send_rate_limited`). Delayed tasks keep their own count
+limit and share the account's byte limit.
+
+### Async results
+
+An async invocation (async invoke, queue message, delayed task, cron run,
+event delivery, async route) keeps at most 1 MiB minus 4 KiB of its handler's
+response as its result. A larger response still completes the invocation with
+its status code, and its result reads
+`{"result_truncated": true, "result_bytes": N, "limit_bytes": L}`; the
+invocation is not run again. Store large outputs in object storage or a
+database and return a reference. A workflow step or operation result above
+1 MiB fails the step or operation with `invocation_result_too_large`, because
+later steps would read it.
+
+### Loops between functions
+
+Every async delivery carries `X-Gregale-Async-Hop`: how many async enqueues
+led to it. Work enqueued from outside a delivery (the CLI, a cron, a public
+async route) is hop 1. When a handler sends to a queue, publishes an event,
+calls `invoke/async` or `send()`s to a function, the new work is one hop past
+the delivery it is handling. A delivery past hop 16 is not run. It moves
+to the dead-letter queue with an error that starts `async_loop_detected`, so a
+function that `send()`s to itself, or that publishes the event it handles,
+stops after 16 turns instead of running and billing until a plan limit stops
+it.
+
+- The Node and Python SDKs forward the hop for you on the calls a handler
+  makes. Without the SDK, forward the header yourself:
+  `X-Gregale-Async-Hop: <the value your handler received>`. A call that does
+  not forward it starts again at hop 1, so the guard cannot see the loop.
+- Gregale drops the header from public requests, so a caller cannot set it.
+- Replaying an `async_loop_detected` message keeps its hop and dead-letters it
+  again. Fix the loop, then send the work afresh.
+- Workflows are not counted: a workflow's step invocations start at hop 1 and
+  workflows have their own step limits.
 
 ### Message expiry
 
@@ -550,11 +632,10 @@ wait again. A message a worker holds under a lease does not expire.
 
 A replayed queue message goes back into its app's queue, so it is subject to the
 queue depth and queue backlog limits a send is. Replaying one message into a full
-queue fails with the same `403 plan_queue_depth` or `403 plan_queue_backlog_bytes`
+queue fails with the same `429 plan_queue_depth` or `429 plan_queue_backlog_bytes`
 problem, and the message stays in the dead-letter queue. A replay-all skips such
 messages and replays the rest; when it could replay nothing else, it answers with
-the limit problem. See
-[ADR-20261101093812](adr/20261101093812-queue-replay-meets-queue-limits.md).
+the limit problem.
 
 ## Application inbox
 
@@ -597,6 +678,13 @@ gregale webhook deliver checkout-api https://customer.example/webhook \
   --type order.paid --data '{"order_id":"ord_123"}'
 ```
 
+A target URL must not carry credentials (`https://user:password@host/...`):
+Gregale refuses it with `app_webhook_invalid`, because the URL is shown in
+webhook listings and the audit log. Verify deliveries with the signing
+secret, or check a token in the URL path. Targets saved with credentials
+before this check keep delivering, and are shown with `redacted@` in place of
+the credentials.
+
 The destination may also be the registered webhook id. The equivalent API is
 `POST /v1/apps/checkout-api/outbox`; the first-party SDKs expose matching
 delivery methods. Explicit delivery uses the registered destination's HMAC
@@ -608,7 +696,11 @@ delivery to that destination.
 
 Gregale signs the same canonical string and emits the same delivery headers as
 ordinary app webhooks. Receivers should verify the signature, reject stale
-timestamps, and deduplicate the durable delivery id.
+timestamps, and deduplicate the durable delivery id. Because the two look the
+same, an explicit delivery cannot use a type Gregale itself delivers
+(`deployment.failed`, `consumer.plan_changed`, `workflow.finished` and the rest
+of the platform events you can subscribe to); such a type is refused with
+`400 app_webhook_invalid`.
 Use `--idempotency-key` when retrying a `gregale webhook deliver` call whose outcome
 is unknown; a new key can enqueue a second delivery.
 
@@ -634,7 +726,12 @@ requests in flight across the platform, and a subscription at most 4. A
 receiver that times out pauses its subscription for a minute, as a `429` or
 `503` with `Retry-After` does; then one probe delivery decides whether it
 reopens. A suspended or deleted account's deliveries, and an app's after
-the app is deleted, wait without being sent.
+the app is deleted, wait without being sent. A deleted app's waiting deliveries
+do not count towards the account's caps; they go when the app is purged, or
+resume if it is restored. Replaying a dead delivery from the dead-letter queue
+meets the same caps: into a full outbox it is refused with
+`429 webhook_outbox_full` and stays in the dead-letter queue, and a replay-all
+skips it.
 
 ## Inbound webhooks
 
@@ -707,8 +804,7 @@ Both payloads include `app_id`, `deployment_id`, and `rollout_state`, plus
 `completed_at` or `aborted_at` respectively. When the safe-release circuit
 breaker, a person, or the worker lease expiry decided the outcome, the payload
 also carries `decision`: the rule and the request, 5xx, probe, latency, OOM and
-restart counts for both revisions behind it
-([ADR-1447](adr/1447-explained-rollout-decisions.md)). An outcome is enqueued once per
+restart counts for both revisions behind it. An outcome is enqueued once per
 state transition, in the same transaction as the state change; updating an
 already-terminal rollout does not enqueue another event. Webhook delivery is
 at least once, so receivers must deduplicate by the stable delivery id.
@@ -760,7 +856,27 @@ side effects must be idempotent. Use a stable `Idempotency-Key` (or the CLI's
 `--idempotency-key`) when retrying creation after an uncertain response; that
 prevents duplicate task rows during the API's 24-hour replay window.
 
-Paid plans support delayed tasks. The per-app pending limits are Hobby 5, Pro
-50, and Scale 1,000,000. A purpose-built API key can use
+Paid plans support delayed tasks. The per-app pending limits are Hobby 100, Pro
+1,000, and Scale 1,000,000. A purpose-built API key can use
 `delayed_tasks:write` to create/cancel and `delayed_tasks:read` to list/get;
 existing `deploy:write` and `apps:read` keys remain compatible.
+
+## Object storage uploads
+
+Bucket writes can start work without a client calling your API afterwards. Add
+`triggers` to a bucket entry in `gregale.yaml` to run your app on each upload, or
+set the bucket's notification rules to put a message on a queue. A browser can
+upload through a signed URL and the processing starts on its own. See
+[run code on upload](object-storage.md#run-code-on-upload).
+
+## Realtime
+
+[Managed realtime](realtime.md) (beta) holds WebSocket and SSE client
+connections for your app while the app is parked; your backend publishes to
+channels or sends to one connection. Its retained channels, consumer groups,
+channel occupancy, `kind: realtime` function triggers and the `realtime:`
+section of `gregale.yaml` are a preview that Gregale releases account by
+account. Until your account has
+it, those API routes answer 404, `kind: realtime` is refused as an unknown
+trigger kind, and `gregale.yaml` refuses the `realtime:` key. Ask support to
+join the preview.

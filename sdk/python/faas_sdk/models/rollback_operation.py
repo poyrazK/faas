@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.binding_check_finding import BindingCheckFinding
+    from ..models.rollback_cache_status import RollbackCacheStatus
 
 
 T = TypeVar("T", bound="RollbackOperation")
@@ -40,6 +41,8 @@ class RollbackOperation:
     reason: str | Unset = UNSET
     code: str | Unset = UNSET
     blockers: list[BindingCheckFinding] | Unset = UNSET
+    project_rollback_id: UUID | Unset = UNSET
+    """Project operation holding this exact rollback for coordinated cutover."""
     completed_at: datetime.datetime | None | Unset = UNSET
     audit_id: str | Unset = UNSET
     trigger: RollbackOperationTrigger | Unset = UNSET
@@ -49,6 +52,8 @@ class RollbackOperation:
     complete."""
     error: str | Unset = UNSET
     """Why a failed plain rollback did not restore the previous release; code carries the stable error code."""
+    cache: RollbackCacheStatus | Unset = UNSET
+    """Background cache work tied to the exact production rollback. The traffic switch completes independently."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -81,6 +86,10 @@ class RollbackOperation:
                 blockers_item = blockers_item_data.to_dict()
                 blockers.append(blockers_item)
 
+        project_rollback_id: str | Unset = UNSET
+        if not isinstance(self.project_rollback_id, Unset):
+            project_rollback_id = str(self.project_rollback_id)
+
         completed_at: None | str | Unset
         if isinstance(self.completed_at, Unset):
             completed_at = UNSET
@@ -98,6 +107,10 @@ class RollbackOperation:
         recovery_ms = self.recovery_ms
 
         error = self.error
+
+        cache: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.cache, Unset):
+            cache = self.cache.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -120,6 +133,8 @@ class RollbackOperation:
             field_dict["code"] = code
         if blockers is not UNSET:
             field_dict["blockers"] = blockers
+        if project_rollback_id is not UNSET:
+            field_dict["project_rollback_id"] = project_rollback_id
         if completed_at is not UNSET:
             field_dict["completed_at"] = completed_at
         if audit_id is not UNSET:
@@ -130,12 +145,15 @@ class RollbackOperation:
             field_dict["recovery_ms"] = recovery_ms
         if error is not UNSET:
             field_dict["error"] = error
+        if cache is not UNSET:
+            field_dict["cache"] = cache
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.binding_check_finding import BindingCheckFinding
+        from ..models.rollback_cache_status import RollbackCacheStatus
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -169,6 +187,13 @@ class RollbackOperation:
 
                 blockers.append(blockers_item)
 
+        _project_rollback_id = d.pop("project_rollback_id", UNSET)
+        project_rollback_id: UUID | Unset
+        if isinstance(_project_rollback_id, Unset):
+            project_rollback_id = UNSET
+        else:
+            project_rollback_id = UUID(_project_rollback_id)
+
         def _parse_completed_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -199,6 +224,13 @@ class RollbackOperation:
 
         error = d.pop("error", UNSET)
 
+        _cache = d.pop("cache", UNSET)
+        cache: RollbackCacheStatus | Unset
+        if isinstance(_cache, Unset):
+            cache = UNSET
+        else:
+            cache = RollbackCacheStatus.from_dict(_cache)
+
         rollback_operation = cls(
             id=id,
             app_id=app_id,
@@ -212,11 +244,13 @@ class RollbackOperation:
             reason=reason,
             code=code,
             blockers=blockers,
+            project_rollback_id=project_rollback_id,
             completed_at=completed_at,
             audit_id=audit_id,
             trigger=trigger,
             recovery_ms=recovery_ms,
             error=error,
+            cache=cache,
         )
 
         rollback_operation.additional_properties = d

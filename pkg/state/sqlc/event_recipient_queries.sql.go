@@ -1297,8 +1297,8 @@ func (q *Queries) EventRecoveryLegacySettled(ctx context.Context, db DBTX, id in
 }
 
 const eventRecoveryPublishedVersion = `-- name: EventRecoveryPublishedVersion :one
-SELECT published_version FROM workflow_automation_definitions
-WHERE app_id=$1::uuid AND name=$2::text
+SELECT published_version FROM stored_workflows
+WHERE app_id=$1::uuid AND name=$2::text AND environment_id IS NULL
 `
 
 type EventRecoveryPublishedVersionParams struct {

@@ -50,6 +50,18 @@ func (m *MemStore) standardRuntimeSnapshotLocked(ins Instance) ([]byte, error) {
 			return nil, ErrInvalidArgument
 		}
 	}
+	if dep.ID != "" {
+		runtimeApp, err := m.serviceAppForDeploymentLocked(app, dep)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkScopedStandardRuntimeSettings(runtimeApp, e); err != nil {
+			return nil, err
+		}
+		app.Type, app.Runtime, app.RAMMB, app.AppProtocol = runtimeApp.Type, runtimeApp.Runtime, runtimeApp.RAMMB, runtimeApp.AppProtocol
+		app.RequireSigned, app.SecurityPolicy = runtimeApp.RequireSigned, runtimeApp.SecurityPolicy
+		app.EgressAllowlist, app.EgressPorts = runtimeApp.EgressAllowlist, runtimeApp.EgressPorts
+	}
 	input := standardRuntimeCallerInputs(app, account, dep)
 	if e.ExceptionExpiresAt != nil {
 		input["exception_expires_at_unix_nano"] = e.ExceptionExpiresAt.UnixNano()
@@ -141,10 +153,13 @@ func (m *MemStore) guardInstanceStandardRuntimeLocked(ctx context.Context, ins I
 		return nil
 	}
 	if !bytes.Equal(capture.inputs, input) {
-		matches, err := standardNativeRuntimeInputsMatch(capture.inputs, input)
+		// application_standard_instance_runtime_guard: the stable inputs match
+		// (scan mirrors ignored, ADR 20261031190030), and an instance still
+		// booting keeps the account plan it was admitted under.
+		matches, err := standardRuntimeInputsMatch(capture.inputs, input)
 		old := m.instances[ins.ID]
-		if err == nil && !matches && old.State != string(StateWaking) && old.State != string(StateColdBooting) {
-			matches, err = standardRuntimeInputsMatch(capture.inputs, input)
+		if err == nil && matches && (old.State == string(StateWaking) || old.State == string(StateColdBooting)) {
+			matches, err = standardRuntimeAccountPlanUnchanged(capture.inputs, input)
 		}
 		if err != nil || !matches {
 			return ErrApplicationStandardRuntimeStale

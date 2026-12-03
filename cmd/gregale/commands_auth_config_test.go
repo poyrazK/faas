@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -175,8 +176,17 @@ func TestAuthConfigShowsTheRunningSettings(t *testing.T) {
 	}
 	sealed, _, restarts := authSettingsWorld(t, nil, running)
 	out := captureAuthStdout(t)
+	var warnings bytes.Buffer
+	oldErr := (*main.OsStderr)
+	(*main.OsStderr) = &warnings
+	t.Cleanup(func() { (*main.OsStderr) = oldErr })
 	if code := main.CmdAuth([]string{"config", "shop-auth"}); code != 0 || len(sealed) != 0 || *restarts != 0 {
 		t.Fatalf("show = %d, wrote %v", code, sealed)
+	}
+	// Open sign-up without CAPTCHA is warned about; the leaked-password
+	// check is on here, so it is not.
+	if !strings.Contains(warnings.String(), "CAPTCHA is off") || strings.Contains(warnings.String(), "leaked-password check is off") {
+		t.Errorf("warnings = %q", warnings.String())
 	}
 	for _, line := range []string{"sign-in methods: email, google", "at least 12 characters; must include lower; leaked-password check on", "email delivery:  not configured", "signing key:     0A1B2C3D (1 more verifying)"} {
 		if !strings.Contains(out.String(), line) {
@@ -376,6 +386,26 @@ func TestAuthConfigSMSCountries(t *testing.T) {
 	}
 	if code := main.CmdAuth([]string{"config", "shop-auth", "--sms-countries", "uk"}); code == 0 {
 		t.Fatal("accepted a country name")
+	}
+}
+
+func TestAuthConfigSignInProtection(t *testing.T) {
+	resetJSONEnv(t)
+	sealed, removed, _ := authSettingsWorld(t, nil, nil)
+	captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--new-device-alerts", "off", "--messages-per-recipient", "3", "--messages-per-network", "off"}); code != 0 || sealed["AUTH_NEW_DEVICE_ALERTS"] != "0" || sealed["AUTH_MESSAGES_PER_RECIPIENT"] != "3" || !slices.Contains(*removed, "AUTH_MESSAGES_PER_NETWORK") {
+		t.Fatalf("code %d, sealed %v, removed %v", code, sealed, *removed)
+	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--security-log-days", "90"}); code != 0 || sealed["AUTH_SECURITY_LOG_DAYS"] != "90" {
+		t.Fatalf("log days: code %d, sealed %v", code, sealed)
+	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--security-log-days", "default"}); code != 0 || !slices.Contains(*removed, "AUTH_SECURITY_LOG_DAYS") {
+		t.Fatalf("log days default: code %d, removed %v", code, *removed)
+	}
+	for _, args := range [][]string{{"--messages-per-recipient", "0"}, {"--messages-per-network", "lots"}, {"--messages-per-recipient", "51"}, {"--new-device-alerts", "maybe"}, {"--security-log-days", "0"}, {"--security-log-days", "366"}, {"--security-log-days", "forever"}} {
+		if code := main.CmdAuth(append([]string{"config", "shop-auth"}, args...)); code == 0 {
+			t.Errorf("accepted %v", args)
+		}
 	}
 }
 

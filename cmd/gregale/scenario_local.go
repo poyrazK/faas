@@ -13,12 +13,21 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// localTestRemoteDomain is the hosted platform's app domain. Besides a
+// loopback origin, --base-url accepts one of its apps' default HTTPS hosts,
+// so a smoke or load scenario can run against a live deployment without a
+// localhost reverse proxy. Other hosts stay refused: the local engine must
+// not become a load generator pointed at somebody else's site.
+const localTestRemoteDomain = "gregale.dev"
 
 func validateLocalTestURL(raw string) (string, error) {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != "http" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(raw, "#") || (parsed.Path != "" && parsed.Path != "/") {
-		return "", errors.New("--base-url must be an HTTP loopback origin, such as http://localhost:3000, without a path, credentials, query, or fragment")
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(raw, "#") || (parsed.Path != "" && parsed.Path != "/") {
+		return "", errors.New("--base-url must be an origin, such as http://localhost:3000 or https://my-app.gregale.dev, without a path, credentials, query, or fragment")
 	}
 	host := parsed.Hostname()
 	if port := parsed.Port(); port != "" {
@@ -27,21 +36,33 @@ func validateLocalTestURL(raw string) (string, error) {
 			return "", errors.New("--base-url port must be between 1 and 65535")
 		}
 	}
+	if isGregaleAppHost(host) {
+		if parsed.Scheme != "https" || parsed.Port() != "" {
+			return "", errors.New("a Gregale app --base-url must be https://<app>." + localTestRemoteDomain + " without a port")
+		}
+		return strings.TrimSuffix(parsed.String(), "/"), nil
+	}
+	if parsed.Scheme != "http" {
+		return "", errors.New("--engine local accepts http:// loopback origins or https://<app>." + localTestRemoteDomain)
+	}
 	if !strings.EqualFold(host, "localhost") {
 		address := net.ParseIP(host)
 		if address == nil || !address.IsLoopback() {
-			return "", errors.New("--engine local accepts only localhost or a loopback IP address")
+			return "", errors.New("--engine local accepts only localhost, a loopback IP address, or https://<app>." + localTestRemoteDomain)
 		}
 	}
 	return strings.TrimSuffix(parsed.String(), "/"), nil
 }
 
+// isGregaleAppHost reports whether host is exactly <slug>.gregale.dev.
+func isGregaleAppHost(host string) bool {
+	label, ok := strings.CutSuffix(strings.ToLower(host), "."+localTestRemoteDomain)
+	return ok && label != "" && !strings.Contains(label, ".") && api.ValidAppSlug(label)
+}
+
 func validateLocalTestScenario(scenario testScenario) error {
-	if err := validateTestCommandExecution(scenario, "local", "local"); err != nil {
+	if err := validateTestScenarioExecution(scenario, "local"); err != nil {
 		return err
-	}
-	if scenario.Actions != nil {
-		return errors.New("webhook action capture requires the real-vm engine")
 	}
 	if scenario.WaitFor.QueueIdle || len(scenario.WaitFor.Invocations) > 0 || len(scenario.WaitFor.Objects) > 0 || len(scenario.WaitFor.Deliveries) > 0 {
 		return errors.New("--engine local cannot evaluate platform wait_for conditions; use real-vm for those checks")
@@ -78,6 +99,7 @@ func runLocalTest(parent context.Context, name string, scenario testScenario, ma
 
 func runLocalTestWithLoad(parent context.Context, name string, scenario testScenario, manifestDir, baseURL string, data testDataCase, load *testLoadConfig) (receipt testRunReceipt) {
 	receipt = testRunReceipt{Behavior: newTestBehaviorEvidence(scenario.Behavior), Scenario: name, Profile: "local", Engine: "local", Case: data.Name, Status: "failed", StartedAt: time.Now().UTC()}
+	parent = withTestGRPCScenario(parent, scenario.GRPC, manifestDir)
 	if load != nil {
 		receipt.Load = newTestLoadEvidence(load)
 	}
@@ -142,7 +164,7 @@ func runLocalTestWithLoad(parent context.Context, name string, scenario testScen
 	if caseValues == nil {
 		caseValues = map[string]any{}
 	}
-	dataJSON, err := json.Marshal(caseValues)
+	dataJSON, err := encodeTestDataCase(caseValues)
 	if err != nil {
 		receipt.Error = fmt.Sprintf("encode case data: %v", err)
 		return
@@ -184,6 +206,14 @@ func runLocalTestWithLoad(parent context.Context, name string, scenario testScen
 	if scenario.Local != nil {
 		env = localAppCommandEnv(env, host, port)
 	}
+	loadEvidencePath := ""
+	defer func() {
+		if loadEvidencePath != "" {
+			if err := os.Remove(loadEvidencePath); err != nil && !os.IsNotExist(err) {
+				receipt.addCleanupError("remove private load evidence file")
+			}
+		}
+	}()
 	var app *managedLocalApp
 	defer func() {
 		behavior.finish(&receipt)
@@ -242,8 +272,9 @@ func runLocalTestWithLoad(parent context.Context, name string, scenario testScen
 		phases.advance("load", "passed")
 		steps := append(append([]testHTTPRequest{}, scenario.Requests...), scenario.Checks...)
 		receipt.Load, err = runTestLoad(ctx, baseURL, receipt.RunID, consumerEnv, steps, data.Values, load)
-		loadJSON, _ := json.Marshal(receipt.Load)
-		env = append(env, "GREGALE_TEST_LOAD_JSON="+string(loadJSON))
+		var evidenceErr error
+		env, loadEvidencePath, evidenceErr = testLoadEvidenceCommandEnv(env, receipt.Load)
+		err = errors.Join(err, evidenceErr)
 		if err != nil {
 			receipt.Error = err.Error()
 			return
@@ -273,4 +304,28 @@ func runLocalTestWithLoad(parent context.Context, name string, scenario testScen
 	}
 	receipt.Status = "passed"
 	return
+}
+
+// Keep complete evidence available during assertions and cleanup without
+// exceeding the OS environment-string bound. Small reports retain the original
+// inline variable for existing commands; the file works for reports of any size.
+func testLoadEvidenceCommandEnv(env []string, evidence *testLoadEvidence) ([]string, string, error) {
+	body, err := json.Marshal(evidence)
+	if err != nil {
+		return env, "", fmt.Errorf("encode load evidence: %w", err)
+	}
+	file, err := os.CreateTemp("", "gregale-load-evidence-*.json")
+	if err != nil {
+		return env, "", fmt.Errorf("create private load evidence: %w", err)
+	}
+	_, writeErr := file.Write(body)
+	err = errors.Join(writeErr, file.Close())
+	if err != nil {
+		return env, file.Name(), fmt.Errorf("write private load evidence: %w", err)
+	}
+	env = append(env, "GREGALE_TEST_LOAD_FILE="+file.Name())
+	if len(body) <= testDataCaseJSONLimit {
+		env = append(env, "GREGALE_TEST_LOAD_JSON="+string(body))
+	}
+	return env, file.Name(), nil
 }

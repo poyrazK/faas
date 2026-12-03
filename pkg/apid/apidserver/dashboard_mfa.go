@@ -2,11 +2,11 @@ package apidserver
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/middleware"
@@ -29,8 +29,8 @@ func (s *server) dashboardMFA(w http.ResponseWriter, r *http.Request) {
 		writeDashboardUnauthorized(w, r)
 		return
 	}
-	if pending, _ := authmw.MFAPendingFrom(r); !pending {
-		http.Redirect(w, r, "/dashboard/", http.StatusFound)
+	if !s.sessionMFAPending(acct) {
+		http.Redirect(w, r, dashboardMFANext(r.URL.Query().Get("next")), http.StatusFound)
 		return
 	}
 	s.renderDashboardMFA(w, r, acct, http.StatusOK, "", dashboardMFANext(r.URL.Query().Get("next")))
@@ -45,16 +45,12 @@ func (s *server) dashboardMFAVerify(w http.ResponseWriter, r *http.Request) {
 	if !requireEnrolledMFA(w, acct) {
 		return
 	}
-	if pending, _ := authmw.MFAPendingFrom(r); !pending {
-		http.Redirect(w, r, "/dashboard/", http.StatusSeeOther)
-		return
-	}
 	if err := middleware.VerifyAuthenticatedNamed(s.sessions, r, dashboardMFAAction, acct.ID, dashboardMFACSRFCookie); err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid CSRF token", "please reload the page and try again"))
 		return
 	}
-	if !s.totpAttemptAllowed(w, acct) {
+	if !s.totpAttemptAllowed(w, r, acct) {
 		return
 	}
 	secret := readSealedSecret(s, w, r, acct.ID)
@@ -73,11 +69,16 @@ func (s *server) dashboardMFAVerify(w http.ResponseWriter, r *http.Request) {
 		s.renderDashboardMFA(w, r, acct, http.StatusUnauthorized, reason, dashboardMFANext(r.PostFormValue("next")))
 		return
 	}
-	s.totp.reset(acct.ID)
+	s.resetTOTPAttempts(r.Context(), acct.ID)
+	s.cancelPendingMFADisable(r.Context(), acct, "authenticator")
+	remember := r.PostFormValue("remember") == "1" && s.sessionMFAChallengePending(r, acct)
 	if err := s.reissueSessionCookieWithStepUp(w, r, acct, false, time.Now()); err != nil {
 		s.log.Error("dashboard.mfa.reissue_cookie", "err", err.Error())
 		api.WriteProblem(w, api.ErrCapacity("could not re-issue session cookie"))
 		return
+	}
+	if remember {
+		s.rememberBrowser(w, r, acct)
 	}
 	s.audit.Emit(r.Context(), "account.mfa_session_stepped_up", &acct.ID, map[string]any{"via": "dashboard"})
 	s.audit.Emit(r.Context(), "auth.step_up_verified", &acct.ID, map[string]any{
@@ -88,7 +89,8 @@ func (s *server) dashboardMFAVerify(w http.ResponseWriter, r *http.Request) {
 
 // failure is the acceptTOTP reason of a refused code, or "" for none.
 func (s *server) renderDashboardMFA(w http.ResponseWriter, r *http.Request, acct state.Account, status int, failure, next string) {
-	token, err := middleware.IssueForAuthenticatedNamed(s.sessions, dashboardMFAAction, acct.ID, dashboardMFACSRFCookie)
+	csrfTTL := s.dashboardMFACSRFTTL(r, next)
+	token, err := middleware.IssueForAuthenticatedNamedWithTTL(s.sessions, dashboardMFAAction, acct.ID, dashboardMFACSRFCookie, csrfTTL)
 	if err != nil {
 		s.log.Error("dashboard.mfa.csrf_issue", "err", err.Error())
 		api.WriteProblem(w, api.ErrCapacity("could not render the MFA challenge"))
@@ -101,13 +103,14 @@ func (s *server) renderDashboardMFA(w http.ResponseWriter, r *http.Request, acct
 		HttpOnly: true,
 		Secure:   s.domain != "",
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(middleware.DefaultCSRFTTL.Seconds()),
+		MaxAge:   int(csrfTTL.Seconds()),
 	})
 	page := dashboard.Page{
 		Title:   "Two-factor authentication",
 		Account: acctViewFrom(acct),
 		Body:    "mfa",
-		Data:    dashboard.MFAChallengeData{CSRFToken: token, Failed: failure != "", Reused: failure == totpCodeReplayed, Enrolled: acct.MFAEnrolled(), Next: next},
+		Data: dashboard.MFAChallengeData{CSRFToken: token, Failed: failure != "", Reused: failure == totpCodeReplayed, Enrolled: acct.MFAEnrolled(), Next: next,
+			OfferRemember: s.canRememberBrowser(acct) && s.sessionMFAChallengePending(r, acct)},
 	}
 	// Render sets these too, but only before the first write; a non-200
 	// status has to be written first.
@@ -117,4 +120,21 @@ func (s *server) renderDashboardMFA(w http.ResponseWriter, r *http.Request, acct
 	if err := dashboard.Render(w, s.log, httpsec.NonceFromContext(r.Context()), page); err != nil {
 		s.log.Error("dashboard: mfa render failed", "err", err)
 	}
+}
+
+// Only a live, purpose-bound MCP approval gets the longer setup form window.
+// Ordinary MFA challenges and arbitrary next links keep the default lifetime.
+func (s *server) dashboardMFACSRFTTL(r *http.Request, next string) time.Duration {
+	target, err := url.Parse(dashboardMFANext(next))
+	if err != nil || target.Path != cliAuthPath || !isMCPAuthCode(target.Query().Get("code")) {
+		return middleware.DefaultCSRFTTL
+	}
+	hash, valid := normalizeCliAuthCode(target.Query().Get("code"))
+	if valid {
+		status, _, err := s.store.PeekCliAuthCode(r.Context(), hash)
+		if err == nil && status == api.CliAuthStatusPending {
+			return api.MCPBrowserAuthorizationTTL
+		}
+	}
+	return middleware.DefaultCSRFTTL
 }

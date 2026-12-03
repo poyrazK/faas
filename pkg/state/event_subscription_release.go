@@ -12,8 +12,6 @@ import (
 // DeploymentEventSubscriptionConfig is the immutable configuration for a release.
 type DeploymentEventSubscriptionConfig struct {
 	Subscriptions       []api.EventSubscriptionSpec           `json:"subscriptions"`
-	MaxApp              int                                   `json:"max_app"`
-	MaxAccount          int                                   `json:"max_account"`
 	EventLossPolicy     *api.EventLossCanaryPolicy            `json:"event_loss_policy,omitempty"`
 	EventLossWatch      *api.ReleaseEventLossWatchPolicy      `json:"event_loss_watch,omitempty"`
 	EventExecutionWatch *api.ReleaseEventExecutionWatchPolicy `json:"event_execution_watch,omitempty"`
@@ -109,7 +107,7 @@ func (m *MemStore) installReleaseEventSubscriptionsLocked(appID string, specs []
 	for _, spec := range specs {
 		filter, _ := normalizeEventSubscriptionFilter(spec.Filter)
 		key, _ := eventSubscriptionKey(spec.Source, spec.Type, filter)
-		row, _, err := m.upsertEventSubscriptionLocked(app.AccountID, appID, spec.Source, spec.Type, key, filter)
+		row, _, err := m.upsertEventSubscriptionLocked(app.AccountID, appID, "", spec.Source, spec.Type, key, filter)
 		if err != nil {
 			continue
 		}

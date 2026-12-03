@@ -226,6 +226,56 @@ func TestInspectSummaryNoLiveDeploymentIsActionableDespiteHistory(t *testing.T) 
 	}
 }
 
+// While an app's first deployment is still in flight, inspect recommended
+// redeploying, which only queues a duplicate (CLI journey 2026-11-05, #6626).
+func TestInspectNoLiveDeploymentDependsOnLatestAttempt(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		deployment *api.DeploymentResponse
+		live       bool
+		want       string
+		notWant    string
+	}{
+		{name: "queued", deployment: &api.DeploymentResponse{ID: inspectDepID, AppID: inspectAppID, Status: "pending"}, want: "deployment_in_progress", notWant: "no_live_deployment"},
+		{name: "building", deployment: &api.DeploymentResponse{ID: inspectDepID, AppID: inspectAppID, Status: "building"}, want: "deployment_in_progress", notWant: "no_live_deployment"},
+		{name: "imaging", deployment: &api.DeploymentResponse{ID: inspectDepID, AppID: inspectAppID, Status: "imaging"}, want: "deployment_in_progress", notWant: "no_live_deployment"},
+		{name: "no attempt", want: "no_live_deployment", notWant: "deployment_in_progress"},
+		{name: "terminal failure", deployment: &api.DeploymentResponse{ID: inspectDepID, AppID: inspectAppID, Status: "failed"}, want: "no_live_deployment", notWant: "deployment_in_progress"},
+		{name: "new build beside a live revision", deployment: &api.DeploymentResponse{ID: inspectDepID, AppID: inspectAppID, Status: "building"}, live: true, notWant: "no_live_deployment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, _ := inspectSummaryFixtures(t)
+			if !tc.live {
+				app.DeploymentAvailability = api.AppDeploymentAvailabilityMissing
+			}
+			summary := main.BuildInspectSummary(app, main.InspectSummaryInputs{Deployment: tc.deployment})
+			codes := map[string]main.InspectRecommendation{}
+			for _, r := range summary.Recommendations {
+				codes[r.Code] = r
+			}
+			if _, ok := codes[tc.notWant]; ok {
+				t.Fatalf("recommendations include %s: %+v", tc.notWant, summary.Recommendations)
+			}
+			if tc.want == "" {
+				if _, ok := codes["deployment_in_progress"]; ok {
+					t.Fatalf("a live app read as a first deployment in progress: %+v", summary.Recommendations)
+				}
+				return
+			}
+			got, ok := codes[tc.want]
+			if !ok {
+				t.Fatalf("recommendations omit %s: %+v", tc.want, summary.Recommendations)
+			}
+			if tc.want == "deployment_in_progress" {
+				if got.Severity != "info" || !strings.Contains(got.Next, "release wait "+inspectDepID) ||
+					!strings.Contains(got.Next, "--deployment "+inspectDepID+" --follow") || strings.Contains(got.Next, "Redeploy") {
+					t.Fatalf("in-progress recommendation = %+v", got)
+				}
+			}
+		})
+	}
+}
+
 func TestInspectRecommendations_DistinguishSmokeVerifierFromHealthEndpoint(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -471,5 +521,23 @@ func TestInspectRecommendations_ParkedAppWakesOnNextRequest(t *testing.T) {
 			!strings.Contains(recs[0].Message, "next request") {
 			t.Fatalf("reason %q: recommendations = %+v; want the parked message to say the next request wakes it", reason, recs)
 		}
+	}
+}
+
+// Prod hunt r31: a canary the rollout aborted stays "live" at 0% traffic, and
+// health answered "No urgent issues" after the latest deploy was rolled back.
+func TestInspectNamesAnAbortedNewerCandidate(t *testing.T) {
+	aborted := api.DeploymentResponse{ID: "v2", Status: "live", RolloutState: "aborted", TrafficPercent: 0}
+	serving := api.DeploymentResponse{ID: "v1", Status: "live", RolloutState: "complete", TrafficPercent: 100}
+	current, candidate := main.SelectInspectDeployments([]api.DeploymentResponse{aborted, serving})
+	if current == nil || current.ID != "v1" {
+		t.Fatalf("current = %+v, want v1", current)
+	}
+	if candidate == nil || candidate.ID != "v2" {
+		t.Fatalf("candidate = %+v, want the aborted v2", candidate)
+	}
+	rolling := api.DeploymentResponse{ID: "v3", Status: "live", RolloutState: "rolling_out", TrafficPercent: 1}
+	if _, candidate := main.SelectInspectDeployments([]api.DeploymentResponse{rolling, serving}); candidate != nil {
+		t.Fatalf("a canary still rolling out is not a failed candidate: %+v", candidate)
 	}
 }

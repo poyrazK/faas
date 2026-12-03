@@ -156,11 +156,29 @@ func parsePolarEvent(payload []byte, eventID string, p *Provider) (billing.Event
 	if event.Type == billing.EventRefundProcessed {
 		if strings.HasPrefix(raw.Type, "refund.") {
 			event.ProviderRefundID = firstString(data, "id", "refund_id")
+			event.ChargeID = firstString(data, "order_id", nestedString(data, "order", "id"))
 		} else {
+			// order.refunded carries the Order itself: its id is the order,
+			// and it names no refund. The refund.created/updated deliveries
+			// record each refund; this one only audits the order (billing
+			// review R7-4), so a refund is never recorded twice.
 			event.ProviderRefundID = firstString(data, "refund_id")
+			event.ChargeID = firstString(data, "order_id", "id")
 		}
-		event.ChargeID = firstString(data, "order_id", nestedString(data, "order", "id"))
-		event.AmountCents = firstNumber(data, "amount", "refunded_amount", "amount_refunded")
+		// Polar's refund amount excludes tax: a full refund of a $10.00
+		// order (8.33 + 1.67 tax) arrives as amount=833, tax_amount=167.
+		// Invoices are projected tax-inclusive (total_amount), so the
+		// refund is recorded tax-inclusive too; otherwise a fully refunded
+		// invoice reads "$8.33 refunded" of $10.00.
+		// A payload with no base amount records nothing (AmountCents 0),
+		// never a tax-only figure.
+		if strings.HasPrefix(raw.Type, "refund.") {
+			if base := firstNumber(data, "amount", "refunded_amount", "amount_refunded"); base > 0 {
+				event.AmountCents = base + firstNumber(data, "tax_amount")
+			}
+		} else if base := firstNumber(data, "refunded_amount", "amount_refunded", "amount"); base > 0 {
+			event.AmountCents = base + firstNumber(data, "refunded_tax_amount")
+		}
 		event.RefundStatus = strings.ToLower(firstString(data, "status"))
 	} else if strings.HasPrefix(raw.Type, "order.") {
 		event.ChargeID = stringValue(data["id"])
@@ -333,7 +351,20 @@ func polarInvoice(eventType string, data map[string]any) *billing.InvoiceData {
 		AmountPaidCents:   amountPaid,
 		Currency:          strings.ToLower(firstString(data, "currency", "price_currency")),
 		PDFAvailable:      boolValue(data["is_invoice_generated"]) || firstString(data, "invoice_pdf", "invoice_url", "pdf_url") != "",
+		// The discount Polar applied, so a credit discount is drawn from the
+		// subject's credits once its order exists (ADR-20261104212028).
+		ProviderDiscountID: orderDiscountID(data),
+		DiscountCents:      max(firstNumber(data, "discount_amount"), 0),
 	}
+}
+
+// orderDiscountID is the discount on an order: discount_id, or the nested
+// discount object's id.
+func orderDiscountID(data map[string]any) string {
+	if id := firstString(data, "discount_id"); id != "" {
+		return id
+	}
+	return nestedString(data, "discount", "id")
 }
 
 func invoiceStatus(eventType, providerStatus string) string {

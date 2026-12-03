@@ -19,30 +19,46 @@ var cliTreeVerbs = []string{
 	"replay", "recover", "scale", "park", "wake", "wake-ahead", "restart", "rename", "restore",
 	"exec", "cp", "port-forward", "run", "publish", "send", "deliver", "receive", "peek", "ack",
 	"apply", "check", "verify", "setup", "sync", "connect", "disconnect", "link", "advance",
-	"simulate", "hide", "prune", "reorder", "serve", "call", "complete", "read", "render",
+	"simulate", "hide", "prune", "reorder", "serve", "call", "complete", "read", "render", "respond",
 	"resolve", "audit", "accept", "deploy", "suppress",
 	// Plain verbs today's commands already use with one meaning.
 	"abandon", "activate", "deactivate", "adopt", "allow", "assign", "attach", "detach",
-	"authorize", "bind", "unbind", "rebind", "capture", "clear", "close", "compare", "configure",
+	"authorize", "bind", "unbind", "rebind", "unlink", "capture", "clear", "close", "compare", "configure",
 	"confirm", "copy", "correlate", "diagnose", "dismiss", "download", "upload", "drain", "drop",
-	"enroll", "evaluate", "export", "import", "finalize", "grant", "ignore", "init", "install",
+	"enroll", "evaluate", "export", "import", "finalize", "grant", "ignore", "init", "install", "integrate",
 	"invite", "investigate", "lift", "lock", "merge", "minimize", "onboard", "prepare", "protect",
 	"unprotect", "qualify", "reconcile", "reconnect", "refresh", "rehearse", "reopen", "require",
 	"resize", "resync", "retire", "revoke", "review", "scan", "split", "start", "stop", "subscribe",
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
 	"reset", "pull", "push", "signal", "generate", "void", "draft", "handoff", "end",
-	"open", "fail",
+	"open", "fail", "move",
+	// `bucket sign` mints a signed URL (ADR-20261106114500).
+	"sign",
+	// `postgres query` runs one SQL query (alias `postgres sql`).
+	"query",
+	// `sandbox session fork` starts copies of a paused or running persistent
+	// session (ADR-20261122132055).
+	"fork",
+	// branch: a lazy copy of a project environment (ADR-20261031193635 and the
+	// ADR-20261026145832 glossary); a --branch flag still names a Git branch.
+	"branch",
+	// undo: reverse what an agent changed (ADR-20261112080601).
+	"undo",
+	// deny: refuse a hosted agent run's call (ADR-20261027090016 amendment 2).
+	"deny",
+	// `mcp client group submit` sends the planned calls in a recoverable Task group.
+	"submit",
 }
 
 // A path may end with a noun it lists or shows (`app instances`).
 var cliTreeReadNouns = []string{
-	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap",
+	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",
 	"capabilities", "captures", "catalog", "channels", "codeowners", "completeness", "connections",
 	"controls", "costs", "coverage", "credits", "daily", "declarations", "deliveries",
 	"dependencies", "deployments", "diagnostics", "events", "evidence", "feedback", "forecast",
-	"guardrails", "impact", "incidents", "insights", "keys", "links", "me", "metrics",
+	"guardrails", "impact", "inbox", "incidents", "insights", "keys", "links", "me", "metrics",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
 	"results", "retention", "routes", "runs", "running", "sbom", "stats", "steps", "storage",
@@ -53,15 +69,16 @@ var cliTreeReadNouns = []string{
 
 // Rule 6: hyphens only inside these compound words.
 var cliTreeCompoundWords = []string{
-	"data-api", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
+	"data-api", "secret-group", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
 	"port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
 	"object-lock", "subscription-version", "subscription-retry", "subscription-circuit",
-	"subscription-capacity", "lock-policy", "deploy-token",
+	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
-	"grace-window", "payment-method", "server-key",
+	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
+	"suspend-timeout", "app-wake",
 }
 
 // cliTreeValueWord matches a word that is a value, not a verb: today's
@@ -95,7 +112,8 @@ func TestCliTreePathsFollowNamingRules(t *testing.T) {
 	enableEveryCLIFeature(t)
 	nouns := map[string]bool{}
 	for _, noun := range *main.CliTreeNouns {
-		if strings.HasSuffix(noun.Name, "s") && noun.Name != "postgres" {
+		// postgres and redis are product names, not plurals.
+		if strings.HasSuffix(noun.Name, "s") && noun.Name != "postgres" && noun.Name != "redis" {
 			t.Errorf("noun %q must be singular", noun.Name)
 		}
 		nouns[noun.Name] = true
@@ -176,6 +194,9 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"app list", "apps"},
 		{"app delete api --yes", "apps rm api --yes"},
 		{"app get api", "app api"},
+		// Prod hunt r26: `app show APP` reads like other nouns' show.
+		{"app show api --json", "app api --json"},
+		{"app show", "app show"},
 		{"app update api --ram 512", "app api --ram 512"},
 		{"app scale api --ram 512", "app api scale --ram 512"},
 		{"app api scale --ram 512", "app api scale --ram 512"},
@@ -201,6 +222,8 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"bucket object-lock set GOVERNANCE", "bucket object-lock GOVERNANCE"},
 		{"bucket multipart list", "bucket uploads list"},
 		{"bucket multipart get u1", "bucket uploads status u1"},
+		{"bucket multipart cancel demo b1 u1", "bucket uploads abort demo b1 u1"},
+		{"bucket uploads abort demo b1 u1", "bucket uploads abort demo b1 u1"},
 		{"bucket uploads list", "bucket uploads list"},
 		{"bucket version delete k", "bucket version-delete k"},
 		{"bucket version list", "bucket versions list"},
@@ -212,8 +235,8 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"event backfill create --source s", "events backfill --source s"},
 		{"event recovery update r1", "events recovery-rate r1"},
 		{"event publish --source s", "events publish --source s"},
-		{"automation recovery health --app api", "automations recovery-health --app api"},
-		{"automation failure list --app api", "automations failures --app api"},
+		{"workflow stored recovery health --app api", "stored-workflows recovery-health --app api"},
+		{"workflow stored failure list --app api", "stored-workflows failures --app api"},
 		{"release stages 42", "deploys show 42"},
 		{"release summary 42", "deployment summary 42"},
 		{"release attempt cancel a1", "deploy abort a1"},
@@ -224,8 +247,7 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"alert pagerduty get --app api", "mcp readiness pagerduty get --app api"},
 		{"job lock-policy set exports --file p.json", "operations policy upsert exports --file p.json"},
 		{"admin sites list", "sites list"},
-		{"admin postgres reconcile acct-1", "postgres reconcile acct-1"},
-		{"admin credit --reason x", "admin credit --reason x"},
+		{"admin postgres live", "postgres live"},
 		{"dashboard list", "dashboards list"},
 		{"dashboard", "dashboard"},
 		{"--version", "--version"},
@@ -291,7 +313,7 @@ func TestCliTreeHelpForTodaysCommands(t *testing.T) {
 		{[]string{"env", "--help"}, []string{"set", "unset", "pull", "rollback"}, []string{"create", "clone-status"}},
 		{[]string{"help", "env"}, []string{"set", "push"}, nil},
 		{[]string{"mcp", "--help"}, []string{"serve", "connection", "server", "client"}, []string{"call", "task-get"}},
-		{[]string{"mcp", "client"}, []string{"tools", "call", "status"}, []string{"task-get"}},
+		{[]string{"mcp", "client"}, []string{"tools", "call", "status", "inbox"}, []string{"task-get"}},
 		{[]string{"release", "attempt", "--help"}, []string{"get", "cancel", "retry"}, nil},
 		{[]string{"app", "--help"}, []string{"list", "get", "update", "scale", "health", "listener"}, []string{"tcp", "udp"}},
 		{[]string{"bucket", "--help"}, []string{"multipart", "version", "inventory"}, []string{"uploads", "versions", "reconcile"}},

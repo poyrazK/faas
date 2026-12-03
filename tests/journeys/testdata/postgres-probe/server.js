@@ -4,13 +4,19 @@
 //
 //   POST /notes?env=KEY&body=TEXT  inserts a row, returns {body, at}
 //   GET  /notes?env=KEY            returns {bodies, now}
+//   GET  /roles?role=ROLE          custom roles: {current_user, whoami, rows}
 //   node server.js migrate STEP    runs a release command (see migrations)
 //
 // KEY names the environment variable holding the URL (DATABASE_URL by
 // default). TEXT is [a-z0-9-]{1,40}, so it can be quoted safely; writing the
 // same TEXT again returns the existing row.
+//
+// /notes runs no DDL: a read_write or read_only login cannot change the
+// schema. The release command `migrate create` makes the table through the
+// migration binding first.
 
 import crypto from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import tls from "node:tls";
@@ -204,12 +210,36 @@ async function notes(req, url) {
     if (!/^[a-z0-9-]{1,40}$/.test(body)) return [400, { error: "body must match [a-z0-9-]{1,40}" }];
     // A retried write returns the first attempt's row, so a lost response
     // never adds a second one.
-    const rows = await query(database, `${schema} INSERT INTO journey_notes (body) VALUES ('${body}') ON CONFLICT (body) DO UPDATE SET body = EXCLUDED.body RETURNING body, ${utc("at")};`);
+    const rows = await query(database, `INSERT INTO journey_notes (body) VALUES ('${body}') ON CONFLICT (body) DO UPDATE SET body = EXCLUDED.body RETURNING body, ${utc("at")};`);
     return [200, { body: rows[0][0], at: rows[0][1] }];
   }
-  const rows = await query(database, `${schema} SELECT body, ${utc("clock_timestamp()")} FROM journey_notes ORDER BY id;`);
+  const rows = await query(database, `SELECT body, ${utc("clock_timestamp()")} FROM journey_notes ORDER BY id;`);
   const now = await query(database, `SELECT ${utc("clock_timestamp()")};`);
   return [200, { bodies: rows.map((row) => row[0]), now: now[0][0] }];
+}
+
+// rolesSchema is TestPostgresCustomRoles's migration, run after the journey
+// declared journey_user and journey_admin (BYPASSRLS, a member of
+// journey_user): a table only journey_user's policy opens, two rows, and a
+// function the runtime roles call (ADR-20261123112326).
+const rolesSchema = `CREATE TABLE IF NOT EXISTS journey_rls (id bigserial PRIMARY KEY, owner text NOT NULL);
+ALTER TABLE journey_rls ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS journey_own ON journey_rls;
+CREATE POLICY journey_own ON journey_rls TO journey_user USING (owner = current_setting('journey.user', true));
+GRANT SELECT ON journey_rls TO journey_user;
+CREATE OR REPLACE FUNCTION journey_whoami() RETURNS text LANGUAGE sql AS 'SELECT current_user::text';
+INSERT INTO journey_rls (owner) SELECT o FROM unnest(ARRAY['alice', 'bob']) AS o WHERE NOT EXISTS (SELECT 1 FROM journey_rls);`;
+
+// roles reads journey_rls as user alice through DATABASE_URL: as the role
+// the login starts as, or after SET LOCAL ROLE to one of the journey's roles.
+async function roles(url) {
+  const role = url.searchParams.get("role") || "";
+  if (!["", "journey_user", "journey_admin"].includes(role)) return [400, { error: "role must be journey_user or journey_admin" }];
+  const database = process.env.DATABASE_URL;
+  if (!database) return [503, { error: "DATABASE_URL is not set" }];
+  const setRole = role ? `SET LOCAL ROLE ${role}; ` : "";
+  const rows = await query(database, `BEGIN; ${setRole}SELECT set_config('journey.user', 'alice', true); SELECT current_user::text, journey_whoami(), (SELECT count(*) FROM journey_rls)::text; COMMIT;`);
+  return [200, { current_user: rows[0][0], whoami: rows[0][1], rows: Number(rows[0][2]) }];
 }
 
 // migrations are the database rollback journey's release commands
@@ -217,8 +247,18 @@ async function notes(req, url) {
 // binding, MIGRATION_DATABASE_URL, which only the release task receives.
 const migrations = {
   create: schema,
+  "masked-source": `${schema}
+    CREATE TABLE IF NOT EXISTS journey_people (id bigint PRIMARY KEY, email text NOT NULL UNIQUE);
+    INSERT INTO journey_people VALUES (1, 'person@production.invalid') ON CONFLICT DO NOTHING;`,
+  "masked-preview": `${schema}
+    DO $$ BEGIN
+      IF (SELECT count(*) FROM journey_people WHERE email LIKE '%@example.test') <> 1
+        OR EXISTS (SELECT FROM journey_people WHERE email = 'person@production.invalid')
+      THEN RAISE EXCEPTION 'expected validated masked fixture'; END IF;
+    END $$;`,
   // The bad migration the journey rolls back: it deletes every row.
   wipe: `${schema} DELETE FROM journey_notes;`,
+  roles: rolesSchema,
 };
 
 async function migrate(step) {
@@ -242,13 +282,15 @@ function serve() {
   http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://probe");
     let status = 200, payload = { ok: true };
-    if (url.pathname === "/notes") {
+    if (url.pathname === "/notes" || url.pathname === "/roles") {
       try {
-        [status, payload] = await notes(req, url);
+        [status, payload] = url.pathname === "/notes" ? await notes(req, url) : await roles(url);
       } catch (err) {
         status = 502;
         payload = { error: err.message, code: err.code || "" };
       }
+    } else if (url.pathname === "/fixture-revision" && existsSync("preview-revision.txt")) {
+      payload = { revision: readFileSync("preview-revision.txt", "utf8").trim() };
     } else if (url.pathname !== "/" && url.pathname !== "/healthz") {
       status = 404;
       payload = { error: "not found" };

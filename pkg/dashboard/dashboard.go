@@ -77,11 +77,14 @@ type AccountView struct {
 	AppCount                   int
 	EmailVerified              bool
 	EmailVerificationGraceEnds string
-	DeployRateUsed             int
-	DeployRateLimit            int
-	DeployRateRemaining        int
-	DeployRateResetsAt         string
-	DeployRateResetsLabel      string
+	// LegalNotice is a pending legal change (pkg/legal ChangeNotice),
+	// shown in the account banner until it takes effect.
+	LegalNotice           string
+	DeployRateUsed        int
+	DeployRateLimit       int
+	DeployRateRemaining   int
+	DeployRateResetsAt    string
+	DeployRateResetsLabel string
 }
 
 // DPAView is the page-specific payload for the dashboard DPA route
@@ -108,14 +111,21 @@ type MFAChallengeData struct {
 	// Next is where a passed challenge continues (already validated as a
 	// same-origin dashboard or CLI-approval path).
 	Next string
+	// OfferRemember shows "Remember this browser" at the sign-in check.
+	OfferRemember bool
 }
 
 // IndexData is the /dashboard/ overview payload.
 type IndexData struct {
+	RunPipelines       bool
 	DeployedAppCount   int
 	DeveloperAppCount  int
 	DeveloperAppsLimit int
 	Plan               string
+	// Attention counts account restrictions that need the customer's
+	// action; the overview links to /dashboard/account/health when it is
+	// non-zero (ADR-20261112210000).
+	Attention int
 }
 
 // ProjectsData backs the durable project lifecycle list and detail pages.
@@ -683,6 +693,7 @@ type AppInstancesData struct {
 // and queues page. Jobs, runs, and async invocation history are account-scoped;
 // queue sections are app-scoped and include bounded pending/dead-letter samples.
 type JobsQueuesData struct {
+	RunPipelines            bool
 	Jobs                    []JobPageItem
 	Runs                    []JobRunPageItem
 	Queues                  []QueuePageItem
@@ -807,6 +818,9 @@ type LogDrainPageItem struct {
 	LastFailureAt           string
 	LastError               string
 	UpdatedAt               string
+	AnalyticsComplete       bool
+	AnalyticsFrom           string
+	AnalyticsTo             string
 	AnalyticsAvailable      bool
 	AnalyticsDelivered      int64
 	AnalyticsFailed         int64
@@ -1042,6 +1056,9 @@ type AppEdgeRulesData struct {
 	RecipeAlerts bool
 	// Suggestions recommends recipes from the app's own traffic (ADR-20261020105000).
 	Suggestions []EdgeRuleSuggestionView
+	// WAFPromotions offers block for WAF rules whose review is clean
+	// (ADR-20261020105000 amendment 2).
+	WAFPromotions []EdgeWAFPromotionView
 	// Hosts lists the hostnames the app serves and how many enabled rules
 	// apply to each (ADR-1191), so an uncovered custom domain stands out.
 	Hosts []EdgeRuleHostCoverage
@@ -1126,6 +1143,9 @@ type EdgeWAFReviewView struct {
 	Reason           string
 	ExampleRequestID string
 	Excluded         bool
+	// CanExclude shows the Exclude button: likely false positives only
+	// (ADR-831 amendment 25).
+	CanExclude bool
 }
 
 // EdgeRuleEventsPageData is the filterable security-events table (ADR-964).
@@ -2424,6 +2444,7 @@ type AppMetricsView struct {
 // request analytics API. It deliberately mirrors only aggregate fields;
 // request IDs and trace data belong to the debugger surface.
 type RequestAnalyticsView struct {
+	Omitted               []string
 	GroupBy               string
 	Since                 string
 	From                  string
@@ -2796,6 +2817,10 @@ type DebugCoverageView struct {
 	GuestEvidence       DebugCoverageSignalView
 	OldestTelemetryAt   string
 	LatestTelemetryAt   string
+	// RequestsNotRetained is the requests analytics counted that the
+	// debugger did not keep; 0 when none or unknown (ADR-127 amendment
+	// 2026-11-05).
+	RequestsNotRetained int64
 }
 
 type DebugCoverageSignalView struct {
@@ -3429,7 +3454,9 @@ type UpgradeOption struct {
 // (mirrors the account delete confirmation) instead of sharing the
 // billing page with the spend-cap form.
 type UpgradeData struct {
-	CurrentPlan string
+	CurrentPlan              string
+	SalespersonCodeAvailable bool
+	ExistingReferralCode     string
 	// Target is nil when ?plan= is missing or not an eligible upgrade;
 	// the template then renders Options as a chooser.
 	Target  *UpgradeOption
@@ -3545,7 +3572,9 @@ type APIKeyItem struct {
 
 // AccountData is the /dashboard/account page payload.
 type AccountData struct {
-	Keys []APIKeyItem
+	ReferralsEnabled bool
+	SalesEnabled     bool
+	Keys             []APIKeyItem
 	// KeyDeleteConfirmToken is shared by the account page's key-revoke
 	// forms. Its sidecar uses a dedicated cookie name so it can coexist
 	// with the account-delete and GitHub-connect CSRF tokens rendered on
@@ -3585,6 +3614,42 @@ type AccountData struct {
 	// a dedicated cookie name because the account page renders several
 	// independently action-bound forms at once.
 	PlanConfirmToken string
+	// VerifyResendConfirmToken backs the "send a new verification link"
+	// form shown while the account's address is unverified.
+	VerifyResendConfirmToken string
+	// EmailChangeConfirmToken backs the change-sign-in-email form;
+	// EmailChangeNeedsPassword asks for the current password when the
+	// account has one and no second factor.
+	EmailChangeConfirmToken  string
+	EmailChangeNeedsPassword bool
+	// DisplayName and DisplayNameConfirmToken back the profile name form.
+	DisplayName             string
+	DisplayNameConfirmToken string
+	// Sessions lists signed-in browsers; SessionRevokeConfirmToken backs
+	// their "Sign out" buttons.
+	Sessions []AccountSessionRow
+	// Activity is the newest security activity; MoreActivity says the
+	// CLI or API has older rows (gregale account activity list).
+	Activity                  []AccountActivityRow
+	MoreActivity              bool
+	SessionRevokeConfirmToken string
+	// Providers lists linked Google/GitHub sign-ins; HasPassword and
+	// ProviderUnlinkConfirmToken back their "Remove" buttons.
+	Providers                  []AccountProviderRow
+	HasPassword                bool
+	MFAEnabled                 bool
+	ProviderUnlinkConfirmToken string
+	// LinkProviders are the enabled providers not yet linked. Linking
+	// signs in with the provider from this signed-in browser and attaches
+	// the identity to this account whatever its email; it is the only way
+	// to link one the owner removed. ProviderLinkConfirmToken backs the
+	// forms.
+	LinkProviders            []AccountLinkOption
+	ProviderLinkConfirmToken string
+	// TrustedBrowsers are the browsers that skip the authenticator check
+	// at sign-in; TrustedBrowserForgetToken backs the Forget forms.
+	TrustedBrowsers           []AccountTrustedBrowserRow
+	TrustedBrowserForgetToken string
 	// FlashSurface holds "scheduled for deletion" / "restored" banners
 	// the dashboard reads from ?deleted=1 / ?restored=1 in the URL.
 	// Kept here (not Page.Flash) so the danger-zone partial stays a
@@ -3612,6 +3677,47 @@ type AccountData struct {
 	// window-selector nav; AsOf is the pre-formatted
 	// timestamp.
 	SLODuration views.SLOStamp
+}
+
+// AccountSessionRow is one signed-in browser on the account page.
+type AccountSessionRow struct {
+	ID        string
+	IssuedAt  string
+	IssuedIP  string
+	IssuedUA  string
+	LastSeen  string
+	IsCurrent bool
+}
+
+// AccountTrustedBrowserRow is one remembered browser on the account page.
+type AccountTrustedBrowserRow struct {
+	ID         string
+	Browser    string
+	IP         string
+	Remembered string
+	LastUsed   string
+	Expires    string
+}
+
+// AccountActivityRow is one security event on the account page.
+type AccountActivityRow struct {
+	At      string
+	Summary string
+	IP      string
+	Detail  string
+}
+
+// AccountLinkOption is one "Link" button on the account page.
+type AccountLinkOption struct {
+	Provider string // "google"
+	Name     string // "Google"
+}
+
+// AccountProviderRow is one linked Google or GitHub sign-in.
+type AccountProviderRow struct {
+	Provider string
+	Email    string
+	LinkedAt string
 }
 
 // ManagedPostgresData is the customer-facing database overview payload.
@@ -3647,6 +3753,8 @@ type ManagedPostgresDatabaseItem struct {
 	ScaleToZero          bool
 	StorageLimitBytes    int64
 	StorageLimitLabel    string
+	StorageWarning       string
+	StorageAlerts        []api.ManagedPostgresStorageAlert
 	RestoreWindowSeconds int64
 	State                string
 	LastErrorCode        string
@@ -3693,6 +3801,10 @@ type ManagedPostgresBindingItem struct {
 type AuthCapabilitiesView struct {
 	GoogleEnabled bool
 	GitHubEnabled bool
+	// TermsPublished shows the "by continuing you agree" notice linking
+	// /terms and /privacy (pkg/legal). Continuing with Google or GitHub
+	// creates an account, which records the Terms version it accepted.
+	TermsPublished bool
 }
 
 // AdminData carries operator-only repair health and durable TLS cutover state.
@@ -3902,7 +4014,7 @@ type StatelessDenylistEntry struct {
 	Hint string
 }
 
-// StatelessClosedPath is one path the guest-init fanotify advisory
+// StatelessClosedPath is one path the guest-init stateless advisory
 // watches. Severity is "high" for /data, /db, and the well-known
 // stateful daemon data dirs the customer is most likely to trip
 // (postgres, mysql); "warn" for the rest. Mirrors
@@ -4081,7 +4193,32 @@ type OrgDetailData struct {
 	ActivityNextURL    string
 	ActivityError      string
 	CallersRole        string
-	Error              string
+	// MultipleOwners shows Add as owner next to members
+	// (org_multiple_owners, ADR-20261201201442).
+	MultipleOwners bool
+	// RemovableOwners shows Remove as owner next to owners; it needs
+	// MultipleOwners and a second owner, since the last owner stays.
+	RemovableOwners bool
+	Error           string
+	// GitHub is the company's own GitHub installations (ADR-20261110200000).
+	GitHub *OrgGitHubSection
+}
+
+// OrgGitHubSection is the organization page's GitHub panel.
+type OrgGitHubSection struct {
+	Installations   []OrgGitHubInstallItem
+	CanManage       bool   // owner or admin: connect and disconnect
+	Unavailable     string // why the organization cannot own an installation
+	Error           string
+	ConnectToken    string
+	DisconnectToken string
+}
+
+// OrgGitHubInstallItem is one installation the company owns.
+type OrgGitHubInstallItem struct {
+	ID          int64
+	ConnectedBy string
+	ConnectedAt string
 }
 
 // OrgActivityItem is one safe, display-ready row in the organization
@@ -4106,6 +4243,17 @@ type EdgeRuleSuggestionView struct {
 	// Alternative is a softer recipe for the same observation, such as a
 	// challenge instead of a rate limit (ADR-831 amendment 7).
 	Alternative *EdgeRuleSuggestionView
+}
+
+// EdgeWAFPromotionView offers to switch one WAF rule whose review is clean
+// to block (ADR-20261020105000 amendment 2). LowersParanoia: block runs at
+// paranoia level 1.
+type EdgeWAFPromotionView struct {
+	RuleID         string
+	Name           string
+	Mode           string
+	Reason         string
+	LowersParanoia bool
 }
 
 // EdgeRuleSuggestionField is one pre-filled recipe parameter.

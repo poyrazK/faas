@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // kind=waf modes (ADR-831). Every mode samples requests off the request path
@@ -42,6 +43,11 @@ type EdgeRuleWAFAction struct {
 	// Larger and streaming bodies are inspected up to this prefix only.
 	// Zero applies EdgeWAFDefaultInspectBodyBytes.
 	InspectBodyBytes int `json:"inspect_body_bytes,omitempty"`
+	// GraphQLPaths are request paths served by a GraphQL endpoint, besides
+	// /graphql and /api/graphql: checks there score a GraphQL request's
+	// values, not its query text (ADR-831 amendment 26). Exact decoded
+	// paths; trailing slashes are ignored.
+	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
 
 // Validate applies the ADR-831 defaults and bounds, mutating the receiver so
@@ -86,7 +92,50 @@ func (a *EdgeRuleWAFAction) Validate() *Problem {
 			"waf action: inspect_body_bytes must be in 1..%d (got %d)",
 			MaxEdgeWAFInspectBodyBytes, a.InspectBodyBytes))
 	}
+	if p := a.validateGraphQLPaths(); p != nil {
+		return p
+	}
 	return a.validateExclusions()
+}
+
+func (a *EdgeRuleWAFAction) validateGraphQLPaths() *Problem {
+	if len(a.GraphQLPaths) > MaxEdgeWAFGraphQLPaths {
+		return ErrValidation(fmt.Sprintf(
+			"waf action: graphql_paths holds at most %d paths (got %d)", MaxEdgeWAFGraphQLPaths, len(a.GraphQLPaths)))
+	}
+	for i, p := range a.GraphQLPaths {
+		if !strings.HasPrefix(p, "/") || len(p) > MaxEdgeWAFGraphQLPathBytes || strings.ContainsAny(p, "?#*%") ||
+			strings.ContainsFunc(p, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+			return ErrValidation(fmt.Sprintf(
+				"waf action: graphql_paths entry %q must be an exact decoded path starting with / (no query, fragment, wildcard, %%-escape or white space), at most %d bytes",
+				p, MaxEdgeWAFGraphQLPathBytes))
+		}
+		a.GraphQLPaths[i] = edgeWAFGraphQLPathKey(p)
+	}
+	slices.Sort(a.GraphQLPaths)
+	a.GraphQLPaths = slices.Compact(a.GraphQLPaths)
+	return nil
+}
+
+// EdgeWAFGraphQLDefaultPaths are the paths a kind=waf rule treats as a
+// GraphQL endpoint without graphql_paths (ADR-831 amendment 26).
+var EdgeWAFGraphQLDefaultPaths = []string{"/graphql", "/api/graphql"}
+
+// EdgeWAFGraphQLPath reports whether a request to path reaches a GraphQL
+// endpoint: one of EdgeWAFGraphQLDefaultPaths or of the rule's
+// graphql_paths. A trailing slash is ignored.
+func EdgeWAFGraphQLPath(path string, configured []string) bool {
+	key := edgeWAFGraphQLPathKey(path)
+	return slices.Contains(EdgeWAFGraphQLDefaultPaths, key) || slices.Contains(configured, key)
+}
+
+func edgeWAFGraphQLPathKey(p string) string {
+	// Requests reach the gateway's rules normalized (dot segments resolved,
+	// duplicate slashes collapsed); configured paths are compared that way.
+	if k := strings.TrimRight(NormalizeEdgeRequestPath(p), "/"); k != "" {
+		return k
+	}
+	return "/"
 }
 
 func (a *EdgeRuleWAFAction) validateExclusions() *Problem {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -139,11 +140,16 @@ func (m *MemStore) ListRunnableSyntheticChecks(_ context.Context) ([]RunnableSyn
 	var out []RunnableSyntheticCheck
 	for appID, checks := range m.syntheticChecks {
 		app, ok := m.apps[appID]
-		if !ok || app.Status == AppDeleted {
+		if !ok || app.Status == AppDeleted || api.NormalizeAppVisibility(app.Visibility) == api.AppVisibilityInternal {
 			continue
 		}
+		baseline := m.appProtectionObjects[appID][AppProtectionHealthCheck]
 		for _, c := range checks {
 			if !c.Enabled {
+				continue
+			}
+			if baseline.Status == AppProtectionObjectCreated && baseline.ObjectID == c.ID {
+				// Probed by apid, unbilled (ADR-20261116120000 §3).
 				continue
 			}
 			r := RunnableSyntheticCheck{SyntheticCheck: c, AppSlug: app.Slug}

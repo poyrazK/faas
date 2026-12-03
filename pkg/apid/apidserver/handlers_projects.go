@@ -61,6 +61,19 @@ func (s *server) getProject(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, problem)
 		return
 	}
+	if r.URL.Query().Get("include_rollback") == "true" {
+		store, ok := s.store.(state.ProjectDeployRollbackStore)
+		if !ok {
+			api.WriteProblem(w, api.ErrCapacity("project deployment membership is unavailable"))
+			return
+		}
+		batch, err := store.LatestProjectRollbackBatch(r.Context(), project.AccountID, project.ID)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read project deployment membership"))
+			return
+		}
+		response.RollbackBatch = batch
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -80,8 +93,11 @@ func (s *server) updateProject(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 
-	if _, shared := projectaccess.From(r.Context()); shared && req.RepoFullName != nil && strings.TrimSpace(*req.RepoFullName) != "" {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Repository ownership migration required", "organization GitHub installation binding is not available on shared project updates"))
+	// A company project's repository resolves through its organization's
+	// installations only (ADR-20261110200000).
+	installOwner, problem := s.projectInstallOwner(r.Context(), acct, project)
+	if problem != nil && req.RepoFullName != nil && strings.TrimSpace(*req.RepoFullName) != "" {
+		api.WriteProblem(w, problem)
 		return
 	}
 	repo, branch, installID := project.RepoFullName, project.ProductionBranch, project.InstallID
@@ -104,7 +120,7 @@ func (s *server) updateProject(w http.ResponseWriter, r *http.Request, acct stat
 				return
 			}
 			if repo != project.RepoFullName || installID == 0 {
-				resolved, problem := s.resolveRepositoryInstallation(r.Context(), acct.ID, repo)
+				resolved, problem := s.resolveRepositoryInstallation(r.Context(), installOwner, repo)
 				if problem != nil {
 					api.WriteProblem(w, problem)
 					return
@@ -114,7 +130,7 @@ func (s *server) updateProject(w http.ResponseWriter, r *http.Request, acct stat
 		}
 	}
 
-	updated, err := s.store.UpdateProjectBinding(r.Context(), acct.ID, project.ID, repo, branch, installID)
+	updated, err := s.store.UpdateProjectBinding(r.Context(), project.AccountID, project.ID, repo, branch, installID)
 	if err != nil {
 		switch {
 		case errors.Is(err, state.ErrNotFound):
@@ -220,6 +236,12 @@ func (s *server) deleteProject(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, problem)
 		return
 	}
+	if r.URL.Query().Get(projectDetachServicesParam) != "true" {
+		if problem := s.projectServiceCallsProblem(r, acct, project); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	checked, ok := s.store.(state.CheckedProjectDeleteStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("guarded project deletion is unavailable"))
@@ -293,6 +315,9 @@ func (s *server) projectResponse(r *http.Request, acct state.Account, project st
 		if deployErr == nil {
 			workload.DeploymentStatus = string(deployment.Status)
 			workload.RolloutState = deployment.RolloutState
+			if deployment.Status == state.DeployLive {
+				workload.TrafficPercent = deployment.TrafficPercent
+			}
 			if deployment.BuildID != "" {
 				if build, buildErr := s.store.BuildByID(r.Context(), deployment.BuildID); buildErr == nil {
 					workload.BuildStatus = string(build.Status)
@@ -390,8 +415,18 @@ func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, problem)
 		return
 	}
+	if req.FromEnvironment != "" {
+		if problem := s.protectedEnvironmentChangeProblem(r, acct, project.ID, req.FromEnvironment, "copy a protected project environment"); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	if req.Full {
 		api.WriteProblem(w, s.fullProjectEnvironmentCloneProblem(r, acct, project))
+		return
+	}
+	commitBudget, answered := s.chargeEnvironmentClone(w, r, acct, project, req.FromEnvironment, false)
+	if answered {
 		return
 	}
 	environment, clone, err := s.persistProjectEnvironment(r, acct, project, req)
@@ -399,6 +434,7 @@ func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request
 		writeCreateProjectEnvironmentError(w, project.Slug, req, acct, err)
 		return
 	}
+	commitBudget()
 	s.audit.Emit(r.Context(), "project.environment.created", &acct.ID, map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug,
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
@@ -548,6 +584,9 @@ func (s *server) persistProjectEnvironment(r *http.Request, acct state.Account, 
 func writeCreateProjectEnvironmentError(w http.ResponseWriter, projectSlug string, req api.CreateProjectEnvironmentRequest, acct state.Account, err error) {
 	var quota *state.ProjectEnvironmentCloneQuotaError
 	switch {
+	case errors.Is(err, state.ErrProjectEnvironmentCleanupPending):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "environment_cleanup_pending", "Environment cleanup in progress",
+			"Managed resources from the previous environment are still being removed. Retry after cleanup finishes."))
 	case errors.Is(err, errProjectEnvironmentCloneCleanup):
 		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Clone cleanup incomplete",
 			"resource cleanup could not be confirmed; the target environment may exist. Inspect it before retrying."))
@@ -613,6 +652,15 @@ func (s *server) updateProjectEnvironment(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, projectEnvironmentResponse(environment))
 }
 
+// logEnvironmentDeleteFailure records why an environment delete answered 503;
+// Hunt 32 H32-36 saw "could not delete project environment" with no log
+// line to explain it.
+func (s *server) logEnvironmentDeleteFailure(projectID, environmentSlug, step string, err error) {
+	if s.log != nil {
+		s.log.Error("project environment delete failed", "project_id", projectID, "environment", environmentSlug, "step", step, "err", err)
+	}
+}
+
 func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	project, ok := s.loadProject(w, r, acct)
 	if !ok {
@@ -624,12 +672,23 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 		if errors.Is(err, state.ErrNotFound) {
 			api.WriteProblem(w, projectEnvironmentNotFound(project.Slug, environmentSlug))
 		} else {
+			s.logEnvironmentDeleteFailure(project.ID, environmentSlug, "load environment", err)
 			api.WriteProblem(w, api.ErrCapacity("could not load project environment"))
 		}
 		return
 	}
+	// ADR-20261031193635: a branch retires its own deployments on delete.
+	if s.deleteProjectEnvironmentBranch(w, r, acct, project, environment) {
+		return
+	}
+	retire := r.URL.Query().Get("retire_deployments") == "true"
+	if retire {
+		// Prod hunt r89: the caller confirmed tearing the environment down.
+		r = r.WithContext(state.WithEnvironmentDeleteRetiresDeployments(r.Context()))
+	}
 	resourceCleanup, err := s.planProjectEnvironmentManagedResourceCleanup(r.Context(), acct, project, environmentSlug)
 	if err != nil {
+		s.logEnvironmentDeleteFailure(project.ID, environmentSlug, "inspect managed resources", err)
 		if errors.Is(err, managedpostgres.ErrUnavailable) || errors.Is(err, managedpostgres.ErrConflict) ||
 			errors.Is(err, managedpostgres.ErrNotFound) {
 			api.WriteProblem(w, managedPostgresManifestProblem(err, "managed resources could not be inspected; the environment was not deleted"))
@@ -665,11 +724,13 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 		case errors.Is(err, state.ErrInvocationEnvironmentWorkIsolation):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, "environment_work_ownership_conflict",
 				"Environment work ownership conflict", "work ownership is inconsistent; the environment was not deleted"))
+		case errors.Is(err, state.ErrProjectEnvironmentBranchChildren):
+			api.WriteProblem(w, environmentHasBranchesProblem(environmentSlug))
 		case errors.Is(err, state.ErrConflict):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-				"Project environment cannot be deleted",
-				"only unprotected, non-production environments without live releases can be deleted"))
+				"Project environment cannot be deleted", environmentDeleteConflictDetail(retire)))
 		default:
+			s.logEnvironmentDeleteFailure(project.ID, environmentSlug, "delete environment", err)
 			api.WriteProblem(w, api.ErrCapacity("could not delete project environment"))
 		}
 		return
@@ -677,6 +738,7 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 	s.audit.Emit(r.Context(), "project.environment.deleted", &acct.ID, map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug,
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
+		"retired_deployments": retire,
 	})
 	if cleanupJob.ID != "" {
 		cleanupErr := s.cleanupProjectEnvironmentManagedResourcePayload(context.WithoutCancel(r.Context()), acct, cleanupJob.Resources)
@@ -715,4 +777,14 @@ func projectEnvironmentResponse(environment state.ProjectEnvironment) api.Projec
 func projectEnvironmentNotFound(projectSlug, environmentSlug string) *api.Problem {
 	return api.NewProblem(http.StatusNotFound, api.CodeNotFound,
 		"Project environment not found", "no environment "+environmentSlug+" exists in project "+projectSlug)
+}
+
+// environmentDeleteConflictDetail names the way through a refused delete: a
+// live deployment is retired by confirming the teardown.
+func environmentDeleteConflictDetail(retired bool) string {
+	if retired {
+		return "only unprotected, non-production environments can be deleted"
+	}
+	return "only unprotected, non-production environments without live or in-progress deployments can be deleted; " +
+		"to stop and remove the environment's deployments with it, repeat with retire_deployments=true (CLI: --yes)"
 }

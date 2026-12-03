@@ -17,7 +17,7 @@
 // Auth: header "Auth-API-Token: <token>".
 //
 // Why hand-rolled (rather than depending on libdns-hetzner): libdns-hetzner
-// exists but pulls go modules whose go.mod pins an older Go than our 1.26.10
+// exists but pulls go modules whose go.mod pins an older Go than our 1.26.11
 // toolchain — a Hetzner-specific implementation against the documented JSON
 // surface is small, dependency-free, and easy to test against an httptest
 // stub.
@@ -203,7 +203,7 @@ func (p *HetznerDNSProvider) do(ctx context.Context, method, path string, body a
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Auth-API-Token", p.token)
+	req.Header.Set("Auth-Api-Token", p.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

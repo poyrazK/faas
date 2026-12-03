@@ -9,9 +9,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.problem import Problem
-from ...models.release_event_routing_receipt_evidence import (
-    ReleaseEventRoutingReceiptEvidence,
-)
+from ...models.release_event_routing_receipt_evidence import ReleaseEventRoutingReceiptEvidence
 from ...types import UNSET, Response, Unset
 
 

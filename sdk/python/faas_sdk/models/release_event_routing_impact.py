@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -15,9 +15,7 @@ from ..models.release_event_routing_impact_coverage import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.release_event_routing_impact_finding import (
-        ReleaseEventRoutingImpactFinding,
-    )
+    from ..models.release_event_routing_impact_finding import ReleaseEventRoutingImpactFinding
 
 
 T = TypeVar("T", bound="ReleaseEventRoutingImpact")
@@ -110,10 +108,8 @@ class ReleaseEventRoutingImpact:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
-        from ..models.release_event_routing_impact_finding import (
-            ReleaseEventRoutingImpactFinding,
-        )
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.release_event_routing_impact_finding import ReleaseEventRoutingImpactFinding
 
         d = dict(src_dict)
         incident_id = UUID(d.pop("incident_id"))

@@ -91,6 +91,8 @@ import (
 //
 // Fields are exported for test consumption: H.APIDURL, H.GatewayURL, H.Pool.
 type Harness struct {
+	// grants is the store-grants world (StorageGrantsEnv), nil when off.
+	grants     *storageGrants
 	T          *testing.T
 	Pool       *pgxpool.Pool
 	TmpDir     string
@@ -177,6 +179,8 @@ type Harness struct {
 	scheddEnv        []string
 	scheddConfigPath string
 	vmmdLaunchEnv    []string
+	// vmmdConfigPath is the vmmd.toml the harness wrote.
+	vmmdConfigPath string
 	// vmmdJournalDir is vmmd's resource journal directory.
 	vmmdJournalDir string
 	// nativeRuntimeSnapshotRoot is vmmd's private tree for native runtime
@@ -301,6 +305,11 @@ func StartWithAPIDEnv(t *testing.T, pool *pgxpool.Pool, which Which, apidOnlyEnv
 	// See e2eMigrationTarget for the head value and the bump rationale.
 	pgtest.WaitForMigration(t, pool, e2eMigrationTarget, 30*time.Second)
 
+	if StorageGrantsRequested() {
+		h.startStorageGrants(t, bin, dbURL)
+		t.Cleanup(func() { h.checkStorageGrants(t) })
+	}
+
 	// apid's rollback precheck verifies the signatures schedd does, so it
 	// gets the same key when schedd runs. This only writes the key: schedd
 	// itself still starts after vmmd (TestStart_BootsVMMDBeforeSchedd).
@@ -388,6 +397,11 @@ failure_report_dir = %q
 				h.nativeRuntimeSnapshotRoot = snapshots
 				cfg += fmt.Sprintf("native_runtime_capture = true\nnative_runtime_snapshot_root = %q\n", snapshots)
 			}
+			if os.Getenv("GREGALE_GITOPS_NATIVE_ACCEPTANCE") == "1" {
+				// The native GitOps journey is the qualification capture
+				// acceptance (ADR 20261023093000).
+				cfg += "native_qualification_capture = true\n"
+			}
 		}
 		if which&VMMDMetrics != 0 {
 			addr := freeTCPAddr(t)
@@ -402,6 +416,7 @@ failure_report_dir = %q
 			t.Fatalf("e2etest: write vmmd.toml: %v", err)
 		}
 		env := append(vmmdEnv(dbURL, cfgPath, h.ScheddSock), extraEnv...)
+		h.vmmdConfigPath = cfgPath
 		h.vmmdLaunchEnv = append([]string(nil), env...)
 		h.procs = append(h.procs, startProc(t, bin, "vmmd", env))
 		// vmmd reconciles netns, jails and its journal before it listens;
@@ -423,6 +438,11 @@ failure_report_dir = %q
 			"FAAS_SIGN_PUB="+signPubPath,
 			h.nativeRuntimeSnapshotEnv(tmp),
 		)
+		if h.grants != nil {
+			// The control plane decides the nodes' deferred deletes and
+			// sweeps jobs/ and sources/ (ADR-20261117190000).
+			env = append(env, "FAAS_SCHEDD_OBJECT_GC=1")
+		}
 		env = append(env, extraEnv...)
 		h.scheddConfigPath = cfgPath
 		h.scheddEnv = append([]string(nil), env...)
@@ -495,6 +515,7 @@ failure_report_dir = %q
 		if dbr := os.Getenv("FAAS_TEST_DEPLOY_BASE_REF"); dbr != "" {
 			env = append(env, "FAAS_TEST_DEPLOY_BASE_REF="+dbr)
 		}
+		env = append(env, h.StorageGrantsComputeEnv()...)
 		env = append(env, extraEnv...)
 		h.procs = append(h.procs, startProc(t, bin, "builderd", env))
 		h.BuilderdCfg = cfgPath
@@ -847,6 +868,11 @@ const e2eMigrationTarget = 416
 // only needs apid, no schedd/vmmd).
 func StartWithEnv(t *testing.T, pool *pgxpool.Pool, which Which, extraEnv []string) *Harness {
 	t.Helper()
+	if StorageGrantsRequested() {
+		// Only StartWithAPIDEnv wires the grant world; running keyed here
+		// would pass the storage-grants lane without testing grants.
+		t.Fatalf("e2etest: %s=1 needs a test started with StartWithAPIDEnv (StartWithEnv does not support storage grants)", StorageGrantsEnv)
+	}
 	tmp := harnessTempDir(t)
 	// Shared, built-once daemon binaries — see EnsureSharedBinaries.
 	bin := buildBinaries(t)
@@ -1151,7 +1177,9 @@ metrics_addr = %q
 // extraEnv is appended last so a test can inject extra knobs (none
 // today; mirrors startMeterd's signature).
 func gatewaydConfig(addr, controlAddr, apidLoopback string, guestDNS bool) string {
-	config := fmt.Sprintf("public_addr=%q\ncontrol_addr=%q\napid_loopback=%q\n", addr, controlAddr, apidLoopback)
+	// control_service_proxy: service e2e tests call /v1/internal/services/
+	// on the loopback control listener with a chosen caller app. Test-only.
+	config := fmt.Sprintf("public_addr=%q\ncontrol_addr=%q\napid_loopback=%q\ncontrol_service_proxy=true\n", addr, controlAddr, apidLoopback)
 	if guestDNS {
 		// Keep the single-host acceptance bridge aligned with VMMD's default.
 		// This listener also enables the production DNS server on port 53.
@@ -1306,7 +1334,7 @@ func (h *Harness) startAdditionalGatewayWithControl(nodeName string, extraEnv ..
 		t.Fatalf("e2etest: create additional gateway socket dir: %v", err)
 	}
 	configPath := filepath.Join(dir, "gatewayd.toml")
-	config := fmt.Sprintf("public_addr=%q\ncontrol_addr=%q\napid_loopback=%q\n", publicAddr, controlAddr, h.APIDURL)
+	config := fmt.Sprintf("public_addr=%q\ncontrol_addr=%q\napid_loopback=%q\ncontrol_service_proxy=true\n", publicAddr, controlAddr, h.APIDURL)
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatalf("e2etest: write additional gateway config: %v", err)
 	}
@@ -1542,6 +1570,14 @@ func testEnvCommon(dbURL string) []string {
 		// Tests for the writer opt in with a per-test socket path.
 		"FAAS_OTEL_SPANS_WRITER_ENABLED=false",
 		"FAAS_REQUEST_TELEMETRY_ENABLED=false",
+		// apid's domain doctor (on by default) probes real DNS every 30 s
+		// and revokes a verified custom domain as dns_drifted after two
+		// mismatches. Tests seed verified domains with no DNS
+		// (seedRouteSubstitute), so a test running past about a minute had
+		// its hosts turn into 404s mid-run. A test of the doctor passes
+		// FAAS_DOMAIN_DOCTOR_ENABLED=true in its extra env; the last value
+		// wins (os/exec keeps the last duplicate).
+		"FAAS_DOMAIN_DOCTOR_ENABLED=false",
 		// ADR-115 D5 / PR #1191 C2: pkg/mail/factory refuses to boot
 		// when FAAS_MAIL_TRANSPORT is unset on a non-dev box. Every
 		// e2e boot is a dev box for this purpose; without the
@@ -1574,6 +1610,9 @@ func testEnvCommon(dbURL string) []string {
 		"FAAS_PADDLE_WEBHOOK_SECRET=whk_test_e2e_placeholder",
 	}
 	env = append(env, forwardedStorageEnv()...)
+	if currentHarness != nil && currentHarness.grants != nil {
+		env = append(env, currentHarness.grants.controlEnv...)
+	}
 	env = append(env, forwardedLogArchiveEnv()...)
 	// Every artifact consumer, including schedd's layer verifier, must read
 	// the same per-test app store that imaged publishes into.
@@ -1631,6 +1670,9 @@ func vmmdEnv(dbURL, cfgPath, scheddSock string) []string {
 	}
 	if scheddSock != "" {
 		env = append(env, "FAAS_VMMD_SCHEDD_TARGET=unix://"+scheddSock)
+	}
+	if currentHarness != nil && currentHarness.grants != nil {
+		env = append(env, currentHarness.grants.computeEnv...)
 	}
 	// Outward NIC for tenant egress NAT. vmmd defaults to "eth0"
 	// (pkg/netns.DefaultHostPolicy.PublicIface) and production overrides it
@@ -2121,6 +2163,11 @@ func childName(cmd *exec.Cmd) string {
 // The method is a small, test-only fault-injection seam; production code
 // continues to supervise schedd through its service manager.
 func (h *Harness) RestartSchedd() error {
+	return h.RestartScheddContext(context.Background())
+}
+
+// RestartScheddContext propagates the caller's context to the database update.
+func (h *Harness) RestartScheddContext(ctx context.Context) error {
 	if h == nil || h.T == nil {
 		return fmt.Errorf("e2etest: nil harness")
 	}
@@ -2145,9 +2192,38 @@ func (h *Harness) RestartSchedd() error {
 	proc := startProc(h.T, h.BinDir, "schedd", append([]string(nil), h.scheddEnv...))
 	h.procs = append(h.procs, proc)
 	waitUnix(h.T, h.ScheddSock, 30*time.Second)
-	setDefaultLocalScheddTarget(h.T, h.Pool, h.ScheddSock, h.VMMDSock)
+	setDefaultLocalScheddTargetContext(h.T, ctx, h.Pool, h.ScheddSock, h.VMMDSock)
 	h.requireDaemonsAlive(h.T)
 	return nil
+}
+
+// StartScheddPeer starts a second scheduler in the same disposable harness.
+// It uses the same database and VMMD, with separate listener addresses.
+func (h *Harness) StartScheddPeer(t *testing.T) string {
+	t.Helper()
+	config, err := os.ReadFile(h.scheddConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(h.SockDir, "schedd-peer.sock")
+	metrics := freeTCPAddr(t)
+	primaryMetrics := strings.TrimSuffix(strings.TrimPrefix(h.ScheddMetricsURL, "http://"), "/metrics")
+	oldSocket := fmt.Sprintf("socket_path = %q", h.ScheddSock)
+	oldMetrics := fmt.Sprintf("metrics_addr = %q", primaryMetrics)
+	if !strings.Contains(string(config), oldSocket) || !strings.Contains(string(config), oldMetrics) {
+		t.Fatal("scheduler peer could not isolate its listeners")
+	}
+	peerConfig := strings.NewReplacer(oldSocket, fmt.Sprintf("socket_path = %q", socket),
+		oldMetrics, fmt.Sprintf("metrics_addr = %q", metrics)).Replace(string(config))
+	path := filepath.Join(t.TempDir(), "schedd-peer.toml")
+	if err := os.WriteFile(path, []byte(peerConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := append(append([]string(nil), h.scheddEnv...), "FAAS_SCHEDD_CONFIG="+path)
+	h.procs = append(h.procs, startProc(t, h.BinDir, "schedd", env))
+	waitUnix(t, socket, 30*time.Second)
+	h.requireDaemonsAlive(t)
+	return "http://" + metrics + "/metrics"
 }
 
 // vmmdExtraConfigEnv carries extra vmmd.toml lines from OverrideVMMDConfig.
@@ -2209,6 +2285,22 @@ func (h *Harness) PlannedRestartVMMD(stopTimeout time.Duration) error {
 
 // VMMDResourceJournalDir is the directory vmmd keeps its resource journal in.
 func (h *Harness) VMMDResourceJournalDir() string { return h.vmmdJournalDir }
+
+// VMMDConfigPath is the vmmd.toml the harness's vmmd runs with.
+func (h *Harness) VMMDConfigPath() string { return h.vmmdConfigPath }
+
+// VMMDPID is the live vmmd child's process ID, as a service manager reports
+// its MainPID (the unit lane's adoption proof reads its environment).
+func (h *Harness) VMMDPID() (int, error) {
+	if h != nil {
+		for _, proc := range h.procs {
+			if proc != nil && proc.Process != nil && proc.ProcessState == nil && isVMMDProc(proc) {
+				return proc.Process.Pid, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("e2etest: live vmmd process not found")
+}
 
 // SetVMMDEnv changes one variable of the retained vmmd launch recipe; the
 // next PlannedRestartVMMD starts the successor with it. Launch entries come
@@ -2649,9 +2741,15 @@ func (h *Harness) requireDaemonsAlive(t *testing.T) {
 	// settle keeps this from racing a healthy daemon that has not yet
 	// scheduled. One sleep for the whole set, not one per daemon.
 	time.Sleep(150 * time.Millisecond)
+	h.RequireDaemonsAlive(t)
+}
 
+// RequireDaemonsAlive fails a waiter promptly when one of its daemons exits.
+// Deliberate harness kills are excluded; teardown remains the sole reaper.
+func (h *Harness) RequireDaemonsAlive(t *testing.T) {
+	t.Helper()
 	if name, out, dead := firstDeadDaemon(h.watchedDaemons()); dead {
-		t.Fatalf("e2etest: %s exited during startup; nothing it owns will happen, "+
+		t.Fatalf("e2etest: %s exited; nothing it owns will happen, "+
 			"and the failure would otherwise surface much later as an unrelated "+
 			"timeout.\n%s", name, out)
 	}
@@ -2661,14 +2759,14 @@ func (h *Harness) requireDaemonsAlive(t *testing.T) {
 // whatever it managed to write. Split from requireDaemonsAlive so the decision
 // is testable without a *testing.T to fail.
 //
-// Signal(0) rather than Wait: it asks the kernel whether the pid is still
-// deliverable without reaping, so stop()'s Wait stays the only one.
+// Probe without reaping, so stop()'s Wait stays the only one. Signal(0) alone
+// accepts an unreaped zombie on Linux, where WNOWAIT is also required.
 func firstDeadDaemon(procs []*exec.Cmd) (name, output string, dead bool) {
 	for _, p := range procs {
 		if p == nil || p.Process == nil {
 			continue
 		}
-		if err := p.Process.Signal(syscall.Signal(0)); err == nil {
+		if !daemonProcessExited(p.Process) {
 			continue
 		}
 		out := ""
@@ -2986,8 +3084,13 @@ func waitTCP(t *testing.T, addr string, d time.Duration) {
 // subtests) both converge on the active socket.
 func setDefaultLocalScheddTarget(t *testing.T, pool *pgxpool.Pool, sockPath, vmmdSockPath string) {
 	t.Helper()
+	setDefaultLocalScheddTargetContext(t, context.Background(), pool, sockPath, vmmdSockPath)
+}
+
+func setDefaultLocalScheddTargetContext(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sockPath, vmmdSockPath string) {
+	t.Helper()
 	target := "unix://" + sockPath
-	if _, err := pool.Exec(context.Background(),
+	if _, err := pool.Exec(ctx,
 		`update compute_nodes set schedd_target_url = $1 where name = 'default-local'`,
 		target); err != nil {
 		t.Fatalf("e2etest: set default-local schedd_target_url: %v", err)
@@ -2995,7 +3098,7 @@ func setDefaultLocalScheddTarget(t *testing.T, pool *pgxpool.Pool, sockPath, vmm
 	if strings.TrimSpace(vmmdSockPath) == "" {
 		return
 	}
-	if _, err := pool.Exec(context.Background(),
+	if _, err := pool.Exec(ctx,
 		`update compute_nodes set target_url = $1 where name = 'default-local'`,
 		"unix://"+vmmdSockPath); err != nil {
 		t.Fatalf("e2etest: set default-local target_url: %v", err)
@@ -3065,15 +3168,16 @@ func envBuilderBase(t *testing.T) string {
 // because they don't tag themselves 'faas-builderd'. Avoids the stderr-polling
 // race against startProc's bytes.Buffer (which the stop() path owns
 // exclusively).
+//
+// pg_stat_activity spans the whole cluster, and every e2e test shares it, so
+// the probe counts only sessions on the harness's own database (see
+// sessionListens).
 func (h *Harness) waitBuilderdListens(d time.Duration) error {
 	h.T.Helper()
 	d = readyTimeout(d)
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
-		var ready bool
-		if err := h.Pool.QueryRow(context.Background(),
-			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'faas-builderd')`,
-		).Scan(&ready); err == nil && ready {
+		if ready, err := sessionConnected(context.Background(), h.Pool, "faas-builderd"); err == nil && ready {
 			return nil
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -3094,30 +3198,120 @@ func (h *Harness) waitBuilderdListens(d time.Duration) error {
 // being up is not enough: it stages bases before it subscribes, and a notify
 // sent before the subscription is lost — imaged's sweep only revisits
 // deployments older than staleDeploymentThreshold (2h). A session named
-// faas-imaged-direct whose last statement is a LISTEN is the subscription
-// itself, and proves imaged keeps that session off its ordinary query pool.
-func (h *Harness) waitImagedListens(d time.Duration) error {
+// faas-imaged-direct whose last statement is a LISTEN proves imaged keeps
+// that session off its ordinary query pool.
+//
+// That session is the notify hub's one LISTEN connection (ADR-190), which an
+// earlier subscriber can open while imaged is still staging and scanning
+// bases. A LISTEN alone therefore passed 208 ms after start while imaged
+// subscribed to deployment_changed four minutes later, and the deployment the
+// test created in between stayed pending (financial-system run, 2026-11-17).
+// imaged logs "imaged ready" just before its loop subscribes, so the wait also
+// needs that line and a LISTEN issued at or after it.
+func (h *Harness) waitImagedListens(d time.Duration, imaged *exec.Cmd) error {
 	h.T.Helper()
 	d = readyTimeout(d)
 	deadline := time.Now().Add(d)
+	var readyAt time.Time
+	var readySeen time.Time
 	for time.Now().Before(deadline) {
-		ok, err := sessionListens(context.Background(), h.Pool, "faas-imaged-direct")
-		if err == nil && ok {
-			return nil
+		if readyAt.IsZero() {
+			if at, ok := imagedReadyLogged(imaged); ok {
+				readyAt, readySeen = at, time.Now()
+			}
+		}
+		if !readyAt.IsZero() {
+			// The loop subscribes within milliseconds of the ready line. If
+			// every channel was already LISTENed by an earlier subscriber, no
+			// new LISTEN follows it; any LISTEN then suffices after a grace.
+			since := readyAt
+			if time.Since(readySeen) > 5*time.Second {
+				since = time.Time{}
+			}
+			ok, err := sessionListensSince(context.Background(), h.Pool, "faas-imaged-direct", since)
+			if err == nil && ok {
+				return nil
+			}
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if readyAt.IsZero() {
+		return fmt.Errorf("imaged did not log %q within %s", imagedReadyMsg, d)
 	}
 	return fmt.Errorf("no application_name='faas-imaged-direct' session holding a LISTEN in pg_stat_activity within %s", d)
 }
 
+const imagedReadyMsg = "imaged ready"
+
+// imagedReadyLogged returns the time of imaged's ready line, if logged.
+func imagedReadyLogged(cmd *exec.Cmd) (time.Time, bool) {
+	if cmd == nil {
+		return time.Time{}, false
+	}
+	out, ok := cmd.Stdout.(*safeBuffer)
+	if !ok {
+		return time.Time{}, false
+	}
+	for line := range strings.SplitSeq(out.String(), "\n") {
+		var entry struct {
+			Time time.Time `json:"time"`
+			Msg  string    `json:"msg"`
+		}
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Msg == imagedReadyMsg {
+			return entry.Time, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// sessionListensSince is sessionListens limited to a LISTEN that started at
+// or after since; a zero since accepts any.
+func sessionListensSince(ctx context.Context, pool *pgxpool.Pool, appName string, since time.Time) (bool, error) {
+	if since.IsZero() {
+		return sessionListens(ctx, pool, appName)
+	}
+	var ok bool
+	err := pool.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM pg_stat_activity
+		    WHERE application_name = $1 AND datname = current_database()
+		      AND query ILIKE 'LISTEN %' AND query_start >= $2
+		 )`, appName, since).Scan(&ok)
+	return ok, err
+}
+
+// sessionConnected reports whether a session with the given application_name
+// is connected to pool's database; sessionListens says why the database.
+func sessionConnected(ctx context.Context, pool *pgxpool.Pool, appName string) (bool, error) {
+	var ok bool
+	err := pool.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM pg_stat_activity
+		    WHERE application_name = $1 AND datname = current_database()
+		 )`, appName).Scan(&ok)
+	return ok, err
+}
+
 // sessionListens reports whether a session with the given application_name
-// has issued a LISTEN — the shape of a daemon's notify subscription.
+// has issued a LISTEN on pool's database — the shape of a daemon's notify
+// subscription.
+//
+// pg_stat_activity lists every session in the cluster, and all e2e tests share
+// one cluster, each on its own database cloned from the migrated template.
+// Without the datname filter, another test's imaged, or one a killed run left
+// behind, satisfied the wait: TestBuildKitSeedMetal (gregale-internal-test-1,
+// 2026-11-17 22:31Z) saw "imaged subscribed after 1.929s" while its own imaged
+// staged the builder base for another ~40 s, and the first deploy failed on the
+// stale base's scan placeholder. In schema mode (pgtest.Open without
+// FAAS_PGTEST_TEMPLATE_DATABASE) tests share a database and this filter cannot
+// tell them apart.
 func sessionListens(ctx context.Context, pool *pgxpool.Pool, appName string) (bool, error) {
 	var ok bool
 	err := pool.QueryRow(ctx,
 		`SELECT EXISTS (
 		   SELECT 1 FROM pg_stat_activity
-		    WHERE application_name = $1 AND query ILIKE 'LISTEN %'
+		    WHERE application_name = $1 AND datname = current_database()
+		      AND query ILIKE 'LISTEN %'
 		 )`, appName).Scan(&ok)
 	return ok, err
 }
@@ -3296,7 +3490,11 @@ func imagedEnv(t *testing.T, dbURL, guestInit, appsRoot, tmp string) []string {
 	// tree vmmd fills, and vmmd writes only under the tmpfs staging root
 	// faas-imaged.service names. The default TMPDIR is outside it, so every
 	// such base failed with "target_dir outside staging root".
-	return append(env, "FAAS_BASE_STAGING_ROOT="+imagedUnitEnv(t, "FAAS_BASE_STAGING_ROOT"))
+	env = append(env, "FAAS_BASE_STAGING_ROOT="+imagedUnitEnv(t, "FAAS_BASE_STAGING_ROOT"))
+	if currentHarness != nil && currentHarness.grants != nil {
+		env = append(env, currentHarness.grants.computeEnv...)
+	}
+	return env
 }
 
 // imagedUnitEnv returns the value faas-imaged.service sets for key.
@@ -3540,7 +3738,9 @@ func startImaged(t *testing.T, h *Harness, bin, dbURL, tmp, appsRoot string, ext
 	// extraEnv last so a caller can override a harness default — a test
 	// that needs FAAS_STORAGE_ROOT somewhere writable, for instance.
 	env = append(env, extraEnv...)
-	h.procs = append(h.procs, startProc(t, bin, "imaged", env))
+	imagedStart := time.Now()
+	imagedCmd := startProc(t, bin, "imaged", env)
+	h.procs = append(h.procs, imagedCmd)
 	// imaged is not ready when its process is up. It stages the builder
 	// base first — 70s on faas-acceptance-1 in smoke run 35157946150 —
 	// and only then subscribes to deployment_changed. Start used to return
@@ -3551,14 +3751,13 @@ func startImaged(t *testing.T, h *Harness, bin, dbURL, tmp, appsRoot string, ext
 	// subscription itself, not the process. Restaging a base whose guest init
 	// changed takes close to three minutes on a two-vCPU shared host, so the
 	// wait leaves headroom beyond that.
-	imagedStart := time.Now()
 	// A test that stages a large base at startup (the agent base is about
 	// 1 GB, scanned by Grype) can allow imaged longer.
 	ready := 10 * time.Minute
 	if v, err := time.ParseDuration(os.Getenv("FAAS_E2E_IMAGED_READY_TIMEOUT")); err == nil && v > ready {
 		ready = v
 	}
-	if err := h.waitImagedListens(ready); err != nil {
+	if err := h.waitImagedListens(ready, imagedCmd); err != nil {
 		// Say why: an imaged that exited (metrics port taken, base
 		// staging failed) is otherwise reported only as "never
 		// subscribed", with its last words lost — smoke run

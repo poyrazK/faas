@@ -7,9 +7,7 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
-from ...models.event_replay_backfill_items_response import (
-    EventReplayBackfillItemsResponse,
-)
+from ...models.event_replay_backfill_items_response import EventReplayBackfillItemsResponse
 from ...models.list_event_replay_backfill_items_state import (
     ListEventReplayBackfillItemsState,
 )

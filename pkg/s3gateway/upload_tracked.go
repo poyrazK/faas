@@ -55,7 +55,9 @@ func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Reques
 	client := *h.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := objectstorageactivity.ExecuteUpload(ctx, h.store, req.bucket, c, func(context.Context) (*http.Response, error) {
-		return client.Do(upstream)
+		response, err := client.Do(upstream)
+		objectstorage.NormalizeProviderResponse(req.provider, response)
+		return response, err
 	})
 	if err != nil {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, key)
@@ -81,6 +83,11 @@ func (h *Handler) completeGatewayPut(w http.ResponseWriter, r *http.Request, req
 	ack, err := objectstorage.VerifyProviderObjectWriteAcknowledgment(req.provider, response.Header)
 	if err != nil {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, c.Key)
+		return
+	}
+	c.VerifiedChecksumSHA256, err = objectstorage.VerifyObjectPutSHA256(response.Header, c.ChecksumSHA256)
+	if err != nil {
+		h.providerError(w, r, req, err, c.Key)
 		return
 	}
 	c.ETag = ack.ETag
@@ -124,6 +131,9 @@ func (h *Handler) completeGatewayPut(w http.ResponseWriter, r *http.Request, req
 	}
 	writeEncryptionHeaders(w.Header(), done.Encryption.Selection)
 	w.Header().Set("ETag", done.ETag)
+	if done.ChecksumVerified {
+		w.Header().Set("X-Amz-Checksum-Sha256", done.ChecksumSHA256)
+	}
 	if done.VersionID != "" {
 		w.Header().Set("X-Amz-Version-Id", done.VersionID)
 	}
@@ -167,7 +177,7 @@ func (h *Handler) gatewayPutRequest(ctx context.Context, r *http.Request, req re
 		}
 		ctx = objectstorage.WithObjectWriteChecksum(ctx, base64.StdEncoding.EncodeToString(checksum.Sum(nil)))
 	}
-	sign := objectstorage.SignRequest{Method: http.MethodPut, Key: key, SizeBytes: &r.ContentLength, ContentType: metadata.ContentType, ExpiresIn: int64(api.ObjectGatewayPutURLTTL.Seconds()), CacheControl: metadata.CacheControl, ContentDisposition: metadata.ContentDisposition, ContentEncoding: metadata.ContentEncoding, ContentLanguage: metadata.ContentLanguage, Metadata: metadata.Metadata, Tags: metadata.Tags}
+	sign := objectstorage.SignRequest{Method: http.MethodPut, Key: key, SizeBytes: &r.ContentLength, ContentType: metadata.ContentType, ChecksumSHA256: c.ChecksumSHA256, ExpiresIn: int64(api.ObjectGatewayPutURLTTL.Seconds()), CacheControl: metadata.CacheControl, ContentDisposition: metadata.ContentDisposition, ContentEncoding: metadata.ContentEncoding, ContentLanguage: metadata.ContentLanguage, Metadata: metadata.Metadata, Tags: metadata.Tags}
 	var signed objectstorage.SignedRequest
 	if !c.Encryption.Empty() {
 		signer, ok := req.provider.(objectstorage.ObjectEncryptionProvider)

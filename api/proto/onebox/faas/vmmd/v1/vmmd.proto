@@ -78,6 +78,8 @@ service Vmmd {
   // It carries bounded stdout/stderr chunks as they arrive, followed by one
   // terminal response. The unary RPC remains available for older schedulers.
   rpc ExecuteExecutionStream(ExecuteExecutionRequest) returns (stream ExecuteExecutionEvent);
+  // File-capable execution fails closed on vmmds that lack this RPC.
+  rpc ExecuteExecutionFiles(ExecuteExecutionRequest) returns (stream ExecuteExecutionEvent);
 
   // ExecuteExecutionBrokerStream adds the Runs outbound capability broker to
   // the one-shot execution exchange. The first client frame must be start;
@@ -90,6 +92,8 @@ service Vmmd {
   // The envelope contains only immutable machine/artifact metadata; caller
   // source and input cross the boundary later through ExecuteExecution.
   rpc RestoreExecution(RestoreExecutionRequest) returns (RestoreExecutionResponse);
+  // Captures a new platform guest before any execution stream exists.
+  rpc CaptureExecutionTemplate(CaptureExecutionTemplateRequest) returns (CaptureExecutionTemplateResponse);
 
   // RunAgent boots one agent run VM (ADR-20261027090010 §6), sends it the run, and
   // streams the run's output. The first client frame must be start; a later
@@ -102,6 +106,11 @@ service Vmmd {
   // waits for guest-init, and captures a preset snapshot for its machine
   // shape (ADR-20261027090010 §2, rollout step 9). The VM is destroyed afterwards.
   rpc CaptureAgentSnapshot(CaptureAgentSnapshotRequest) returns (CaptureAgentSnapshotResponse);
+  // CaptureSandboxSnapshot captures a sandbox session VM's warm snapshot
+  // (ADR-20261027090013 §12): booted with no session data and no template
+  // command, snapshotted once guest-init is ready, then destroyed. schedd's
+  // certificate only.
+  rpc CaptureSandboxSnapshot(CaptureSandboxSnapshotRequest) returns (CaptureAgentSnapshotResponse);
 
   // RestoreAppTask creates a fresh deployment-attached VM without carrying
   // command data. The command crosses the trust boundary only after schedd
@@ -130,6 +139,38 @@ service Vmmd {
   // ExecuteAppTaskStream, then relays stdin/resize frames to the guest and
   // output plus one terminal result back.
   rpc AttachAppTask(stream AttachAppTaskRequest) returns (stream AttachAppTaskEvent);
+
+  // SandboxCall runs one sandbox session operation (ADR-20261027090013 §4).
+  // The first frame names the instance, the sandbox it must be and the
+  // sandboxproto request; vmmd resumes a quiet-paused guest, dials its
+  // sandbox port and relays sandboxproto frames both ways until the guest
+  // answers. An instance that is not that sandbox's VM is NotFound.
+  rpc SandboxCall(stream SandboxCallRequest) returns (stream SandboxCallEvent);
+
+  // RunSandbox boots one sandbox session VM and keeps it for the stream's
+  // life (ADR-20261027090013 §4, §5). The first frame is start; booted
+  // follows once the guest's sandbox server listens. The caller may then ask
+  // to freeze the VM or close it; vmmd reports call activity, and a call
+  // that finds the VM frozen thaws it in place and reports thawed. The VM is
+  // destroyed on close and whenever the stream ends.
+  rpc RunSandbox(stream RunSandboxRequest) returns (stream RunSandboxEvent);
+  // DeleteSandboxVolume removes a persistent session's workspace volume
+  // from this node (ADR-20261122132055 §4): schedd calls it for agentd once
+  // the session ended or its newest copy is on another node. A volume a
+  // running session uses is refused with FailedPrecondition; one that is not
+  // here is not an error.
+  rpc DeleteSandboxVolume(DeleteSandboxVolumeRequest) returns (DeleteSandboxVolumeResponse);
+
+  // PersistSandboxWorkspace archives a session's workspace to the artifact
+  // store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
+  // RunSandbox stream, for a reservation within the account's snapshot
+  // quota, streams the guest's archive to the reserved key, and answers once
+  // agentd has recorded the snapshot. A refused reservation is
+  // FailedPrecondition carrying the limit problem.
+  rpc PersistSandboxWorkspace(PersistSandboxWorkspaceRequest) returns (PersistSandboxWorkspaceResponse);
+  // SaveSandboxBrowserProfile saves a browser session's profile now
+  // (ADR-20261128180713 §2).
+  rpc SaveSandboxBrowserProfile(SaveSandboxBrowserProfileRequest) returns (SaveSandboxBrowserProfileResponse);
 
   // WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
   // The caller supplies the deadline on the gRPC context.
@@ -205,6 +246,15 @@ service Vmmd {
   // is not frozen is a successful no-op.
   rpc ThawInstance(ThawInstanceRequest) returns (ThawInstanceResponse);
 
+  // PrimeInstance (ADR-20261114153000) sends a short burst of GET requests
+  // to a live instance's own HTTP port before schedd captures its first
+  // init snapshot, so the snapshot holds code paths that already ran once
+  // (JIT-compiled methods, loaded classes and modules, warmed pools). It
+  // changes no lifecycle state; schedd captures the snapshot whatever the
+  // result. An older vmmd answers Unimplemented and the snapshot is captured
+  // unprimed.
+  rpc PrimeInstance(PrimeInstanceRequest) returns (PrimeInstanceResponse);
+
   // WaitBuilderReady blocks until a KeepWarm builder writes its durable
   // build-done marker and emits the guest-stage build-ready line. A builder
   // that exits before that handoff returns ready=false with its exit code.
@@ -213,6 +263,13 @@ service Vmmd {
   // DeleteWarmSnapshot removes the two storage objects created by a builder
   // warm capture. Missing objects are treated as an idempotent success.
   rpc DeleteWarmSnapshot(DeleteWarmSnapshotRequest) returns (DeleteWarmSnapshotResponse);
+
+  // SnapshotBackingCurrent answers, without starting a VM, whether a parked
+  // capture would restore on this node: the Firecracker version pin and the
+  // ADR-510 backing check a wake runs before it loads a snapshot. schedd asks
+  // after a release to find captures the release made stale and refresh them
+  // before a customer request wakes the app (ADR-20261106214916).
+  rpc SnapshotBackingCurrent(SnapshotBackingCurrentRequest) returns (SnapshotBackingCurrentResponse);
 
   // RetireNativeRuntimeSnapshotObject removes one object of a native runtime
   // capture from the tree only vmmd writes (ADR 20261022184951 amendment 1).
@@ -425,6 +482,7 @@ service Vmmd {
   // Atomically replaces the complete account/region L3 peering policy.
   // Callers must prepare every listed fabric before publishing app routes.
   rpc ReconcilePrivateNetworkPeerings(ReconcilePrivateNetworkPeeringsRequest) returns (ReconcilePrivateNetworkPeeringsAck);
+  rpc RestrictPrivateNetworkPeerings(ReconcilePrivateNetworkPeeringsRequest) returns (ReconcilePrivateNetworkPeeringsAck);
 
   // RemovePrivateNetworkFabric tears down the node-local bridge and optional
   // regional VXLAN link for a deleted Gregale-owned network. The operation is
@@ -670,6 +728,9 @@ service Vmmd {
   // A read of a missing hold is NotFound; placing a name again with
   // another point is AlreadyExists.
   rpc DatabaseArchiveHold(DatabaseArchiveHoldRequest) returns (DatabaseArchiveHoldResponse);
+
+  // DatabaseArchiveRestoreCheck reads archive evidence for a source and target.
+  rpc DatabaseArchiveRestoreCheck(DatabaseArchiveRestoreCheckRequest) returns (DatabaseArchiveRestoreCheckResponse);
   // ExportDatabaseVolume streams a stopped database's volume for a move to
   // another node: a header with its size, its data extents, then the
   // transfer digest. The database cannot start until the stream ends.
@@ -690,11 +751,15 @@ service Vmmd {
   // DatabaseControl relays one guest control request (status, bootstrap,
   // admin_sql).
   rpc DatabaseControl(DatabaseControlRequest) returns (DatabaseControlResponse);
+  rpc StreamDatabaseExport(DatabaseExportRequest) returns (stream DatabaseExportFrame);
+  rpc StreamDatabaseArchiveImport(stream DatabaseArchiveImportFrame) returns (stream DatabaseArchiveImportProgress);
   // DatabaseSession carries one client session to a running database VM's
   // PostgreSQL data port, never its control port. The first client frame
   // names the database; every later frame carries raw protocol bytes. The
   // lifecycle RPCs above accept only schedd; this one only pgproxyd.
   rpc DatabaseSession(stream DatabaseSessionFrame) returns (stream DatabaseSessionFrame);
+  // Uses the guest's standby-only port, which closes sessions before promotion.
+  rpc DatabaseReplicaSession(stream DatabaseSessionFrame) returns (stream DatabaseSessionFrame);
   // DatabaseReplication carries one replication stream from a standby's
   // node to its running primary's guest (ADR-1027 production class). The
   // first client frame names the database; every later frame carries raw
@@ -913,6 +978,13 @@ message AppSpec {
   // forbidden ports again before rendering the per-instance egress_ports
   // set. Empty = base ports only.
   repeated uint32 egress_ports = 29;
+  // egress_revision is apps.egress_allowlist_revision for the
+  // egress_allowlist and egress_ports above, read in the same row. vmmd keeps
+  // the last policy schedd pushed per app and lays it over wake requests;
+  // when this revision is newer than that cached policy the request's own
+  // policy wins (a wake right after an egress change while the app was
+  // parked). 0 = unknown (older schedd): the cache wins as before.
+  int64 egress_revision = 40;
   // liveness_probe_json is the deployment's validated primary-app
   // liveness_probe override (ADR-078), carried like readiness_probe_json.
   // Empty keeps the plan defaults. production-us hunt #8: without this field
@@ -934,6 +1006,60 @@ message AppSpec {
   // Non-production deployments keep shared egress even when their app has a pin.
   // False preserves production eligibility for older callers.
   bool static_egress_excluded = 36;
+  // ADR-20261101215228: requests vmmd's HTTP admission lets through to this
+  // instance at once. schedd sends it once runtime config sets the request
+  // limits: the app's declared per_instance_concurrency, or else
+  // app_request_concurrency_max. 0 (an older schedd, or nothing set) keeps the
+  // plan's concurrency_per_vm. vmmd clamps it to api.AppRequestConcurrencyBound.
+  int32 request_concurrency = 37;
+  // ADR-20261107122928 (idle ladder, proposed): the instance is a
+  // request-serving workload the pause tiers may pause, whatever its declared
+  // pause (schedd's pauseTierWorkload). vmmd's idle_ladder observe mode
+  // measures how long such instances sit idle and which ladder level each
+  // would reach; nothing is paused because of it. False (an older schedd)
+  // leaves the instance out unless quiet_pause_after_ms is set.
+  bool idle_ladder_eligible = 38;
+  // ADR-20261107122928 §6: the instance is a request-serving app that
+  // declared no pause and is not a function, so vmmd may quiet-pause it
+  // between requests behind the idle ladder's activity guard when its
+  // idle_ladder_apps switch is on. An app that declared when_idle or never
+  // keeps what it declared. False (an older schedd) never pauses it.
+  bool idle_ladder_guarded_pause = 39;
+  // ADR-20261109172421: the instance's cgroup cpu.weight, its share of a busy
+  // host (schedd sends max(1, ram_mb / 16)). 0 (an older schedd) gets that
+  // weight from mem_size_mib. vmmd refuses a value above 10000.
+  int32 cpu_weight = 41;
+  // ADR-20261109172421: the instance runs with host cpu.max = max and no
+  // startup boost, so it may use any idle host CPU up to its vCPUs.
+  // cpu_millicores still sizes guest workload partitions. vmmd runs every
+  // app instance this way whatever the field says (ADR-20261109172421 step
+  // 6.3); it stays for an older schedd.
+  bool cpu_uncapped = 42;
+  // identity_reload (ADR-20261031193635) restores an environment branch
+  // from its parent's credential-free capture: the resume hook asks the
+  // guest to reload the branch's identity through after_restore and to echo
+  // the digest vmmd served; any mismatch is after_restore_failed and the
+  // branch cold-boots. Ignored on cold boot.
+  bool identity_reload = 43;
+  // environment_branch_contained asks for the contained environment branch
+  // profile (ADR-20261031193635 section 7). vmmd reads the deployment's
+  // durable branch egress on every wake regardless; the field can only add
+  // containment, and a mismatch refuses the wake. An older vmmd ignores it
+  // and returns no acknowledgement, which the scheduler treats as refusal.
+  bool environment_branch_contained = 44;
+  // routed_port_raw_tcp (ADR-079 amendment 1, ADR-20261027090000) marks a
+  // primary app whose startup probe is TCP accept on a port it declares as a
+  // public raw TCP listener. Such a server cannot answer the plan-default
+  // HTTP liveness probe, so vmmd runs no default probe for it; an explicit
+  // liveness_probe_json still applies. An older vmmd ignores the field.
+  bool routed_port_raw_tcp = 45;
+  // probe_host (ADR-20261119140000) is the Host header vmmd's readiness and
+  // prime GETs send: the app's public host (`<slug>.<apps domain>`), so an app
+  // that allow-lists its host names (Django ALLOWED_HOSTS, Rails
+  // config.hosts) answers the probe as it answers traffic. Those GETs then
+  // also carry X-Forwarded-Proto: https. Empty keeps the legacy probe, which
+  // sends the instance address. An older vmmd ignores the field.
+  string probe_host = 46;
 }
 
 // SidecarSpec (issue #463 / ADR-069 / PR-B) is one sidecar's
@@ -1040,6 +1166,11 @@ message SealedSecret {
   // ADR-423: alias destination is key; source_key must match the single key
   // inside its sealed envelope. Empty preserves the legacy envelope contract.
   string source_key = 3;
+  // ADR-20261110210000 slice 3d-4: the app_secrets scope of the row this
+  // value comes from, so vmmd can ask secretd for (app, scope, source_key)
+  // by reference instead of sending the ciphertext. Empty for values that
+  // are not app_secrets rows (sidecar direct env) and from an older schedd.
+  string secret_scope = 4;
 }
 
 // APIEnvEntry is one (key, value) plaintext pair from app_envs
@@ -1106,6 +1237,12 @@ message SnapshotRef {
   // restores from there. Empty for every ordinary snapshot.
   string capture_id = 9;
   bytes sealed_key = 10;
+  // ADR-20261110210000 slice 3d-3: the sealed object is a park or warm
+  // snapshot, not a crash capture. It is cache (ADR-005): a key vmmd cannot
+  // open, an unverified backing or a failed restore cold boots instead of
+  // failing the wake. A vmmd that predates the field treats it as a crash
+  // capture, so sealing stays off until every vmmd has it.
+  bool sealed_cache = 11;
 }
 
 // WakeResponse is the common return shape of CreateFromSnapshot and
@@ -1178,6 +1315,21 @@ message WakeResponse {
   bool image_healthcheck_verified = 16;
   bool supports_image_healthcheck = 17;
   bool supports_image_healthcheck_monitoring = 18;
+  // The contained environment branch profile was installed before guest
+  // execution (ADR-20261031193635).
+  bool environment_branch_contained = 20;
+  // The base scan gate admitted this boot only inside the grace that keeps
+  // apps already serving on a base waking after a scan finds a fixable
+  // CRITICAL vulnerability in it (api.BaseScanCriticalBootGrace). schedd
+  // refuses a new deployment's prime that reports it. Older vmmd never sets
+  // it; it refused such boots outright.
+  bool base_scan_grace = 21;
+  // The guest reported that the kernel killed a workload process for memory
+  // (ADR-121) before this wake returned, yet the instance still became ready.
+  // The wake's latency is then the app's memory exhaustion, not the
+  // platform's: gateways keep it out of the platform wake SLO. Older vmmd
+  // never sets it.
+  bool startup_oom = 22;
 }
 
 // WakeMethod is whether a wake was a snapshot restore or a cold boot.
@@ -1481,6 +1633,32 @@ message BuildSpec {
   // domain and gives the builder a Docker config, so a Dockerfile can build
   // FROM a private base image. Empty for every other build.
   repeated BuildRegistryCredential registry_credentials = 3;
+  // Host path of the build's BuildKit seed copy, attached writable as the
+  // builder's drive2 (ADR-20261030122204). builderd reflink-copies the
+  // node's seed next to drive1 for each build. vmmd accepts only an absolute
+  // .ext4 path in drive1's directory. Empty: two drives, as before. An older
+  // vmmd ignores it and the guest keeps BuildKit on drive1.
+  string buildkit_seed_drive = 4;
+  // The build's builds.id (ADR-20261110210000 slice 3j-3). A vmmd that
+  // serves builds a registry mirror (FAAS_VMMD_BUILD_REGISTRY_MIRROR=secretd)
+  // pulls the registry_credentials' hosts through secretd by this id and
+  // gives the builder no password. Empty from an older builderd: vmmd then
+  // opens the passwords as before.
+  string build_id = 5;
+  // borrowed runs the builder in faas-borrowed.slice on a borrowed builder
+  // slot (ADR-20261118154632): it uses memory the tenant slice is not using,
+  // its Firecracker process gets oom_score_adj 1000, and vmmd destroys it
+  // itself when tenants need the memory. builderd sets it only when Ping
+  // reports supports_borrowed_builders, so an older vmmd never sees it.
+  bool borrowed = 6;
+  // The /etc/faas/build.json of a deferred dependency cache export run
+  // (ADR-20261029171525 amendment 2): an api.BuildManifest with
+  // cache_export_only set. The run boots on the drive its build left, which
+  // the guest wrote, so the host never edits it: vmmd writes this manifest
+  // and a fresh entropy seed and removes the build's build-done.json through
+  // the guest disk sandbox before boot. builderd sends it only when Ping
+  // reports supports_cache_export_staging.
+  bytes cache_export_manifest = 7;
 }
 
 // BuildRegistryCredential is one app_registry_credentials row: the registry
@@ -1515,6 +1693,13 @@ message PauseAndSnapshotRequest {
   // Run the configured guest callback before this terminal init capture.
   // A failed callback aborts snapshot publication.
   bool before_checkpoint = 6;
+  // ADR-20261110210000 slice 3d-3: encrypt this park capture at the source,
+  // as WarmSnapshotRequest.seal_capture_id does (ADR-733). vmmd publishes
+  // only encrypted twins (key + ".age") and returns the per-capture key
+  // sealed to its capture recipient in SnapshotResponse.sealed_key; a vmmd
+  // that cannot seal refuses rather than publish plaintext. The id is the
+  // capture token of storage_key.
+  string seal_capture_id = 7;
 }
 
 message SnapshotResponse {
@@ -1674,6 +1859,10 @@ message DestroyResponse {
   int32  exit_code = 2;
   string rehearsal_worker_fault_id = 3;
   string rehearsal_cold_preparation_id = 4;
+  // preempted_for_tenants is true when vmmd destroyed this borrowed builder
+  // because tenants needed its memory (ADR-20261118154632). builderd returns
+  // the build to the queue instead of failing it.
+  bool preempted_for_tenants = 5;
 }
 
 // StopInstanceRequest is the M-2 / ADR-138 graceful-stop input.
@@ -1855,6 +2044,30 @@ message InstanceStats {
   // ADR-570: authoritative node-owned HTTP/Upgrade admission. Absent means
   // the node does not report this guarantee; the plan cap is for this VM.
   HTTPAdmissionEnforcement http_admission_enforcement = 29;
+  // ADR-20261107122928: the idle ladder level vmmd holds the instance at
+  // while its idle_ladder is on: 1 quiet-paused, 2 quiet-paused and quiet for
+  // at least the ladder's freeze delay (10 s). Measured admission charges a
+  // level-2 instance's memory with the frozen floor (FrozenChargeFloorMB).
+  // 0 when the ladder is off, the instance is running, or it is not on the
+  // ladder.
+  int32 idle_ladder_level = 30;
+  // Billing review R8-2 (ADR-20261114100000): cumulative bytes the guest
+  // itself sent to Gregale-internal destinations (the netns
+  // faas_internal_tx counter, in veth terms: IP bytes plus Ethernet framing),
+  // a part of net_tx_bytes. Accumulated by vmmd across counter resets; absent
+  // until the first per-namespace poll and on older nodes. Additive.
+  google.protobuf.Int64Value internal_tx_bytes = 31;
+  // The part of open_conns a peer opened toward the instance: conntrack
+  // flows whose original-direction destination is the instance, one per
+  // flow. Flows the guest opened (outbound) are left out, so schedd can
+  // tell an app serving a client from one only holding its own outbound
+  // connections (idle_inbound_flows_only_enabled). Absent on older nodes
+  // and when the reader cannot split directions; zero is a real value.
+  google.protobuf.Int64Value open_inbound_conns = 32;
+  // True when vmmd could not read conntrack for this sample: open_conns is
+  // then 0 but not a real zero, and open_inbound_conns is unset. False on
+  // older nodes, whose open_conns keeps its old meaning.
+  bool open_conns_unavailable = 33;
 }
 
 message HTTPAdmissionEnforcement {
@@ -1897,6 +2110,15 @@ message PingResponse {
   // (ADR-20261022184531). schedd marks a node degraded while one cannot.
   // An older vmmd sends none, which schedd reads as no evidence.
   repeated BaseGenerationReadiness base_generations = 6;
+  // supports_borrowed_builders: builder_elastic_slots is on and
+  // faas-borrowed.slice exists, so this vmmd runs BuildSpec.borrowed
+  // builders (ADR-20261118154632).
+  bool supports_borrowed_builders = 7;
+  // supports_cache_export_staging: this vmmd stages BuildSpec.
+  // cache_export_manifest on a deferred cache export run's drive
+  // (ADR-20261029171525 amendment 2). builderd defers a build's dependency
+  // cache export only when it is set.
+  bool supports_cache_export_staging = 8;
 }
 
 
@@ -2432,6 +2654,26 @@ message ForwardHTTPRequestInit {
   // requests leave content_length_known false.
   int64 content_length = 8;
   bool content_length_known = 9;
+  // edge_secret_headers (ADR-20261110210000 slice 3i) are sealed edge-rule
+  // request headers vmmd opens through the control plane's secretd and adds
+  // to the guest request after `headers`. The gateway that matched the rule
+  // never holds the values. Additive per ADR-016: an older gateway sends none.
+  repeated EdgeSecretHeader edge_secret_headers = 10;
+}
+
+// EdgeSecretHeader (ADR-20261110210000 slice 3i) names one sealed edge-rule
+// request header value. vmmd asks secretd for it as the instance's node:
+// secretd answers only the owner (or a granted peer) of the instance's app,
+// for a value of an app of the same resource account that one of its headers
+// rules still references.
+message EdgeSecretHeader {
+  string name = 1;
+  // action is "set" (replace every value of name) or "add".
+  string action = 2;
+  // secret_app_id is the app whose headers rule holds the value.
+  string secret_app_id = 3;
+  // secret_id is the edge_rule_header_secrets row.
+  string secret_id = 4;
 }
 
 // ForwardHTTPStreamResponse is one frame on the server→client
@@ -2650,6 +2892,10 @@ message ForwardRawRequestInit {
   // a clean half-close. Defaults to 100 MiB (matches
   // ForwardStreamMaxBodyBytes) when zero.
   int64 max_request_bytes = 3;
+  // edge_secret_headers (ADR-20261110210000 slice 3i): as on
+  // ForwardHTTPRequestInit. vmmd adds them to the request head, which must
+  // then arrive whole in the first body_chunk (the gateway sends it so).
+  repeated EdgeSecretHeader edge_secret_headers = 4;
 }
 
 // ForwardRawRequest (issue #676 / ADR-080) is one frame on the
@@ -2711,6 +2957,31 @@ message DeleteWarmSnapshotResponse {
   bool deleted = 1;
 }
 
+message SnapshotBackingCurrentRequest {
+  // The capture to check. storage_key is required; fc_version, when set, is
+  // compared with the Firecracker version this node runs.
+  SnapshotRef snapshot = 1;
+  // The drive0 base a wake of this app would attach, as in BootRequest.
+  string base_key = 2;
+}
+
+enum SnapshotBackingVerdict {
+  SNAPSHOT_BACKING_VERDICT_UNSPECIFIED = 0;
+  // A wake on this node would restore the capture.
+  SNAPSHOT_BACKING_CURRENT = 1;
+  // A wake on this node would refuse the capture and cold-boot.
+  SNAPSHOT_BACKING_STALE = 2;
+  // This node could not tell (its images or the capture's identity could not
+  // be read). Callers leave the capture alone; a wake decides.
+  SNAPSHOT_BACKING_UNKNOWN = 3;
+}
+
+message SnapshotBackingCurrentResponse {
+  SnapshotBackingVerdict verdict = 1;
+  // Why the capture is stale or unknown, for logs. Empty when current.
+  string detail = 2;
+}
+
 message RetireNativeRuntimeSnapshotObjectRequest {
   // One of a v2 capture's memory, device state, drive or backing keys.
   string storage_key = 1;
@@ -2739,6 +3010,11 @@ message ExecuteExecutionRequest {
   // integration IDs or identity material; vmmd still authorizes each call
   // from the live restore grant.
   bool outbound_enabled = 14;
+  // Private bounded manifest: object keys never enter guest JSON.
+  bytes private_file_manifest = 15;
+  int64 max_artifact_bytes = 16;
+  string execution_class = 17;
+  string environment_id = 18;
 }
 
 message ExecutionSourceFile {
@@ -2747,6 +3023,7 @@ message ExecutionSourceFile {
 }
 
 message ExecutionArtifact {
+  string file_id = 5;
   string name = 1;
   int32 size_bytes = 2;
   string sha256 = 3;
@@ -2794,7 +3071,16 @@ message RunAgentRequest {
   oneof frame {
     RunAgentStart start = 1;
     RunAgentCancel cancel = 2;
+    RunAgentExtend extend = 3;
   }
+}
+
+// RunAgentExtend moves the run's deadline to deadline_sec + credit_ms, never
+// past the request's timeout_sec (ADR-20261027090016 amendment 3). credit_ms
+// is the run's total credit, so a repeated frame changes nothing. A vmmd
+// that predates it ignores it.
+message RunAgentExtend {
+  int64 credit_ms = 1;
 }
 
 // RunAgentStart names the machine and carries the run. run is an
@@ -2824,6 +3110,11 @@ message RunAgentStart {
   // once it has waited this long on the relay and nothing else. 0 (an older
   // schedd) keeps it running.
   int32 model_wait_pause_after_ms = 13;
+  // deadline_sec is the seller's timeout when it is below the request's
+  // timeout_sec, which is then the guest's ceiling: vmmd stops the run at
+  // deadline_sec plus the credit RunAgentExtend grants (ADR-20261027090016
+  // amendment 3). 0 (an older schedd): the request's timeout_sec.
+  int32 deadline_sec = 14;
 }
 
 // AgentRunSnapshot locates a preset snapshot CaptureAgentSnapshot made.
@@ -2904,6 +3195,11 @@ message AgentRunUsage {
   int64 peak_private_mb = 9;
   // cold_boot is true when the VM booted its image, not a snapshot.
   bool cold_boot = 10;
+  // frozen_ms is the part of paused_ms a sandbox session VM spent frozen
+  // (ADR-20261027090013 §5); a run is never frozen.
+  int64 frozen_ms = 11;
+  // final marks a sandbox session's last record, sent at close.
+  bool final = 12;
 }
 
 message RunAgentBooted {
@@ -3128,6 +3424,27 @@ message FreezeInstanceRequest {
   bool reclaim = 2;
 }
 
+// PrimeInstanceRequest (ADR-20261114153000) names the instance and the HTTP
+// path to GET. path must start with "/". requests is the most GETs vmmd sends
+// (in order, one at a time); budget_millis bounds the whole burst. vmmd caps
+// both at its own limits.
+message PrimeInstanceRequest {
+  string instance = 1;
+  string path = 2;
+  int32 requests = 3;
+  int64 budget_millis = 4;
+}
+
+// PrimeInstanceResponse reports one priming burst. sent counts GETs that got
+// an HTTP response or a transport error; ok counts 2xx responses. A burst the
+// budget cut short reports what completed.
+message PrimeInstanceResponse {
+  string instance = 1;
+  int32 sent = 2;
+  int32 ok = 3;
+  int64 duration_micros = 4;
+}
+
 // FreezeInstanceResponse (ADR-1151) reports one freeze. Resident bytes are the
 // VM cgroup's memory.current before and after reclaim (equal when no reclaim
 // ran; zero when vmmd could not read the cgroup). All zero when the instance
@@ -3262,6 +3579,567 @@ message AttachAppTaskEvent {
 
 message AttachAppTaskAttached {}
 
+message RunSandboxRequest {
+  oneof frame {
+    RunSandboxStart start = 1;
+    RunSandboxFreeze freeze = 2;
+    RunSandboxClose close = 3;
+    RunSandboxPersistGrant persist_grant = 4;
+    RunSandboxPersistRecorded persist_recorded = 5;
+    // action acts on the session's browser (ADR-20261117065818 §2). vmmd
+    // runs one at a time and answers each with action_done. An older vmmd
+    // ignores it; agentd sends one only after booted.actions.
+    RunSandboxAction action = 6;
+    // pause captures a persistent session and ends its VM
+    // (ADR-20261122132055 §2): vmmd answers paused and ends the stream, or
+    // pause_refused and keeps the VM. An older vmmd ignores it; agentd sends
+    // one only for a persistent session.
+    RunSandboxPause pause = 7;
+    // fork captures the running session without ending it
+    // (ADR-20261122132055 §3): vmmd answers forked, or fork_refused, and the
+    // session keeps running either way. An older vmmd ignores it; agentd
+    // sends one only once booted.
+    RunSandboxFork fork = 8;
+  }
+}
+
+// RunSandboxFork names a fork's capture, a UUID agentd chose, kept under
+// storagekey.SandboxSessionSnapshotNamespace(account) like a pause's.
+message RunSandboxFork {
+  string capture_id = 1;
+}
+
+// RunSandboxPause names the capture: vmmd keeps it under
+// storagekey.SandboxSessionSnapshotNamespace(account) with capture_id, a
+// UUID agentd chose.
+message RunSandboxPause {
+  string capture_id = 1;
+}
+
+message RunSandboxStart {
+  string instance = 1;
+  string sandbox_id = 2;
+  string account_id = 3;
+  string plan = 4;
+  // base_key is the agent base (drive0); layer_key the platform sandbox
+  // layer (drive1) holding /etc/faas/sandbox.json.
+  string base_key = 5;
+  string layer_key = 6;
+  int32 vcpu_count = 7;
+  int32 mem_size_mib = 8;
+  int32 cpu_millicores = 9;
+  // quiet_pause_after_ms pauses the VM between calls; zero keeps it
+  // running.
+  int64 quiet_pause_after_ms = 10;
+  // network_mode is "none" or "registries" (ADR-20261027090013 §6):
+  // registries boots the VM with DNS-gated egress to package registries
+  // and git hosts on TCP 443.
+  string network_mode = 11;
+  // workspace_key is a persisted workspace's archive in the artifact store
+  // (ADR-20261027090013 step 7), unpacked into /workspace before booted; a
+  // failure to unpack it is FailedPrecondition with the problem code
+  // sandbox_workspace_unavailable.
+  string workspace_key = 12;
+  // image_key is a seller image's full-rootfs artifact (jobs/<job>.ext4 or
+  // jobs/<job>__<artifact>.ext4). When set, vmmd boots it as drive1 in
+  // place of layer_key and stages /etc/faas/sandbox.json on the VM's
+  // private copy.
+  string image_key = 13;
+  // start_cmd, ready_cmd and ready_timeout_ms are a template session's
+  // commands, staged into sandbox.json with image_key; vmmd waits for the
+  // sandbox port up to ready_timeout_ms longer.
+  string start_cmd = 14;
+  string ready_cmd = 15;
+  int64 ready_timeout_ms = 16;
+  // snapshot restores the session from a warm snapshot
+  // CaptureSandboxSnapshot made of the same drives, machine and network
+  // mode; a failed restore cold-boots (ADR-005), and booted reports which.
+  // An older vmmd ignores it and cold-boots.
+  AgentRunSnapshot snapshot = 17;
+  // browser starts the sandbox browser as the session's start command and
+  // waits for it as its ready command, after a cold boot or a restore
+  // (ADR-20261116182615 §1). vmmd owns both commands; it is refused with
+  // start_cmd. An older vmmd ignores it.
+  bool browser = 18;
+  // task makes the session a sandbox task (ADR-20261116182615 §3): vmmd
+  // runs the kind's fixed command once the session is booted and reports
+  // task_done; the caller then closes the session. An older vmmd ignores it
+  // and never reports task_done, so agentd ends a task past its timeout.
+  RunSandboxTask task = 19;
+  // egress_allow and egress_deny are a web-mode session's domain policy
+  // (ADR-20261117091026 §3): vmmd grants a name only when no deny rule
+  // matches it and allow is empty or an allow rule matches it.
+  repeated string egress_allow = 20;
+  repeated string egress_deny = 21;
+  // web_domain_log asks for the session's domain log (web_domains frames,
+  // ADR-20261117091026 §4). schedd sets it when its own caller asked, since
+  // an older reader ends a session on a frame it does not know.
+  bool web_domain_log = 22;
+  // session_capture marks snapshot as the session's own pause capture
+  // (ADR-20261122132055 §2), not a warm snapshot: its key is under the
+  // account's session namespace, it was taken after the session's commands
+  // ran, so a restore runs none, and no workspace_key goes with it. A failed
+  // restore still cold-boots (ADR-005) and booted says so.
+  bool session_capture = 23;
+  // volume_gb gives a persistent session its workspace volume
+  // (ADR-20261122132055 §4), mounted at /workspace: vmmd makes it, or grows
+  // the node's copy to this size. Zero: no volume. An older vmmd ignores it
+  // and the workspace is on the root drive.
+  int32 volume_gb = 24;
+  // volume_backup_id is the session's newest volume backup. The node's copy
+  // is used when it is that backup or newer; otherwise vmmd restores the
+  // backup first. Empty: the volume was never backed up.
+  string volume_backup_id = 25;
+  // volume_backup_interval_ms backs the volume up while the session runs,
+  // reporting each backup as volume_backup. Zero: only pauses back it up.
+  int64 volume_backup_interval_ms = 26;
+  // volume_source_sandbox_id is the session whose backup volume_backup_id
+  // is, for a fork (ADR-20261122132055 §3): the fork's volume starts as the
+  // source's at the fork's capture. Empty: the session's own.
+  string volume_source_sandbox_id = 27;
+  // forked_from is the source session of a fork restored from its fork
+  // capture (ADR-20261122132055 §3). Once the guest answers, vmmd tells it,
+  // so later commands see GREGALE_FORKED_FROM and commands that asked get
+  // SIGUSR2 to reseed. Only with session_capture. An older vmmd ignores it.
+  string forked_from = 28;
+  // detachable keeps the VM running for SandboxReattachGraceSec when the
+  // stream ends without close or pause (ADR-20261122132055 §7); a start
+  // with reattach on the same instance takes it over. An older vmmd
+  // destroys the VM as before.
+  bool detachable = 29;
+  // reattach takes over a detached VM of this instance and session instead
+  // of booting one; vmmd answers NotFound when it has none.
+  bool reattach = 30;
+  // browser_profile is the session's browser profile, loaded before booted
+  // and saved on a clean close when read_write (ADR-20261128180713 §2).
+  RunSandboxBrowserProfile browser_profile = 31;
+  // recording records the session's browser (ADR-20261201081510 §1); vmmd
+  // uploads each closed segment through a browser_recording persist.
+  RunSandboxRecording recording = 32;
+}
+
+// RunSandboxAction is one browser action on a live session
+// (ADR-20261117065818 §2).
+message RunSandboxAction {
+  // action_id is agentd's, echoed on action_done.
+  string action_id = 1;
+  // kind is one of navigate, click, type, press, scroll, back, snapshot,
+  // select, hover, wait, upload, tab_open, tab_switch or tab_close:
+  // gregale-browser act <kind>. vmmd builds the command from the validated
+  // fields below, never from shell text.
+  string kind = 2;
+  // url is navigate's page, http or https on a public host.
+  string url = 3;
+  // ref is click's and type's element, from the last snapshot.
+  int32 ref = 4;
+  // text is what type enters, at most SandboxBrowserTypeMaxChars.
+  string text = 5;
+  // submit has type press Enter after entering text.
+  bool submit = 6;
+  // key is press's key, one of a closed set.
+  string key = 7;
+  // direction is scroll's, up or down.
+  string direction = 8;
+  // max_chars bounds the page text the snapshot returns.
+  int32 max_chars = 9;
+  int64 timeout_ms = 10;
+  int64 max_output_bytes = 11;
+  // screenshot has the action also capture the viewport as a JPEG, which
+  // vmmd stores at storagekey.SandboxScreenshot (ADR-20261117065818 §5).
+  bool screenshot = 12;
+  // ADR-20261128180713 §3. values are select's options (by value or
+  // label, at most 20); wait_for is wait's condition (text, ref_gone,
+  // url_contains, load or ms) with its value in text, ref or wait_ms;
+  // paths are upload's files under /workspace (at most 10); tab is
+  // tab_switch's and tab_close's tab, from the snapshot's tabs.
+  repeated string values = 13;
+  string wait_for = 14;
+  int64 wait_ms = 15;
+  repeated string paths = 16;
+  int32 tab = 17;
+  // desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4):
+  // vmmd runs gregale-desktop act with the command they make, then a
+  // screenshot. Its text is type's, its direction scroll's.
+  RunSandboxDesktopAction desktop = 18;
+}
+
+// RunSandboxDesktopAction is a desktop action's fields.
+message RunSandboxDesktopAction {
+  // x and y are the screen point of a click, move, drag start or scroll
+  // (has_point); to_x and to_y a drag's end.
+  int32 x = 1;
+  int32 y = 2;
+  bool has_point = 3;
+  int32 to_x = 4;
+  int32 to_y = 5;
+  // button is left, middle or right; double has a click click twice.
+  string button = 6;
+  bool double = 7;
+  // amount is a scroll's wheel clicks, its direction the action's.
+  int32 amount = 8;
+  // keys are key's keys or chords (e.g. ctrl+l), pressed in order.
+  repeated string keys = 9;
+  // app and app_args are launch's program and arguments.
+  string app = 10;
+  repeated string app_args = 11;
+  // target is open's file path or URL.
+  string target = 12;
+  // settle_ms is the wait after the command before the screenshot.
+  int32 settle_ms = 13;
+}
+
+// RunSandboxActionDone is an action's end: the command's exit code and
+// standard output, the page snapshot as JSON when it exited 0.
+message RunSandboxActionDone {
+  string action_id = 1;
+  int32 exit_code = 2;
+  bytes output = 3;
+  bool timed_out = 4;
+  bool truncated = 5;
+  // error is why the command could not run, when it never did.
+  string error = 6;
+  // screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
+  // none was asked or kept.
+  int64 screenshot_bytes = 7;
+}
+
+// RunSandboxTask is a sandbox task: a closed set of kinds, each a fixed
+// command vmmd builds from validated fields, never shell text.
+message RunSandboxTask {
+  // kind is "browse": gregale-browser fetch <url>.
+  string kind = 1;
+  string url = 2;
+  // max_chars bounds the page text the fetch returns.
+  int32 max_chars = 3;
+  int64 timeout_ms = 4;
+  int64 max_output_bytes = 5;
+}
+
+// RunSandboxTaskDone is a sandbox task's end: the command's exit code and
+// standard output, capped at max_output_bytes.
+message RunSandboxTaskDone {
+  int32 exit_code = 1;
+  bytes output = 2;
+  bool timed_out = 3;
+  bool truncated = 4;
+  // error is why the command could not run, when it never did.
+  string error = 5;
+}
+
+// CaptureSandboxSnapshotRequest is the session machine to capture, without
+// its session or template commands; namespace and capture_id name its
+// storage keys.
+message CaptureSandboxSnapshotRequest {
+  string instance = 1;
+  string account_id = 2;
+  string plan = 3;
+  string base_key = 4;
+  string layer_key = 5;
+  string image_key = 6;
+  int32 vcpu_count = 7;
+  int32 mem_size_mib = 8;
+  int32 cpu_millicores = 9;
+  string network_mode = 10;
+  string namespace = 11;
+  string capture_id = 12;
+  // browser captures the browser shape: vmmd prewarms Chromium (starts,
+  // waits for, stops it and deletes its profile) before the capture, so
+  // nothing that runs is in the snapshot (ADR-20261116182615 §2).
+  bool browser = 13;
+}
+
+// RunSandboxFreeze asks vmmd to freeze the idle VM in place (ADR-1151),
+// returning its reclaimable memory to the host.
+message RunSandboxFreeze {}
+
+message RunSandboxClose {}
+
+// RunSandboxEvent is a server frame on the RunSandbox stream: booted once,
+// then activity, frozen, freeze_refused and thawed as they happen.
+message RunSandboxEvent {
+  oneof frame {
+    RunSandboxBooted booted = 1;
+    RunSandboxActivity activity = 2;
+    RunSandboxFrozen frozen = 3;
+    RunSandboxFreezeRefused freeze_refused = 4;
+    RunSandboxThawed thawed = 5;
+    RunSandboxPersistRequested persist_requested = 6;
+    RunSandboxPersistDone persist_done = 7;
+    // usage is the session VM's measured memory so far (ADR-20261027090011
+    // Measurement, with frozen seconds paused), sent each
+    // SandboxUsageReportSec and once more before the stream ends on close.
+    // Each frame is cumulative and supersedes the last.
+    AgentRunUsage usage = 8;
+    // task_done ends a sandbox task (ADR-20261116182615 §3).
+    RunSandboxTaskDone task_done = 9;
+    // action_done ends an action (ADR-20261117065818 §2).
+    RunSandboxActionDone action_done = 10;
+    // web_domains is the domains a web-mode session was granted, or refused, since
+    // the last such frame (ADR-20261117091026 §4): each grant once per
+    // registrable domain, each refusal once per name and reason.
+    RunSandboxWebDomains web_domains = 11;
+    // paused answers pause: the capture is published and the VM is gone; the
+    // stream ends after it (ADR-20261122132055 §2).
+    RunSandboxPaused paused = 12;
+    // pause_refused answers a pause vmmd did not take: a call was in flight,
+    // or the capture failed before the guest was touched. The VM keeps
+    // running.
+    RunSandboxPauseRefused pause_refused = 13;
+    // volume_backup reports a backup of the session's volume taken while it
+    // runs (ADR-20261122132055 §4). Sent only to a start with volume_gb, so
+    // an older reader never sees one.
+    RunSandboxVolumeBackup volume_backup = 14;
+    // forked and fork_refused answer fork; the VM keeps running.
+    RunSandboxForked forked = 15;
+    RunSandboxForkRefused fork_refused = 16;
+    // evacuate asks the session's owner to move it off this vmmd, which is
+    // stopping (ADR-20261122132055 §7): a persistent session pauses and
+    // resumes after, another ends. Sent only at vmmd's stop; an older
+    // reader ends the stream, which the stop ends anyway.
+    RunSandboxEvacuate evacuate = 17;
+  }
+}
+
+message RunSandboxEvacuate {
+  string reason = 1;
+}
+
+// RunSandboxForked is a fork's capture, published node-first like a pause's
+// and uploaded in the background with its volume backup.
+message RunSandboxForked {
+  AgentRunSnapshot snapshot = 1;
+  int64 vmstate_bytes = 2;
+  int64 fork_ms = 3;
+  bool has_backing = 4;
+  string volume_backup_id = 5;
+}
+
+message RunSandboxForkRefused {
+  string reason = 1;
+}
+
+// RunSandboxVolumeBackup is one stored backup of a session's volume.
+message RunSandboxVolumeBackup {
+  string backup_id = 1;
+  int64 size_bytes = 2;
+  // data_chunks counts the chunks that hold data; uploaded_bytes is what
+  // this backup added to the store, compressed.
+  int32 data_chunks = 3;
+  int64 uploaded_bytes = 4;
+  int64 backup_ms = 5;
+  // incremental: only the blocks changed since the node's last backup were
+  // read.
+  bool incremental = 6;
+}
+
+message DeleteSandboxVolumeRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+}
+
+message DeleteSandboxVolumeResponse {
+  // deleted: the node had a copy and removed it.
+  bool deleted = 1;
+}
+
+message RunSandboxPaused {
+  AgentRunSnapshot snapshot = 1;
+  int64 vmstate_bytes = 2;
+  int64 pause_ms = 3;
+  // has_backing: the capture's backing identity (ADR-510) was written, so
+  // the shared store's copy is complete only with it. The capture is on this
+  // node now and reaches the shared store in the background
+  // (ADR-20261122132055 §2).
+  bool has_backing = 4;
+  // volume_backup_id names the backup of the session's volume as the
+  // capture left it (ADR-20261122132055 §4), uploaded in the background with
+  // the capture. Empty for a session without a volume.
+  string volume_backup_id = 5;
+}
+
+message RunSandboxPauseRefused {
+  string reason = 1;
+}
+
+message RunSandboxWebDomains {
+  repeated RunSandboxWebDomain domains = 1;
+}
+
+message RunSandboxWebDomain {
+  // domain is the registrable domain of a grant or a budget refusal, or the
+  // name asked for of a policy or platform refusal.
+  string domain = 1;
+  // refused is empty for a grant, else "policy", "budget" or "platform".
+  string refused = 2;
+  int64 at_unix_ms = 3;
+}
+
+message RunSandboxBooted {
+  WakeMethod method = 1;
+  int64 boot_ms = 2;
+  // actions is set by a vmmd that runs browser actions on this session
+  // (ADR-20261117065818 §2): a browser session in web mode.
+  bool actions = 3;
+  // egress_policy is set by a vmmd that enforces a session's domain policy
+  // (ADR-20261117091026 §3); agentd closes a session with a policy that
+  // boots without it.
+  bool egress_policy = 4;
+  // reattached: a start with reattach took over the running VM.
+  bool reattached = 5;
+}
+
+// RunSandboxActivity reports the session's calls, at most once a second
+// while they change: how many are in flight and when the last one ended.
+message RunSandboxActivity {
+  int32 calls_in_flight = 1;
+  int64 last_call_ended_unix_ms = 2;
+}
+
+message RunSandboxFrozen {}
+
+// RunSandboxFreezeRefused: a call was in flight, or the VM could not be
+// frozen; it keeps running.
+message RunSandboxFreezeRefused {
+  string reason = 1;
+}
+
+message RunSandboxThawed {}
+
+// RunSandboxPersistRequested asks agentd for room for one workspace
+// archive; request_id pairs it with the grant.
+// The browser profile a browser session starts from and saves to
+// (ADR-20261128180713 §2). An empty storage_key is a profile never saved:
+// the session starts with an empty one. sealed_key opens the archive's
+// crashcrypt key; mode is read_write (the session saves it) or read_only;
+// max_bytes bounds what is unpacked.
+message RunSandboxBrowserProfile {
+  string profile_id = 1;
+  string mode = 2;
+  string storage_key = 3;
+  bytes sealed_key = 4;
+  int64 max_bytes = 5;
+}
+
+// A browser session's recording (ADR-20261201081510 §1): max_bytes is what
+// it may still store, 0 once it reached its plan's cap (the recorder then
+// keeps the action log only). A VM booted into a recording the session
+// already has continues it: first_segment numbers its next segment and
+// offset_ms continues its clock.
+message RunSandboxRecording {
+  int64 max_bytes = 1;
+  int32 first_segment = 2;
+  int64 offset_ms = 3;
+}
+
+message RunSandboxPersistRequested {
+  string request_id = 1;
+  // kind is what the persist writes: empty is a workspace, browser_profile
+  // a browser profile save (ADR-20261128180713 §2), browser_recording a
+  // recording segment (ADR-20261201081510 §4).
+  string kind = 2;
+  // segment is the recording segment a browser_recording persist uploads.
+  RunSandboxRecordingSegment segment = 3;
+}
+
+// RunSandboxRecordingSegment is one closed recording segment: its number
+// (from 1), the milliseconds it covers since the recording started, its
+// frames, its size in the guest, and whether the recorder stopped taking
+// frames at the cap.
+message RunSandboxRecordingSegment {
+  int32 n = 1;
+  int64 start_ms = 2;
+  int64 end_ms = 3;
+  int32 frames = 4;
+  int64 bytes = 5;
+  bool truncated = 6;
+}
+
+// RunSandboxPersistGrant is agentd's answer: a snapshot reserved under
+// storage_key for at most max_bytes, or refusal, an RFC 7807 problem as
+// JSON.
+message RunSandboxPersistGrant {
+  string request_id = 1;
+  string snapshot_id = 2;
+  string storage_key = 3;
+  int64 max_bytes = 4;
+  int64 expires_at_unix_ms = 5;
+  bytes refusal = 6;
+}
+
+// RunSandboxPersistDone reports the archive written, or failed when it was
+// not; agentd then records or drops the snapshot.
+message RunSandboxPersistDone {
+  string request_id = 1;
+  string snapshot_id = 2;
+  int64 bytes = 3;
+  string sha256 = 4;
+  bool failed = 5;
+  // sealed_key is a browser profile save's crashcrypt key, sealed.
+  bytes sealed_key = 6;
+}
+
+// RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
+// could not, in which case vmmd deletes the archive.
+message RunSandboxPersistRecorded {
+  string request_id = 1;
+  bool recorded = 2;
+}
+
+// SaveSandboxBrowserProfile saves a read_write browser session's profile
+// now (ADR-20261128180713 §2): the data plane's browser-profile:save.
+message SaveSandboxBrowserProfileRequest {
+  string instance = 1;
+  string sandbox_id = 2;
+}
+
+message SaveSandboxBrowserProfileResponse {
+  int64 bytes = 1;
+  string sha256 = 2;
+}
+
+message PersistSandboxWorkspaceRequest {
+  string instance = 1;
+  string sandbox_id = 2;
+  // path is the directory to archive, relative to /workspace; empty is the
+  // whole workspace.
+  string path = 3;
+}
+
+message PersistSandboxWorkspaceResponse {
+  string snapshot_id = 1;
+  int64 bytes = 2;
+  string sha256 = 3;
+  int64 entries = 4;
+  int64 expires_at_unix_ms = 5;
+}
+
+message SandboxCallRequest {
+  oneof message {
+    SandboxCallStart start = 1;
+    // frame is a sandboxproto frame after the request: data, data-end,
+    // stdin, stdin-eof, resize or kill.
+    SandboxFrame frame = 2;
+  }
+}
+
+message SandboxCallStart {
+  string instance = 1;
+  string sandbox_id = 2;
+  // request is the sandboxproto request as JSON.
+  bytes request = 3;
+}
+
+message SandboxFrame {
+  uint32 type = 1;
+  bytes body = 2;
+}
+
+message SandboxCallEvent {
+  // frame is a sandboxproto frame from the guest: stdout, stderr, data,
+  // and finally one result or error.
+  SandboxFrame frame = 1;
+}
+
 message AllowResolvedEgressRequest {
   string source_ip = 1;
   repeated string addresses = 2;
@@ -3270,6 +4148,16 @@ message AllowResolvedEgressRequest {
   // app's bound managed databases (ADR 20261026150000): vmmd also opens that
   // TCP port to the addresses. An older resolver leaves it zero.
   uint32 database_port = 4;
+  // Captured from ResolveServiceCaller before starting the DNS lookup.
+  // Both fields fence a grant against slot reuse and daemon/VM replacement.
+  string instance_id = 5;
+  string network_generation = 6;
+  // name is the answered name. vmmd admits a registries-mode sandbox
+  // session's addresses only for names it allows (ADR-20261027090013 §6);
+  // an older resolver leaves it empty, which admits none for such a VM.
+  // A contained environment branch instance also reaches only its branch's
+  // own databases, which vmmd matches by this name (ADR-20261031193635).
+  string name = 7;
 }
 
 message AllowResolvedEgressAck {
@@ -3694,6 +4582,9 @@ message StartDatabaseRequest {
   // pg_upgrade --link. The node needs both majors' bases. Never with a
   // primary, a promotion or a restore.
   int32 upgrade_from_major = 14;
+  bool query_insights = 15;
+  // A verified restore timeline. Zero uses the guest default.
+  uint32 restore_timeline = 16;
 }
 
 message StartDatabaseResponse {
@@ -3706,6 +4597,36 @@ message StopDatabaseRequest {
 }
 
 message StopDatabaseResponse {}
+
+message DatabaseExportRequest {
+  string database_id = 1;
+  string database = 2;
+  int32 postgres_major = 3;
+}
+
+message DatabaseExportFrame {
+  oneof content {
+    bytes dump = 1;
+    bytes source = 2;
+  }
+}
+
+message DatabaseArchiveImportTarget {
+  string database_id = 1;
+  bytes request = 2;
+}
+
+message DatabaseArchiveImportFrame {
+  oneof content {
+    DatabaseArchiveImportTarget target = 1;
+    bytes dump = 2;
+  }
+}
+
+message DatabaseArchiveImportProgress {
+  bool ready_for_upload = 1;
+  bytes result = 2;
+}
 
 message DatabaseControlRequest {
   string database_id = 1;
@@ -3730,12 +4651,30 @@ message DatabaseControlRequest {
   // mark_drill and check_drill only: the restore drill's id, a lowercase
   // UUID (ADR-1027 restore drills).
   string drill = 8;
+  string verification_id = 9;
+  bool source_writes_paused = 10;
+  DatabaseMigrationActivation activation = 11;
+  string diagnostic_database = 12;
+  string enable_extension = 13;
+  // base_extensions only: inspect the configured image for this major.
+  int32 extensions_base_major = 14;
+  DatabaseTableHealthOptions table_health_options = 15;
+  string autovacuum_profile = 16;
+  int64 autovacuum_revision = 17;
 }
 
 // DatabaseImport names an import's source. vmmd relays the guest's
 // connections to host:port over TLS it verifies for host, and only to a
 // public address; the rest goes to the guest. Sensitive (password): never
 // logged.
+message DatabaseMigrationActivation {
+  string switch_id = 1;
+  string operation_id = 2;
+  string source_pin = 3;
+  string source_database = 4;
+  repeated string roles = 5;
+}
+
 message DatabaseImport {
   string host = 1;
   int32 port = 2;
@@ -3770,6 +4709,129 @@ message DatabaseImportStatus {
   // For target_too_small: the volume size the copy needs, zero when free
   // space ran out during the copy.
   int64 required_volume_bytes = 8;
+  repeated DatabaseExtensionVersion incompatible_extensions = 9;
+}
+
+message DatabaseMigrationPreparation {
+  message Blocker {
+    string code = 1;
+    int64 count = 2;
+  }
+  string state = 1;
+  string reason = 2;
+  int32 indexes_total = 3;
+  int32 indexes_ready = 4;
+  int64 sequences = 5;
+  repeated Blocker blockers = 6;
+}
+
+message DatabaseMigrationVerification {
+  string verification_id = 1;
+  string state = 2;
+  string reason = 3;
+  string applied_lsn = 4;
+  int32 sequences_synced = 5;
+  google.protobuf.Timestamp verified_at = 6;
+}
+
+message DatabaseMigrationProgress {
+  string operation_id = 1;
+  string state = 2;
+  string reason = 3;
+  int32 tables = 4;
+  int32 tables_ready = 5;
+  int64 apply_lag_bytes = 6;
+  int64 retained_wal_bytes = 7;
+  DatabaseMigrationPreparation preparation = 8;
+  DatabaseMigrationVerification verification = 9;
+}
+
+message DatabaseMigrationCheck {
+  string outcome = 1;
+  repeated string reasons = 2;
+  int32 source_major = 3;
+  int32 target_major = 4;
+  int64 table_count = 5;
+  int64 sequence_count = 6;
+  int64 unsupported_table_count = 7;
+  repeated string unsupported_tables = 8;
+  int64 source_bytes = 9;
+  int64 target_free_bytes = 10;
+  int64 source_wal_limit_bytes = 11;
+  int64 free_source_slots = 12;
+  int64 free_source_senders = 13;
+}
+
+message DatabaseActivitySample {
+  google.protobuf.Timestamp sampled_at = 1;
+  int64 connections = 2;
+  int64 connection_limit = 3;
+  int64 active_transactions = 4;
+  int64 oldest_active_transaction_ms = 5;
+  int64 idle_in_transaction = 6;
+  int64 oldest_idle_transaction_ms = 7;
+  int64 lock_waits = 8;
+  message BlockedSession {
+    int32 pid = 1;
+    repeated int32 blocking_pids = 2;
+  }
+  repeated BlockedSession blocked_sessions = 9;
+}
+
+message DatabaseSessionSample {
+  google.protobuf.Timestamp sampled_at = 1;
+  bool has_more = 2;
+  message Session {
+    int32 pid = 1;
+    string state = 2;
+    int64 transaction_age_ms = 3;
+    string wait_event_type = 4;
+    string wait_event = 5;
+    string application_name = 6;
+    string target_id = 7;
+  }
+  repeated Session sessions = 3;
+}
+
+message DatabaseAutovacuumSettings {
+  double vacuum_scale_factor = 1;
+  double analyze_scale_factor = 2;
+}
+
+message DatabaseTableHealthOptions {
+  string sort = 1;
+  int32 limit = 2;
+}
+
+message DatabaseTableHealthSample {
+  google.protobuf.Timestamp sampled_at = 1;
+  bool has_more = 2;
+  message Table {
+    string schema = 1;
+    string name = 2;
+    int64 table_bytes = 3;
+    int64 index_bytes = 4;
+    int64 estimated_dead_rows = 5;
+    int64 changes_since_analyze = 6;
+    int64 xid_age = 7;
+    google.protobuf.Timestamp last_vacuum_at = 8;
+    google.protobuf.Timestamp last_analyze_at = 9;
+  }
+  repeated Table tables = 3;
+}
+
+message DatabaseQuerySample {
+  google.protobuf.Timestamp at = 1;
+  google.protobuf.Timestamp boot_at = 2;
+  google.protobuf.Timestamp reset_at = 3;
+  int64 evictions = 4;
+  message Counter {
+    string query_id = 1;
+    uint32 user_id = 2;
+    int64 calls = 3;
+    double execution_ms = 4;
+  }
+  repeated Counter counters = 5;
 }
 
 message DatabaseControlResponse {
@@ -3794,6 +4856,35 @@ message DatabaseControlResponse {
   bool stale = 10;
   // mark_drill only: the guest clock once the drill's mark committed.
   google.protobuf.Timestamp marked_at = 11;
+  // migration_check only.
+  DatabaseMigrationCheck migration = 12;
+  DatabaseMigrationProgress migration_progress = 13;
+  bool migration_running = 14;
+  DatabaseActivitySample activity = 15;
+  bool query_insights_configured = 16;
+  DatabaseQuerySample query_sample = 17;
+  bool query_insights_supported = 18;
+  DatabaseExtensionCatalog extensions = 19;
+  repeated string extension_files = 20;
+  // Host-observed base and launch identities on status requests.
+  string running_image = 21;
+  string desired_image = 22;
+  DatabaseTableHealthSample table_health = 23;
+  DatabaseAutovacuumSettings autovacuum = 24;
+  DatabaseSessionSample sessions = 25;
+  // The timeline applied by a targeted restore boot.
+  uint32 restore_timeline = 26;
+}
+
+message DatabaseExtensionVersion {
+  string name = 1;
+  string version = 2;
+  bool default_version = 3;
+}
+
+message DatabaseExtensionCatalog {
+  repeated DatabaseExtensionVersion installed = 1;
+  repeated DatabaseExtensionVersion available = 2;
 }
 
 message DatabaseStorage {
@@ -3812,6 +4903,7 @@ message DatabaseReplicationStatus {
   // Commits wait for the standby, which has flushed every one so far.
   bool synchronous = 3;
   int64 lag_bytes = 4;
+  optional int64 replay_lag_bytes = 5;
 }
 
 message DatabaseSessionFrame {
@@ -3857,6 +4949,9 @@ message ResolveServiceCallerResponse {
   string deployment_id = 5;
   bool app_task = 6;
   bool job_task = 7;
+  // Opaque lifetime of this manager's current network owner, including
+  // occupied builder/job slots that have no service-caller app identity.
+  string network_generation = 8;
 }
 
 message DataRepairRehearsalIdentityRequest {}
@@ -3915,4 +5010,42 @@ message BaseGenerationReadiness {
   bool adoptable = 3;
   // reason explains a false adoptable; empty otherwise.
   string reason = 4;
+}
+
+// Schedd-only producer envelope. No caller source, input, secrets or existing VM.
+message CaptureExecutionTemplateRequest {
+  string account_id = 1;
+  string runtime = 2;
+  string base_key = 3;
+  string layer_key = 4;
+  int32 memory_mb = 5;
+  int32 ephemeral_disk_mb = 6;
+  string kernel_digest = 7;
+  string base_digest = 8;
+}
+message CaptureExecutionTemplateResponse {
+  SnapshotRef snapshot = 1;
+  int64 vmstate_bytes = 2;
+}
+
+message DatabaseArchiveRestoreCheckRequest {
+  string database_id = 1;
+  google.protobuf.Timestamp point_in_time = 2;
+  int32 postgres_major = 3;
+  bool from_recovery_archive = 4;
+  bool latest = 5;
+  // Recheck coverage on this reserved timeline. Zero selects a timeline.
+  uint32 recovery_timeline = 6;
+}
+
+message DatabaseArchiveRestoreCheckResponse {
+  string outcome = 1;
+  string reason = 2;
+  google.protobuf.Timestamp backup_completed_at = 3;
+  google.protobuf.Timestamp wal_stop_at = 4;
+  string missing_wal_segment = 5;
+  bool from_recovery_archive = 6;
+  google.protobuf.Timestamp recovery_point = 7;
+  uint32 recovery_timeline = 8;
+  string missing_timeline_history = 9;
 }

@@ -37,10 +37,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/publicstatus"
+	"github.com/onebox-faas/faas/pkg/referrals"
 	quotasql "github.com/onebox-faas/faas/pkg/state/appquota/sqlc"
 	ownersql "github.com/onebox-faas/faas/pkg/state/resourceownership/sqlc"
+	publishdb "github.com/onebox-faas/faas/pkg/state/responsecachepublicationdb"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
+	"golang.org/x/sync/semaphore"
 )
 
 // pgCore is what every Postgres store holds: the pool and the probes over
@@ -68,6 +71,8 @@ type PgStore struct {
 	trafficAppsSuffix                  string
 	trafficScopedBinding               bool
 	realtimeEventSchemas               *realtimeEventSchemaCache
+	taskToolExecutionSlots             *semaphore.Weighted
+	finalUsage                         *finalUsageBeforeCache
 	observeHandlerRetryCapacityAttempt func(trigger, outcome string, wakeToClaim time.Duration, pendingSlotRelease bool)
 }
 
@@ -79,8 +84,13 @@ func NewPgStore(pool *pgxpool.Pool, options ...StoreOption) *PgStore {
 	if core.pool != nil {
 		core.pool.Background = configuredBackgroundPool(options)
 	}
-	return &PgStore{pgCore: core, trafficAppsSuffix: configuredTrafficAppsSuffix(options),
-		trafficScopedBinding: configuredTrafficScopedBinding(options), realtimeEventSchemas: newRealtimeEventSchemaCache()}
+	slots := int64(0)
+	if pool != nil {
+		slots = int64(pool.Config().MaxConns / 2)
+	}
+	return &PgStore{taskToolExecutionSlots: semaphore.NewWeighted(slots), pgCore: core, trafficAppsSuffix: configuredTrafficAppsSuffix(options),
+		trafficScopedBinding: configuredTrafficScopedBinding(options), realtimeEventSchemas: newRealtimeEventSchemaCache(),
+		finalUsage: newFinalUsageBeforeCache()}
 }
 
 // Ping tests database connectivity through the underlying connection pool.
@@ -327,6 +337,9 @@ func (s *PgStore) CreateAccount(ctx context.Context, email string, plan api.Plan
 // postSignup / OAuth ladders collapse to the idempotent-signin
 // path on a duplicate email.
 func (s *PgStore) CreateAccountWithPersonalOrg(ctx context.Context, params CreateAccountWithPersonalOrgParams) (CreateAccountWithPersonalOrgResult, error) {
+	if err := params.TermsAcceptance.validate(); err != nil {
+		return CreateAccountWithPersonalOrgResult{}, err
+	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CreateAccountWithPersonalOrgResult{}, fmt.Errorf("state: begin tx: %w", err)
@@ -374,6 +387,36 @@ func (s *PgStore) CreateAccountWithPersonalOrg(ctx context.Context, params Creat
 		values ($1, $2, 'owner', null)
 	`, org.ID, acct.ID); err != nil {
 		return CreateAccountWithPersonalOrgResult{}, mapErr(err)
+	}
+	if params.InitialPasswordHash != "" {
+		changed, err := sqlc.New().SetAccountPassword(ctx, tx, sqlc.SetAccountPasswordParams{ID: mustPgUUID(acct.ID), Hash: params.InitialPasswordHash})
+		if err != nil {
+			return CreateAccountWithPersonalOrgResult{}, fmt.Errorf("state: initialize account password: %w", mapErr(err))
+		}
+		if changed != 1 {
+			return CreateAccountWithPersonalOrgResult{}, ErrNotFound
+		}
+	}
+	// 4. Terms acceptance, in the same transaction: an account created
+	//    while the Terms are published always has its row.
+	if a := params.TermsAcceptance; a != nil {
+		if _, err := tx.Exec(ctx, `
+			insert into legal_acceptances (account_id, document, version, method)
+			values ($1, $2, $3, $4)
+		`, acct.ID, LegalDocumentTerms, a.Version, a.Method); err != nil {
+			return CreateAccountWithPersonalOrgResult{}, fmt.Errorf("state: record terms acceptance: %w", mapErr(err))
+		}
+	}
+
+	if params.Referral != nil {
+		if err := referrals.Attribute(ctx, tx, acct.ID, *params.Referral); err != nil {
+			return CreateAccountWithPersonalOrgResult{}, err
+		}
+	}
+	if u := params.Unclaimed; u != nil {
+		if err := insertUnclaimedAccountTx(ctx, tx, acct.ID, *u); err != nil {
+			return CreateAccountWithPersonalOrgResult{}, err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -468,7 +511,7 @@ func (s *pgCore) apiKeyByStoredHash(ctx context.Context, hash []byte) (APIKey, e
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
 		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
-		        runs_principal_id
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys where key_sha256 = $1`, hash)
 	return scanAPIKeyWithRunsPrincipal(row)
 }
@@ -796,7 +839,7 @@ func (s *pgCore) AuthenticateKey(ctx context.Context, hash []byte) (Account, API
 	// IAM-5 gate. Run before the success return so the
 	// middleware can translate the sentinel to the right 401.
 	if key.Status == string(APIKeyStatusRevoked) {
-		return Account{}, APIKey{}, ErrAPIKeyRevoked
+		return Account{}, refusedKey(key.ID, key.AccountID), ErrAPIKeyRevoked
 	}
 	if key.ExpiresAt != nil && !key.ExpiresAt.IsZero() && key.ExpiresAt.Before(time.Now()) {
 		// Lazy expiry: flip to revoked in a single UPDATE
@@ -811,7 +854,7 @@ func (s *pgCore) AuthenticateKey(ctx context.Context, hash []byte) (Account, API
 			    set status = 'revoked',
 			        revoked_at = coalesce(revoked_at, now())
 			  where id = $1 and status <> 'revoked'`, key.ID)
-		return Account{}, APIKey{}, ErrAPIKeyExpired
+		return Account{}, refusedKey(key.ID, key.AccountID), ErrAPIKeyExpired
 	}
 	return acct, key, nil
 }
@@ -862,11 +905,14 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 		createdIP     *string
 		parent        *string
 		runsPrincipal pgtype.UUID
+		orgRole       string
+		orgRoleChosen bool
 	)
 	dest := []any{&k.ID, &k.AccountID, &k.OrgID, &hashBytes, &k.Label, &k.Scopes, &k.CreatedAt, &k.LastUsedAt,
 		&expiresAt, &k.Status, &revokedAt, &rotated, &createdIP, &k.CreatedUA, &parent}
 	if withRunsPrincipal {
-		dest = append(dest, &runsPrincipal)
+		// The auth read also loads the organization role (ADR-20261129100000).
+		dest = append(dest, &runsPrincipal, &orgRole, &orgRoleChosen)
 	}
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -890,6 +936,7 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 	k.ParentKeyID = parent
 	if withRunsPrincipal {
 		k.RunsPrincipalID = pgUUIDString(runsPrincipal)
+		k.OrgRole, k.OrgRoleChosen = OrgRole(orgRole), orgRoleChosen
 	}
 	return k, nil
 }
@@ -993,6 +1040,8 @@ func syncPersonalOrgStatus(ctx context.Context, tx pgx.Tx, accountID string, sta
 // SuspendAccountForFreeQuota applies the Free plan's monthly hard stop.
 // Only an active account is suspended, so a dunning or operator suspension
 // is never relabelled as a quota stop that the next month would lift.
+// past_due_at is kept: an account moved to Free for non-payment keeps its
+// unpaid-balance marker through the stop (billing review 2026-11-13, R9-1).
 func (s *PgStore) SuspendAccountForFreeQuota(ctx context.Context, id string) (bool, error) {
 	if n, err := ownersql.New().SuspendForQuota(ctx, s.pool, mustPgUUID(id)); err != nil {
 		return false, mapErr(err)
@@ -1001,8 +1050,25 @@ func (s *PgStore) SuspendAccountForFreeQuota(ctx context.Context, id string) (bo
 	}
 	return s.flipAccountForFreeQuota(ctx, id, `
 		update accounts
-		   set status = 'suspended', suspended_reason = 'free_quota', past_due_at = null
+		   set status = 'suspended', suspended_reason = 'free_quota'
 		 where id = $1 and status = 'active'`, AccountSuspended)
+}
+
+// QuotaSuspended reports whether the account or resource-owning organization
+// id is suspended by the plan's monthly quota stop (SuspendAccountForFreeQuota:
+// the Free compute allowance or an unbilled egress allowance), rather than for
+// payment, abuse or by an operator. That stop parks the subject's apps until
+// the month ends or the plan grows; it does not stop its other resources.
+func (s *PgStore) QuotaSuspended(ctx context.Context, id string) (bool, error) {
+	var suspended bool
+	err := s.pool.QueryRow(ctx, `
+		select exists(select 1 from accounts where id = $1::uuid and status = 'suspended' and suspended_reason = 'free_quota')
+		    or exists(select 1 from orgs where id = $1::uuid and not personal_org and status = 'suspended' and suspended_reason = 'free_quota')`,
+		id).Scan(&suspended)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	return suspended, nil
 }
 
 // RestoreFreeQuotaSuspension lifts only a suspension that
@@ -1474,7 +1540,12 @@ func (s *PgStore) UpsertBillingIdentity(ctx context.Context, identity BillingIde
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := sqlc.New().LockBillingIdentityAccount(ctx, tx, identity.AccountID); err != nil {
+	q := sqlc.New()
+	_, err = q.LockBillingIdentityAccount(ctx, tx, identity.AccountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, err = q.LockBillingIdentityOrg(ctx, tx, mustPgUUID(identity.AccountID))
+	}
+	if err != nil {
 		return mapErr(err)
 	}
 	_, err = tx.Exec(ctx,
@@ -1847,12 +1918,13 @@ func (s *PgStore) RotateAPIKey(ctx context.Context, accountID, oldKeyID string, 
 
 	// Step 1: lock the old row + verify account + status.
 	var (
-		oldAcct string
-		oldStat string
+		oldAcct    string
+		oldStat    string
+		oldExpired bool
 	)
 	if err := tx.QueryRow(ctx,
-		`select account_id, status from api_keys where id = $1 for update`, oldKeyID).
-		Scan(&oldAcct, &oldStat); err != nil {
+		`select account_id, status, coalesce(expires_at <= now(), false) from api_keys where id = $1 for update`, oldKeyID).
+		Scan(&oldAcct, &oldStat, &oldExpired); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return APIKey{}, APIKey{}, ErrNotFound
 		}
@@ -1863,6 +1935,12 @@ func (s *PgStore) RotateAPIKey(ctx context.Context, accountID, oldKeyID string, 
 	}
 	if oldStat == string(APIKeyStatusRevoked) {
 		return APIKey{}, APIKey{}, ErrAPIKeyRevoked
+	}
+	// Expiry is lazy: a key past its deadline keeps status active or grace
+	// until a request presents it. Rotation resets the old key's deadline,
+	// so rotating an expired key would bring it back to life.
+	if oldExpired {
+		return APIKey{}, APIKey{}, ErrAPIKeyExpired
 	}
 
 	// Step 2: read the old row's content (label, scopes) so the
@@ -1899,6 +1977,9 @@ func (s *PgStore) RotateAPIKey(ctx context.Context, accountID, oldKeyID string, 
 		           coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id`,
 		accountID, newHash, newLabel, old.Scopes, oldKeyID, old.OrgID, old.ExpiresAt)
 	if err != nil {
+		return APIKey{}, APIKey{}, err
+	}
+	if err := copyKeyProjectLimitTx(ctx, tx, oldKeyID, newKey.ID); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 
@@ -1972,9 +2053,15 @@ func (s *PgStore) GetAccountKeyGraceWindow(ctx context.Context, accountID string
 //
 // Issue #189 / IAM-5.
 func (s *PgStore) SetAccountKeyGraceWindow(ctx context.Context, accountID string, days *int) error {
-	_, err := s.pool.Exec(ctx,
+	changed, err := s.pool.Exec(ctx,
 		`update accounts set key_grace_window_days = $1 where id = $2`, days, accountID)
-	return err
+	if err != nil {
+		return err
+	}
+	if changed.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // GetAccountEgressAllowlistExtra returns the per-account
@@ -2068,7 +2155,8 @@ func (s *PgStore) ListOrgAPIKeys(ctx context.Context, orgID string) ([]APIKey, e
 		`select id, account_id, org_id, key_sha256, coalesce(label,''), scopes, created_at,
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
-		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id
+		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys
 		 where org_id = $1
 		   and status in ('active','grace')
@@ -2080,7 +2168,7 @@ func (s *PgStore) ListOrgAPIKeys(ctx context.Context, orgID string) ([]APIKey, e
 	defer rows.Close()
 	var out []APIKey
 	for rows.Next() {
-		k, err := scanAPIKey(rows)
+		k, err := scanAPIKeyWithRunsPrincipal(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -2105,11 +2193,12 @@ func (s *PgStore) GetOrgAPIKey(ctx context.Context, orgID, keyID string) (APIKey
 		`select id, account_id, org_id, key_sha256, coalesce(label,''), scopes, created_at,
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
-		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id
+		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys
 		 where id = $1 and org_id = $2`,
 		keyID, orgID)
-	return scanAPIKey(row)
+	return scanAPIKeyWithRunsPrincipal(row)
 }
 
 // RevokeOrgAPIKey is the org-scoped soft-delete path. Same
@@ -2157,12 +2246,13 @@ func (s *PgStore) RotateOrgAPIKey(ctx context.Context, orgID, oldKeyID string, n
 
 	// Step 1: lock the old row + verify (id, org_id) + status.
 	var (
-		oldOrg  string
-		oldStat string
+		oldOrg     string
+		oldStat    string
+		oldExpired bool
 	)
 	if err := tx.QueryRow(ctx,
-		`select org_id, status from api_keys where id = $1 for update`, oldKeyID).
-		Scan(&oldOrg, &oldStat); err != nil {
+		`select org_id, status, coalesce(expires_at <= now(), false) from api_keys where id = $1 for update`, oldKeyID).
+		Scan(&oldOrg, &oldStat, &oldExpired); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return APIKey{}, APIKey{}, ErrNotFound
 		}
@@ -2173,6 +2263,12 @@ func (s *PgStore) RotateOrgAPIKey(ctx context.Context, orgID, oldKeyID string, n
 	}
 	if oldStat == string(APIKeyStatusRevoked) {
 		return APIKey{}, APIKey{}, ErrAPIKeyRevoked
+	}
+	// Expiry is lazy: a key past its deadline keeps status active or grace
+	// until a request presents it. Rotation resets the old key's deadline,
+	// so rotating an expired key would bring it back to life.
+	if oldExpired {
+		return APIKey{}, APIKey{}, ErrAPIKeyExpired
 	}
 
 	// Step 2: read the old row's content (label, scopes, account_id) so the
@@ -2201,6 +2297,9 @@ func (s *PgStore) RotateOrgAPIKey(ctx context.Context, orgID, oldKeyID string, n
 		           coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id`,
 		old.AccountID, newHash, newLabel, old.Scopes, oldKeyID, old.OrgID, old.ExpiresAt)
 	if err != nil {
+		return APIKey{}, APIKey{}, err
+	}
+	if err := copyKeyProjectLimitTx(ctx, tx, oldKeyID, newKey.ID); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 
@@ -2264,12 +2363,13 @@ func (s *PgStore) RotateOrgAPIKeyWithProvenance(ctx context.Context, orgID, oldK
 
 	// Step 1: lock the old row + verify (id, org_id) + status.
 	var (
-		oldOrg  string
-		oldStat string
+		oldOrg     string
+		oldStat    string
+		oldExpired bool
 	)
 	if err := tx.QueryRow(ctx,
-		`select org_id, status from api_keys where id = $1 for update`, oldKeyID).
-		Scan(&oldOrg, &oldStat); err != nil {
+		`select org_id, status, coalesce(expires_at <= now(), false) from api_keys where id = $1 for update`, oldKeyID).
+		Scan(&oldOrg, &oldStat, &oldExpired); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return APIKey{}, APIKey{}, ErrNotFound
 		}
@@ -2280,6 +2380,12 @@ func (s *PgStore) RotateOrgAPIKeyWithProvenance(ctx context.Context, orgID, oldK
 	}
 	if oldStat == string(APIKeyStatusRevoked) {
 		return APIKey{}, APIKey{}, ErrAPIKeyRevoked
+	}
+	// Expiry is lazy: a key past its deadline keeps status active or grace
+	// until a request presents it. Rotation resets the old key's deadline,
+	// so rotating an expired key would bring it back to life.
+	if oldExpired {
+		return APIKey{}, APIKey{}, ErrAPIKeyExpired
 	}
 
 	// Step 2: read the old row's content (label, scopes, account_id)
@@ -2307,6 +2413,9 @@ func (s *PgStore) RotateOrgAPIKeyWithProvenance(ctx context.Context, orgID, oldK
 		old.AccountID, newHash, newLabel, old.Scopes, oldKeyID, old.OrgID,
 		nullString(createdIP), nullString(createdUA), parent, old.ExpiresAt)
 	if err != nil {
+		return APIKey{}, APIKey{}, err
+	}
+	if err := copyKeyProjectLimitTx(ctx, tx, oldKeyID, newKey.ID); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 
@@ -2351,6 +2460,7 @@ func (s *PgStore) RotateOrgAPIKeyWithProvenance(ctx context.Context, orgID, oldK
 // --- apps --------------------------------------------------------------------
 
 func (s *PgStore) CreateApp(ctx context.Context, app App) (App, error) {
+	app = app.WithAPISandboxEgress()
 	// ADR-093 / PR-E: DB call seam — propagate the inbound budget
 	// with a 10 ms overhead reservation. Hot-path Store methods
 	// follow this pattern; the wrapper is a no-op when no Budget
@@ -2492,8 +2602,8 @@ func (s *PgStore) CreateApp(ctx context.Context, app App) (App, error) {
 	if workloadClass == "" {
 		workloadClass = WorkloadClassHTTP
 	}
-	insertAppSQL := `insert into apps (account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, egress_allowlist, public_auth_ip_allowlist, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::cidr[], $12::cidr[], $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39::jsonb, coalesce(nullif($40, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $41)
+	insertAppSQL := `insert into apps (account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, egress_allowlist, public_auth_ip_allowlist, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required, sandbox_template)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::cidr[], $12::cidr[], $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39::jsonb, coalesce(nullif($40, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $41, $42)
 		returning ` + appsSelectColumns
 	// status: pull from app.Status when non-empty (the API surfaces it on
 	// update / restore paths); fall back to 'active' on the Go zero so the
@@ -2568,7 +2678,7 @@ func (s *PgStore) CreateApp(ctx context.Context, app App) (App, error) {
 		// before reaching this path, so the floor is a
 		// last-line defence for internal callers that build an
 		// App by hand.
-		appProtocol, cpuMillicores, string(visibility), retryPolicy, nullString(app.OrgID), app.PlatformTenantRequired)
+		appProtocol, cpuMillicores, string(visibility), retryPolicy, nullString(app.OrgID), app.PlatformTenantRequired, app.SandboxTemplate)
 	created, err := scanApp(row)
 	if err != nil {
 		return App{}, err
@@ -2662,6 +2772,7 @@ func (s *PgStore) createPRPreviewAppsIfUnderQuotaOnce(ctx context.Context, apps 
 }
 
 func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api.Limits) (App, error) {
+	app = app.WithAPISandboxEgress()
 
 	// 1. Lock the parent accounts row. SELECT 1 + FOR UPDATE keeps the
 	//    lock acquisition in one round-trip; the FOR UPDATE blocks any
@@ -2676,6 +2787,11 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 		return App{}, fmt.Errorf("state: lock account %s: %w", app.AccountID, err)
 	}
 
+	if app.AddToProject {
+		if err := validateProjectAppCreateTx(ctx, tx, app); err != nil {
+			return App{}, err
+		}
+	}
 	limits, personal, err := resolveAppQuotaTx(ctx, tx, &app, limits)
 	if err != nil {
 		return App{}, err
@@ -2686,7 +2802,13 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 	// returning the quota error first strands a customer's first app forever
 	// on plans with a single slot.
 	var slugExists bool
-	if err := tx.QueryRow(ctx, `select exists(select 1 from apps where slug = $1 and status <> 'deleted')`, app.Slug).Scan(&slugExists); err != nil {
+	if IsAPISandbox(app) {
+		// A delayed retry must not recreate an ended sandbox.
+		slugExists, err = sqlc.New().APISandboxSlugExists(ctx, tx, app.Slug)
+	} else {
+		err = tx.QueryRow(ctx, `select exists(select 1 from apps where slug = $1 and status <> 'deleted')`, app.Slug).Scan(&slugExists)
+	}
+	if err != nil {
 		return App{}, fmt.Errorf("state: check app slug %s: %w", app.Slug, err)
 	}
 	if slugExists {
@@ -2803,8 +2925,8 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 	// parent's gates through this path, and dropping them left a preview of
 	// an IP-allowlisted, password-protected or egress-restricted app open.
 	// The declared-route contract is one of those gates.
-	insertAppSQL := `insert into apps (id, account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required, egress_allowlist, public_auth_ip_allowlist, public_auth_basic, require_signed, consumer_auth_mode, only_declared_routes, declared_routes, security_policy)
-		 values (coalesce(nullif($40, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37::jsonb, coalesce(nullif($38, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $39, $41, $42, $43, $44, $45, $46, $47::jsonb, $48)
+	insertAppSQL := `insert into apps (id, account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required, egress_allowlist, public_auth_ip_allowlist, public_auth_basic, require_signed, consumer_auth_mode, only_declared_routes, declared_routes, security_policy, sandbox_template)
+		 values (coalesce(nullif($40, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37::jsonb, coalesce(nullif($38, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $39, $41, $42, $43, $44, $45, $46, $47::jsonb, $48, $49)
 		returning ` + appsSelectColumns
 	declaredRoutes, err := json.Marshal(previewDeclaredRoutes(app.DeclaredRoutes))
 	if err != nil {
@@ -2877,10 +2999,44 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 		appProtocol, cpuMillicores, string(visibility), retryPolicy, nullString(app.OrgID), app.PlatformTenantRequired, app.ID,
 		cidrPrefixesToArray(app.EgressAllowlist), cidrPrefixesToArray(app.PublicAuthIPAllowlist), app.PublicAuthBasicSealed,
 		app.RequireSigned, string(consumerAuth), app.OnlyAllowDeclaredRoutes, string(declaredRoutes),
-		string(previewSecurityPolicy(app.SecurityPolicy)))
+		string(previewSecurityPolicy(app.SecurityPolicy)), app.SandboxTemplate)
 	created, err := scanApp(row)
 	if err != nil {
 		return App{}, err
+	}
+	if IsAPISandbox(created) {
+		var scenario []byte
+		if app.APISandboxScenario != nil {
+			scenario, err = json.Marshal(app.APISandboxScenario)
+			if err != nil {
+				return App{}, fmt.Errorf("state: encode sandbox scenario: %w", err)
+			}
+		}
+		if err := sqlc.New().EnqueueAPISandboxOperation(ctx, tx, sqlc.EnqueueAPISandboxOperationParams{
+			AppID: mustPgUUID(created.ID), SmokePath: app.APISandboxSmokePath, Scenario: scenario,
+		}); err != nil {
+			return App{}, fmt.Errorf("state: enqueue API sandbox: %w", err)
+		}
+		if app.APISandboxPartnerLabel != "" {
+			if err := sqlc.New().CreateAPISandboxPartner(ctx, tx, sqlc.CreateAPISandboxPartnerParams{
+				AppID: mustPgUUID(created.ID), Label: app.APISandboxPartnerLabel,
+			}); err != nil {
+				return App{}, fmt.Errorf("state: reserve sandbox partner: %w", err)
+			}
+		}
+		if app.APISandboxRunID != "" {
+			if app.APISandboxScenario == nil {
+				return App{}, ErrInvalidArgument
+			}
+			if err := sqlc.New().CreateAPISandboxRun(ctx, tx, sqlc.CreateAPISandboxRunParams{
+				ID: mustPgUUID(app.APISandboxRunID), SourceDeploymentID: mustPgUUID(app.Manifest.APISandboxSourceDeploymentID),
+				SandboxAppID: mustPgUUID(created.ID), ScenarioRevision: mustPgUUID(app.APISandboxScenario.Revision),
+				ScenarioName: app.APISandboxScenario.Name, PartnerStepCount: int32(apiSandboxPartnerStepCount(app)),
+				PartnerWebhook: app.APISandboxRunPartnerWebhook,
+			}); err != nil {
+				return App{}, fmt.Errorf("state: reserve sandbox run: %w", mapErr(err))
+			}
+		}
 	}
 	return created, nil
 }
@@ -3236,7 +3392,7 @@ func (s *PgStore) StampPreviewDestroyCommentedAt(ctx context.Context, appID stri
 }
 
 func (s *PgStore) ListApps(ctx context.Context, accountID string) ([]App, error) {
-	sel := `select ` + appsSelectColumns + ` from apps where (account_id = $1 or org_id = $1) and status <> 'deleted' order by created_at desc`
+	sel := `select ` + appsSelectColumns + ` from apps where (account_id = $1 or org_id = $1) and status <> 'deleted' and not sandbox_template order by created_at desc`
 	rows, err := s.pool.Query(ctx, sel, accountID)
 	if err != nil {
 		return nil, err
@@ -3249,7 +3405,7 @@ func (s *PgStore) ListApps(ctx context.Context, accountID string) ([]App, error)
 // matches orgID. The API verifies membership separately; this SQL predicate
 // keeps the inventory tenant-scoped even if a future caller is miswired.
 func (s *PgStore) ListAppsByOrg(ctx context.Context, orgID string) ([]App, error) {
-	sel := `select ` + appsSelectColumns + ` from apps where org_id = $1 and status <> 'deleted' order by created_at desc, id desc`
+	sel := `select ` + appsSelectColumns + ` from apps where org_id = $1 and status <> 'deleted' and not sandbox_template order by created_at desc, id desc`
 	rows, err := s.pool.Query(ctx, sel, orgID)
 	if err != nil {
 		return nil, err
@@ -3395,7 +3551,7 @@ func (s *PgStore) ListInstancesForLifecycleReconciliation(ctx context.Context, n
 		  join apps a on a.id = ac.app_id
 		  join instances i on i.app_id = a.id
 		 where ac.status = 'deleted_pending'
-		   and i.state in ('waking','cold_booting','running','draining','snapshotting','migrating','evicting_account_deleting')%[1]s
+		   and i.state in ('waking','cold_booting','running','draining','snapshotting','migrating','warm','frozen','evicting_account_deleting')%[1]s
 		)
 		select i.id, coalesce(i.app_id::text, ''), coalesce(i.deployment_id::text, ''), i.state, coalesce(i.netns,''), coalesce(i.guest_uid,0),
 		       coalesce(host(i.host_ip),''), i.ram_mb, i.started_at, i.last_request_at, i.parked_at, i.node_id, i.wake_id, i.framework_ready_at, i.tail_count, i.mode, i.request_count
@@ -3440,7 +3596,7 @@ func (s *PgStore) FailRunningInstanceIfOwnedByNode(ctx context.Context, id, node
 // Projection matches scanCrons: id, app_id, schedule, path, enabled,
 // suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds.
 func (s *PgStore) ListOwnedCronsByNodeID(ctx context.Context, nodeID string) ([]Cron, error) {
-	sel := `select c.id, c.app_id, c.schedule, c.path, c.enabled, c.suspended_reason, c.timezone, c.skip_if_running, c.last_fired_at, c.created_at, c.command, c.command_shell, c.command_timeout_seconds, c.command_max_output_bytes, c.retry_max, c.retry_backoff_seconds, c.schedule_policy, c.failure_rules, c.schedule_revision, c.schedule_anchor_at
+	sel := `select c.id, c.app_id, c.schedule, c.path, c.enabled, c.suspended_reason, c.timezone, c.skip_if_running, c.last_fired_at, c.created_at, c.command, c.command_shell, c.command_timeout_seconds, c.command_max_output_bytes, c.retry_max, c.retry_backoff_seconds, c.schedule_policy, c.failure_rules, c.schedule_revision, c.schedule_anchor_at, c.deployment_scope, c.clone_paused
 		   from crons c
 		   join apps a on a.id = c.app_id
 		  where a.node_id = $1 and c.suspended_reason = '' and c.enabled
@@ -3657,7 +3813,7 @@ func (s *PgStore) ReassignAppOwner(ctx context.Context, appID, fromNodeID, toNod
 	}
 	tag, err := s.pool.Exec(ctx,
 		`update apps
-		    set node_id = $3, reassigned_at = now()
+		    set node_id = $3, reassigned_at = now(), owner_home_node_id = null
 		  where id = $1
 		    and node_id = $2
 		    and status in ('active', 'evicted_cold')`,
@@ -4085,9 +4241,12 @@ func (s *PgStore) FailRunningInstanceOnDeadNode(ctx context.Context, instanceID,
 		      select 1 from compute_nodes n
 		       where n.id = instances.node_id
 		         and ((n.active = true and n.last_heartbeat_at >= $3)
-		           or (instances.app_id is not null and n.lifecycle in ('draining', 'force_draining', 'unavailable', 'recovering')))
+		           -- The recovery arbiter owns app rows on a managed node
+		           -- only while a handoff can still succeed.
+		           or (instances.app_id is not null and n.lifecycle in ('draining', 'force_draining', 'unavailable', 'recovering')
+		               and n.last_heartbeat_at >= clock_timestamp() - make_interval(secs => $4)))
 		    )`,
-		instanceID, nodeID, threshold)
+		instanceID, nodeID, threshold, float64(api.DeadNodeRecoveryHandoffMaxSeconds))
 	if err != nil {
 		return fmt.Errorf("state: fail running instance on dead node: %w", err)
 	}
@@ -4561,6 +4720,9 @@ func (s *PgStore) CompareAndSetAppStatus(ctx context.Context, id string, from, t
 	if from != to && (from == AppDeleted || to == AppDeleted) {
 		return s.compareAndSetAppTrafficStatus(ctx, id, from, to)
 	}
+	if from == AppEvictedCold && to == AppActive {
+		return s.wakeAppStatus(ctx, id)
+	}
 	tag, err := s.pool.Exec(ctx,
 		`update apps
 		    set status = $3,
@@ -4573,6 +4735,36 @@ func (s *PgStore) CompareAndSetAppStatus(ctx context.Context, id string, from, t
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// wakeAppStatus is the parked -> active claim. In the same statement it
+// clears the app's recoverable deployment parks (liveness_exhausted,
+// lifecycle_park, admin_park): parked_reason was stamped once and never
+// cleared, so a release that recovered from a liveness park read "parked:
+// liveness failed" after any later park, and the build and deployment
+// dependency gates kept treating it as parked (2026-11-13). A security park
+// stays until its own release flow.
+func (s *PgStore) wakeAppStatus(ctx context.Context, id string) (bool, error) {
+	var woke int
+	err := s.pool.QueryRow(ctx,
+		`with woke as (
+		     update apps
+		        set status = 'active', park_transition_id = null
+		      where id = $1 and status = 'evicted_cold'
+		  returning id
+		 ), cleared as (
+		     update deployments
+		        set parked_reason = null, parked_at = null
+		      where app_id in (select id from woke)
+		        and parked_reason in ('liveness_exhausted', 'lifecycle_park', 'admin_park')
+		 )
+		 select count(*) from woke`,
+		id,
+	).Scan(&woke)
+	if err != nil {
+		return false, err
+	}
+	return woke == 1, nil
 }
 
 // nilOrBytes returns p.PublicAuth.Sealed when SetPublicAuth is
@@ -4934,7 +5126,10 @@ func restoreAppTx(ctx context.Context, tx pgx.Tx, id string, limits api.Limits) 
 	var a App
 	row := tx.QueryRow(ctx, `
 		update apps
-		   set status = 'active', deleted_at = null, delete_grace_until = null, purge_claimed_at = null
+		   set status = 'active', deleted_at = null, delete_grace_until = null, purge_claimed_at = null,
+		       -- a restored route app is an ordinary app: its split is gone
+		       -- or was undone with it (ADR-20261121170000 amendment 6)
+		       route_of_app_id = null
 		 where id = $1
 		   and status = 'deleted'
 		   and delete_grace_until > now()
@@ -4952,8 +5147,37 @@ func restoreAppTx(ctx context.Context, tx pgx.Tx, id string, limits api.Limits) 
 	if _, err := tx.Exec(ctx, `update crons set suspended_reason = '' where app_id = $1 and suspended_reason = $2`, id, CronSuspendedAppDeleted); err != nil {
 		return App{}, fmt.Errorf("state: restore app crons: %w", err)
 	}
+	// safedeploy closes a canary whose app was deleted by stamping it
+	// aborted; the deleted app had no traffic to hand back, so the row kept
+	// its share. After a restore that split served the aborted candidate
+	// forever (prod 2026-11-21: 50/50, 10% and 1% splits since 11-15). Its
+	// share goes to the release with the most traffic in its scope, in one
+	// statement so the scope still sums to 100.
+	if _, err := tx.Exec(ctx, `
+		with stuck as (
+			select d.id, d.scope, d.traffic_percent from deployments d
+			 where d.app_id = $1 and d.status = 'live' and d.rollout_state = 'aborted'
+			   and d.rollout_aborted_reason = $2 and d.traffic_percent > 0
+		), heir as (
+			select distinct on (s.id) s.id as stuck_id, o.id as heir_id, s.traffic_percent as moved
+			  from stuck s
+			  join deployments o on o.app_id = $1 and o.scope = s.scope and o.status = 'live'
+			   and o.id not in (select id from stuck)
+			 order by s.id, o.traffic_percent desc, o.created_at desc, o.id
+		)
+		update deployments d
+		   set traffic_percent = case when d.id in (select stuck_id from heir) then 0
+		       else d.traffic_percent + (select coalesce(sum(moved), 0) from heir where heir_id = d.id)::int end
+		 where d.id in (select stuck_id from heir) or d.id in (select heir_id from heir)`,
+		id, RolloutAbortedAppDeleted); err != nil {
+		return App{}, fmt.Errorf("state: restore app return aborted canary traffic: %w", err)
+	}
 	return a, nil
 }
+
+// RolloutAbortedAppDeleted is the rollout_aborted_reason safedeploy stamps on
+// a canary whose app was deleted mid-rollout.
+const RolloutAbortedAppDeleted = "app deleted during rollout"
 
 // ListDeletedApps returns app tombstones for the app grace sweeper.
 func (s *PgStore) ListDeletedApps(ctx context.Context) ([]App, error) {
@@ -4999,6 +5223,41 @@ func (s *PgStore) ClaimAppDeletion(ctx context.Context, id string) error {
 		return fmt.Errorf("state: commit app purge claim: %w", err)
 	}
 	return nil
+}
+
+// EndAppDeleteGrace implements Store. The bucket check and the deadline
+// update share one transaction with the row locked, so a bucket created
+// against the tombstone cannot slip in between.
+func (s *PgStore) EndAppDeleteGrace(ctx context.Context, id string) (App, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return App{}, fmt.Errorf("state: begin end app delete grace: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var locked int
+	if err := tx.QueryRow(ctx, `select 1 from apps where id = $1 and status = 'deleted' and delete_grace_until is not null for update`, id).Scan(&locked); err != nil {
+		return App{}, mapErr(err)
+	}
+	var activeBuckets int
+	if err := tx.QueryRow(ctx,
+		`select count(*) from object_buckets where app_id = $1 and state <> 'deleted'`, id).Scan(&activeBuckets); err != nil {
+		return App{}, fmt.Errorf("state: count app buckets for purge: %w", err)
+	}
+	if activeBuckets != 0 {
+		return App{}, ErrConflict
+	}
+	app, err := scanApp(tx.QueryRow(ctx, `
+		update apps
+		   set delete_grace_until = least(delete_grace_until, now())
+		 where id = $1
+		returning `+appsSelectColumns, id))
+	if err != nil {
+		return App{}, mapErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return App{}, fmt.Errorf("state: commit end app delete grace: %w", err)
+	}
+	return app, nil
 }
 
 // ListAppDeletionArtifacts projects every durable artifact reference owned by
@@ -5075,6 +5334,10 @@ func (s *PgStore) ListAppDeletionArtifacts(ctx context.Context, appID string) ([
 // covered by an ON DELETE CASCADE. It deliberately rechecks the deadline in
 // the final DELETE so a concurrent restore cannot be lost.
 func (s *PgStore) DeleteAppPermanently(ctx context.Context, id string) error {
+	return retryTrafficAnalysisTimeout(ctx, func() error { return s.deleteAppPermanentlyOnce(ctx, id) })
+}
+
+func (s *PgStore) deleteAppPermanentlyOnce(ctx context.Context, id string) error {
 	tx, err := s.beginAppTrafficMutation(ctx, id)
 	if err != nil {
 		return fmt.Errorf("state: begin app purge: %w", err)
@@ -5289,6 +5552,13 @@ func (s *PgStore) SoftDeleteAppCascade(ctx context.Context, id string) (App, err
 	if _, err := tx.Exec(ctx, `delete from crons where app_id = $1`, id); err != nil {
 		return App{}, fmt.Errorf("state: soft delete app remove crons: %w", err)
 	}
+	// A deleted app consumes nothing: retire its queue bindings with the app,
+	// as crons go, instead of leaving them enabled until purge (production
+	// 2026-11-09 kept a deleted app's pull binding enabled).
+	if _, err := tx.Exec(ctx, `update queue_bindings set retired_at = $2, enabled = false, updated_at = $2
+		where app_id = $1 and retired_at is null`, id, now); err != nil {
+		return App{}, fmt.Errorf("state: soft delete app retire queue bindings: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		update app_tasks
 		   set status = case when status = 'queued' then 'cancelled' else status end,
@@ -5388,6 +5658,7 @@ func scanProjectEnvironmentApproval(row pgx.Row) (ProjectEnvironmentApproval, er
 		&approval.ID, &approval.AccountID, &approval.ProjectSlug, &approval.EnvironmentSlug,
 		&approval.TokenKind, &approval.PlanTokenHash, &approval.ApprovalTokenHash,
 		&approval.ExpiresAt, &approval.ConsumedAt, &approval.CreatedAt, &approval.ApprovedByAccountID,
+		&approval.ApprovedByPrincipal,
 	); err != nil {
 		return ProjectEnvironmentApproval{}, mapErr(err)
 	}
@@ -5402,16 +5673,16 @@ func (s *PgStore) CreateProjectEnvironmentApproval(ctx context.Context, approval
 	approval.ApprovalTokenHash = storedApprovalTokenHash(credTagPromotionApprovalToken, approval.ApprovalTokenHash)
 	row := s.pool.QueryRow(ctx, `
 		insert into project_environment_approvals
-			(account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, approved_by_account_id)
-		values ($1, $2, $3, $4, $5, $6, $7, nullif($8, '')::uuid)
-		returning id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, '')
-	`, approval.AccountID, approval.ProjectSlug, approval.EnvironmentSlug, approval.TokenKind, approval.PlanTokenHash, approval.ApprovalTokenHash, approval.ExpiresAt, approval.ApprovedByAccountID)
+			(account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, approved_by_account_id, approved_by_principal)
+		values ($1, $2, $3, $4, $5, $6, $7, nullif($8, '')::uuid, nullif($9, ''))
+		returning id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, ''), coalesce(approved_by_principal, '')
+	`, approval.AccountID, approval.ProjectSlug, approval.EnvironmentSlug, approval.TokenKind, approval.PlanTokenHash, approval.ApprovalTokenHash, approval.ExpiresAt, approval.ApprovedByAccountID, approval.ApprovedByPrincipal)
 	return scanProjectEnvironmentApproval(row)
 }
 
 func (s *PgStore) ProjectEnvironmentApprovalByID(ctx context.Context, accountID, projectSlug, environmentSlug, id string) (ProjectEnvironmentApproval, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, '')
+		select id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, ''), coalesce(approved_by_principal, '')
 		  from project_environment_approvals
 		 where id = $1 and account_id = $2 and project_slug = $3 and environment_slug = $4
 	`, id, accountID, projectSlug, environmentSlug)
@@ -5421,7 +5692,7 @@ func (s *PgStore) ProjectEnvironmentApprovalByID(ctx context.Context, accountID,
 func (s *PgStore) ProjectEnvironmentApprovalByToken(ctx context.Context, accountID, projectSlug, environmentSlug, planTokenHash, approvalTokenHash string) (ProjectEnvironmentApproval, error) {
 	for _, pair := range approvalTokenPairs(planTokenHash, approvalTokenHash) {
 		approval, err := scanProjectEnvironmentApproval(s.pool.QueryRow(ctx, `
-			select id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, '')
+			select id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, ''), coalesce(approved_by_principal, '')
 			  from project_environment_approvals
 			 where account_id = $1 and project_slug = $2 and environment_slug = $3
 			   and plan_token_hash = $4 and approval_token_hash = $5 and consumed_at is null and expires_at > now()
@@ -5446,7 +5717,7 @@ func (s *PgStore) ConsumeProjectEnvironmentApproval(ctx context.Context, account
 			 where account_id = $1 and project_slug = $2 and environment_slug = $3
 			   and plan_token_hash = $4 and approval_token_hash = $5
 			   and consumed_at is null and expires_at > now()
-			returning id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, '')
+			returning id, account_id, project_slug, environment_slug, token_kind, plan_token_hash, approval_token_hash, expires_at, consumed_at, created_at, coalesce(approved_by_account_id::text, ''), coalesce(approved_by_principal, '')
 		`, accountID, projectSlug, environmentSlug, pair[0], pair[1], consumedAt))
 		if !errors.Is(err, ErrNotFound) {
 			return approval, err
@@ -5471,14 +5742,14 @@ func (s *PgStore) CreateProject(ctx context.Context, p Project) (Project, error)
 	defer func() { _ = tx.Rollback(ctx) }()
 	row := tx.QueryRow(ctx, `
 		insert into projects
-		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id)
-		values ($1, $2, $3, $4, $5, $6, $7)
+		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id, default_preview_mode)
+		values ($1, $2, $3, $4, $5, $6, $7, $8)
 		returning id, account_id, slug, coalesce(repo_full_name,''),
 		          coalesce(production_branch,''), coalesce(install_id,0),
 		          scan_source, created_at, updated_at, org_id
 	`,
 		p.AccountID, p.Slug, nullString(p.RepoFullName), nullString(p.ProductionBranch),
-		p.InstallID, string(p.ScanSource), nullString(p.OrgID),
+		p.InstallID, string(p.ScanSource), nullString(p.OrgID), string(NewProjectPreviewMode),
 	)
 	proj, err := scanProject(row)
 	if err != nil {
@@ -5528,24 +5799,34 @@ func (s *PgStore) ProjectBySlug(ctx context.Context, accountID, slug string) (Pr
 	return scanProject(row)
 }
 
-// ProjectByRepo is the push-dispatch lookup. install_id is non-null on
-// bound projects only; we surface ErrNotFound when the row is gone
-// rather than swallowing it as an empty result. The account_id filter
-// is only applied when a non-empty accountID is supplied — passing ""
-// (the cross-account push dispatch, or a test that hasn't bound an
-// account yet) skips the account predicate so the uuid→text coercion
-// in `account_id = ”` doesn't trip on an empty string.
+// ProjectByRepo resolves a repository within its account. Legacy unscoped
+// lookups return ErrConflict when multiple accounts imported the repository;
+// they must never choose another account's project arbitrarily.
 func (s *PgStore) ProjectByRepo(ctx context.Context, accountID string, installID int64, repoFullName string) (Project, error) {
 	if accountID == "" {
-		row := s.pool.QueryRow(ctx, `
+		rows, err := s.pool.Query(ctx, `
 			select id, account_id, slug, coalesce(repo_full_name,''),
 			       coalesce(production_branch,''), coalesce(install_id, 0), scan_source,
 			       created_at, updated_at, org_id
 			  from projects
 			 where install_id = $1 and repo_full_name = $2
-			 limit 1
+			 limit 2
 		`, installID, repoFullName)
-		return scanProject(row)
+		if err != nil {
+			return Project{}, err
+		}
+		defer rows.Close()
+		projects, err := scanProjects(rows)
+		if err != nil {
+			return Project{}, err
+		}
+		if len(projects) == 0 {
+			return Project{}, ErrNotFound
+		}
+		if len(projects) > 1 {
+			return Project{}, ErrConflict
+		}
+		return projects[0], nil
 	}
 	row := s.pool.QueryRow(ctx, `
 		select id, account_id, slug, coalesce(repo_full_name,''),
@@ -5726,11 +6007,17 @@ func (s *PgStore) ProjectEnvironmentBySlug(ctx context.Context, accountID, proje
 
 // ProjectEnvironmentByID is the identity lookup for a platform-owned
 // environment hostname. The router separately verifies its account/project
-// association with the workload encoded in the same hostname.
+// association with the workload encoded in the same hostname. An ID that is
+// an environment branch's slot names the environment of the branch holding
+// it (ADR-20261031193635 stable branch URLs); the returned environment then
+// carries its own ID.
 func (s *PgStore) ProjectEnvironmentByID(ctx context.Context, id string) (ProjectEnvironment, error) {
 	row := s.pool.QueryRow(ctx, `
 		select id, account_id, project_id, slug, protected, created_at, updated_at
-		  from project_environments where id = $1
+		  from project_environments
+		 where id = $1 or id = (select environment_id from project_environment_branches where slot_id = $1)
+		 order by (id = $1) desc
+		 limit 1
 	`, id)
 	return scanProjectEnvironment(row)
 }
@@ -5813,18 +6100,21 @@ func (s *PgStore) deleteProjectEnvironmentWithCleanup(
 	leaseDuration time.Duration,
 ) (ProjectEnvironmentCleanupJob, error) {
 	return retryTrafficSerialization(ctx, func() (ProjectEnvironmentCleanupJob, error) {
-		return s.deleteProjectEnvironmentOnce(ctx, accountID, projectID, slug, resources, leaseToken, leaseDuration)
+		return s.deleteProjectEnvironmentOnce(ctx, accountID, projectID, slug, resources, leaseToken, leaseDuration, false)
 	})
 }
 
 // The environment's bound custom domains cascade with it, which can expose a
 // foreign wildcard fallback, so the delete joins the binding guard (ADR-570).
+// retireBranch first ends an environment branch's deployments
+// (ADR-20261031193635); an ordinary delete refuses live releases instead.
 func (s *PgStore) deleteProjectEnvironmentOnce(
 	ctx context.Context,
 	accountID, projectID, slug string,
 	resources ProjectEnvironmentCleanupResources,
 	leaseToken string,
 	leaseDuration time.Duration,
+	retireBranch bool,
 ) (ProjectEnvironmentCleanupJob, error) {
 	tx, err := s.beginAccountAppTrafficMutation(ctx, accountID, "")
 	if err != nil {
@@ -5847,22 +6137,41 @@ func (s *PgStore) deleteProjectEnvironmentOnce(
 		}
 		return ProjectEnvironmentCleanupJob{}, mapErr(err)
 	}
+	// A refusal below rolls the retirement back with the rest of the delete.
+	if retireBranch {
+		if err := retireProjectEnvironmentBranchDeploymentsTx(ctx, tx, accountID, projectID, slug); err != nil {
+			return ProjectEnvironmentCleanupJob{}, err
+		}
+	}
 	if slug == "production" || slug == DefaultEnvScope || protected {
 		return ProjectEnvironmentCleanupJob{}, ErrConflict
 	}
-
-	var hasLiveRelease bool
+	var hasBranches bool
 	if err := tx.QueryRow(ctx, `
 		select exists (
-			select 1
-			  from apps a
-			  join deployments d on d.app_id = a.id
-			 where a.project_id = $1 and d.scope = $2 and d.status = 'live'
+			select 1 from project_environment_branches b
+			  join project_environments e on e.id = b.parent_environment_id
+			 where e.project_id = $1 and e.slug = $2
 		)
-	`, projectID, slug).Scan(&hasLiveRelease); err != nil {
+	`, projectID, slug).Scan(&hasBranches); err != nil {
 		return ProjectEnvironmentCleanupJob{}, mapErr(err)
 	}
-	if hasLiveRelease {
+	if hasBranches {
+		return ProjectEnvironmentCleanupJob{}, ErrProjectEnvironmentBranchChildren
+	}
+	if !retireBranch && environmentDeleteRetiresDeployments(ctx) {
+		if err := retireProjectEnvironmentDeploymentsTx(ctx, tx, accountID, projectID, slug, "system:environment-delete"); err != nil {
+			return ProjectEnvironmentCleanupJob{}, err
+		}
+	}
+
+	hasActiveDeployment, err := sqlc.New().ProjectEnvironmentHasActiveDeployments(ctx, tx, sqlc.ProjectEnvironmentHasActiveDeploymentsParams{
+		ProjectID: mustPgUUID(projectID), Scope: slug,
+	})
+	if err != nil {
+		return ProjectEnvironmentCleanupJob{}, mapErr(err)
+	}
+	if hasActiveDeployment {
 		return ProjectEnvironmentCleanupJob{}, ErrConflict
 	}
 	if err := cleanupEnvironmentInvocationsDB(ctx, tx, accountID, projectID, slug); err != nil {
@@ -5901,8 +6210,13 @@ func (s *PgStore) deleteProjectEnvironmentOnce(
 // deleteProjectEnvironmentRowsTx removes an environment's scoped values,
 // configuration and approvals, then the environment row, whose foreign keys
 // cascade to its workload specifications and flags. Deployments stay as
-// history; callers first make sure none is live.
+// history; callers first make sure every deployment is terminal.
 func deleteProjectEnvironmentRowsTx(ctx context.Context, tx pgx.Tx, accountID, projectID, projectSlug, slug string) error {
+	if err := sqlc.New().RetireProjectEnvironmentDeployments(ctx, tx, sqlc.RetireProjectEnvironmentDeploymentsParams{
+		ProjectID: mustPgUUID(projectID), Scope: slug,
+	}); err != nil {
+		return mapErr(err)
+	}
 	if _, err := tx.Exec(ctx, `
 		delete from app_envs e using apps a
 		 where e.app_id = a.id and a.account_id = $1 and a.project_id = $2 and e.scope = $3
@@ -5914,6 +6228,21 @@ func deleteProjectEnvironmentRowsTx(ctx context.Context, tx pgx.Tx, accountID, p
 		 where s.app_id = a.id and a.account_id = $1 and a.project_id = $2 and s.scope = $3
 		   and s.managed_postgres_binding_id is null
 		   and s.managed_object_storage_credential_id is null
+	`, accountID, projectID, slug); err != nil {
+		return mapErr(err)
+	}
+	// An environment's crons go with it (ADR-20261104120000); their runs keep
+	// their history with the cron detached.
+	if _, err := tx.Exec(ctx, `
+		delete from crons c using apps a
+		 where c.app_id = a.id and a.account_id = $1 and a.project_id = $2 and c.deployment_scope = $3
+	`, accountID, projectID, slug); err != nil {
+		return mapErr(err)
+	}
+	// So do its event subscriptions; their work bindings cascade.
+	if _, err := tx.Exec(ctx, `
+		delete from event_subscriptions s using apps a
+		 where s.app_id = a.id and a.account_id = $1 and a.project_id = $2 and s.deployment_scope = $3
 	`, accountID, projectID, slug); err != nil {
 		return mapErr(err)
 	}
@@ -5940,7 +6269,18 @@ func deleteProjectEnvironmentRowsTx(ctx context.Context, tx pgx.Tx, accountID, p
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// Last, so the versions the deletes above recorded go too.
+	return purgeEnvironmentSecretVersionsTx(ctx, tx, projectID, slug)
+}
+
+// purgeEnvironmentSecretVersionsTx removes the retained sealed values of an
+// environment being torn down (ADR-20261128195037 §2.5).
+func purgeEnvironmentSecretVersionsTx(ctx context.Context, tx pgx.Tx, projectID, environment string) error {
+	q := sqlc.New()
+	if err := q.PurgeEnvironmentAppSecretVersions(ctx, tx, sqlc.PurgeEnvironmentAppSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}); err != nil {
+		return mapErr(err)
+	}
+	return mapErr(q.PurgeProjectEnvironmentSecretVersions(ctx, tx, sqlc.PurgeProjectEnvironmentSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}))
 }
 
 // ApplyProjectPlan persists a project + its member apps + crons in
@@ -6015,6 +6355,11 @@ func (s *PgStore) ApplyProjectPlan(
 				NotAllowed: true,
 			}
 		}
+		for _, cron := range crons {
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return Project{}, nil, nil, err
+			}
+		}
 		// The allowance is the project's billing subject's
 		// (ADR-202610171904), counted under its quota lock.
 		subject, err := cronQuotaSubjectTx(ctx, tx, project.AccountID, mustPgUUID(project.OrgID))
@@ -6043,14 +6388,15 @@ func (s *PgStore) ApplyProjectPlan(
 	}
 	projRow := tx.QueryRow(ctx, `
 		insert into projects
-		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id)
-		values ($1, $2, $3, $4, $5, $6, $7)
+		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id, default_preview_mode)
+		values ($1, $2, $3, $4, $5, $6, $7, $8)
 		returning id, account_id, slug, coalesce(repo_full_name,''),
 		          coalesce(production_branch,''), coalesce(install_id,0),
 		          scan_source, created_at, updated_at, org_id
 	`,
 		project.AccountID, project.Slug, nullString(project.RepoFullName),
 		nullString(project.ProductionBranch), project.InstallID, string(scanSrc), nullString(project.OrgID),
+		string(NewProjectPreviewMode),
 	)
 	insertedProject, err := scanProject(projRow)
 	if err != nil {
@@ -6154,7 +6500,7 @@ func (s *PgStore) ApplyProjectPlan(
 		}
 		row := tx.QueryRow(ctx,
 			`insert into crons (app_id, schedule, path, enabled) values ($1, $2, $3, $4)
-			 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at`,
+			 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused`,
 			c.AppID, c.Schedule, c.Path, c.Enabled,
 		)
 		out, err := scanCronRow(row)
@@ -6176,6 +6522,23 @@ func (s *PgStore) ApplyProjectPlan(
 // the gate against the same stale counts. No caller-visible row is committed
 // until every update, soft-delete, insert, and cron replacement succeeds.
 func (s *PgStore) ApplyProjectReconcile(
+	ctx context.Context,
+	project Project,
+	mutations []ProjectReconcileMutation,
+	desiredCrons []ProjectReconcileCron,
+	scanSource ProjectScanSource,
+	limits api.Limits,
+) (ProjectReconcileResult, error) {
+	var result ProjectReconcileResult
+	err := s.retryAfterDetachingCronHistory(ctx, func() error {
+		var err error
+		result, err = s.applyProjectReconcileOnce(ctx, project, mutations, desiredCrons, scanSource, limits)
+		return err
+	})
+	return result, err
+}
+
+func (s *PgStore) applyProjectReconcileOnce(
 	ctx context.Context,
 	project Project,
 	mutations []ProjectReconcileMutation,
@@ -6225,6 +6588,13 @@ func (s *PgStore) ApplyProjectReconcile(
 	}
 
 	creates, removes := 0, 0
+	// adopt maps a function workload to the same-account function app
+	// outside any project that already holds its slug: `gregale deploy`
+	// made it, and the repository takes it over (ADR-20261108160000 §1).
+	// The app must also have the project's owner (the same org, or both
+	// personal): project apps share the project's org_id, and adoption never
+	// moves an app between a personal and a company owner.
+	adopt := make(map[string]string)
 	removeIDs := make(map[string]bool)
 	for _, mutation := range mutations {
 		if mutation.Op == "remove" {
@@ -6237,15 +6607,19 @@ func (s *PgStore) ApplyProjectReconcile(
 			if mutation.App.PreviewOfSlug != "" || mutation.App.PreviewPrNumber != 0 {
 				return ProjectReconcileResult{}, ErrConflict
 			}
-			creates++
-			var collisionID string
-			if err := tx.QueryRow(ctx, `select id from apps where slug = $1 and status <> 'deleted' limit 1`, mutation.App.Slug).Scan(&collisionID); err == nil {
-				if !removeIDs[collisionID] {
+			var collisionID, collisionAccount, collisionOrg, collisionProject, collisionType string
+			if err := tx.QueryRow(ctx, `select id::text, account_id::text, coalesce(org_id::text, ''), coalesce(project_id::text, ''), type from apps where slug = $1 and status <> 'deleted' limit 1`, mutation.App.Slug).Scan(&collisionID, &collisionAccount, &collisionOrg, &collisionProject, &collisionType); err == nil {
+				switch {
+				case mutation.App.Type == AppTypeFunction && collisionType == string(AppTypeFunction) && collisionAccount == storedProject.AccountID && collisionOrg == storedProject.OrgID && collisionProject == "":
+					adopt[mutation.App.WorkloadName] = collisionID
+					continue
+				case !removeIDs[collisionID]:
 					return ProjectReconcileResult{}, ErrConflict
 				}
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return ProjectReconcileResult{}, err
 			}
+			creates++
 		case "update", "remove":
 			if _, ok := byID[mutation.App.ID]; !ok {
 				return ProjectReconcileResult{}, ErrNotFound
@@ -6269,6 +6643,9 @@ func (s *PgStore) ApplyProjectReconcile(
 		desiredPerWorkload := make(map[string]int)
 		for _, cron := range desiredCrons {
 			desiredPerWorkload[cron.WorkloadName]++
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return ProjectReconcileResult{}, err
+			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
 				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
@@ -6334,6 +6711,14 @@ func (s *PgStore) ApplyProjectReconcile(
 		case "create":
 			app := mutation.App
 			app.AccountID, app.ProjectID, app.OrgID = storedProject.AccountID, storedProject.ID, storedProject.OrgID
+			if id := adopt[app.WorkloadName]; id != "" {
+				adopted, err := scanApp(tx.QueryRow(ctx, `update apps set project_id = $2, root_dir = $3, workload_name = $4, workload_class = $5 where id = $1 and account_id = $6 and coalesce(org_id::text, '') = $7 and project_id is null and type = 'function' and status <> 'deleted' returning `+appsSelectColumns, id, project.ID, app.RootDir, app.WorkloadName, string(app.WorkloadClass), storedProject.AccountID, storedProject.OrgID))
+				if err != nil {
+					return ProjectReconcileResult{}, mapErr(err)
+				}
+				out.Added = append(out.Added, adopted)
+				continue
+			}
 			tombstone, tombErr := scanApp(tx.QueryRow(ctx, `select `+appsSelectColumns+` from apps where account_id = $1 and project_id = $2 and workload_name = $3 and preview_of_slug is null and status = 'deleted' order by deleted_at desc nulls last limit 1 for update`, project.AccountID, project.ID, app.WorkloadName))
 			if tombErr == nil {
 				tombstone.RootDir = app.RootDir
@@ -6345,9 +6730,21 @@ func (s *PgStore) ApplyProjectReconcile(
 				if marshalErr != nil {
 					return ProjectReconcileResult{}, fmt.Errorf("state: marshal restored project app manifest: %w", marshalErr)
 				}
-				restored, restoreErr := scanApp(tx.QueryRow(ctx, `update apps set status = 'active', deleted_at = null, delete_grace_until = null, root_dir = $2, workload_name = $3, workload_class = $4, start_command = $5, manifest = $6, platform_tenant_required = case when $7 then $8 else platform_tenant_required end, ram_mb = case when $9 and $10 > 0 then $10 else ram_mb end, cpu_millicores = case when $9 and $11 > 0 then $11 else cpu_millicores end, max_concurrency = case when $9 and $12 > 0 then $12 else max_concurrency end where id = $1 returning `+appsSelectColumns, tombstone.ID, tombstone.RootDir, tombstone.WorkloadName, string(tombstone.WorkloadClass), nullString(tombstone.StartCommand), manifestBytes, mutation.SetPlatformTenantRequired, app.PlatformTenantRequired, mutation.SetResources, app.RAMMB, app.CPUMillicores, app.MaxConcurrency))
+				restored, restoreErr := scanApp(tx.QueryRow(ctx, `update apps set status = 'active', deleted_at = null, delete_grace_until = null, root_dir = $2, workload_name = $3, workload_class = $4, start_command = $5, manifest = $6, platform_tenant_required = case when $7 then $8 else platform_tenant_required end, ram_mb = case when $9 and $10 > 0 then $10 else ram_mb end, cpu_millicores = case when $9 and $11 > 0 then $11 else cpu_millicores end, max_concurrency = case when $9 and $12 > 0 then $12 else max_concurrency end where id = $1 and delete_grace_until > now() and purge_claimed_at is null returning `+appsSelectColumns, tombstone.ID, tombstone.RootDir, tombstone.WorkloadName, string(tombstone.WorkloadClass), nullString(tombstone.StartCommand), manifestBytes, mutation.SetPlatformTenantRequired, app.PlatformTenantRequired, mutation.SetResources, app.RAMMB, app.CPUMillicores, app.MaxConcurrency))
+				// scanApp maps no row to ErrNotFound.
+				if errors.Is(restoreErr, ErrNotFound) {
+					// The same guards as RestoreApp: past its grace deadline,
+					// or once the purge has started deleting its artifacts, a
+					// tombstone cannot come back. The workload name stays taken
+					// until the purge removes the row.
+					return ProjectReconcileResult{}, fmt.Errorf("state: workload %q is being purged after deletion: %w", app.WorkloadName, ErrConflict)
+				}
 				if restoreErr != nil {
 					return ProjectReconcileResult{}, mapErr(restoreErr)
+				}
+				// The crons the deletion suspended come back, as in RestoreApp.
+				if _, err := tx.Exec(ctx, `update crons set suspended_reason = '' where app_id = $1 and suspended_reason = $2`, restored.ID, CronSuspendedAppDeleted); err != nil {
+					return ProjectReconcileResult{}, fmt.Errorf("state: restore project app crons: %w", err)
 				}
 				restored, restoreErr = syncProductionWorkloadSpecTx(ctx, tx, restored, projectReconcileSettingsParams(restored, mutation))
 				if restoreErr != nil {
@@ -6408,7 +6805,7 @@ func (s *PgStore) ApplyProjectReconcile(
 			desiredOrder[appID] = append(desiredOrder[appID], key)
 		}
 		for _, appID := range appByWorkload {
-			rows, err = tx.Query(ctx, `select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at from crons where app_id = $1 order by created_at for update`, appID)
+			rows, err = tx.Query(ctx, `select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused from crons where app_id = $1 order by created_at for update`, appID)
 			if err != nil {
 				return ProjectReconcileResult{}, err
 			}
@@ -6436,6 +6833,9 @@ func (s *PgStore) ApplyProjectReconcile(
 				key := cron.Schedule + "\x00" + cron.Path
 				desired, wanted := desiredByApp[appID][key]
 				if !wanted || kept[key] {
+					if err := prepareCronRemovalTx(ctx, tx, []string{cron.ID}); err != nil {
+						return ProjectReconcileResult{}, err
+					}
 					if _, err := tx.Exec(ctx, `delete from crons where id = $1`, cron.ID); err != nil {
 						return ProjectReconcileResult{}, err
 					}
@@ -6458,6 +6858,13 @@ func (s *PgStore) ApplyProjectReconcile(
 		}
 		// Remove crons attached to apps deleted by this reconcile.
 		for _, removed := range out.Removed {
+			ids, err := appCronIDsTx(ctx, tx, removed.ID)
+			if err != nil {
+				return ProjectReconcileResult{}, err
+			}
+			if err := prepareCronRemovalTx(ctx, tx, ids); err != nil {
+				return ProjectReconcileResult{}, err
+			}
 			if _, err := tx.Exec(ctx, `delete from crons where app_id = $1`, removed.ID); err != nil {
 				return ProjectReconcileResult{}, err
 			}
@@ -6779,6 +7186,23 @@ func markInstallationPRPreviewsStaleTx(ctx context.Context, tx pgx.Tx, installat
 		      and parent.github_install_id = $1
 		      and ($5::text[] is null or parent.github_repo_full_name = any($5::text[])))`,
 		installationID, PreviewPrStateStale, PreviewPrStateTearingDown, PreviewPrStateTornDown, repos)
+	if err != nil {
+		return err
+	}
+	// Branch-backed previews of the same projects end with them
+	// (ADR-20261113121342); the branch sweeper deletes them.
+	_, err = tx.Exec(ctx, `
+		update project_environment_branches b
+		   set expires_at = greatest(b.created_at + interval '1 second', least(b.expires_at, now()))
+		  from apps parent
+		 where b.pull_request_number is not null
+		   and b.project_id = parent.project_id
+		   and b.account_id = parent.account_id
+		   and parent.preview_of_slug is null
+		   and parent.status <> 'deleted'
+		   and parent.github_install_id = $1
+		   and ($2::text[] is null or parent.github_repo_full_name = any($2::text[]))`,
+		installationID, repos)
 	return err
 }
 
@@ -6823,6 +7247,17 @@ func markAppPRPreviewsStaleTx(ctx context.Context, tx pgx.Tx, appID string) erro
 		      and coalesce(p.preview_pr_state, '') not in ($3, $4)
 		      and coalesce(env.anchor, p.preview_of_slug) = parent.slug)`,
 		appID, PreviewPrStateStale, PreviewPrStateTearingDown, PreviewPrStateTornDown)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		update project_environment_branches b
+		   set expires_at = greatest(b.created_at + interval '1 second', least(b.expires_at, now()))
+		  from apps parent
+		 where parent.id = $1
+		   and b.pull_request_number is not null
+		   and b.project_id = parent.project_id
+		   and b.account_id = parent.account_id`, appID)
 	return err
 }
 
@@ -7282,7 +7717,7 @@ func (s *PgStore) RenameGitHubRepository(ctx context.Context, installationID int
 		 where old_set.installation_id = $1 and old_set.repo_full_name = $2
 		   and not exists (select 1 from pr_preview_sets renamed
 		     where renamed.installation_id = $1 and renamed.repo_full_name = $3
-		       and renamed.pr_number = old_set.pr_number)`, installationID, oldRepoFullName, newRepoFullName); err != nil {
+		       and renamed.pr_number = old_set.pr_number and renamed.account_id = old_set.account_id)`, installationID, oldRepoFullName, newRepoFullName); err != nil {
 		return fmt.Errorf("state: rename PR preview environments: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -7334,7 +7769,7 @@ func (s *PgStore) RenameGitHubAccount(ctx context.Context, installationID int64,
 		   and not exists (select 1 from pr_preview_sets renamed
 		     where renamed.installation_id = $1
 		       and renamed.repo_full_name = $3 || '/' || split_part(old_set.repo_full_name, '/', 2)
-		       and renamed.pr_number = old_set.pr_number)`, installationID, oldLogin, newLogin); err != nil {
+		       and renamed.pr_number = old_set.pr_number and renamed.account_id = old_set.account_id)`, installationID, oldLogin, newLogin); err != nil {
 		return fmt.Errorf("state: rename GitHub account PR preview environments: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -7626,7 +8061,33 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 	return s.createDeployment(ctx, d, &activity, nil)
 }
 
+// createDeployment reruns the whole create when its traffic policy analysis
+// ran out of time, as app delete does: the analysis runs before COMMIT, so a
+// refused attempt saved nothing. Concurrent deploys of a project's services
+// tripped the 2 s analysis budget and a raw API caller got 422
+// traffic_policy_too_complex with Retry-After 2 (2026-11-12 agent feedback);
+// only the Go client resent it. Each attempt gets its own copy of activity,
+// which the create stamps with the new deployment.
 func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
+	var created Deployment
+	var outboxID int64
+	err := retryTrafficAnalysisTimeout(ctx, func() error {
+		var attemptActivity *OrgActivity
+		if activity != nil {
+			copied := *activity
+			attemptActivity = &copied
+		}
+		var err error
+		created, outboxID, err = s.createDeploymentOnce(ctx, d, attemptActivity, promotionInput, cloneInputs...)
+		if err == nil && activity != nil {
+			*activity = *attemptActivity
+		}
+		return err
+	})
+	return created, outboxID, err
+}
+
+func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
 	if d.submissionAttemptID != "" && !api.ValidDeploymentAttemptID(d.submissionAttemptID) {
 		return Deployment{}, 0, ErrInvalidArgument
 	}
@@ -7638,11 +8099,18 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		return Deployment{}, 0, err
 	}
 	d.Scope = normalizedDeploymentScope(d.Scope)
+	schedule, err := deploymentScheduleForCreate(ctx, d)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
 	tx, err := s.beginAppTrafficMutation(ctx, d.AppID)
 	if err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }() //nolint:errcheck // no-op after Commit
+	if err := lockProjectDeploymentEnvironment(ctx, tx, d.AppID, d.Scope); err != nil {
+		return Deployment{}, 0, err
+	}
 	var cloneOperation ProjectEnvironmentCloneOperation
 	var cloneRecord projectCloneWorkloadRecord
 	if len(cloneInputs) > 0 {
@@ -7688,21 +8156,24 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 	if err := sqlc.New().GuardWorkflowAdmissionSnapshot(ctx, tx, d.AppID); err != nil {
 		return Deployment{}, 0, err
 	}
-	if err := s.checkDeploymentAutomations(ctx, tx, d); err != nil {
+	if err := s.checkDeploymentStoredWorkflows(ctx, tx, d); err != nil {
 		return Deployment{}, 0, err
 	}
 	// 1. Lock the parent apps row. SELECT 1 + FOR UPDATE keeps lock
 	//    acquisition in one round-trip; apps.status flips are blocked
 	//    behind this lock until COMMIT/ROLLBACK. apps_pkey is the
 	//    primary key on id, so the lock search is an index hit.
-	var locked int
+	var sandboxSourceID string
 	if err := tx.QueryRow(ctx,
-		`select 1 from apps where id = $1 and status in ('active', 'evicted_cold') for update`,
-		d.AppID).Scan(&locked); err != nil {
+		`select coalesce(manifest->>'api_sandbox_source_deployment_id', '') from apps where id = $1 and status in ('active', 'evicted_cold') for update`,
+		d.AppID).Scan(&sandboxSourceID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Deployment{}, 0, ErrNotFound
 		}
 		return Deployment{}, 0, fmt.Errorf("state: lock app %s: %w", d.AppID, err)
+	}
+	if sandboxSourceID != "" && (d.branchInput == nil || d.branchInput.SandboxSourceID != sandboxSourceID) {
+		return Deployment{}, 0, ErrConflict
 	}
 	if err := guardReleaseAdditionDeploymentDB(ctx, tx, d); err != nil {
 		return Deployment{}, 0, err
@@ -7773,6 +8244,24 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		if err := validateDeploymentReleaseCommand(d.ReleaseCommand, d.ReleaseCommandShell); err != nil {
 			return Deployment{}, 0, err
 		}
+	}
+	branchInput, branchSourceID := d.branchInput, ""
+	if branchInput != nil {
+		if len(cloneInputs) > 0 || promotionInput != nil || activity != nil {
+			return Deployment{}, 0, ErrInvalidArgument
+		}
+		branchDeployment, existing, sourceID, err := prepareBranchDeploymentTx(ctx, tx, d)
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+		if existing != nil {
+			return *existing, 0, nil
+		}
+		if err := validateDeploymentReleaseCommand(branchDeployment.ReleaseCommand, branchDeployment.ReleaseCommandShell); err != nil {
+			return Deployment{}, 0, err
+		}
+		d, branchSourceID = branchDeployment, sourceID
+		d.branchInput = nil
 	}
 	if promotionInput != nil {
 		capture, err := scanPromotionWorkloadSpec(tx.QueryRow(ctx, promotionWorkloadSpecSelect+`
@@ -7948,7 +8437,8 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		                          traffic_percent_explicit, created_at,
 		                          canary_preset, canary_step, canary_total_steps, canary_step_started_at, canary_stages,
 		                          stage_state, rollback_on_5xx, release_command, release_command_shell, disable_startup_cpu_boost,
-		                          override_readiness_probe, override_main_depends_on, github_source_ref, github_installation_id)
+		                          override_readiness_probe, override_main_depends_on, github_source_ref, github_installation_id,
+		                          build_registry_scope)
 		 values (coalesce(nullif($36, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'pending', $20, $21, $22, $23, coalesce(nullif($24, ''), 'default'),
 		         -- ADR-198: next per-app revision. Safe without extra
 		         -- locking because step 1 above already holds FOR UPDATE
@@ -7962,7 +8452,8 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		           where app_id = $1),
 		         nullif($25, '')::uuid, coalesce(nullif($26, ''), 'api'), nullif($27, '')::inet, nullif($28, ''),
 		         $29, $30, $31, nullif($32, 0), $33, $34, $35, $37, $38, coalesce($39, now()),
-		         coalesce(nullif($40, ''), 'none'), $41, $42, coalesce($43, now()), $44, $45, $46, $47, $48, $49, $50, $51, nullif($52, ''), nullif($53, 0))
+		         coalesce(nullif($40, ''), 'none'), $41, $42, coalesce($43, now()), $44, $45, $46, $47, $48, $49, $50, $51, nullif($52, ''), nullif($53, 0),
+		         $54::text[])
 		 returning `+deploymentSelectColumnsWithRootfs,
 		d.AppID, d.ImageDigest, string(d.Kind), nullString(d.SourcePath), nullString(d.SourceRoot), d.SourceBytes,
 		nullString(d.SourceSHA256), nullString(d.Handler), nullString(d.LogPath),
@@ -8006,10 +8497,17 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		d.CanaryPreset, d.CanaryStep, d.CanaryTotalSteps, d.CanaryStepStartedAt, nullJSONRaw(d.CanaryStages), stageState, d.RollbackOn5xx,
 		notNullEmptyTextArray(d.ReleaseCommand), d.ReleaseCommandShell, d.DisableStartupCPUBoost,
 		nullJSONRaw(d.OverrideReadinessProbe), notNullEmptyJSONRaw(d.OverrideMainDependsOn),
-		d.GitHubSourceRef, d.GitHubInstallationID)
+		d.GitHubSourceRef, d.GitHubInstallationID,
+		// Slice 3j-4: nil stays NULL (not recorded).
+		d.BuildRegistryScope)
 	created, err := scanDeployment(row)
 	if err != nil {
 		return Deployment{}, 0, err
+	}
+	if d.ProjectDeployGroupID != "" {
+		if err := recordProjectDeployGroup(ctx, tx, created, d.ProjectDeployGroupID); err != nil {
+			return Deployment{}, 0, err
+		}
 	}
 	if d.submissionAttemptID != "" {
 		if _, err := attachDeploymentSubmission(ctx, tx, created.AppID, d.submissionAttemptID, created.ID); err != nil {
@@ -8032,6 +8530,11 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		}
 		created.RootfsPath, created.RootfsKey, created.RootfsBytes = d.RootfsPath, d.RootfsKey, d.RootfsBytes
 		created.SecretReloadSignal, created.SecretReloadSignalKnown = d.SecretReloadSignal, d.SecretReloadSignalKnown
+	}
+	if branchInput != nil {
+		if err := attachBranchDeploymentTx(ctx, tx, *branchInput, branchSourceID, d, &created); err != nil {
+			return Deployment{}, 0, err
+		}
 	}
 	if promotionInput != nil {
 		if err := preparePromotionWorkloadSpecTx(ctx, tx, created, *promotionInput); err != nil {
@@ -8101,8 +8604,19 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		}
 		created.StagedReview = &review
 	}
+	var schedules DeploymentScheduleResult
+	if schedule.result != nil {
+		schedule.schedule.DeploymentID = created.ID
+		schedules.Created, schedules.Replaced, err = scheduleReleaseTx(ctx, tx, schedule.schedule, schedule.replacedCode, schedule.replacedDetail, time.Now())
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", err)
+	}
+	if schedule.result != nil {
+		*schedule.result = schedules
 	}
 	return created, outboxID, nil
 }
@@ -8266,6 +8780,11 @@ func readLiveDeployments(ctx context.Context, db sqlc.DBTX, appID string) ([]Dep
 // to deployments_live_traffic_idx for the status='live' slice. No
 // new index needed for this PR; the column defaults + status
 // index from migration 00162 are sufficient.
+//
+// A deleted app's canary is left out: there is nothing to progress, every
+// gate read for it is not found, and the safe-deploy orchestrator closes its
+// rollout from its own list (closeDeletedAppRollout). Listing it made meterd
+// warn every tick until then.
 func (s *PgStore) ListCanaryInFlight(ctx context.Context) ([]Deployment, error) {
 	rows, err := s.pool.Query(ctx,
 		`select `+deploymentSelectColumnsWithRootfs+`
@@ -8274,6 +8793,10 @@ func (s *PgStore) ListCanaryInFlight(ctx context.Context) ([]Deployment, error) 
 		   and canary_total_steps > 0
 		   and canary_step < canary_total_steps
 		   and coalesce(nullif(rollout_state, ''), 'pending') in ('pending','rolling_out')
+		   and not exists (
+		     select 1 from apps a
+		      where a.id = deployments.app_id
+		        and (a.status = 'deleted' or a.deleted_at is not null))
 		 order by created_at asc`)
 	if err != nil {
 		return nil, fmt.Errorf("state: list canary in-flight: %w", err)
@@ -8386,6 +8909,11 @@ func (s *PgStore) SafedeployStampRollout(ctx context.Context, id string, rollout
 		id, rolloutState, startedAt, completedAt, abortedAt, abortedReason); err != nil {
 		return Deployment{}, fmt.Errorf("state: safedeploy stamp update: %w", err)
 	}
+	if rolloutState == "aborted" {
+		if _, err := pgRebalanceAbortedTraffic(ctx, tx, dep); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, fmt.Errorf("state: safedeploy stamp commit: %w", err)
 	}
@@ -8461,6 +8989,9 @@ func (s *PgStore) GetDeploymentByIDScopedToSuperseded(ctx context.Context, appID
 		}
 		return Deployment{}, fmt.Errorf("state: get deployment by id scoped to superseded: %w", scanErr)
 	}
+	if d.DeletedAt != nil {
+		return Deployment{}, ErrNoRollbackTarget
+	}
 	if d.Status != DeploySuperseded && (d.Status != DeployLive || d.TrafficPercent != 0) {
 		return Deployment{}, fmt.Errorf("state: rollback target %q for app %q has status %q: %w",
 			deploymentID, appID, d.Status, ErrRollbackTargetAlreadyLive)
@@ -8521,28 +9052,54 @@ func (s *PgStore) ListAllDeployments(ctx context.Context) ([]Deployment, error) 
 
 // CountDeploymentOutcomesSince returns one bounded fleet aggregate for the
 // public status page. Successful deployments are live or superseded rows.
-// Failed rows are excluded when a user_error build backs them or when their
-// error code places the failure in the customer's workload or content
+// Failed rows are excluded when the failure is the customer's
+// (deploymentOutcomeCustomerCausedSQL): a user_error build, an error code
+// that places it in the customer's workload or content
 // (api.CustomerCausedDeploymentFailureCodes: app crashed, nothing listening,
-// OOM, ...). Other failures after a successful build (scan, snapshot,
-// readiness timeouts) remain visible as platform failures. Deleted apps
-// remain in the aggregate because release-acceptance apps are deliberately
-// cleaned up after their terminal result is recorded. FailedAccounts counts the
-// tenants behind the failures; a deployment whose app row is gone counts as
-// its own tenant.
-func (s *PgStore) CountDeploymentOutcomesSince(ctx context.Context, since time.Time) (DeploymentOutcomeCounts, error) {
+// OOM, ...), a release command's own failure, or a 4xx the candidate itself
+// answered the smoke check with. Other failures after a successful build
+// (scan, snapshot, readiness timeouts) remain visible as platform failures.
+// Deleted apps stay in the aggregate (apps are soft-deleted; release-
+// acceptance apps are deleted after their terminal result is recorded); a
+// deployment whose app row was purged counts as its own tenant and cannot be
+// matched to an excluded account. Failures of one app with one error code in
+// the same hour count once: an owner (or an agent) retrying the same broken
+// release is one problem, while a fault that recurs through the day still
+// counts each hour. excludedAccounts (operator runtime config
+// status_excluded_account_ids: internal test, probe and release-acceptance
+// accounts) leave both sides of the ratio.
+func (s *PgStore) CountDeploymentOutcomesSince(ctx context.Context, since time.Time, excludedAccounts ...string) (DeploymentOutcomeCounts, error) {
 	var out DeploymentOutcomeCounts
 	err := s.pool.QueryRow(ctx, `
 		with outcomes as (
 			select coalesce(a.account_id, d.app_id) as tenant,
+			       coalesce(d.app_id::text, d.id::text) || ':' || coalesce(d.error_code, '') || ':' ||
+			         date_trunc('hour', coalesce(d.rollout_aborted_at, d.created_at))::text as failure_key,
 			       d.status in ('live', 'superseded') as succeeded,
-			       d.status = 'failed'
-			         and coalesce(d.error_code, '') <> all($2::text[])
-			         and not exists (
-					select 1 from builds b
-					 where b.deployment_id = d.id
-					   and b.failure_class = 'user_error'
-				 ) as platform_failed
+			       d.status = 'failed' and not (
+			         coalesce(d.error_code, '') = any($2::text[])
+			         or exists (
+			           select 1 from builds b
+			            where b.deployment_id = d.id
+			              and b.failure_class = 'user_error'
+			         )
+			         or (d.error_code = $4 and exists (
+			           select 1 from app_tasks t
+			            where t.deployment_id = d.id
+			              and t.kind = 'release'
+			              and (
+			                (t.exit_code is not null and not (t.exit_code = any($3::int[]) and (
+			                  coalesce(t.failure_code, '') = any($9::text[])
+			                  or btrim(coalesce(t.stderr_tail, '')) = ''
+			                  or coalesce(t.stderr_tail, '') ~ $8)))
+			                or t.status = 'timed_out'
+			                or (t.status = 'cancelled' and t.cancel_requested_at is not null)
+			              )
+			         ))
+			         or (d.error_code = $5
+			             and d.api_hosting_receipt #>> '{smoke,error_code}' = $6
+			             and coalesce((d.api_hosting_receipt #>> '{smoke,status_code}')::int, 0) between 400 and 499)
+			       ) as platform_failed
 			  from deployments d
 			  left join apps a on a.id = d.app_id
 			 where (
@@ -8550,21 +9107,24 @@ func (s *PgStore) CountDeploymentOutcomesSince(ctx context.Context, since time.T
 				or
 				(d.status = 'failed' and coalesce(d.rollout_aborted_at, d.created_at) >= $1)
 			   )
+			   and coalesce(a.account_id::text, '') <> all($7::text[])
 		)
 		select
 			count(*) filter (where succeeded),
-			count(*) filter (where platform_failed),
+			count(distinct failure_key) filter (where platform_failed),
 			count(distinct tenant) filter (where platform_failed)
-		  from outcomes`, since.UTC(), api.CustomerCausedDeploymentFailureCodes()).Scan(&out.Succeeded, &out.Failed, &out.FailedAccounts)
+		  from outcomes`, since.UTC(), api.CustomerCausedDeploymentFailureCodes(), api.PlatformReleaseExitCodes,
+		api.CodeReleaseCommandFailed, api.CodeDeploymentSmokeFailed, api.CustomerCausedSmokeErrorCode,
+		nonNilStrings(excludedAccounts), api.PlatformToolMissingPattern, api.PlatformReleaseStartFailureCodes).Scan(&out.Succeeded, &out.Failed, &out.FailedAccounts)
 	return out, err
 }
 
 // LatestPlatformDeploymentOutcome returns the newest successful deployment or
-// platform-attributable failure. A user-code build failure or a
-// customer-caused runtime failure is not platform health evidence and is
-// skipped. The result remains authoritative until a newer terminal deployment
-// supersedes it.
-func (s *PgStore) LatestPlatformDeploymentOutcome(ctx context.Context) (LatestDeploymentOutcome, error) {
+// platform-attributable failure, with CountDeploymentOutcomesSince's
+// attribution and account exclusion. A customer-caused failure is not
+// platform health evidence and is skipped. The result remains authoritative
+// until a newer terminal deployment supersedes it.
+func (s *PgStore) LatestPlatformDeploymentOutcome(ctx context.Context, excludedAccounts ...string) (LatestDeploymentOutcome, error) {
 	var out LatestDeploymentOutcome
 	err := s.pool.QueryRow(ctx, `
 		select d.status in ('live', 'superseded') as succeeded,
@@ -8573,7 +9133,9 @@ func (s *PgStore) LatestPlatformDeploymentOutcome(ctx context.Context) (LatestDe
 		         else coalesce(d.rollout_aborted_at, d.created_at)
 		       end as observed_at
 		  from deployments d
+		  left join apps a on a.id = d.app_id
 		 where d.status in ('live', 'superseded', 'failed')
+		   and coalesce(a.account_id::text, '') <> all($6::text[])
 		   and not (
 		     d.status = 'failed' and (
 		       coalesce(d.error_code, '') = any($1::text[])
@@ -8582,10 +9144,28 @@ func (s *PgStore) LatestPlatformDeploymentOutcome(ctx context.Context) (LatestDe
 		          where b.deployment_id = d.id
 		            and b.failure_class = 'user_error'
 		       )
+		       or (d.error_code = $3 and exists (
+		         select 1 from app_tasks t
+		          where t.deployment_id = d.id
+		            and t.kind = 'release'
+		            and (
+		              (t.exit_code is not null and not (t.exit_code = any($2::int[]) and (
+		                coalesce(t.failure_code, '') = any($8::text[])
+		                or btrim(coalesce(t.stderr_tail, '')) = ''
+		                or coalesce(t.stderr_tail, '') ~ $7)))
+		              or t.status = 'timed_out'
+		              or (t.status = 'cancelled' and t.cancel_requested_at is not null)
+		            )
+		       ))
+		       or (d.error_code = $4
+		           and d.api_hosting_receipt #>> '{smoke,error_code}' = $5
+		           and coalesce((d.api_hosting_receipt #>> '{smoke,status_code}')::int, 0) between 400 and 499)
 		     )
 		   )
 		 order by observed_at desc, d.created_at desc
-		 limit 1`, api.CustomerCausedDeploymentFailureCodes()).Scan(&out.Succeeded, &out.ObservedAt)
+		 limit 1`, api.CustomerCausedDeploymentFailureCodes(), api.PlatformReleaseExitCodes,
+		api.CodeReleaseCommandFailed, api.CodeDeploymentSmokeFailed, api.CustomerCausedSmokeErrorCode,
+		nonNilStrings(excludedAccounts), api.PlatformToolMissingPattern, api.PlatformReleaseStartFailureCodes).Scan(&out.Succeeded, &out.ObservedAt)
 	if err != nil {
 		return LatestDeploymentOutcome{}, mapErr(err)
 	}
@@ -8725,6 +9305,11 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	if err != nil {
 		return Deployment{}, fmt.Errorf("state: begin update traffic tx: %w", err)
 	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	recovery, err := s.lockTaskRecoveryTraffic(ctx, tx, id, newPercent, expectedServingID)
+	if err != nil {
+		return Deployment{}, err
+	}
 	ctx, admission := captureMCPAdmission(ctx, id, newPercent)
 	defer s.finishMCPAdmission(ctx, tx, admission, &resultErr)
 
@@ -8733,6 +9318,14 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, mapErr(err)
 	}
 	trafficScope := trafficTarget.Scope
+	start, starting := scheduledStartFrom(ctx, id)
+	if start.Cache != nil || guard != nil && (guard.fence.PreparedCache != nil || guard.fence.UseRegularCacheRefresh) {
+		// Use the same app advisory lock order as preparation and the
+		// publication worker, before acquiring the app and traffic rows.
+		if err := lockPreparedCachePromotion(ctx, tx, trafficTarget.AppID); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if len(reviews) > 0 {
 		if len(reviews) != 1 || reviews[0] == nil || reviews[0].AppID != trafficTarget.AppID || normalizedDeploymentScope(reviews[0].Scope) != trafficScope {
 			return Deployment{}, ErrInvalidArgument
@@ -8761,6 +9354,19 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	// Serialize with cutover/configuration before deployment locks.
 	if _, err := sqlc.New().LockDeploymentTrafficApp(ctx, tx, mustPgUUID(id)); err != nil {
 		return Deployment{}, fmt.Errorf("state: lock traffic app: %w", mapErr(err))
+	}
+	promotionReceipt, err := promotionReceiptFor(ctx, Deployment{ID: id, AppID: trafficTarget.AppID, Scope: trafficScope}, newPercent, expectedServingID, reviews)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if promotionReceipt != nil {
+		prior, readErr := readPromotionReceipt(ctx, tx, trafficTarget.AppID, promotionReceipt.AttemptID)
+		if readErr == nil {
+			return Deployment{}, promotionAttemptError(prior, *promotionReceipt)
+		}
+		if !errors.Is(readErr, ErrNotFound) {
+			return Deployment{}, readErr
+		}
 	}
 	if len(reviews) > 0 {
 		current, err := readReleaseReview(ctx, tx, reviews[0].AppID, trafficScope)
@@ -8798,7 +9404,6 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	}
 	// ADR-20261021152201: a scheduled start is this traffic change plus the
 	// rollout stamp, under the same locks.
-	start, starting := scheduledStartFrom(ctx, id)
 	if starting {
 		if err := checkScheduledStartTx(ctx, tx, start, id); err != nil {
 			return Deployment{}, err
@@ -8815,6 +9420,22 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		  for update`,
 		appID); err != nil {
 		return Deployment{}, fmt.Errorf("state: lock sibling live rows: %w", err)
+	}
+	if start.Cache != nil {
+		// The worker rechecks the serving release after capture. Keep that
+		// supersession check true across the final traffic transaction.
+		var newerServing bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM deployments candidate JOIN deployments newer
+			  ON newer.app_id = candidate.app_id AND newer.scope = candidate.scope
+			WHERE candidate.id = $1 AND newer.status = 'live' AND newer.traffic_percent > 0
+			  AND newer.revision > candidate.revision
+		)`, id).Scan(&newerServing); err != nil {
+			return Deployment{}, fmt.Errorf("state: check scheduled release supersession: %w", err)
+		}
+		if newerServing {
+			return Deployment{}, ErrScheduledReleaseNotParked
+		}
 	}
 	// The generic traffic-split endpoint must not bypass a live canary's
 	// persisted stage and its worker/health gates. Check only after every live
@@ -8844,6 +9465,9 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	if err := s.checkMCPAccessPolicy(ctx, tx, appID); err != nil {
 		return Deployment{}, err
 	}
+	if err := s.checkMCPReadinessExpectation(ctx, tx, appID, id); err != nil {
+		return Deployment{}, err
+	}
 
 	if err := pgAuthorizeBindingRelease(ctx, tx); err != nil {
 		return Deployment{}, err
@@ -8857,6 +9481,9 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		current, err := s.checkBindingTrafficGuard(ctx, tx, guard)
 		if err != nil {
 			return Deployment{}, err
+		}
+		if guard.fence.PreparedCache != nil && currentTrafficPercent != 0 {
+			return Deployment{}, ErrPreparedCachePromotion
 		}
 		if current.TrafficPercent == 100 {
 			if err := appendMCPAdmission(ctx, tx, admission, "accepted", ""); err != nil {
@@ -8902,6 +9529,14 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 			return Deployment{}, fmt.Errorf("state: expected serving deployment %s, found %s: %w",
 				expectedServingID[0], servingID, ErrTrafficServingChanged)
 		}
+	}
+	current := make(map[string]int, len(siblings)+1)
+	current[id] = currentTrafficPercent
+	for _, sibling := range siblings {
+		current[sibling.ID] = sibling.Prior
+	}
+	if err := checkExpectedTrafficWeights(ctx, current); err != nil {
+		return Deployment{}, err
 	}
 	if newPercent == 100 && currentTrafficPercent != 100 && len(siblings) > 0 {
 		if err := checkMCPTaskCompatibilityReportTx(ctx, tx, appID, id); err != nil {
@@ -8958,6 +9593,10 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	sort.SliceStable(stamps, func(a, b int) bool {
 		return stamps[a].next-stamps[a].prior < stamps[b].next-stamps[b].prior
 	})
+	recovery, err = s.prepareTaskRecoveryTraffic(ctx, tx, recovery)
+	if err != nil {
+		return Deployment{}, err
+	}
 	for _, stamp := range stamps {
 		if _, err := tx.Exec(ctx,
 			`update deployments
@@ -9001,6 +9640,28 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	if err := appendMCPAdmission(ctx, tx, admission, "accepted", ""); err != nil {
 		return Deployment{}, errors.Join(ErrMCPAdmissionPersistence, err)
 	}
+	if err := insertPromotionReceipt(ctx, tx, promotionReceipt); err != nil {
+		return Deployment{}, err
+	}
+	if err := completeTaskRecoveryTraffic(ctx, tx, recovery); err != nil {
+		return Deployment{}, err
+	}
+	if guard != nil {
+		if guard.fence.PreparedCache != nil {
+			if err := publishPreparedCacheWithPromotion(ctx, tx, d, *guard.fence.PreparedCache); err != nil {
+				return Deployment{}, err
+			}
+		} else if guard.fence.UseRegularCacheRefresh {
+			if err := dropPendingCachePreparation(ctx, tx, d); err != nil {
+				return Deployment{}, err
+			}
+		}
+	}
+	if start.Cache != nil && start.Cache.Prepared != nil {
+		if err := publishScheduledCacheWithPromotion(ctx, tx, d, start); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, fmt.Errorf("state: commit update traffic: %w", err)
 	}
@@ -9035,6 +9696,10 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 			}
 			return Deployment{}, 0, fmt.Errorf("%w: lock safe release worker lease: %w", ErrSafeReleaseLeaseUnavailable, err)
 		}
+	}
+
+	if err := lockCanaryCachePromotion(ctx, tx, id, params.ExpectedStep); err != nil {
+		return Deployment{}, 0, err
 	}
 
 	snapshot, err := pgLockCanaryRouteSnapshot(ctx, tx, id)
@@ -9188,7 +9853,27 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 	if err := pgAuthorizeBindingRelease(ctx, tx); err != nil {
 		return Deployment{}, 0, err
 	}
+	var cache publishdb.CanaryCachePreparation
+	if params.CacheRecovery != nil && (!terminal || params.RequireSafeReleaseLease) {
+		return Deployment{}, 0, ErrCanaryCacheHoldChanged
+	}
 	if terminal {
+		cache, err = pgCanaryCacheCutover(ctx, tx, dep, params, now)
+		if errors.Is(err, ErrCanaryCachePreparing) || err == nil && params.CacheRecovery != nil {
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return Deployment{}, 0, commitErr
+			}
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+			if params.CacheCutover != nil {
+				*params.CacheCutover = canaryCacheView(cache)
+			}
+			return dep, 0, nil
+		}
+		if err != nil {
+			return Deployment{}, 0, err
+		}
 		predecessor := soleEventLossPredecessor(siblings)
 		report, err := checkEventLossPromotionTx(ctx, tx, snapshot.Account.ID, dep.AppID, dep.ID, 100, true, &predecessor)
 		if errors.Is(err, ErrEventLossPromotionBlocked) {
@@ -9283,14 +9968,26 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 		 returning id`, dep.ID, params.Audit.AccountID, string(auditKind), params.Audit.Actor, auditAt, []byte(params.Audit.Data)).Scan(&auditID); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: advance canary audit: %w", err)
 	}
+	if dep.CanaryTotalSteps > 0 && persistedStep >= dep.CanaryTotalSteps && dep.RolloutState != "complete" {
+		if err := insertRolloutLifecycleAuditTx(ctx, tx, dep, DeployRolloutCompleted, now); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	updated, err := scanDeploymentWithRootfs(tx.QueryRow(ctx,
 		`select `+deploymentSelectColumnsWithRootfs+`
 		   from deployments where id = $1`, dep.ID))
 	if err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: advance canary readback: %w", err)
 	}
+	cacheCutover, err := s.finishCanaryCacheCutover(ctx, tx, updated, cache, now)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: advance canary commit: %w", err)
+	}
+	if cacheCutover != nil && params.CacheCutover != nil {
+		*params.CacheCutover = *cacheCutover
 	}
 	return updated, auditID, nil
 }
@@ -9871,6 +10568,7 @@ func (s *PgStore) UpdateDeploymentStatus(ctx context.Context, id string, status 
 	tag, err := s.pool.Exec(ctx, `
 		update deployments set status = $2, error = $3
 		 where id = $1 and (status <> 'cancelled' or $2 = 'cancelled')
+		   and (deleted_at is null or $2 in ('failed', 'superseded', 'cancelled'))
 		   and not ($2 = 'live' and status <> 'live' and (environment_workload_runtime is not null or exists (
 		     select 1 from deployments managed where managed.app_id=deployments.app_id
 		       and managed.scope=deployments.scope and environment_workload_ownership_active(managed))))
@@ -9895,9 +10593,14 @@ func (s *PgStore) UpdateDeploymentStatus(ctx context.Context, id string, status 
 // rollout with no 100% fallback.
 func rebalanceTrafficAfterFailure(ctx context.Context, tx pgx.Tx, appID, failedID string) error {
 	var held bool
+	var retired bool
 	var failedTraffic int
 	scope := DefaultEnvScope
-	if err := tx.QueryRow(ctx, `SELECT environment_workload_held, traffic_percent, scope FROM deployments WHERE id=$1`, failedID).Scan(&held, &failedTraffic, &scope); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	err := tx.QueryRow(ctx, `SELECT environment_workload_held, traffic_percent, scope, deleted_at IS NOT NULL FROM deployments WHERE id=$1`, failedID).Scan(&held, &failedTraffic, &scope, &retired)
+	if errors.Is(err, pgx.ErrNoRows) || retired {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	// A held GitOps candidate has never been allowed to serve traffic. Its
@@ -10270,7 +10973,7 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 			    (deployment_id, account_id, kind, actor, at, data)
 			 values ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb)
 			 returning id`, dep.ID, nil, string(DeployRolledBack),
-			"operator:cli:recover_rollout", now,
+			rolloutRecoveryActor(ctx), now,
 			rolloutAuditData("abort_requested", reason)).Scan(&auditID); err != nil {
 			return Deployment{}, 0, fmt.Errorf("state: request service rollout abort audit: %w", err)
 		}
@@ -10382,7 +11085,17 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 		}
 
 		// Short-circuit: step = total, traffic_percent = 100,
-		// siblings zeroed, rollout_state = 'complete'.
+		// siblings zeroed, rollout_state = 'complete'. Siblings go first:
+		// a completed candidate at 100% and a stable sibling still carrying
+		// traffic both fall under deployments_app_scope_live_uniq, so the
+		// candidate stamp failed with 23505 whenever the canary's weight was
+		// not explicit (Hunt 33 H33-43).
+		if _, err := tx.Exec(ctx,
+			`update deployments set traffic_percent = 0
+			  where app_id = $1 and scope = $3 and status = 'live' and id != $2`,
+			appID, dep.ID, normalizedDeploymentScope(dep.Scope)); err != nil {
+			return Deployment{}, 0, fmt.Errorf("state: recover_rollout zero siblings: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
 			`update deployments set
 				canary_step = $2,
@@ -10394,12 +11107,6 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 			 where id = $1`,
 			dep.ID, dep.CanaryTotalSteps, now, nullableJSON(decision)); err != nil {
 			return Deployment{}, 0, fmt.Errorf("state: recover_rollout stamp promote: %w", err)
-		}
-		if _, err := tx.Exec(ctx,
-			`update deployments set traffic_percent = 0
-			  where app_id = $1 and scope = $3 and status = 'live' and id != $2`,
-			appID, dep.ID, normalizedDeploymentScope(dep.Scope)); err != nil {
-			return Deployment{}, 0, fmt.Errorf("state: recover_rollout zero siblings: %w", err)
 		}
 
 		auditKind = DeployTrafficChanged
@@ -10500,7 +11207,7 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 
 	// Audit emit rides the same tx as the deployment stamp. The actor
 	// distinguishes operator recovery from APID's worker-loss fallback.
-	actor := "operator:cli:recover_rollout"
+	actor := rolloutRecoveryActor(ctx)
 	if emergencyGrace != nil {
 		actor = "apid:safe_release_lease_expired"
 	}
@@ -10587,6 +11294,13 @@ func (s *PgStore) captureDeploymentOpenAPISnapshotTx(ctx context.Context, tx pgx
 	policySnapshot, err := marshalDeploymentRoutePolicySnapshot(dep.ID, dep.AppID, scope, rules)
 	if err != nil {
 		return OpenAPISnapshot{}, DeploymentRoutePolicySnapshot{}, fmt.Errorf("state: capture route policy for %s: %w", dep.ID, err)
+	}
+	retained, err := sqlc.New().ReadRetainedDeploymentOpenAPISnapshot(ctx, tx, mustPgUUID(dep.ID))
+	if err == nil {
+		return OpenAPISnapshot{DeploymentID: dep.ID, AppID: uuidString(retained.AppID), Scope: retained.Scope, Snapshot: retained.Snapshot, SHA256: retained.Sha256, SchemaVersion: int(retained.SchemaVersion), CapturedAt: retained.CapturedAt.Time}, policySnapshot, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return OpenAPISnapshot{}, DeploymentRoutePolicySnapshot{}, fmt.Errorf("state: read retained deployment contract: %w", err)
 	}
 	var importedDoc []byte
 	err = tx.QueryRow(ctx, `
@@ -10704,6 +11418,21 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 		}
 		return fmt.Errorf("state: mark deployment live load: %w", err)
 	}
+	if err := lockProjectDeploymentEnvironment(ctx, tx, dep.AppID, normalizedDeploymentScope(dep.Scope)); err != nil {
+		return err
+	}
+	if dep.DeletedAt != nil {
+		return ErrInvalidStateTransition
+	}
+	if err := checkDatabaseSwitchLeaseTx(ctx, tx, dep); err != nil {
+		return err
+	}
+	if err := checkDeploymentActivationAttemptTx(ctx, tx, dep); err != nil {
+		return err
+	}
+	if err := checkWorkerDeploymentActivationTx(ctx, tx, dep); err != nil {
+		return err
+	}
 	if len(expectedServingID) > 0 {
 		if err := deploymentActivationServingMatchesTx(ctx, tx, dep, expectedServingID[0]); err != nil {
 			return err
@@ -10733,7 +11462,7 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 	if dep.EnvironmentWorkloadManaged() || managed {
 		return ErrConflict
 	}
-	if err := s.checkDeploymentAutomations(ctx, tx, dep); err != nil {
+	if err := s.checkDeploymentStoredWorkflows(ctx, tx, dep); err != nil {
 		return err
 	}
 	if err := requireDeploymentLayerArtifactsTx(ctx, tx, dep.ID); err != nil {
@@ -10784,6 +11513,9 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 			return ErrDeploymentSuperseded
 		}
 	}
+	if err := checkPlainRollbackReleasesTx(ctx, tx, dep); err != nil {
+		return err
+	}
 	if fenceLatest || recovery {
 		if fenceLatest && (!dep.Kind.RequiresLatestRevision() || dep.Revision <= 0) {
 			return ErrInvalidStateTransition
@@ -10826,7 +11558,7 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 	if _, err := tx.Exec(ctx, `
 		update crons
 		   set suspended_reason = ''
-		 where app_id = $1 and suspended_reason = 'no_live_deployment'`, appID); err != nil {
+		 where app_id = $1 and suspended_reason in ('no_live_deployment', 'failing')`, appID); err != nil {
 		return fmt.Errorf("state: reactivate deployment crons: %w", err)
 	}
 	if dep.Status == DeployLive || (dep.CanaryTotalSteps <= 0 && IsServiceRollout(dep)) {
@@ -10834,6 +11566,9 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 			`update deployments set
 				status = $2,
 				error = '',
+    rollout_started_at = case
+     when status <> 'live' and canary_total_steps = 0 and rollout_state = 'rolling_out' then clock_timestamp()
+     else rollout_started_at end,
 				rollout_state = case
 					when canary_total_steps = 0 and coalesce(nullif(rollout_state, ''), 'pending') <> 'rolling_out' then 'complete'
 					else rollout_state
@@ -10947,19 +11682,23 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 		if err := json.Unmarshal(appManifestJSON, &appManifest); err != nil {
 			return fmt.Errorf("state: decode app manifest for revision pin: %w", err)
 		}
-		if appManifest.RevisionPinTTLSeconds > 0 && appManifest.RevisionPinTTLSeconds <= api.RevisionPinMaxTTLSeconds {
-			// Only traffic-bearing siblings receive a new deadline. Already
-			// retained revisions keep the original cutover deadline.
-			if _, err := tx.Exec(ctx, `insert into deployment_revision_pins (deployment_id, app_id, expires_at)
-				select id, app_id, now() + ($4::integer * interval '1 second')
-				  from deployments
-				 where app_id = $1 and scope = $2 and status = 'live' and id <> $3 and traffic_percent > 0
-				on conflict (deployment_id) do nothing`, dep.AppID, normalizedDeploymentScope(dep.Scope), id, appManifest.RevisionPinTTLSeconds); err != nil {
-				return fmt.Errorf("state: retain replaced revisions: %w", err)
+		for _, lane := range servingLaneScopes(dep.Scope) {
+			if appManifest.RevisionPinTTLSeconds > 0 && appManifest.RevisionPinTTLSeconds <= api.RevisionPinMaxTTLSeconds {
+				// Only traffic-bearing siblings receive a new deadline. Already
+				// retained revisions keep the original cutover deadline.
+				if err := sqlc.New().RetainServingDeploymentSiblings(ctx, tx, sqlc.RetainServingDeploymentSiblingsParams{AppID: mustPgUUID(dep.AppID), Scope: lane, TargetID: mustPgUUID(id), Ttl: int32(appManifest.RevisionPinTTLSeconds)}); err != nil {
+					return fmt.Errorf("state: retain replaced revisions: %w", err)
+				}
 			}
-		}
-		if err := retireLiveDeploymentSiblingsTx(ctx, tx, dep.AppID, dep.Scope, id); err != nil {
-			return fmt.Errorf("state: mark stable live retire siblings: %w", err)
+			if lane != normalizedDeploymentScope(dep.Scope) {
+				if err := retireOtherProductionLiteralTx(ctx, tx, dep.AppID, lane, id); err != nil {
+					return fmt.Errorf("state: mark stable live retire production siblings: %w", err)
+				}
+				continue
+			}
+			if err := retireLiveDeploymentSiblingsTx(ctx, tx, dep.AppID, dep.Scope, id); err != nil {
+				return fmt.Errorf("state: mark stable live retire siblings: %w", err)
+			}
 		}
 		if _, err := tx.Exec(ctx,
 			`update deployments set
@@ -11075,6 +11814,12 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 				canary_step_started_at = $2
 			 where id = $1`, id, now); err != nil {
 			return fmt.Errorf("state: mark canary live: %w", err)
+		}
+		// A recovery replay of an already started rollout records nothing new.
+		if dep.RolloutState != "rolling_out" {
+			if err := insertRolloutLifecycleAuditTx(ctx, tx, dep, DeployRolloutStarted, now); err != nil {
+				return err
+			}
 		}
 		newWeights := RedistributeTraffic(siblings, 100-dep.TrafficPercent)
 		for i, sibling := range siblings {
@@ -11489,6 +12234,9 @@ func (s *PgStore) ClearDeployment(ctx context.Context, id, principal string) err
 	if status == DeployLive {
 		return ErrCancelLiveForbidden
 	}
+	if status.IsCancelEligible() {
+		return ErrClearInFlightForbidden
+	}
 	now := time.Now().UTC()
 	if _, err := tx.Exec(ctx, `
 		UPDATE deployments
@@ -11529,7 +12277,7 @@ func (s *PgStore) ClearObsoleteDeployments(ctx context.Context, appID string, ol
 	// column — `deployments` carries `created_at` as its FIFO
 	// tiebreaker. (Surfaced in CI round-5 dispatch 32671691532
 	// pg-shard-2 — SQLSTATE 42703 column does not exist.)
-	countRows, err := sqlc.New().ClearObsoleteDeploymentsRetainingRecovery(ctx, tx, sqlc.ClearObsoleteDeploymentsRetainingRecoveryParams{AppID: mustPgUUID(appID), OlderThan: gitOpsTime(olderThan), DeletedAt: gitOpsTime(now)})
+	countRows, err := sqlc.New().ClearObsoleteDeploymentsRetainingRecovery(ctx, tx, sqlc.ClearObsoleteDeploymentsRetainingRecoveryParams{AppID: mustPgUUID(appID), OlderThan: gitOpsTime(olderThan), DeletedAt: gitOpsTime(now), RollbackGenerations: int32(api.SnapshotRollbackRetentionDeployments)})
 
 	if err != nil {
 		return 0, fmt.Errorf("ClearObsoleteDeployments: bulk update: %w", err)
@@ -11884,6 +12632,18 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 	if err != nil {
 		return Deployment{}, err
 	}
+	legacyService := false
+	intent, err := readDeploymentRetryIntent(src)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if intent == nil {
+		app, err := AppForDeployment(ctx, s, src)
+		if err != nil {
+			return Deployment{}, err
+		}
+		legacyService = app.Manifest.ExecutionMode == api.ExecutionModeService
+	}
 	tx, err := s.beginAppTrafficMutation(ctx, src.AppID)
 	if err != nil {
 		return Deployment{}, err
@@ -11897,7 +12657,7 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 	// state. The helper is shared with MemStore so canary/service-rollout and
 	// annotation semantics cannot drift between production and tests.
 	retryStartedAt := time.Now().UTC()
-	newDep, err := retryDeploymentInput(src, retryStartedAt)
+	newDep, err := retryDeploymentInput(src, retryStartedAt, legacyService)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -11930,7 +12690,8 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 		                          traffic_percent_explicit,
 		                          release_command, release_command_shell,
 		                          override_readiness_probe, override_main_depends_on,
-		                          github_source_ref, github_installation_id)
+		                          github_source_ref, github_installation_id, disable_startup_cpu_boost,
+		                          build_registry_scope)
 		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'pending', $20, $21,
 		         $22,
 		         coalesce(nullif($23, ''), 'none'), $24, $25, $26, $27,
@@ -11944,7 +12705,10 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 		         nullif($31, '')::uuid, coalesce(nullif($32, ''), 'api'), nullif($33, '')::inet, nullif($34, ''),
 		         $35, $36, $37, nullif($38, 0),
 		         $39,
-		         $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, nullif($50, ''), nullif($51, 0))
+		         $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, nullif($50, ''), nullif($51, 0), $52,
+		         -- Slice 3j-4: the retry builds the same source, so it keeps
+		         -- the failed row's build registry scope.
+		         (select build_registry_scope from deployments where id = $53::uuid))
 		 returning `+deploymentSelectColumnsWithRootfs,
 		newDep.AppID, newDep.ImageDigest, string(newDep.Kind),
 		nullString(newDep.SourcePath), nullString(newDep.SourceRoot), newDep.SourceBytes,
@@ -11975,7 +12739,8 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 		newDep.TrafficPercentExplicit,
 		notNullEmptyTextArray(newDep.ReleaseCommand), newDep.ReleaseCommandShell,
 		nullJSONRaw(newDep.OverrideReadinessProbe), notNullEmptyJSONRaw(newDep.OverrideMainDependsOn),
-		newDep.GitHubSourceRef, newDep.GitHubInstallationID)
+		newDep.GitHubSourceRef, newDep.GitHubInstallationID, newDep.DisableStartupCPUBoost,
+		src.ID)
 	created, err := scanDeployment(row)
 	if err != nil {
 		return Deployment{}, err
@@ -11987,6 +12752,19 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 	targetID, err := operationUUID(created.ID)
 	if err != nil {
 		return Deployment{}, err
+	}
+	// Copy ownership before the spec: the spec insert's trigger verifies that
+	// it still belongs to the original environment lifetime. A deleted pin must
+	// retain its owner so the retry cannot fall back to replacement scope data.
+	if err := sqlc.New().CopyRetryDeploymentEnvironmentOwner(ctx, tx, sqlc.CopyRetryDeploymentEnvironmentOwnerParams{
+		SourceDeploymentID: sourceID, TargetDeploymentID: targetID,
+	}); err != nil {
+		return Deployment{}, mapErr(err)
+	}
+	if err := sqlc.New().CopyRetryDeploymentWorkloadSpec(ctx, tx, sqlc.CopyRetryDeploymentWorkloadSpecParams{
+		SourceDeploymentID: sourceID, TargetDeploymentID: targetID,
+	}); err != nil {
+		return Deployment{}, mapErr(err)
 	}
 	if err := sqlc.New().CopyDeploymentRuntimeUpgradeTarget(ctx, tx, sqlc.CopyDeploymentRuntimeUpgradeTargetParams{
 		SourceDeploymentID: sourceID, TargetDeploymentID: targetID,
@@ -12270,6 +13048,18 @@ func (s *PgStore) prepareDeploymentRollbackOnce(ctx context.Context, appID, targ
 		}
 		return Deployment{}, fmt.Errorf("state: prepare rollback load target: %w", err)
 	}
+	if target.DeletedAt != nil {
+		return Deployment{}, ErrNoRollbackTarget
+	}
+	if err := lockProjectDeploymentEnvironment(ctx, tx, target.AppID, normalizedDeploymentScope(target.Scope)); err != nil {
+		return Deployment{}, err
+	}
+	if err := checkDatabaseSwitchLeaseTx(ctx, tx, target); err != nil {
+		return Deployment{}, err
+	}
+	if err := checkAppRollbackGraphTx(ctx, tx, appID, target.Scope, target.ID); err != nil {
+		return Deployment{}, err
+	}
 	if current := expectedRollbackCurrent(ctx); current != "" {
 		r := api.RollbackOperation{AppID: appID, Scope: normalizedDeploymentScope(target.Scope), TargetDeploymentID: target.ID, CurrentDeploymentID: current}
 		if err := rollbackCurrentMatches(ctx, tx, r); err != nil {
@@ -12289,6 +13079,10 @@ func (s *PgStore) prepareDeploymentRollbackOnce(ctx context.Context, appID, targ
 	// A target whose layers were reclaimed cannot cold boot; refuse it here
 	// rather than fail its readiness prime later (Hunt 21 H21-1).
 	if err := requireDeploymentLayerArtifactsTx(ctx, tx, target.ID); err != nil {
+		return Deployment{}, err
+	}
+
+	if err := preserveRollbackSuccessTx(ctx, tx, target); err != nil {
 		return Deployment{}, err
 	}
 
@@ -12321,6 +13115,9 @@ func (s *PgStore) prepareDeploymentRollbackOnce(ctx context.Context, appID, targ
 		targetDeploymentID, appID, now))
 	if err != nil {
 		return Deployment{}, fmt.Errorf("state: prepare rollback update target: %w", err)
+	}
+	if err := persistPlainRollbackReview(ctx, tx, targetDeploymentID); err != nil {
+		return Deployment{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, fmt.Errorf("state: prepare rollback commit: %w", err)
@@ -13283,6 +14080,9 @@ func (s *PgStore) SetDeploymentFailed(ctx context.Context, id, code, message str
 // setDeploymentFailedTx keeps the existing failure side effects in the
 // caller's transaction, including when hosting evidence must commit with it.
 func setDeploymentFailedTx(ctx context.Context, tx pgx.Tx, id, code, message string) (Deployment, error) {
+	if err := checkDeploymentActivationFailureTx(ctx, tx, id); err != nil {
+		return Deployment{}, err
+	}
 	stageState, err := failedDeploymentStageStateTx(ctx, tx, id, message)
 	if err != nil {
 		return Deployment{}, err
@@ -13376,6 +14176,12 @@ func (s *PgStore) SetDeploymentFailedEx(
 		return Deployment{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := checkDeploymentActivationFailureTx(ctx, tx, id); err != nil {
+		return Deployment{}, err
+	}
+	if err := checkSnapshotPrimeFailureTx(ctx, tx, id); err != nil {
+		return Deployment{}, err
+	}
 	stageState, err := failedDeploymentStageStateTx(ctx, tx, id, message)
 	if err != nil {
 		return Deployment{}, err
@@ -13442,20 +14248,89 @@ func (s *PgStore) CreateBuild(ctx context.Context, deploymentID string, kind Dep
 // CreateBuildWithID publishes a pre-uploaded source into the queue and
 // advances its deployment under the same lock used by cancellation.
 func (s *PgStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string) (Build, error) {
-	build, _, err := s.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, nil)
+	build, _, err := s.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, nil, nil)
 	return build, err
 }
 
 func (s *PgStore) CreateBuildWithIDAndActivity(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity OrgActivity) (Build, int64, error) {
-	return s.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, &activity)
+	return s.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, &activity, nil)
 }
 
-func (s *PgStore) createBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity *OrgActivity) (Build, int64, error) {
+// CreateDeferredBuildWithID implements DeferredBuildStore: not_before is
+// written by the same INSERT, so no claim can take the build early.
+func (s *PgStore) CreateDeferredBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, notBefore time.Time, activity *OrgActivity) (Build, int64, error) {
+	return s.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, activity, &notBefore)
+}
+
+// StartDeferredBuild implements DeferredBuildStore.
+func (s *PgStore) StartDeferredBuild(ctx context.Context, deploymentID string) (Build, bool, error) {
+	b, err := scanBuild(s.pool.QueryRow(ctx,
+		`update builds set not_before = null
+		  where deployment_id = $1 and status = 'queued' and not_before is not null
+		 returning id, deployment_id, kind, source_bytes, status,
+		           coalesce(failure_class,''), coalesce(log_path,''),
+		           started_at, finished_at, enqueued_at,
+		           cancelled_at, cancelled_by_deployment_cascade,
+		           coalesce(cache_status,''), coalesce(cache_key_sha256,'')`, deploymentID))
+	// scanBuild maps pgx.ErrNoRows to ErrNotFound: nothing left to start.
+	if errors.Is(err, ErrNotFound) {
+		return Build{}, false, nil
+	}
+	if err != nil {
+		return Build{}, false, fmt.Errorf("state: start deferred build of %s: %w", deploymentID, err)
+	}
+	return b, true, nil
+}
+
+// DeferredDeployments implements DeferredBuildStore.
+func (s *PgStore) DeferredDeployments(ctx context.Context, appID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`select d.id::text
+		   from deployments d
+		   join builds b on b.deployment_id = d.id
+		  where d.app_id = $1 and b.status = 'queued' and b.not_before is not null
+		  order by d.id`, appID)
+	if err != nil {
+		return nil, fmt.Errorf("state: deferred deployments of %s: %w", appID, err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// createBuildWithID retries a transaction Postgres aborted to break a
+// deadlock; the whole transaction rolled back, so it is safe to run again.
+func (s *PgStore) createBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity *OrgActivity, notBefore *time.Time) (Build, int64, error) {
+	for attempt := 0; ; attempt++ {
+		build, outboxID, err := s.createBuildWithIDOnce(ctx, id, deploymentID, kind, sourceBytes, logPath, activity, notBefore)
+		if attempt >= 2 || !transientLockConflict(err) || ctx.Err() != nil {
+			return build, outboxID, err
+		}
+	}
+}
+
+func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity *OrgActivity, notBefore *time.Time) (Build, int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Build{}, 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Lock the owning account before the deployment row. The
+	// lifecycle_successor_deployments trigger locks the account after the
+	// row update; a concurrent deploy already holding the account and
+	// waiting for this deployment deadlocked with it, and the customer saw
+	// "create build: deadlock detected" (Hunt 34 H34-14). Taking the
+	// account first gives both transactions the same order.
+	if _, err := tx.Exec(ctx, `select 1 from accounts where id=(select a.account_id from deployments d join apps a on a.id=d.app_id where d.id=$1) for no key update`, deploymentID); err != nil {
+		return Build{}, 0, err
+	}
 	tag, err := tx.Exec(ctx, `update deployments set status='building' where id=$1 and status in ('pending','building')`, deploymentID)
 	if err != nil {
 		return Build{}, 0, err
@@ -13463,9 +14338,9 @@ func (s *PgStore) createBuildWithID(ctx context.Context, id, deploymentID string
 	if tag.RowsAffected() != 1 {
 		return Build{}, 0, ErrNotFound
 	}
-	build, err := scanBuild(tx.QueryRow(ctx, `insert into builds(id,deployment_id,kind,source_bytes,status,log_path)
-	values($1,$2,$3,$4,'queued',$5)
-	returning id,deployment_id,kind,source_bytes,status,coalesce(failure_class,''),coalesce(log_path,''),started_at,finished_at,enqueued_at,cancelled_at,cancelled_by_deployment_cascade,coalesce(cache_status,''),coalesce(cache_key_sha256,'')`, id, deploymentID, kind, sourceBytes, nullString(logPath)))
+	build, err := scanBuild(tx.QueryRow(ctx, `insert into builds(id,deployment_id,kind,source_bytes,status,log_path,not_before)
+	values($1,$2,$3,$4,'queued',$5,$6)
+	returning id,deployment_id,kind,source_bytes,status,coalesce(failure_class,''),coalesce(log_path,''),started_at,finished_at,enqueued_at,cancelled_at,cancelled_by_deployment_cascade,coalesce(cache_status,''),coalesce(cache_key_sha256,'')`, id, deploymentID, kind, sourceBytes, nullString(logPath), notBefore))
 	if err != nil {
 		return Build{}, 0, err
 	}
@@ -13832,7 +14707,8 @@ func (s *PgStore) SweepStuckRunningBuildsWithIDs(ctx context.Context, threshold 
 
 // QueuedBuildsCount (operator-side observability mega-PR / Commit 7
 // — P5) returns the number of builds currently in 'queued' state
-// across the fleet. It excludes running and terminal builds and does not
+// across the fleet. It excludes running and terminal builds, and deferred
+// builds that are not due yet (ADR-20261021221906): they are not backlog. It does not
 // attribute queued builds to a node. A queued-only index supports periodic
 // reads; callers still bound the count with a deadline.
 func (s *PgStore) QueuedBuildsCount(ctx context.Context) (int, error) {
@@ -13856,9 +14732,11 @@ func (s *PgStore) ClaimQueuedBuild(ctx context.Context, id string) (Build, error
 		`update builds
 		   set status = 'running', started_at = now()
 		 where id = $1 and status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
+		   and (not_before is null or not_before <= now())
 		   and not (kind = 'preview' and exists (
 		     select 1 from builds o
 		      where o.status = 'queued' and o.kind <> 'preview'
+		        and (o.not_before is null or o.not_before <= now())
 		        and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=o.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=o.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))))
 		 returning id, deployment_id, kind, source_bytes, status,
 		           coalesce(failure_class,''), coalesce(log_path,''),
@@ -13891,9 +14769,11 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 		  from deployments d
 		 where b.id = $1
 		   and b.status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=b.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=b.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
+		   and (b.not_before is null or b.not_before <= now())
 		   and not (b.kind = 'preview' and exists (
 		     select 1 from builds o
 		      where o.status = 'queued' and o.kind <> 'preview'
+		        and (o.not_before is null or o.not_before <= now())
 		        and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=o.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=o.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))))
 		   and d.id = b.deployment_id
 		   and (
@@ -13946,6 +14826,7 @@ func (s *PgStore) ClaimNextQueuedBuild(ctx context.Context) (Build, error) {
 		 where id = (
 		   select id from builds
 		    where status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
+		      and (not_before is null or not_before <= now())
 		    order by (kind = 'preview'), enqueued_at asc
 		    limit 1
 		    for update skip locked
@@ -13980,6 +14861,7 @@ func (s *PgStore) ClaimNextQueuedBuildWithFairness(ctx context.Context, fairness
         join deployments d on d.id = b.deployment_id
         join apps a on a.id = d.app_id
        where b.status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=b.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=b.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
+         and (b.not_before is null or b.not_before <= now())
        order by (b.kind = 'preview'), exists (
          select 1 from recent_build_claims r
           where r.account_id = a.account_id
@@ -14023,6 +14905,7 @@ func (s *PgStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, node
 		     join deployments d on d.id = b.deployment_id
 		     join apps a on a.id = d.app_id
 		    where b.status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=b.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=b.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
+		      and (b.not_before is null or b.not_before <= now())
 		      and (
 		        (b.coalesced_with is not null and (
 		          coalesce((select w.finished_at from builds w where w.id = b.coalesced_with), '-infinity'::timestamptz) <= now() - $2::interval
@@ -14205,20 +15088,25 @@ func (s *PgStore) SetDefaultCustomDomain(ctx context.Context, appID, domain stri
 	if bound && (probeDomainMatches(claim, domain) != nil || claim.AppID != appID) {
 		return ErrNotFound
 	}
-	_, err := sqlc.New().SetCustomDomainDefault(ctx, s.pool, sqlc.SetCustomDomainDefaultParams{AppID: appID, Domain: domain, ClaimBound: bound, Token: claim.ChallengeToken})
-	return mapErr(err)
+	routable, err := sqlc.New().SetCustomDomainDefault(ctx, s.pool, sqlc.SetCustomDomainDefaultParams{AppID: appID, Domain: domain, ClaimBound: bound, Token: claim.ChallengeToken, TenantSurfaces: customDomainTenantRouting(ctx)})
+	if err != nil {
+		return mapErr(err)
+	}
+	if !routable {
+		return ErrCustomDomainNotRoutable
+	}
+	return nil
 }
 
 func (s *PgStore) IsDefaultCustomDomain(ctx context.Context, appID, domain string) (bool, error) {
-	var isDefault bool
-	err := s.pool.QueryRow(ctx, `
-		select exists(
-			select 1 from app_default_domains ad
-			join custom_domains d on d.domain = ad.domain
-			 where ad.app_id = $1 and ad.domain = $2 and d.app_id = ad.app_id
-			   and ad.domain not like '*.%' and d.environment_id is null
-		)`, appID, domain).Scan(&isDefault)
-	return isDefault, err
+	selected, err := s.DefaultCustomDomain(ctx, appID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return strings.EqualFold(selected, domain), nil
 }
 
 // DefaultCustomDomain returns the app's selected canonical host when the
@@ -14226,21 +15114,13 @@ func (s *PgStore) IsDefaultCustomDomain(ctx context.Context, appID, domain strin
 // makes URL consumers fall back to the platform hostname if a domain is
 // removed or its verification is cleared by an operator migration.
 func (s *PgStore) DefaultCustomDomain(ctx context.Context, appID string) (string, error) {
-	var domain string
-	err := s.pool.QueryRow(ctx, `
-		select d.domain
-		  from app_default_domains ad
-		join custom_domains d on d.domain = ad.domain
-		 where ad.app_id = $1
-		   and d.app_id = ad.app_id
-		   and d.verified_at is not null
-		   and d.environment_id is null
-		   and d.domain not like '*.%'`, appID).Scan(&domain)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
-	}
+	domains, err := s.DefaultCustomDomains(ctx, []string{appID})
 	if err != nil {
 		return "", err
+	}
+	domain, ok := domains[appID]
+	if !ok {
+		return "", ErrNotFound
 	}
 	return domain, nil
 }
@@ -14361,7 +15241,7 @@ func (s *PgStore) UpsertDoctorObservation(ctx context.Context, obs DomainDoctorO
 	if obs.CAAPermits != nil {
 		caaPermits = *obs.CAAPermits
 	}
-	_, err := s.pool.Exec(ctx, `
+	result, err := s.pool.Exec(ctx, `
 		INSERT INTO domain_doctor_observations (
 			domain, surface_id, observed_at,
 			dns_record_found, points_to_gregale, caa_permits, ipv6_conflict,
@@ -14390,11 +15270,19 @@ func (s *PgStore) UpsertDoctorObservation(ctx context.Context, obs DomainDoctorO
 			last_error        = EXCLUDED.last_error,
 			dns_checked_at    = EXCLUDED.dns_checked_at,
 			cert_checked_at   = EXCLUDED.cert_checked_at
+		WHERE domain_doctor_observations.observed_at <= EXCLUDED.observed_at
+		  AND (domain_doctor_observations.dns_checked_at IS NULL OR EXCLUDED.dns_checked_at IS NULL
+		       OR domain_doctor_observations.dns_checked_at <= EXCLUDED.dns_checked_at)
+		  AND (domain_doctor_observations.cert_checked_at IS NULL OR EXCLUDED.cert_checked_at IS NULL
+		       OR domain_doctor_observations.cert_checked_at <= EXCLUDED.cert_checked_at)
 	`, obs.Domain, surfaceID, obs.ObservedAt,
 		obs.DNSRecordFound, obs.PointsToGregale, caaPermits, obs.IPv6Conflict,
 		nullableStr(obs.ObservedTarget), nullableStr(obs.ObservedAAAA), nullableStr(obs.CAAObserved),
 		obs.CertState, nullableTime(obs.CertNotAfter), nullableStr(obs.LastError),
 		nullableTime(obs.DNSCheckedAt), nullableTime(obs.CertCheckedAt))
+	if err == nil && result.RowsAffected() == 0 {
+		return ErrStaleCustomDomainObservation
+	}
 	return err
 }
 
@@ -14467,90 +15355,27 @@ func (s *PgStore) GetDoctorObservation(ctx context.Context, domain string) (Doma
 	return obs, nil
 }
 
-// ListAllCustomDomainsForDoctor returns the union of
-// custom_domains.domain and tenant_hostnames.hostname
-// so the poller has a single enumeration seam. The poller
-// does NOT need the app_id or surface_id at enumeration
-// time — those are joined lazily inside the per-domain
-// probe pass to avoid carrying app/surface state on the
-// poller goroutine.
-//
-// UNION ALL (not UNION) so Postgres skips the sort+hash
-// dedup pass: the consumer is runDoctorForDomain, which
-// upserts on domain_doctor_observations keyed by citext,
-// so a duplicate row is a no-op. Dedup is the caller's
-// job (the citext PK on the upsert target), not the
-// query's.
+// ListAllCustomDomainsForDoctor enumerates verified custom claims and
+// hostnames on non-deleted tenant surfaces, deduplicated by hostname.
 func (s *PgStore) ListAllCustomDomainsForDoctor(ctx context.Context) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT domain FROM custom_domains WHERE verified_at IS NOT NULL
-		UNION ALL
-		SELECT hostname FROM tenant_hostnames
-	`)
+	domains, err := sqlc.New().ListDoctorDomains(ctx, s.pool)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list doctor domains: %w", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var d string
-		if err := rows.Scan(&d); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
+	return domains, nil
 }
 
-// ListCustomDomainsForDoctorBatch returns a bounded, durable, account-fair
-// doctor work set. The observation timestamp is the cursor: a successful
-// upsert moves that domain behind older or never-observed rows, so restarts do
-// not reset progress and no separate cursor row can drift from the work.
+// ListCustomDomainsForDoctorBatch selects live registry entries fairly across
+// accounts. Deleted surfaces cannot consume slots without advancing the cursor.
 func (s *PgStore) ListCustomDomainsForDoctorBatch(ctx context.Context, limit int) ([]string, error) {
 	if limit <= 0 {
 		return []string{}, nil
 	}
-	rows, err := s.pool.Query(ctx, `
-		WITH raw AS (
-			SELECT cd.domain::text AS domain, a.account_id,
-			       COALESCE(o.observed_at, 'epoch'::timestamptz) AS observed_at
-			FROM custom_domains cd
-			JOIN apps a ON a.id = cd.app_id
-			LEFT JOIN domain_doctor_observations o ON o.domain = cd.domain
-			WHERE cd.verified_at IS NOT NULL
-			UNION ALL
-			SELECT th.hostname::text AS domain, ts.account_id,
-			       COALESCE(o.observed_at, 'epoch'::timestamptz) AS observed_at
-			FROM tenant_hostnames th
-			JOIN tenant_surfaces ts ON ts.id = th.surface_id
-			LEFT JOIN domain_doctor_observations o ON o.domain = th.hostname
-		), candidates AS (
-			SELECT DISTINCT ON (domain) domain, account_id, observed_at
-			FROM raw
-			ORDER BY domain, observed_at
-		), ranked AS (
-			SELECT domain, observed_at,
-			       row_number() OVER (PARTITION BY account_id ORDER BY observed_at, domain) AS account_rank
-			FROM candidates
-		)
-		SELECT domain
-		FROM ranked
-		ORDER BY account_rank, observed_at, domain
-		LIMIT $1
-	`, limit)
+	domains, err := sqlc.New().ListDoctorDomainBatch(ctx, s.pool, int32(min(limit, math.MaxInt32)))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list doctor domain batch: %w", err)
 	}
-	defer rows.Close()
-	out := make([]string, 0, limit)
-	for rows.Next() {
-		var domain string
-		if err := rows.Scan(&domain); err != nil {
-			return nil, err
-		}
-		out = append(out, domain)
-	}
-	return out, rows.Err()
+	return domains, nil
 }
 
 // nullableStr returns nil for "" so the doctor's empty
@@ -14597,6 +15422,7 @@ func (s *PgStore) OldestDoctorObservation(ctx context.Context) (time.Time, error
 // --- crons -------------------------------------------------------------------
 
 func normalizeCronOptions(opts CronOptions) CronOptions {
+	opts.DeploymentScope = NormalizeCronDeploymentScope(opts.DeploymentScope)
 	if opts.Timezone == "" {
 		opts.Timezone = "UTC"
 	}
@@ -14632,6 +15458,9 @@ func validateCronCreateRetryOptions(opts CronOptions) error {
 	if opts.RetryMax > 0 && len(opts.Command) == 0 {
 		return fmt.Errorf("%w: cron retries require a deployment command", ErrInvalidArgument)
 	}
+	if !ValidCronDeploymentScope(opts.DeploymentScope) {
+		return fmt.Errorf("%w: cron environment must be a project environment slug", ErrInvalidArgument)
+	}
 	return nil
 }
 
@@ -14665,12 +15494,12 @@ func (s *PgStore) CreateCronWithOptions(ctx context.Context, appID, schedule, pa
 	row := s.pool.QueryRow(ctx,
 		`insert into crons (app_id, schedule, path, enabled, timezone, skip_if_running,
 		                    command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds,
-		                    schedule_policy, failure_rules)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb)
-		 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at`,
+		                    schedule_policy, failure_rules, deployment_scope)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15)
+		 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused`,
 		appID, schedule, path, enabled, opts.Timezone, opts.SkipIfRunning,
 		opts.Command, opts.CommandShell, opts.CommandTimeoutSeconds, opts.CommandMaxOutputBytes,
-		opts.RetryMax, opts.RetryBackoffSeconds, policyJSON(opts.SchedulePolicy), policyJSON(opts.FailureRules))
+		opts.RetryMax, opts.RetryBackoffSeconds, policyJSON(opts.SchedulePolicy), policyJSON(opts.FailureRules), opts.DeploymentScope)
 	c, err := scanCronRow(row)
 	if err != nil {
 		return Cron{}, mapErr(err)
@@ -14698,6 +15527,9 @@ func (s *PgStore) CreateCronIfUnderQuota(ctx context.Context, appID, schedule, p
 }
 
 func (s *PgStore) CreateCronIfUnderQuotaWithOptions(ctx context.Context, appID, schedule, path string, enabled bool, limits api.Limits, opts CronOptions) (Cron, error) {
+	if err := CheckCronFrequency(limits, schedule); err != nil {
+		return Cron{}, err
+	}
 	opts = normalizeCronOptions(opts)
 	if err := validateCronPolicyKind(opts, len(opts.Command) > 0); err != nil {
 		return Cron{}, err
@@ -14737,9 +15569,9 @@ func (s *PgStore) CreateCronIfUnderQuotaWithOptions(ctx context.Context, appID, 
 	// or account cap. This check must run after the app lock and before quota
 	// counts so concurrent retries cannot race into a duplicate INSERT.
 	existing, existingErr := scanCronRow(tx.QueryRow(ctx,
-		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at
-		 from crons where app_id = $1 and schedule = $2 and path = $3 and command = $4`,
-		appID, schedule, path, opts.Command))
+		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused
+		 from crons where app_id = $1 and schedule = $2 and path = $3 and command = $4 and deployment_scope = $5`,
+		appID, schedule, path, opts.Command, opts.DeploymentScope))
 	if existingErr == nil {
 		if existing.Enabled == enabled && existing.Timezone == opts.Timezone && existing.SkipIfRunning == opts.SkipIfRunning &&
 			existing.CommandShell == opts.CommandShell && existing.CommandTimeoutSeconds == opts.CommandTimeoutSeconds &&
@@ -14791,12 +15623,12 @@ func (s *PgStore) CreateCronIfUnderQuotaWithOptions(ctx context.Context, appID, 
 	row := tx.QueryRow(ctx,
 		`insert into crons (app_id, schedule, path, enabled, timezone, skip_if_running,
 		                    command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds,
-		                    schedule_policy, failure_rules)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb)
-		 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at`,
+		                    schedule_policy, failure_rules, deployment_scope)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15)
+		 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused`,
 		appID, schedule, path, enabled, opts.Timezone, opts.SkipIfRunning,
 		opts.Command, opts.CommandShell, opts.CommandTimeoutSeconds, opts.CommandMaxOutputBytes,
-		opts.RetryMax, opts.RetryBackoffSeconds, policyJSON(opts.SchedulePolicy), policyJSON(opts.FailureRules))
+		opts.RetryMax, opts.RetryBackoffSeconds, policyJSON(opts.SchedulePolicy), policyJSON(opts.FailureRules), opts.DeploymentScope)
 	c, err := scanCronRow(row)
 	if err != nil {
 		return Cron{}, mapErr(err)
@@ -14811,7 +15643,7 @@ func (s *PgStore) CreateCronIfUnderQuotaWithOptions(ctx context.Context, appID, 
 // did not exist for callers before deletion kept them for restore.
 func (s *PgStore) CronByID(ctx context.Context, id string) (Cron, error) {
 	row := s.pool.QueryRow(ctx,
-		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at from crons where id = $1 and suspended_reason <> 'app_deleted'`, id)
+		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused from crons where id = $1 and suspended_reason <> 'app_deleted'`, id)
 	c, err := scanCronRow(row)
 	if err != nil {
 		return Cron{}, mapErr(err)
@@ -14876,9 +15708,14 @@ func (s *PgStore) UpdateCronWithOptions(ctx context.Context, id string, schedule
 		   retry_max = coalesce($8, retry_max),
 		   retry_backoff_seconds = coalesce($9, retry_backoff_seconds),
 		   schedule_policy = case when $12::boolean then null else coalesce($10::jsonb, schedule_policy) end,
-		   failure_rules = case when $13::boolean then null else coalesce($11::jsonb, failure_rules) end
+		   failure_rules = case when $13::boolean then null else coalesce($11::jsonb, failure_rules) end,
+		   -- A customer edit of a cron paused for failing resumes it
+		   -- (ADR-20261115194000).
+		   suspended_reason = case when suspended_reason = 'failing'
+		       and ($2::text is not null or $3::text is not null or $4::boolean is not null)
+		       then '' else suspended_reason end
 		 where id = $1
-		 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at`,
+		 returning id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused`,
 		id, schedule, path, enabled, timezone, skipIfRunning, createdAtArg, retryMaxArg, retryBackoffArg, schedulePolicyArg, failureRulesArg, clearPolicy, clearRules)
 	c, err := scanCronRow(row)
 	if err != nil {
@@ -14951,14 +15788,18 @@ func (s *PgStore) MarkCronFired(ctx context.Context, id string, at time.Time) er
 	return nil
 }
 
-// CountActiveCronInvocations counts pending/dispatching cron invocations for
+// CountActiveCronInvocations counts pending/dispatching cron invocations, and
+// timed-out runs the app may still be running (CronTimedOutRunHold), for
 // the overlap guard. The cron history index keeps this point lookup cheap.
 func (s *PgStore) CountActiveCronInvocations(ctx context.Context, cronID string) (int, error) {
 	var n int
 	if err := s.pool.QueryRow(ctx, `
 		select count(*) from invocations
 		 where cron_id = $1 and source = 'cron'
-		   and state in ('pending','dispatching')`, cronID).Scan(&n); err != nil {
+		   and (state in ('pending','dispatching')
+		        or (state = 'failed' and outcome = 'timeout' and completed_at is not null
+		            and now() < completed_at + least(completed_at - created_at, $2 * interval '1 second')))`,
+		cronID, int(CronTimedOutRunHold.Seconds())).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -14986,7 +15827,7 @@ func (s *PgStore) StampAppScaleIn(ctx context.Context, appID string) error {
 
 func (s *PgStore) ListCronsForApp(ctx context.Context, appID string) ([]Cron, error) {
 	rows, err := s.pool.Query(ctx,
-		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at from crons where app_id = $1 order by created_at`, appID)
+		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused from crons where app_id = $1 order by created_at`, appID)
 	if err != nil {
 		return nil, err
 	}
@@ -14996,7 +15837,7 @@ func (s *PgStore) ListCronsForApp(ctx context.Context, appID string) ([]Cron, er
 
 func (s *PgStore) ListEnabledCrons(ctx context.Context) ([]Cron, error) {
 	rows, err := s.pool.Query(ctx,
-		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at from crons c where enabled = true and suspended_reason = ''
+		`select id, app_id, schedule, path, enabled, suspended_reason, timezone, skip_if_running, last_fired_at, created_at, command, command_shell, command_timeout_seconds, command_max_output_bytes, retry_max, retry_backoff_seconds, schedule_policy, failure_rules, schedule_revision, schedule_anchor_at, deployment_scope, clone_paused from crons c where enabled = true and suspended_reason = ''
 		  and not exists (select 1 from scenario_test_action_policies p where p.app_id = c.app_id)`)
 	if err != nil {
 		return nil, err
@@ -15019,11 +15860,27 @@ func (s *PgStore) SuspendCronsForApp(ctx context.Context, appID, reason string) 
 	return int(tag.RowsAffected()), nil
 }
 
+// SuspendCronsForAppScope suspends only the crons of one environment of the
+// app, whose live deployment went away (ADR-20261104120000).
+func (s *PgStore) SuspendCronsForAppScope(ctx context.Context, appID, scope, reason string) (int, error) {
+	if reason != CronSuspendedNoLiveDeployment {
+		return 0, ErrInvalidArgument
+	}
+	tag, err := s.pool.Exec(ctx, `
+		update crons
+		   set suspended_reason = $2
+		 where app_id = $1 and deployment_scope = $3 and enabled = true and suspended_reason = ''`, appID, reason, scope)
+	if err != nil {
+		return 0, fmt.Errorf("state: suspend environment crons for app: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (s *PgStore) ReactivateCronsForApp(ctx context.Context, appID string) (int, error) {
 	tag, err := s.pool.Exec(ctx, `
 		update crons
 		   set suspended_reason = ''
-		 where app_id = $1 and suspended_reason = 'no_live_deployment'`, appID)
+		 where app_id = $1 and suspended_reason in ('no_live_deployment', 'failing')`, appID)
 	if err != nil {
 		return 0, fmt.Errorf("state: reactivate crons for app: %w", err)
 	}
@@ -15145,7 +16002,7 @@ func (s *PgStore) AlertRuleByID(ctx context.Context, id string) (AlertRule, erro
 // display-name prefix "<DisplayName> (<app_slug>)". The query joins
 // alert_presets on name to translate the catalog key into the prefix,
 // then matches rules via LIKE '<prefix>%'. The
-// alert_rules_app_name_uniq index covers the LIKE as a prefix range
+// alert_rules_app_environment_name_uniq index covers the LIKE as a prefix range
 // scan on (app_id, name) (ADR-20261029203000).
 //
 // Returns:
@@ -16191,6 +17048,9 @@ func (s *PgStore) CountNewErrorFingerprintsSince(ctx context.Context, accountID,
 		  from app_errors e
 		 where account_id = $1
 		   and first_seen_at >= $2
+		   -- A 5xx the app never answered (failed wake, platform refusal) is
+		   -- not a new application error (Observe audit 2026-11-21).
+		   and error_class <> 'wake_failed'
 		   and ($3::uuid is null or app_id = $3::uuid)
 		   and ($3::uuid is not null or not exists(select 1 from scenario_test_action_policies p where p.app_id = e.app_id))`,
 		accountID, since.UTC(), appArg).Scan(&total)
@@ -16593,7 +17453,7 @@ func (s *PgStore) MatchEdgeRulesForHost(ctx context.Context, host string) ([]Edg
 // regression used returning col = $2; that's always true post-update
 // and silently breaks the entire dedupe gate. The two-return form
 // (old + won) is the load-bearing detail.
-func (s *PgStore) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, err error) {
+func (s *PgStore) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, recipients AlertFireRecipients, err error) {
 	// The bucket-level dedupe primitive is
 	// `alert_deliveries.idempotency_key` UNIQUE: the FIRST claim
 	// inside a cool-down bucket inserts the delivery row with
@@ -16629,22 +17489,38 @@ func (s *PgStore) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey str
 	// pkg-state-usage-monthly-tz-compare.md).
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return "", false, fmt.Errorf("state: begin tx: %w", err)
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck // no-op after Commit
 
 	if _, err := sqlc.New().LockAlertRollbackFireApp(ctx, tx, mustPgUUID(ruleID)); err != nil {
-		return "", false, fmt.Errorf("state: lock alert rollback app: %w", err)
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: lock alert rollback app: %w", err)
 	}
 
-	var exists bool
-	if err := tx.QueryRow(ctx,
-		`select true from alert_rules where id = $1`, ruleID,
-	).Scan(&exists); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", false, ErrNotFound
+	if _, guarded := fireEvaluationFromContext(ctx); guarded {
+		status, err := sqlc.New().LockAlertFireApp(ctx, tx, mustPgUUID(ruleID))
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", false, AlertFireRecipients{}, fmt.Errorf("state: lock alert fire app: %w", err)
 		}
-		return "", false, fmt.Errorf("state: claim alert fire lookup %s: %w", ruleID, err)
+		if AppStatus(status) == AppDeleted {
+			return "", false, AlertFireRecipients{}, ErrConflict
+		}
+	}
+
+	current, err := customerAlertRuleResult(sqlc.New().LockCustomerAlertRule(ctx, tx, mustPgUUID(ruleID)))
+	if err != nil {
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: claim alert fire lookup %s: %w", ruleID, err)
+	}
+	if current.ObserveOnly {
+		return "", false, AlertFireRecipients{}, nil
+	}
+	if !alertFireMatchesScope(payload, current.EnvironmentScope) || !alertFireEvaluationCurrent(ctx, current, at) {
+		return "", false, AlertFireRecipients{}, ErrConflict
+	}
+
+	// Older evaluators cannot defer notifications during an observation handoff.
+	if _, err := tx.Exec(ctx, "SELECT set_config('faas.alert_handoff_claim', 'on', true)"); err != nil {
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: enable alert fire handoff: %w", err)
 	}
 
 	// Insert pending delivery as the dedupe gate. UNIQUE on
@@ -16659,8 +17535,8 @@ func (s *PgStore) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey str
 	}
 	if err := tx.QueryRow(ctx, `
 		insert into alert_deliveries
-			(rule_id, account_id, app_id, idempotency_key, payload, status, observed_value, fired_at)
-		select $1, account_id, app_id, $2, $3::jsonb, 'pending', $4, $5
+			(rule_id, account_id, app_id, idempotency_key, payload, status, observed_value, fired_at, webhook_url)
+		select $1, account_id, app_id, $2, $3::jsonb, 'pending', $4, $5, webhook_url
 		  from alert_rules where id = $1
 		returning id`,
 		ruleID, idempotencyKey, payload, observed, at.UTC(),
@@ -16668,36 +17544,58 @@ func (s *PgStore) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey str
 		// 23505 = unique_violation; the per-bucket dedupe hit.
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return "", false, nil
+			return "", false, AlertFireRecipients{}, nil
 		}
-		return "", false, fmt.Errorf("state: claim alert fire insert %s: %w", ruleID, err)
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: claim alert fire insert %s: %w", ruleID, err)
 	}
 
 	if err := s.captureAlertRollbackTx(ctx, tx, ruleID, deliveryID, observed, at); err != nil {
-		return "", false, fmt.Errorf("state: capture alert rollback: %w", err)
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: capture alert rollback: %w", err)
 	}
 
 	// Stamp last_fired_at alongside the INSERT. The stamp is a
 	// coarse cross-bucket gate but it is NOT the dedupe primitive
 	// (see the doc-comment above).
-	if _, err := tx.Exec(ctx,
-		`update alert_rules set last_fired_at = $2 where id = $1`,
-		ruleID, at.UTC(),
+	evaluation, durable := fireEvaluationFromContext(ctx)
+	if _, err := tx.Exec(ctx, `
+		update alert_rules set last_fired_at = $2,
+		    anomaly_episode_channels = case
+		        when $3::boolean is null then anomaly_episode_channels
+		        when not exists (select 1 from alert_episodes where rule_id = $1 and resolved_at is null) then $3
+		        when anomaly_episode_channels is null then null
+		        else anomaly_episode_channels or $3
+		    end
+		where id = $1`, ruleID, at.UTC(), pgtype.Bool{Bool: evaluation.includeChannels, Valid: durable},
 	); err != nil {
-		return "", false, fmt.Errorf("state: claim alert fire stamp write %s: %w", ruleID, err)
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: claim alert fire stamp write %s: %w", ruleID, err)
 	}
-	won = true
+	// The mode edit locks the same row. It either sees this open episode
+	// and queues its terminal events, or it wins before this fire is claimed.
+	var changed int
+	if err := tx.QueryRow(ctx, setAlertRuleStateSQL, ruleID, string(AlertStateFiring), at.UTC(),
+		uuid.NewString(), alertEpisodeKeep, nil, false, nil).Scan(&changed); err != nil {
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: open claimed alert episode: %w", err)
+	}
+	recipients, err = claimAlertFireRecipients(ctx, tx, ruleID, deliveryID)
+	if err != nil {
+		return "", false, AlertFireRecipients{}, err
+	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return "", false, fmt.Errorf("state: claim alert fire commit: %w", err)
+		return "", false, AlertFireRecipients{}, fmt.Errorf("state: claim alert fire commit: %w", err)
 	}
-	return deliveryID, won, nil
+	return deliveryID, true, recipients, nil
 }
 
 func (s *PgStore) SetAlertRuleState(ctx context.Context, ruleID string, to AlertState, at time.Time) (bool, error) {
+	return setAlertRuleState(ctx, s.pool, ruleID, to, at, nil, false)
+}
+
+func setAlertRuleState(ctx context.Context, db sqlc.DBTX, ruleID string, to AlertState, at time.Time, expectedUpdatedAt *time.Time, requireConfirmation bool) (bool, error) {
 	var changed int
-	err := s.pool.QueryRow(ctx, setAlertRuleStateSQL,
-		ruleID, string(to), at.UTC(), uuid.NewString(), alertEpisodeKeep).Scan(&changed)
+	err := db.QueryRow(ctx, setAlertRuleStateSQL,
+		ruleID, string(to), at.UTC(), uuid.NewString(), alertEpisodeKeep, expectedUpdatedAt, requireConfirmation,
+		at.Add(-api.AlertChannelResolveRetryWindow).UTC()).Scan(&changed)
 	if err != nil {
 		return false, err
 	}
@@ -16708,7 +17606,7 @@ func (s *PgStore) SetAlertRuleState(ctx context.Context, ruleID string, to Alert
 		// state we return (false, nil) so the caller treats it as
 		// a no-op and skips duplicate work (audit emission etc).
 		var current string
-		err := s.pool.QueryRow(ctx, `select state from alert_rules where id = $1`, ruleID).Scan(&current)
+		err := db.QueryRow(ctx, `select state from alert_rules where id = $1`, ruleID).Scan(&current)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, ErrNotFound
@@ -16878,19 +17776,44 @@ func (s *PgStore) UpdateAlertDeliveryStatus(ctx context.Context, id string, stat
 	if deliveredAt != nil {
 		deliveredAtArg = deliveredAt.UTC()
 	}
-	tag, err := s.pool.Exec(ctx, `
-		update alert_deliveries set
-			status           = $2,
-			attempt_count    = $3,
-			last_status_code = $4,
-			last_error       = $5,
-			delivered_at     = coalesce($6, delivered_at)
-		where id = $1`,
-		id, string(status), attempt, statusCode, lastErrArg, deliveredAtArg)
+	// Record accepted webhook destinations with the episode so a long-lived
+	// incident can still recover after its delivery history is pruned.
+	var changed int
+	err := s.pool.QueryRow(ctx, `
+		with locked_rule as materialized (
+		    select r.id from alert_rules r join alert_deliveries d on d.rule_id = r.id
+		     where d.id = $1 for update of r
+		), recorded as (
+		    update alert_deliveries d set status = $2, attempt_count = $3, last_status_code = $4,
+		        last_error = $5, delivered_at = coalesce($6, d.delivered_at)
+		      from locked_rule r where d.id = $1 and d.rule_id = r.id
+		    returning d.rule_id, d.fired_at, d.webhook_url, d.is_test, d.status, d.webhook_recovered
+		), accepted as (
+		    update alert_episodes e set webhook_fire_receipts = e.webhook_fire_receipts || jsonb_build_object(d.webhook_url, d.fired_at)
+		      from recorded d
+		     where d.status = 'delivered' and not d.is_test and not d.webhook_recovered and d.webhook_url <> ''
+		       and ((e.webhook_fire_receipts->>d.webhook_url)::timestamptz is null
+		            or (e.webhook_fire_receipts->>d.webhook_url)::timestamptz < d.fired_at)
+		       and e.id = (select latest.id from alert_episodes latest
+		                     where latest.rule_id = d.rule_id and latest.opened_at <= d.fired_at
+		                       and (latest.resolved_at is null or latest.resolved_at >= d.fired_at)
+		                     order by latest.opened_at desc limit 1)
+		)
+		select count(*) from recorded`, id, string(status), attempt, statusCode, lastErrArg, deliveredAtArg).Scan(&changed)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if changed == 0 && (status == AlertDeliveryDelivered || status == AlertDeliveryFailed) {
+		// A rule deletion may have won the lock above. Read the detached
+		// recovery in a new statement so its committed snapshot is visible.
+		settled, err := sqlc.New().SettleDetachedAlertWebhookFire(ctx, s.pool, sqlc.SettleDetachedAlertWebhookFireParams{
+			DeliveryID: mustPgUUID(id), Accepted: status == AlertDeliveryDelivered,
+		})
+		if err != nil || settled > 0 {
+			return err
+		}
+	}
+	if changed == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -17002,7 +17925,10 @@ func (s *PgStore) EnqueueInvocation(ctx context.Context, inv Invocation) (Invoca
 		return Invocation{}, err
 	}
 	if info.environment.ID == "" && inv.AdmissionMaxPending <= 0 && inv.AdmissionMaxBacklogBytes <= 0 {
-		return enqueueInvocationRow(ctx, s.pool, inv)
+		if inv.SentByAppID == "" {
+			return enqueueInvocationRow(ctx, s.pool, inv)
+		}
+		return enqueueSentInvocation(ctx, s.pool, inv)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -17022,7 +17948,11 @@ func (s *PgStore) EnqueueInvocation(ctx context.Context, inv Invocation) (Invoca
 	if err != nil {
 		return Invocation{}, err
 	}
-	if info.environment.ID != "" {
+	inv.ID = out.ID
+	if err := insertInvocationSendDB(ctx, tx, inv); err != nil {
+		return Invocation{}, err
+	}
+	if info.environment.ID != "" && !stageCronInvocationShape(inv) {
 		if err := bindInvocationEnvironmentDB(ctx, tx, info, out); err != nil {
 			return Invocation{}, err
 		}
@@ -17405,6 +18335,11 @@ func decrementAccountAsyncInflightTx(ctx context.Context, tx pgx.Tx, accountID s
 // transition transaction, so either both the outcome and callback are durable
 // or neither is.
 func enqueueInvocationDestinationTx(ctx context.Context, tx pgx.Tx, inv Invocation) error {
+	// A send()'s completion invocation commits with the outcome too
+	// (ADR-20261112160000).
+	if err := enqueueInvocationCompletionTx(ctx, tx, inv); err != nil {
+		return err
+	}
 	delivery, ok, err := invocationDestinationDelivery(inv)
 	if err != nil {
 		return fmt.Errorf("state: build invocation destination: %w", err)
@@ -19135,7 +20070,8 @@ func (s *PgStore) ListRunningInstancesOnDeadNodes(ctx context.Context, threshold
 		 from instances i
 		 left join compute_nodes n on n.id = i.node_id
 		 where i.state = 'running'
-		   and (n.id is null or i.app_id is null or n.lifecycle not in ('draining', 'force_draining', 'unavailable', 'recovering'))
+		   and (n.id is null or i.app_id is null or n.lifecycle not in ('draining', 'force_draining', 'unavailable', 'recovering')
+		        or n.last_heartbeat_at < clock_timestamp() - make_interval(secs => $3))
 		   and (n.id is null or n.active = false or n.last_heartbeat_at < $1)
 		 -- Tie-break on instance id so a capped query is
 		 -- deterministic when many rows share the same heartbeat
@@ -19145,7 +20081,7 @@ func (s *PgStore) ListRunningInstancesOnDeadNodes(ctx context.Context, threshold
 		 -- an extra tick between runs of identical input.
 		 order by n.last_heartbeat_at asc nulls first, i.id asc
 		 limit $2`,
-		threshold, limit)
+		threshold, limit, float64(api.DeadNodeRecoveryHandoffMaxSeconds))
 	if err != nil {
 		return nil, fmt.Errorf("state: list running instances on dead nodes: %w", err)
 	}
@@ -19314,7 +20250,7 @@ func (s *PgStore) RunningInstanceForApp(ctx context.Context, appID string) (Inst
 		           coalesce(host(i.host_ip),''), i.ram_mb, i.started_at, i.last_request_at, i.parked_at, i.node_id, i.wake_id, i.framework_ready_at, i.tail_count, i.mode, i.request_count
 		 from instances i
 		 join deployments d on d.id = i.deployment_id and d.status = 'live' and d.traffic_percent > 0
-		 where i.app_id = $1 and i.state = 'running' and i.mode <> 'fork'
+		 where i.app_id = $1 and i.state = 'running' and i.mode NOT IN ('fork', 'refresh')
 		 order by i.started_at desc nulls last limit 1`, appID)
 	return scanInstance(row)
 }
@@ -19415,12 +20351,16 @@ func createSnapshotWithQuerier(ctx context.Context, q sqlc.DBTX, snap Snapshot) 
 			return Snapshot{}, ErrInvalidArgument
 		}
 	}
+	if err := validSnapshotSeal(snap); err != nil {
+		return Snapshot{}, err
+	}
 	row, err := sqlc.New().CreateSnapshot(ctx, q, sqlc.CreateSnapshotParams{
 		RecoveryGeneration: snap.RecoveryGeneration,
 		DeploymentID:       mustPgUUID(snap.DeploymentID), FcVersion: snap.FCVersion, BaseImageVersion: snap.BaseImageVersion,
 		MemBytes: snap.MemBytes, DiskBytes: snap.DiskBytes, StoredBytes: snap.StoredBytes, StorageKey: snap.StorageKey,
 		Stale: snap.Stale, Tier: tier, ApplicationStandardCaptureToken: mustPgUUID(snap.ApplicationStandardCaptureToken),
 		CpuTemplate: snap.CPUTemplate, CpuModel: snap.CPUModel,
+		SealedKey: snap.SealedKey, SealedCaptureID: mustPgUUID(snap.SealedCaptureID),
 	})
 	if err != nil {
 		return Snapshot{}, mapErr(err)
@@ -20032,8 +20972,8 @@ func (s *PgStore) ComputeNodeUsedCPUMillicoresByNode(ctx context.Context, nodeID
 		select i.node_id::text,
 		       coalesce(sum(case
 	         when i.startup_cpu_boost_until > now() then
-	           greatest(case when a.cpu_millicores > 0 then a.cpu_millicores else $2 end, $2)
-	         else case when a.cpu_millicores > 0 then a.cpu_millicores else $2 end
+	           greatest(coalesce(i.booked_cpu_millicores, case when a.cpu_millicores > 0 then a.cpu_millicores else $2 end), $2)
+	         else coalesce(i.booked_cpu_millicores, case when a.cpu_millicores > 0 then a.cpu_millicores else $2 end)
 	       end), 0)::bigint
 		  from instances i
 		  join apps a on a.id = i.app_id
@@ -21654,6 +22594,48 @@ func (s *PgStore) ListEvents(ctx context.Context, subject string, limit int) ([]
 	return out, rows.Err()
 }
 
+// RequestsNotRetained returns how many requests the analytics rollups
+// counted for an app in the whole minutes from bucketFrom to bucketUntil
+// beyond what the debugger kept, and whether the rollups held the app since
+// bucketFrom (RequestAnalyticsCounter).
+func (s *PgStore) RequestsNotRetained(ctx context.Context, appID string, bucketFrom, bucketUntil time.Time) (int64, bool, error) {
+	id, err := uuid.Parse(appID)
+	if err != nil {
+		return 0, false, fmt.Errorf("requests not retained: app id: %w", err)
+	}
+	row, err := sqlc.New().RequestAnalyticsCountedRequests(ctx, s.pool, sqlc.RequestAnalyticsCountedRequestsParams{
+		AppID:       pgtype.UUID{Bytes: id, Valid: true},
+		BucketFrom:  pgtype.Timestamptz{Time: bucketFrom, Valid: true},
+		BucketUntil: pgtype.Timestamptz{Time: bucketUntil, Valid: true},
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return max(row.Requests-row.Retained, 0), row.CoveredSince.Valid && !row.CoveredSince.Time.After(bucketFrom), nil
+}
+
+// ListEventsBySubjectKind returns one kind of a subject's events since a
+// time, newest first (EventKindLister).
+func (s *PgStore) ListEventsBySubjectKind(ctx context.Context, subject, kind string, since time.Time, limit int) ([]Event, error) {
+	id, err := uuid.Parse(subject)
+	if err != nil {
+		return nil, fmt.Errorf("list events by kind: subject: %w", err)
+	}
+	rows, err := sqlc.New().ListEventsBySubjectKind(ctx, s.pool, sqlc.ListEventsBySubjectKindParams{
+		Subject: pgtype.UUID{Bytes: id, Valid: true}, Kind: kind,
+		At: pgtype.Timestamptz{Time: since, Valid: true}, Limit: int32(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Event, 0, len(rows))
+	for _, row := range rows {
+		subj := uuid.UUID(row.Subject.Bytes)
+		out = append(out, Event{ID: row.ID, At: row.At.Time, Actor: row.Actor, Kind: row.Kind, Subject: &subj, Data: json.RawMessage(row.Data)})
+	}
+	return out, nil
+}
+
 // listCustomerEventsHead and listCustomerEventsTail frame both shapes of the
 // account-wide ListCustomerEvents query; only the kind-prefix predicate
 // differs. $1 account, $2 include anonymous, $3 kind prefix, $4 since,
@@ -21684,6 +22666,8 @@ const listCustomerEventsTail = `
 		                  WHERE b.id::text = e.data->>'build_id' AND d.app_id::text = $5::text)
 		       OR EXISTS (SELECT 1 FROM instances i WHERE i.id::text IN (e.data->>'instance_id', e.data->>'instance') AND i.app_id::text = $5::text)
 		   ))
+		   AND (NOT $7::bool OR (COALESCE(e.data->>'app_id', '') <> '' AND left(e.kind, 5) <> 'auth.'))
+		   AND ($8::timestamptz IS NULL OR e.at < $8::timestamptz)
 		 ORDER BY e.at DESC, e.id DESC
 		 LIMIT $6`
 
@@ -21720,11 +22704,15 @@ func (s *PgStore) ListCustomerEvents(ctx context.Context, filter CustomerEventFi
 	if !filter.Since.IsZero() {
 		since = filter.Since
 	}
+	var until any
+	if !filter.Until.IsZero() {
+		until = filter.Until
+	}
 	query := listCustomerEventsSQL
 	if filter.KindPrefix != "" {
 		query = listCustomerEventsByKindPrefixSQL
 	}
-	rows, err := s.pool.Query(ctx, query, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.AppID, filter.Limit)
+	rows, err := s.pool.Query(ctx, query, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.AppID, filter.Limit, filter.AppScopedOnly, until)
 	if err != nil {
 		return nil, err
 	}
@@ -21766,9 +22754,12 @@ func (s *PgStore) listCustomerEventsByApp(ctx context.Context, filter CustomerEv
 		// match a PostgreSQL app and should be an empty page, not a cast error.
 		return []Event{}, nil
 	}
-	var since any
+	var since, until any
 	if !filter.Since.IsZero() {
 		since = filter.Since
+	}
+	if !filter.Until.IsZero() {
+		until = filter.Until
 	}
 	rows, err := s.pool.Query(ctx, `
 		WITH owned_app AS MATERIALIZED (
@@ -21816,8 +22807,9 @@ func (s *PgStore) listCustomerEventsByApp(ctx context.Context, filter CustomerEv
 		 WHERE (subject = $2::uuid OR ($3::bool AND subject IS NULL))
 		   AND ($4::text = '' OR left(kind, length($4::text)) = $4::text)
 		   AND ($5::timestamptz IS NULL OR at >= $5::timestamptz)
+		   AND ($7::timestamptz IS NULL OR at < $7::timestamptz)
 		 ORDER BY at DESC, id DESC
-		 LIMIT $6`, appID, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.Limit)
+		 LIMIT $6`, appID, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.Limit, until)
 	if err != nil {
 		return nil, err
 	}
@@ -22335,8 +23327,11 @@ func (s *PgStore) AppendUsage(ctx context.Context, accountID, appID, instanceID 
 
 // AppendGatewayUsageEvent durably deduplicates one replayable gateway frame
 // and applies its counters in the same transaction. The caller may ACK the
-// frame only after this method returns nil.
-func (s *PgStore) AppendGatewayUsageEvent(ctx context.Context, nodeID, eventID, instanceID string, minute time.Time, requests, txBytes int64, coldBoots int32) error {
+// frame only after this method returns nil. billedEgress also adds the
+// frame's response bytes to net_tx_bytes, the billed app egress
+// (ADR-20261121210517): meterd sets it while compute nodes deliver public
+// responses outside the instance veth that net_tx_bytes otherwise counts.
+func (s *PgStore) AppendGatewayUsageEvent(ctx context.Context, nodeID, eventID, instanceID string, minute time.Time, requests, txBytes int64, coldBoots int32, billedEgress bool) error {
 	if requests < 0 || requests > math.MaxInt32 || txBytes < 0 || coldBoots < 0 {
 		return fmt.Errorf("state: invalid gateway usage counters")
 	}
@@ -22372,6 +23367,7 @@ func (s *PgStore) AppendGatewayUsageEvent(ctx context.Context, nodeID, eventID, 
 			Column3: int32(requests),
 			Column4: txBytes,
 			Column5: coldBoots,
+			Column6: gatewayBilledEgress(txBytes, billedEgress),
 		})
 		if applyErr != nil {
 			return applyErr
@@ -22383,22 +23379,56 @@ func (s *PgStore) AppendGatewayUsageEvent(ctx context.Context, nodeID, eventID, 
 	return tx.Commit(ctx)
 }
 
+// gatewayBilledEgress is the net_tx_bytes a gateway usage frame adds.
+func gatewayBilledEgress(txBytes int64, billed bool) int64 {
+	if !billed {
+		return 0
+	}
+	return txBytes
+}
+
 // AppendNetworkUsageObservation converts vmmd's cumulative host-interface
 // counters to additive usage deltas. The checkpoint row is locked and advanced
 // in the same transaction as usage_minutes, which makes retry after a meterd
 // crash exactly-once for every observed cumulative value.
 func (s *PgStore) AppendNetworkUsageObservation(ctx context.Context, _, appID, instanceID string, minute time.Time, netTxCumulative int64, netTxValid bool, netRxCumulative int64, netRxValid bool) (int64, int64, error) {
+	tx, rx, _, err := s.appendNetworkUsageObservation(ctx, appID, instanceID, minute, NetworkReading{}, netTxCumulative, netTxValid, netRxCumulative, netRxValid, nil)
+	return tx, rx, err
+}
+
+// AppendNodeNetworkUsageObservation implements NodeNetworkObserver.
+func (s *PgStore) AppendNodeNetworkUsageObservation(ctx context.Context, _, appID, instanceID string, minute time.Time, reading NetworkReading, netTxCumulative int64, netTxValid bool, netRxCumulative int64, netRxValid bool, internal *int64) (int64, int64, int64, error) {
+	if internal != nil && *internal < 0 {
+		return 0, 0, 0, fmt.Errorf("network usage counters must be non-negative")
+	}
+	return s.appendNetworkUsageObservation(ctx, appID, instanceID, minute, reading, netTxCumulative, netTxValid, netRxCumulative, netRxValid, internal)
+}
+
+// AppendNetworkUsageObservationExcludingInternal implements
+// InternalEgressObserver.
+func (s *PgStore) AppendNetworkUsageObservationExcludingInternal(ctx context.Context, _, appID, instanceID string, minute time.Time, netTxCumulative int64, netTxValid bool, netRxCumulative int64, netRxValid bool, internalCumulative int64) (int64, int64, int64, error) {
+	if internalCumulative < 0 {
+		return 0, 0, 0, fmt.Errorf("network usage counters must be non-negative")
+	}
+	return s.appendNetworkUsageObservation(ctx, appID, instanceID, minute, NetworkReading{}, netTxCumulative, netTxValid, netRxCumulative, netRxValid, &internalCumulative)
+}
+
+// appendNetworkUsageObservation is AppendNetworkUsageObservation; with a
+// non-nil internal reading the egress it adds leaves out the internal bytes
+// (billing review R8-2). Financial usage evidence is append-only, so billed
+// egress is reduced before it is written, never after.
+func (s *PgStore) appendNetworkUsageObservation(ctx context.Context, appID, instanceID string, minute time.Time, reading NetworkReading, netTxCumulative int64, netTxValid bool, netRxCumulative int64, netRxValid bool, internal *int64) (int64, int64, int64, error) {
 	if netTxCumulative < 0 || netRxCumulative < 0 {
-		return 0, 0, fmt.Errorf("network usage counters must be non-negative")
+		return 0, 0, 0, fmt.Errorf("network usage counters must be non-negative")
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	subject, err := ownersql.New().UsageSubject(ctx, tx, ownersql.UsageSubjectParams{InstanceID: mustPgUUID(instanceID), Minute: pgtype.Timestamptz{Time: minute.UTC().Truncate(time.Minute), Valid: true}, AppID: mustPgUUID(appID)})
 	if err != nil {
-		return 0, 0, mapErr(err)
+		return 0, 0, 0, mapErr(err)
 	}
 	billingAccountID := pgUUIDString(subject)
 
@@ -22407,17 +23437,31 @@ func (s *PgStore) AppendNetworkUsageObservation(ctx context.Context, _, appID, i
 		 values ($1, 0, 0, false, false, $2)
 		 on conflict (instance_id) do nothing`, instanceID, minute.UTC())
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	var previousTx, previousRx int64
-	var previousTxValid, previousRxValid bool
+	var previousTx, previousRx, previousInternal, internalPending int64
+	var previousTxValid, previousRxValid, previousInternalValid bool
+	var checkpointNode string
 	err = tx.QueryRow(ctx,
-		`select net_tx_bytes, net_rx_bytes, net_tx_valid, net_rx_valid
+		`select net_tx_bytes, net_rx_bytes, net_tx_valid, net_rx_valid,
+		        internal_tx_bytes, internal_tx_valid, internal_tx_pending, node_id
 		   from meter_network_checkpoints
 		  where instance_id = $1
-		  for update`, instanceID).Scan(&previousTx, &previousRx, &previousTxValid, &previousRxValid)
+		  for update`, instanceID).Scan(&previousTx, &previousRx, &previousTxValid, &previousRxValid,
+		&previousInternal, &previousInternalValid, &internalPending, &checkpointNode)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
+	}
+	// ADR-20261122090000: a departed reading from a node the checkpoint
+	// already left was applied before the switch; a live reading from another
+	// node is a new counter, all of it new usage.
+	skip, fresh, node := networkReadingStep(checkpointNode, reading)
+	if skip {
+		return 0, 0, 0, tx.Commit(ctx)
+	}
+	if fresh {
+		previousTxValid, previousRxValid, previousInternalValid = false, false, false
+		internalPending = 0
 	}
 
 	// vmmd's cumulative cache already excludes the raw kernel baseline. A
@@ -22449,6 +23493,13 @@ func (s *PgStore) AppendNetworkUsageObservation(ctx context.Context, _, appID, i
 		nextRxValid = true
 	}
 
+	var excluded, nextInternalPending int64
+	if internal != nil {
+		excluded, nextInternalPending = internalEgressStep(previousInternal, previousInternalValid,
+			previousTxValid, internalPending, *internal, netTxDelta)
+		netTxDelta -= excluded
+	}
+
 	command, err := tx.Exec(ctx,
 		`update usage_minutes
 		    set net_tx_bytes = net_tx_bytes + $1,
@@ -22457,30 +23508,36 @@ func (s *PgStore) AppendNetworkUsageObservation(ctx context.Context, _, appID, i
 		    and account_id = $5 and app_id = $6`,
 		netTxDelta, netRxDelta, instanceID, minute.UTC().Truncate(time.Minute), billingAccountID, appID)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if command.RowsAffected() != 1 {
-		return 0, 0, fmt.Errorf("network usage base row missing for instance %s at %s", instanceID, minute.UTC().Truncate(time.Minute).Format(time.RFC3339))
+		return 0, 0, 0, fmt.Errorf("network usage base row missing for instance %s at %s", instanceID, minute.UTC().Truncate(time.Minute).Format(time.RFC3339))
 	}
 
 	_, err = tx.Exec(ctx,
-		`insert into meter_network_checkpoints (instance_id, net_tx_bytes, net_rx_bytes, net_tx_valid, net_rx_valid, observed_at, updated_at)
-		 values ($1, $2, $3, $4, $5, $6, now())
+		`insert into meter_network_checkpoints (instance_id, net_tx_bytes, net_rx_bytes, net_tx_valid, net_rx_valid, observed_at, updated_at, node_id)
+		 values ($1, $2, $3, $4, $5, $6, now(), $7)
 		 on conflict (instance_id) do update
 		   set net_tx_bytes = excluded.net_tx_bytes,
 		       net_rx_bytes = excluded.net_rx_bytes,
 		       net_tx_valid = excluded.net_tx_valid,
 		       net_rx_valid = excluded.net_rx_valid,
 		       observed_at = excluded.observed_at,
+		       node_id = excluded.node_id,
 		       updated_at = now()`,
-		instanceID, nextTx, nextRx, nextTxValid, nextRxValid, minute.UTC())
+		instanceID, nextTx, nextRx, nextTxValid, nextRxValid, minute.UTC(), node)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
+	}
+	if internal != nil {
+		if _, err := tx.Exec(ctx, internalEgressCheckpointUpdate, instanceID, *internal, nextInternalPending); err != nil {
+			return 0, 0, 0, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return netTxDelta, netRxDelta, nil
+	return netTxDelta, netRxDelta, excluded, nil
 }
 
 // InstanceBillingSeconds returns each instance's actual resident seconds in
@@ -22489,22 +23546,61 @@ func (s *PgStore) AppendNetworkUsageObservation(ctx context.Context, _, appID, i
 // second is billed once; the result is capped to the requested window length.
 // It is intentionally an optional PgStore surface (not part of Store) so older
 // in-memory/custom stores retain the legacy minute-snapshot test seam.
+//
+// An instance whose node has stopped heartbeating (older than
+// api.DeadNodeReconcilerStalenessSeconds when the minute is rolled) is billed
+// only up to that node's last heartbeat. Its row can stay billable for hours
+// after the node dies: the dead-node sweep leaves app rows on a draining or
+// recovering node to the recovery arbiter, and the interval closes only when
+// some path finally moves the row. Without the clamp the customer paid for an
+// outage as resident time (account usage audit 2026-11-21: 6 GB × ~24 h on one
+// app). A node that comes back refreshes its heartbeat, so later rolls bill
+// normally; a clamped minute stays unbilled (customer-favourable).
 func (s *PgStore) InstanceBillingSeconds(ctx context.Context, start, end time.Time) (map[string]int64, error) {
 	if !start.Before(end) {
 		return map[string]int64{}, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`select instance_id::text,
+		`select b.instance_id::text,
 		        least(ceil(extract(epoch from ($2::timestamptz - $1::timestamptz)))::bigint,
-		              ceil(sum(extract(epoch from
-		                least(coalesce(ended_at, $2::timestamptz), $2::timestamptz)
-		                - greatest(started_at, $1::timestamptz))))::bigint) as resident_seconds
-		   from instance_billing_intervals
-		  where started_at < $2
+		              ceil(sum(greatest(0, extract(epoch from
+		                least(coalesce(b.ended_at, $2::timestamptz), $2::timestamptz,
+		                      coalesce(dead.last_heartbeat_at, 'infinity'::timestamptz))
+		                - greatest(b.started_at, $1::timestamptz,
+		                           coalesce(handoff.until, '-infinity'::timestamptz))))))::bigint) as resident_seconds
+		   from instance_billing_intervals b
+		   left join lateral (
+		        select n.last_heartbeat_at
+		          from instances i
+		          join compute_nodes n on n.id = i.node_id
+		         where i.id = b.instance_id
+		           and n.last_heartbeat_at < clock_timestamp() - make_interval(secs => $3)
+		   ) dead on true
+		   -- A managed Redis resize or upgrade starts the new VM beside the
+		   -- serving one and copies the data over; only the serving VM is
+		   -- billed (ADR-20261116192126 step 1, ADR-20261121231500). The new
+		   -- VM's interval starts billing when the older deployment's VM
+		   -- stops, at most api.ManagedValkeyHandoffWindowS after it started.
+		   left join lateral (
+		        -- least() ignores NULL, so no older VM must stay NULL here.
+		        select case when count(*) = 0 then null
+		                    else least(max(coalesce(o.ended_at, $2::timestamptz)),
+		                               b.started_at + make_interval(secs => $4)) end as until
+		          from instances bi
+		          join managed_valkey_caches c on c.app_id = bi.app_id
+		          join instances oi on oi.app_id = bi.app_id and oi.id <> bi.id
+		                           and oi.deployment_id is distinct from bi.deployment_id
+		          join instance_billing_intervals o on o.instance_id = oi.id
+		         where bi.id = b.instance_id
+		           and o.started_at < b.started_at
+		           and (o.ended_at is null or o.ended_at > b.started_at)
+		   ) handoff on true
+		  where b.started_at < $2
 		    -- coalesce(ended_at, $2) > $1 (start < end is checked above),
 		    -- spelled so instance_billing_intervals_ended_idx serves it.
-		    and (ended_at > $1 or ended_at is null)
-		  group by instance_id`, start.UTC(), end.UTC())
+		    and (b.ended_at > $1 or b.ended_at is null)
+		  group by b.instance_id`, start.UTC(), end.UTC(), float64(api.DeadNodeReconcilerStalenessSeconds),
+		float64(api.ManagedValkeyHandoffWindowS))
 	if err != nil {
 		return nil, err
 	}
@@ -22671,7 +23767,9 @@ func classifyInvoiceRefundStatus(status string) invoiceRefundLifecycle {
 // RecordInvoiceRefund stores a provider refund and advances its lifecycle in
 // one transaction. Pending refunds reserve refundable value separately from
 // settled money; a later webhook updates the same row and moves the aggregate
-// exactly once. Terminal state cannot be regressed by an out-of-order event.
+// exactly once. A settled refund can still fail (the provider reports the
+// refund returned); failed is terminal and is never regressed by an
+// out-of-order event.
 func (s *PgStore) RecordInvoiceRefund(ctx context.Context, refund InvoiceRefund) error {
 	if refund.InvoiceID == "" || refund.ProviderRefundID == "" || refund.IdempotencyKey == "" || refund.AmountCents <= 0 {
 		return errors.New("state: invoice refund requires invoice, provider refund, idempotency key, and positive amount")
@@ -22775,6 +23873,18 @@ func (s *PgStore) RecordInvoiceRefund(ctx context.Context, refund InvoiceRefund)
 			}
 			existing.Status = refund.Status
 		} else if oldState == invoiceRefundPending {
+			existing.Status = refund.Status
+		} else if oldState == invoiceRefundSettled && newState == invoiceRefundFailed {
+			// A provider can fail a refund after reporting it succeeded (the
+			// receiving bank returned it): the money was never refunded, so
+			// the settled amount and any credit it consumed are reversed.
+			// Failed is the only absorbing state (implicit state machines
+			// audit 2026-11-08, finding 5).
+			settledDelta = -refund.AmountCents
+			if existing.Source == "credit" {
+				creditDelta -= refund.AmountCents
+				reverseCredit = true
+			}
 			existing.Status = refund.Status
 		}
 		if _, err := tx.Exec(ctx,
@@ -22979,12 +24089,13 @@ func (s *PgStore) CreateCreditLedgerEntry(ctx context.Context, e CreditLedgerEnt
 // keeps its cap on its orgs row (ADR-20261030093512).
 func (s *PgStore) GetAccountOverageCapCents(ctx context.Context, accountID string) (int64, bool, error) {
 	var cents *int64
+	var plan string
 	if err := s.pool.QueryRow(ctx,
-		`select overage_cap_cents from accounts where id = $1
+		`select overage_cap_cents, plan from accounts where id = $1
 		 union all
-		 select overage_cap_cents from orgs where id = $1 and not personal_org
+		 select overage_cap_cents, plan from orgs where id = $1 and not personal_org
 		 limit 1`,
-		accountID).Scan(&cents); err != nil {
+		accountID).Scan(&cents, &plan); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Account row gone — treat as no cap so meterd does not
 			// block on a half-deleted account. Different from
@@ -22994,10 +24105,8 @@ func (s *PgStore) GetAccountOverageCapCents(ctx context.Context, accountID strin
 		}
 		return 0, false, err
 	}
-	if cents == nil {
-		return 0, false, nil
-	}
-	return *cents, true, nil
+	capCents, ok := EffectiveOverageCapCents(api.Plan(plan), cents)
+	return capCents, ok, nil
 }
 
 // UpdateAccountOverageCapCents writes accounts.overage_cap_cents for
@@ -23371,22 +24480,26 @@ func sumActiveCents(ctx context.Context, tx pgx.Tx, accountID string) (int64, er
 // Hand-written for the same reason as GetAccountOverageCapCents; the
 // shape is meterd-internal and not on the sqlc public surface.
 func (s *PgStore) LoadAllOverageCapCents(ctx context.Context) (map[string]int64, error) {
+	// A paid subject without a cap is held to its plan's self-service
+	// ceiling (ADR-20261105120000), so its row is read too.
 	rows, err := s.pool.Query(ctx,
-		`select id, overage_cap_cents from accounts where overage_cap_cents is not null
+		`select id, overage_cap_cents, plan from accounts where overage_cap_cents is not null or plan <> 'free'
 		 union all
-		 select id, overage_cap_cents from orgs where overage_cap_cents is not null and not personal_org`)
+		 select id, overage_cap_cents, plan from orgs where (overage_cap_cents is not null or plan <> 'free') and not personal_org`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]int64{}
 	for rows.Next() {
-		var id string
-		var cents int64
-		if err := rows.Scan(&id, &cents); err != nil {
+		var id, plan string
+		var cents *int64
+		if err := rows.Scan(&id, &cents, &plan); err != nil {
 			return nil, err
 		}
-		out[id] = cents
+		if capCents, ok := EffectiveOverageCapCents(api.Plan(plan), cents); ok {
+			out[id] = capCents
+		}
 	}
 	return out, rows.Err()
 }
@@ -23438,10 +24551,15 @@ func (s *PgStore) CurrentMonthOverageCents(ctx context.Context, accountID string
 	if err != nil {
 		return 0, err
 	}
-	// Only an account that changed plan this month reads its usage before the
-	// change: the month's total less the usage since, a short indexed range.
+	// Only an account whose plan was activated again this month reads its
+	// usage before the activation's hour. Once that usage is final it is
+	// summed once per process (finalUsageBefore); until then it is the month's
+	// total less the usage since, a range of at most MeterUsageFinalAfter.
 	monthEnd := monthStart.AddDate(0, 1, 0)
 	usageBefore := func(at time.Time) (int64, error) {
+		if usageFinalBefore(at, now) {
+			return s.finalUsageBefore(ctx, accountID, monthStart, at.UTC())
+		}
 		var since int64
 		if err := s.pool.QueryRow(ctx,
 			`select COALESCE(SUM(mb_seconds), 0)::bigint
@@ -23535,17 +24653,23 @@ func (s *PgStore) UsageWindows(ctx context.Context, start, end time.Time) ([]Usa
 
 // pendingBillingSubjectsSQL lists provider's billing identities whose subject,
 // an account or a company organization, is on a paid plan. A cancelled
-// subject keeps its identity but is Free, and the pusher never delivers a Free
-// subject's hours, so scanning them only grew every pass and let their
-// month-old hours fill the row limit ahead of paying subjects' current ones
-// (ADR-20261031100000).
+// subject keeps its identity but is Free; scanning all its hours only grew
+// every pass and let their month-old hours fill the row limit ahead of paying
+// subjects' current ones (ADR-20261031100000). Only its hours before the
+// plan change that made it Free are listed (paid_until), so a paid hour still
+// undelivered when the subscription ended reaches the pusher, which holds it
+// by the hour's recorded plan (ADR-20261121231500); every other Free subject
+// lists nothing.
 const pendingBillingSubjectsSQL = `paid as (
-		   select bi.account_id, bi.billing_from
+		   select bi.account_id, bi.billing_from,
+		          case when coalesce(a.plan, o.plan, 'free') <> 'free' then null::timestamptz
+		               else coalesce(a.plan_changed_at, o.plan_changed_at) end as paid_until
 		     from billing_identities bi
 		     left join accounts a on a.id = bi.account_id
 		     left join orgs o on o.id = bi.account_id and not o.personal_org
 		    where bi.provider = $1
-		      and coalesce(a.plan, o.plan, 'free') <> 'free'
+		      and (coalesce(a.plan, o.plan, 'free') <> 'free'
+		           or coalesce(a.plan_changed_at, o.plan_changed_at) > bi.billing_from)
 		 )`
 
 // PendingBillingUsageWindows returns bounded positive hourly usage without a
@@ -23563,6 +24687,7 @@ func (s *PgStore) PendingBillingUsageWindows(ctx context.Context, provider strin
 		       on bi.account_id = u.account_id
 		    where u.minute >= $2 and u.minute < $3
 		      and u.minute >= bi.billing_from
+		      and (bi.paid_until is null or u.minute < bi.paid_until)
 		    group by u.account_id, window_start
 		   having sum(u.mb_seconds) > 0
 			 ), pending as (
@@ -23628,6 +24753,7 @@ func (s *PgStore) PendingBillingMeterUsageWindows(ctx context.Context, provider 
 		       on bi.account_id = u.account_id
 		    where u.minute >= $2 and u.minute < $3
 		      and u.minute >= bi.billing_from
+		      and (bi.paid_until is null or u.minute < bi.paid_until)
 		    group by u.account_id, window_start
 		   having sum(u.net_tx_bytes) > 0
 			 ), pending as (
@@ -23866,7 +24992,12 @@ func (s *PgStore) AppendSnapshotStorage(ctx context.Context, accountID, appID st
 func (s *PgStore) LatestSnapshotBytes(ctx context.Context, appID string) (int64, int64, error) {
 	var memBytes, diskBytes int64
 	err := s.pool.QueryRow(ctx,
-		`select coalesce(s.mem_bytes, 0), coalesce(s.disk_bytes, 0)
+		// The view counts what the memory image holds on disk: stored_bytes
+		// is the published mem + vmstate artifacts' allocation, mem_bytes the
+		// guest's nominal RAM (ADR-20261121231500). A legacy row without it
+		// keeps the logical bytes.
+		`select case when s.stored_bytes > 0 then s.stored_bytes else coalesce(s.mem_bytes, 0) end,
+		        coalesce(s.disk_bytes, 0)
 		   from snapshots s
 		   join deployments d on s.deployment_id = d.id
 		  where d.app_id = $1
@@ -25398,7 +26529,8 @@ func (s *PgStore) ListAppSecretsForAccount(ctx context.Context, accountID string
 func (s *PgStore) CountAppSecrets(ctx context.Context, accountID, appID string) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx,
-		`select count(*) from app_secrets where account_id = $1 and app_id = $2`,
+		`select count(*) from app_secrets where account_id = $1 and app_id = $2
+		   and managed_postgres_binding_id is null and managed_object_storage_credential_id is null`,
 		accountID, appID).Scan(&n)
 	return n, err
 }
@@ -25616,6 +26748,23 @@ func (s *PgStore) SetDeploymentSecretReloadSignal(ctx context.Context, id, signa
 	}
 	updated, err := sqlc.New().SetDeploymentSecretReloadSignal(ctx, s.pool,
 		sqlc.SetDeploymentSecretReloadSignalParams{ID: mustPgUUID(id), Signal: signal})
+	if err != nil {
+		return mapErr(err)
+	}
+	if updated == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetDeploymentBeforeCheckpointHook records whether imaged stamped a
+// before_checkpoint hook into the deployment's guest manifest (H32-49).
+func (s *PgStore) SetDeploymentBeforeCheckpointHook(ctx context.Context, id string, hook bool) error {
+	if id == "" {
+		return ErrInvalidArgument
+	}
+	updated, err := sqlc.New().SetDeploymentBeforeCheckpointHook(ctx, s.pool,
+		sqlc.SetDeploymentBeforeCheckpointHookParams{ID: mustPgUUID(id), Hook: hook})
 	if err != nil {
 		return mapErr(err)
 	}
@@ -26215,7 +27364,7 @@ func scanAppInto(a *App, row pgx.Row) error {
 		&publicAuthIPAllowlistText,
 		&a.AutoscaleTargetRPS, &a.AutoscaleTargetCPUPct,
 		&a.ProjectID, &a.RootDir, &a.WorkloadName, &workloadClassStr, &a.StartCommand,
-		&a.StreamingEnabled, &a.RequireSigned, &scalingPolicyBytes, &a.ScalingPolicyRevision, &a.LastScaleOutAt, &a.LastScaleInAt, &a.NodeID, &a.ReassignedAt, &a.MigratedAt,
+		&a.StreamingEnabled, &a.RequireSigned, &scalingPolicyBytes, &a.ScalingPolicyRevision, &a.ScalingRevision, &a.LastScaleOutAt, &a.LastScaleInAt, &a.NodeID, &a.ReassignedAt, &a.MigratedAt,
 		&a.WarmSnapshotEnabled, &a.WarmSnapshotMinRequests, &a.WarmSnapshotMinMs, &a.WarmPoolSize,
 		// Issue #475: per-app eviction tier. eviction_priority is
 		// NOT NULL DEFAULT 'best_effort' (migration 00135) so the
@@ -26321,7 +27470,7 @@ func scanAppInto(a *App, row pgx.Row) error {
 		&onlyAllowDeclaredRoutes, &declaredRoutesBytes, &visibility,
 		&a.RetryPolicyJSON, &securityPolicy, &orgID,
 		&a.RequestRateLimitRPS, &a.RequestRateLimitBurst, &egressPorts,
-		&a.PlatformTenantRequired); err != nil {
+		&a.PlatformTenantRequired, &a.EgressAllowlistRevision, &a.SandboxTemplate, &a.RouteOfAppID); err != nil {
 		return mapErr(err)
 	}
 	a.EgressPorts = egressPortsFromDB(egressPorts)
@@ -26418,7 +27567,7 @@ const appsSelectColumns = `
 	coalesce(autoscale_target_rps, 0), coalesce(autoscale_target_cpu_pct, 0),
 	coalesce(project_id::text, ''), coalesce(root_dir, ''), workload_name,
 	workload_class, coalesce(start_command, ''), streaming_enabled, require_signed,
-	scaling_policy, scaling_policy_revision, last_scale_out_at, last_scale_in_at, coalesce(node_id::text, ''),
+	scaling_policy, scaling_policy_revision, scaling_revision, last_scale_out_at, last_scale_in_at, coalesce(node_id::text, ''),
 	reassigned_at, migrated_at,
 	warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size,
 	eviction_priority,
@@ -26519,7 +27668,15 @@ const appsSelectColumns = `
 	request_rate_limit_rps, request_rate_limit_burst,
 	-- ADR-361: extra egress ports, appended to keep positional scans stable.
 	egress_ports,
-	platform_tenant_required`
+	platform_tenant_required,
+	-- Read with egress_allowlist/egress_ports in one row so a wake request
+	-- can name the revision of the policy it carries; appended to keep
+	-- positional scans stable.
+	egress_allowlist_revision,
+	-- ADR-20261027090013: sandbox template build apps.
+	sandbox_template,
+	-- ADR-20261121170000 amendment 6: a route split's route app.
+	coalesce(route_of_app_id::text, '')`
 
 // Compile-time anchor: the const is interpolated only inside SQL raw-string
 // literals (the 9 SELECT/RETURNING sites), which golangci-lint's `unused`
@@ -26620,7 +27777,7 @@ const deploymentSelectColumnsWithRootfs = `
 	coalesce(release_command, ARRAY[]::text[]), release_command_shell,
 		disable_startup_cpu_boost, override_readiness_probe, override_main_depends_on,
 	coalesce(environment_workload_runtime::text,''),
-	environment_workload_held, secret_reload_signal, runtime_base`
+	environment_workload_held, secret_reload_signal, runtime_base, before_checkpoint_hook, serving_ended_at`
 
 // Compile-time anchors for the deployment column constants. See the
 // appsSelectColumns comment above for rationale.
@@ -26681,7 +27838,7 @@ const deploymentSelectColumnsQualified = `
 	coalesce(d.release_command, ARRAY[]::text[]), d.release_command_shell,
 		d.disable_startup_cpu_boost, d.override_readiness_probe, d.override_main_depends_on,
 	coalesce(d.environment_workload_runtime::text,''),
-	d.environment_workload_held, d.secret_reload_signal, d.runtime_base`
+	d.environment_workload_held, d.secret_reload_signal, d.runtime_base, d.before_checkpoint_hook, d.serving_ended_at`
 
 var _ = deploymentSelectColumnsQualified
 
@@ -26705,6 +27862,7 @@ func scanDeploymentInto(d *Deployment, row pgx.Row, rootfsPath, rootfsKey *strin
 	var kind, statusStr string
 	var environmentWorkloadHeld bool
 	var secretReloadSignal *string
+	var beforeCheckpointHook *bool
 	var scanStatus *string
 	var scannedAt *time.Time
 	var parkedAt *time.Time
@@ -26804,7 +27962,8 @@ func scanDeploymentInto(d *Deployment, row pgx.Row, rootfsPath, rootfsKey *strin
 		&d.APIHostingReceipt,
 		&d.InferredProfile, &d.ReleaseCommand, &d.ReleaseCommandShell, &d.DisableStartupCPUBoost,
 		&d.OverrideReadinessProbe, &d.OverrideMainDependsOn,
-		&d.EnvironmentWorkloadRuntime, &environmentWorkloadHeld, &secretReloadSignal, &d.RuntimeBase,
+		&d.EnvironmentWorkloadRuntime, &environmentWorkloadHeld, &secretReloadSignal, &d.RuntimeBase, &beforeCheckpointHook,
+		&d.ServingEndedAt,
 	); err != nil {
 		return mapErr(err)
 	}
@@ -26816,6 +27975,9 @@ func scanDeploymentInto(d *Deployment, row pgx.Row, rootfsPath, rootfsKey *strin
 	// prime failed with "deployment runtime value owner or grants changed".
 	if secretReloadSignal != nil {
 		d.SecretReloadSignal, d.SecretReloadSignalKnown = *secretReloadSignal, true
+	}
+	if beforeCheckpointHook != nil {
+		d.BeforeCheckpointHook, d.BeforeCheckpointHookKnown = *beforeCheckpointHook, true
 	}
 	if rootfsPath != nil {
 		d.RootfsPath = *rootfsPath
@@ -27054,7 +28216,7 @@ func scanCronRow(row interface{ Scan(...any) error }) (Cron, error) {
 	if err := row.Scan(&c.ID, &c.AppID, &c.Schedule, &c.Path, &c.Enabled,
 		&c.SuspendedReason, &c.Timezone, &c.SkipIfRunning, &lastFired, &c.CreatedAt,
 		&c.Command, &c.CommandShell, &c.CommandTimeoutSeconds, &c.CommandMaxOutputBytes,
-		&c.RetryMax, &c.RetryBackoffSeconds, &schedulePolicy, &failureRules, &c.ScheduleRevision, &anchor); err != nil {
+		&c.RetryMax, &c.RetryBackoffSeconds, &schedulePolicy, &failureRules, &c.ScheduleRevision, &anchor, &c.DeploymentScope, &c.ClonePaused); err != nil {
 		return Cron{}, err
 	}
 	if anchor.Valid {
@@ -27282,6 +28444,8 @@ func snapshotFromSQLC(row sqlc.Snapshot) Snapshot {
 		RecoveryGeneration:              row.RecoveryGeneration,
 		CPUTemplate:                     row.CpuTemplate,
 		CPUModel:                        row.CpuModel,
+		SealedKey:                       row.SealedKey,
+		SealedCaptureID:                 pgUUIDString(row.SealedCaptureID),
 	}
 }
 
@@ -27343,15 +28507,26 @@ func mapErr(err error) error {
 			return ErrReleaseEventHandlerCheckRequired
 		case "release_event_handler_check_stage":
 			return ErrInvalidArgument
+		case "alert_rules_named_scope_bound":
+			return ErrInvalidArgument
+		case "notification_channels_pagerduty_recovery":
+			return &PagerDutyOpenIncidentsError{}
+		case "api_sandbox_fixed_egress":
+			return ErrAPISandboxEgressPolicy
+		case "api_sandbox_release_command_requires_admission":
+			return ErrPassingSandboxSuiteRequired
 		case "environment_recovery_budget":
 			observed, _ := strconv.ParseInt(admission.Detail, 10, 64)
 			return &EnvironmentRecoveryQuotaError{Observed: observed}
-		case "environment_recovery_retained":
+		case "environment_recovery_retained",
+			"event_subscription_environment_membership", "event_subscription_scope_identity":
 			return ErrConflict
 		case "environment_recovery_artifact_unavailable":
 			return ErrLayerArtifactRetired
 		case "account_shared_app_ownership_pending":
 			return ErrOrgAppOwnershipPending
+		case "org_owner_account_inactive":
+			return ErrOrgOwnerInactive
 		case accountManagedPostgresDatabasesConstraint:
 			return accountManagedPostgresDatabasesError(admission.Detail)
 		case "migration_admission_current", "migration_source_current", "function_migration_node_pending":
@@ -27407,6 +28582,8 @@ func mapErr(err error) error {
 			return err
 		case pgerrcode.CheckViolation:
 			switch pgErr.ConstraintName {
+			case "alert_rules_environment_scope_chk", "alert_rules_recovery_confirmation_chk":
+				return ErrInvalidArgument
 			case "release_secret_snapshot_owned", "release_secret_key_retired", "release_secret_version_immutable":
 				return ErrConflict
 			case "application_standards_pending":
@@ -27930,7 +29107,7 @@ func (s *PgStore) DeleteAccountPassword(ctx context.Context, accountID string) e
 // re-bind by the SAME account updates email/email_verified in place
 // (ON CONFLICT ... DO UPDATE with WHERE account_id = excluded.account_id,
 // so a different account attempting to claim the same (provider, sub)
-// pair triggers the unique-violation → ErrConflict path). The
+// pair affects zero rows and returns ErrConflict). The
 // account_id equality check inside the WHERE clause is the load-bearing
 // bit: without it, an attacker with the same email could overwrite
 // the victim's link row. The dashboard refreshes its own email on
@@ -27939,7 +29116,7 @@ func (s *PgStore) UpsertOAuthLink(ctx context.Context, accountID, provider, prov
 	if accountID == "" || provider == "" || providerSubject == "" {
 		return ErrInvalidArgument
 	}
-	_, err := s.pool.Exec(ctx,
+	tag, err := s.pool.Exec(ctx,
 		`insert into oauth_links (provider, provider_subject, account_id, email, email_verified)
 		 values ($1, $2, $3, $4, $5)
 		 on conflict (provider, provider_subject) do update
@@ -27947,7 +29124,13 @@ func (s *PgStore) UpsertOAuthLink(ctx context.Context, accountID, provider, prov
 		       email_verified = excluded.email_verified
 		 where oauth_links.account_id = excluded.account_id`,
 		provider, providerSubject, accountID, email, emailVerified)
-	return mapErr(err)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // OAuthLinkByProviderSubject returns the link for a (provider, sub)
@@ -28017,6 +29200,41 @@ func (s *PgStore) PeekCliAuthCode(ctx context.Context, tokenHash []byte) (api.Cl
 	return api.CliAuthStatus(status), aid, nil
 }
 
+// RecordCliAuthRequester implements CliAuthRequesterStore. It runs right
+// after the mint, so the row is in its stored (keyed) form.
+func (s *PgStore) RecordCliAuthRequester(ctx context.Context, tokenHash []byte, ip string) error {
+	tag, err := s.pool.Exec(ctx,
+		`update cli_auth_codes set requester_ip = $2
+		 where token_hash = $1 and status = 'pending' and account_id is null`,
+		storedCredential(credTagCLIAuthCode, tokenHash), ip)
+	if err != nil {
+		return fmt.Errorf("record cli auth requester: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// CliAuthRequester implements CliAuthRequesterStore.
+func (s *PgStore) CliAuthRequester(ctx context.Context, tokenHash []byte) (CliAuthRequest, error) {
+	return firstCredential(ctx, credentialLookups(credTagCLIAuthCode, tokenHash), func(ctx context.Context, value []byte) (CliAuthRequest, error) {
+		var req CliAuthRequest
+		var ip *string
+		err := s.pool.QueryRow(ctx,
+			`select requester_ip, created_at from cli_auth_codes
+			 where token_hash = $1 and expires_at > now()`,
+			value).Scan(&ip, &req.CreatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return req, ErrNotFound
+		}
+		if ip != nil {
+			req.IP = *ip
+		}
+		return req, err
+	})
+}
+
 // ClaimCliAuthCode atomically transitions pending → consumed and binds
 // account_id in one statement. Two error shapes distinguish the
 // reasons a claim can fail (handler renders different banners):
@@ -28034,15 +29252,30 @@ func (s *PgStore) PeekCliAuthCode(ctx context.Context, tokenHash []byte) (api.Cl
 // the UPDATE is still atomic — the post-classification SELECT only
 // affects the error we report, not the state).
 func (s *PgStore) ClaimCliAuthCode(ctx context.Context, tokenHash []byte, accountID string) error {
+	return s.claimCliAuthCode(ctx, tokenHash, accountID, nil)
+}
+
+// ClaimCliAuthCodeForDevice implements CliAuthDeviceCodeStore.
+func (s *PgStore) ClaimCliAuthCodeForDevice(ctx context.Context, tokenHash []byte, accountID string, deviceHash []byte) error {
+	if len(deviceHash) == 0 {
+		return errors.New("claim cli auth code: empty device hash")
+	}
+	return s.claimCliAuthCode(ctx, tokenHash, accountID, storedCredential(credTagCLIDeviceCode, deviceHash))
+}
+
+// claimCliAuthCode claims a pending code for accountID. A non-nil
+// storedDevice replaces the row's device hash in the same statement.
+func (s *PgStore) claimCliAuthCode(ctx context.Context, tokenHash []byte, accountID string, storedDevice []byte) error {
 	lookups := credentialLookups(credTagCLIAuthCode, tokenHash)
 	for _, value := range lookups {
 		tag, err := s.pool.Exec(ctx,
 			`update cli_auth_codes
-			 set status = 'consumed', account_id = $2
+			 set status = 'consumed', account_id = $2,
+			     device_hash = coalesce($3::bytea, device_hash)
 			 where token_hash = $1
 			   and status = 'pending'
 			   and expires_at > now()`,
-			value, accountID)
+			value, accountID, storedDevice)
 		if err != nil {
 			return mapErr(err)
 		}
@@ -28148,11 +29381,15 @@ func (s *PgStore) ConsumeCliAuthCode(ctx context.Context, tokenHash []byte) (api
 // IssueCliAuthDeviceCode implements CliAuthDeviceCodeStore. A colliding
 // short code is refused rather than ignored: it would bind the device code
 // to someone else's pending row.
-func (s *PgStore) IssueCliAuthDeviceCode(ctx context.Context, tokenHash, deviceHash []byte, expiresAt time.Time) error {
+func (s *PgStore) IssueCliAuthDeviceCode(ctx context.Context, tokenHash, deviceHash, verifierHash []byte, expiresAt time.Time) error {
+	var verifier []byte
+	if len(verifierHash) > 0 {
+		verifier = verifierHash
+	}
 	tag, err := s.pool.Exec(ctx,
-		`insert into cli_auth_codes (token_hash, device_hash, expires_at) values ($1, $2, $3)
+		`insert into cli_auth_codes (token_hash, device_hash, verifier_hash, expires_at) values ($1, $2, $3, $4)
 		 on conflict do nothing`,
-		storedCredential(credTagCLIAuthCode, tokenHash), storedCredential(credTagCLIDeviceCode, deviceHash), expiresAt)
+		storedCredential(credTagCLIAuthCode, tokenHash), storedCredential(credTagCLIDeviceCode, deviceHash), verifier, expiresAt)
 	if err != nil {
 		return err
 	}
@@ -28164,10 +29401,15 @@ func (s *PgStore) IssueCliAuthDeviceCode(ctx context.Context, tokenHash, deviceH
 
 // ConsumeCliAuthDeviceCode implements CliAuthDeviceCodeStore with
 // ConsumeCliAuthCode's contract, keyed by the device code's hash.
-func (s *PgStore) ConsumeCliAuthDeviceCode(ctx context.Context, deviceHash []byte) (api.CliAuthStatus, string, error) {
+func (s *PgStore) ConsumeCliAuthDeviceCode(ctx context.Context, deviceHash, verifierHash []byte) (api.CliAuthStatus, string, error) {
 	lookups := credentialLookups(credTagCLIDeviceCode, deviceHash)
+	var verifier []byte
+	if len(verifierHash) > 0 {
+		verifier = verifierHash
+	}
 	accountID, err := firstCredential(ctx, lookups, func(ctx context.Context, value []byte) (string, error) {
 		var accountID string
+		// A row bound to a verifier needs it ($2 NULL never equals one).
 		err := s.pool.QueryRow(ctx,
 			`update cli_auth_codes
 			 set consumed_at = now()
@@ -28176,8 +29418,9 @@ func (s *PgStore) ConsumeCliAuthDeviceCode(ctx context.Context, deviceHash []byt
 			   and account_id is not null
 			   and consumed_at is null
 			   and expires_at > now()
+			   and (verifier_hash is null or verifier_hash = $2::bytea)
 			 returning account_id`,
-			value,
+			value, verifier,
 		).Scan(&accountID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
@@ -28447,10 +29690,10 @@ func (s *PgStore) DeleteAccount(ctx context.Context, id string) error {
 		// in the deleted tombstone state; remove those tombstones explicitly
 		// before the apps/accounts sentinels so GDPR deletion can complete.
 		{"managed_postgres_usage", `delete from managed_postgres_usage where account_id = $1 and database_id in (select d.id from managed_postgres_databases d join orgs o on o.id=d.org_id where o.personal_org)`},
-		// Usage imports and accounting reconciliations of the personal
-		// database tombstones removed below reference them without a cascade.
-		{"managed_postgres_usage_imports", `delete from managed_postgres_usage_imports where database_id in (select d.id from managed_postgres_databases d join orgs o on o.id=d.org_id where d.account_id = $1 and o.personal_org and d.state = 'deleted')`},
-		{"managed_postgres_accounting_reconciliations", `delete from managed_postgres_accounting_reconciliations where database_id in (select d.id from managed_postgres_databases d join orgs o on o.id=d.org_id where d.account_id = $1 and o.personal_org and d.state = 'deleted')`},
+		// Usage imports and accounting reconciliations are not deleted here:
+		// their append-only triggers refuse while the account row exists. Their
+		// key to the tombstones is deferred, and they cascade from the
+		// account's namespace once the account row is gone.
 		{"managed_postgres_bindings", `delete from managed_postgres_bindings where account_id = $1 and database_id in (select d.id from managed_postgres_databases d join orgs o on o.id=d.org_id where o.personal_org) and state = 'deleted'`},
 		{"managed_postgres_databases", `delete from managed_postgres_databases where account_id = $1 and org_id in (select id from orgs where personal_org) and state = 'deleted'`},
 		{"custom_domains", `delete from custom_domains
@@ -28492,7 +29735,7 @@ func (s *PgStore) DeleteAccount(ctx context.Context, id string) error {
 		// automation failure history names it as the actor. An override goes
 		// with its author; the history keeps the event without the person.
 		{"deployment_mcp_readiness_overrides", `delete from deployment_mcp_readiness_overrides where created_by = $1`},
-		{"workflow_automation_failure_history", `update workflow_automation_failure_history set actor_account_id = null where actor_account_id = $1`},
+		{"stored_workflow_failure_history", `update stored_workflow_failure_history set actor_account_id = null where actor_account_id = $1`},
 		// Release stages and additions of the account's projects reference
 		// the account, and stages the project, without a cascade.
 		{"project_release_additions", `delete from project_release_additions where account_id = $1`},
@@ -28837,7 +30080,7 @@ func (s *PgStore) ListBuildsForAccountPaged(
 // newest crons surface first.
 func (s *PgStore) ListCronsForAccount(ctx context.Context, accountID string) ([]Cron, error) {
 	rows, err := s.pool.Query(ctx,
-		`select c.id, c.app_id, c.schedule, c.path, c.enabled, c.suspended_reason, c.timezone, c.skip_if_running, c.last_fired_at, c.created_at, c.command, c.command_shell, c.command_timeout_seconds, c.command_max_output_bytes, c.retry_max, c.retry_backoff_seconds, c.schedule_policy, c.failure_rules, c.schedule_revision, c.schedule_anchor_at
+		`select c.id, c.app_id, c.schedule, c.path, c.enabled, c.suspended_reason, c.timezone, c.skip_if_running, c.last_fired_at, c.created_at, c.command, c.command_shell, c.command_timeout_seconds, c.command_max_output_bytes, c.retry_max, c.retry_backoff_seconds, c.schedule_policy, c.failure_rules, c.schedule_revision, c.schedule_anchor_at, c.deployment_scope, c.clone_paused
 		 from crons c
 		 join apps a on a.id = c.app_id
 		 where a.account_id = $1
@@ -29704,6 +30947,21 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 	if !orgExists {
 		return ErrNotFound
 	}
+	// AddOrgMember seeds an organization's first owner only; another owner
+	// is an existing member promoted by AddOrgOwnerWithActivity
+	// (ADR-20261201201442), which replaced the one-owner unique index.
+	if role == OrgRoleOwner {
+		if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+			return err
+		}
+		var owners int
+		if err := tx.QueryRow(ctx, `select count(*) from org_memberships where org_id = $1 and role = 'owner' and removed_at is null`, orgID).Scan(&owners); err != nil {
+			return fmt.Errorf("state: add org member owner probe: %w", err)
+		}
+		if owners > 0 {
+			return ErrOrgLastOwner
+		}
+	}
 
 	// Defence-in-depth note (IAM-6 / ADR-061 PR 2):
 	// AddOrgMember does NOT enforce the OrgMembersMax cap here. The
@@ -29717,8 +30975,7 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 	// always adds exactly one row at a time, with a pre-checked role
 	// from the caller, so a third cap layer would only add a redundant
 	// SQL count + the test-fixture friction of pre-promoting Free orgs
-	// to Hobby. The single-owner partial unique index (`org_memberships_one_owner_idx`)
-	// is the authoritative "one owner per non-personal org" guard.
+	// to Hobby.
 
 	var inv *string
 	if invitedBy != nil {
@@ -29733,10 +30990,9 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 		var pgErr *pgconn.PgError
 		switch {
 		case errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation:
-			// Partial unique org_memberships_one_owner_idx trips as 23505
-			// (and PK collision is also 23505). Disambiguate by role:
-			// adding an owner that's not the first → ErrOrgLastOwner,
-			// otherwise the caller already had a row → ErrConflict.
+			// A PK collision trips as 23505: the account already had a
+			// row. A release-N-1 database still has the one-owner index,
+			// whose violation means a second owner → ErrOrgLastOwner.
 			if role == OrgRoleOwner {
 				return ErrOrgLastOwner
 			}
@@ -29756,14 +31012,17 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 }
 
 // RemoveOrgMember stamps removed_at = now() and rejects removing the
-// only active owner. ErrOrgLastOwner when the row IS the only active
-// owner; ErrNotFound when the row is missing.
+// last active owner (ADR-20261201201442). ErrOrgLastOwner when no other
+// active owner remains; ErrNotFound when the row is missing.
 func (s *PgStore) RemoveOrgMember(ctx context.Context, orgID, accountID string) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("state: remove org member tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck
+	if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+		return err
+	}
 
 	var role string
 	var removedAt *time.Time
@@ -29780,14 +31039,16 @@ func (s *PgStore) RemoveOrgMember(ctx context.Context, orgID, accountID string) 
 		return fmt.Errorf("state: remove org member probe: %w", err)
 	}
 	if role == string(OrgRoleOwner) && removedAt == nil {
-		return ErrOrgLastOwner
+		if err := requireAnotherOrgOwnerTx(ctx, tx, orgID, accountID); err != nil {
+			return err
+		}
 	}
 	if removedAt != nil {
 		// already removed; idempotent no-op
 		return nil
 	}
 	tag, err := tx.Exec(ctx, `
-		update org_memberships set removed_at = now()
+		update org_memberships set removed_at = now(), role = case when role = 'owner' then 'admin' else role end
 		 where org_id = $1 and account_id = $2
 	`, orgID, accountID)
 	if err != nil {
@@ -29813,6 +31074,9 @@ func (s *PgStore) UpdateOrgMemberRole(ctx context.Context, orgID, accountID stri
 		return fmt.Errorf("state: update org member role tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck
+	if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+		return err
+	}
 
 	var currentRole string
 	var removedAt *time.Time
@@ -29829,7 +31093,9 @@ func (s *PgStore) UpdateOrgMemberRole(ctx context.Context, orgID, accountID stri
 		return fmt.Errorf("state: update org member role probe: %w", err)
 	}
 	if currentRole == string(OrgRoleOwner) && role != OrgRoleOwner && removedAt == nil {
-		return ErrOrgLastOwner
+		if err := requireAnotherOrgOwnerTx(ctx, tx, orgID, accountID); err != nil {
+			return err
+		}
 	}
 	tag, err := tx.Exec(ctx, `
 		update org_memberships set role = $3
@@ -29939,7 +31205,13 @@ func (s *PgStore) OrgMemberByAccount(ctx context.Context, orgID, accountID strin
 		  from org_memberships
 		 where org_id = $1 and account_id = $2
 	`, orgID, accountID)
-	return scanOrgMembership(row)
+	m, err := scanOrgMembership(row)
+	// An organization-owned key acts with its role, narrowed by its live
+	// minter's (ADR-20261129100000).
+	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok && (err == nil || errors.Is(err, ErrNotFound)) {
+		return p.actingMembership(m, err == nil), nil
+	}
+	return m, err
 }
 
 // scanOrgMembership reads one membership row.
@@ -30224,7 +31496,10 @@ func (s *PgStore) ConsumeOrgInvitation(ctx context.Context, hash []byte, accepti
 		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationExpired
 	}
 	if !strings.EqualFold(inv.Email, accepting.Email) {
-		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationInvalid
+		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationEmailMismatch
+	}
+	if err := checkInviterTx(ctx, tx, inv); err != nil {
+		return OrgMembership{}, OrgInvitation{}, err
 	}
 
 	// (3) Serialize status, plan and last-seat admission on the org row.
@@ -31383,6 +32658,12 @@ func (s *PgStore) GetRequestTelemetryByAppAndIdentifier(ctx context.Context, arg
 	return s.appErrorsQueries().GetRequestTelemetryByAppAndIdentifier(ctx, s.pool, arg)
 }
 
+// GetRequestTelemetryByAppTraceNearest resolves a journaled public request ID
+// to the row of its trace that started nearest the journaled start.
+func (s *PgStore) GetRequestTelemetryByAppTraceNearest(ctx context.Context, arg sqlc.GetRequestTelemetryByAppTraceNearestParams) (sqlc.GetRequestTelemetryByAppTraceNearestRow, error) {
+	return s.appErrorsQueries().GetRequestTelemetryByAppTraceNearest(ctx, s.pool, arg)
+}
+
 // ListRequestTelemetryByAccountTrace backs the account-wide trace lookup.
 func (s *PgStore) ListRequestTelemetryByAccountTrace(ctx context.Context, arg sqlc.ListRequestTelemetryByAccountTraceParams) ([]sqlc.ListRequestTelemetryByAccountTraceRow, error) {
 	return s.appErrorsQueries().ListRequestTelemetryByAccountTrace(ctx, s.pool, arg)
@@ -31392,6 +32673,12 @@ func (s *PgStore) ListRequestTelemetryByAccountTrace(ctx context.Context, arg sq
 // and the regression detector (PR-B cron).
 func (s *PgStore) RequestTelemetryByDeployment(ctx context.Context, arg sqlc.RequestTelemetryByDeploymentParams) ([]sqlc.RequestTelemetryByDeploymentRow, error) {
 	return s.appErrorsQueries().RequestTelemetryByDeployment(ctx, s.pool, arg)
+}
+
+// RequestTelemetryLatencyWeightsByRoute backs the regression detector's
+// affected-request count over the whole window.
+func (s *PgStore) RequestTelemetryLatencyWeightsByRoute(ctx context.Context, arg sqlc.RequestTelemetryLatencyWeightsByRouteParams) ([]sqlc.RequestTelemetryLatencyWeightsByRouteRow, error) {
+	return s.appErrorsQueries().RequestTelemetryLatencyWeightsByRoute(ctx, s.pool, arg)
 }
 
 // RequestTelemetryCircuitBreakerSummary is the bounded per-deployment
@@ -31420,6 +32707,67 @@ func (s *PgStore) RequestTelemetryCircuitBreakerSummary(ctx context.Context, app
 		return 0, 0, 0, 0, 0, 0, 0, err
 	}
 	return row.Requests, row.ServerErrors, row.P95LatencyMs, row.ColdBootRequests, row.ColdBootP95LatencyMs, row.CpuUsec, row.CpuRequests, nil
+}
+
+// SharedRouteLatency is the post-release watch's latency sample restricted to
+// the method+route pairs both a release and its predecessor served.
+type SharedRouteLatency struct {
+	ReleaseRequests      int64
+	ReleaseP95LatencyMS  float64
+	BaselineRequests     int64
+	BaselineP95LatencyMS float64
+}
+
+// RequestTelemetrySharedRouteLatency backs the post-release watch's
+// shared-route latency check (ADR-1445 amendment 2026-11-10). Like the
+// circuit-breaker summary it stays outside state.Store; apid discovers it as
+// an optional reader.
+func (s *PgStore) RequestTelemetrySharedRouteLatency(ctx context.Context, appID, releaseID string, releaseSince, releaseUntil time.Time, baselineID string, baselineSince, baselineUntil time.Time) (SharedRouteLatency, error) {
+	ids := make([]pgtype.UUID, 0, 3)
+	for _, id := range []string{appID, releaseID, baselineID} {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return SharedRouteLatency{}, fmt.Errorf("state: shared-route latency parse id %q: %w", id, err)
+		}
+		ids = append(ids, pgtype.UUID{Bytes: parsed, Valid: true})
+	}
+	row, err := s.appErrorsQueries().RequestTelemetrySharedRouteLatency(ctx, s.pool, sqlc.RequestTelemetrySharedRouteLatencyParams{
+		AppID: ids[0], ReleaseID: ids[1], BaselineID: ids[2],
+		ReleaseSince:  pgtype.Timestamptz{Time: releaseSince, Valid: true},
+		ReleaseUntil:  pgtype.Timestamptz{Time: releaseUntil, Valid: true},
+		BaselineSince: pgtype.Timestamptz{Time: baselineSince, Valid: true},
+		BaselineUntil: pgtype.Timestamptz{Time: baselineUntil, Valid: true},
+	})
+	if err != nil {
+		return SharedRouteLatency{}, fmt.Errorf("state: shared-route latency app=%s release=%s baseline=%s: %w", appID, releaseID, baselineID, err)
+	}
+	return SharedRouteLatency{ReleaseRequests: row.ReleaseRequests, ReleaseP95LatencyMS: row.ReleaseP95LatencyMs,
+		BaselineRequests: row.BaselineRequests, BaselineP95LatencyMS: row.BaselineP95LatencyMs}, nil
+}
+
+// RequestTelemetryKnownServerErrors counts a release's 5xx responses on
+// method+route+status triples the baseline deployment also returned in its
+// window (Hunt 34 H34-17).
+func (s *PgStore) RequestTelemetryKnownServerErrors(ctx context.Context, appID, releaseID string, releaseSince, releaseUntil time.Time, baselineID string, baselineSince, baselineUntil time.Time) (int64, error) {
+	ids := make([]pgtype.UUID, 0, 3)
+	for _, id := range []string{appID, releaseID, baselineID} {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return 0, fmt.Errorf("state: known server errors parse id %q: %w", id, err)
+		}
+		ids = append(ids, pgtype.UUID{Bytes: parsed, Valid: true})
+	}
+	known, err := s.appErrorsQueries().RequestTelemetryKnownServerErrors(ctx, s.pool, sqlc.RequestTelemetryKnownServerErrorsParams{
+		AppID: ids[0], ReleaseID: ids[1], BaselineID: ids[2],
+		ReleaseSince:  pgtype.Timestamptz{Time: releaseSince, Valid: true},
+		ReleaseUntil:  pgtype.Timestamptz{Time: releaseUntil, Valid: true},
+		BaselineSince: pgtype.Timestamptz{Time: baselineSince, Valid: true},
+		BaselineUntil: pgtype.Timestamptz{Time: baselineUntil, Valid: true},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("state: known server errors app=%s release=%s baseline=%s: %w", appID, releaseID, baselineID, err)
+	}
+	return known, nil
 }
 
 // RequestTelemetryBaselineP95ByRoute backs the regression detector's
@@ -31476,6 +32824,13 @@ func (s *PgStore) RequestTelemetryAnalyticsByRouteDeployment(ctx context.Context
 	})
 }
 
+// RequestTelemetryExecutionPaths reads the bounded retained execution cohorts.
+func (s *PgStore) RequestTelemetryExecutionPaths(ctx context.Context, arg sqlc.RequestTelemetryExecutionPathsParams) ([]sqlc.RequestTelemetryExecutionPathsRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestTelemetryExecutionPathsRow, error) {
+		return s.appErrorsQueries().RequestTelemetryExecutionPaths(ctx, db, arg)
+	})
+}
+
 // RequestTelemetryAnalyticsTimeseries backs the zero-filled hourly customer
 // analytics chart. The SQL query weights collapsed telemetry rows by count.
 func (s *PgStore) RequestTelemetryAnalyticsTimeseries(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {
@@ -31529,6 +32884,12 @@ func (s *PgStore) ApplyRegressionAction(ctx context.Context, arg sqlc.ApplyRegre
 // refreshed by the detector within the supplied interval.
 func (s *PgStore) ResolveStaleRegressionObservations(ctx context.Context, arg pgtype.Interval) ([]sqlc.DebugRegressionObservation, error) {
 	return s.appErrorsQueries().ResolveStaleRegressionObservations(ctx, s.pool, arg)
+}
+
+// ResolveRegressionObservationsNotSeenSince resolves what an app's complete
+// detector pass no longer sees.
+func (s *PgStore) ResolveRegressionObservationsNotSeenSince(ctx context.Context, arg sqlc.ResolveRegressionObservationsNotSeenSinceParams) ([]sqlc.DebugRegressionObservation, error) {
+	return s.appErrorsQueries().ResolveRegressionObservationsNotSeenSince(ctx, s.pool, arg)
 }
 
 // CheckDebugRegressionReadiness verifies the exact relation and parameterized
@@ -32719,6 +34080,9 @@ func replayDeadLetterEventTx(ctx context.Context, tx pgx.Tx, accountID, appID st
 			err = sqlc.New().DeleteExternalTriggerDeadLetterAudit(ctx, tx, mustPgUUID(ev.SourceID))
 		}
 	case "webhook_delivery":
+		if err = checkWebhookReplayAdmissionTx(ctx, tx, ev.SourceID); err != nil {
+			return time.Time{}, err
+		}
 		tag, err = tx.Exec(ctx, `
 			update app_webhook_deliveries
 			   set status = 'pending', attempt = 0, last_error = '',
@@ -33054,6 +34418,7 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 		&expiresAt,
 		&lastUsedAt,
 		&revokedAt,
+		&k.EnvironmentID,
 	); err != nil {
 		return ConsumerKey{}, err
 	}
@@ -33070,7 +34435,7 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 // consumerKeySelectCols is the column list every read uses. Keeping
 // the order stable means scanConsumerKeyRow above is the single scan
 // helper, not five copies.
-const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at`
+const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at, coalesce(environment_id::text, '')`
 
 func (s *PgStore) CreateConsumerKey(ctx context.Context, accountID, appID, name, prefix string, hash []byte, scopes []string, expiresAt *time.Time) (ConsumerKey, error) {
 	if accountID == "" || appID == "" {
@@ -33130,7 +34495,7 @@ func (s *PgStore) ListConsumerKeysForApp(ctx context.Context, accountID, appID s
 	rows, err := s.pool.Query(ctx,
 		`select `+consumerKeySelectCols+`
 		   from consumer_keys
-		  where account_id = $1::uuid and app_id = $2::uuid
+		  where account_id = $1::uuid and app_id = $2::uuid and environment_id is null
 		  order by created_at desc`,
 		accountID, appID)
 	if err != nil {
@@ -33213,6 +34578,7 @@ func (s *PgStore) ConsumerKeyByAppAndPrefix(ctx context.Context, accountID, appI
 		  where app_id = $1::uuid
 		    and account_id = $2::uuid
 		    and prefix = $3
+		    and environment_id is null
 		    and not exists (
 		        select 1 from api_consumers c
 		        join platform_tenants t on t.id = c.platform_tenant_id
@@ -34163,6 +35529,12 @@ func (s *PgStore) DecrementAccountAsyncInflight(ctx context.Context, accountID s
 // result_retention_until happens to be in the past. Superseded and
 // expired keyed work is terminal too; invocations_retention_due_idx
 // carries the same state predicate (ADR 20261019104819).
+//
+// The stored horizon is the producer's enqueue-time stamp, so a row is due
+// only once its window has also passed since it finished, and a failed or
+// dead-lettered row only once the failure floor has (invocationRetentionDue).
+// Rows held back by those checks are few: failures on plans whose window is
+// under the floor, and rows that ran for longer than the stamp assumed.
 func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 500
@@ -34174,8 +35546,13 @@ func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.
 		   AND result_retention_until <= $1
            AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=invocations.id)
 		   AND state in ('completed', 'failed', 'dead_letter', 'cancelled', 'superseded', 'expired')
+		   -- invocationRetentionDue: the producer's window counts from
+		   -- completion, and failures keep the failure floor.
+		   AND coalesce(completed_at, created_at) + (result_retention_until - coalesce(scheduled_at, created_at)) <= $1
+		   AND (state not in ('failed', 'dead_letter')
+		        OR coalesce(completed_at, created_at) + make_interval(secs => $3::bigint) <= $1)
 		 order by result_retention_until
-		 limit $2`, now.UTC(), limit)
+		 limit $2`, now.UTC(), limit, int64(InvocationRetentionFailureFloor/time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("state: invocations reaper list: %w", err)
 	}

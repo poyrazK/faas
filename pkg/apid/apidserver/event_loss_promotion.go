@@ -2,8 +2,11 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -47,6 +50,9 @@ func eventLossPromotionReceipt(report *api.EventLossPromotionReport) *api.EventL
 }
 
 func eventLossPromotionProblem(err error, report *api.EventLossPromotionReport) *api.Problem {
+	if problem := releaseEventSubscriptionQuotaProblem(err); problem != nil {
+		return problem
+	}
 	if report == nil || err == nil {
 		return nil
 	}
@@ -63,4 +69,23 @@ func eventLossPromotionProblem(err error, report *api.EventLossPromotionReport) 
 		return api.NewProblem(http.StatusServiceUnavailable, "event_loss_promotion_timeout", "Event loss check timed out", "Gregale could not finish the retained-event check in time.")
 	}
 	return nil
+}
+
+func releaseEventSubscriptionQuotaProblem(err error) *api.Problem {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "release_event_subscription_quota" {
+		return nil
+	}
+	var quota struct {
+		Plan     api.Plan
+		Scope    string
+		Limit    int
+		Observed int
+	}
+	if json.Unmarshal([]byte(pgErr.Detail), &quota) != nil ||
+		(quota.Scope != api.PlanQuotaScopeApp && quota.Scope != api.PlanQuotaScopeAccount) ||
+		quota.Limit < 0 || quota.Observed <= quota.Limit {
+		return nil
+	}
+	return api.ErrPlanEventSubscriptionQuota(quota.Plan, quota.Scope, quota.Limit, quota.Observed)
 }

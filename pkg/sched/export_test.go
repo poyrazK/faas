@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 
@@ -99,9 +100,14 @@ const WorkReaper = workReaper
 var ErrBoom = &errBoom
 var ErrNoThawTicket = &errNoThawTicket
 var RouterCloseGrace = &routerCloseGrace
+var SandboxDrainCheckEvery = &sandboxDrainCheckEvery
 
 // Package-level funcs
 var AppTaskFailureStage = appTaskFailureStage
+
+// ADR-20261105120000: plan caps on floors and warm pools saved under a larger plan.
+var PlanCappedFloor = planCappedFloor
+var WarmPoolTarget = warmPoolTarget
 var DeploymentStaticEgressIP = deploymentStaticEgressIP
 var AppTaskGRPCCode = appTaskGRPCCode
 var AppTaskResultFromResponse = appTaskResultFromResponse
@@ -153,6 +159,14 @@ var MakeEngine = makeEngine
 var MakeLoopForDLQ = makeLoopForDLQ
 var MarshalJSON = marshalJSON
 var MaxPlanRAMMB = maxPlanRAMMB
+var MaxPlanAppLayerMB = maxPlanAppLayerMB
+var CaptureBudgetExpired = captureBudgetExpired
+
+// NewSnapshotCaptureTimeoutError is a capture that ran out of budget.
+func NewSnapshotCaptureTimeoutError(budget time.Duration, err error) error {
+	return &snapshotCaptureTimeoutError{budget: budget, err: err}
+}
+
 var NewAppAndCron = newAppAndCron
 var NewAppTaskCoordinatorFixture = newAppTaskCoordinatorFixture
 var NewBrokerEgressObserver = newBrokerEgressObserver
@@ -227,6 +241,12 @@ var QuietEffective = quietEffective
 var QuietLog = quietLog
 var NewWorkPool = newWorkPool
 var QuietPauseAfterMS = quietPauseAfterMS
+
+var PauseTierWorkload = pauseTierWorkload
+
+var IdleLadderGuardedPause = idleLadderGuardedPause
+
+var VMInstanceStatFromProto = vmInstanceStatFromProto
 var ReadCounterValue = readCounterValue
 var ReadGatewayDispatchResponse = readGatewayDispatchResponse
 var ReaperAbortedCanary = reaperAbortedCanary
@@ -318,6 +338,10 @@ var ReadWakeRPC = readWakeRPC
 
 // XWakeLeaderBudget is the deadline a coordinated wake's leader runs under.
 func (e *Engine) XWakeLeaderBudget() time.Duration { return e.wakeLeaderBudget() }
+
+func (e *Engine) XWithPublicAPIURL(env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
+	return e.withPublicAPIURL(env)
+}
 
 // XSpendCapSubject is the billing subject whose spend cap governs app.
 func (e *Engine) XSpendCapSubject(ctx context.Context, app state.App) string {
@@ -436,6 +460,9 @@ func (r *Engine) NodePresence() **nodePresenceTracker { return &r.nodePresence }
 func (r *Engine) Now() *func() time.Time              { return &r.now }
 func (r *Engine) Ops() **wire.OpsMetrics              { return &r.ops }
 func (r *Engine) Owners() *ownerCache                 { return &r.owners }
+func (r *Engine) WorkerReconcileSubmit() *func(context.Context, string) {
+	return &r.workerReconcileSubmit
+}
 func (r *Engine) ServiceReconcileSubmit() *func(context.Context, string) {
 	return &r.serviceReconcileSubmit
 }
@@ -495,8 +522,8 @@ func (r *Engine) NoteEgressAbuseRecycle(p0 string, p1 time.Time) bool {
 func (r *Engine) ParkForCapacity(p0 context.Context, p1 string, p2 string, p3 error) bool {
 	return r.parkForCapacity(p0, p1, p2, p3)
 }
-func (r *Engine) ParkZeroTrafficSibling(p0 context.Context, p1 string, p2 string) bool {
-	return r.parkZeroTrafficSibling(p0, p1, p2)
+func (r *Engine) ParkZeroTrafficSibling(p0 context.Context, p1 string, p2 string, p3 bool) bool {
+	return r.parkZeroTrafficSibling(p0, p1, p2, p3)
 }
 func (r *Engine) PressureSweepCounterValue(p0 string) int    { return r.pressureSweepCounterValue(p0) }
 func (r *Engine) PrimeColdBootBudget(p0 int32) time.Duration { return r.primeColdBootBudget(p0) }
@@ -563,7 +590,7 @@ func (r *Loop) GatewayHTTPClient() **http.Client          { return &r.gatewayHTT
 func (r *Loop) Pool() **pgxpool.Pool                      { return &r.pool }
 func (r *Loop) TriggerPollers() *map[string]triggerSource { return &r.triggerPollers }
 func (r *Loop) PollerForTrigger(t sqlc.Trigger) (triggerSource, bool, error) {
-	return r.pollerForTrigger(t)
+	return r.pollerForTrigger(context.Background(), t)
 }
 func (r *Loop) EvictTriggerPollers(enabled []sqlc.Trigger) { r.evictTriggerPollers(enabled) }
 func (r *Loop) BeatMain()                                  { r.beatMain() }
@@ -610,7 +637,20 @@ func (r *Loop) DispatchWorkflowRetention(p0 context.Context)                    
 func (r *Loop) RunWorkflowSchedulesTick(p0 context.Context) error {
 	return r.runWorkflowSchedulesTick(p0)
 }
-func (r *Loop) WaitPrimes()         { r.waitPrimes() }
+func (r *Loop) WaitPrimes() { r.waitPrimes() }
+
+// DrainSupersededDeployment runs one pass of the graceful superseded drain.
+func (r *Loop) DrainSupersededDeployment(ctx context.Context, deploymentID string, deadline time.Time) {
+	r.drainSupersededDeployment(ctx, deploymentID, deadline)
+}
+
+// SetSupersededDrainPoll replaces the busy-instance recheck interval and
+// returns the restore.
+func SetSupersededDrainPoll(d time.Duration) func() {
+	old := supersededDrainPoll
+	supersededDrainPoll = d
+	return func() { supersededDrainPoll = old }
+}
 func (r *Loop) WorkPool() *workPool { return r.workPool() }
 func (r *Loop) XHandleNotification(p0 context.Context, p1 db.Notification) {
 	r.handleNotification(p0, p1)
@@ -668,13 +708,22 @@ func (r *composedWaveFixture) Vmm() **composedWaveNativeVMM { return &r.vmm }
 func (r *composedWaveNativeVMM) Identity() *runtimeadmission.Identity { return &r.identity }
 
 // Members of drainSynth
-func (r *drainSynth) Calls() *atomic.Int64    { return &r.calls }
+func (r *drainSynth) Calls() *atomic.Int64 { return &r.calls }
+
+// LastPath is the path of the newest delivered invocation.
+func (r *drainSynth) LastPath() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastPath
+}
 func (r *drainSynth) Transient() *atomic.Bool { return &r.transient }
 func (r *drainSynth) Refused() *atomic.Bool   { return &r.refused }
 
 // AppStatus makes the fake gateway answer as if the app's own code returned
 // that status (ADR-20261031100001).
 func (r *drainSynth) AppStatus() *atomic.Int64 { return &r.appStatus }
+
+func (r *drainSynth) AppAnswered() *atomic.Int64 { return &r.appAnswered }
 
 // XHTTPGatewaySynth is the drain's real gateway client pointed at base.
 func XHTTPGatewaySynth(client *http.Client, base string) interface {
@@ -722,22 +771,41 @@ var LiftErr = liftErr
 // NewVMMWakeNotStarted is the error liftErr returns for a pre-start failure.
 func NewVMMWakeNotStarted(p *api.Problem) error { return vmmWakeNotStartedError{p} }
 
-func (r *fakeVMM) ColdBootHook() *func()            { return &r.coldBootHook }
-func (r *fakeVMM) ColdBoots() *int                  { return &r.coldBoots }
-func (r *fakeVMM) DestroyErr() *error               { return &r.destroyErr }
-func (r *fakeVMM) Destroys() *int                   { return &r.destroys }
-func (r *fakeVMM) LastColdBootSpec() *AppSpec       { return &r.lastColdBootSpec }
+func (r *fakeVMM) Characterization() *api.CharacterizationReport {
+	return &r.characterization
+}
+func (r *fakeVMM) ColdBootHook() *func()      { return &r.coldBootHook }
+func (r *fakeVMM) ColdBoots() *int            { return &r.coldBoots }
+func (r *fakeVMM) DestroyErr() *error         { return &r.destroyErr }
+func (r *fakeVMM) Destroys() *int             { return &r.destroys }
+func (r *fakeVMM) LastColdBootSpec() *AppSpec { return &r.lastColdBootSpec }
+
+// AckEnvironmentBranchContainment makes cold boots acknowledge a requested
+// contained environment branch profile (ADR-20261031193635).
+func (r *fakeVMM) AckEnvironmentBranchContainment() { r.branchAck = true }
 func (r *fakeVMM) LastColdBootCtx() context.Context { return r.lastColdBootCtx }
 func (r *fakeVMM) LastSnapRef() *SnapshotRef        { return &r.lastSnapRef }
 func (r *fakeVMM) Mu() *sync.Mutex                  { return &r.mu }
 func (r *fakeVMM) Restores() *int                   { return &r.restores }
 func (r *fakeVMM) SleepFor() *time.Duration         { return &r.sleepFor }
 func (r *fakeVMM) SnapErr() *error                  { return &r.snapErr }
-func (r *fakeVMM) Snapshots() *int                  { return &r.snapshots }
+func (r *fakeVMM) SnapErrSequence() *[]error        { return &r.snapErrSequence }
+
+// SnapDeadline is the deadline the last PauseAndSnapshot call carried.
+func (r *fakeVMM) SnapDeadline() (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapDeadline, r.snapHasDeadline
+}
+
+// SetColdBootHook runs h at the start of every CreateColdBoot.
+func (r *fakeVMM) SetColdBootHook(h func()) { r.coldBootHook = h }
+func (r *fakeVMM) Snapshots() *int          { return &r.snapshots }
 func (r *fakeVMM) StatsHook() *func(context.Context, string) (*StatsSnapshot, error) {
 	return &r.statsHook
 }
 func (r *fakeVMM) WakeErr() *error           { return &r.wakeErr }
+func (r *fakeVMM) BaseScanGrace() *bool      { return &r.baseScanGrace }
 func (r *fakeVMM) WarmSnapshotHook() *func() { return &r.warmSnapshotHook }
 func (r *fakeVMM) WarmSnapshots() *int       { return &r.warmSnapshots }
 
@@ -789,7 +857,8 @@ func (r *notifyEvent) Payload() *string { return &r.payload }
 func (r *ownerCache) Lookup(p0 string) (ownerEntry, bool) { return r.lookup(p0) }
 
 // Members of ownerEntry
-func (r *ownerEntry) Generation() *int64 { return &r.generation }
+func (r *ownerEntry) Generation() *int64                         { return &r.generation }
+func (r *ownerEntry) ServesDeployment(p0 string, p1 string) bool { return r.servesDeployment(p0, p1) }
 
 // Members of queuePoller
 func (r *queuePoller) ItemsInFlight() *map[string]queueDeliveryClaim { return &r.itemsInFlight }
@@ -954,6 +1023,8 @@ var ApplicationStandardRuntimeProblem = applicationStandardRuntimeProblem
 var HealthcheckGRPCForApp = healthcheckGRPCForApp
 var StartupProbeForApp = startupProbeForApp
 
+var RoutedPortRawTCPForApp = routedPortRawTCPForApp
+
 // ADR-20261024225612 (CPU-compatible restore, per-platform snapshot slots).
 var (
 	SnapshotRestorableOn      = snapshotRestorableOn
@@ -1030,6 +1101,22 @@ var CronDue = cronDue
 // XRunCronHistoryRetention runs the hourly cron history sweep once.
 func (l *Loop) XRunCronHistoryRetention(ctx context.Context) { l.runCronHistoryRetention(ctx) }
 
+// XRunCronPrewakeRetention runs the hourly cron pre-wake intent sweep once.
+func (l *Loop) XRunCronPrewakeRetention(ctx context.Context) { l.runCronPrewakeRetention(ctx) }
+
+// XCronPrewakeFires exposes cronPrewakeFires: per app the fire time and cron
+// ID it would pre-wake for, and the apps it leaves to a fire under way.
+func XCronPrewakeFires(crons []state.Cron, now time.Time, lead time.Duration) (map[string]time.Time, map[string]string, map[string]bool) {
+	fires, busy := cronPrewakeFires(crons, now, lead)
+	at := map[string]time.Time{}
+	ids := map[string]string{}
+	for app, f := range fires {
+		at[app] = f.at
+		ids[app] = f.cron.ID
+	}
+	return at, ids, busy
+}
+
 // XEventJobContinue is the recovery and backfill sweeps' failure decision.
 // adr: 20261028095548 — a job whose own work failed was backed off, so the
 // sweep goes on to the next one.
@@ -1085,6 +1172,13 @@ func (r *Engine) NodeCapacityProblem(err error) error { return r.nodeCapacityPro
 func AdmissionBlockers(err error) []api.WorkerAdmissionBlocker {
 	return admissionBlockers(err)
 }
+
+// AppVCPUs, AppCPUMillicores and AppCPUWeight expose an app instance's CPU,
+// which follows its size (ADR-20261109172421). AppCPUBookingMillicores is
+// exported by guest_vcpus.go itself, for pkg/fcvm's metal tests.
+func AppVCPUs(app state.App) int         { return appVCPUs(app) }
+func AppCPUMillicores(app state.App) int { return appCPUMillicores(app) }
+func AppCPUWeight(app state.App) int32   { return appCPUWeight(app) }
 
 // ReportNodeMemory, NodeFrozenCount and UnreportedNodeUsedMB reach the node
 // memory report (ADR 20261101091815).
@@ -1277,4 +1371,139 @@ func RealtimeIdleDelays(sizes []int) []time.Duration {
 		out = append(out, p.idleDelay)
 	}
 	return out
+}
+
+// KeyedLocks exposes keyedLocks to sched_test (ADR 20261104143005).
+type KeyedLocks = keyedLocks
+
+func (k *keyedLocks) Lock(key string) func() { return k.lock(key) }
+func (k *keyedLocks) Size() int              { return k.size() }
+
+// VMMRequestConcurrency exposes vmmRequestConcurrency (ADR-20261101215228).
+func VMMRequestConcurrency(app state.App, limits api.Limits) int32 {
+	return vmmRequestConcurrency(app, limits)
+}
+
+// DrainWithdrawsRoutes exposes drainWithdrawsRoutes to package sched_test.
+func DrainWithdrawsRoutes(ins state.Instance) bool { return drainWithdrawsRoutes(ins) }
+
+// XNewVMMClient wraps a generated vmmd client for tests of VMMClient's
+// mapping of vmmd answers (ADR-20261106214916).
+func XNewVMMClient(cli vmmdpb.VmmdClient) *VMMClient { return &VMMClient{cli: cli} }
+
+// XBootCounts reports the fake's cold boots, snapshots and destroys.
+func (f *fakeVMM) XBootCounts() (coldBoots, snapshots, destroys int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.coldBoots, f.snapshots, f.destroys
+}
+
+// XFillLedger admits a resident on nodeID that holds percent of the node's
+// admission ceiling (ADR-20261106214916 headroom tests).
+func XFillLedger(t testing.TB, r *SnapshotRefresher, nodeID string, percent int) {
+	t.Helper()
+	l := r.e.ledger
+	ceiling := l.CeilingForNode(nodeID)
+	if err := l.Admit(Request{
+		Instance: "fill-" + nodeID, AppID: "fill-" + nodeID, Plan: api.PlanScale, RAMMB: ceiling * percent / 100,
+		Kind: KindSnapshotPrime, NodeID: nodeID, NodeCeilingMB: ceiling,
+	}); err != nil {
+		t.Fatalf("fill ledger: %v", err)
+	}
+}
+
+// XSetNow replaces the refresher's clock.
+func (r *SnapshotRefresher) XSetNow(now func() time.Time) { r.now = now }
+
+// XSetNow pins the engine clock (stale instance hint tests).
+func (e *Engine) XSetNow(now func() time.Time) { e.now = now }
+
+// XResidentRAMForNode is the refresher engine's ledger residency on nodeID.
+func (r *SnapshotRefresher) XResidentRAMForNode(nodeID string) int {
+	return r.e.ledger.ResidentRAMForNode(nodeID)
+}
+
+// XCPUAdmissionWouldRefuse is how many admissions gate counted past a node's
+// CPU budgets (ADR-20261109172421).
+func (l *NodeLedger) XCPUAdmissionWouldRefuse(gate string) float64 {
+	return promtestutil.ToFloat64(l.cpuAdmission.wouldRefuse.WithLabelValues(gate))
+}
+
+// XCPUOverBudget is the refusal the ledger's vCPU or CPU budget would have
+// made for r on its node now, nil within both (ADR-20261109172421): Admit
+// counts it and admits. The vCPU budget is reported first.
+func (l *NodeLedger) XCPUOverBudget(r Request) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	node := l.resident[r.NodeID]
+	if node == nil {
+		node = &nodeReservation{}
+	}
+	if over := l.cpuOverBudget_locked(r, node); len(over) > 0 {
+		return over[0].err
+	}
+	return nil
+}
+
+// XChooseWithCPUAdmission places r over nodes as the engine's placement
+// snapshot does, and returns how many refusals the placement gate counted.
+func XChooseWithCPUAdmission(nodes []state.ComputeNode, usedMB, usedVCPU, usedCPU map[string]int64, r Request) (Placement, float64, error) {
+	c := newCPUAdmission()
+	p, err := placementSnapshot{nodes: nodes, usedMB: usedMB, usedVCPU: usedVCPU, usedCPUMillicores: usedCPU, cpu: c}.choose(r)
+	return p, promtestutil.ToFloat64(c.wouldRefuse.WithLabelValues(CPUGatePlacement)), err
+}
+
+// NodeBudgetRefusal builds the scheduler's node-budget refusal carrying the
+// given blockers, as placement returns it.
+func NodeBudgetRefusal(detail string, blockers ...api.WorkerAdmissionBlocker) error {
+	return explainAdmission(api.ErrCapacity(detail), blockers...)
+}
+
+// FinishFailedPrime reaches the decision dispatchPrime makes after a prime
+// failed its retries.
+func (r *Loop) FinishFailedPrime(ctx context.Context, appID, deploymentID string, err error) {
+	r.finishFailedPrime(ctx, appID, deploymentID, 1, err)
+}
+
+// XInitPrimePath exposes the init snapshot priming path choice
+// (ADR-20261114153000).
+var XInitPrimePath = initPrimePath
+
+// PollStoredTriggerReplays polls a stored-replay source over records with
+// trigger t, as dispatchOneTrigger does after the record-rate reservation.
+func PollStoredTriggerReplays(records []sqlc.TriggerRecord, t sqlc.Trigger) PollResult {
+	return (&storedTriggerReplaySource{records: records, kind: t.Kind}).Poll(context.Background(), t)
+}
+
+// DrainQueuePushLane runs one push lane over dispatch (ADR-972 amendment
+// 2026-11-19).
+func DrainQueuePushLane(ctx context.Context, dispatch func(context.Context) error) error {
+	return drainQueuePushLane(ctx, dispatch)
+}
+
+// ReportTriggerPoll records a poll's record count, as dispatchOneTrigger does.
+func ReportTriggerPoll(ctx context.Context, records int) { reportTriggerPoll(ctx, records) }
+
+// ErrTriggerGatewayDispatch marks a batch the gateway could not take.
+var ErrTriggerGatewayDispatch = errTriggerGatewayDispatch
+
+// InvocationErrorText is the last_error text of a failed invocation.
+var InvocationErrorText = invocationErrorText
+
+func (e *Engine) XWithWorkloadS3Env(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
+	return e.withWorkloadS3Env(app, env)
+}
+
+// StaticEgressNodesForTest exposes the static egress placement lookup
+// (ADR-20261128090000).
+func StaticEgressNodesForTest(ctx context.Context, store state.Store, accountID, ip string) (bool, []string, error) {
+	return staticEgressNodes(ctx, store, accountID, ip)
+}
+
+// SandboxCaptureTimeout exposes sandboxCaptureTimeout (ADR-20261124075005 amendment 5).
+func SandboxCaptureTimeout(spec SandboxSpec) time.Duration { return sandboxCaptureTimeout(spec) }
+
+// PrewarmHasHeadroom exposes prewarmHasHeadroom (ADR-20261128180407 amendment 2 §5).
+func PrewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
+	return prewarmHasHeadroom(residentMB, ceilingMB, ramMB)
 }

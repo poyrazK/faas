@@ -50,7 +50,9 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.app_release_review import AppReleaseReview
     from ..models.build_plan import BuildPlan
+    from ..models.canary_cache_preparation import CanaryCachePreparation
     from ..models.database_switch import DatabaseSwitch
+    from ..models.deployment_cache_preflight import DeploymentCachePreflight
     from ..models.deployment_companion import DeploymentCompanion
     from ..models.deployment_configuration_status import DeploymentConfigurationStatus
     from ..models.deployment_healthcheck import DeploymentHealthcheck
@@ -96,6 +98,10 @@ class DeploymentResponse:
     status: str
     created_at: datetime.datetime
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    canary_cache_preflight: DeploymentCachePreflight | Unset = UNSET
+    """The saved cache routes checked on a running deployment candidate and any preparation deadline."""
+    canary_cache_preparation: CanaryCachePreparation | Unset = UNSET
+    """Preparation and outcome for the final canary promotion."""
     configuration: DeploymentConfigurationStatus | Unset = UNSET
     """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
     configuration_complete. Reads never create builds or modify schedules."""
@@ -117,9 +123,9 @@ class DeploymentResponse:
     """Customer-visible deployment stage progress. `current` is the open stage, or an empty string once the
     deployment is live, failed or cancelled and that stage has moved into `history`."""
     dev_patch: DevPatchPreview | Unset = UNSET
-    """Set only on the response to a developer source upload (`gregale dev`). Reports whether the sync could have
-    been applied as a live source patch to the deployment that was live at upload time (phase 1). It is a
-    measurement only; the normal developer build always runs."""
+    """Set only on the response to a developer source upload (`gregale dev`). Reports whether the sync can be
+    applied as a live source patch to the deployment that was live at upload time and, when it was published as one,
+    whether its build waits for the developer to stop saving."""
     revision: int | Unset = UNSET
     """Per-app deployment revision, rendered as `v42`. Accepted in place of a deployment id wherever this API takes
     one (e.g. `target_deployment_id` on rollback). This is the same N that appears in the `deploy-{N}-{slug}`
@@ -329,6 +335,14 @@ class DeploymentResponse:
         event_loss_promotion: dict[str, Any] | Unset = UNSET
         if not isinstance(self.event_loss_promotion, Unset):
             event_loss_promotion = self.event_loss_promotion.to_dict()
+
+        canary_cache_preflight: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_cache_preflight, Unset):
+            canary_cache_preflight = self.canary_cache_preflight.to_dict()
+
+        canary_cache_preparation: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_cache_preparation, Unset):
+            canary_cache_preparation = self.canary_cache_preparation.to_dict()
 
         configuration: dict[str, Any] | Unset = UNSET
         if not isinstance(self.configuration, Unset):
@@ -688,6 +702,10 @@ class DeploymentResponse:
         )
         if event_loss_promotion is not UNSET:
             field_dict["event_loss_promotion"] = event_loss_promotion
+        if canary_cache_preflight is not UNSET:
+            field_dict["canary_cache_preflight"] = canary_cache_preflight
+        if canary_cache_preparation is not UNSET:
+            field_dict["canary_cache_preparation"] = canary_cache_preparation
         if configuration is not UNSET:
             field_dict["configuration"] = configuration
         if staged_review is not UNSET:
@@ -831,7 +849,9 @@ class DeploymentResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.app_release_review import AppReleaseReview
         from ..models.build_plan import BuildPlan
+        from ..models.canary_cache_preparation import CanaryCachePreparation
         from ..models.database_switch import DatabaseSwitch
+        from ..models.deployment_cache_preflight import DeploymentCachePreflight
         from ..models.deployment_companion import DeploymentCompanion
         from ..models.deployment_configuration_status import DeploymentConfigurationStatus
         from ..models.deployment_healthcheck import DeploymentHealthcheck
@@ -875,6 +895,20 @@ class DeploymentResponse:
             event_loss_promotion = UNSET
         else:
             event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
+
+        _canary_cache_preflight = d.pop("canary_cache_preflight", UNSET)
+        canary_cache_preflight: DeploymentCachePreflight | Unset
+        if isinstance(_canary_cache_preflight, Unset):
+            canary_cache_preflight = UNSET
+        else:
+            canary_cache_preflight = DeploymentCachePreflight.from_dict(_canary_cache_preflight)
+
+        _canary_cache_preparation = d.pop("canary_cache_preparation", UNSET)
+        canary_cache_preparation: CanaryCachePreparation | Unset
+        if isinstance(_canary_cache_preparation, Unset):
+            canary_cache_preparation = UNSET
+        else:
+            canary_cache_preparation = CanaryCachePreparation.from_dict(_canary_cache_preparation)
 
         _configuration = d.pop("configuration", UNSET)
         configuration: DeploymentConfigurationStatus | Unset
@@ -1507,6 +1541,8 @@ class DeploymentResponse:
             status=status,
             created_at=created_at,
             event_loss_promotion=event_loss_promotion,
+            canary_cache_preflight=canary_cache_preflight,
+            canary_cache_preparation=canary_cache_preparation,
             configuration=configuration,
             staged_review=staged_review,
             worker_drain=worker_drain,

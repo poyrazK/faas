@@ -26,8 +26,7 @@ func TestEventSubscriptionsFollowProductionCutover(t *testing.T) {
 		}
 		create := func(filter string, traffic int) state.Deployment {
 			t.Helper()
-			config := &state.DeploymentEventSubscriptionConfig{MaxApp: 20, MaxAccount: 50,
-				Subscriptions: []api.EventSubscriptionSpec{{Source: "orders", Type: "order.paid", Filter: json.RawMessage(filter)}}}
+			config := &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{{Source: "orders", Type: "order.paid", Filter: json.RawMessage(filter)}}}
 			d, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, config),
 				state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending,
 					TrafficPercent: traffic, TrafficPercentExplicit: true})

@@ -343,7 +343,7 @@ SELECT s.id, a.id AS app_id,
     s.source, s.type, s.filter, s.schema_versions, s.routing_retry_policy,
     EXISTS (SELECT 1 FROM event_subscription_work_bindings b WHERE b.subscription_id=s.id) AS work_bound
 FROM apps p
-JOIN event_subscriptions s ON s.account_id=p.account_id AND s.enabled
+JOIN event_subscriptions s ON s.account_id=p.account_id AND s.enabled AND s.deployment_scope=''
 JOIN apps a ON a.id=s.app_id AND a.account_id=s.account_id AND a.status<>'deleted'
 WHERE p.id=sqlc.arg(publisher_id)::uuid AND (NOT sqlc.arg(skip_publisher)::boolean OR a.id<>p.id)
     AND event_fanout_pattern_matches(s.source,sqlc.arg(source)::text)

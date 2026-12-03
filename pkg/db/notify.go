@@ -499,7 +499,8 @@ func (p PoolNotifier) RuntimeConfigRestartStatus(ctx context.Context, appID, wak
 //	                         "kind":"updated|parked|woken|restart|...", // required
 //	                         "wake_id":uuid           // restart correlation id
 //	                         "lifecycle_changed":bool} // lifecycle fields changed
-//	NotifyAppWake           {"app_id":uuid,"wake_id":uuid}
+//	NotifyAppWake           {"app_id":uuid,"wake_id":uuid,
+//	                         "instance_id":uuid} // optional: frozen VM to thaw
 //	                         apid → schedd: durable explicit pre-warm request.
 //	NotifyRuntimeConfigRestart {"app_id":uuid,"wake_id":uuid}
 //	                         apid → schedd: durable destroy-without-snapshot
@@ -599,7 +600,7 @@ func (p PoolNotifier) RuntimeConfigRestartStatus(ctx context.Context, appID, wak
 //	                         "at":rfc3339nano}
 //	                         meterd → dashboard: paid-tier overage crossed
 //	                         100 %; apps keep running, overage accrues at
-//	                         $0.01/GB-h (spec §1, §10).
+//	                         $0.05/GB-h (spec §1, §10; ADR-20261107192333).
 //	NotifyMigrationsApplied {"version_id":int64}
 //	                         the leader's goose-up landed an applied migration
 //	                         ledger row (migration 20260904000000001 trigger).
@@ -707,6 +708,14 @@ const (
 	// fabric teardown can converge after the network row is gone.
 	NotifyPrivateNetworkChanged = "private_network_changed"
 	NotifyDeploymentChanged     = "deployment_changed"
+	// NotifyFeatureFlagsChanged fires on every published flag configuration
+	// (trigger on feature_flag_versions, payload: environment id). gatewayd
+	// empties its X-Faas-Flag-Kills cache (ADR 20261114150000 §3).
+	NotifyFeatureFlagsChanged = "feature_flags_changed"
+	// NotifyAnalyticsCohortsChanged fires when apid refreshes or deletes an
+	// analytics cohort (payload: environment id). gatewayd empties its
+	// X-Faas-Flag-Cohorts cache (ADR 20261119102741 §4).
+	NotifyAnalyticsCohortsChanged = "analytics_cohorts_changed"
 	// NotifyEnvironmentWorkloadImage is a durable apid-to-imaged handoff
 	// for a held GitOps candidate. The deployment row carries its authority;
 	// receiving this event never authorizes priming or live activation.
@@ -722,7 +731,8 @@ const (
 	NotifyDeploymentSmokeChallenge = "deployment_smoke_challenge"
 	// NotifyRouteProbeChallenge carries an ADR-847 route probe token from apid
 	// to every gateway. It is a separate kind from the smoke challenge: it
-	// pins one live deployment but never bypasses customer auth gates.
+	// pins one live deployment; it passes the platform auth gates but never an
+	// auth check the app runs itself (ADR-847 amendment 2).
 	// Payload: {"app_id":uuid,"deployment_id":uuid,"token":string,
 	//           "expires_at":RFC3339}
 	NotifyRouteProbeChallenge = "route_probe_challenge"
@@ -814,13 +824,23 @@ const (
 	// changing schedd-owned instances.state.
 	NotifyInstanceReadinessChanged = "instance_readiness_changed"
 	NotifySnapshotPrime            = "snapshot_prime"
-	NotifySnapshotBoot             = "snapshot_boot"
-	NotifySnapshotWritten          = "snapshot_written"
-	NotifyDeploymentReady          = "deployment_ready"
+	// NotifyLayerPublished is imaged's advisory notice that a deployment's
+	// layer and signature are stored and replicated, sent before the scan
+	// (ADR-038 amendment 2026-11-17). Payload {"app_id","deployment_id"}.
+	// The owning schedd verifies the layer then, so the prime that follows
+	// does not hash it; a missed notice only leaves the hash to the prime.
+	NotifyLayerPublished  = "layer_published"
+	NotifySnapshotBoot    = "snapshot_boot"
+	NotifySnapshotWritten = "snapshot_written"
+	NotifyDeploymentReady = "deployment_ready"
 	// NotifySnapshotFanout is sent by the snapshots trigger when a snapshot
 	// gains a fan-out event. Its payload is empty: vmmd's replica worker
 	// wakes and rereads its cursor, and keeps a slow tick for retries.
 	NotifySnapshotFanout = "snapshot_fanout"
+	// NotifyStaticEgressAddresses is sent by apid after an operator changes
+	// the static egress address inventory (ADR-20261128090000). vmmd rereads
+	// its node's rows; its periodic refresh covers a missed notice.
+	NotifyStaticEgressAddresses = "static_egress_addresses_changed"
 	// NotifyAppTaskChanged is a durable terminal-state handoff. Release tasks
 	// use it to resume deployment priming only after their command succeeds;
 	// manual tasks currently have no daemon-side consumer.
@@ -990,6 +1010,9 @@ const (
 	//   schedd -> gatewayd-internal: a readiness-gated service rollout has
 	//   published its candidate as the sole positive-weight generation.
 	NotifyDeploymentRouteChanged = "deployment_route_changed"
+	// NotifyProjectRollbackRouteChanged carries the same routing envelope to
+	// gateways that can persist project rollback observations.
+	NotifyProjectRollbackRouteChanged = "project_rollback_route_changed"
 	// NotifyDeploymentRouteAck {"generation":int,"node":string}
 	//   gatewayd-internal -> schedd: the named serving gateway refreshed both
 	//   deployment weights and live targets for the generation.
@@ -1090,6 +1113,12 @@ const (
 	//   every cors_presets INSERT / UPDATE / DELETE. ADR-129
 	//   D4 (issue #975 #4 PR-B).
 	NotifyCorsPresetChanged = "cors_preset_changed"
+
+	// NotifySandboxSessionRequest carries a sandbox session id after apid
+	// records a pause, close or fork request on it (ADR-20261122132055).
+	// The agentd replica holding the session renews its lease at once; the
+	// lease renewal every third of its TTL stays the fallback.
+	NotifySandboxSessionRequest = "sandbox_session_request"
 )
 
 // Subscribe holds a dedicated connection on the pool in LISTEN state for the

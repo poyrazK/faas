@@ -85,6 +85,13 @@ func SuggestedAppSlug(project, name string) string {
 // the restore.
 func AllocateAppSlugs(ctx context.Context, lookup SlugLookup, workloads []reposcan.Workload, accountApps []state.App, accountID, projectID, projectSlug string) ([]reposcan.Workload, error) {
 	out := PreserveAppSlugs(workloads, accountApps, projectID)
+	// A declared prefix names every new app <prefix><service>; existing
+	// members kept their slugs above (retail-store feedback A1).
+	for i := range out {
+		if out[i].AppSlug == "" && out[i].SlugPrefix != "" && api.ValidAppSlug(out[i].SlugPrefix+out[i].Name) {
+			out[i].AppSlug = out[i].SlugPrefix + out[i].Name
+		}
+	}
 	if projectSlug == "" {
 		return out, nil
 	}
@@ -96,7 +103,14 @@ func AllocateAppSlugs(ctx context.Context, lookup SlugLookup, workloads []reposc
 		if out[i].AppSlug != "" {
 			continue
 		}
-		free, err := bareAppSlugFree(ctx, lookup, out[i].Name, accountSlugs, accountID)
+		// A function app is <project>-<name>, the slug `gregale deploy`
+		// gives it, so a repository adopts the apps a CLI deploy made
+		// (ADR-20261108160000 §1).
+		if out[i].Function != nil {
+			out[i].AppSlug = SuggestedAppSlug(projectSlug, out[i].Name)
+			continue
+		}
+		free, err := bareAppSlugFree(ctx, lookup, out[i].Name, accountSlugs, accountID, projectID)
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +121,7 @@ func AllocateAppSlugs(ctx context.Context, lookup SlugLookup, workloads []reposc
 	return out, nil
 }
 
-func bareAppSlugFree(ctx context.Context, lookup SlugLookup, name string, accountSlugs map[string]state.App, accountID string) (bool, error) {
+func bareAppSlugFree(ctx context.Context, lookup SlugLookup, name string, accountSlugs map[string]state.App, accountID, projectID string) (bool, error) {
 	if !api.ValidAppSlug(name) || api.IsReservedAppSlug(name) {
 		return false, nil
 	}
@@ -119,5 +133,9 @@ func bareAppSlugFree(ctx context.Context, lookup SlugLookup, name string, accoun
 		}
 		holder, held = app, err == nil
 	}
-	return !held || holder.AccountID == accountID && holder.Status == state.AppDeleted, nil
+	// Only this project's own deleted member is kept for a restore; restoring
+	// an app deleted from another project (or from none) brings it back
+	// outside this project, so the plan blocked on a name it could never use
+	// (prod hunt 2026-11-21: a new project's "web" held by an old app).
+	return !held || holder.AccountID == accountID && holder.Status == state.AppDeleted && projectID != "" && holder.ProjectID == projectID, nil
 }

@@ -29,6 +29,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -40,6 +41,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -49,6 +51,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/releasemetrics"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/webhookout"
 )
 
@@ -94,7 +97,7 @@ type Store interface {
 	DailyCostCents(ctx context.Context, accountID, appID string, day time.Time) (int64, error)
 	CountFailedCertIssuancesSince(ctx context.Context, accountID, appID string, since time.Time) (int, error)
 	ListCustomMetrics(ctx context.Context, appID string) ([]state.CustomMetric, error)
-	ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, err error)
+	ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, recipients state.AlertFireRecipients, err error)
 	SetAlertRuleState(ctx context.Context, ruleID string, to state.AlertState, at time.Time) (changed bool, err error)
 	SetAlertRuleLastEvaluated(ctx context.Context, ruleID string, at time.Time) error
 	RecordAlertDelivery(ctx context.Context, d state.AlertDelivery) (state.AlertDelivery, error)
@@ -122,11 +125,10 @@ type Dispatcher interface {
 // that crosses the boundary, and Execute is the only method — the
 // evaluator never calls pkg/safedeploy.Orchestrator directly.
 //
-// Concurrency: the evaluator serialises Execute behind dispatchMu,
-// across the accounts it evaluates in parallel. pkg/safedeploy.ActionDispatcher
-// is concurrency-safe today (its only side-effect is a single HTTP
-// call into apid), but the lock keeps the contract honest if a
-// future fan-out becomes multi-goroutine.
+// Concurrency: Execute must be safe for concurrent use. The evaluator
+// calls it from the accounts it evaluates in parallel, one call at a time
+// per account (ADR-20261109153000). pkg/safedeploy.ActionDispatcher is
+// safe: its only side-effect is a single HTTP call into apid.
 type ActionExecutor interface {
 	Execute(ctx context.Context, rule state.AlertRule, observed float64, at time.Time) error
 }
@@ -169,7 +171,6 @@ type Evaluator struct {
 	identity   func() *age.X25519Identity // nil = meterd can't unseal; skip with warn
 	identities func() []*age.X25519Identity
 	dispatch   Dispatcher
-	dispatchMu *sync.Mutex // serialises ActionExecutor calls (see ActionExecutor)
 	// actionExec (issue #976 / ADR-122 / SAFE-RELEASES-B) is the
 	// in-process action fan-out surface. Nil-coerced at
 	// construction so the evaluator's behaviour is the same on
@@ -201,21 +202,27 @@ type Evaluator struct {
 	// logContextReleased decides, per account, whether fires carry the
 	// ADR-20261022172052 log context; nil means never.
 	logContextReleased func(ctx context.Context, accountID, appID string) bool
+	// spend reads account_spend_eur's month to date (SetSpend); nil reads
+	// the store's compute overage.
+	spend SpendCents
 	// releaseMetrics counts release notice deliveries; nil records nothing.
 	releaseMetrics *releasemetrics.Metrics
 
 	// Per-account evaluation (ADR-20261028101615); see accounts.go.
 	release       func(ctx context.Context, accountID string) RuleRelease
 	ruleOutcome   func(reason string, n int)
+	ruleLimits    RuleLimits // ADR-20261104142830; nil = no plan caps
 	workers       int
 	accountBudget time.Duration
 	resumeMu      sync.Mutex
 	resume        map[string]string // account → rule its next tick starts with
+	// fireRetries are the fires channels did not take (ADR-20261109153000).
+	fireRetries fireRetries
 	// lastPurge is when RunOnce last purged expired deliveries
 	// (ADR-20261029203000); RunOnce runs on one goroutine.
 	lastPurge time.Time
 
-	// anomaly caches ADR-744 baselines per rule; see anomaly.go.
+	// anomaly shares ADR-744 baselines across rules in the current tick.
 	anomaly anomalyState
 }
 
@@ -322,13 +329,12 @@ func NewEvaluator(o EvaluatorOptions) *Evaluator {
 		pagerDuty:  pagerduty.New(o.PagerDutyHTTPClient),
 		identities: o.Identities,
 		dispatch:   o.Dispatcher,
-		dispatchMu: &sync.Mutex{},
 		newSigner:  o.NewSigner,
 		now:        o.Now,
 		log:        o.Log,
 		ops:        o.Ops,
 
-		channels:         o.Channels,
+		channels:         verifiedEmailSender(o.Channels, o.Store),
 		channelOutcome:   o.ChannelOutcome,
 		dashboardBaseURL: o.DashboardBaseURL,
 		releaseMetrics:   o.ReleaseMetrics,
@@ -389,11 +395,28 @@ type Stats struct {
 	// SkippedNotReleased counts rules not evaluated because the account's
 	// plan or capability flags no longer cover them (ADR-20261028101615).
 	SkippedNotReleased int
+	// SkippedOverPlanLimit counts rules past the plan's per-app or
+	// per-account cap, kept from a bigger plan (ADR-20261104142830).
+	SkippedOverPlanLimit int
 	// ResolvesDelivered and ResolvesFailed count resolve events sent to the
 	// webhooks of rules that asked for them (ADR-20261029203000).
 	ResolvesDelivered, ResolvesFailed int
 	// DeliveriesPurged counts deliveries deleted past their retention.
 	DeliveriesPurged int64
+	// ChannelResolvesRetried and ChannelResolvesAbandoned count recovery
+	// notices re-sent to channels that had not taken them, and those given
+	// up after AlertChannelResolveRetryWindow (ADR-20261031144636).
+	ChannelResolvesRetried, ChannelResolvesAbandoned int
+	// ChannelFiresRetried counts fires re-sent to channels that had not
+	// taken them while their rule was still firing (ADR-20261109153000).
+	ChannelFiresRetried int
+	// StoodDown counts rules whose episode ended without them recovering:
+	// disabled, no longer covered, or their app deleted
+	// (ADR-20261104142830). ChannelStandDownsDelivered and
+	// ChannelStandDownsAbandoned count the recovery notices those episodes
+	// (and deleted rules') owed channels: sent, and given up.
+	StoodDown                                              int
+	ChannelStandDownsDelivered, ChannelStandDownsAbandoned int
 }
 
 // add sums the per-rule counters of an account's tick into s; Evaluated and
@@ -410,8 +433,14 @@ func (s *Stats) add(o Stats) {
 	s.ActionSkipped += o.ActionSkipped
 	s.Deferred += o.Deferred
 	s.SkippedNotReleased += o.SkippedNotReleased
+	s.SkippedOverPlanLimit += o.SkippedOverPlanLimit
 	s.ResolvesDelivered += o.ResolvesDelivered
 	s.ResolvesFailed += o.ResolvesFailed
+	s.StoodDown += o.StoodDown
+	s.ChannelResolvesRetried += o.ChannelResolvesRetried
+	s.ChannelResolvesAbandoned += o.ChannelResolvesAbandoned
+	s.ChannelStandDownsDelivered += o.ChannelStandDownsDelivered
+	s.ChannelStandDownsAbandoned += o.ChannelStandDownsAbandoned
 }
 
 // RunOnce walks the enabled alert-rule list once and applies the
@@ -424,8 +453,25 @@ func (s *Stats) add(o Stats) {
 // wires one Evaluator per daemon. Within a tick, accounts are evaluated
 // in parallel and each account's rules in order (accounts.go).
 func (e *Evaluator) RunOnce(ctx context.Context) (Stats, error) {
-	var stats Stats
 	now := e.now()
+	return e.runOnce(ctx, now, now, true)
+}
+
+// RunOnceAt uses the scheduled tick time for anomaly queries. Other alert
+// timing, including cooldowns and notification timestamps, uses the clock.
+func (e *Evaluator) RunOnceAt(ctx context.Context, scheduled time.Time) (Stats, error) {
+	return e.runOnce(ctx, scheduled, e.now(), true)
+}
+
+// RunEvaluationAt evaluates the scheduled window while a separate worker
+// processes channel recoveries. Meterd uses this to keep its evaluation clock
+// independent of notification providers.
+func (e *Evaluator) RunEvaluationAt(ctx context.Context, scheduled time.Time) (Stats, error) {
+	return e.runOnce(ctx, scheduled, e.now(), false)
+}
+
+func (e *Evaluator) runOnce(ctx context.Context, scheduled, now time.Time, sendChannelRecoveries bool) (Stats, error) {
+	var stats Stats
 
 	rules, err := e.store.ListEnabledAlertRules(ctx)
 	if err != nil {
@@ -436,10 +482,23 @@ func (e *Evaluator) RunOnce(ctx context.Context) (Stats, error) {
 		return stats, fmt.Errorf("alerts: list enabled: %w", err)
 	}
 	stats.Evaluated = len(rules)
+	// Resume committed breach notifications within their account's work.
+	// A healthy tick can then settle its incident without blocking other accounts.
+	pending := e.dueDeferredAlertFires(ctx, now, true)
+	e.anomaly.begin(scheduled)
+	webhookStandDowns := e.startWebhookStandDowns(ctx, now)
 
-	for _, account := range e.evalAccounts(ctx, groupByAccount(rules), now) {
+	accounts := groupByAccount(rules, pending)
+	for _, account := range e.evalAccounts(state.WithAlertObservationSchedule(ctx, scheduled), accounts, now) {
 		stats.add(account)
 	}
+	overLimits := make(map[string]bool)
+	for _, account := range accounts {
+		for id := range account.overLimits {
+			overLimits[id] = true
+		}
+	}
+	e.warmAnomalyBaselines(ctx)
 	e.recordRuleOutcomes(stats)
 	if err := ctx.Err(); err != nil {
 		return stats, err
@@ -455,6 +514,14 @@ func (e *Evaluator) RunOnce(ctx context.Context) (Stats, error) {
 		}
 	}
 	stats.ReleaseApprovalNotices = e.deliverReleaseApprovalEvents(ctx, e.now())
+	e.standDownStranded(ctx, e.now(), &stats)
+	if sendChannelRecoveries {
+		stats.add(e.RunChannelRecoveries(ctx))
+	}
+	stats.add(<-webhookStandDowns)
+	dueAt := e.now()
+	e.deliverDeferredAlertFires(ctx, dueAt, &stats, e.dueDeferredAlertFires(ctx, dueAt, false), overLimits)
+	stats.ChannelFiresRetried += e.retryChannelFires(ctx, e.now())
 	stats.DeliveriesPurged = e.purgeDeliveries(ctx, e.now())
 	return stats, nil
 }
@@ -513,6 +580,10 @@ func (e *Evaluator) purgeDeletedRuleEpisodes(ctx context.Context, cutoff time.Ti
 // cancellation — every other failure is observation, not load-
 // bearing for the next tick.
 func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time.Time, stats *Stats) {
+	if rule.ObserveOnly {
+		e.evalObserveOnly(ctx, rule, now, stats)
+		return
+	}
 	var readiness []api.MCPReadinessMonitorStatus
 	if string(rule.Metric) == api.MetricMCPReadinessUnhealthy {
 		ctx, readiness = e.withMCPReadiness(ctx, rule)
@@ -532,8 +603,78 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 	// Reading the value gets AlertObserveBudget (ADR-20261028101615); a
 	// read cut short is degraded like any other failed read.
 	octx, cancel := context.WithTimeout(ctx, api.AlertObserveBudget)
-	observed, comparisonResult, skipReason := e.observe(octx, rule)
+	var observed float64
+	var comparisonResult bool
+	var skipReason string
+	var baseline anomalyBaseline
+	isAnomaly := api.IsAnomalyAlertComparison(string(rule.Comparison))
+	var anomalyEvidence api.AlertAnomalyEvaluation
+	if isAnomaly {
+		result := e.observeAnomaly(octx, rule)
+		observed, comparisonResult, skipReason, baseline = result.value, result.fires, result.skip, result.baseline
+		anomalyEvidence = result.evidence
+	} else {
+		observed, comparisonResult, skipReason = e.observe(octx, rule)
+	}
 	cancel()
+	var recoveryStore state.AlertAnomalyRecoveryStore
+	if isAnomaly {
+		var ok bool
+		recoveryStore, ok = e.store.(state.AlertAnomalyRecoveryStore)
+		if !ok {
+			e.log.Warn("alerts: anomaly recovery storage unavailable", "rule", rule.ID)
+			return
+		}
+		if rule.RecoveryConfirmationChecks == api.AnomalyReplayRecoveryChecks && !comparisonResult &&
+			skipReason == "" && rule.State != state.AlertStateOk {
+			open := rule.State == state.AlertStateFiring
+			if !open {
+				var err error
+				open, err = recoveryStore.AlertRuleEpisodeOpen(ctx, rule.ID)
+				if err != nil {
+					e.log.Warn("alerts: read episode for recovery confirmation", "rule", rule.ID, "err", err)
+					return
+				}
+			}
+			if open {
+				anomalyEvidence = state.ConfirmAlertAnomalyRecovery(rule, anomalyEvidence)
+			}
+		}
+	}
+	var cooldownUntil time.Time
+	if isAnomaly && comparisonResult {
+		cooldownUntil = e.repeatNotificationCooldownUntil(ctx, rule, now)
+		if cooldownUntil.IsZero() {
+			anomalyEvidence = api.AlertAnomalyEvaluation{}
+		} else {
+			anomalyEvidence.Reason = api.AlertAnomalyNotificationCooldown
+			anomalyEvidence.NextNotificationEligibleAt = &cooldownUntil
+		}
+	}
+	anomalyRecorded := false
+	if store, ok := e.store.(state.AlertAnomalyEvaluationStore); isAnomaly && ok {
+		accepted, err := store.RecordAlertAnomalyEvaluation(ctx, rule, now, anomalyEvidence)
+		if err != nil {
+			e.log.Warn("alerts: record anomaly evaluation", "rule", rule.ID, "err", err)
+			if recoveryStore != nil {
+				return
+			}
+		} else if !accepted {
+			return // Superseded by a rule edit or a newer evaluation.
+		} else {
+			anomalyRecorded = true
+		}
+	}
+	if anomalyEvidence.Reason == api.AlertAnomalyRecoveryPending {
+		return
+	}
+	stampEvaluated := func() {
+		if !anomalyRecorded {
+			if err := e.store.SetAlertRuleLastEvaluated(ctx, rule.ID, now); err != nil {
+				e.log.Warn("alerts: stamp last_evaluated_at", "rule", rule.ID, "err", err)
+			}
+		}
+	}
 	if skipReason != "" {
 		switch skipReason {
 		case skipDegraded:
@@ -543,13 +684,17 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 			}
 			e.log.Warn("alerts: eval skipped degraded source",
 				"rule", rule.ID, "metric", string(rule.Metric))
-			if _, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateDegraded, now); err != nil {
-				e.log.Warn("alerts: set state degraded", "rule", rule.ID, "err", err)
+			if !anomalyRecorded {
+				if _, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateDegraded, now); err != nil {
+					e.log.Warn("alerts: set state degraded", "rule", rule.ID, "err", err)
+				}
 			}
 		case skipInsufficient, skipPaused:
 			stats.SkippedInsufficient++
-			if _, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateUnknown, now); err != nil {
-				e.log.Warn("alerts: set state unknown", "rule", rule.ID, "err", err)
+			if !anomalyRecorded {
+				if _, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateUnknown, now); err != nil {
+					e.log.Warn("alerts: set state unknown", "rule", rule.ID, "err", err)
+				}
 			}
 		case skipNoIdentity:
 			stats.SkippedNoIdentity++
@@ -559,10 +704,7 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 		// Stamp last_evaluated_at so the dashboard's "evaluated N
 		// seconds ago" reads true even on a degraded tick. Failures
 		// are warn-logged; we never block the next rule.
-		if err := e.store.SetAlertRuleLastEvaluated(ctx, rule.ID, now); err != nil {
-			e.log.Warn("alerts: stamp last_evaluated_at",
-				"rule", rule.ID, "err", err)
-		}
+		stampEvaluated()
 		return
 	}
 
@@ -575,13 +717,33 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 		if health != nil {
 			e.recoverMCPConnectionHealth(ctx, rule, observed, health, now, stats)
 		}
-		// Healthy tick — comparison false. If we were firing,
-		// flip back to ok and emit audit.resolved.
+		// Healthy tick — comparison false. If an episode was open, flip
+		// back to ok and announce the recovery. The episode stays open
+		// through degraded and unknown reads, so a firing rule that had
+		// one of those before recovering is announced too
+		// (ADR-20261104142830).
 		if rule.State != state.AlertStateOk {
-			changed, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateOk, now)
+			held, ok := e.deferredFireRecipients(ctx, rule.ID, rule.LastFiredAt)
+			if !ok {
+				return
+			}
+			var changed, wasFiring bool
+			var err error
+			var notice *state.AlertWebhookStandDown
+			confirmed := anomalyEvidence.Reason == api.AlertAnomalyRecoveryConfirmed
+			wasFiring = confirmed || e.episodeWasFiring(ctx, rule)
+			if isAnomaly {
+				var delivery *state.AlertAnomalyRecoveryDelivery
+				if wasFiring {
+					delivery = &state.AlertAnomalyRecoveryDelivery{Observed: observed, PagerDuty: true}
+				}
+				changed, notice, err = recoveryStore.ResolveEvaluatedAlertAnomaly(ctx, rule, now, confirmed, delivery)
+			} else {
+				changed, err = e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateOk, now)
+			}
 			if err != nil {
 				e.log.Warn("alerts: set state ok", "rule", rule.ID, "err", err)
-			} else if changed && rule.State == state.AlertStateFiring {
+			} else if changed && wasFiring {
 				if e.audit != nil && !api.IsMCPConnectionHealthMetric(string(rule.Metric)) {
 					e.audit.Emit(ctx, "alert.resolved", &rule.AccountID, map[string]any{
 						"rule_id": rule.ID,
@@ -590,16 +752,19 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 				}
 				// ADR-749: channels hear the recovery so PagerDuty can
 				// close the incident the fire opened.
-				e.notifyChannels(ctx, rule, alertchannels.EventResolve, observed, now)
-				if rule.NotifyResolved && rule.WebhookURL != "" {
-					e.deliverResolve(ctx, rule, observed, now, stats)
+				e.notifyChannels(ctx, rule, alertchannels.EventResolve, observed, now, held.ChannelIDs, nil, isAnomaly)
+				if notice != nil {
+					if store, ok := e.store.(state.AlertWebhookStandDownStore); ok {
+						e.send(ctx, stats, func(stats *Stats) {
+							e.sendWebhookStandDown(ctx, ctx, store, *notice, stats)
+						})
+					}
+				} else if !isAnomaly && rule.NotifyResolved && rule.WebhookURL != "" && held.WebhookURL != rule.WebhookURL {
+					e.deliverResolve(ctx, rule, &observed, "", now, stats)
 				}
 			}
 		}
-		if err := e.store.SetAlertRuleLastEvaluated(ctx, rule.ID, now); err != nil {
-			e.log.Warn("alerts: stamp last_evaluated_at",
-				"rule", rule.ID, "err", err)
-		}
+		stampEvaluated()
 		return
 	}
 
@@ -622,25 +787,20 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 	// the first fire every later tick produced that same key and lost:
 	// each rule fired exactly once and then stayed silent — through a
 	// sustained breach past its cool-down and for every new incident.
-	cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
-	if cooldown <= 0 {
-		cooldown = time.Minute // belt + braces; the schema defaults to >= 1
+	if !isAnomaly {
+		cooldownUntil = e.repeatNotificationCooldownUntil(ctx, rule, now)
 	}
-	if !rule.LastFiredAt.IsZero() && now.Sub(rule.LastFiredAt) < cooldown {
-		// Still breaching inside the cool-down: record the breach even
-		// though the cool-down withholds a delivery. That covers a degraded
-		// read that recovered and a new breach after the rule resolved to
-		// ok, which otherwise read "ok" for a whole incident (production-us
-		// hunt #9, H9-94).
-		if rule.State != state.AlertStateFiring {
+	if !cooldownUntil.IsZero() {
+		// Still breaching inside the cool-down of the open incident: record
+		// the breach even though the cool-down withholds a delivery. That
+		// covers a degraded read that recovered, which otherwise read "ok"
+		// for a whole incident (production-us hunt #9, H9-94).
+		if !isAnomaly && rule.State != state.AlertStateFiring {
 			if _, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateFiring, now); err != nil {
 				e.log.Warn("alerts: restore firing state", "rule", rule.ID, "err", err)
 			}
 		}
-		if err := e.store.SetAlertRuleLastEvaluated(ctx, rule.ID, now); err != nil {
-			e.log.Warn("alerts: stamp last_evaluated_at (cool-down)",
-				"rule", rule.ID, "err", err)
-		}
+		stampEvaluated()
 		return
 	}
 	var previousFire int64
@@ -652,10 +812,7 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 	// Stamp last_evaluated_at up-front so a successful claim still
 	// records "evaluated N seconds ago" if the dispatch path then
 	// fails inside RecordAlertDelivery.
-	if err := e.store.SetAlertRuleLastEvaluated(ctx, rule.ID, now); err != nil {
-		e.log.Warn("alerts: stamp last_evaluated_at (fire)",
-			"rule", rule.ID, "err", err)
-	}
+	stampEvaluated()
 
 	// Marshal the webhook envelope ONCE so the dedupe row carries
 	// the same payload we'll hand to the dispatcher. ClaimAlertFire
@@ -669,7 +826,7 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 	if convergence != nil {
 		paths.mcpConvergence = convergence
 	}
-	extra := e.anomalyPayload(rule, observed)
+	extra := baseline.payload(observed)
 	if lc, ok := e.readLogContext(ctx, rule, e.appSlug(ctx, rule.AppID), e.now()); ok {
 		if extra == nil {
 			extra = map[string]any{}
@@ -682,7 +839,14 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 		return
 	}
 
-	deliveryID, won, err := e.store.ClaimAlertFire(ctx, rule.ID, idempotencyKey, payloadBytes, observed, now)
+	claimCtx := ctx
+	if isAnomaly {
+		claimCtx = state.WithAlertFireEvaluation(ctx, rule, !channelsOff(ctx), e.now().Add(alertNotificationLease))
+	}
+	deliveryID, won, recipients, err := e.store.ClaimAlertFire(claimCtx, rule.ID, idempotencyKey, payloadBytes, observed, now)
+	if errors.Is(err, state.ErrConflict) {
+		return // A rule edit or newer evaluation superseded this fire.
+	}
 	if err != nil {
 		// ErrNotFound is a TOCTOU race (rule deleted between
 		// ListEnabledAlertRules and the claim) — log + skip.
@@ -694,7 +858,7 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 	if !won {
 		// Duplicate inside the cool-down bucket. Silent skip per
 		// the contract at state.Store.ClaimAlertFire.
-		if rule.State == state.AlertStateDegraded {
+		if !isAnomaly && rule.State == state.AlertStateDegraded {
 			if _, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateFiring, now); err != nil {
 				e.log.Warn("alerts: restore firing state", "rule", rule.ID, "err", err)
 			}
@@ -706,68 +870,60 @@ func (e *Evaluator) evalRule(ctx context.Context, rule state.AlertRule, now time
 		e.ops.AlertEvalFiredTotal()()
 	}
 
-	// The alert_deliveries row is now created AND stamped with the
-	// full envelope (payloadBytes + observed + fired_at) by
-	// ClaimAlertFire itself — both PgStore and MemStore insert the
-	// row inside their claim path (parity contract from PR #409
-	// review). ClaimAlertFire returns the new row's UUID so we can
-	// transition it to delivered/failed via
-	// UpdateAlertDeliveryStatus. Previously the evaluator called
-	// RecordAlertDelivery here too, which collided with the row
-	// ClaimAlertFire had just inserted and short-circuited the
-	// dispatch (CI run 30436032609: 'alerts: record delivery' state:
-	// conflict + 'receiver never received a delivery within 11 s').
-	_ = payloadBytes // envelope is already stamped on the row
-
-	// Flip state to firing on a successful claim. ok→firing audit
-	// is emitted AFTER the delivery succeeds (mirrors the resolved
-	// emission pattern — we only audit terminal transitions).
-	if _, err := e.store.SetAlertRuleState(ctx, rule.ID, state.AlertStateFiring, now); err != nil {
-		e.log.Warn("alerts: set state firing", "rule", rule.ID, "err", err)
+	if recipients.Durable {
+		e.dispatchClaimedAlertFire(ctx, rule, recipients, payloadMap, observed, now, stats)
+		e.runAction(ctx, rule, deliveryID, observed, now, stats)
+		return
 	}
 
-	// ADR-749: notification channels receive the fire independently of
-	// the webhook. A channel-only rule (no webhook URL) records its
-	// delivery from the channel outcome and skips the webhook path.
-	attempted, delivered := e.notifyChannels(ctx, rule, alertchannels.EventFire, observed, now)
+	// Use the bindings and handoff decisions from the committed claim.
+	held := recipients.Held
+	attempted, delivered := e.notifyChannels(ctx, rule, alertchannels.EventFire, observed, now, held.ChannelIDs, recipients.Channels, false)
 	if rule.WebhookURL == "" {
+		if delivered == 0 && len(held.ChannelIDs) != 0 {
+			e.runAction(ctx, rule, deliveryID, observed, now, stats)
+			return // The deferred recipients determine the delivery outcome.
+		}
 		result := webhookout.Result{Attempts: 1, StatusCode: http.StatusOK}
 		if delivered == 0 {
 			result.StatusCode = 0
 			result.Err = fmt.Errorf("no notification channel accepted the alert (%d attempted)", attempted)
 		}
-		e.recordResult(ctx, rule, deliveryID, observed, result, now, stats)
-		e.dispatchMu.Lock()
+		_ = e.recordResult(ctx, rule, deliveryID, observed, result, now, stats)
 		e.runAction(ctx, rule, deliveryID, observed, now, stats)
-		e.dispatchMu.Unlock()
+		return
+	}
+	if held.WebhookURL == rule.WebhookURL {
+		e.runAction(ctx, rule, deliveryID, observed, now, stats)
 		return
 	}
 	e.deliverAlert(ctx, rule, deliveryID, observed, payloadMap, now, stats)
 }
-func (e *Evaluator) deliverAlert(ctx context.Context, rule state.AlertRule, deliveryID string, observed float64, payloadMap map[string]any, now time.Time, stats *Stats) {
-	// SAFE-RELEASES-B fan-out: when the rule's action column is
-	// anything other than the 'webhook' default (or empty), route
-	// the same fire to the in-process ActionExecutor. Both paths
-	// are independent — a webhook 5xx never blocks the rollback,
-	// and a rollback failure never blocks the webhook.
-	//
-	// The action runs before the webhook (bug hunt H78): after it, a
-	// receiver that never answered held the rollback for the whole
-	// webhook budget, retries included, and a webhook secret that
-	// failed to open skipped the rollback entirely.
-	//
-	// The action is gated by the cool-down bucket that
-	// ClaimAlertFire enforces: a duplicate inside the cool-down
-	// window already returned at the `if !won` branch.
-	//
-	// Serialised behind dispatchMu because the ActionDispatcher's
-	// Execute path may share connection state with the webhook
-	// dispatcher in the future; today the lock is just
-	// precautionary.
-	e.dispatchMu.Lock()
-	e.runAction(ctx, rule, deliveryID, observed, now, stats)
-	e.dispatchMu.Unlock()
 
+// repeatNotificationCooldownUntil applies only while the same incident is open.
+// A breach after recovery can fire immediately (ADR-20261110090000).
+func (e *Evaluator) repeatNotificationCooldownUntil(ctx context.Context, rule state.AlertRule, now time.Time) time.Time {
+	cooldown := time.Duration(rule.CooldownMinutes) * time.Minute
+	if cooldown <= 0 {
+		cooldown = time.Minute // the schema defaults to at least one minute
+	}
+	until := rule.LastFiredAt.Add(cooldown).UTC()
+	if rule.LastFiredAt.IsZero() || !now.Before(until) || !e.episodeWasFiring(ctx, rule) {
+		return time.Time{}
+	}
+	return until
+}
+
+func (e *Evaluator) deliverAlert(ctx context.Context, rule state.AlertRule, deliveryID string, observed float64, payload map[string]any, now time.Time, stats *Stats) {
+	// The action is once per fire. It runs before the independent webhook
+	// transport so an unresponsive receiver cannot hold it up.
+	e.runAction(ctx, rule, deliveryID, observed, now, stats)
+	e.send(ctx, stats, func(stats *Stats) {
+		e.sendAlertWebhook(ctx, ctx, rule, deliveryID, observed, payload, now, stats)
+	})
+}
+
+func (e *Evaluator) sendAlertWebhook(ctx, sendCtx context.Context, rule state.AlertRule, deliveryID string, observed float64, payloadMap map[string]any, now time.Time, stats *Stats) bool {
 	// Unseal the webhook secret. A nil identity or a namespace
 	// mismatch is a hard skip — we never dispatch without a valid
 	// signature, and we never re-open a future-namespace blob.
@@ -781,20 +937,20 @@ func (e *Evaluator) deliverAlert(ctx context.Context, rule state.AlertRule, deli
 		e.log.Warn("alerts: no host age identity; skipping dispatch",
 			"rule", rule.ID, "name", rule.Name)
 		stats.SkippedNoIdentity++
-		return
+		return false
 	}
 	ns, plaintext, err := secretbox.OpenBytesMulti(openIdents, rule.WebhookSecretSealed)
 	if err != nil {
 		e.log.Warn("alerts: open webhook secret; skipping dispatch",
 			"rule", rule.ID, "err", err)
 		e.recordFailure(ctx, rule, deliveryID, 0, "secret open failed: "+err.Error())
-		return
+		return false
 	}
 	if ns != AlertSecretNamespace && ns != legacyAlertSecretNamespace {
 		e.log.Warn("alerts: webhook secret namespace mismatch; skipping dispatch",
 			"rule", rule.ID, "got_namespace", ns, "want", AlertSecretNamespace)
 		e.recordFailure(ctx, rule, deliveryID, 0, "namespace mismatch: "+ns)
-		return
+		return false
 	}
 
 	// Build the webhook Event. The Dispatcher's header set pins
@@ -817,21 +973,13 @@ func (e *Evaluator) deliverAlert(ctx context.Context, rule state.AlertRule, deli
 		}
 	}
 
-	// The delivery, retries included, gets AlertWebhookBudget
-	// (ADR-20261028101615): an unresponsive receiver costs its own
-	// account's evaluation that long, never every account's. Accounts are
-	// evaluated in parallel, so deliveries are not serialised;
-	// webhookout.Dispatcher only reads its options while dispatching.
-	// Recording the result uses the tick's context, so a delivery cut
-	// short is still recorded as failed.
-	dctx, cancel := context.WithTimeout(ctx, api.AlertWebhookBudget)
-	result := e.dispatch.Dispatch(dctx, webhookout.Target{
-		URL:    rule.WebhookURL,
-		Signer: e.newSigner(plaintext),
-	}, evt)
+	dctx, cancel := context.WithTimeout(sendCtx, api.AlertWebhookBudget)
+	result := e.dispatch.Dispatch(dctx, webhookout.Target{URL: rule.WebhookURL, Signer: e.newSigner(plaintext)}, evt)
 	cancel()
-
-	e.recordResult(ctx, rule, deliveryID, observed, result, now, stats)
+	// A timed-out transport still leaves a delivery outcome to persist.
+	writeCtx, cancelWrite := context.WithTimeout(ctx, alertDeliveryWriteBudget)
+	defer cancelWrite()
+	return e.recordResult(writeCtx, rule, deliveryID, observed, result, now, stats) == nil
 }
 
 // openIdentities returns the host identities that open webhook secrets,
@@ -851,43 +999,56 @@ func (e *Evaluator) openIdentities() []*age.X25519Identity {
 	return idents
 }
 
-// deliverResolve sends a recovered rule's webhook a signed resolve event, for
-// rules that asked for one (ADR-20261029203000). A resolve is not a fire: it
-// takes no delivery-ledger row and runs no action, and a failure is logged and
-// counted, never retried on a later tick.
-func (e *Evaluator) deliverResolve(ctx context.Context, rule state.AlertRule, observed float64, now time.Time, stats *Stats) {
+// deliverResolve sends an opted-in webhook its signed recovery or stand-down.
+// A recovery has no delivery-ledger row and runs no rule action.
+func (e *Evaluator) deliverResolve(ctx context.Context, rule state.AlertRule, observed *float64, reason string, now time.Time, stats *Stats) {
+	e.send(ctx, stats, func(stats *Stats) {
+		e.sendResolve(ctx, rule, observed, reason, uuid.NewString(), now, now, stats)
+	})
+}
+
+func (e *Evaluator) sendResolve(ctx context.Context, rule state.AlertRule, observed *float64, reason, eventID string, resolvedAt, sentAt time.Time, stats *Stats) bool {
 	idents := e.openIdentities()
 	if len(idents) == 0 {
 		stats.SkippedNoIdentity++
-		return
+		return false
 	}
 	ns, plaintext, err := secretbox.OpenBytesMulti(idents, rule.WebhookSecretSealed)
 	if err != nil || ns != AlertSecretNamespace && ns != legacyAlertSecretNamespace {
 		e.log.Warn("alerts: open webhook secret for a resolve; skipping it", "rule", rule.ID, "namespace", ns, "err", err)
 		stats.ResolvesFailed++
-		return
+		return false
 	}
+	payload := map[string]any{
+		"event": eventResolve, "rule_id": rule.ID, "rule_name": rule.Name,
+		"metric": string(rule.Metric), "comparison": string(rule.Comparison), "threshold": rule.Threshold,
+		"observed": observed, "window": string(rule.WindowSpec), "resolved_at": resolvedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if reason != "" {
+		payload["reason"] = reason
+	}
+	if rule.EnvironmentScope != "" {
+		payload["environment_scope"] = rule.EnvironmentScope
+	}
+	addEnvironment(payload, rule)
 	evt := webhookout.Event{
-		ID:         uuid.NewString(),
-		OccurredAt: now,
+		ID:         eventID,
+		OccurredAt: sentAt,
 		Rule:       rule.Name,
 		RuleName:   rule.Name,
 		AppID:      rule.AppID,
-		Payload: map[string]any{
-			"event": eventResolve, "rule_id": rule.ID, "rule_name": rule.Name,
-			"metric": string(rule.Metric), "comparison": string(rule.Comparison), "threshold": rule.Threshold,
-			"observed": observed, "window": string(rule.WindowSpec), "resolved_at": now.UTC().Format(time.RFC3339Nano),
-		},
+		Payload:    payload,
 	}
 	dctx, cancel := context.WithTimeout(ctx, api.AlertWebhookBudget)
+	defer cancel()
 	result := e.dispatch.Dispatch(dctx, webhookout.Target{URL: rule.WebhookURL, Signer: e.newSigner(plaintext)}, evt)
-	cancel()
 	if result.Err != nil {
 		e.log.Warn("alerts: resolve webhook not delivered", "rule", rule.ID, "status", result.StatusCode, "attempts", result.Attempts, "err", result.Err)
 		stats.ResolvesFailed++
-		return
+		return false
 	}
 	stats.ResolvesDelivered++
+	return true
 }
 
 // runAction is the SAFE-RELEASES-B fan-out (issue #976 / ADR-122).
@@ -903,7 +1064,7 @@ func (e *Evaluator) runAction(ctx context.Context, rule state.AlertRule, fireID 
 	action := rule.Action
 	// Empty string and the explicit 'webhook' default are the
 	// legacy path — ActionExecutor is not consulted.
-	if action == "" || action == state.AlertActionWebhook {
+	if action == "" || action == state.AlertActionWebhook || rule.EnvironmentScope != "" {
 		return
 	}
 	if api.IsEdgeSecurityAlertMetric(string(rule.Metric)) {
@@ -999,14 +1160,14 @@ const (
 // threshold verdict, skipReason is a fail-closed "we can't even
 // fetch" signal.
 func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64, bool, string) {
+	if rule.EnvironmentID != "" {
+		return e.observeEnvironment(ctx, rule)
+	}
 	if string(rule.Metric) == api.MetricMCPReadinessUnhealthy {
 		return e.observeMCPReadiness(ctx, rule)
 	}
 	if api.IsMCPProtocolMetric(string(rule.Metric)) {
 		return e.observeMCPProtocol(ctx, rule)
-	}
-	if api.IsAnomalyAlertComparison(string(rule.Comparison)) {
-		return e.observeAnomaly(ctx, rule)
 	}
 	if api.IsMCPConnectionHealthMetric(string(rule.Metric)) {
 		return e.observeMCPConnectionHealth(ctx, rule)
@@ -1058,7 +1219,12 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		return e.observeRouteInsights(ctx, rule)
 	case state.AlertMetricRouteMonitorIncidents, state.AlertMetricRouteHealthHolds:
 		return e.observeRouteAlert(ctx, rule)
+	case state.AlertMetricAIBudgetAlerts:
+		return e.observeAIBudgetAlerts(ctx, rule)
 	case state.AlertMetricFailedInvocs:
+		if rule.CronID != "" {
+			return e.observeCronFailures(ctx, rule)
+		}
 		// Postgres-backed. No Prometheus dependency; the
 		// per-rule source filter expands "any" to every alertable
 		// InvocationSource values that ship today.
@@ -1071,13 +1237,21 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 			// stays bounded.
 			return e.summariseFailed(ctx, rule, since)
 		}
-		n, err := e.store.CountFailedInvocationsSince(ctx, rule.AccountID, rule.AppID, state.InvocationSource(source), since)
+		n, err := e.countProductionFailures(ctx, rule, state.InvocationSource(source), since)
 		if err != nil {
 			e.log.Warn("alerts: count failed invocations",
 				"rule", rule.ID, "err", err)
 			return 0, false, skipDegraded
 		}
 		return float64(n), compareFloat(float64(n), rule.Comparison, rule.Threshold), ""
+	case state.AlertMetricOOMKills:
+		return e.observeOOMKills(ctx, rule)
+	case state.AlertMetricBootFailures, state.AlertMetricJobFailures:
+		return e.observeFailureCount(ctx, rule)
+	case state.AlertMetricCronMissedRuns:
+		return e.observeCronMissedRuns(ctx, rule)
+	case state.AlertMetricCacheMemoryUsedPct, state.AlertMetricCacheEvictedKeys, state.AlertMetricCacheResets:
+		return e.observeCache(ctx, rule)
 	case state.AlertMetricFailedDeployments:
 		// Postgres-backed. Issue #1233 / ADR-123.
 		// Walks the deployments table per migration 00349.
@@ -1114,7 +1288,7 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		// near money fail review" — observed is int64 cents,
 		// compareCents rounds the threshold to cents at the
 		// seam so the comparison is integer-aligned end-to-end.
-		cents, err := e.store.MTDSpendEurCents(ctx, rule.AccountID)
+		cents, err := e.monthSpendCents(ctx, rule.AccountID)
 		if err != nil {
 			e.log.Warn("alerts: mtd spend query",
 				"rule", rule.ID, "err", err)
@@ -1295,8 +1469,126 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		if appmetrics.IsDegradedSource(source) {
 			return 0, false, skipDegraded
 		}
-		return observed, compareFloat(observed, rule.Comparison, rule.Threshold), ""
+		breached := compareFloat(observed, rule.Comparison, rule.Threshold)
+		if breached && ratioMetric(rule.Metric) {
+			// A share or percentile of a handful of requests is not
+			// evidence (ADR-20261109153000): one failed wake out of three
+			// requests is a 33% error rate.
+			requests, src := appmetrics.FetchAlertMetric(ctx, e.promQL, e.log, rule.AppID, string(rule.WindowSpec), "request_count")
+			if src != appmetrics.SourcePrometheus {
+				return 0, false, skipDegraded
+			}
+			if requests < api.AlertRatioMinRequests {
+				return observed, false, skipInsufficient
+			}
+		}
+		return observed, breached, ""
 	}
+}
+
+// ratioMetric reports a metric that is a share or a percentile of the
+// window's requests, which a minimum request count guards.
+func ratioMetric(m state.AlertMetric) bool {
+	switch string(m) {
+	case "error_rate_pct", "cold_start_pct", "latency_p50_ms", "latency_p95_ms", "latency_p99_ms":
+		return true
+	}
+	return false
+}
+
+// observeOOMKills counts the app's OOM kills within the rule window from the
+// workload events vmmd records (ADR-121 amendment). The store reads them only
+// when it implements state.WorkloadOOMKillLister; one without it degrades the
+// rule instead of reporting zero kills.
+func (e *Evaluator) observeOOMKills(ctx context.Context, rule state.AlertRule) (float64, bool, string) {
+	lister, ok := e.store.(state.WorkloadOOMKillLister)
+	if !ok || rule.AppID == "" {
+		return 0, false, skipDegraded
+	}
+	now := e.now()
+	rows, err := lister.ListAppWorkloadOOMKills(ctx, sqlc.ListAppWorkloadOOMKillsParams{
+		Since:    pgtype.Timestamptz{Time: e.windowStart(rule.WindowSpec, now), Valid: true},
+		Until:    pgtype.Timestamptz{Time: now, Valid: true},
+		AppID:    rule.AppID,
+		RowLimit: 1,
+	})
+	if err != nil {
+		e.log.Warn("alerts: count OOM kills", "rule", rule.ID, "err", err)
+		return 0, false, skipDegraded
+	}
+	n := 0.0
+	if len(rows) > 0 {
+		n = float64(rows[0].Total)
+	}
+	return n, compareFloat(n, rule.Comparison, rule.Threshold), ""
+}
+
+// observeCache reads a managed cache's usage samples in the rule window
+// (ADR-20261116192126 amendment 2). No samples means nobody used the cache,
+// which observes zero; a store without samples degrades the rule.
+func (e *Evaluator) observeCache(ctx context.Context, rule state.AlertRule) (float64, bool, string) {
+	stats, ok := e.store.(state.ManagedValkeyStatsStore)
+	if !ok || rule.AppID == "" {
+		return 0, false, skipDegraded
+	}
+	now := e.now()
+	window, err := stats.ManagedValkeyCacheWindowStats(ctx, rule.AppID, e.windowStart(rule.WindowSpec, now), now)
+	if err != nil {
+		e.log.Warn("alerts: read cache samples", "rule", rule.ID, "err", err)
+		return 0, false, skipDegraded
+	}
+	// No samples means no client used the cache in the window: nothing was
+	// evicted or reset, but nothing was measured either, so a below-threshold
+	// rule must not read that as zero.
+	if window.Samples == 0 && (rule.Comparison == state.AlertLt || rule.Comparison == state.AlertLte) {
+		return 0, false, skipInsufficient
+	}
+	var n float64
+	switch rule.Metric {
+	case state.AlertMetricCacheMemoryUsedPct:
+		n = window.MaxUsedPct
+	case state.AlertMetricCacheEvictedKeys:
+		n = float64(window.EvictedKeys)
+	default:
+		n = float64(window.Resets)
+	}
+	return n, compareFloat(n, rule.Comparison, rule.Threshold), ""
+}
+
+// observeFailureCount counts the app's failed boots (boot_failures) or the
+// account's failed and dead-lettered job runs (job_failures) within the rule
+// window. A store without state.FailureAlertCounter, or a boot rule without
+// an app, degrades the rule instead of reporting zero failures.
+func (e *Evaluator) observeFailureCount(ctx context.Context, rule state.AlertRule) (float64, bool, string) {
+	counter, ok := e.store.(state.FailureAlertCounter)
+	if !ok {
+		return 0, false, skipDegraded
+	}
+	now := e.now()
+	since := e.windowStart(rule.WindowSpec, now)
+	var (
+		n   int64
+		err error
+	)
+	switch rule.Metric {
+	case state.AlertMetricBootFailures:
+		if rule.AppID == "" {
+			return 0, false, skipDegraded
+		}
+		n, err = counter.CountAppBootFailures(ctx, rule.AppID, since, now)
+	case state.AlertMetricJobFailures:
+		if !e.failureFilterTargetLive(ctx, rule) {
+			return 0, false, skipDegraded
+		}
+		n, err = counter.CountAccountFailedJobRuns(ctx, rule.AccountID, rule.JobName, since, now)
+	default:
+		return 0, false, skipDegraded
+	}
+	if err != nil {
+		e.log.Warn("alerts: count failures", "rule", rule.ID, "metric", rule.Metric, "err", err)
+		return 0, false, skipDegraded
+	}
+	return float64(n), compareFloat(float64(n), rule.Comparison, rule.Threshold), ""
 }
 
 // summariseFailed walks every alertable InvocationSource value and sums
@@ -1313,7 +1605,7 @@ func (e *Evaluator) summariseFailed(ctx context.Context, rule state.AlertRule, s
 		state.InvocationCron,
 		state.InvocationInboundWebhook,
 	} {
-		n, err := e.store.CountFailedInvocationsSince(ctx, rule.AccountID, rule.AppID, src, since)
+		n, err := e.countProductionFailures(ctx, rule, src, since)
 		if err != nil {
 			e.log.Warn("alerts: count failed invocations (any)",
 				"rule", rule.ID, "source", src, "err", err)
@@ -1418,7 +1710,7 @@ type investigationPaths struct {
 	appID            string
 	workflowRuns     string
 	workflowDeadRuns string
-	automations      string
+	storedWorkflows  string
 }
 
 func (e *Evaluator) investigationPaths(ctx context.Context, rule state.AlertRule) investigationPaths {
@@ -1435,7 +1727,7 @@ func (e *Evaluator) investigationPaths(ctx context.Context, rule state.AlertRule
 	}
 	slug, rng := url.PathEscape(app.Slug), url.QueryEscape(string(rule.WindowSpec))
 	if workflow {
-		paths := investigationPaths{appID: app.ID, automations: "/v1/apps/" + slug + "/automations"}
+		paths := investigationPaths{appID: app.ID, storedWorkflows: "/v1/apps/" + slug + "/workflows/stored"}
 		paths.workflowRuns = "/v1/apps/" + slug + "/workflows/runs"
 		if rule.Metric == state.AlertMetricWorkflowFailures {
 			paths.workflowDeadRuns = paths.workflowRuns + "?status=dead"
@@ -1479,10 +1771,14 @@ func buildPayload(rule state.AlertRule, observed float64, paths investigationPat
 		"window":     string(rule.WindowSpec),
 		"fired_at":   time.Now().UTC().Format(time.RFC3339Nano),
 	}
+	if rule.EnvironmentScope != "" {
+		m["environment_scope"] = rule.EnvironmentScope
+	}
 	if api.IsMCPProtocolMetric(string(rule.Metric)) {
 		m["app_id"] = rule.AppID
 		m["mcp_protocol"] = map[string]any{"min_calls": rule.MCPMinCalls, "for_minutes": rule.MCPForMinutes, "source": "starter_reported", "sample_interval_seconds": 30}
 	}
+	addEnvironment(m, rule)
 	if rule.EventSubscriptionID != "" {
 		m["event_subscription_id"] = rule.EventSubscriptionID
 	}
@@ -1491,6 +1787,9 @@ func buildPayload(rule state.AlertRule, observed float64, paths investigationPat
 	}
 	if rule.CustomMetricName != "" {
 		m["custom_metric_name"] = rule.CustomMetricName
+		if len(rule.CustomMetricLabels) > 0 {
+			m["custom_metric_labels"] = rule.CustomMetricLabels
+		}
 	}
 	if rule.LogQuery != "" {
 		m["log_query"] = rule.LogQuery
@@ -1511,7 +1810,7 @@ func buildPayload(rule state.AlertRule, observed float64, paths investigationPat
 	if paths.workflowRuns != "" {
 		m["app_id"] = paths.appID
 		m["workflow_runs_path"] = paths.workflowRuns
-		m["automations_path"] = paths.automations
+		m["stored_workflows_path"] = paths.storedWorkflows
 		if paths.workflowDeadRuns != "" {
 			m["workflow_dead_runs_path"] = paths.workflowDeadRuns
 		}
@@ -1558,9 +1857,27 @@ func buildPayload(rule state.AlertRule, observed float64, paths investigationPat
 // recordResult closes the loop: UpdateAlertDeliveryStatus stamps the
 // final status + attempt count + last error onto the dedupe row
 // already inserted by ClaimAlertFire + RecordAlertDelivery. On a
+// deliveryFailureText explains a failed delivery. A receiver that kept
+// answering an error status until the delivery budget ran out read
+// "http 500: context deadline exceeded", as if the receiver had timed out
+// (ADR-20261110090000).
+func deliveryFailureText(result webhookout.Result) string {
+	switch {
+	case result.Err != nil && errors.Is(result.Err, context.DeadlineExceeded) && result.StatusCode > 0:
+		return fmt.Sprintf("receiver answered HTTP %d; retries stopped when the %s delivery budget ran out", result.StatusCode, api.AlertWebhookBudget)
+	case result.Err != nil && errors.Is(result.Err, context.DeadlineExceeded):
+		return fmt.Sprintf("receiver did not answer within the %s delivery budget", api.AlertWebhookBudget)
+	case result.Err != nil:
+		return result.Err.Error()
+	case result.StatusCode > 0:
+		return fmt.Sprintf("receiver answered HTTP %d", result.StatusCode)
+	}
+	return "unknown dispatch failure"
+}
+
 // successful delivery the alert.delivered audit is emitted; on a
 // failure, alert.failed.
-func (e *Evaluator) recordResult(ctx context.Context, rule state.AlertRule, deliveryID string, observed float64, result webhookout.Result, now time.Time, stats *Stats) {
+func (e *Evaluator) recordResult(ctx context.Context, rule state.AlertRule, deliveryID string, observed float64, result webhookout.Result, now time.Time, stats *Stats) error {
 	status := state.AlertDeliveryFailed
 	lastErr := ""
 	deliveredAt := (*time.Time)(nil)
@@ -1570,26 +1887,29 @@ func (e *Evaluator) recordResult(ctx context.Context, rule state.AlertRule, deli
 		if e.ops != nil {
 			e.ops.AlertDeliveryAttemptsTotal(AlertOutcomeDelivered)()
 		}
-		deliveredAt = &now
+		// When the receiver accepted it, not when the rule fired: the two
+		// differ by the delivery's retries (ADR-20261110090000).
+		at := e.now()
+		deliveredAt = &at
 	} else {
 		stats.Failed++
 		if e.ops != nil {
 			e.ops.AlertDeliveryAttemptsTotal(AlertOutcomeFailed)()
 		}
-		if result.Err != nil {
-			lastErr = result.Err.Error()
-		}
-		if lastErr == "" {
-			lastErr = "unknown dispatch failure"
-		}
+		lastErr = deliveryFailureText(result)
 	}
 
 	if err := e.store.UpdateAlertDeliveryStatus(ctx, deliveryID, status, result.Attempts, result.StatusCode, lastErr, deliveredAt); err != nil {
 		e.log.Warn("alerts: update delivery status",
 			"rule", rule.ID, "delivery_id", deliveryID, "err", err)
-		return
+		return err
 	}
 
+	e.auditDeliveryResult(ctx, rule, deliveryID, observed, result, status)
+	return nil
+}
+
+func (e *Evaluator) auditDeliveryResult(ctx context.Context, rule state.AlertRule, deliveryID string, observed float64, result webhookout.Result, status state.AlertDeliveryStatus) {
 	if e.audit != nil {
 		kind := "alert.delivered"
 		if status != state.AlertDeliveryDelivered {

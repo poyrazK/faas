@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 )
 
 // Expiring review handles. Durable remote grants can retain them on restart.
@@ -20,8 +22,9 @@ const releasePlanTTL = 15 * time.Minute
 const maxReleasePlans = 256
 
 type releasePlan struct {
-	Operation               *operationPlan        `json:"operation,omitempty"`
-	Regression              *regressionActionPlan `json:"regression_triage,omitempty"`
+	Operation               *operationPlan                            `json:"operation,omitempty"`
+	PostgresCapacity        *postgresdiagnosis.RolloutCapacityPreview `json:"postgres_capacity,omitempty"`
+	Regression              *regressionActionPlan                     `json:"regression_triage,omitempty"`
 	regressionResult        *api.DebugRegressionReview
 	Budgets                 *routeBudgetPlan `json:"route_budgets,omitempty"`
 	budgetResult            *api.EnvironmentRouteBudgets
@@ -54,25 +57,35 @@ type releasePlan struct {
 	LocalSource             *localSourcePlan                   `json:"local_source,omitempty"`
 	EnvChange               *envChangePlan                     `json:"env_change,omitempty"`
 	Provision               *provisionPlan                     `json:"provision,omitempty"`
-	localReceipt            any
-	failure                 *planFailure
-	configReceipt           *api.EnvBatchResponse
-	localInFlight           bool
-	appHash                 [32]byte
-	latestID                string
-	attempted               bool
-	result                  *api.DeploymentResponse
-	promoted                *api.DeploymentResponse
-	promotionAttempted      bool
-	review                  *api.AppReleaseReview
+	// AgentBudget is what the change would cost the calling agent and
+	// whether a person would be asked first (ADR-20261111114059,
+	// amendment 2026-11-13); absent for credentials no budget limits.
+	AgentBudget        *api.AgentBudgetPreview `json:"agent_budget,omitempty"`
+	localReceipt       any
+	failure            *planFailure
+	configReceipt      *api.EnvBatchResponse
+	localInFlight      bool
+	uploadApproval     *pendingUploadApproval
+	appHash            [32]byte
+	latestID           string
+	attempted          bool
+	result             *api.DeploymentResponse
+	promoted           *api.DeploymentResponse
+	promotionAttempted bool
+	review             *api.AppReleaseReview
+	resourcePlan       api.Plan
+	// budgeted: the credential pays from an agent budget, so a priced
+	// change is previewed. Not persisted.
+	budgeted bool
 }
 
 type planDeployArgs struct {
-	App         string `json:"app" jsonschema:"Existing Gregale app slug"`
-	Image       string `json:"image" jsonschema:"Immutable OCI image reference ending in @sha256:<64 lowercase hex digits>"`
-	Reason      string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	App             string `json:"app" jsonschema:"Existing Gregale app slug"`
+	Image           string `json:"image" jsonschema:"Immutable OCI image reference ending in @sha256:<64 lowercase hex digits>"`
+	Reason          string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
+	Project         string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
+	Environment     string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	PostgresPoolMax *int64 `json:"postgres_pool_max,omitempty" jsonschema:"Total PostgreSQL connections per candidate replica per bound database (1–1000). Optional advisory rollout assumption. Requires managed PostgreSQL read access."`
 }
 
 type planRollbackArgs struct {
@@ -96,14 +109,15 @@ type waitArgs struct {
 func registerReleases(s *mcp.Server, m *management) {
 	registerWorkloadRollouts(s, m)
 	register(s, m, "gregale_plan_source_deploy", "Review a connected GitHub source deployment. Resolve a branch once to an exact commit, pin repository/installation identities and target configuration, then apply with gregale_apply_deploy at zero traffic for request mode. For service/worker specify rollout_mode and apply with gregale_apply_workload_rollout; activation follows native handoff/consumer replacement after build. Repository configuration declarations are not imported.", m.planSourceDeploy)
-	register(s, m, "gregale_plan_deploy", "Preview an immutable image deployment in the default or an explicitly selected named project environment. Plan pins account, environment identity, configuration revision and current release for 15 minutes. Apply stages at zero traffic; promotion is separate.", m.planDeploy)
+	register(s, m, "gregale_plan_deploy", "Preview an immutable image deployment in the default or an explicitly selected named project environment. Plan pins account, environment identity, configuration revision and current release for 15 minutes. With managed PostgreSQL read access, postgres_pool_max estimates additional rollout connections. Apply stages at zero traffic; promotion is separate.", m.planDeploy)
 	register(s, m, "gregale_plan_rollback", "Preview a checked rollback to an exact retained release. Apply requires writes enabled and unchanged current release; Gregale enforces integrity and binding checks.", m.planRollback)
 	register(s, m, "gregale_wait_deployment", "Wait up to 45 seconds for a deployment to settle; a timeout returns pending, so poll the same ID. A live revision at 0% traffic is staged, not serving. Service and worker releases stay pending until their handoff finishes.", m.waitDeployment)
+	registerPromotionPlans(s, m)
 	if !m.opts.AllowWrites {
 		return
 	}
 	registerTool(s, m, "gregale_apply_deploy", "Apply a reviewed deploy plan, creating an idempotent zero-traffic revision. This can incur build/runtime costs. Use wait, then explicit promotion. Retry with the same plan ID after ambiguous errors.", false, m.applyDeploy)
-	registerTool(s, m, "gregale_promote_deployment", "Send 100% traffic to the staged revision from a reviewed deploy plan, only if the original serving release still owns traffic in the selected scope. Protected named targets require an approved environment promotion. This changes serving traffic; server-side release gates remain enforced.", false, m.promoteDeployment)
+	registerTool(s, m, "gregale_promote_deployment", "Send 100% traffic to the staged revision from a reviewed deploy plan or gregale_plan_promotion plan, only if the original serving release still owns traffic in the selected scope. Protected named targets require an approved environment promotion. This changes serving traffic; server-side release gates remain enforced.", false, m.promoteDeployment)
 	registerTool(s, m, "gregale_apply_rollback", "Apply a reviewed rollback plan with an atomic current-release guard and stable idempotency key. This changes production traffic and may create an asynchronous rollback operation.", false, m.applyRollback)
 }
 
@@ -126,12 +140,33 @@ func (m *management) planDeploy(ctx context.Context, args planDeployArgs) (any, 
 	if len(args.Image) > 512 || !immutableImage.MatchString(args.Image) {
 		return nil, invalid("invalid_argument", "image must be a digest-pinned OCI reference; tags, credentials, local paths, and mutable branches are not accepted")
 	}
+	var poolMax int64
+	if args.PostgresPoolMax != nil {
+		poolMax = *args.PostgresPoolMax
+		if poolMax < 1 || poolMax > api.PostgresPoolMaxAccepted {
+			return nil, invalid("invalid_argument", fmt.Sprintf("postgres_pool_max must be between 1 and %d", api.PostgresPoolMaxAccepted))
+		}
+	}
 	p, err := m.captureScopedPlan(ctx, args.App, args.Project, args.Environment, args.Reason, "deploy")
 	if err != nil {
 		return nil, err
 	}
 	p.Image, p.TrafficEffect = args.Image, "Stage a new revision at 0% traffic. Explicit promotion sends 100% to it only if the original serving release is unchanged."
-	return m.savePlan(p)
+	var capacity *postgresdiagnosis.RolloutCapacityPreview
+	if m.hasCapability(api.ScopeManagedPostgresRead) && m.appIDAllowed(p.AppID) && p.ExpectedCurrentID != "" {
+		target := postgresdiagnosis.IncidentTarget{App: p.App, AppID: p.AppID, Scope: p.Scope, ProjectID: p.ProjectID, EnvironmentID: p.EnvironmentID, Organization: m.client.ProjectOrganization()}
+		candidate := postgresdiagnosis.NewRolloutCandidate(args.Image, "", "")
+		capacity = postgresdiagnosis.ReadRolloutCapacity(ctx, m.client, target, p.review, candidate, poolMax)
+	}
+	saved, err := m.savePlan(p)
+	if err != nil || capacity == nil {
+		return saved, err
+	}
+	// Attach the expiring evidence to the review response only.
+	limitPostgresCapacityResponse(&capacity.CapacityFindings)
+	review := saved.(releasePlan)
+	review.PostgresCapacity = capacity
+	return review, nil
 }
 
 func (m *management) planRollback(ctx context.Context, args planRollbackArgs) (any, error) {
@@ -329,6 +364,10 @@ func (m *management) applyDeploy(ctx context.Context, args applyArgs) (any, erro
 			return nil, err
 		}
 	}
+	writeCtx, err := m.prepareDeploymentSubmission(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	p.attempted = true // Ambiguous retries must reuse the same key and payload.
 	if err := m.persistPlans(); err != nil {
 		return nil, err
@@ -340,9 +379,9 @@ func (m *management) applyDeploy(ctx context.Context, args applyArgs) (any, erro
 	}
 	var d api.DeploymentResponse
 	if p.Source != nil {
-		d, err = m.stageSourcePlan(ctx, p)
+		d, err = m.stageSourcePlan(writeCtx, p)
 	} else {
-		d, err = m.client.Deploy(api.ContextWithIdempotencyKey(ctx, "mcp-deploy-"+p.ID), p.App, request)
+		d, err = m.client.Deploy(api.ContextWithIdempotencyKey(writeCtx, "mcp-deploy-"+p.ID), p.App, request)
 	}
 	if err != nil {
 		return nil, err
@@ -424,11 +463,15 @@ func (m *management) promoteDeployment(ctx context.Context, args applyArgs) (any
 	if d.AppID != p.AppID || normalizedScope(d.Scope) != p.Scope || d.Status != "live" {
 		return nil, invalid("not_ready", "the planned revision is not live in the expected app and scope")
 	}
+	writeCtx, err := m.preparePromotionOutcome(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	p.promotionAttempted = true
 	if err := m.persistPlans(); err != nil {
 		return nil, err
 	}
-	writeCtx := api.ContextWithIdempotencyKey(ctx, "mcp-promote-"+p.ID)
+	writeCtx = api.ContextWithIdempotencyKey(writeCtx, "mcp-promote-"+p.ID)
 	if p.EnvironmentID != "" {
 		d, err = m.client.PatchDeploymentTrafficReviewed(writeCtx, d.ID, p.ExpectedCurrentID, *p.result.StagedReview)
 	} else {
@@ -459,11 +502,15 @@ func (m *management) applyRollback(ctx context.Context, args applyArgs) (any, er
 			return nil, err
 		}
 	}
+	ctx, err = m.prepareRollbackOutcome(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	p.attempted = true
 	if err := m.persistPlans(); err != nil {
 		return nil, err
 	}
-	d, err := m.client.CheckedRollback(api.ContextWithIdempotencyKey(ctx, "mcp-rollback-"+p.ID), p.App, api.RollbackRequest{ExpectedCurrentDeploymentID: &p.ExpectedCurrentID, TargetDeploymentID: &p.TargetDeploymentID, Reason: p.Reason})
+	d, err := m.client.CheckedRollback(api.ContextWithIdempotencyKey(ctx, "mcp-rollback-"+p.ID), p.App, rollbackRequest(p))
 	if err != nil {
 		return nil, err
 	}

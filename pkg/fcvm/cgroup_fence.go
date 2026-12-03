@@ -54,9 +54,54 @@ type CgroupFenceRepairReport struct {
 
 func vmCgroupParent(l Lease) string {
 	if l.IsBuilder {
-		return BuilderCgroupParent
+		return builderCgroupParent(l)
 	}
-	return ParentCgroupFor(l.Plan)
+	return tenantCgroupParent(l)
+}
+
+// builderCgroupParent is faas-cp-build.slice, or faas-borrowed.slice for a
+// builder on a borrowed slot (ADR-20261118154632). A lease rebuilt from a
+// journal record carries no parent, so it finds a borrowed builder's scope
+// on disk, as tenantCgroupParent does for flat tenants.
+func builderCgroupParent(l Lease) string {
+	if l.cgroupParent == BorrowedBuilderCgroupParent {
+		return BorrowedBuilderCgroupParent
+	}
+	if l.cgroupParent == "" && cgroupScopeExists(BorrowedBuilderCgroupParent, l.Instance) && !cgroupScopeExists(BuilderCgroupParent, l.Instance) {
+		return BorrowedBuilderCgroupParent
+	}
+	return BuilderCgroupParent
+}
+
+// BorrowedBuilder reports whether l is a builder VM on a borrowed builder
+// slot (ADR-20261118154632).
+func (l Lease) BorrowedBuilder() bool {
+	return l.IsBuilder && builderCgroupParent(l) == BorrowedBuilderCgroupParent
+}
+
+// tenantCgroupParent is the parent cgroup of a tenant (non-builder) VM: the
+// one it was launched under (Lease.cgroupParent). A lease rebuilt from a
+// record (adoption, quarantine cleanup) has none, so it is the flat tenant
+// slice when only that holds the VM's scope, else the plan's sub-slice
+// (ADR-20261109172421 step 6.5).
+func tenantCgroupParent(l Lease) string {
+	if l.cgroupParent != "" {
+		return l.cgroupParent
+	}
+	plan := ParentCgroupFor(l.Plan)
+	if plan != CgroupMountRoot && cgroupScopeExists(CgroupMountRoot, l.Instance) && !cgroupScopeExists(plan, l.Instance) {
+		return CgroupMountRoot
+	}
+	return plan
+}
+
+// cgroupScopeExists reports whether parent holds instance's scope directory.
+func cgroupScopeExists(parent, instance string) bool {
+	if instance == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(cgroupRoot, parent, PerInstanceScope(instance)))
+	return err == nil && info.IsDir()
 }
 
 func memoryMaxValue(memoryMB int) string {
@@ -70,7 +115,7 @@ func newCgroupFence(l Lease) (*cgroupFence, error) {
 		lease:     l,
 		parent:    parent,
 		scope:     filepath.Join(parent, PerInstanceScope(l.Instance)),
-		cpuWeight: strconv.Itoa(vmCPUWeight(l.Plan, l.IsBuilder)),
+		cpuWeight: strconv.Itoa(leaseCPUWeight(l)),
 	}
 	if l.IsBuilder {
 		f.memoryMax = fenceMemoryMaxFor(l)

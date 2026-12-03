@@ -3,6 +3,7 @@ package apidserver
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -21,7 +22,7 @@ import (
 
 const (
 	forgotPasswordPath = "/login/forgot"
-	resetRequestSent   = "If that address belongs to a verified account, a reset link is on its way. It expires in 15 minutes."
+	resetRequestSent   = "If that address has a Gregale account, a link is on its way. It expires in 15 minutes."
 )
 
 // browserFormPost reports whether r is an HTML form submission from a browser:
@@ -104,6 +105,21 @@ func (a *authHandlers) finishBrowserLogin(w http.ResponseWriter, r *http.Request
 	a.renderLogin(w, r, captured.status, captured.problemMessage(), true, next)
 }
 
+// magicLinkRequestSent answers every sign-in link request the same way, so
+// the form does not tell which addresses have accounts. An address without
+// one gets a link that creates it.
+const magicLinkRequestSent = "Check your email: a sign-in link is on its way. It works once, for 15 minutes."
+
+// finishBrowserMagicLink is the sign-in page's "Email me a sign-in link"
+// form (POST /login/magic-link).
+func (a *authHandlers) finishBrowserMagicLink(w http.ResponseWriter, r *http.Request, captured *capturedResponse) {
+	if captured.status < http.StatusBadRequest {
+		a.renderLogin(w, r, http.StatusOK, magicLinkRequestSent, false, "")
+		return
+	}
+	a.renderLogin(w, r, captured.status, captured.problemMessage(), true, "")
+}
+
 // renderForgotPasswordForm is GET /login/forgot: the page the sign-in form's
 // "Forgot password?" link opens.
 func (a *authHandlers) renderForgotPasswordForm(w http.ResponseWriter, r *http.Request) {
@@ -121,15 +137,15 @@ func (a *authHandlers) finishBrowserForgotPassword(w http.ResponseWriter, r *htt
 }
 
 func (a *authHandlers) renderForgotPassword(w http.ResponseWriter, r *http.Request, status int, flash string) {
-	a.renderAuthPage(w, r, status, dashboard.Page{Title: "Reset your password", Body: "password_reset_request", Flash: flash})
+	renderAuthPage(w, r, a.log, status, dashboard.Page{Title: "Reset your password", Body: "password_reset_request", Flash: flash})
 }
 
-func (a *authHandlers) renderAuthPage(w http.ResponseWriter, r *http.Request, status int, page dashboard.Page) {
+func renderAuthPage(w http.ResponseWriter, r *http.Request, log *slog.Logger, status int, page dashboard.Page) {
 	var buf bytesResponse
 	buf.header = http.Header{}
-	if err := dashboard.Render(&buf, a.log, httpsec.NonceFromContext(r.Context()), page); err != nil {
-		a.log.Error("dashboard render auth page", "page", page.Body, "err", err)
-		renderProblem(w, a.log, err)
+	if err := dashboard.Render(&buf, log, httpsec.NonceFromContext(r.Context()), page); err != nil {
+		log.Error("dashboard render auth page", "page", page.Body, "err", err)
+		renderProblem(w, log, err)
 		return
 	}
 	for key, values := range buf.header {

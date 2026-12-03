@@ -4,7 +4,7 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { createServer } from '../server.mjs'
 import { runtimeConfig, publicReadConfig, publicRpcConfig, serverKeyConfig, serverKeyPermissions, publicReadMaxAge, limits } from '../config.mjs'
-import { selectEmbeddings, clientKey, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, unsafePublicRelations, unsafePublicFunctions, publicReadTarget, publicRpcTarget, publicReadCache, rowSecured, rowSecurityDenial } from '../access.mjs'
+import { selectEmbeddings, clientKey, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, unsafePublicRelations, unsafePublicFunctions, publicReadTarget, publicRpcTarget, publicReadCache, rowSecured, rowSecurityDenial, createAccessSafety } from '../access.mjs'
 
 const keyA = 'gdsk_' + 'A'.repeat(43)
 const keyB = 'gdsk_' + 'b'.repeat(42) + '-'
@@ -30,6 +30,12 @@ test('server keys are stored as two distinct SHA-256 slots and matched by exact 
   assert.equal(serverKeyConfig({}), null)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: 'ABC' }), /DATA_API_SERVER_KEY_A_SHA256/)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_B_SHA256: hash(keyA) }), /differ/)
+  // Slot m is the key apid holds for MCP data tools (ADR-20261129150000).
+  const keyM = 'gdsk_' + 'M'.repeat(43)
+  const withMCP = serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_M_SHA256: hash(keyM), DATA_API_SERVER_KEY_M_PERMISSIONS: '{"version":1,"access":"read"}' })
+  assert.equal(matchServerKey(withMCP, keyM), 'm')
+  assert.equal(withMCP.find(entry => entry.slot === 'm').permissions.access, 'read')
+  assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_B_SHA256: hash(keyB), DATA_API_SERVER_KEY_M_SHA256: hash(keyB) }), /differ/)
   assert.deepEqual(serverSubject(undefined), { subject: null })
   assert.deepEqual(serverSubject('user-1'), { subject: 'user-1' })
   for (const value of ['', 'a\nb', 'x'.repeat(limits.serverKeySubjectMaxBytes + 1)]) assert.equal(serverSubject(value).invalid, true)
@@ -121,6 +127,12 @@ async function fixture(t, env = {}, verify = async () => ({ sub: 'private-subjec
     req.resume()
     state.calls.push({ path: req.url, method: req.method, claims: claimsOf(req.headers.authorization) })
     if (req.url.includes('fail=1')) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end('{"code":"PGRST100"}'); return }
+    if (req.url.includes('csv=1')) {
+      res.writeHead(200, { 'Content-Type': 'text/csv' })
+      res.end('id\n1\n')
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end('[]')
   })
   const ready = http.createServer((_req, res) => res.end('{}'))
@@ -140,7 +152,7 @@ async function fixture(t, env = {}, verify = async () => ({ sub: 'private-subjec
     client.on('error', reject)
     client.end()
   })
-  return { state, send }
+  return { config, state, send }
 }
 
 test('anonymous reads sign subject-free claims and never reach unlisted relations', async t => {
@@ -214,7 +226,7 @@ test('anonymous budgets apply by default when the owner set no rate limit', asyn
 test('server keys sign server claims, may act for a subject and stay out of browsers', async t => {
   const { state, send } = await fixture(t)
   assert.equal((await send('/rest/v1/notes', { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
-  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_server_key', 'role'])
+  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_request_id', 'gregale_server_key', 'role'])
   assert.equal(state.calls[0].claims.gregale_access, 'server')
   assert.equal(state.calls[0].claims.gregale_server_key, 'a')
   assert.equal((await send('/rest/v1/rpc/save_note', { method: 'POST', headers: { Authorization: `Bearer ${keyB}`, 'X-Gregale-Subject': 'user-42' } })).status, 200)
@@ -265,9 +277,9 @@ test('only the default schema and full JSON representation can become shared ent
   const config = runtimeConfig({ ...baseEnv, DATA_API_SCHEMAS: 'api,catalog', DATA_API_PUBLIC_READ: 'api.products,api.categories,catalog.items', DATA_API_PUBLIC_READ_MAX_AGE: '30' })
   const cache = (headers = {}, target = { schema: 'api', relation: 'products', embedded: ['categories'] }) => publicReadCache({ headers }, config, target)
   assert.deepEqual(cache(), { cacheControl: 'public, max-age=30', tags: 'data-api, data-api:api.products, data-api:api.categories' })
-  assert.deepEqual(cache({ accept: 'application/json, text/plain, */*', 'accept-profile': 'api' }).cacheControl, 'public, max-age=30')
+  assert.deepEqual(cache({ accept: 'application/json', 'accept-profile': 'api' }).cacheControl, 'public, max-age=30')
   for (const headers of [{ range: '0-9' }, { 'range-unit': 'items' }, { prefer: 'count=exact' }, { cookie: 'a=b' }, { 'accept-profile': 'catalog' },
-    { accept: 'text/csv' }, { accept: 'application/vnd.pgrst.object+json' }, { accept: 'application/json, text/csv' }]) {
+    { accept: 'text/csv' }, { accept: 'text/plain' }, { accept: 'application/json;q=0' }, { accept: 'application/vnd.pgrst.object+json' }, { accept: 'application/json, text/csv' }]) {
     assert.equal(cache(headers), null, JSON.stringify(headers))
   }
   assert.equal(cache({}, { schema: 'catalog', relation: 'items', embedded: [] }), null, 'non-default schemas share paths with the default schema')
@@ -286,11 +298,12 @@ test('canonical anonymous reads are edge-cacheable; everything else stays no-sto
   assert.equal(cached.headers['cache-control'], 'public, max-age=30')
   assert.equal(cached.headers['cache-tag'], 'data-api, data-api:api.products, data-api:api.categories')
   assert.equal(cached.headers['access-control-allow-origin'], '*')
-  assert.equal(cached.headers.vary, undefined, 'shared entries cannot vary on Origin')
+  assert.equal(cached.headers.vary, 'Accept, Accept-Profile, Authorization, Cookie, Prefer, Range, Range-Unit')
   for (const [path, headers, why] of [
     ['/rest/v1/products', { Range: '0-9' }, 'range'],
     ['/rest/v1/products', { Prefer: 'count=exact' }, 'prefer'],
     ['/rest/v1/products', { Accept: 'text/csv' }, 'csv'],
+    ['/rest/v1/products?csv=1', {}, 'non-JSON engine response'],
     ['/rest/v1/products?fail=1', {}, 'engine error'],
   ]) {
     const response = await send(path, { headers: { ...headers, 'x-faas-client-ip': '203.0.113.2' } })
@@ -307,7 +320,7 @@ test('canonical anonymous reads are edge-cacheable; everything else stays no-sto
   const preflight = await send('/rest/v1/products', { method: 'OPTIONS', headers: { Origin: 'https://app.example', 'Access-Control-Request-Method': 'GET' } })
   assert.equal(preflight.status, 204)
   assert.equal(preflight.headers['access-control-allow-origin'], 'https://app.example', 'preflights keep the owner origin allowlist')
-  assert.equal(state.calls.length, 6)
+  assert.equal(state.calls.length, 7)
 })
 
 test('without a freshness setting public reads keep per-origin CORS and no-store', async t => {
@@ -416,6 +429,49 @@ test('only listed functions called by GET or HEAD can be anonymous, with publicl
   const rpcOnly = runtimeConfig({ ...baseEnv, DATA_API_PUBLIC_RPC: 'api.search_products' })
   assert.equal(publicRpcTarget({ url: '/rest/v1/rpc/search_products?select=*,products(id)', method: 'GET', headers: {} }, rpcOnly, { schema: 'api', name: 'search_products' }).code, 'public_read_not_allowed')
   assert.equal(publicReadTarget({ url: '/rest/v1/products', method: 'GET', headers: {} }, rpcOnly).code, 'token_required', 'public RPCs do not open relations')
+})
+
+test('a public relation or function made unsafe after boot is closed to anonymous callers', () => {
+  const config = runtimeConfig({ ...baseEnv, DATA_API_PUBLIC_READ: 'api.products,api.categories', DATA_API_PUBLIC_RPC: 'api.search_products' })
+  config.unsafePublicRead = new Set(['api.categories'])
+  config.unsafePublicRpc = new Set(['api.search_products'])
+  const read = url => publicReadTarget({ url, method: 'GET', headers: {} }, config)
+  assert.deepEqual(read('/rest/v1/products'), { schema: 'api', relation: 'products', embedded: [] })
+  assert.equal(read('/rest/v1/categories').code, 'data_api_public_read_unsafe')
+  assert.equal(read('/rest/v1/products?select=*,categories(name)').code, 'data_api_public_read_unsafe', 'embeddings too')
+  assert.equal(publicRpcTarget({ url: '/rest/v1/rpc/search_products', method: 'GET', headers: {} }, config, { schema: 'api', name: 'search_products' }).code, 'data_api_public_rpc_unsafe')
+})
+
+test('the access gate is reread while serving and after a restore (ADR 20261026140223 amendment 1)', async () => {
+  const config = runtimeConfig({ ...baseEnv, DATA_API_PUBLIC_READ: 'api.products' })
+  config.rowSecurity = new Map([['api.notes', true]])
+  let mono = 0, reads = 0, answer = { rowSecurity: new Map([['api.notes', false]]), unsafePublicRead: new Set(['api.products']), unsafePublicRpc: new Set() }
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const read = async () => { reads++; await gate; if (answer instanceof Error) throw answer; return answer }
+  const safety = createAccessSafety(config, { read, monotonic: () => mono })
+  safety.maybeRefresh()
+  assert.equal(reads, 0, 'not before the interval')
+  mono += limits.accessRecheckMs
+  safety.maybeRefresh()
+  safety.maybeRefresh()
+  await Promise.resolve()
+  assert.equal(reads, 1, 'one reread at a time')
+  assert.equal(await safety.ready(0), false, 'an expired safety lease holds dispatch until the reread succeeds')
+  release()
+  await safety.refresh()
+  assert.equal(config.rowSecurity.get('api.notes'), false, 'RLS disabled by a migration closes the relation')
+  assert.equal(rowSecurityDenial({ url: '/rest/v1/notes', method: 'GET', headers: {} }, config, null).code, 'rls_required')
+  assert.ok(config.unsafePublicRead.has('api.products'))
+  answer = new Error('database unreachable')
+  safety.restored()
+  assert.equal(await safety.ready(1000), false)
+  assert.equal(reads, 2, 'a restore rereads at once')
+  assert.equal(config.rowSecurity.get('api.notes'), false, 'a failed reread keeps the last state')
+  assert.equal(await safety.ready(1000), false, 'a failed restore cannot qualify the retained metadata')
+  answer = { rowSecurity: new Map([['api.notes', true]]), unsafePublicRead: new Set(), unsafePublicRpc: new Set() }
+  mono += limits.healthProbeMs
+  assert.equal(await safety.ready(1000), true, 'a later successful reread restores service')
 })
 
 test('public RPCs must be approved STABLE or IMMUTABLE security-invoker functions', () => {
@@ -546,4 +602,22 @@ test('a signed-in request to an unprotected relation is refused before the engin
   assert.deepEqual([refused.status, (await refused.json()).code], [403, 'rls_required'])
   assert.equal((await get('/rest/v1/notes')).status, 200)
   assert.deepEqual(upstreamCalls, ['/notes'])
+})
+
+test('DAPI015 authorization is checked again after lifecycle readiness changes metadata', async t => {
+  const { config, state, send } = await fixture(t)
+  config.rowSecurity = new Map([['api.notes', true]])
+  config.lifecycle = { ready: async () => {
+    config.rowSecurity.set('api.notes', false)
+    config.unsafePublicRead = new Set(['api.products'])
+    return true
+  } }
+  const user = await send('/rest/v1/notes', { headers: { Authorization: 'Bearer user' } })
+  assert.equal(user.status, 403)
+  assert.equal(JSON.parse(user.body).code, 'rls_required')
+  config.unsafePublicRead = new Set()
+  const anonymous = await send('/rest/v1/products')
+  assert.equal(anonymous.status, 503)
+  assert.equal(JSON.parse(anonymous.body).code, 'data_api_public_read_unsafe')
+  assert.equal(state.calls.length, 0)
 })

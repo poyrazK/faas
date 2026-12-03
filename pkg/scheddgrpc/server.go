@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -338,8 +339,11 @@ type Server struct {
 	stats  StatsReader
 	// agentRuns serves RunAgent (ADR-20261027090010 §6); nil answers Unimplemented.
 	agentRuns AgentRunRunner
-	ops       *wire.OpsMetrics
-	log       *slog.Logger
+	// sandboxRuns serves RunSandbox (ADR-20261027090013 §4); nil answers
+	// Unimplemented.
+	sandboxRuns SandboxRunner
+	ops         *wire.OpsMetrics
+	log         *slog.Logger
 	// owner is the durable Phase 2 / Gate A shard key this schedd
 	// serves. Empty for the legacy single-box posture. Set via
 	// (*Server).WithOwner at wiring time (cmd/schedd resolves it
@@ -494,14 +498,22 @@ func (s *Server) Wake(ctx context.Context, req *scheddpb.WakeRequest) (*scheddpb
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
 	return &scheddpb.WakeResponse{
-		InstanceId:   res.InstanceID,
-		NodeId:       res.NodeID,
-		Method:       mapMethod(res.Method),
-		WakeId:       res.WakeID,
-		Port:         int32(res.Port),
-		DeploymentId: res.DeploymentID,
-		Identity:     platformIdentityToProto(wakeResultIdentity(res)),
+		InstanceId:    res.InstanceID,
+		NodeId:        res.NodeID,
+		Method:        mapMethod(res.Method),
+		WakeId:        res.WakeID,
+		Port:          int32(res.Port),
+		DeploymentId:  res.DeploymentID,
+		Identity:      platformIdentityToProto(wakeResultIdentity(res)),
+		StartupOom:    res.StartupOOM,
+		SnapshotGrace: res.SnapshotGrace,
 	}, nil
+}
+
+// staleInstanceHintReconciler is the optional engine seam AdmitInstance
+// uses for a request carrying stale_instance_id (*sched.Engine implements it).
+type staleInstanceHintReconciler interface {
+	ReconcileStaleInstanceHint(ctx context.Context, appID, instanceID string) bool
 }
 
 // AdmitInstance (issue #168) is the schedule scale-out RPC. Unlike
@@ -522,11 +534,25 @@ func (s *Server) Wake(ctx context.Context, req *scheddpb.WakeRequest) (*scheddpb
 //     so the gateway can treat it as a no-op.
 func (s *Server) AdmitInstance(ctx context.Context, req *scheddpb.AdmitInstanceRequest) (*scheddpb.AdmitInstanceResponse, error) {
 	const op = "AdmitInstance"
+	received := time.Now()
+	s.log.Debug("schedd: admit instance received", "app_id", req.GetAppId(), "deployment", req.GetDeploymentId(), "trigger", req.GetTrigger())
+	defer func() {
+		s.log.Debug("schedd: admit instance returned", "app_id", req.GetAppId(), "took", time.Since(received).String())
+	}()
 	if _, err := s.authorizeApp(ctx, req.GetAppId()); err != nil {
+		s.log.Debug("schedd: admit instance unauthorized", "app_id", req.GetAppId(), "err", err)
 		return nil, err
 	}
 	start := time.Now()
 	ctx = withIncomingCorrelation(ctx)
+	// The gateway's forward to this instance came back "target not found on
+	// node". Fail the row first if its vmmd confirms the VM is gone, so a
+	// ghost RUNNING row stops holding the app's concurrency slot.
+	if staleID := req.GetStaleInstanceId(); staleID != "" && !req.GetIsMirror() {
+		if r, ok := s.engine.(staleInstanceHintReconciler); ok {
+			r.ReconcileStaleInstanceHint(ctx, req.GetAppId(), staleID)
+		}
+	}
 	// PR-A3 (issue #72 / ADR-125): is_mirror routes the admit
 	// through Engine.AdmitMirrorInstance so the per-rule slot
 	// cap fires and mode='mirror' is stamped on the instances
@@ -559,13 +585,15 @@ func (s *Server) AdmitInstance(ctx context.Context, req *scheddpb.AdmitInstanceR
 			return nil, grpcerr.ToStatus(toProblem(err))
 		}
 		return &scheddpb.AdmitInstanceResponse{
-			InstanceId:   res.InstanceID,
-			NodeId:       res.NodeID,
-			Method:       mapMethod(res.Method),
-			WakeId:       res.WakeID,
-			DeploymentId: res.DeploymentID,
-			Port:         int32(res.Port),
-			Identity:     platformIdentityToProto(wakeResultIdentity(res)),
+			InstanceId:    res.InstanceID,
+			NodeId:        res.NodeID,
+			Method:        mapMethod(res.Method),
+			WakeId:        res.WakeID,
+			DeploymentId:  res.DeploymentID,
+			Port:          int32(res.Port),
+			Identity:      platformIdentityToProto(wakeResultIdentity(res)),
+			StartupOom:    res.StartupOOM,
+			SnapshotGrace: res.SnapshotGrace,
 		}, nil
 	}
 	// PR-B (issue #272): scope threaded through AdmitInstance the
@@ -611,8 +639,10 @@ func (s *Server) AdmitInstance(ctx context.Context, req *scheddpb.AdmitInstanceR
 		// at-capacity paths; the engine's WakeResult.RequestCount
 		// is read after the Ledger admit and stamped on the
 		// wire for the gateway's per-instance cache.
-		RequestCount: int32(res.RequestCount),
-		Identity:     platformIdentityToProto(wakeResultIdentity(res)),
+		RequestCount:  int32(res.RequestCount),
+		Identity:      platformIdentityToProto(wakeResultIdentity(res)),
+		StartupOom:    res.StartupOOM,
+		SnapshotGrace: res.SnapshotGrace,
 	}, nil
 }
 
@@ -627,12 +657,18 @@ func (s *Server) EnsureWake(ctx context.Context, req *scheddpb.EnsureWakeRequest
 	// The pre-wake clock starts before authorization so wake.boot_started
 	// accounts for the whole RPC up to Engine.Wake.
 	ctx = sched.WithEnsureWakeRPCStarted(ctx, time.Now())
+	received := time.Now()
+	s.log.Debug("schedd: ensure wake received", "app_id", req.GetAppId(), "trigger", req.GetTrigger(), "desired", req.GetDesiredInstances())
 	if _, err := s.authorizeApp(ctx, req.GetAppId()); err != nil {
+		s.log.Debug("schedd: ensure wake unauthorized", "app_id", req.GetAppId(), "err", err)
 		return nil, err
 	}
 	start := time.Now()
 	var out sched.CoordOutcome
 	var err error
+	defer func() {
+		s.log.Debug("schedd: ensure wake done", "app_id", req.GetAppId(), "took", time.Since(received).String(), "err", err)
+	}()
 	ctx = withIncomingCorrelation(ctx)
 	desired := int(req.GetDesiredInstances())
 	spanDesired := desired
@@ -672,13 +708,15 @@ func (s *Server) EnsureWake(ctx context.Context, req *scheddpb.EnsureWakeRequest
 			"engine EnsureWake returned nil instance without error", ""))
 	}
 	response := &scheddpb.EnsureWakeResponse{
-		InstanceId:   out.Instance.InstanceID,
-		NodeId:       out.Instance.NodeID,
-		Method:       coordMethodToWakeMethod(out.Instance),
-		WakeId:       out.Instance.WakeID,
-		Port:         out.Instance.Port,
-		DeploymentId: out.Instance.DeploymentID,
-		Identity:     platformIdentityToProto(out.Instance.Identity),
+		InstanceId:    out.Instance.InstanceID,
+		NodeId:        out.Instance.NodeID,
+		Method:        coordMethodToWakeMethod(out.Instance),
+		WakeId:        out.Instance.WakeID,
+		Port:          out.Instance.Port,
+		DeploymentId:  out.Instance.DeploymentID,
+		Identity:      platformIdentityToProto(out.Instance.Identity),
+		StartupOom:    out.Instance.StartupOOM,
+		SnapshotGrace: out.Instance.SnapshotGrace,
 	}
 	for _, instance := range out.Additional {
 		if instance != nil {
@@ -686,7 +724,9 @@ func (s *Server) EnsureWake(ctx context.Context, req *scheddpb.EnsureWakeRequest
 				InstanceId: instance.InstanceID, NodeId: instance.NodeID,
 				DeploymentId: instance.DeploymentID, WakeId: instance.WakeID,
 				Port: instance.Port, Method: coordMethodToWakeMethod(instance),
-				Identity: platformIdentityToProto(instance.Identity),
+				Identity:      platformIdentityToProto(instance.Identity),
+				StartupOom:    instance.StartupOOM,
+				SnapshotGrace: instance.SnapshotGrace,
 			})
 		}
 	}
@@ -1498,14 +1538,16 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 			continue
 		}
 		item := sched.NodeTelemetry{
-			InstanceID:       row.GetInstanceId(),
-			InflightRequests: row.GetInflightRequests(),
-			OpenConns:        row.GetOpenConns(),
-			FlowSummaries:    flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
+			InstanceID:           row.GetInstanceId(),
+			InflightRequests:     row.GetInflightRequests(),
+			OpenConns:            row.GetOpenConns(),
+			OpenConnsUnavailable: row.GetOpenConnsUnavailable(),
+			FlowSummaries:        flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
 
 			EgressNewDestinationsLimitPerMin: row.GetEgressNewDestinationsLimitPerMin(),
 			EgressFloodDropsLimitPerMin:      row.GetEgressFloodDropsLimitPerMin(),
 			QuietPaused:                      row.GetQuietPaused(),
+			IdleLadderLevel:                  row.GetIdleLadderLevel(),
 			Frozen:                           row.GetFrozen(),
 		}
 		if value := row.GetEgressNewDestinationsPerMin(); value != nil {
@@ -1519,6 +1561,10 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 		if value := row.GetRequestCountTotal(); value != nil {
 			v := value.GetValue()
 			item.RequestCountTotal = &v
+		}
+		if value := row.GetOpenInboundConns(); value != nil {
+			v := value.GetValue()
+			item.OpenInboundConns = &v
 		}
 		if value := row.GetResidentBytes(); value != nil {
 			v := value.GetValue()
@@ -1548,6 +1594,10 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 		if value := row.GetNetRxBytes(); value != nil {
 			v := value.GetValue()
 			item.NetRxBytes = &v
+		}
+		if value := row.GetInternalTxBytes(); value != nil {
+			v := value.GetValue()
+			item.InternalTxBytes = &v
 		}
 		if value := row.GetDiskUsedBytes(); value != nil {
 			v := value.GetValue()
@@ -1649,7 +1699,9 @@ func (s *Server) ListInstanceStats(ctx context.Context, _ *scheddpb.ListInstance
 				}
 				r.CPU = instancestats.Unknown
 				r.DiskValid = false
-				rows = append(rows, instanceStatsRowProto(r))
+				row := instanceStatsRowProto(r)
+				row.Departed = true
+				rows = append(rows, row)
 			}
 		}
 		if h := s.ops.CPUStatsCollectDuration(); h != nil {
@@ -1676,6 +1728,9 @@ func instanceStatsRowProto(r instancestats.InstanceStat) *scheddpb.InstanceStats
 	if r.DiskValid {
 		row.DiskUsedBytes = wrapperspb.Int64(r.DiskUsedBytes)
 		row.DiskCapacityBytes = wrapperspb.Int64(r.DiskCapacityBytes)
+	}
+	if r.InternalTXValid && r.InternalTXBytes <= math.MaxInt64 {
+		row.InternalTxBytes = wrapperspb.Int64(int64(r.InternalTXBytes))
 	}
 	return row
 }
@@ -1713,7 +1768,7 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(api.StatusForCode(api.CodeValidation), api.CodeValidation,
 			"App does not serve requests",
 			"this app runs as a background worker or job and has no request listener; give the service a published port (compose ports:) or a request execution mode to serve HTTP").
-			WithDocs("https://gregale.dev/docs/event-driven#invocations")
+			WithDocs("https://gregale.dev/docs/event-driven#invocation-history-retention")
 	}
 	if errors.Is(err, sched.ErrAtCapacity) {
 		return api.NewProblem(api.StatusForCode(api.CodeCapacity), api.CodeCapacity,

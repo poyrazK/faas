@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { fingerprint, generate, generateValidators } from './type-render.mjs'
+import { fingerprint, generate, generateValidators, boundContractOutput, contractArtifactBytes, ContractOutputLimitError } from './type-render.mjs'
 export { fingerprint, generate } from './type-render.mjs'
 import { pathToFileURL } from 'node:url'
 import { databaseURL, schemaNames, limits } from './config.mjs'
@@ -17,12 +17,31 @@ const columnsQuery = `SELECT n.nspname AS schema, c.relname AS relation, c.relki
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  JOIN pg_attribute a ON a.attrelid=c.oid
  LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
- WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m') AND c.relname<>'gregale_change_events'
+ WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m') AND c.relname NOT IN ('gregale_change_events','gregale_change_drops','gregale_storage_uploads','gregale_embed_jobs','gregale_embed_targets')
  AND a.attnum>0 AND NOT a.attisdropped AND has_schema_privilege(COALESCE($2::name,current_user),n.oid,'USAGE')
  AND has_column_privilege(COALESCE($2::name,current_user),c.oid,a.attnum,'SELECT')
  ORDER BY n.nspname,c.relname,a.attnum LIMIT ${limits.columns + 1}`
 
-const typesQuery = `SELECT t.oid::text AS id, t.typname AS name, n.nspname AS schema,
+// Only the types the contract can reach are read: the built-in catalog, every
+// type in an exposed schema, the types of exposed columns and function
+// signatures, and what those reach through array elements, domain bases and
+// composite fields. Tables and partitions in other schemas each add two types,
+// so reading the whole database's types failed the limit on databases whose
+// exposed schemas were small.
+const typesQuery = `WITH RECURSIVE reachable(oid) AS (
+ SELECT t.oid FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+  WHERE n.nspname=ANY($2::text[]) OR n.nspname IN ('pg_catalog','information_schema')
+ UNION SELECT a.atttypid FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname=ANY($2::text[]) AND a.attnum>0 AND NOT a.attisdropped
+ UNION SELECT s.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  CROSS JOIN LATERAL unnest(array_append(COALESCE(p.proallargtypes,p.proargtypes::oid[]),p.prorettype)) AS s(oid)
+  WHERE n.nspname=ANY($2::text[])
+ UNION SELECT x.oid FROM reachable r JOIN pg_type t ON t.oid=r.oid
+  CROSS JOIN LATERAL (SELECT t.typelem UNION ALL SELECT t.typbasetype
+   UNION ALL SELECT a.atttypid FROM pg_attribute a WHERE t.typrelid<>0 AND a.attrelid=t.typrelid AND a.attnum>0 AND NOT a.attisdropped) AS x(oid)
+  WHERE x.oid<>0
+)
+SELECT t.oid::text AS id, t.typname AS name, n.nspname AS schema,
  t.typtype AS kind, t.typbasetype::text AS base, t.typelem::text AS element,
  t.typnotnull AS required,
  has_schema_privilege(COALESCE($1::name,current_user),n.oid,'USAGE')
@@ -31,6 +50,7 @@ const typesQuery = `SELECT t.oid::text AS id, t.typname AS name, n.nspname AS sc
  has_table_privilege(COALESCE($1::name,current_user),c.oid,'SELECT') ELSE false END AS selectable,
  ARRAY(SELECT e.enumlabel::text FROM pg_enum e WHERE e.enumtypid=t.oid ORDER BY e.enumsortorder) AS labels
  FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace LEFT JOIN pg_class c ON c.oid=t.typrelid
+ WHERE t.oid IN (SELECT oid FROM reachable)
  ORDER BY t.oid LIMIT ${limits.types + 1}`
 
 // Standalone CREATE TYPE ... AS (...) objects only. Table row types must keep
@@ -236,10 +256,11 @@ export async function inspectBundle(connection, schemas, { validators = false } 
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     await client.query("SELECT set_config('statement_timeout',$1,true)", [String(limits.queryMs)])
-    const snapshot = await inspectClient(client, schemas)
+    const numericRisks = new Set()
+    const snapshot = await inspectClient(client, schemas, { numericRisks })
     const metadata = validators ? await inspectInputMetadata(client, schemas, snapshot) : []
     await client.query('COMMIT')
-    return { snapshot, metadata }
+    return { snapshot, metadata, numericRisks }
   } finally { await client.end() }
 }
 
@@ -287,9 +308,9 @@ export async function inspectRowMetadata(client, schemas, snapshot, privilegeRol
   snapshot.version=4
 }
 
-export async function inspectClient(client, schemas, { includeUnexecutable = false, privilegeRole = null } = {}) {
+export async function inspectClient(client, schemas, { includeUnexecutable = false, privilegeRole = null, numericRisks = null } = {}) {
   const columns = (await client.query(columnsQuery, [schemas, privilegeRole])).rows
-  const types = (await client.query(typesQuery, [privilegeRole])).rows
+  const types = (await client.query(typesQuery, [privilegeRole, schemas])).rows
   const relations = (await client.query(relationsQuery, [schemas, privilegeRole])).rows
   if (columns.length > limits.columns || types.length > limits.types || relations.length > limits.relations) throw new Error('Schema exceeds generation limits')
   const functions = (await client.query(functionsQuery, [schemas, includeUnexecutable, privilegeRole])).rows
@@ -306,13 +327,13 @@ export async function inspectClient(client, schemas, { includeUnexecutable = fal
   const privateRelations=baseIDs.length?(await client.query(relationsQuery.replace('n.nspname=ANY($1::text[]) AND rn.nspname=ANY($1::text[])','c.oid=ANY($1::oid[]) AND rc.oid=ANY($1::oid[])').replaceAll('has_table_privilege','has_any_column_privilege'),[baseIDs,privilegeRole])).rows:[]
   if(columns.length+privateColumns.length>limits.columns||relations.length+privateRelations.length>limits.relations)throw new Error('Private view lineage exceeds generation limits')
   const inferred=viewRelationships([...columns,...privateColumns],[...relations,...privateRelations],views,schemas)
-  const snapshot = normalize(columns, types, [...relations, ...inferred], schemas, functions, composites)
+  const snapshot = normalize(columns, types, [...relations, ...inferred], schemas, functions, composites, numericRisks)
   if (!includeUnexecutable && (await computedPermissionBlockers(client, schemas, privilegeRole, snapshot)).length) throw new Error('Unapproved computed relationship execution; revoke serving-role grants and PUBLIC execution or approve a supported signature')
   await inspectRowMetadata(client, schemas, snapshot, privilegeRole)
   return snapshot
 }
 
-export function normalize(columns, types, relationships, schemas, functions = [], compositeFields = []) {
+export function normalize(columns, types, relationships, schemas, functions = [], compositeFields = [], numericRisks = null) {
   const byID = new Map(types.map(t => [t.id, t]))
   const compositeByID = new Map()
   for (const field of compositeFields) {
@@ -342,6 +363,15 @@ export function normalize(columns, types, relationships, schemas, functions = []
     if (['text', 'varchar', 'bpchar', 'uuid', 'date', 'timestamp', 'timestamptz', 'time', 'timetz', 'interval', 'bytea', 'name', 'inet', 'cidr', 'macaddr', 'macaddr8', 'money', 'bit', 'varbit', 'xml', 'tsvector', 'tsquery'].includes(t.name)) return 'string'
     return 'unknown'
   }
+  function recordNumericRisk(id, depth = 0) {
+    if (!numericRisks || depth > 12) return
+    const type = byID.get(id)
+    if (!type || type.accessible === false) return
+    if (type.kind === 'd') recordNumericRisk(type.base, depth + 1)
+    else if (type.element !== '0') recordNumericRisk(type.element, depth + 1)
+    else if (type.schema === 'pg_catalog' && type.name === 'int8') numericRisks.add('bigint')
+    else if (type.schema === 'pg_catalog' && type.name === 'numeric') numericRisks.add('numeric')
+  }
   const tables = new Map()
   for (const c of columns) {
     const key = `${c.schema}.${c.relation}`
@@ -351,6 +381,7 @@ export function normalize(columns, types, relationships, schemas, functions = []
     const column = { name: c.name, type: tsType(c.type), nullable: !(c.required || byID.get(c.type)?.required),
       optional: c.defaulted || c.identity !== '' || !(c.required || byID.get(c.type)?.required),
       insertable: c.insertable && !c.generated && c.identity !== 'a', updatable: c.updatable && !c.generated && c.identity !== 'a' }
+    recordNumericRisk(c.type)
     table.columns.push(column)
     tables.set(key, table)
   }
@@ -404,9 +435,11 @@ export function normalize(columns, types, relationships, schemas, functions = []
     returns = f.setof ? table || composite ? `${returns}[]` : `(${returns} | null)[]` : composite || returns === 'undefined' ? returns : `${returns} | null`
     const fn = { schema: f.schema, name: f.name, args, returns }
     if (table && f.setof && f.schema === table.schema && readableRow(f.return_type)) fn.setof = { from: computed ? source.name : '', to: table.name, one_to_one: Boolean(computed && Number(f.rows) === 1) }
+    for (const id of [...f.arguments, f.return_type]) recordNumericRisk(id)
     callable.push(fn)
   }
   if (compositeByID.size > limits.relations) throw new Error('Too many exposed composite types')
+  for (const composite of compositeByID.values()) for (const field of composite.fields) recordNumericRisk(field.type)
   const composites = [...compositeByID.values()].map(c => ({ schema: c.schema, name: c.name,
     // Composite attributes have no NOT NULL constraints. A NULL composite RPC
     // result expands to an object of nulls, including attributes using domains.
@@ -415,16 +448,40 @@ export function normalize(columns, types, relationships, schemas, functions = []
   return { version: 3, schemas: [...schemas].sort(), tables: [...tables.values()].sort((a, b) => `${a.schema}.${a.name}`.localeCompare(`${b.schema}.${b.name}`)), functions: callable.sort((a, b) => `${a.schema}.${a.name}`.localeCompare(`${b.schema}.${b.name}`)), enums: Object.fromEntries(Object.entries(enums).sort(([a], [b]) => a.localeCompare(b))), composites }
 }
 
+export function warnNumericPrecision(numericRisks, remainingBytes = Infinity) {
+  if (!numericRisks.size) return
+  const message = `Data API numeric precision: ${[...numericRisks].sort().join(',')}`
+  if (Buffer.byteLength(message) + 1 <= remainingBytes) console.error(message)
+}
+
 export async function main(env = process.env) {
   const validators = process.argv.includes('--validators')
-  if (validators && process.argv.includes('--snapshot')) throw new Error('Validators and snapshots are separate outputs')
-  const { snapshot, metadata } = await inspectBundle(env.DATABASE_URL, schemaNames(env.DATA_API_SCHEMAS), { validators })
-  const output = process.argv.includes('--snapshot') ? JSON.stringify({ version: 1, fingerprint: fingerprint(snapshot), snapshot }) + '\n' : validators ? generateValidators(snapshot, metadata) : generate(snapshot)
-  if (Buffer.byteLength(output) > limits.outputBytes) throw new Error('Generated contract exceeds output limit')
+  const snapshotOnly = process.argv.includes('--snapshot')
+  const numericMode = process.argv.includes('--lossless-numbers') ? 'lossless' : 'number'
+  if (numericMode === 'lossless' && (validators || snapshotOnly)) throw new Error('Lossless mode applies to TypeScript types only')
+  if (validators && snapshotOnly) throw new Error('Validators and snapshots are separate outputs')
+  const outputBytes = process.argv.includes('--contract-artifact') ? contractArtifactBytes : limits.outputBytes
+  const { snapshot, metadata, numericRisks } = await inspectBundle(env.DATABASE_URL, schemaNames(env.DATA_API_SCHEMAS), { validators })
+  const hash = fingerprint(snapshot)
+  const output = snapshotOnly
+    ? boundContractOutput('schema', JSON.stringify({ version: 1, fingerprint: hash, snapshot }) + '\n', outputBytes)
+    : validators
+      ? generateValidators(snapshot, metadata, hash, { outputBytes })
+      : generate(snapshot, hash, { numericMode, outputBytes })
+  if (!snapshotOnly && numericMode === 'number') {
+    // Older task receipts share one limit across both output streams.
+    const remainingBytes = outputBytes === limits.outputBytes ? outputBytes - Buffer.byteLength(output) : Infinity
+    warnNumericPrecision(numericRisks, remainingBytes)
+  }
   process.stdout.write(output)
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(() => { console.error('Data API schema generation failed'); process.exitCode = 1 })
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => {
+    console.error(error instanceof ContractOutputLimitError ? error.message : 'Data API schema generation failed')
+    process.exitCode = 1
+  })
+}
 
 // OpenAPI uses the same normalized contract as TypeScript generation. Keep
 // PostgreSQL expressions and internal catalog identifiers out of the document.
@@ -469,8 +526,11 @@ export function enrichOpenAPI(document, snapshot, schema) {
     const required = columns.filter(c => kind === 'Row' || kind === 'Insert' && c.insertable && !c.optional).map(c => c.name)
     return { type: 'object', properties, ...(required.length ? { required } : {}), ...(kind === 'Row' ? {} : { additionalProperties: false }) }
   }
-  for (const table of snapshot.tables.filter(t => t.schema === schema)) {
-    for (const kind of table.view ? ['Row'] : ['Row', 'Insert', 'Update']) document.definitions[`${schema}.${table.name}.${kind}`] = object(table.columns, kind)
+  for (const table of snapshot.tables) {
+    // An approved RPC can return a row from another exposed schema. Its row
+    // contract must be resolvable even though this profile has no path for it.
+    for (const kind of table.view || table.schema !== schema ? ['Row'] : ['Row', 'Insert', 'Update']) document.definitions[`${table.schema}.${table.name}.${kind}`] = object(table.columns, kind)
+    if (table.schema !== schema) continue
     const path = document.paths?.[`/${table.name}`]
     if (!path) continue
     for (const method of ['get', 'post', 'patch', 'delete']) {
@@ -482,7 +542,7 @@ export function enrichOpenAPI(document, snapshot, schema) {
           const value = ref(`${schema}.${table.name}.${method === 'post' ? 'Insert' : 'Update'}`)
           // Swagger 2 cannot express object-or-array unions; this extension
           // documents PostgREST bulk bodies without dropping single-row clients.
-          body.schema = { ...value, 'x-gregale-bulk-schema': { type: 'array', items: value } }
+          body.schema = method === 'post' ? { ...value, 'x-gregale-bulk-schema': { type: 'array', items: value } } : value
         }
       }
       for (const [status, response] of Object.entries(operation.responses ?? {})) if (/^2/.test(status) && status !== '204') response.schema = { type: 'array', items: ref(`${schema}.${table.name}.Row`) }

@@ -122,12 +122,15 @@ scrape_configs:
         refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
     target_limit: {{ prom_compute_metrics_target_limit }}
     metrics_path: "/metrics"
+{% if faas_edge_tunnel | default(true) | bool %}
+  # public_edge.entry direct runs no connector (ADR-20261102081618 step 6).
   - job_name: "cloudflared"
     http_sd_configs:
       - url: "{{ prom_compute_cloudflared_discovery_url }}"
         refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
     target_limit: {{ prom_compute_metrics_target_limit }}
     metrics_path: "/metrics"
+{% endif %}
 {% endif %}
 {% if faas_object_gateway_on_compute_nodes | default(false) | bool %}
   # ADR-20261031122757 §2: the S3 gateway on every active compute node —
@@ -177,6 +180,21 @@ scrape_configs:
           node: "{{ tgt.node }}"
 {% endfor %}
 {% endfor %}
+{% endif %}
+{% if (faas_box_role | default('single-box')) == 'control-plane' and (prom_promtail_enabled | default(false) | bool) %}
+  # ADR-20261117185346 amendment 2026-11-19: the egress gateway hosts sit
+  # outside the private network. Prometheus reaches them over wg-obs, at
+  # tunnel addresses gateway_observability.yml writes here. A fleet without
+  # gateways has no targets; one without platform logs has no gateway jobs,
+  # because wg-obs needs Loki.
+  - job_name: "promtail-egress-gateway"
+    file_sd_configs:
+      - files: ["/etc/prometheus/file_sd/egress-gateway-shippers.json"]
+    metrics_path: "/metrics"
+  - job_name: "agentproxyd"
+    file_sd_configs:
+      - files: ["/etc/prometheus/file_sd/agentproxyd.json"]
+    metrics_path: "/metrics"
 {% endif %}
 {% if prom_loki_metrics_target | default('') | length > 0 %}
   # Dedicated Loki meta-monitoring. The /metrics endpoint is intentionally

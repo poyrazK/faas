@@ -107,6 +107,40 @@ func TestFrozenInstancesSkipThePeakHold(t *testing.T) {
 	}
 }
 
+// adr: 20261107122928 — amendment 1: an instance vmmd holds compressed at
+// the idle ladder's L3 or L4 is charged its latest sample like a frozen one,
+// and its L2 frozen-floor charge; once it resumes, the window's p95 is back.
+func TestCompressedLadderInstancesSkipThePeakHold(t *testing.T) {
+	r := NewReader()
+	p := &Poller{Reader: r}
+	t0 := time.Unix(1_800_000_000, 0)
+	tick := func(at time.Time, mb float64, level int32) {
+		p.publishMemoryShadow([]state.Instance{
+			{ID: "a", NodeID: "n1", State: string(state.StateRunning), RAMMB: 1024},
+		}, []InstanceStat{{InstanceID: "a", RSSMB: mb, IdleLadderLevel: level}}, at)
+	}
+	step := time.Duration(api.MeasuredChargeSampleSeconds) * time.Second
+	tick(t0, 400, 0)
+	at := t0.Add(2 * step)
+	tick(at, 100, api.IdleLadderFreezeLevel)
+	// L2 alone keeps the window's p95: 400 x 1.25 = 500.
+	if mb, _, ok := r.MeasuredMB("n1", at); !ok || mb != 500 {
+		t.Fatalf("at L2 MeasuredMB = %d, %v; want 500", mb, ok)
+	}
+	at = at.Add(2 * step)
+	tick(at, 100, api.IdleLadderColdLevel)
+	// L3: its latest sample, 100 x 1.25 = 125.
+	if mb, _, ok := r.MeasuredMB("n1", at); !ok || mb != 125 {
+		t.Fatalf("at L3 MeasuredMB = %d, %v; want 125", mb, ok)
+	}
+	at = at.Add(2 * step)
+	tick(at, 120, 0)
+	// Resumed: the window's p95 (400) again.
+	if mb, _, ok := r.MeasuredMB("n1", at); !ok || mb != 500 {
+		t.Fatalf("after the resume MeasuredMB = %d, %v; want 500", mb, ok)
+	}
+}
+
 // adr: 20261101091815 — an instance that misses samples keeps its recent
 // charge for MeasuredChargeHoldSeconds instead of its full reservation, so a
 // stream gap does not refuse every wake on a node booked past its ceiling; the
@@ -151,5 +185,54 @@ func TestMemoryShadowChargesInstanceBridges(t *testing.T) {
 	}
 	if _, ok := got["n3"]; ok {
 		t.Fatal("charged a negative bridge sample")
+	}
+}
+
+// adr: 20261107122928 — an instance vmmd holds at the idle ladder's freeze
+// level is charged with the frozen floor (8 MB); one held at quiet pause, or
+// running, keeps the measured floor (64 MB). Its sample is still the window's
+// charge, because a request resumes it without admission.
+func TestMemoryShadowChargesIdleLadderFreezeTheFrozenFloor(t *testing.T) {
+	instances := []state.Instance{
+		{ID: "l2", NodeID: "n1", State: string(state.StateRunning), RAMMB: 1024},
+		{ID: "l1", NodeID: "n1", State: string(state.StateRunning), RAMMB: 1024},
+		{ID: "l2-unsampled", NodeID: "n1", State: string(state.StateRunning), RAMMB: 256},
+	}
+	rows := []InstanceStat{
+		{InstanceID: "l2", RSSMB: 20, QuietPaused: true, IdleLadderLevel: api.IdleLadderFreezeLevel},
+		{InstanceID: "l1", RSSMB: 20, QuietPaused: true, IdleLadderLevel: 1},
+		{InstanceID: "l2-unsampled", RSSMB: math.NaN(), QuietPaused: true, IdleLadderLevel: api.IdleLadderFreezeLevel},
+	}
+	got := memoryShadow(instances, rows, nil)["n1"]
+	// l2: ceil(max(20, 8) × 1.25) = 25; l1: ceil(max(20, 64) × 1.25) = 80;
+	// a missing sample books the full reservation either way.
+	want := api.FrozenChargeMB(1024, 20) + api.MeasuredChargeMB(1024, 20) + api.BillableRAMMB(256)
+	if got.MeasuredMB != want || got.MeasuredMB != 25+80+264 {
+		t.Fatalf("measured = %d MB, want %d", got.MeasuredMB, want)
+	}
+	if got.Frozen != 0 {
+		t.Fatalf("frozen = %d, want 0: a ladder freeze is not a schedd freeze", got.Frozen)
+	}
+}
+
+// adr: 20261027090015 — the reader keeps every VM's memory sample, agent run
+// VMs without an instances row included, for agent measured charge.
+func TestReaderVMMemory(t *testing.T) {
+	r := NewReader()
+	now := time.Unix(1_800_000_000, 0)
+	p := &Poller{Reader: r}
+	p.publishMemoryShadow([]state.Instance{
+		{ID: "a", NodeID: "n1", State: string(state.StateRunning), RAMMB: 1024},
+	}, []InstanceStat{{InstanceID: "a", NodeID: "n1", RSSMB: 200}, {InstanceID: "agent-r1", NodeID: "n1", RSSMB: 310},
+		{InstanceID: "agent-r2", NodeID: "n1", RSSMB: math.NaN()}}, now)
+	mb, asOf, ok := r.VMMemory("n1", now)
+	if !ok || !asOf.Equal(now) || len(mb) != 2 || mb["a"] != 200 || mb["agent-r1"] != 310 {
+		t.Fatalf("VMMemory = %v, %v, %v", mb, asOf, ok)
+	}
+	if mb, _, ok := r.VMMemory("n2", now); !ok || len(mb) != 0 {
+		t.Fatalf("an unsampled node reports %v, %v", mb, ok)
+	}
+	if _, _, ok := r.VMMemory("n1", now.Add(time.Duration(api.MeasuredAdmissionSampleMaxAgeMillis+1)*time.Millisecond)); ok {
+		t.Fatal("a stale sample was reported fresh")
 	}
 }

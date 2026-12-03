@@ -19,10 +19,16 @@ type State string
 
 const (
 	StateProvisioning State = "provisioning"
-	StateParked       State = "parked"
-	StateWaking       State = "waking"
-	StateRunning      State = "running"
-	StateParking      State = "parking"
+	// A private restore is invisible to ordinary restore and provision workers.
+	stateRehearsalRestore State = "rehearsal_restore"
+	// An archive-only regional restore must be invisible to older restore workers.
+	stateRegionalRestore State = "regional_restore"
+	StateParked          State = "parked"
+	StateWaking          State = "waking"
+	StateRunning         State = "running"
+	StateParking         State = "parking"
+	// This fence must be distinct from parking so older schedulers cannot recover it as an interrupted stop.
+	stateMaintenanceHandoff State = "maintenance_handoff"
 	// StateMoving: the parked database's volume is being copied to
 	// VM.MoveNode (move.go). It cannot wake, park or be deleted meanwhile.
 	StateMoving State = "moving"
@@ -50,10 +56,18 @@ var (
 	ErrNodeUnavailable = errors.New("dbsched: database node unavailable")
 	// ErrInvalid reports a request that cannot be carried out as asked.
 	ErrInvalid = errors.New("dbsched: invalid request")
+	// ErrHeld refuses to wake a held database, and ErrComputeQuota one
+	// whose compute this month reached its quota (ADR-1027 amendment
+	// 2026-11-10).
+	ErrHeld         = errors.New("dbsched: database is held")
+	ErrComputeQuota = errors.New("dbsched: database reached its compute quota")
 )
 
 // Node is one database node.
 type Node struct {
+	// RecoveryRegion labels a fleet that reads an incoming regional archive.
+	// Existing, unlabelled nodes form the ordinary database fleet.
+	RecoveryRegion      string
 	ID                  string
 	TargetURL           string
 	AdmissionCeilingMB  int
@@ -77,17 +91,29 @@ const DefaultBootSlots = 4
 
 // VM is the runtime record of one native database.
 type VM struct {
-	DatabaseID   string
-	NodeID       string
-	Major        int
-	VcpuCount    int
-	MemMiB       int
-	VolumeBytes  int64
-	State        State
-	Bootstrapped bool
+	RecoveryRegion      string
+	RestoreFromRecovery bool
+	// QueryInsights is resolved from policy just before a primary boots.
+	QueryInsights bool
+	DatabaseID    string
+	NodeID        string
+	Major         int
+	VcpuCount     int
+	MemMiB        int
+	VolumeBytes   int64
+	State         State
+	Bootstrapped  bool
 	// AlwaysOn databases are never parked for idleness; the keep-warm sweep
 	// wakes them when found parked (scale_to_zero = false).
 	AlwaysOn bool
+	// Held databases run nothing: apid holds one in its delete grace period
+	// or when its account's compute cap suspends it (ADR-1027 amendment
+	// 2026-11-10). A held database is parked and its wakes are refused.
+	Held bool
+	// ComputeQuotaUnitSeconds is the database's compute quota for the UTC
+	// month (zero: none). Once its compute this month reaches it, it is
+	// parked and its wakes are refused, as if held.
+	ComputeQuotaUnitSeconds int64
 	// LastBackupAt is the last successful base backup (zero: none).
 	LastBackupAt time.Time
 	// RestoreWindowSeconds is how far back the database may be restored.
@@ -96,6 +122,9 @@ type VM struct {
 	// database recovered from and the instant. Both are empty otherwise.
 	RestoreSource string
 	RestoreTarget time.Time
+	// RestoreTimeline pins a verified PostgreSQL timeline for replay.
+	// Zero keeps PostgreSQL's default timeline selection.
+	RestoreTimeline uint32
 	// RestoreRecoveredTo is the restore's last replayed commit, recorded
 	// when it finished (zero: none replayed, or not recorded).
 	RestoreRecoveredTo time.Time
@@ -140,8 +169,10 @@ type VM struct {
 	StateChangedAt time.Time
 	CreatedAt      time.Time
 	// NodeTarget is the node's vmmd dial target. The scheduler fills it on
-	// Wake and Get; stores do not persist it.
-	NodeTarget string
+	// Wake and Get; stores do not persist it. ReplicaTarget is the standby
+	// node's while the standby serves the database's reads (servesReads).
+	NodeTarget    string
+	ReplicaTarget string
 }
 
 // Upgrade results.
@@ -184,6 +215,8 @@ type TransitionOptions struct {
 	LastError string
 	// Bootstrapped marks the volume as initialized; it never reverts.
 	Bootstrapped bool
+	IdleParkFrom time.Time
+	IdleCutoff   time.Time
 }
 
 // Store persists database nodes and VMs. Implementations must make Place
@@ -217,12 +250,18 @@ type Store interface {
 	// SetAlwaysOn changes whether idle parking applies. A deleting
 	// database is ErrConflict.
 	SetAlwaysOn(ctx context.Context, id string, alwaysOn bool) error
+	// SetHeld holds or releases a database, and SetComputeQuota sets its
+	// monthly compute quota (zero clears it). A deleting database is
+	// ErrConflict.
+	SetHeld(ctx context.Context, id string, held bool) error
+	SetComputeQuota(ctx context.Context, id string, quotaUnitSeconds int64) error
 	// RecordBackup stamps a successful base backup.
 	RecordBackup(ctx context.Context, id string, at time.Time) error
 	// ClaimRestore takes the lease on a provisioning restore (held zero)
 	// or renews the lease held, returning the new lease. A lease another
 	// replica holds, or a database no longer restoring, is ErrConflict.
 	ClaimRestore(ctx context.Context, id string, held time.Time, lease time.Duration) (time.Time, error)
+	PinRestoreTimeline(ctx context.Context, id string, timeline uint32) error
 	// ClaimProvision is ClaimRestore for a provisioning database that is
 	// not a restore: the lease on its bootstrap.
 	ClaimProvision(ctx context.Context, id string, held time.Time, lease time.Duration) (time.Time, error)
@@ -256,9 +295,9 @@ type Store interface {
 	// VM is active). The same shape again is a no-op; a smaller volume is
 	// ErrInvalid. The storage ledger moves to the new volume size.
 	// Turning replication on places the standby as Place does (else
-	// ErrNoCapacity); turning it off needs the standby retired (stopped,
-	// its volume gone; else ErrConflict) and owes the primary's slot
-	// (DropStandbySlot).
+	// ErrNoCapacity); turning it off needs the standby stopped (else
+	// ErrConflict). Its old volume is discarded after admission. The primary
+	// then owes a slot drop (DropStandbySlot).
 	Resize(ctx context.Context, id string, shape Shape, at time.Time) error
 	// ClearStandbySlotDrop records the primary's standby slot dropped.
 	ClearStandbySlotDrop(ctx context.Context, id string) error
@@ -401,7 +440,7 @@ func replicationChange(vm *VM, shape Shape, standby string) {
 }
 
 // activeStates hold RAM on their node.
-var activeStates = []State{StateWaking, StateRunning, StateParking}
+var activeStates = []State{StateWaking, StateRunning, StateParking, stateMaintenanceHandoff}
 
 // holdsMemory reports whether a database in state has its VM admitted
 // against its node's RAM ceiling: the active states, whose compute is
@@ -453,11 +492,11 @@ type nodeUsage struct {
 // volume capacity that still fits volumeBytes; a non-empty pin allows only
 // that node. Ties break
 // on node id for determinism.
-func pickNode(nodes []Node, usage map[string]nodeUsage, volumeBytes int64, pin string, major int) (Node, bool) {
+func pickNode(nodes []Node, usage map[string]nodeUsage, volumeBytes int64, pin string, major int, region string) (Node, bool) {
 	var best Node
 	var bestFree int64 = -1
 	for _, n := range nodes {
-		if n.Lifecycle != NodeActive || (pin != "" && n.ID != pin) || !n.offers(major) {
+		if n.RecoveryRegion != region || n.Lifecycle != NodeActive || (pin != "" && n.ID != pin) || !n.offers(major) {
 			continue
 		}
 		free := n.VolumeCapacityBytes - usage[n.ID].volumeBytes
@@ -529,7 +568,7 @@ func moveTarget(nodes []Node, usage map[string]nodeUsage, vm VM, target string) 
 			others = append(others, n)
 		}
 	}
-	node, ok := pickNode(others, usage, vm.VolumeBytes, target, vm.Major)
+	node, ok := pickNode(others, usage, vm.VolumeBytes, target, vm.Major, vm.RecoveryRegion)
 	if !ok {
 		if target == vm.NodeID {
 			return Node{}, fmt.Errorf("%w: the database is already on %s", ErrInvalid, target)

@@ -61,10 +61,8 @@ func (r *remoteServer) validRegistration(input registrationRequest) bool {
 			return false
 		}
 	}
-	for _, grant := range input.GrantTypes {
-		if grant != "authorization_code" && grant != "refresh_token" {
-			return false
-		}
+	if !grantTypesAllowed(input.GrantTypes) {
+		return false
 	}
 	for _, response := range input.ResponseTypes {
 		if response != "code" {
@@ -82,7 +80,10 @@ func (r *remoteServer) requestedScopes(raw string) ([]string, bool) {
 		return []string{scopeRead}, true
 	}
 	requested := strings.Fields(raw)
-	if len(requested) == 0 || len(requested) > 2 || !slices.Contains(requested, scopeRead) {
+	if slices.Contains(requested, scopePrivateInvoke) && !slices.Contains(requested, scopeInvoke) {
+		return nil, false
+	}
+	if len(requested) == 0 || len(requested) > len(r.scopes()) || !slices.Contains(requested, scopeRead) || slices.Contains(requested, scopePublish) && !slices.Contains(requested, scopeWrite) {
 		return nil, false
 	}
 	for _, scope := range requested {

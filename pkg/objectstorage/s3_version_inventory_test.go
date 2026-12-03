@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -26,7 +25,7 @@ func TestS3VersionInventoryPagination(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/xml")
 		if q.Get("key-marker") == "" {
-			_, _ = fmt.Fprintf(w, `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated><NextKeyMarker>%s</NextKeyMarker><NextVersionIdMarker>marker/+%%</NextVersionIdMarker><Version><Key>%s</Key><VersionId>null</VersionId><Size>3</Size></Version><Version><Key>%s</Key><VersionId>v1</VersionId><Size>4</Size></Version><DeleteMarker><Key>%s</Key><VersionId>marker/+%%</VersionId></DeleteMarker></ListVersionsResult>`, url.PathEscape(key), url.PathEscape(key), url.PathEscape(key), url.PathEscape(key))
+			_, _ = fmt.Fprintf(w, `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated><NextKeyMarker>%s</NextKeyMarker><NextVersionIdMarker>marker/+%%</NextVersionIdMarker><Version><Key>%s</Key><VersionId>null</VersionId><IsLatest>true</IsLatest><Size>3</Size></Version><Version><Key>%s</Key><VersionId>v1</VersionId><IsLatest>false</IsLatest><Size>4</Size></Version><DeleteMarker><Key>%s</Key><VersionId>marker/+%%</VersionId></DeleteMarker></ListVersionsResult>`, s3ListEncode(key), s3ListEncode(key), s3ListEncode(key), s3ListEncode(key))
 		} else {
 			if q.Get("key-marker") != key || q.Get("version-id-marker") != "marker/+%" {
 				t.Error("lost paired cursor", q)
@@ -38,6 +37,9 @@ func TestS3VersionInventoryPagination(t *testing.T) {
 	if err != nil || len(page.Items) != 3 || page.NextCursor == "" || page.Items[2].SizeBytes != int64(len(key)) || !page.Items[2].DeleteMarker || page.Items[0].ProviderVersionID != "null" {
 		t.Fatal(page, err)
 	}
+	if page.Items[0].IsLatest == nil || !*page.Items[0].IsLatest || page.Items[1].IsLatest == nil || *page.Items[1].IsLatest {
+		t.Fatal("lost latest-version evidence", page.Items)
+	}
 	raw, err := json.Marshal(page)
 	if err != nil || strings.Contains(string(raw), "marker/+%") || strings.Contains(string(raw), page.NextCursor) {
 		t.Fatal("private native inventory serialized", string(raw), err)
@@ -46,7 +48,7 @@ func TestS3VersionInventoryPagination(t *testing.T) {
 		t.Fatal("cursor crossed buckets", err)
 	}
 	page, err = p.ListObjectVersions(t.Context(), "bucket", page.NextCursor, 1000)
-	if err != nil || len(page.Items) != 1 || page.NextCursor != "" || requests.Load() != 2 {
+	if err != nil || len(page.Items) != 1 || page.NextCursor != "" || requests.Load() != 2 || page.Items[0].IsLatest != nil {
 		t.Fatal(page, err, requests.Load())
 	}
 }
@@ -58,6 +60,7 @@ func TestS3VersionInventoryRejectsPartialOrMalformedPages(t *testing.T) {
 		want       error
 	}{
 		{"missing truncation", `<ListVersionsResult/>`, 200, ErrUnavailable},
+		{"contradictory completion", `<ListVersionsResult><IsTruncated>false</IsTruncated><NextKeyMarker>remaining</NextKeyMarker><NextVersionIdMarker>v1</NextVersionIdMarker></ListVersionsResult>`, 200, ErrUnavailable},
 		{"missing size", `<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>key</Key><VersionId>v</VersionId></Version></ListVersionsResult>`, 200, ErrUnavailable},
 		{"negative size", `<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>key</Key><VersionId>v</VersionId><Size>-1</Size></Version></ListVersionsResult>`, 200, ErrUnavailable},
 		{"missing version", `<ListVersionsResult><IsTruncated>false</IsTruncated><DeleteMarker><Key>key</Key></DeleteMarker></ListVersionsResult>`, 200, ErrUnavailable},

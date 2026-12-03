@@ -115,7 +115,7 @@ func (p *S3) ConfirmTrackedObjectHistory(ctx context.Context, bucket string, r O
 	// Preserve the safety latch even if a later HEAD or cursor is malformed.
 	page.VersionsObserved = len(out.DeleteMarkers) > 0
 	for _, v := range out.Versions {
-		id := aws.ToString(v.VersionId)
+		id := p.listedVersionID(aws.ToString(v.VersionId))
 		page.VersionsObserved = page.VersionsObserved || id != "" && id != "null"
 	}
 	if len(out.Versions)+len(out.DeleteMarkers)+len(out.CommonPrefixes) > api.ObjectUploadHistoryPageSize {
@@ -126,7 +126,7 @@ func (p *S3) ConfirmTrackedObjectHistory(ctx context.Context, bucket string, r O
 		if e != nil {
 			return page, e
 		}
-		id := aws.ToString(v.VersionId)
+		id := p.listedVersionID(aws.ToString(v.VersionId))
 		if key != r.Key || id == "null" {
 			continue
 		}
@@ -159,8 +159,13 @@ func (p *S3) ConfirmTrackedObjectHistory(ctx context.Context, bucket string, r O
 
 func historyResponseKey(key string, encoding types.EncodingType) (string, error) {
 	if encoding == types.EncodingTypeUrl {
+		// S3's encoding-type=url is form encoding: a space is "+" and a
+		// literal plus is "%2B" (AWS; OVH returned "a+b%2Bc" for "a b+c").
+		// PathUnescape kept "+" and listed "a b" as "a+b", so the history
+		// proof never matched a key with a space and a listing could not
+		// name the object to delete it (rc.367 journey, 2026-11-22).
 		var err error
-		key, err = url.PathUnescape(key)
+		key, err = url.QueryUnescape(key)
 		if err != nil {
 			return "", ErrUnavailable
 		}
@@ -174,7 +179,13 @@ func historyResponseKey(key string, encoding types.EncodingType) (string, error)
 }
 
 func nextHistoryCursor(old s3HistoryCursor, out *s3.ListObjectVersionsOutput, prefix string) (string, error) {
+	if out == nil || out.IsTruncated == nil {
+		return "", ErrUnavailable
+	}
 	if !aws.ToBool(out.IsTruncated) {
+		if aws.ToString(out.NextKeyMarker) != "" || aws.ToString(out.NextVersionIdMarker) != "" {
+			return "", ErrUnavailable
+		}
 		return "", nil
 	}
 	key, err := historyResponseKey(aws.ToString(out.NextKeyMarker), out.EncodingType)
@@ -199,7 +210,7 @@ func nextHistoryCursor(old s3HistoryCursor, out *s3.ListObjectVersionsOutput, pr
 }
 
 func (p *S3) confirmTrackedVersion(ctx context.Context, bucket string, r ObjectHistoryProofRequest, version string) (UploadResult, error) {
-	out, err := p.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(r.Key), VersionId: aws.String(version)}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
+	out, err := p.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(r.Key), VersionId: aws.String(version), ChecksumMode: putChecksumMode(ctx)}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
 		return UploadResult{}, normalizeVersionHistoryError(err)
 	}
@@ -219,7 +230,11 @@ func (p *S3) confirmTrackedVersion(ctx context.Context, bucket string, r ObjectH
 	if !validEncryptionResponse(out.ResultMetadata, r.Encryption) || !validProtectedHead(ctx, out) || !validStoredEncryptionResponse(out.Metadata, out.ResultMetadata, r.Encryption) {
 		return UploadResult{}, ErrUnavailable
 	}
-	return UploadResult{VerifiedProtection: capturedWriteProtection(ctx).Proof(), Encryption: publicObjectEncryption(r.Encryption), ETag: aws.ToString(out.ETag), ProviderVersionID: version}, nil
+	checksum, err := trackedPutSHA256(ctx, out.ResultMetadata)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	return UploadResult{ChecksumSHA256: checksum, VerifiedProtection: capturedWriteProtection(ctx).Proof(), Encryption: publicObjectEncryption(r.Encryption), ETag: aws.ToString(out.ETag), ProviderVersionID: version}, nil
 }
 
 func normalizeVersionHistoryError(err error) error {

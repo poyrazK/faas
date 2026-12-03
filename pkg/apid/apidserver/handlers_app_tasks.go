@@ -58,6 +58,14 @@ func appTaskResponse(row state.AppTask) api.AppTaskResponse {
 		CreatedAt:           row.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt:           row.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
+	// Artifacts and inspection metadata have dedicated, scoped readers even
+	// though the app-task transport carries their output.
+	if api.IsDataAPIContractArtifactTask(row.Command, row.CommandShell) || api.IsDataAPIWriteInspectionCommand(row.Command, row.CommandShell) {
+		resp.StdoutTail = ""
+	}
+	if api.IsDataAPIWriteInspectionCommand(row.Command, row.CommandShell) {
+		resp.StderrTail = ""
+	}
 	if row.ExitCode != nil {
 		value := *row.ExitCode
 		resp.ExitCode = &value
@@ -144,6 +152,16 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 	if problem != nil {
 		return state.AppTask{}, problem
 	}
+	if problem := functionAppTaskUnavailable(app, deployment); problem != nil {
+		return state.AppTask{}, problem
+	}
+	kind, schemaBinding := state.AppTaskKindManual, schemaRunBinding{}
+	if api.IsAppTaskSQLCommand(resolved.Command) {
+		if schemaBinding, problem = s.admitSchemaRun(r, acct, app, deployment, resolved.Command); problem != nil {
+			return state.AppTask{}, problem
+		}
+		kind = state.AppTaskKindSchema
+	}
 	pin, pinErr := s.captureBindingVerificationPin(r, acct, app, deployment, resolved)
 	if pinErr != nil {
 		var problem *api.Problem
@@ -165,14 +183,21 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 		AccountID:             acct.ID,
 		AppID:                 app.ID,
 		DeploymentID:          deployment.ID,
-		Kind:                  state.AppTaskKindManual,
+		Kind:                  kind,
 		Command:               command,
 		CommandShell:          resolved.CommandShell,
 		TimeoutSeconds:        resolved.TimeoutSeconds,
 		MaxOutputBytes:        resolved.MaxOutputBytes,
 		Interactive:           interactive,
+		CapActiveTasks:        kind == state.AppTaskKindManual,
+		MaxActiveTasks:        s.appTaskConcurrency(acct.Plan),
+		MaxQueuedTasks:        s.appTaskQueueDepth(acct.Plan),
 		CreatedAt:             time.Now().UTC(),
 	})
+	var limitErr *state.AppTaskConcurrencyError
+	if errors.As(err, &limitErr) {
+		return state.AppTask{}, api.ErrPlanLimitAppTasks(acct.Plan, limitErr.Limit, limitErr.Active, limitErr.Session, app.Slug)
+	}
 	if errors.Is(err, state.ErrAppTaskDeploymentUnavailable) {
 		return state.AppTask{}, appTaskDeploymentUnavailableProblem()
 	}
@@ -181,6 +206,9 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 	}
 	if err != nil {
 		return state.AppTask{}, api.ErrInternal("could not persist app task admission")
+	}
+	if kind == state.AppTaskKindSchema {
+		s.auditSchemaRun(r, acct, app, row, schemaBinding)
 	}
 	return row, nil
 }
@@ -192,6 +220,21 @@ func declaresSmokeService(app state.App, service string) bool {
 		}
 	}
 	return false
+}
+
+// functionAppTaskUnavailable refuses an app task on a function release.
+// prod 2026-11-20: `app exec` on a live function said it needed "a live
+// deployment with a materialized runtime image". A function runs on the
+// shared runner and its release has no image to start a task VM from, so
+// app tasks, in-app binding verification (`app binding verify --all`) and
+// queue canaries cannot run there; the same refusal, said plainly.
+func functionAppTaskUnavailable(app state.App, deployment state.Deployment) *api.Problem {
+	if app.Type != state.AppTypeFunction || deployment.ImageDigest != "" {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "App task deployment unavailable",
+		"app exec, app tasks and in-app binding verification start a VM from the app's image, and a function's release has none; "+
+			"verify bindings through an invocation instead (gregale invocation run "+app.Slug+")")
 }
 
 func writeAppTaskDeploymentUnavailable(w http.ResponseWriter) {
@@ -306,4 +349,30 @@ func (s *server) cancelAppTask(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	writeJSON(w, http.StatusAccepted, appTaskResponse(row))
+}
+
+// appTaskConcurrency is the account plan's cap on app tasks running at once,
+// from the hot `app_task_concurrency` key; a stored value that no longer
+// parses falls back to the built-in caps.
+func (s *server) appTaskConcurrency(plan api.Plan) int {
+	var overrides map[api.Plan]int
+	if s.runtimeConfig != nil {
+		if parsed, err := api.ParseAppTaskConcurrency(s.runtimeConfig.Value(runtimeConfigAppTaskConcurrency)); err == nil {
+			overrides = parsed
+		}
+	}
+	return api.AppTaskConcurrencyFor(plan, overrides)
+}
+
+// appTaskQueueDepth is how many more batch commands the account plan may have
+// waiting past its cap, from the hot `app_task_queue_depth` key; a stored
+// value that no longer parses falls back to the built-in depths.
+func (s *server) appTaskQueueDepth(plan api.Plan) int {
+	var overrides map[api.Plan]int
+	if s.runtimeConfig != nil {
+		if parsed, err := api.ParseAppTaskQueueDepth(s.runtimeConfig.Value(runtimeConfigAppTaskQueueDepth)); err == nil {
+			overrides = parsed
+		}
+	}
+	return api.AppTaskQueueDepthFor(plan, overrides)
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/sched"
 )
 
 // wakePhaseTrace is a request-local timing carrier for the platform-only cold
@@ -29,6 +31,18 @@ type wakePhaseMeasurement struct {
 
 func newWakePhaseTrace(start time.Time) *wakePhaseTrace {
 	return &wakePhaseTrace{platformStarted: start}
+}
+
+// withWakeExclusionRecorder attaches the request's wake-exclusion recorder to
+// a wake context, creating it on the request's first wake so warm requests
+// never allocate one. The schedd client marks admitted instances whose app
+// ran out of memory while booting or whose wake cold-booted inside the
+// snapshot grace; the handler then keeps that wake out of the platform SLO.
+func withWakeExclusionRecorder(ctx context.Context, rec **sched.WakeExclusionRecorder) context.Context {
+	if *rec == nil {
+		*rec = &sched.WakeExclusionRecorder{}
+	}
+	return sched.WithWakeExclusionRecorder(ctx, *rec)
 }
 
 func withWakePhaseTrace(ctx context.Context, trace *wakePhaseTrace) context.Context {

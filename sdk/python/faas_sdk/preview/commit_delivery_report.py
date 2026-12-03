@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from .api.events import get_event_receipt
-from .api.queues import get_commit_source, list_commit_publications
+from .api.queues import get_commit_receipt, get_commit_source, list_commit_publications
 from .client import AuthenticatedClient
 from .commit_subscriber_wait import _status
 from .models.commit_publication_history_response import CommitPublicationHistoryResponse
@@ -122,13 +122,27 @@ async def aget_commit_delivery_report(
                         not publication
                         or str(UUID(a["source_id"])) != source
                         or str(UUID(a["event_id"])) in ids
-                        or publication["source"] != f"app.{binding.parsed.app_id}"
                         or publication["id"] != f"commit.{source}.{UUID(a['event_id'])}"
                         or not publication["accepted_at"]
                         or item["evidence_status"]
                         not in {"available", "partial", "unavailable", "acceptance_replaced", "not_read", "read_error"}
                     ):
                         raise ValueError("saved publication identity mismatch")
+                    if publication["source"] != f"app.{binding.parsed.app_id}":
+                        receipt = await get_commit_receipt.asyncio_detailed(
+                            client=client, source=UUID(source), event=UUID(a["event_id"])
+                        )
+                        if receipt.status_code != 200:
+                            raise CommitDeliveryReadError(receipt.status_code, receipt.headers)
+                        retained = getattr(receipt.parsed, "publication", None)
+                        if (
+                            not hasattr(retained, "accepted_at")
+                            or retained.source != publication["source"]
+                            or retained.id != publication["id"]
+                            or retained.acceptance_id != publication.get("acceptance_id")
+                            or retained.accepted_at != datetime.datetime.fromisoformat(publication["accepted_at"])
+                        ):
+                            raise ValueError("saved publication identity mismatch")
                     ids.add(str(UUID(a["event_id"])))
                     subs: set[str] = set()
                     for row in item["subscribers"]:

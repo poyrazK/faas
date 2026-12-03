@@ -5,14 +5,15 @@
 INSERT INTO app_release_gates (
   id, account_id, app_id, name, kind, slo_id, max_burn_rate, max_new_groups, min_events,
   metric_name, comparison, threshold, min_samples, created_by, created_at,
-  synthetic_check_id, max_failure_percent, max_change_percent
+  synthetic_check_id, max_failure_percent, max_change_percent, metric_labels
 )
 SELECT sqlc.arg(id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(name)::text,
   sqlc.arg(kind)::text, sqlc.narg(slo_id)::uuid, sqlc.narg(max_burn_rate)::integer,
   sqlc.narg(max_new_groups)::integer, sqlc.narg(min_events)::integer, sqlc.narg(metric_name)::text,
   sqlc.narg(comparison)::text, sqlc.narg(threshold)::double precision, sqlc.arg(min_samples)::integer,
   sqlc.arg(created_by)::text, sqlc.arg(now)::timestamptz,
-  sqlc.narg(synthetic_check_id)::uuid, sqlc.narg(max_failure_percent)::integer, sqlc.narg(max_change_percent)::integer
+  sqlc.narg(synthetic_check_id)::uuid, sqlc.narg(max_failure_percent)::integer, sqlc.narg(max_change_percent)::integer,
+  sqlc.narg(metric_labels)::jsonb
 WHERE (SELECT count(*) FROM app_release_gates g WHERE g.app_id = sqlc.arg(app_id)::uuid) < sqlc.arg(max_gates)::bigint
 RETURNING *;
 
@@ -61,6 +62,16 @@ SELECT COUNT(*)::bigint AS samples, COALESCE(AVG(value), 0)::double precision AS
    AND observed_at >= sqlc.arg(since)::timestamptz
    AND observed_at < sqlc.arg(until)::timestamptz;
 
+-- name: ReleaseGateCustomMetricSeriesWindow :one
+-- ADR-20261108160000 slice C2: the latest value of one labelled series.
+SELECT COUNT(*)::bigint AS samples, COALESCE(AVG(value), 0)::double precision AS average
+  FROM app_custom_metric_series
+ WHERE app_id = sqlc.arg(app_id)::uuid
+   AND name = sqlc.arg(name)::text
+   AND series_key = sqlc.arg(series_key)::text
+   AND observed_at >= sqlc.arg(since)::timestamptz
+   AND observed_at < sqlc.arg(until)::timestamptz;
+
 -- name: ReleaseGateDeploymentAI :one
 -- ADR 20261022153155: a deployment's AI calls in the UTC minutes of
 -- [since, until).
@@ -90,6 +101,7 @@ JOIN synthetic_checks c ON c.id = g.synthetic_check_id AND c.app_id = g.app_id A
 JOIN apps a ON a.id = g.app_id
 JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
  AND d.canary_total_steps > 0 AND d.canary_step < d.canary_total_steps
+ AND coalesce(nullif(d.rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
  AND coalesce(nullif(d.scope, ''), 'default') = 'default'
 JOIN deployments s ON s.app_id = a.id AND s.id <> d.id AND s.status = 'live' AND s.deleted_at IS NULL
  AND s.traffic_percent > 0 AND coalesce(nullif(s.scope, ''), 'default') = 'default'

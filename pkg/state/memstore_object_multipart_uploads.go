@@ -39,7 +39,8 @@ func (m *MemStore) ReserveAdmittedObjectMultipartUpload(ctx context.Context, upl
 }
 
 func (m *MemStore) reserveObjectMultipartLocked(upload ObjectMultipartUpload, limit int, policy *api.ObjectStoragePolicy) (ObjectMultipartUpload, error) {
-	if !validNodeSettlementEnrollment(upload.ID, upload.QueueNodeSettlement) {
+	if !validNodeSettlementEnrollment(upload.ID, upload.QueueNodeSettlement) ||
+		policy == nil && (upload.Metadata.ResumeFingerprint != "" || !upload.Metadata.WriteConditions().Empty()) {
 		return ObjectMultipartUpload{}, ErrConflict
 	}
 	if m.objectCapacityFencedForKeyLocked(upload.BucketID, upload.Key) {
@@ -57,6 +58,9 @@ func (m *MemStore) reserveObjectMultipartLocked(upload ObjectMultipartUpload, li
 			continue
 		}
 		if old.Key == upload.Key {
+			if old.Metadata.ResumeFingerprint != upload.Metadata.ResumeFingerprint {
+				return ObjectMultipartUpload{}, ErrObjectMultipartResumeMismatch
+			}
 			if old.Checksum.Policy != upload.Checksum.Policy || old.SizeBytes != upload.SizeBytes || old.ContentType != upload.ContentType || !equalObjectMultipartMetadata(old.Metadata, upload.Metadata) || !sameMultipartProtectionRequest(old, upload.Protection) || !sameMultipartEncryptionRequest(old, upload.Encryption) {
 				return ObjectMultipartUpload{}, ErrConflict
 			}
@@ -104,10 +108,7 @@ func (m *MemStore) reserveObjectMultipartLocked(upload ObjectMultipartUpload, li
 	if m.objectMultipartUploads == nil {
 		m.objectMultipartUploads = map[string]ObjectMultipartUpload{}
 	}
-	if m.objectMutations == nil {
-		m.objectMutations = map[string]ObjectBucketMutation{}
-	}
-	m.objectMutations[upload.ID] = ObjectBucketMutation{ID: upload.ID, MultipartUploadID: upload.ID, Bucket: bucket, Kind: ObjectBucketMutationRequest, CreatedAt: now}
+	m.putObjectMutationLocked(ObjectBucketMutation{ID: upload.ID, MultipartUploadID: upload.ID, Bucket: bucket, Kind: ObjectBucketMutationRequest, CreatedAt: now})
 	m.enrollObjectNodeSettlementLocked(job)
 	m.objectMultipartUploads[upload.ID] = cloneObjectMultipartUpload(upload)
 	if m.objectMultipartInitiations == nil {
@@ -201,7 +202,9 @@ func (m *MemStore) claimObjectMultipartLocked(account, app, bucket, id, token, o
 			return ObjectMultipartUpload{}, ErrConflict
 		}
 		if oldState == ObjectMultipartActive {
-			if !conditions.Valid() || operation != multipartCompletionOperation(conditions) || !conditions.Empty() && upload.PartCount != 0 {
+			bound := upload.Metadata.WriteConditions()
+			if !conditions.Valid() || operation != multipartCompletionOperation(conditions) ||
+				upload.PartCount != 0 && conditions != bound {
 				return ObjectMultipartUpload{}, ErrConflict
 			}
 			upload.CompletionConditions = conditions

@@ -32,31 +32,36 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Githubd_GetInstallState_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/GetInstallState"
-	Githubd_ExchangeOAuthCode_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/ExchangeOAuthCode"
-	Githubd_ListInstallableRepos_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/ListInstallableRepos"
-	Githubd_BindAppRepo_FullMethodName                = "/onebox.faas.githubd.v1.Githubd/BindAppRepo"
-	Githubd_UnbindAppRepo_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/UnbindAppRepo"
-	Githubd_GetAppBinding_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/GetAppBinding"
-	Githubd_GetAppActivity_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/GetAppActivity"
-	Githubd_CreateDeploymentFromPush_FullMethodName   = "/onebox.faas.githubd.v1.Githubd/CreateDeploymentFromPush"
-	Githubd_EnqueueBuild_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/EnqueueBuild"
-	Githubd_WriteCheck_FullMethodName                 = "/onebox.faas.githubd.v1.Githubd/WriteCheck"
-	Githubd_VerifyInstallation_FullMethodName         = "/onebox.faas.githubd.v1.Githubd/VerifyInstallation"
-	Githubd_MintInstallationToken_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/MintInstallationToken"
-	Githubd_StreamSourceRef_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/StreamSourceRef"
-	Githubd_GetBranchHead_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/GetBranchHead"
-	Githubd_GetInstallationRepository_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetInstallationRepository"
-	Githubd_GetCIPullRequest_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIPullRequest"
-	Githubd_GetCIChangedFiles_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
-	Githubd_GetProtectedBranchEvidence_FullMethodName = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
-	Githubd_GetReviewedMergeEvidence_FullMethodName   = "/onebox.faas.githubd.v1.Githubd/GetReviewedMergeEvidence"
-	Githubd_ListRecoveryQueueItems_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/ListRecoveryQueueItems"
-	Githubd_RetryWebhookDelivery_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/RetryWebhookDelivery"
-	Githubd_RetryCheckUpdate_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/RetryCheckUpdate"
-	Githubd_RetryAppActivity_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/RetryAppActivity"
-	Githubd_UpsertIssueComment_FullMethodName         = "/onebox.faas.githubd.v1.Githubd/UpsertIssueComment"
-	Githubd_PublishGitHubEvent_FullMethodName         = "/onebox.faas.githubd.v1.Githubd/PublishGitHubEvent"
+	Githubd_GetInstallState_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/GetInstallState"
+	Githubd_ExchangeOAuthCode_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/ExchangeOAuthCode"
+	Githubd_ListInstallableRepos_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/ListInstallableRepos"
+	Githubd_BindAppRepo_FullMethodName                 = "/onebox.faas.githubd.v1.Githubd/BindAppRepo"
+	Githubd_UnbindAppRepo_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/UnbindAppRepo"
+	Githubd_GetAppBinding_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetAppBinding"
+	Githubd_GetAppActivity_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/GetAppActivity"
+	Githubd_CreateDeploymentFromPush_FullMethodName    = "/onebox.faas.githubd.v1.Githubd/CreateDeploymentFromPush"
+	Githubd_EnqueueBuild_FullMethodName                = "/onebox.faas.githubd.v1.Githubd/EnqueueBuild"
+	Githubd_WriteCheck_FullMethodName                  = "/onebox.faas.githubd.v1.Githubd/WriteCheck"
+	Githubd_VerifyInstallation_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/VerifyInstallation"
+	Githubd_GetInstallationAccess_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/GetInstallationAccess"
+	Githubd_MintInstallationToken_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/MintInstallationToken"
+	Githubd_StreamSourceRef_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/StreamSourceRef"
+	Githubd_StreamPublicSourceRef_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/StreamPublicSourceRef"
+	Githubd_GetBranchHead_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetBranchHead"
+	Githubd_GetInstallationRepository_FullMethodName   = "/onebox.faas.githubd.v1.Githubd/GetInstallationRepository"
+	Githubd_GetCIPullRequest_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/GetCIPullRequest"
+	Githubd_WritePostgresMigrationCheck_FullMethodName = "/onebox.faas.githubd.v1.Githubd/WritePostgresMigrationCheck"
+	Githubd_GetCIChangedFiles_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
+	Githubd_GetProtectedBranchEvidence_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
+	Githubd_GetReviewedMergeEvidence_FullMethodName    = "/onebox.faas.githubd.v1.Githubd/GetReviewedMergeEvidence"
+	Githubd_ListRecoveryQueueItems_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ListRecoveryQueueItems"
+	Githubd_RetryWebhookDelivery_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/RetryWebhookDelivery"
+	Githubd_RetryCheckUpdate_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryCheckUpdate"
+	Githubd_RetryAppActivity_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryAppActivity"
+	Githubd_UpsertIssueComment_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/UpsertIssueComment"
+	Githubd_PublishGitHubEvent_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/PublishGitHubEvent"
+	Githubd_EnsurePullRequestBranch_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/EnsurePullRequestBranch"
+	Githubd_ClosePullRequestBranch_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ClosePullRequestBranch"
 )
 
 // GithubdClient is the client API for Githubd service.
@@ -147,6 +152,7 @@ type GithubdClient interface {
 	// install-belongs-to-the-app half; the install-belongs-to-the-user
 	// half lands here).
 	VerifyInstallation(ctx context.Context, in *VerifyInstallationRequest, opts ...grpc.CallOption) (*VerifyInstallationResponse, error)
+	GetInstallationAccess(ctx context.Context, in *GetInstallationAccessRequest, opts ...grpc.CallOption) (*GetInstallationAccessResponse, error)
 	// MintInstallationToken returns a fresh installation token for
 	// the given (account, installation_id). The token is the canonical
 	// shape githubd's TokenCache hands out (pkg/githubd/tokencache.go)
@@ -189,6 +195,21 @@ type GithubdClient interface {
 	//   - UNAVAILABLE when githubd is down or codeload
 	//     returns 5xx.
 	StreamSourceRef(ctx context.Context, in *StreamSourceRefRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamSourceRefChunk], error)
+	// StreamPublicSourceRef streams the tar.gz archive of a repository
+	// GitHub reports as public, with no account or installation
+	// (ADR-20261126164847). githubd proves the repository is public on
+	// every call, resolves the ref to a commit SHA, and streams the same
+	// frames as StreamSourceRef under the same max_archive_bytes cap.
+	//
+	// Errors:
+	//   - PERMISSION_DENIED (github_repo_not_accessible) when the
+	//     repository is private, missing or renamed; the three are not
+	//     distinguished.
+	//   - INVALID_ARGUMENT when (repo, ref) fails validation or the ref
+	//     does not exist.
+	//   - UNAVAILABLE (source_ref_unavailable) when GitHub refuses or
+	//     rate-limits the read, or returns 5xx.
+	StreamPublicSourceRef(ctx context.Context, in *StreamPublicSourceRefRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamSourceRefChunk], error)
 	// GetBranchHead returns a branch's current commit. NOT_FOUND means the
 	// requested ref is not a branch (source-ref also accepts tags and SHAs).
 	// imaged uses this immediately before promoting branch-backed deployments.
@@ -202,6 +223,7 @@ type GithubdClient interface {
 	// Fresh PR identity for internal CI admission. Account installation authority
 	// is verified by githubd. This read is served only on the local socket.
 	GetCIPullRequest(ctx context.Context, in *GetCIPullRequestRequest, opts ...grpc.CallOption) (*GetCIPullRequestResponse, error)
+	WritePostgresMigrationCheck(ctx context.Context, in *WritePostgresMigrationCheckRequest, opts ...grpc.CallOption) (*WritePostgresMigrationCheckResponse, error)
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(ctx context.Context, in *GetCIChangedFilesRequest, opts ...grpc.CallOption) (*GetCIChangedFilesResponse, error)
@@ -253,6 +275,20 @@ type GithubdClient interface {
 	//   - ALREADY_EXISTS when the delivery ID names a different event.
 	//   - UNAVAILABLE when nothing was published and a retry may succeed.
 	PublishGitHubEvent(ctx context.Context, in *PublishGitHubEventRequest, opts ...grpc.CallOption) (*PublishGitHubEventResponse, error)
+	// EnsurePullRequestBranch is served by apid's bridge (ADR-20261113121342).
+	// For a project on branch-backed PR previews it makes environment branch
+	// pr-{N} of production, or moves the expiry of the pull request's own
+	// branch out to expires_at_unix (capped by the branch's longest lifetime).
+	// ready=false with a fallback_reason tells githubd to give the pull
+	// request an app preview instead: the flag is off, the plan's branch
+	// limit is reached, or a branch the user made holds the name. An older
+	// apid answers UNIMPLEMENTED, which githubd treats the same way.
+	EnsurePullRequestBranch(ctx context.Context, in *EnsurePullRequestBranchRequest, opts ...grpc.CallOption) (*EnsurePullRequestBranchResponse, error)
+	// ClosePullRequestBranch is served by apid's bridge (ADR-20261113121342).
+	// It moves the expiry of the pull request's own branch to
+	// expires_at_unix, the closed-preview grace; the branch sweeper deletes
+	// it then. closed=false when the pull request has no branch.
+	ClosePullRequestBranch(ctx context.Context, in *ClosePullRequestBranchRequest, opts ...grpc.CallOption) (*ClosePullRequestBranchResponse, error)
 }
 
 type githubdClient struct {
@@ -373,6 +409,16 @@ func (c *githubdClient) VerifyInstallation(ctx context.Context, in *VerifyInstal
 	return out, nil
 }
 
+func (c *githubdClient) GetInstallationAccess(ctx context.Context, in *GetInstallationAccessRequest, opts ...grpc.CallOption) (*GetInstallationAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetInstallationAccessResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetInstallationAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *githubdClient) MintInstallationToken(ctx context.Context, in *MintInstallationTokenRequest, opts ...grpc.CallOption) (*MintInstallationTokenResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MintInstallationTokenResponse)
@@ -402,6 +448,25 @@ func (c *githubdClient) StreamSourceRef(ctx context.Context, in *StreamSourceRef
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Githubd_StreamSourceRefClient = grpc.ServerStreamingClient[StreamSourceRefChunk]
 
+func (c *githubdClient) StreamPublicSourceRef(ctx context.Context, in *StreamPublicSourceRefRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamSourceRefChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Githubd_ServiceDesc.Streams[1], Githubd_StreamPublicSourceRef_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamPublicSourceRefRequest, StreamSourceRefChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Githubd_StreamPublicSourceRefClient = grpc.ServerStreamingClient[StreamSourceRefChunk]
+
 func (c *githubdClient) GetBranchHead(ctx context.Context, in *GetBranchHeadRequest, opts ...grpc.CallOption) (*GetBranchHeadResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetBranchHeadResponse)
@@ -426,6 +491,16 @@ func (c *githubdClient) GetCIPullRequest(ctx context.Context, in *GetCIPullReque
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetCIPullRequestResponse)
 	err := c.cc.Invoke(ctx, Githubd_GetCIPullRequest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) WritePostgresMigrationCheck(ctx context.Context, in *WritePostgresMigrationCheckRequest, opts ...grpc.CallOption) (*WritePostgresMigrationCheckResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WritePostgresMigrationCheckResponse)
+	err := c.cc.Invoke(ctx, Githubd_WritePostgresMigrationCheck_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -522,6 +597,26 @@ func (c *githubdClient) PublishGitHubEvent(ctx context.Context, in *PublishGitHu
 	return out, nil
 }
 
+func (c *githubdClient) EnsurePullRequestBranch(ctx context.Context, in *EnsurePullRequestBranchRequest, opts ...grpc.CallOption) (*EnsurePullRequestBranchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EnsurePullRequestBranchResponse)
+	err := c.cc.Invoke(ctx, Githubd_EnsurePullRequestBranch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) ClosePullRequestBranch(ctx context.Context, in *ClosePullRequestBranchRequest, opts ...grpc.CallOption) (*ClosePullRequestBranchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClosePullRequestBranchResponse)
+	err := c.cc.Invoke(ctx, Githubd_ClosePullRequestBranch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GithubdServer is the server API for Githubd service.
 // All implementations must embed UnimplementedGithubdServer
 // for forward compatibility.
@@ -610,6 +705,7 @@ type GithubdServer interface {
 	// install-belongs-to-the-app half; the install-belongs-to-the-user
 	// half lands here).
 	VerifyInstallation(context.Context, *VerifyInstallationRequest) (*VerifyInstallationResponse, error)
+	GetInstallationAccess(context.Context, *GetInstallationAccessRequest) (*GetInstallationAccessResponse, error)
 	// MintInstallationToken returns a fresh installation token for
 	// the given (account, installation_id). The token is the canonical
 	// shape githubd's TokenCache hands out (pkg/githubd/tokencache.go)
@@ -652,6 +748,21 @@ type GithubdServer interface {
 	//   - UNAVAILABLE when githubd is down or codeload
 	//     returns 5xx.
 	StreamSourceRef(*StreamSourceRefRequest, grpc.ServerStreamingServer[StreamSourceRefChunk]) error
+	// StreamPublicSourceRef streams the tar.gz archive of a repository
+	// GitHub reports as public, with no account or installation
+	// (ADR-20261126164847). githubd proves the repository is public on
+	// every call, resolves the ref to a commit SHA, and streams the same
+	// frames as StreamSourceRef under the same max_archive_bytes cap.
+	//
+	// Errors:
+	//   - PERMISSION_DENIED (github_repo_not_accessible) when the
+	//     repository is private, missing or renamed; the three are not
+	//     distinguished.
+	//   - INVALID_ARGUMENT when (repo, ref) fails validation or the ref
+	//     does not exist.
+	//   - UNAVAILABLE (source_ref_unavailable) when GitHub refuses or
+	//     rate-limits the read, or returns 5xx.
+	StreamPublicSourceRef(*StreamPublicSourceRefRequest, grpc.ServerStreamingServer[StreamSourceRefChunk]) error
 	// GetBranchHead returns a branch's current commit. NOT_FOUND means the
 	// requested ref is not a branch (source-ref also accepts tags and SHAs).
 	// imaged uses this immediately before promoting branch-backed deployments.
@@ -665,6 +776,7 @@ type GithubdServer interface {
 	// Fresh PR identity for internal CI admission. Account installation authority
 	// is verified by githubd. This read is served only on the local socket.
 	GetCIPullRequest(context.Context, *GetCIPullRequestRequest) (*GetCIPullRequestResponse, error)
+	WritePostgresMigrationCheck(context.Context, *WritePostgresMigrationCheckRequest) (*WritePostgresMigrationCheckResponse, error)
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error)
@@ -716,6 +828,20 @@ type GithubdServer interface {
 	//   - ALREADY_EXISTS when the delivery ID names a different event.
 	//   - UNAVAILABLE when nothing was published and a retry may succeed.
 	PublishGitHubEvent(context.Context, *PublishGitHubEventRequest) (*PublishGitHubEventResponse, error)
+	// EnsurePullRequestBranch is served by apid's bridge (ADR-20261113121342).
+	// For a project on branch-backed PR previews it makes environment branch
+	// pr-{N} of production, or moves the expiry of the pull request's own
+	// branch out to expires_at_unix (capped by the branch's longest lifetime).
+	// ready=false with a fallback_reason tells githubd to give the pull
+	// request an app preview instead: the flag is off, the plan's branch
+	// limit is reached, or a branch the user made holds the name. An older
+	// apid answers UNIMPLEMENTED, which githubd treats the same way.
+	EnsurePullRequestBranch(context.Context, *EnsurePullRequestBranchRequest) (*EnsurePullRequestBranchResponse, error)
+	// ClosePullRequestBranch is served by apid's bridge (ADR-20261113121342).
+	// It moves the expiry of the pull request's own branch to
+	// expires_at_unix, the closed-preview grace; the branch sweeper deletes
+	// it then. closed=false when the pull request has no branch.
+	ClosePullRequestBranch(context.Context, *ClosePullRequestBranchRequest) (*ClosePullRequestBranchResponse, error)
 	mustEmbedUnimplementedGithubdServer()
 }
 
@@ -759,11 +885,17 @@ func (UnimplementedGithubdServer) WriteCheck(context.Context, *WriteCheckRequest
 func (UnimplementedGithubdServer) VerifyInstallation(context.Context, *VerifyInstallationRequest) (*VerifyInstallationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyInstallation not implemented")
 }
+func (UnimplementedGithubdServer) GetInstallationAccess(context.Context, *GetInstallationAccessRequest) (*GetInstallationAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetInstallationAccess not implemented")
+}
 func (UnimplementedGithubdServer) MintInstallationToken(context.Context, *MintInstallationTokenRequest) (*MintInstallationTokenResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MintInstallationToken not implemented")
 }
 func (UnimplementedGithubdServer) StreamSourceRef(*StreamSourceRefRequest, grpc.ServerStreamingServer[StreamSourceRefChunk]) error {
 	return status.Error(codes.Unimplemented, "method StreamSourceRef not implemented")
+}
+func (UnimplementedGithubdServer) StreamPublicSourceRef(*StreamPublicSourceRefRequest, grpc.ServerStreamingServer[StreamSourceRefChunk]) error {
+	return status.Error(codes.Unimplemented, "method StreamPublicSourceRef not implemented")
 }
 func (UnimplementedGithubdServer) GetBranchHead(context.Context, *GetBranchHeadRequest) (*GetBranchHeadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetBranchHead not implemented")
@@ -773,6 +905,9 @@ func (UnimplementedGithubdServer) GetInstallationRepository(context.Context, *Ge
 }
 func (UnimplementedGithubdServer) GetCIPullRequest(context.Context, *GetCIPullRequestRequest) (*GetCIPullRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCIPullRequest not implemented")
+}
+func (UnimplementedGithubdServer) WritePostgresMigrationCheck(context.Context, *WritePostgresMigrationCheckRequest) (*WritePostgresMigrationCheckResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WritePostgresMigrationCheck not implemented")
 }
 func (UnimplementedGithubdServer) GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCIChangedFiles not implemented")
@@ -800,6 +935,12 @@ func (UnimplementedGithubdServer) UpsertIssueComment(context.Context, *UpsertIss
 }
 func (UnimplementedGithubdServer) PublishGitHubEvent(context.Context, *PublishGitHubEventRequest) (*PublishGitHubEventResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishGitHubEvent not implemented")
+}
+func (UnimplementedGithubdServer) EnsurePullRequestBranch(context.Context, *EnsurePullRequestBranchRequest) (*EnsurePullRequestBranchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EnsurePullRequestBranch not implemented")
+}
+func (UnimplementedGithubdServer) ClosePullRequestBranch(context.Context, *ClosePullRequestBranchRequest) (*ClosePullRequestBranchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClosePullRequestBranch not implemented")
 }
 func (UnimplementedGithubdServer) mustEmbedUnimplementedGithubdServer() {}
 func (UnimplementedGithubdServer) testEmbeddedByValue()                 {}
@@ -1020,6 +1161,24 @@ func _Githubd_VerifyInstallation_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_GetInstallationAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetInstallationAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetInstallationAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetInstallationAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetInstallationAccess(ctx, req.(*GetInstallationAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_MintInstallationToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(MintInstallationTokenRequest)
 	if err := dec(in); err != nil {
@@ -1048,6 +1207,17 @@ func _Githubd_StreamSourceRef_Handler(srv interface{}, stream grpc.ServerStream)
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Githubd_StreamSourceRefServer = grpc.ServerStreamingServer[StreamSourceRefChunk]
+
+func _Githubd_StreamPublicSourceRef_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamPublicSourceRefRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(GithubdServer).StreamPublicSourceRef(m, &grpc.GenericServerStream[StreamPublicSourceRefRequest, StreamSourceRefChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Githubd_StreamPublicSourceRefServer = grpc.ServerStreamingServer[StreamSourceRefChunk]
 
 func _Githubd_GetBranchHead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetBranchHeadRequest)
@@ -1099,6 +1269,24 @@ func _Githubd_GetCIPullRequest_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GithubdServer).GetCIPullRequest(ctx, req.(*GetCIPullRequestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_WritePostgresMigrationCheck_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WritePostgresMigrationCheckRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).WritePostgresMigrationCheck(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_WritePostgresMigrationCheck_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).WritePostgresMigrationCheck(ctx, req.(*WritePostgresMigrationCheckRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1265,6 +1453,42 @@ func _Githubd_PublishGitHubEvent_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_EnsurePullRequestBranch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EnsurePullRequestBranchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).EnsurePullRequestBranch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_EnsurePullRequestBranch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).EnsurePullRequestBranch(ctx, req.(*EnsurePullRequestBranchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_ClosePullRequestBranch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClosePullRequestBranchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).ClosePullRequestBranch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_ClosePullRequestBranch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).ClosePullRequestBranch(ctx, req.(*ClosePullRequestBranchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Githubd_ServiceDesc is the grpc.ServiceDesc for Githubd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1317,6 +1541,10 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Githubd_VerifyInstallation_Handler,
 		},
 		{
+			MethodName: "GetInstallationAccess",
+			Handler:    _Githubd_GetInstallationAccess_Handler,
+		},
+		{
 			MethodName: "MintInstallationToken",
 			Handler:    _Githubd_MintInstallationToken_Handler,
 		},
@@ -1331,6 +1559,10 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCIPullRequest",
 			Handler:    _Githubd_GetCIPullRequest_Handler,
+		},
+		{
+			MethodName: "WritePostgresMigrationCheck",
+			Handler:    _Githubd_WritePostgresMigrationCheck_Handler,
 		},
 		{
 			MethodName: "GetCIChangedFiles",
@@ -1368,11 +1600,24 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "PublishGitHubEvent",
 			Handler:    _Githubd_PublishGitHubEvent_Handler,
 		},
+		{
+			MethodName: "EnsurePullRequestBranch",
+			Handler:    _Githubd_EnsurePullRequestBranch_Handler,
+		},
+		{
+			MethodName: "ClosePullRequestBranch",
+			Handler:    _Githubd_ClosePullRequestBranch_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "StreamSourceRef",
 			Handler:       _Githubd_StreamSourceRef_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamPublicSourceRef",
+			Handler:       _Githubd_StreamPublicSourceRef_Handler,
 			ServerStreams: true,
 		},
 	},

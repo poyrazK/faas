@@ -247,6 +247,28 @@ func (f *fakeScheduler) DeleteDatabase(_ context.Context, in *scheddpb.DatabaseR
 	return &scheddpb.DeleteDatabaseResponse{}, nil
 }
 
+func (f *fakeScheduler) HoldDatabase(_ context.Context, in *scheddpb.HoldDatabaseRequest, _ ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rt, ok := f.vms[in.GetDatabaseId()]
+	if !ok {
+		return nil, status.Error(codes.NotFound, "dbsched: database not found")
+	}
+	rt.Held = in.GetHeld()
+	return rt, nil
+}
+
+func (f *fakeScheduler) SetDatabaseComputeQuota(_ context.Context, in *scheddpb.SetDatabaseComputeQuotaRequest, _ ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rt, ok := f.vms[in.GetDatabaseId()]
+	if !ok {
+		return nil, status.Error(codes.NotFound, "dbsched: database not found")
+	}
+	rt.ComputeQuotaUnitSeconds = in.GetQuotaUnitSeconds()
+	return rt, nil
+}
+
 func (f *fakeScheduler) SetDatabaseAlwaysOn(_ context.Context, in *scheddpb.SetDatabaseAlwaysOnRequest, _ ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -394,7 +416,7 @@ func TestParseConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.HostSuffix != "db.gregale.test" || cfg.Port != 5432 || cfg.TLSMode != "verify-full" || cfg.Database != "gregale" ||
-		!slices.Equal(cfg.Majors, []int{14, 15, 16, 17, 18}) || cfg.MaxStorageBytes != 100<<30 {
+		!slices.Equal(cfg.Majors, []int{15, 16, 17, 18}) || cfg.MaxStorageBytes != 100<<30 {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	cfg, err = ParseConfig(base(settingPort, "6432", settingTLSMode, "require", settingDatabase, "app_db", settingMajors, "16, 17", settingMaxStorage, "2147483648"))
@@ -662,6 +684,7 @@ func TestIssueCredentialsPublishesOnlyAVerifier(t *testing.T) {
 		want := []managedpostgres.Endpoint{
 			{Role: managedpostgres.EndpointDirect, Host: testDatabaseID + ".db.gregale.test", Port: 5432},
 			{Role: managedpostgres.EndpointPooled, Host: testDatabaseID + "-pooler.db.gregale.test", Port: 5432},
+			{Role: managedpostgres.EndpointReadOnly, Host: testDatabaseID + "-ro-pooler.db.gregale.test", Port: 5432},
 		}
 		if !reflect.DeepEqual(material.Endpoints, want) {
 			t.Fatalf("%s: endpoints = %+v", access, material.Endpoints)
@@ -1025,7 +1048,7 @@ func TestUpdateUpgradesTheMajor(t *testing.T) {
 	sched.upgradeHeld = true
 	ctx := context.Background()
 	spec := devSpec()
-	spec.PostgresMajor = 14
+	spec.PostgresMajor = 15
 	if _, err := p.Provision(ctx, managedpostgres.ProvisionRequest{ResourceID: testDatabaseID, Spec: spec}); err != nil {
 		t.Fatal(err)
 	}
@@ -1300,5 +1323,32 @@ func TestDiscoverRecoversAnUnacknowledgedCreation(t *testing.T) {
 	}
 	if _, err := p.Discover(ctx, managedpostgres.ResourceDiscoveryRequest{ResourceID: target, RestoreSourceResourceID: testDatabaseID}); !errors.Is(err, managedpostgres.ErrNotFound) {
 		t.Fatalf("discover after delete = %v", err)
+	}
+}
+
+func TestReplicaOnlyCredentialUsesStandbyEndpoint(t *testing.T) {
+	p, scheduler, _ := newTestProvider(t)
+	ctx := t.Context()
+	spec := devSpec()
+	if _, err := p.Provision(ctx, managedpostgres.ProvisionRequest{ResourceID: testDatabaseID, Spec: spec}); err != nil {
+		t.Fatal(err)
+	}
+	req := managedpostgres.CredentialRequest{ProviderResourceID: testDatabaseID, IdentityKey: "strict-reader", Access: managedpostgres.CredentialReplicaOnly}
+	if _, err := p.IssueCredentials(ctx, req); !errors.Is(err, managedpostgres.ErrUnsupported) {
+		t.Fatalf("unreplicated database: %v", err)
+	}
+
+	scheduler.vms[testDatabaseID].Replicated = true
+	material, err := p.IssueCredentials(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := managedpostgres.Endpoint{Role: managedpostgres.EndpointReplicaOnly, Host: testDatabaseID + "-replica-pooler.db.gregale.test", Port: 5432}
+	if !strings.HasPrefix(material.Username, "gregale_replica_") || !slices.Equal(material.Endpoints, []managedpostgres.Endpoint{want}) {
+		t.Fatal("standby-only credential has the wrong role or endpoint")
+	}
+	sql := scheduler.admin[len(scheduler.admin)-1]
+	if !strings.Contains(sql, "GRANT SELECT ON ALL TABLES") || strings.Contains(sql, "INSERT") {
+		t.Fatal("standby-only credential does not receive read-only table privileges")
 	}
 }

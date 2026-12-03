@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/role"
+	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -199,6 +200,12 @@ type Config struct {
 	// fresh sample counts every booking.
 	QuietPauseAdmission bool `toml:"quiet_pause_admission"`
 
+	// CPUAbuseMode (ADR-20261112120603) is the sustained CPU abuse switch:
+	// off, shadow (audit and count only; the default) or enforce (recycle
+	// Free instances pinned at their CPU quota for 15 minutes and escalate
+	// repeats to the account abuse hold). FAAS_CPU_ABUSE_MODE overrides it.
+	CPUAbuseMode string `toml:"cpu_abuse_mode"`
+
 	// MeasuredCPUAdmission (ADR 20261029151111) makes the vCPU and CPU gates
 	// charge an instance the latest instance stats sample measured its
 	// measured host CPU instead of its booking, never less than
@@ -226,6 +233,35 @@ type Config struct {
 	// billed seconds once its quiet_pause_unbilled switch is on. Off by
 	// default; FAAS_QUIET_PAUSE_LEDGER overrides it.
 	QuietPauseLedger bool `toml:"quiet_pause_ledger"`
+	// IdleLadderIdleOut (ADR-20261107122928 §3) hands idle-out to vmmd's
+	// idle ladder: an instance vmmd holds quiet-paused stays resident past
+	// its idle timeout and parks IdleLadderSnapshotAfterSeconds after its
+	// last request, or sooner under RAM pressure, instead of freezing. It
+	// applies only to accounts the quiet_pause_unbilled platform flag
+	// releases, since only the pause ledger leaves those seconds unbilled,
+	// and is ignored unless quiet_pause_ledger is on. Turn it on only where
+	// meterd's quiet_pause_unbilled mode is on. Off by default;
+	// FAAS_IDLE_LADDER_IDLE_OUT overrides it.
+	IdleLadderIdleOut bool `toml:"idle_ladder_idle_out"`
+
+	// IdleInboundFlowsOnly (ADR-20261107122928 amendment 10) makes the
+	// reaper's open-connection rule (G7) count only the flows a peer opened
+	// toward an instance, so connections the guest holds open itself no
+	// longer count as activity anywhere G7 is read (idle parking, early
+	// freeze, scale-in, pressure park, eviction order, running reason). Nodes that do not report the split keep
+	// counting every flow. Off by default; FAAS_IDLE_INBOUND_FLOWS_ONLY
+	// overrides it and runtime config idle_inbound_flows_only_enabled
+	// overrides both while schedd runs.
+	IdleInboundFlowsOnly bool `toml:"idle_inbound_flows_only"`
+
+	// CronPrewake (ADR-20261107122928 §4, amendment 3) files a prewarm
+	// intent for an app with no resident instance one minute before its
+	// next HTTP cron fire, so the run finds the app awake instead of
+	// waiting on a snapshot restore. Like the idle-out it applies only to
+	// accounts the quiet_pause_unbilled platform flag releases, and it needs
+	// the prewarm drain (FAAS_PREWARM_ENABLED=1). Off by default;
+	// FAAS_CRON_PREWAKE overrides it.
+	CronPrewake bool `toml:"cron_prewake"`
 
 	// FrozenTier (ADR-1151) freezes an idle eligible function instance in
 	// place at its idle timeout instead of parking it: vmmd keeps the VM
@@ -234,6 +270,13 @@ type Config struct {
 	// turning it off drains the tier within FrozenTTL. FAAS_FROZEN_TIER
 	// overrides it.
 	FrozenTier bool `toml:"frozen_tier"`
+	// ReadinessProbeAppHost (ADR-20261119140000) makes vmmd's readiness and
+	// prime GETs for a production deployment send the app's public host
+	// (`<slug>.<apps_domain>`) and X-Forwarded-Proto: https instead of the
+	// instance address, so apps that allow-list their host names pass
+	// readiness. Off by default until prod-tested.
+	// FAAS_READINESS_PROBE_APP_HOST overrides it.
+	ReadinessProbeAppHost bool `toml:"readiness_probe_app_host"`
 	// FrozenTierApps (ADR-1151 step 3) extends the frozen tier from
 	// functions to request-mode apps whose declared pause is not never.
 	// On by default (ADR-1151 amendment 2026-10-27) and ignored unless
@@ -270,6 +313,12 @@ type Config struct {
 	// (app_runtime_changed); the admission insert commits only while that
 	// generation holds. Off by default. FAAS_OWNER_CACHE overrides it.
 	OwnerCache bool `toml:"owner_cache"`
+
+	// AsyncWakeFinalize (ADR-20261105090246) answers a booted wake as soon as
+	// its RUNNING publication commits and records what the boot proved (the
+	// observed workload class and the secret delivery) afterwards. Off by
+	// default. FAAS_ASYNC_WAKE_FINALIZE overrides it.
+	AsyncWakeFinalize bool `toml:"async_wake_finalize"`
 
 	// MigratingWatchdogTickLimit (ADR-067) caps the per-tick
 	// batch of state='migrating' rows the watchdog self-heals.
@@ -534,6 +583,8 @@ func LoadConfig(path string) (*Config, error) {
 		// manifest, so only a binary default keeps them on; each stays an
 		// opt-out (= false in schedd.toml).
 		QuietPauseAdmission: true,
+		// ADR-20261112120603: shadow until production signals are reviewed.
+		CPUAbuseMode: string(sched.DefaultCPUAbuseMode),
 		// ADR 20261031143521: zswap (the role's canary list) gates it per
 		// node.
 		FrozenProactiveCompress: true,
@@ -624,6 +675,40 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		c.QuietPauseLedger = enabled
 	}
+	// ADR-20261107122928: FAAS_IDLE_LADDER_IDLE_OUT overrides idle_ladder_idle_out.
+	if v := os.Getenv("FAAS_IDLE_LADDER_IDLE_OUT"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("schedd: FAAS_IDLE_LADDER_IDLE_OUT must be a boolean (got %q)", v)
+		}
+		c.IdleLadderIdleOut = enabled
+	}
+	// ADR-20261107122928 amendment 10: FAAS_IDLE_INBOUND_FLOWS_ONLY overrides
+	// idle_inbound_flows_only.
+	if v := os.Getenv("FAAS_IDLE_INBOUND_FLOWS_ONLY"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("schedd: FAAS_IDLE_INBOUND_FLOWS_ONLY must be a boolean (got %q)", v)
+		}
+		c.IdleInboundFlowsOnly = enabled
+	}
+	// ADR-20261107122928 amendment 3: FAAS_CRON_PREWAKE overrides cron_prewake.
+	if v := os.Getenv("FAAS_CRON_PREWAKE"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("schedd: FAAS_CRON_PREWAKE must be a boolean (got %q)", v)
+		}
+		c.CronPrewake = enabled
+	}
+	// ADR-20261119140000: FAAS_READINESS_PROBE_APP_HOST overrides
+	// readiness_probe_app_host.
+	if v := os.Getenv("FAAS_READINESS_PROBE_APP_HOST"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("schedd: FAAS_READINESS_PROBE_APP_HOST must be a boolean (got %q)", v)
+		}
+		c.ReadinessProbeAppHost = enabled
+	}
 	// ADR-1151: FAAS_FROZEN_TIER overrides frozen_tier.
 	if v := os.Getenv("FAAS_FROZEN_TIER"); v != "" {
 		enabled, err := strconv.ParseBool(v)
@@ -647,6 +732,14 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("schedd: FAAS_OWNER_CACHE must be a boolean (got %q)", v)
 		}
 		c.OwnerCache = enabled
+	}
+	// ADR-20261105090246: FAAS_ASYNC_WAKE_FINALIZE overrides async_wake_finalize.
+	if v := os.Getenv("FAAS_ASYNC_WAKE_FINALIZE"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("schedd: FAAS_ASYNC_WAKE_FINALIZE must be a boolean (got %q)", v)
+		}
+		c.AsyncWakeFinalize = enabled
 	}
 	if v := os.Getenv("FAAS_FROZEN_TIER_APPS"); v != "" {
 		enabled, err := strconv.ParseBool(v)
@@ -693,6 +786,14 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if s := c.FrozenTierEarlyFreezeAfterS; s != 0 && (s < api.FrozenEarlyFreezeMinSeconds || s > api.FrozenEarlyFreezeMaxSeconds) {
 		return nil, fmt.Errorf("schedd: frozen_tier_early_freeze_after_s must be 0 or %d-%d (got %d)", api.FrozenEarlyFreezeMinSeconds, api.FrozenEarlyFreezeMaxSeconds, s)
+	}
+	// ADR-20261112120603: an environment drop-in survives the manifest
+	// render that rewrites schedd.toml at every rollout.
+	if v := os.Getenv("FAAS_CPU_ABUSE_MODE"); v != "" {
+		c.CPUAbuseMode = v
+	}
+	if _, err := sched.ParseCPUAbuseMode(c.CPUAbuseMode); err != nil {
+		return nil, fmt.Errorf("schedd: cpu_abuse_mode: %w", err)
 	}
 	applyRoutingEnv()
 	return c, loadDatabaseSchedulerFile(c)

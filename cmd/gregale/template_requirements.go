@@ -35,6 +35,45 @@ var templateRequiredSecrets = map[string][]string{
 	"cron-worker":              {"QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"},
 }
 
+// templatesPublicOnPurpose deploy with --no-require-authn: their callers
+// (webhook, Slack and QStash senders, or a client holding the app's own
+// STORAGE_APP_TOKEN in the Authorization header) cannot present a Gregale
+// API key, so a private app answered them all 401 (prod hunts r34, r35).
+// The handler checks the caller's secret or signature itself.
+var templatesPublicOnPurpose = map[string]bool{
+	"webhook-receiver":      true,
+	"slack-bot":             true,
+	"cron-worker":           true,
+	"object-storage-python": true,
+	"object-storage-node":   true,
+}
+
+// templatesDeployAsMCP deploy through `mcp server deploy`, as their next steps
+// say: it opens MCP client access. A plain deploy left the app private, so
+// every MCP client got 401 (prod hunt r37).
+var templatesDeployAsMCP = map[string]bool{
+	"mcp-node": true, "mcp-node-tasks": true,
+	"mcp-go": true, "mcp-go-tasks": true,
+	"mcp-python": true, "mcp-python-tasks": true,
+}
+
+// templateRequiredBindings are the managed database bindings a template needs
+// before its first start, by the variable `postgres attach --env` sets. A
+// binding never comes from a secrets file, so it is checked only for a new
+// app, never against a redeploy's secrets: data-api-starter's release task
+// failed every first deploy without one (prod hunt r35).
+var templateRequiredBindings = map[string]string{
+	"data-api-starter": "MIGRATION_DATABASE_URL",
+}
+
+// templateRequiredBuckets are the managed bucket a template needs before its
+// first start, as the command that attaches it. Without the bucket the app
+// exits on startup_unavailable (prod hunt r41).
+var templateRequiredBuckets = map[string]string{
+	"object-storage-node":   "gregale add bucket assets --app <slug> --permission read_write --prefix GREGALE_S3_ASSETS",
+	"object-storage-python": "gregale add bucket assets --app <slug> --permission read_write --prefix GREGALE_S3_ASSETS",
+}
+
 // manifestCapabilityIndex maps the catalog's manifest settings to the
 // capability that owns each, as apid's capability gate does.
 type manifestCapabilityIndex struct {
@@ -137,8 +176,18 @@ func templateNeedsNote(name string) string {
 // is reconciled through its own routes after the deploy, which answered a
 // bare 404 once the app and release already existed.
 func refuseHiddenManifestCapabilities(ctx context.Context, template, sourceDir string) error {
+	if what, name, hidden := hiddenManifestCapability(ctx, template, sourceDir); hidden {
+		return fmt.Errorf("%s uses %s, which is not enabled for this account, so nothing was deployed; see `gregale feature list --early-access`", what, name)
+	}
+	return nil
+}
+
+// hiddenManifestCapability names the first capability a template or a
+// source directory's gregale.yaml turns on that the account does not have,
+// with what declared it ("template event-worker" or "gregale.yaml").
+func hiddenManifestCapability(ctx context.Context, template, sourceDir string) (what, name string, hidden bool) {
 	var m *gregalemanifest.Manifest
-	what := "gregale.yaml"
+	what = "gregale.yaml"
 	switch {
 	case template != "":
 		m, what = templateManifest(template), "template "+template
@@ -147,10 +196,27 @@ func refuseHiddenManifestCapabilities(ctx context.Context, template, sourceDir s
 	}
 	for _, capability := range capabilitiesFor(m) {
 		if deployCapabilityHidden(ctx, capability) {
-			return fmt.Errorf("%s uses %s, which is not enabled for this account, so nothing was deployed; see `gregale feature list --early-access`", what, capabilityDisplayName(capability))
+			return what, capabilityDisplayName(capability), true
 		}
 	}
-	return nil
+	return what, "", false
+}
+
+// doctorCheckCapabilities reports a gregale.yaml that turns on a capability
+// the account does not have: the deploy would be refused (CLI audit
+// 2026-11-05: templates such as event-worker passed doctor and deploy check).
+func doctorCheckCapabilities(ctx context.Context, dir string) (doctorCheck, bool) {
+	what, name, hidden := hiddenManifestCapability(ctx, "", dir)
+	if !hidden {
+		return doctorCheck{}, false
+	}
+	return doctorCheck{
+		Name:   "capabilities",
+		Status: "error",
+		Code:   "capability_not_enabled",
+		Hint:   fmt.Sprintf("%s uses %s, which is not enabled for this account, so gregale deploy would refuse it.", what, name),
+		Fix:    "remove that setting from gregale.yaml, or ask for early access: gregale feature list --early-access",
+	}, true
 }
 
 // deployCapabilityHidden reports whether the server hides capability from the

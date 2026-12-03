@@ -88,9 +88,13 @@ func cliPathCapability(path string) string {
 // hides nothing; otherwise hidden decides, falling back to tier defaults
 // when tier is set.
 type capabilityView struct {
-	all    bool
-	tier   bool
-	hidden map[string]bool
+	all  bool
+	tier bool
+	// unconfirmed marks tier defaults used for a logged-in CLI whose account
+	// view could not be read (API out of reach, no cache). Such an account
+	// may well have the capabilities the tier hides.
+	unconfirmed bool
+	hidden      map[string]bool
 }
 
 func (v capabilityView) hides(capability string) bool {
@@ -139,12 +143,18 @@ func capabilityReleaseAll() bool {
 // suggestions use: the account's, read again once it is an hour old, or the
 // tier defaults when logged out or never read.
 func discoveryCapabilityView() capabilityView {
+	return discoveryCapabilityViewContext(context.Background())
+}
+
+// discoveryCapabilityViewContext is discoveryCapabilityView for a caller
+// holding a context, which bounds the account view read.
+func discoveryCapabilityViewContext(ctx context.Context) capabilityView {
 	capabilityViewMemo.Lock()
 	defer capabilityViewMemo.Unlock()
 	if capabilityViewMemo.set {
 		return capabilityViewMemo.view
 	}
-	capabilityViewMemo.view, capabilityViewMemo.set = computeDiscoveryView(), true
+	capabilityViewMemo.view, capabilityViewMemo.set = computeDiscoveryView(ctx), true
 	return capabilityViewMemo.view
 }
 
@@ -170,7 +180,7 @@ func offlineCapabilityView() capabilityView {
 	return capabilityView{tier: true}
 }
 
-func computeDiscoveryView() capabilityView {
+func computeDiscoveryView(ctx context.Context) capabilityView {
 	if capabilityReleaseAll() {
 		return capabilityView{all: true}
 	}
@@ -182,13 +192,13 @@ func computeDiscoveryView() capabilityView {
 	if ok && time.Since(savedAt) < capabilityViewTTL {
 		return accountCapabilityView(hidden)
 	}
-	if fresh, read := readHiddenCapabilities(token); read {
+	if fresh, read := readHiddenCapabilitiesContext(ctx, token); read {
 		return accountCapabilityView(fresh)
 	}
 	if ok {
 		return accountCapabilityView(hidden) // stale beats tier defaults
 	}
-	return capabilityView{tier: true}
+	return capabilityView{tier: true, unconfirmed: true}
 }
 
 func cachedHiddenCapabilities(token string) ([]string, time.Time, bool) {
@@ -245,7 +255,14 @@ func commandCapabilityPath(args []string) string {
 
 // localCommands never call the platform. A hidden capability leaves them out
 // of help like its other commands but does not refuse to run them.
-var localCommands = map[string]bool{"data-api dev": true, "events test": true}
+var localCommands = map[string]bool{
+	"data-api integrate":           true,
+	"data-api dev":                 true,
+	"postgres migration preflight": true,
+	"run tasks validate":           true,
+	"run tasks generate":           true,
+	"events test":                  true,
+}
 
 // hiddenCommand reports an invocation whose command is hidden, with its
 // path. A help request follows the discovery view. Running a command is
@@ -267,7 +284,16 @@ func capabilityHiddenForRun(capability string, helpRequest bool) bool {
 		return false
 	}
 	if helpRequest {
-		return discoveryCapabilityView().hides(capability)
+		// A logged-in CLI that could not read its account's view (API out
+		// of reach, no cache) falls back to the tier defaults, a guess.
+		// Refusing help on that guess answered "unknown command" for
+		// `gregale app exec <app> --help` from an account that could run
+		// it, while `gregale guide` recommended the command (retail-store
+		// GREG-06). Help for a command the user names is then shown;
+		// listings still use the tier defaults, and logged out the tier
+		// defaults decide as before (ADR-20261023115741).
+		view := discoveryCapabilityView()
+		return !view.unconfirmed && view.hides(capability)
 	}
 	token := loadTokenWithDiagnostics(io.Discard)
 	if token == "" {
@@ -304,7 +330,7 @@ func hiddenFlagArg(flags []cliFlag, args []string) (string, bool) {
 	return "", false
 }
 
-// discoverableFlags drops flags whose capability the view hides.
+// discoverableFlags filters hidden flags and resolves which visible flags are required.
 func (v capabilityView) discoverableFlags(flags []cliFlag) []cliFlag {
 	if flags == nil {
 		return nil
@@ -312,6 +338,7 @@ func (v capabilityView) discoverableFlags(flags []cliFlag) []cliFlag {
 	kept := make([]cliFlag, 0, len(flags))
 	for _, flag := range flags {
 		if flag.Capability == "" || !v.hides(flag.Capability) {
+			flag.Req = flag.Req || v.hides(flag.RequiredWithoutCapability)
 			kept = append(kept, flag)
 		}
 	}
@@ -342,8 +369,26 @@ func (v capabilityView) withoutHiddenFlags(lines []string, flags []cliFlag) []st
 // discoverableCliCommands is the manifest discovery surfaces read: the
 // released commands without those, or the verbs, the capability view hides.
 func discoverableCliCommands() []cliCommand {
-	commands := visibleCliCommands()
-	view := discoveryCapabilityView()
+	return discoverableCliCommandsContext(context.Background())
+}
+
+// discoverableCliCommandsContext is discoverableCliCommands for a caller
+// with a request context, which bounds the capability read.
+func discoverableCliCommandsContext(ctx context.Context) []cliCommand {
+	view := discoveryCapabilityViewContext(ctx)
+	return view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view)))
+}
+
+// publicReferenceCommands is the manifest the public reference documents:
+// the released commands whose capability is GA or beta. Preview and internal
+// commands are left out because most accounts cannot run them (CLI audit
+// 2026-11-04: 856 of 1,494 documented paths answered "unknown command").
+func publicReferenceCommands() []cliCommand {
+	return capabilityView{tier: true}.discoverableCommands(visibleCliCommands())
+}
+
+// discoverableCommands drops the commands, verbs and flags the view hides.
+func (view capabilityView) discoverableCommands(commands []cliCommand) []cliCommand {
 	if view.all {
 		return commands
 	}
@@ -382,6 +427,22 @@ func (v capabilityView) discoverableSubcommands(parent string, subs []cliSub) []
 
 // lookupDiscoverableCommand is lookupCliCommand over the discoverable
 // manifest, for help and man pages.
+// lookupNamedHelpCommand is lookupDiscoverableCommand for help on a path the
+// user typed. When a logged-in CLI could not read its account view, the
+// hidden set is an unconfirmed tier-default guess, so the verbs it would
+// prune stay reachable by name (retail-store GREG-06).
+func lookupNamedHelpCommand(name string) (cliCommand, bool) {
+	if !discoveryCapabilityView().unconfirmed {
+		return lookupDiscoverableCommand(name)
+	}
+	for _, command := range visibleCliCommands() {
+		if command.Name == name {
+			return command, true
+		}
+	}
+	return cliCommand{}, false
+}
+
 func lookupDiscoverableCommand(name string) (cliCommand, bool) {
 	for _, command := range discoverableCliCommands() {
 		if command.Name == name {

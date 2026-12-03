@@ -197,10 +197,45 @@ type ObjectStorageCharge struct {
 	TotalMillicents    int64  `json:"total_millicents"`
 }
 
+// ObjectBucketUploadCapacity is a quota snapshot for writes to one bucket.
+type ObjectBucketUploadCapacity struct {
+	Fresh                     bool                             `json:"fresh"`
+	BillingScope              string                           `json:"billing_scope"`
+	BucketAvailableBytes      *int64                           `json:"bucket_available_bytes,omitempty"`
+	SharedAvailableBytes      *int64                           `json:"shared_available_bytes,omitempty"`
+	UnfinishedUploads         int64                            `json:"unfinished_uploads"`
+	InventoryBytes            *int64                           `json:"inventory_bytes,omitempty"`
+	InventoryObservedAt       *time.Time                       `json:"inventory_observed_at,omitempty"`
+	BucketCapacityBytes       *int64                           `json:"bucket_capacity_bytes,omitempty"`
+	MultipartReservedBytes    *int64                           `json:"multipart_reserved_bytes,omitempty"`
+	FixedMultipartUploadBytes *int64                           `json:"fixed_multipart_upload_bytes,omitempty"`
+	VersionInventory          *ObjectVersionInventoryBreakdown `json:"version_inventory,omitempty"`
+}
+
+// ObjectVersionInventoryBreakdown describes the bytes in one completed all-version inventory.
+type ObjectVersionInventoryBreakdown struct {
+	CurrentBytes         int64 `json:"current_bytes"`
+	RetainedVersionBytes int64 `json:"retained_version_bytes"`
+	DeleteMarkerBytes    int64 `json:"delete_marker_bytes"`
+}
+
 type ObjectStorageUsageResponse struct {
 	Usage       ObjectStorageUsage   `json:"usage"`
 	Policy      ObjectStoragePolicy  `json:"policy"`
 	Charges     *ObjectStorageCharge `json:"charges,omitempty"`
 	BillingMode string               `json:"billing_mode"`
 	BillingFrom *time.Time           `json:"billing_from,omitempty"`
+	// OverCeiling is set while the account stores more than its ceiling:
+	// the excess is deleted on DeletionScheduledAt unless the account gets
+	// back under it first (ADR-20261111123000).
+	OverCeiling *ObjectStorageOverCeilingDeletion `json:"over_ceiling,omitempty"`
+}
+
+// ObjectStorageOverCeilingDeletion is the deletion an account storing more
+// than its ceiling faces (ADR-20261111123000). ExcessBytes is what it stored
+// above the ceiling at the last sweep.
+type ObjectStorageOverCeilingDeletion struct {
+	OverCeilingSince    time.Time `json:"over_ceiling_since"`
+	DeletionScheduledAt time.Time `json:"deletion_scheduled_at"`
+	ExcessBytes         int64     `json:"excess_bytes"`
 }

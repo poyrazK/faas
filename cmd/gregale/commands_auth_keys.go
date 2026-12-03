@@ -346,8 +346,21 @@ func (k authKeyCommand) waitFor(ctx context.Context, done func(authPublicSetting
 }
 
 // authPublicSettings is a running Auth app's /settings/v1.
+// authAdminKeySetting is an admin key as the running Auth app reports it.
+type authAdminKeySetting struct {
+	ID        string   `json:"id"`
+	Scopes    []string `json:"scopes"`
+	ExpiresAt *string  `json:"expires_at"`
+}
+
 type authPublicSettings struct {
-	App          string   `json:"app"`
+	App string `json:"app"`
+	// LegacySignIn is the old provider imported users' passwords are
+	// checked with, and until when (`gregale auth legacy`); nil when off.
+	LegacySignIn *struct {
+		Provider string `json:"provider"`
+		Until    string `json:"until"`
+	} `json:"legacy_sign_in"`
 	SiteURL      string   `json:"site_url"`
 	RedirectURLs []string `json:"redirect_urls"`
 	Signup       struct {
@@ -358,7 +371,8 @@ type authPublicSettings struct {
 		BlockDisposable bool     `json:"block_disposable"`
 		BlockedDomains  int      `json:"blocked_domains"`
 	} `json:"signup"`
-	Providers []string `json:"providers"`
+	Providers []string              `json:"providers"`
+	AdminKeys []authAdminKeySetting `json:"admin_keys"`
 	Password  struct {
 		MinLength           int      `json:"min_length"`
 		Required            []string `json:"required"`
@@ -420,10 +434,24 @@ type authPublicSettings struct {
 	SelfDeletion       bool `json:"self_deletion"`
 	OrganizationClaims bool `json:"organization_claims"`
 	Impersonation      bool `json:"impersonation"`
-	Web3               struct {
+	// TestUsers is absent from Auth apps that predate test users.
+	TestUsers struct {
+		Enabled bool `json:"enabled"`
+		TestApp bool `json:"test_app"`
+	} `json:"test_users"`
+	Web3 struct {
 		Ethereum bool `json:"ethereum"`
 		Solana   bool `json:"solana"`
 	} `json:"web3"`
+	// Security is absent from Auth apps that predate sign-in protection.
+	Security *struct {
+		NewDeviceAlerts      bool `json:"new_device_alerts"`
+		MessagesPerRecipient int  `json:"messages_per_recipient"`
+		MessagesPerNetwork   *int `json:"messages_per_network"`
+		TrustedNetworkDays   int  `json:"trusted_network_days"`
+		// LogDays is absent from Auth apps that predate security events.
+		LogDays *int `json:"log_days"`
+	} `json:"security"`
 	Sessions struct {
 		MaxAgeMinutes *int `json:"max_age_minutes"`
 		IdleMinutes   *int `json:"idle_minutes"`
@@ -473,4 +501,47 @@ func fetchAuthSettings(ctx context.Context, app api.AppResponse) (authPublicSett
 		return authPublicSettings{}, errors.New("the Auth app returned malformed settings; redeploy it with this CLI's template")
 	}
 	return settings, nil
+}
+
+// authAdminKeyLookup is what the running app said about one admin key.
+type authAdminKeyLookup int
+
+const (
+	authAdminKeyFound   authAdminKeyLookup = iota
+	authAdminKeyMissing                    // not loaded: the app has not restarted since it was made
+	authAdminKeyLimited                    // the app's per-address lookup budget is spent
+	authAdminKeyFailed                     // the app could not be reached or answered something else
+)
+
+// fetchAuthAdminKey reads one admin key's scopes and expiry from the running
+// app (/settings/v1/admin-keys/<ID>), within ctx's deadline. The app reports
+// a key only to a caller that names its ID.
+func fetchAuthAdminKey(ctx context.Context, app api.AppResponse, id string) (authAdminKeySetting, authAdminKeyLookup) {
+	external, err := authExternalOrigin(app)
+	if err != nil || !authAdminKeyID.MatchString(id) {
+		return authAdminKeySetting{}, authAdminKeyFailed
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, external+"/settings/v1/admin-keys/"+id, nil)
+	if err != nil {
+		return authAdminKeySetting{}, authAdminKeyFailed
+	}
+	response, err := authAdminHTTPClient.Do(request)
+	if err != nil {
+		return authAdminKeySetting{}, authAdminKeyFailed
+	}
+	defer func() { _ = response.Body.Close() }()
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return authAdminKeySetting{}, authAdminKeyMissing
+	case http.StatusTooManyRequests:
+		return authAdminKeySetting{}, authAdminKeyLimited
+	default:
+		return authAdminKeySetting{}, authAdminKeyFailed
+	}
+	var key authAdminKeySetting
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<10)).Decode(&key); err != nil || key.ID != id {
+		return authAdminKeySetting{}, authAdminKeyFailed
+	}
+	return key, authAdminKeyFound
 }

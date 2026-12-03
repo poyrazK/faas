@@ -33,7 +33,7 @@ func TestEventLossCanaryStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 			filter := `{"data":{"amount":{"$gt":100}}}`
-			config := &state.DeploymentEventSubscriptionConfig{MaxApp: 20, MaxAccount: 50,
+			config := &state.DeploymentEventSubscriptionConfig{
 				Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: "invoice.paid", Filter: json.RawMessage(filter)}}}
 			stable, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, config), state.Deployment{
 				AppID: appID, ImageDigest: "sha256:stable", Kind: state.DeploymentKindImage, Scope: state.DefaultEnvScope,
@@ -210,7 +210,7 @@ func TestEventLossPromotionAPIRecordsCutoverCheck(t *testing.T) {
 	store := *e.Store()
 	stage := func(filter string, traffic int) state.Deployment {
 		t.Helper()
-		config := &state.DeploymentEventSubscriptionConfig{MaxApp: 20, MaxAccount: 50, Subscriptions: []api.EventSubscriptionSpec{{
+		config := &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{{
 			Source: "billing.*", Type: "invoice.paid", Filter: json.RawMessage(filter),
 		}}}
 		d, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(t.Context(), config), state.Deployment{

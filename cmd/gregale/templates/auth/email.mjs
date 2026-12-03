@@ -69,6 +69,7 @@ export const emailTypes = Object.freeze({
   security_notice: { placeholders: ['app', 'email', 'event'], subject: '{{event}}', body: 'This is a security notice from {{app}}. If this was not you, reset your password.' },
   organization_invitation: { placeholders: ['app', 'email', 'org', 'link'], subject: 'Join {{org}} on {{app}}', body: 'You have been invited to join {{org}} on {{app}}.\n\nSign in or create an account with this email address to accept.' },
   signup_approved: { placeholders: ['app', 'email', 'link'], subject: 'You can sign up for {{app}} now', body: 'Good news: {{email}} may now create an account on {{app}}.' },
+  new_device: { placeholders: ['app', 'email', 'device', 'network', 'time'], subject: 'New sign-in to {{app}}', body: 'Your {{app}} account {{email}} was signed in to from a device and network it has not used recently.\n\nDevice: {{device}}\nNetwork: {{network}}\nTime: {{time}}\n\nIf this was you, there is nothing to do. If it was not, reset your password and sign out of your other sessions.' },
 })
 
 export const placeholder = /\{\{\s*([a-z_]+)\s*\}\}/g
@@ -201,7 +202,7 @@ function hookReply(res, error) {
 
 // createHookServer serves only GoTrue on loopback. It is a separate listener
 // from the public front, so the gateway can never route to it.
-export function createHookServer({ secret, mailer, api, app, accessToken = null, beforeUserCreated = null, templates = async () => ({}) }) {
+export function createHookServer({ secret, mailer, api, app, accessToken = null, beforeUserCreated = null, templates = async () => ({}), dropRecipient = null }) {
   return http.createServer((req, res) => {
     const tokenHook = accessToken && req.url === hookAddress.accessTokenPath
     const signupHook = beforeUserCreated && req.url === hookAddress.beforeUserCreatedPath
@@ -219,13 +220,17 @@ export function createHookServer({ secret, mailer, api, app, accessToken = null,
       if (tokenHook) return answerTokenHook(res, accessToken, body)
       if (signupHook) return answerSignupHook(res, beforeUserCreated, body)
       try {
-        if (!mailer) throw new EmailError(503, 'email_provider_unconfigured')
         // The defaults stand in when the owner's templates cannot be read.
         const owned = await templates().catch(() => {
           console.error(JSON.stringify({ level: 'warning', event: 'auth_email_templates_unavailable' }))
           return {}
         })
-        const messages = messagesFor(JSON.parse(body.toString('utf8')), { api, app, templates: owned })
+        // Mail to test addresses is never sent (testusers.mjs): they sign
+        // in with the app's test code.
+        const messages = messagesFor(JSON.parse(body.toString('utf8')), { api, app, templates: owned }).filter(m => !dropRecipient?.(m.to))
+        // Only real mail needs a provider: a test address signs in on an app
+        // with none.
+        if (messages.length && !mailer) throw new EmailError(503, 'email_provider_unconfigured')
         // One idempotency key per message lets GoTrue's retries reuse it.
         for (const [i, m] of messages.entries()) await mailer.send(m, `${req.headers['webhook-id']}-${i}`)
         hookReply(res)

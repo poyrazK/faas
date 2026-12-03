@@ -29,7 +29,7 @@ func TestReleaseEventLossAutomaticRollbackPostgres(t *testing.T) {
 			}
 			create := func(threshold, traffic int, policy *api.ReleaseEventLossWatchPolicy) state.Deployment {
 				t.Helper()
-				config := &state.DeploymentEventSubscriptionConfig{MaxApp: 20, MaxAccount: 50, EventLossWatch: policy,
+				config := &state.DeploymentEventSubscriptionConfig{EventLossWatch: policy,
 					Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: "invoice.paid",
 						Filter: fmt.Appendf(nil, `{"data":{"amount":{"$gt":%d}}}`, threshold)}},
 				}

@@ -17,18 +17,24 @@ func TestManagedPostgresUsageViewIsCustomerSafe(t *testing.T) {
 		PolicyEnabled: true,
 		Fresh:         true,
 		Snapshot: managedpostgres.UsageSnapshot{
-			PeriodStart:        time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
-			LastObservedAt:     observed,
-			ReadyDatabases:     1,
-			ComputeUnitSeconds: 30,
-			StorageByteSeconds: 40,
-			HistoryByteSeconds: 50,
-			EgressBytes:        60,
-			CostMillicents:     999,
+			PeriodStart:         time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
+			LastObservedAt:      observed,
+			ReadyDatabases:      1,
+			ComputeUnitSeconds:  30,
+			StorageByteSeconds:  40,
+			HistoryByteSeconds:  50,
+			SnapshotByteSeconds: 55,
+			EgressBytes:         60,
+			CostMillicents:      999,
 		},
 	}, api.ManagedPostgresPlanLimits{DatabasesMax: 1, StorageLimitBytes: 10 << 30}, managedpostgres.CapEnforcementShadow, false)
 	if view.GuardrailState != "healthy" || view.StorageByteSecondsRemaining <= 0 || view.ObservedAt == nil {
 		t.Fatalf("view = %+v", view)
+	}
+	// Restore history and snapshots are shown apart, with the history the
+	// plan includes: its storage pool (ADR-20261123062111).
+	if view.HistoryByteSeconds != 50 || view.SnapshotByteSeconds != 55 || view.IncludedHistoryBytes != 10<<30 {
+		t.Fatalf("history view = %+v", view)
 	}
 	encoded, err := json.Marshal(view)
 	if err != nil {
@@ -177,4 +183,40 @@ func TestManagedPostgresUsageViewComputeCapState(t *testing.T) {
 			}
 		}
 	})
+}
+
+// adr: 20261110160000 — amendment 2026-11-10: usage shows the egress
+// allowance and the account-wide hold, so a customer whose ready databases
+// refuse connections can see why; amendment 2026-11-11: the allowance is each
+// database's own, and egress holds the database that sent it, not the account.
+func TestManagedPostgresUsageHoldView(t *testing.T) {
+	view := api.ManagedPostgresUsageResponse{EgressBytes: 160}
+	apidserver.ManagedPostgresUsageHoldView(&view, managedpostgres.HoldInputs{Mode: managedpostgres.CapEnforcementOn,
+		DatabaseEgress: map[string]int64{"a": 100, "b": 60}, EgressAllowance: 100})
+	if view.EgressAllowanceBytes != 100 || view.AppEgressBytes != 0 || view.EgressState != api.ManagedPostgresEgressHeld || view.Hold != "" {
+		t.Fatalf("held usage view = %+v", view)
+	}
+	under := api.ManagedPostgresUsageResponse{}
+	apidserver.ManagedPostgresUsageHoldView(&under, managedpostgres.HoldInputs{Mode: managedpostgres.CapEnforcementOn,
+		DatabaseEgress: map[string]int64{"a": 70, "b": 70}, EgressAllowance: 100})
+	if under.EgressState != api.ManagedPostgresEgressHealthy {
+		t.Fatalf("databases under their own allowances = %+v", under)
+	}
+	quiet := api.ManagedPostgresUsageResponse{}
+	apidserver.ManagedPostgresUsageHoldView(&quiet, managedpostgres.HoldInputs{Mode: managedpostgres.CapEnforcementShadow,
+		DatabaseEgress: map[string]int64{"a": 100}, EgressAllowance: 100})
+	if quiet.EgressState != api.ManagedPostgresEgressWarning || quiet.Hold != "" {
+		t.Fatalf("shadow mode must not report a hold: %+v", quiet)
+	}
+	none := api.ManagedPostgresUsageResponse{}
+	apidserver.ManagedPostgresUsageHoldView(&none, managedpostgres.HoldInputs{Mode: managedpostgres.CapEnforcementOn})
+	encoded, err := json.Marshal(none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"egress_allowance_bytes", "app_egress_bytes", "egress_state", `"hold"`} {
+		if strings.Contains(string(encoded), key) {
+			t.Fatalf("%s present without an allowance or hold: %s", key, encoded)
+		}
+	}
 }

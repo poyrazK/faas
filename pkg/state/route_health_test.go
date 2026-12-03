@@ -19,11 +19,16 @@ import (
 
 func healthFixture(t *testing.T, s state.Store) (state.Account, state.App, state.Deployment, state.Deployment) {
 	t.Helper()
+	return healthFixtureOfType(t, s, state.AppTypeApp)
+}
+
+func healthFixtureOfType(t *testing.T, s state.Store, appType state.AppType) (state.Account, state.App, state.Deployment, state.Deployment) {
+	t.Helper()
 	account, err := s.CreateAccount(t.Context(), uuid.NewString()+"@example.test", api.PlanPro)
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := s.CreateApp(t.Context(), state.App{AccountID: account.ID, Slug: "health-" + uuid.NewString()[:8], Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 1})
+	app, err := s.CreateApp(t.Context(), state.App{AccountID: account.ID, Slug: "health-" + uuid.NewString()[:8], Type: appType, RAMMB: 512, MaxConcurrency: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +257,7 @@ func TestRouteHealthPostgresObservationsAndAtomicAdvance(t *testing.T) {
 					t.Fatalf("advance %+v %+v %v", updated, decision, err)
 				}
 				audits, err := s.ListDeploymentAudit(t.Context(), d.ID, 10)
+				audits = advanceAudits(audits)
 				if err != nil || len(audits) != 1 || !strings.Contains(string(audits[0].Data), "route_health") || strings.Contains(string(audits[0].Data), "/checkout") {
 					t.Fatal("audit missing or route details leaked")
 				}
@@ -269,7 +275,7 @@ func TestRouteHealthPostgresObservationsAndAtomicAdvance(t *testing.T) {
 					t.Fatal("blocked transition wrote traffic")
 				}
 				audits, err := s.ListDeploymentAudit(t.Context(), d.ID, 10)
-				if err != nil || len(audits) != 0 {
+				if err != nil || len(advanceAudits(audits)) != 0 {
 					t.Fatal("blocked transition wrote audit")
 				}
 			}

@@ -20,7 +20,13 @@ package e2e_test
 // FAAS_E2E_WAF_LOAD_GATE=1 turns the report into the edge-waf-blocking
 // release gate (ADR-20261024082000): at 100-500 req/s each rate fails unless
 // the in-path check's p95 is at most 2 ms and at most 0.1% of checks were
-// skipped.
+// skipped. FAAS_E2E_WAF_LOAD_STRICT=1 also releases
+// edge_waf_strict_inspection, so the wider in-path rule set of ADR-831
+// amendment 21 is measured instead of the baseline set.
+// FAAS_E2E_WAF_LOAD_BODY=1 sends POSTs with JSON and form bodies instead
+// (wafLoadBodyCorpus) and releases edge_waf_strict_inspection and
+// edge_waf_inline_body, so the in-path check also scores each body's first
+// 2 KiB (ADR-831 amendment 22).
 
 import (
 	"bufio"
@@ -46,6 +52,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -53,6 +60,8 @@ type wafLoadRequest struct {
 	path   string
 	header map[string]string
 	attack bool
+	// body, when set, is POSTed with header's Content-Type.
+	body string
 }
 
 // wafLoadCorpus is header and URI traffic shaped like real requests: browser
@@ -89,6 +98,52 @@ func wafLoadCorpus() (benign, attacks []wafLoadRequest) {
 	return benign, attacks
 }
 
+// wafLoadBodyCorpus is API traffic with bodies: JSON of 10-40 small fields
+// (the cost model's expensive case), a form post, a body past the 2 KiB
+// in-path bound, and attacks that are only in the body.
+func wafLoadBodyCorpus() (benign, attacks []wafLoadRequest) {
+	jsonHeader := map[string]string{
+		"User-Agent":    "Go-http-client/1.1",
+		"Accept":        "application/json",
+		"Content-Type":  "application/json",
+		"Authorization": "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzQyIn0.dGhpc2lzYXNpZ25hdHVyZQ",
+	}
+	formHeader := map[string]string{
+		"User-Agent":   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
+		"Content-Type": "application/x-www-form-urlencoded",
+	}
+	fields := func(n int) string {
+		var b strings.Builder
+		b.WriteString("{")
+		for i := range n {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `"field_%d":"value %d for the account"`, i, i)
+		}
+		b.WriteString("}")
+		return b.String()
+	}
+	order := `{"customer":{"id":"cus_42","email":"ada@example.test","name":"Ada Lovelace"},` +
+		`"items":[{"sku":"A-100","qty":2,"price_cents":1299},{"sku":"B-7","qty":1,"price_cents":499}],` +
+		`"shipping":{"line1":"1 Main St","city":"Springfield","postcode":"12345","country":"US"},"note":"leave at the door"}`
+	benign = []wafLoadRequest{
+		{path: "/api/orders", header: jsonHeader, body: order},
+		{path: "/api/events", header: jsonHeader, body: fields(10)},
+		{path: "/api/profile", header: jsonHeader, body: fields(25)},
+		{path: "/api/import", header: jsonHeader, body: fields(40)},
+		{path: "/api/upload", header: jsonHeader, body: `{"name":"report.csv","data":"` + strings.Repeat("a1b2c3d4", 1024) + `"}`},
+		{path: "/login", header: formHeader, body: "username=ada&password=correct+horse+battery+staple&remember=on&next=%2Fdashboard"},
+	}
+	attacks = []wafLoadRequest{
+		{path: "/api/items", header: jsonHeader, body: `{"q":"1' OR 1=1-- ","page":2}`, attack: true},
+		{path: "/api/comments", header: jsonHeader, body: `{"text":"<script>alert(document.cookie)</script>"}`, attack: true},
+		{path: "/api/files", header: jsonHeader, body: `{"path":"../../../etc/passwd"}`, attack: true},
+		{path: "/comment", header: formHeader, body: "text=%3Cscript%3Ealert(1)%3C%2Fscript%3E&post=7", attack: true},
+	}
+	return benign, attacks
+}
+
 func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 	if os.Getenv("FAAS_E2E_WAF_LOAD") != "1" {
 		t.Skip("set FAAS_E2E_WAF_LOAD=1 to load gatewayd-internal's in-path WAF check")
@@ -109,8 +164,20 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 	if err := db.MigrateUp(ctx, pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	h := e2etest.StartWithEnv(t, pool, e2etest.APID|e2etest.Gatewayd, nil)
+	// The seeded custom domains have no DNS. With apid's domain doctor on
+	// (its default), two probes 30 s apart revoke them as drifted within
+	// about a minute of apid starting, whatever the rate step length, and every request from then on is a 404 that never
+	// reaches the WAF. reportWAFLoad fails a rate step that sees one.
+	h := e2etest.StartWithEnv(t, pool, e2etest.APID|e2etest.Gatewayd, []string{"FAAS_DOMAIN_DOCTOR_ENABLED=false"})
 	releaseEdgeFeatures(t, pool)
+	bodies := os.Getenv("FAAS_E2E_WAF_LOAD_BODY") == "1"
+	strict := os.Getenv("FAAS_E2E_WAF_LOAD_STRICT") == "1" || bodies
+	switch {
+	case bodies:
+		releasePlatformFlags(t, pool, []string{platformflags.EdgeWAFStrictInspection, platformflags.EdgeWAFInlineBody}, "waf load e2e")
+	case strict:
+		releasePlatformFlags(t, pool, []string{platformflags.EdgeWAFStrictInspection}, "waf load e2e")
+	}
 	key := h.SeedAccount(ctx, api.PlanPro)
 	hosts := seedWAFLoadApps(t, h, pool, key, apps, mode)
 	resetEdgeRuleCache(t, h)
@@ -122,6 +189,9 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 		},
 	}
 	benign, attacks := wafLoadCorpus()
+	if bodies {
+		benign, attacks = wafLoadBodyCorpus()
+	}
 	// The first check compiles the in-path rule set; warm it and the
 	// connection pool up before measuring.
 	got := driveWAFLoad(t, client, h.EdgeURL(), hosts, benign, attacks, 100, 3*time.Second)
@@ -130,8 +200,8 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 			mode, got.attacksWarned, got.attacks, got.benignWarned, got.statuses)
 	}
 	gatewayPID := childPID(t, "gatewayd-internal")
-	t.Logf("in-path WAF load: %d apps, WAF mode %s, %ds per rate, gatewayd-internal pid %d, test GOMAXPROCS %d",
-		apps, mode, seconds, gatewayPID, runtime.GOMAXPROCS(0))
+	t.Logf("in-path WAF load: %d apps, WAF mode %s, strict inspection %v, bodies %v, %ds per rate, gatewayd-internal pid %d, test GOMAXPROCS %d",
+		apps, mode, strict, bodies, seconds, gatewayPID, runtime.GOMAXPROCS(0))
 	for _, rate := range rates {
 		before, cpuBefore := scrapeWAFInline(t, h), processCPUSeconds(gatewayPID)
 		got := driveWAFLoad(t, client, h.EdgeURL(), hosts, benign, attacks, rate, time.Duration(seconds)*time.Second)
@@ -243,7 +313,11 @@ func driveWAFLoad(t *testing.T, client *http.Client, base string, hosts []string
 }
 
 func sendWAFLoadRequest(client *http.Client, base, host string, req wafLoadRequest, res *wafLoadResult) {
-	r, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+req.path, nil)
+	method, body := http.MethodGet, io.Reader(nil)
+	if req.body != "" {
+		method, body = http.MethodPost, strings.NewReader(req.body)
+	}
+	r, err := http.NewRequestWithContext(context.Background(), method, base+req.path, body)
 	if err != nil {
 		res.mu.Lock()
 		res.requestsFailed++
@@ -268,19 +342,30 @@ func sendWAFLoadRequest(client *http.Client, base, host string, req wafLoadReque
 }
 
 // wafInlineScrape is gatewayd-internal's in-path check histogram (cumulative
-// bucket counts by upper bound) and its check outcomes.
+// bucket counts by upper bound), its check outcomes, and its host lookups
+// answered as unknown without a store read
+// (gateway_route_lookup_unknown_host_total by outcome). The last tells a
+// remembered miss apart from other 404 "No such app" answers under load.
 type wafInlineScrape struct {
-	buckets  map[float64]float64
-	outcomes map[string]float64
+	buckets     map[float64]float64
+	outcomes    map[string]float64
+	unknownHost map[string]float64
+}
+
+func newWAFInlineScrape() wafInlineScrape {
+	return wafInlineScrape{buckets: map[float64]float64{}, outcomes: map[string]float64{}, unknownHost: map[string]float64{}}
 }
 
 func (s wafInlineScrape) minus(o wafInlineScrape) wafInlineScrape {
-	out := wafInlineScrape{buckets: map[float64]float64{}, outcomes: map[string]float64{}}
+	out := newWAFInlineScrape()
 	for le, n := range s.buckets {
 		out.buckets[le] = n - o.buckets[le]
 	}
 	for k, n := range s.outcomes {
 		out.outcomes[k] = n - o.outcomes[k]
+	}
+	for k, n := range s.unknownHost {
+		out.unknownHost[k] = n - o.unknownHost[k]
 	}
 	return out
 }
@@ -292,7 +377,7 @@ func scrapeWAFInline(t *testing.T, h *e2etest.Harness) wafInlineScrape {
 		t.Fatalf("scrape gatewayd-internal metrics: %v", err)
 	}
 	defer resp.Body.Close()
-	out := wafInlineScrape{buckets: map[float64]float64{}, outcomes: map[string]float64{}}
+	out := newWAFInlineScrape()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -321,6 +406,8 @@ func scrapeWAFInline(t *testing.T, h *e2etest.Harness) wafInlineScrape {
 			out.buckets[bound] += n
 		case "gateway_waf_inline_checks_total":
 			out.outcomes[labelValue(labels, "outcome")] += n
+		case "gateway_route_lookup_unknown_host_total":
+			out.unknownHost[labelValue(labels, "outcome")] += n
 		}
 	}
 	return out
@@ -393,16 +480,26 @@ func reportWAFLoad(t *testing.T, rate int, got *wafLoadResult, checks wafInlineS
 	}
 	t.Logf("rate %5d req/s: %6d requests; in-path check p50 %.2f ms, p95 %.2f ms, p99 %.2f ms, %.1f%% within 2 ms; "+
 		"skipped %.1f%%; attacks warned %d/%d, benign warned %d; client p50 %.2f ms, p95 %.2f ms; "+
-		"gatewayd-internal CPU %.2f ms/request; statuses %v, failed %d",
+		"gatewayd-internal CPU %.2f ms/request; statuses %v, failed %d; "+
+		"unknown-host lookups: remembered_miss %.0f, shed %.0f",
 		rate, requests, 1000*checks.quantile(0.50), 1000*checks.quantile(0.95), 1000*checks.quantile(0.99),
 		100*checks.fractionWithin(0.002), 100*skipped/math.Max(checked+skipped, 1),
 		got.attacksWarned, got.attacks, got.benignWarned, clientMs(0.50), clientMs(0.95),
-		1000*gatewayCPU/math.Max(float64(requests), 1), got.statuses, got.requestsFailed)
+		1000*gatewayCPU/math.Max(float64(requests), 1), got.statuses, got.requestsFailed,
+		checks.unknownHost["remembered_miss"], checks.unknownHost["shed"])
 	if checks.outcomes["error"] > 0 {
 		t.Errorf("rate %d: %.0f in-path checks errored", rate, checks.outcomes["error"])
 	}
 	if got.benignWarned > 0 {
 		t.Errorf("rate %d: %d benign requests warned", rate, got.benignWarned)
+	}
+	// Every seeded host routes for the whole run. A host answered unknown
+	// never reaches the WAF, so its requests skew the numbers above.
+	if n := got.statuses[http.StatusNotFound]; n > 0 {
+		t.Errorf("rate %d: %d requests answered 404, which never reached the WAF", rate, n)
+	}
+	if miss, shed := checks.unknownHost["remembered_miss"], checks.unknownHost["shed"]; miss > 0 || shed > 0 {
+		t.Errorf("rate %d: gatewayd answered seeded hosts as unknown (remembered_miss %.0f, shed %.0f)", rate, miss, shed)
 	}
 	if gate && rate <= wafGateMaxRate {
 		switch skippedFraction := skipped / math.Max(checked+skipped, 1); {

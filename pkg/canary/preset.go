@@ -349,6 +349,9 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 			case api.CodeRouteGateBlocked, api.CodeRouteHealthBlocked, api.CodeProfileGateBlocked:
 				stats.SkippedRouteGate++
 				continue
+			case api.CodeCanaryCachePreparing, api.CodeCanaryCacheHeld:
+				stats.SkippedCachePreparation++
+				continue
 			case api.CodeReleaseApprovalRequired, api.CodeReleaseApprovalRejected:
 				// ADR-20261020085706: apid recorded why the release waits,
 				// and aborts it at the approval timeout.
@@ -552,11 +555,15 @@ func (p *Progression) circuitBreakerReady(ctx context.Context, row CanaryRow, st
 			record := rolloutDecisionRecord(row, api.RolloutRuleAdvanceProbeEvidence, decision.Reason, &observation, since, now)
 			return true, &record
 		}
-		if held >= api.CanaryLowTrafficMaxHold && LowTrafficAdvanceAllowed(decision, observation) {
+		// A stage nobody called advances at its boundary: holding it longer
+		// cannot produce evidence (ADR-1446 amendment 3).
+		noTraffic := held >= 0 && NoTrafficStage(observation)
+		if (held >= api.CanaryLowTrafficMaxHold || noTraffic) && LowTrafficAdvanceAllowed(decision, observation) {
 			p.Log.Info("canary: advancing low-traffic stage on clean evidence",
 				"deployment_id", row.ID,
 				"stable_deployment_id", observation.StableDeploymentID,
 				"reason", decision.Reason,
+				"no_traffic", noTraffic,
 				"held", held.Round(time.Second).String())
 			stats.LowTrafficAdvanced++
 			p.recordCircuitBreakerEvent("advance_low_traffic")
@@ -815,16 +822,20 @@ type Stats struct {
 	ProbeEvidenceAdvanced int
 	// EarlyAdvanced counts advances taken before the stage's timer
 	// (ADR-1321); each is also counted in Advanced.
-	EarlyAdvanced          int
-	SkippedUnknownPreset   int
-	SkippedOutOfBounds     int
-	SkippedAlreadyTerminal int
-	SkippedNotElapsed      int
-	SkippedMirrorNotReady  int
-	SkippedHealthGate      int
-	SkippedRouteGate       int
+	EarlyAdvanced           int
+	SkippedUnknownPreset    int
+	SkippedOutOfBounds      int
+	SkippedAlreadyTerminal  int
+	SkippedNotElapsed       int
+	SkippedMirrorNotReady   int
+	SkippedHealthGate       int
+	SkippedRouteGate        int
+	SkippedCachePreparation int
 	// SkippedAwaitingApproval counts releases waiting for people
 	// (ADR-20261020085706).
 	SkippedAwaitingApproval int
 	SkippedEventLoss        int
+	// SkippedGone counts rows whose app or deployment was deleted between
+	// the list and a gate read.
+	SkippedGone int
 }

@@ -19,7 +19,7 @@ UPDATE scheduled_releases
        outcome_detail = $2::text,
        updated_at = $3::timestamptz
  WHERE app_id = $4::uuid AND state = 'scheduled'
-RETURNING id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at
+RETURNING id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at, scheduled_by_account_id, scheduled_by_key_id, cache_plan_version, cache_failure_policy, cache_outcome, cache_detail, cache_claim_id, cache_claim_until, cache_start_candidate, cache_candidate_start, cache_candidate_start_detail, cache_prestage_attempt_id, cache_used_prestage, cache_cutover_delay_reason
 `
 
 type CancelPendingScheduledReleasesForAppParams struct {
@@ -62,6 +62,20 @@ func (q *Queries) CancelPendingScheduledReleasesForApp(ctx context.Context, db D
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.StartedAt,
+			&i.ScheduledByAccountID,
+			&i.ScheduledByKeyID,
+			&i.CachePlanVersion,
+			&i.CacheFailurePolicy,
+			&i.CacheOutcome,
+			&i.CacheDetail,
+			&i.CacheClaimID,
+			&i.CacheClaimUntil,
+			&i.CacheStartCandidate,
+			&i.CacheCandidateStart,
+			&i.CacheCandidateStartDetail,
+			&i.CachePrestageAttemptID,
+			&i.CacheUsedPrestage,
+			&i.CacheCutoverDelayReason,
 		); err != nil {
 			return nil, err
 		}
@@ -73,6 +87,106 @@ func (q *Queries) CancelPendingScheduledReleasesForApp(ctx context.Context, db D
 	return items, nil
 }
 
+const claimScheduledCacheCandidateStart = `-- name: ClaimScheduledCacheCandidateStart :execrows
+UPDATE scheduled_releases
+   SET cache_claim_id = $1::uuid,
+       cache_claim_until = clock_timestamp() + interval '35 seconds',
+       cache_candidate_start = 'starting'
+ WHERE id = $2::uuid AND state = 'scheduled' AND cache_start_candidate
+   AND cache_candidate_start = '' AND release_at <= $3::timestamptz
+   AND (cache_claim_until IS NULL OR cache_claim_until <= clock_timestamp())
+`
+
+type ClaimScheduledCacheCandidateStartParams struct {
+	ClaimID    pgtype.UUID
+	ID         pgtype.UUID
+	BeforeOrAt pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimScheduledCacheCandidateStart(ctx context.Context, db DBTX, arg ClaimScheduledCacheCandidateStartParams) (int64, error) {
+	result, err := db.Exec(ctx, claimScheduledCacheCandidateStart, arg.ClaimID, arg.ID, arg.BeforeOrAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const claimScheduledCachePreparation = `-- name: ClaimScheduledCachePreparation :execrows
+UPDATE scheduled_releases
+   SET cache_claim_id = $1::uuid,
+       cache_claim_until = clock_timestamp() + interval '45 seconds'
+ WHERE id = $2::uuid AND state = 'scheduled' AND cache_plan_version <> ''
+   AND release_at <= $3::timestamptz
+   AND (NOT cache_start_candidate OR cache_candidate_start IN ('already_running', 'started', 'failed'))
+   AND (cache_claim_until IS NULL OR cache_claim_until <= clock_timestamp())
+`
+
+type ClaimScheduledCachePreparationParams struct {
+	ClaimID pgtype.UUID
+	ID      pgtype.UUID
+	DueAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimScheduledCachePreparation(ctx context.Context, db DBTX, arg ClaimScheduledCachePreparationParams) (int64, error) {
+	result, err := db.Exec(ctx, claimScheduledCachePreparation, arg.ClaimID, arg.ID, arg.DueAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const claimScheduledCachePrestage = `-- name: ClaimScheduledCachePrestage :execrows
+UPDATE scheduled_releases
+   SET cache_claim_id = $1::uuid, cache_prestage_attempt_id = $1::uuid,
+       cache_claim_until = least(release_at + interval '2 seconds', clock_timestamp() + interval '25 seconds')
+ WHERE id = $2::uuid AND state = 'scheduled' AND cache_plan_version <> ''
+   AND cache_prestage_attempt_id IS NULL AND release_at > greatest($3::timestamptz, clock_timestamp())
+   AND release_at <= $4::timestamptz
+   AND (NOT cache_start_candidate OR cache_candidate_start IN ('already_running', 'started'))
+   AND (cache_claim_until IS NULL OR cache_claim_until <= clock_timestamp())
+`
+
+type ClaimScheduledCachePrestageParams struct {
+	ClaimID   pgtype.UUID
+	ID        pgtype.UUID
+	Now       pgtype.Timestamptz
+	WindowEnd pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimScheduledCachePrestage(ctx context.Context, db DBTX, arg ClaimScheduledCachePrestageParams) (int64, error) {
+	result, err := db.Exec(ctx, claimScheduledCachePrestage,
+		arg.ClaimID,
+		arg.ID,
+		arg.Now,
+		arg.WindowEnd,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const expireScheduledCacheCandidateStart = `-- name: ExpireScheduledCacheCandidateStart :execrows
+UPDATE scheduled_releases
+   SET cache_candidate_start = 'failed', cache_candidate_start_detail = $1::text,
+       cache_claim_id = NULL, cache_claim_until = NULL
+ WHERE id = $2::uuid AND state = 'scheduled' AND cache_candidate_start = 'starting'
+   AND cache_claim_until <= clock_timestamp()
+`
+
+type ExpireScheduledCacheCandidateStartParams struct {
+	Detail string
+	ID     pgtype.UUID
+}
+
+func (q *Queries) ExpireScheduledCacheCandidateStart(ctx context.Context, db DBTX, arg ExpireScheduledCacheCandidateStartParams) (int64, error) {
+	result, err := db.Exec(ctx, expireScheduledCacheCandidateStart, arg.Detail, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishScheduledRelease = `-- name: FinishScheduledRelease :one
 UPDATE scheduled_releases
    SET state = $1::text,
@@ -80,7 +194,7 @@ UPDATE scheduled_releases
        outcome_detail = $3::text,
        updated_at = $4::timestamptz
  WHERE id = $5::uuid AND state = 'scheduled'
-RETURNING id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at
+RETURNING id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at, scheduled_by_account_id, scheduled_by_key_id, cache_plan_version, cache_failure_policy, cache_outcome, cache_detail, cache_claim_id, cache_claim_until, cache_start_candidate, cache_candidate_start, cache_candidate_start_detail, cache_prestage_attempt_id, cache_used_prestage, cache_cutover_delay_reason
 `
 
 type FinishScheduledReleaseParams struct {
@@ -119,12 +233,26 @@ func (q *Queries) FinishScheduledRelease(ctx context.Context, db DBTX, arg Finis
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.StartedAt,
+		&i.ScheduledByAccountID,
+		&i.ScheduledByKeyID,
+		&i.CachePlanVersion,
+		&i.CacheFailurePolicy,
+		&i.CacheOutcome,
+		&i.CacheDetail,
+		&i.CacheClaimID,
+		&i.CacheClaimUntil,
+		&i.CacheStartCandidate,
+		&i.CacheCandidateStart,
+		&i.CacheCandidateStartDetail,
+		&i.CachePrestageAttemptID,
+		&i.CacheUsedPrestage,
+		&i.CacheCutoverDelayReason,
 	)
 	return i, err
 }
 
 const getLatestScheduledReleaseForDeployment = `-- name: GetLatestScheduledReleaseForDeployment :one
-SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, d.revision
+SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, sr.scheduled_by_account_id, sr.scheduled_by_key_id, sr.cache_plan_version, sr.cache_failure_policy, sr.cache_outcome, sr.cache_detail, sr.cache_claim_id, sr.cache_claim_until, sr.cache_start_candidate, sr.cache_candidate_start, sr.cache_candidate_start_detail, sr.cache_prestage_attempt_id, sr.cache_used_prestage, sr.cache_cutover_delay_reason, d.revision
   FROM scheduled_releases sr
   JOIN deployments d ON d.id = sr.deployment_id
  WHERE sr.deployment_id = $1::uuid
@@ -157,13 +285,27 @@ func (q *Queries) GetLatestScheduledReleaseForDeployment(ctx context.Context, db
 		&i.ScheduledRelease.CreatedAt,
 		&i.ScheduledRelease.UpdatedAt,
 		&i.ScheduledRelease.StartedAt,
+		&i.ScheduledRelease.ScheduledByAccountID,
+		&i.ScheduledRelease.ScheduledByKeyID,
+		&i.ScheduledRelease.CachePlanVersion,
+		&i.ScheduledRelease.CacheFailurePolicy,
+		&i.ScheduledRelease.CacheOutcome,
+		&i.ScheduledRelease.CacheDetail,
+		&i.ScheduledRelease.CacheClaimID,
+		&i.ScheduledRelease.CacheClaimUntil,
+		&i.ScheduledRelease.CacheStartCandidate,
+		&i.ScheduledRelease.CacheCandidateStart,
+		&i.ScheduledRelease.CacheCandidateStartDetail,
+		&i.ScheduledRelease.CachePrestageAttemptID,
+		&i.ScheduledRelease.CacheUsedPrestage,
+		&i.ScheduledRelease.CacheCutoverDelayReason,
 		&i.Revision,
 	)
 	return i, err
 }
 
 const getScheduledRelease = `-- name: GetScheduledRelease :one
-SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, d.revision
+SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, sr.scheduled_by_account_id, sr.scheduled_by_key_id, sr.cache_plan_version, sr.cache_failure_policy, sr.cache_outcome, sr.cache_detail, sr.cache_claim_id, sr.cache_claim_until, sr.cache_start_candidate, sr.cache_candidate_start, sr.cache_candidate_start_detail, sr.cache_prestage_attempt_id, sr.cache_used_prestage, sr.cache_cutover_delay_reason, d.revision
   FROM scheduled_releases sr
   JOIN deployments d ON d.id = sr.deployment_id
  WHERE sr.id = $1::uuid
@@ -194,6 +336,20 @@ func (q *Queries) GetScheduledRelease(ctx context.Context, db DBTX, id pgtype.UU
 		&i.ScheduledRelease.CreatedAt,
 		&i.ScheduledRelease.UpdatedAt,
 		&i.ScheduledRelease.StartedAt,
+		&i.ScheduledRelease.ScheduledByAccountID,
+		&i.ScheduledRelease.ScheduledByKeyID,
+		&i.ScheduledRelease.CachePlanVersion,
+		&i.ScheduledRelease.CacheFailurePolicy,
+		&i.ScheduledRelease.CacheOutcome,
+		&i.ScheduledRelease.CacheDetail,
+		&i.ScheduledRelease.CacheClaimID,
+		&i.ScheduledRelease.CacheClaimUntil,
+		&i.ScheduledRelease.CacheStartCandidate,
+		&i.ScheduledRelease.CacheCandidateStart,
+		&i.ScheduledRelease.CacheCandidateStartDetail,
+		&i.ScheduledRelease.CachePrestageAttemptID,
+		&i.ScheduledRelease.CacheUsedPrestage,
+		&i.ScheduledRelease.CacheCutoverDelayReason,
 		&i.Revision,
 	)
 	return i, err
@@ -202,29 +358,37 @@ func (q *Queries) GetScheduledRelease(ctx context.Context, db DBTX, id pgtype.UU
 const insertScheduledRelease = `-- name: InsertScheduledRelease :one
 INSERT INTO scheduled_releases (
   id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids,
-  override_freeze, override_freeze_ids, scheduled_by, created_at, updated_at
+  override_freeze, override_freeze_ids, scheduled_by, scheduled_by_account_id, scheduled_by_key_id,
+  cache_plan_version, cache_failure_policy, cache_start_candidate, created_at, updated_at
 )
 VALUES (
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::timestamptz, $6::jsonb, $7::uuid[],
   $8::text, $9::uuid[], $10::text,
-  $11::timestamptz, $11::timestamptz
+  $11::uuid, $12::uuid,
+  $13::text, $14::text, $15::boolean,
+  $16::timestamptz, $16::timestamptz
 )
-RETURNING id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at
+RETURNING id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at, scheduled_by_account_id, scheduled_by_key_id, cache_plan_version, cache_failure_policy, cache_outcome, cache_detail, cache_claim_id, cache_claim_until, cache_start_candidate, cache_candidate_start, cache_candidate_start_detail, cache_prestage_attempt_id, cache_used_prestage, cache_cutover_delay_reason
 `
 
 type InsertScheduledReleaseParams struct {
-	ID                pgtype.UUID
-	AccountID         pgtype.UUID
-	AppID             pgtype.UUID
-	DeploymentID      pgtype.UUID
-	ReleaseAt         pgtype.Timestamptz
-	Canary            []byte
-	NotifyChannelIds  []pgtype.UUID
-	OverrideFreeze    string
-	OverrideFreezeIds []pgtype.UUID
-	ScheduledBy       string
-	Now               pgtype.Timestamptz
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	ReleaseAt            pgtype.Timestamptz
+	Canary               []byte
+	NotifyChannelIds     []pgtype.UUID
+	OverrideFreeze       string
+	OverrideFreezeIds    []pgtype.UUID
+	ScheduledBy          string
+	ScheduledByAccountID pgtype.UUID
+	ScheduledByKeyID     pgtype.UUID
+	CachePlanVersion     string
+	CacheFailurePolicy   string
+	CacheStartCandidate  bool
+	Now                  pgtype.Timestamptz
 }
 
 func (q *Queries) InsertScheduledRelease(ctx context.Context, db DBTX, arg InsertScheduledReleaseParams) (ScheduledRelease, error) {
@@ -239,6 +403,11 @@ func (q *Queries) InsertScheduledRelease(ctx context.Context, db DBTX, arg Inser
 		arg.OverrideFreeze,
 		arg.OverrideFreezeIds,
 		arg.ScheduledBy,
+		arg.ScheduledByAccountID,
+		arg.ScheduledByKeyID,
+		arg.CachePlanVersion,
+		arg.CacheFailurePolicy,
+		arg.CacheStartCandidate,
 		arg.Now,
 	)
 	var i ScheduledRelease
@@ -259,22 +428,40 @@ func (q *Queries) InsertScheduledRelease(ctx context.Context, db DBTX, arg Inser
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.StartedAt,
+		&i.ScheduledByAccountID,
+		&i.ScheduledByKeyID,
+		&i.CachePlanVersion,
+		&i.CacheFailurePolicy,
+		&i.CacheOutcome,
+		&i.CacheDetail,
+		&i.CacheClaimID,
+		&i.CacheClaimUntil,
+		&i.CacheStartCandidate,
+		&i.CacheCandidateStart,
+		&i.CacheCandidateStartDetail,
+		&i.CachePrestageAttemptID,
+		&i.CacheUsedPrestage,
+		&i.CacheCutoverDelayReason,
 	)
 	return i, err
 }
 
 const listDueScheduledReleases = `-- name: ListDueScheduledReleases :many
-SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, d.revision
+SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, sr.scheduled_by_account_id, sr.scheduled_by_key_id, sr.cache_plan_version, sr.cache_failure_policy, sr.cache_outcome, sr.cache_detail, sr.cache_claim_id, sr.cache_claim_until, sr.cache_start_candidate, sr.cache_candidate_start, sr.cache_candidate_start_detail, sr.cache_prestage_attempt_id, sr.cache_used_prestage, sr.cache_cutover_delay_reason, d.revision
   FROM scheduled_releases sr
   JOIN deployments d ON d.id = sr.deployment_id
  WHERE sr.state = 'scheduled' AND sr.release_at <= $1::timestamptz
+   AND ($2::timestamptz IS NULL OR
+        (sr.release_at, sr.id) > ($2::timestamptz, $3::uuid))
  ORDER BY sr.release_at, sr.id
- LIMIT $2::integer
+ LIMIT $4::integer
 `
 
 type ListDueScheduledReleasesParams struct {
-	Now     pgtype.Timestamptz
-	MaxRows int32
+	Now            pgtype.Timestamptz
+	AfterReleaseAt pgtype.Timestamptz
+	AfterID        pgtype.UUID
+	MaxRows        int32
 }
 
 type ListDueScheduledReleasesRow struct {
@@ -283,7 +470,12 @@ type ListDueScheduledReleasesRow struct {
 }
 
 func (q *Queries) ListDueScheduledReleases(ctx context.Context, db DBTX, arg ListDueScheduledReleasesParams) ([]ListDueScheduledReleasesRow, error) {
-	rows, err := db.Query(ctx, listDueScheduledReleases, arg.Now, arg.MaxRows)
+	rows, err := db.Query(ctx, listDueScheduledReleases,
+		arg.Now,
+		arg.AfterReleaseAt,
+		arg.AfterID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -308,6 +500,167 @@ func (q *Queries) ListDueScheduledReleases(ctx context.Context, db DBTX, arg Lis
 			&i.ScheduledRelease.CreatedAt,
 			&i.ScheduledRelease.UpdatedAt,
 			&i.ScheduledRelease.StartedAt,
+			&i.ScheduledRelease.ScheduledByAccountID,
+			&i.ScheduledRelease.ScheduledByKeyID,
+			&i.ScheduledRelease.CachePlanVersion,
+			&i.ScheduledRelease.CacheFailurePolicy,
+			&i.ScheduledRelease.CacheOutcome,
+			&i.ScheduledRelease.CacheDetail,
+			&i.ScheduledRelease.CacheClaimID,
+			&i.ScheduledRelease.CacheClaimUntil,
+			&i.ScheduledRelease.CacheStartCandidate,
+			&i.ScheduledRelease.CacheCandidateStart,
+			&i.ScheduledRelease.CacheCandidateStartDetail,
+			&i.ScheduledRelease.CachePrestageAttemptID,
+			&i.ScheduledRelease.CacheUsedPrestage,
+			&i.ScheduledRelease.CacheCutoverDelayReason,
+			&i.Revision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScheduledCacheCandidateStarts = `-- name: ListScheduledCacheCandidateStarts :many
+SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, sr.scheduled_by_account_id, sr.scheduled_by_key_id, sr.cache_plan_version, sr.cache_failure_policy, sr.cache_outcome, sr.cache_detail, sr.cache_claim_id, sr.cache_claim_until, sr.cache_start_candidate, sr.cache_candidate_start, sr.cache_candidate_start_detail, sr.cache_prestage_attempt_id, sr.cache_used_prestage, sr.cache_cutover_delay_reason, d.revision
+  FROM scheduled_releases sr
+  JOIN deployments d ON d.id = sr.deployment_id
+ WHERE sr.state = 'scheduled' AND sr.cache_start_candidate AND sr.cache_candidate_start = ''
+   AND d.status = 'live' AND d.traffic_percent = 0
+   AND sr.release_at <= $1::timestamptz
+ ORDER BY sr.release_at, sr.id
+ LIMIT $2::integer
+`
+
+type ListScheduledCacheCandidateStartsParams struct {
+	BeforeOrAt pgtype.Timestamptz
+	MaxRows    int32
+}
+
+type ListScheduledCacheCandidateStartsRow struct {
+	ScheduledRelease ScheduledRelease
+	Revision         int32
+}
+
+func (q *Queries) ListScheduledCacheCandidateStarts(ctx context.Context, db DBTX, arg ListScheduledCacheCandidateStartsParams) ([]ListScheduledCacheCandidateStartsRow, error) {
+	rows, err := db.Query(ctx, listScheduledCacheCandidateStarts, arg.BeforeOrAt, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScheduledCacheCandidateStartsRow{}
+	for rows.Next() {
+		var i ListScheduledCacheCandidateStartsRow
+		if err := rows.Scan(
+			&i.ScheduledRelease.ID,
+			&i.ScheduledRelease.AccountID,
+			&i.ScheduledRelease.AppID,
+			&i.ScheduledRelease.DeploymentID,
+			&i.ScheduledRelease.ReleaseAt,
+			&i.ScheduledRelease.Canary,
+			&i.ScheduledRelease.NotifyChannelIds,
+			&i.ScheduledRelease.OverrideFreeze,
+			&i.ScheduledRelease.OverrideFreezeIds,
+			&i.ScheduledRelease.State,
+			&i.ScheduledRelease.OutcomeCode,
+			&i.ScheduledRelease.OutcomeDetail,
+			&i.ScheduledRelease.ScheduledBy,
+			&i.ScheduledRelease.CreatedAt,
+			&i.ScheduledRelease.UpdatedAt,
+			&i.ScheduledRelease.StartedAt,
+			&i.ScheduledRelease.ScheduledByAccountID,
+			&i.ScheduledRelease.ScheduledByKeyID,
+			&i.ScheduledRelease.CachePlanVersion,
+			&i.ScheduledRelease.CacheFailurePolicy,
+			&i.ScheduledRelease.CacheOutcome,
+			&i.ScheduledRelease.CacheDetail,
+			&i.ScheduledRelease.CacheClaimID,
+			&i.ScheduledRelease.CacheClaimUntil,
+			&i.ScheduledRelease.CacheStartCandidate,
+			&i.ScheduledRelease.CacheCandidateStart,
+			&i.ScheduledRelease.CacheCandidateStartDetail,
+			&i.ScheduledRelease.CachePrestageAttemptID,
+			&i.ScheduledRelease.CacheUsedPrestage,
+			&i.ScheduledRelease.CacheCutoverDelayReason,
+			&i.Revision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScheduledCachePrestages = `-- name: ListScheduledCachePrestages :many
+SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, sr.scheduled_by_account_id, sr.scheduled_by_key_id, sr.cache_plan_version, sr.cache_failure_policy, sr.cache_outcome, sr.cache_detail, sr.cache_claim_id, sr.cache_claim_until, sr.cache_start_candidate, sr.cache_candidate_start, sr.cache_candidate_start_detail, sr.cache_prestage_attempt_id, sr.cache_used_prestage, sr.cache_cutover_delay_reason, d.revision
+FROM scheduled_releases sr JOIN deployments d ON d.id = sr.deployment_id
+WHERE sr.state = 'scheduled' AND sr.cache_plan_version <> '' AND sr.cache_prestage_attempt_id IS NULL
+  AND sr.release_at > $1::timestamptz AND sr.release_at <= $2::timestamptz
+  AND (NOT sr.cache_start_candidate OR sr.cache_candidate_start IN ('already_running', 'started'))
+  AND d.status = 'live' AND d.traffic_percent = 0 AND d.deleted_at IS NULL
+ORDER BY sr.release_at, sr.id
+LIMIT $3::integer
+`
+
+type ListScheduledCachePrestagesParams struct {
+	Now       pgtype.Timestamptz
+	WindowEnd pgtype.Timestamptz
+	MaxRows   int32
+}
+
+type ListScheduledCachePrestagesRow struct {
+	ScheduledRelease ScheduledRelease
+	Revision         int32
+}
+
+func (q *Queries) ListScheduledCachePrestages(ctx context.Context, db DBTX, arg ListScheduledCachePrestagesParams) ([]ListScheduledCachePrestagesRow, error) {
+	rows, err := db.Query(ctx, listScheduledCachePrestages, arg.Now, arg.WindowEnd, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScheduledCachePrestagesRow{}
+	for rows.Next() {
+		var i ListScheduledCachePrestagesRow
+		if err := rows.Scan(
+			&i.ScheduledRelease.ID,
+			&i.ScheduledRelease.AccountID,
+			&i.ScheduledRelease.AppID,
+			&i.ScheduledRelease.DeploymentID,
+			&i.ScheduledRelease.ReleaseAt,
+			&i.ScheduledRelease.Canary,
+			&i.ScheduledRelease.NotifyChannelIds,
+			&i.ScheduledRelease.OverrideFreeze,
+			&i.ScheduledRelease.OverrideFreezeIds,
+			&i.ScheduledRelease.State,
+			&i.ScheduledRelease.OutcomeCode,
+			&i.ScheduledRelease.OutcomeDetail,
+			&i.ScheduledRelease.ScheduledBy,
+			&i.ScheduledRelease.CreatedAt,
+			&i.ScheduledRelease.UpdatedAt,
+			&i.ScheduledRelease.StartedAt,
+			&i.ScheduledRelease.ScheduledByAccountID,
+			&i.ScheduledRelease.ScheduledByKeyID,
+			&i.ScheduledRelease.CachePlanVersion,
+			&i.ScheduledRelease.CacheFailurePolicy,
+			&i.ScheduledRelease.CacheOutcome,
+			&i.ScheduledRelease.CacheDetail,
+			&i.ScheduledRelease.CacheClaimID,
+			&i.ScheduledRelease.CacheClaimUntil,
+			&i.ScheduledRelease.CacheStartCandidate,
+			&i.ScheduledRelease.CacheCandidateStart,
+			&i.ScheduledRelease.CacheCandidateStartDetail,
+			&i.ScheduledRelease.CachePrestageAttemptID,
+			&i.ScheduledRelease.CacheUsedPrestage,
+			&i.ScheduledRelease.CacheCutoverDelayReason,
 			&i.Revision,
 		); err != nil {
 			return nil, err
@@ -321,7 +674,7 @@ func (q *Queries) ListDueScheduledReleases(ctx context.Context, db DBTX, arg Lis
 }
 
 const listScheduledReleases = `-- name: ListScheduledReleases :many
-SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, d.revision
+SELECT sr.id, sr.account_id, sr.app_id, sr.deployment_id, sr.release_at, sr.canary, sr.notify_channel_ids, sr.override_freeze, sr.override_freeze_ids, sr.state, sr.outcome_code, sr.outcome_detail, sr.scheduled_by, sr.created_at, sr.updated_at, sr.started_at, sr.scheduled_by_account_id, sr.scheduled_by_key_id, sr.cache_plan_version, sr.cache_failure_policy, sr.cache_outcome, sr.cache_detail, sr.cache_claim_id, sr.cache_claim_until, sr.cache_start_candidate, sr.cache_candidate_start, sr.cache_candidate_start_detail, sr.cache_prestage_attempt_id, sr.cache_used_prestage, sr.cache_cutover_delay_reason, d.revision
   FROM scheduled_releases sr
   JOIN deployments d ON d.id = sr.deployment_id
  WHERE sr.account_id = $1::uuid
@@ -370,6 +723,20 @@ func (q *Queries) ListScheduledReleases(ctx context.Context, db DBTX, arg ListSc
 			&i.ScheduledRelease.CreatedAt,
 			&i.ScheduledRelease.UpdatedAt,
 			&i.ScheduledRelease.StartedAt,
+			&i.ScheduledRelease.ScheduledByAccountID,
+			&i.ScheduledRelease.ScheduledByKeyID,
+			&i.ScheduledRelease.CachePlanVersion,
+			&i.ScheduledRelease.CacheFailurePolicy,
+			&i.ScheduledRelease.CacheOutcome,
+			&i.ScheduledRelease.CacheDetail,
+			&i.ScheduledRelease.CacheClaimID,
+			&i.ScheduledRelease.CacheClaimUntil,
+			&i.ScheduledRelease.CacheStartCandidate,
+			&i.ScheduledRelease.CacheCandidateStart,
+			&i.ScheduledRelease.CacheCandidateStartDetail,
+			&i.ScheduledRelease.CachePrestageAttemptID,
+			&i.ScheduledRelease.CacheUsedPrestage,
+			&i.ScheduledRelease.CacheCutoverDelayReason,
 			&i.Revision,
 		); err != nil {
 			return nil, err
@@ -383,7 +750,7 @@ func (q *Queries) ListScheduledReleases(ctx context.Context, db DBTX, arg ListSc
 }
 
 const lockScheduledRelease = `-- name: LockScheduledRelease :one
-SELECT id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at FROM scheduled_releases WHERE id = $1::uuid FOR UPDATE
+SELECT id, account_id, app_id, deployment_id, release_at, canary, notify_channel_ids, override_freeze, override_freeze_ids, state, outcome_code, outcome_detail, scheduled_by, created_at, updated_at, started_at, scheduled_by_account_id, scheduled_by_key_id, cache_plan_version, cache_failure_policy, cache_outcome, cache_detail, cache_claim_id, cache_claim_until, cache_start_candidate, cache_candidate_start, cache_candidate_start_detail, cache_prestage_attempt_id, cache_used_prestage, cache_cutover_delay_reason FROM scheduled_releases WHERE id = $1::uuid FOR UPDATE
 `
 
 func (q *Queries) LockScheduledRelease(ctx context.Context, db DBTX, id pgtype.UUID) (ScheduledRelease, error) {
@@ -406,24 +773,80 @@ func (q *Queries) LockScheduledRelease(ctx context.Context, db DBTX, id pgtype.U
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.StartedAt,
+		&i.ScheduledByAccountID,
+		&i.ScheduledByKeyID,
+		&i.CachePlanVersion,
+		&i.CacheFailurePolicy,
+		&i.CacheOutcome,
+		&i.CacheDetail,
+		&i.CacheClaimID,
+		&i.CacheClaimUntil,
+		&i.CacheStartCandidate,
+		&i.CacheCandidateStart,
+		&i.CacheCandidateStartDetail,
+		&i.CachePrestageAttemptID,
+		&i.CacheUsedPrestage,
+		&i.CacheCutoverDelayReason,
 	)
 	return i, err
 }
 
 const markScheduledReleaseStarted = `-- name: MarkScheduledReleaseStarted :exec
 UPDATE scheduled_releases
-   SET state = 'started', started_at = $1::timestamptz, updated_at = $1::timestamptz
- WHERE id = $2::uuid AND state = 'scheduled'
+   SET state = 'started', started_at = $1::timestamptz, updated_at = $1::timestamptz,
+       cache_outcome = $2::text, cache_detail = $3::text,
+       cache_used_prestage = $4::boolean,
+       cache_cutover_delay_reason = coalesce(nullif(cache_cutover_delay_reason, ''), $5::text)
+ WHERE id = $6::uuid AND state = 'scheduled'
 `
 
 type MarkScheduledReleaseStartedParams struct {
-	Now pgtype.Timestamptz
-	ID  pgtype.UUID
+	Now               pgtype.Timestamptz
+	CacheOutcome      string
+	CacheDetail       string
+	CacheUsedPrestage bool
+	DelayReason       string
+	ID                pgtype.UUID
 }
 
 func (q *Queries) MarkScheduledReleaseStarted(ctx context.Context, db DBTX, arg MarkScheduledReleaseStartedParams) error {
-	_, err := db.Exec(ctx, markScheduledReleaseStarted, arg.Now, arg.ID)
+	_, err := db.Exec(ctx, markScheduledReleaseStarted,
+		arg.Now,
+		arg.CacheOutcome,
+		arg.CacheDetail,
+		arg.CacheUsedPrestage,
+		arg.DelayReason,
+		arg.ID,
+	)
 	return err
+}
+
+const readScheduledCacheStage = `-- name: ReadScheduledCacheStage :one
+SELECT p.edge_stage_id, p.expires_at, sr.cache_plan_version,
+       coalesce(p.edge_attempt_id = sr.cache_prestage_attempt_id AND p.prepared_at <= sr.release_at, false)::boolean AS prestaged
+FROM response_cache_preparations p JOIN scheduled_releases sr ON sr.id = p.scheduled_release_id
+WHERE sr.id = $1::uuid AND sr.state = 'scheduled' AND p.app_id = sr.app_id AND p.deployment_id = sr.deployment_id
+  AND p.publication_id IS NULL AND p.edge_stage_id IS NOT NULL AND p.promotion_only
+  AND (p.edge_attempt_id = sr.cache_prestage_attempt_id OR p.edge_attempt_id = sr.cache_claim_id)
+`
+
+type ReadScheduledCacheStageRow struct {
+	EdgeStageID      pgtype.UUID
+	ExpiresAt        pgtype.Timestamptz
+	CachePlanVersion string
+	Prestaged        bool
+}
+
+func (q *Queries) ReadScheduledCacheStage(ctx context.Context, db DBTX, id pgtype.UUID) (ReadScheduledCacheStageRow, error) {
+	row := db.QueryRow(ctx, readScheduledCacheStage, id)
+	var i ReadScheduledCacheStageRow
+	err := row.Scan(
+		&i.EdgeStageID,
+		&i.ExpiresAt,
+		&i.CachePlanVersion,
+		&i.Prestaged,
+	)
+	return i, err
 }
 
 const readScheduledStartDeployment = `-- name: ReadScheduledStartDeployment :one
@@ -440,6 +863,65 @@ func (q *Queries) ReadScheduledStartDeployment(ctx context.Context, db DBTX, id 
 	var i ReadScheduledStartDeploymentRow
 	err := row.Scan(&i.TrafficPercent, &i.CanaryTotalSteps)
 	return i, err
+}
+
+const recordScheduledCacheCandidateStart = `-- name: RecordScheduledCacheCandidateStart :execrows
+UPDATE scheduled_releases
+   SET cache_candidate_start = $1::text,
+       cache_candidate_start_detail = $2::text,
+       cache_claim_id = NULL, cache_claim_until = NULL
+ WHERE id = $3::uuid AND state = 'scheduled' AND cache_candidate_start = 'starting'
+   AND cache_claim_id = $4::uuid AND cache_claim_until > clock_timestamp()
+`
+
+type RecordScheduledCacheCandidateStartParams struct {
+	Result  string
+	Detail  string
+	ID      pgtype.UUID
+	ClaimID pgtype.UUID
+}
+
+func (q *Queries) RecordScheduledCacheCandidateStart(ctx context.Context, db DBTX, arg RecordScheduledCacheCandidateStartParams) (int64, error) {
+	result, err := db.Exec(ctx, recordScheduledCacheCandidateStart,
+		arg.Result,
+		arg.Detail,
+		arg.ID,
+		arg.ClaimID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordScheduledCacheCutoverDelay = `-- name: RecordScheduledCacheCutoverDelay :exec
+UPDATE scheduled_releases SET cache_cutover_delay_reason = $1::text
+ WHERE id = $2::uuid AND state = 'scheduled' AND cache_plan_version <> '' AND cache_cutover_delay_reason = ''
+`
+
+type RecordScheduledCacheCutoverDelayParams struct {
+	Reason string
+	ID     pgtype.UUID
+}
+
+func (q *Queries) RecordScheduledCacheCutoverDelay(ctx context.Context, db DBTX, arg RecordScheduledCacheCutoverDelayParams) error {
+	_, err := db.Exec(ctx, recordScheduledCacheCutoverDelay, arg.Reason, arg.ID)
+	return err
+}
+
+const releaseScheduledCachePreparationClaim = `-- name: ReleaseScheduledCachePreparationClaim :exec
+UPDATE scheduled_releases SET cache_claim_id = NULL, cache_claim_until = NULL
+ WHERE id = $1::uuid AND cache_claim_id = $2::uuid AND state = 'scheduled'
+`
+
+type ReleaseScheduledCachePreparationClaimParams struct {
+	ID      pgtype.UUID
+	ClaimID pgtype.UUID
+}
+
+func (q *Queries) ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error {
+	_, err := db.Exec(ctx, releaseScheduledCachePreparationClaim, arg.ID, arg.ClaimID)
+	return err
 }
 
 const stampScheduledCanaryStart = `-- name: StampScheduledCanaryStart :exec
@@ -495,4 +977,36 @@ type StampScheduledCutoverStartParams struct {
 func (q *Queries) StampScheduledCutoverStart(ctx context.Context, db DBTX, arg StampScheduledCutoverStartParams) error {
 	_, err := db.Exec(ctx, stampScheduledCutoverStart, arg.Now, arg.ID)
 	return err
+}
+
+const validateScheduledCacheCandidateStart = `-- name: ValidateScheduledCacheCandidateStart :one
+SELECT EXISTS (
+    SELECT 1 FROM scheduled_releases
+    WHERE id = $1::uuid AND app_id = $2::uuid
+      AND deployment_id = $3::uuid AND state = 'scheduled'
+      AND cache_start_candidate AND cache_candidate_start = 'starting'
+      AND cache_claim_id = $4::uuid AND cache_claim_until > clock_timestamp()
+      AND cache_plan_version = $5::text
+)::boolean AS allowed
+`
+
+type ValidateScheduledCacheCandidateStartParams struct {
+	ID           pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	ClaimID      pgtype.UUID
+	PlanVersion  string
+}
+
+func (q *Queries) ValidateScheduledCacheCandidateStart(ctx context.Context, db DBTX, arg ValidateScheduledCacheCandidateStartParams) (bool, error) {
+	row := db.QueryRow(ctx, validateScheduledCacheCandidateStart,
+		arg.ID,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.ClaimID,
+		arg.PlanVersion,
+	)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
 }

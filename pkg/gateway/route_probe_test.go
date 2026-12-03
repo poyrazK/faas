@@ -113,6 +113,43 @@ func TestRouteProbePinsDeploymentProvesResponseAndStripsHeaders(t *testing.T) {
 	}
 }
 
+// ADR-847 amendment 2026-11-19: a route probe proves the target alive to the
+// gateway's cache but never resets the instance's idle timer, so a probed app
+// still parks; an ordinary request to the same app does reset it.
+func TestRouteProbeDoesNotResetIdleTimer(t *testing.T) {
+	app := App{ID: uuid.NewString(), AccountID: uuid.NewString(), Plan: api.PlanPro, MaxConcurrency: 2}
+	h, _, candidate := routeProbeHandler(t, app, http.StatusOK, http.StatusOK)
+	sink := newFakeFlakySink()
+	h.WithLastSeenSink(sink)
+	for i := 0; i < 3; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, probeRequest("probe-token"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("probe status = %d; body=%s", rec.Code, rec.Body.String())
+		}
+	}
+	candidate.mu.Lock()
+	hits := candidate.hits
+	candidate.mu.Unlock()
+	if hits != 3 {
+		t.Fatalf("candidate hits = %d, want 3 probes served", hits)
+	}
+	if n := sink.TouchCount("candidate-1") + sink.TouchCount("stable-1"); n != 0 {
+		t.Fatalf("route probes touched the idle timer %d times, want 0", n)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "http://demo.apps.dom/reports/7", nil)
+	req.Host = "demo.apps.dom"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("customer request status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	if n := sink.TouchCount("candidate-1") + sink.TouchCount("stable-1"); n != 1 {
+		t.Fatalf("a customer request touched the idle timer %d times, want 1", n)
+	}
+}
+
 func TestRouteProbeInvalidTokenIsRefusedWithoutTelemetry(t *testing.T) {
 	app := App{ID: uuid.NewString(), AccountID: uuid.NewString(), Plan: api.PlanPro, MaxConcurrency: 2}
 	h, stable, candidate := routeProbeHandler(t, app, http.StatusOK, http.StatusNoContent)
@@ -130,18 +167,36 @@ func TestRouteProbeInvalidTokenIsRefusedWithoutTelemetry(t *testing.T) {
 	}
 }
 
-func TestRouteProbeKeepsCustomerAuthGates(t *testing.T) {
+// ADR-847 amendment 2: a validated probe passes the platform's own auth gate,
+// so a protected app's canary gets evidence, and carries the deployment proof.
+// An ordinary request without a credential, and a probe that does not read,
+// are still refused before the app.
+func TestRouteProbePassesPlatformAuthGates(t *testing.T) {
 	app := App{ID: uuid.NewString(), AccountID: uuid.NewString(), Plan: api.PlanPro, MaxConcurrency: 2, RequireAuthn: true}
 	h, stable, candidate := routeProbeHandler(t, app, http.StatusOK, http.StatusNoContent)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, probeRequest("probe-token"))
-	// Without a configured authenticator the gate fails closed (503); either
-	// way the probe must be refused before reaching the app.
-	if rec.Code < http.StatusBadRequest {
-		t.Fatalf("probe bypassed require_authn: status %d", rec.Code)
+	if rec.Code != http.StatusNoContent || rec.Header().Get(apihostingreceipt.ServedResponseHeader) == "" {
+		t.Fatalf("probe of a protected app = %d with proof %q, want the candidate's attributed answer", rec.Code, rec.Header().Get(apihostingreceipt.ServedResponseHeader))
 	}
-	if candidate.hits != 0 || stable.hits != 0 {
-		t.Fatalf("unauthenticated probe reached the app: candidate=%d stable=%d", candidate.hits, stable.hits)
+
+	plain := httptest.NewRecorder()
+	h.ServeHTTP(plain, httptest.NewRequest(http.MethodGet, probeRequest("probe-token").URL.String(), nil))
+	if plain.Code < http.StatusBadRequest {
+		t.Fatalf("request without a credential passed require_authn: status %d", plain.Code)
+	}
+
+	write := probeRequest("probe-token")
+	write.Method = http.MethodPost
+	refused := httptest.NewRecorder()
+	h.ServeHTTP(refused, write)
+	if refused.Code < http.StatusBadRequest {
+		t.Fatalf("POST probe passed require_authn: status %d", refused.Code)
+	}
+	candidate.mu.Lock()
+	defer candidate.mu.Unlock()
+	if candidate.hits != 1 || stable.hits != 0 {
+		t.Fatalf("hits candidate=%d stable=%d, want only the validated probe to reach the candidate", candidate.hits, stable.hits)
 	}
 }
 

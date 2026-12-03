@@ -121,6 +121,11 @@ func TestRouteHealthHistoryPostgresAtomicityAndRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if scenario == "recovery" {
+				productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_intervals
+					(node_name, source_kind, covered_since, covered_until)
+					VALUES ('canary-decision-replay', 'raw', clock_timestamp() - interval '2 hours', clock_timestamp() + interval '1 minute')`)
+			}
 			awayFromRouteHealthWindowEdge(t)
 			windows := routehealth.Windows(time.Now().UTC())
 			seed := func(latency int32) {
@@ -203,7 +208,7 @@ func TestRouteHealthHistoryPostgresAtomicityAndRecovery(t *testing.T) {
 				if scenario != "default" {
 					current, _ := s.DeploymentByID(t.Context(), d.ID)
 					audits, _ := s.ListDeploymentAudit(t.Context(), d.ID, 10)
-					if current.CanaryStep != 0 || current.TrafficPercent != 1 || len(audits) != 0 {
+					if current.CanaryStep != 0 || current.TrafficPercent != 1 || len(advanceAudits(audits)) != 0 {
 						t.Fatal("failed transaction retained traffic or audit")
 					}
 				}
@@ -213,6 +218,20 @@ func TestRouteHealthHistoryPostgresAtomicityAndRecovery(t *testing.T) {
 				t.Fatalf("snapshot: %+v %v", page, err)
 			}
 			first := page.Entries[0]
+			if scenario == "recovery" {
+				impact := first.CanaryImpact
+				if impact == nil || impact.Status != "available" || impact.CanaryDeploymentID != d.ID ||
+					impact.StableDeploymentID != stable.ID || impact.From == nil || impact.Until == nil ||
+					len(impact.Routes) != 1 {
+					t.Fatalf("held decision lost its matched impact: %+v", impact)
+				}
+				row := impact.Routes[0]
+				if row.Method != "POST" || row.Path != "/checkout" || row.BudgetMS != 300 || row.Status != "increase" ||
+					len(row.MatchedMinuteOffsets) == 0 || row.MatchedCanaryRequests < 100 ||
+					row.Impact == nil || row.Impact.Min <= 0 {
+					t.Fatalf("hold did not retain the configured budget and measured increase: %+v", row)
+				}
+			}
 			if scenario == "report" {
 				if err != nil || audit == 0 || decision.Status != "report_only" {
 					t.Fatal("report mode blocked", err)
@@ -271,11 +290,24 @@ func TestRouteHealthHistoryPostgresAtomicityAndRecovery(t *testing.T) {
 			if err != nil || len(page.Entries) != 1 || page.Entries[0].Report.Status != "healthy" || page.NextCursor != decision.HistoryID {
 				t.Fatal("recovery history lost", err)
 			}
+			if scenario == "recovery" {
+				impact := page.Entries[0].CanaryImpact
+				if impact == nil || impact.Status != "available" || len(impact.Routes) != 1 ||
+					impact.Routes[0].Status != "no_increase" || impact.Routes[0].Impact == nil ||
+					impact.Routes[0].Impact.Max != 0 {
+					t.Fatalf("advance did not retain the healthy comparison: %+v", impact)
+				}
+				productionMonitorClear(t, pool, app.ID)
+				savedAdvance, readErr := s.GetRouteHealthHistoryEntry(t.Context(), a.ID, app.ID, d.ID, decision.HistoryID)
+				if readErr != nil || !reflect.DeepEqual(savedAdvance.CanaryImpact, impact) {
+					t.Fatalf("raw telemetry retention changed the advance comparison: %+v (%v)", savedAdvance, readErr)
+				}
+			}
 			old, err := s.GetRouteHealthHistoryEntry(t.Context(), a.ID, app.ID, d.ID, first.ID)
 			if err != nil || !reflect.DeepEqual(old, first) {
 				t.Fatal("current telemetry changed saved evidence", err)
 			}
-			audits, _ := s.ListDeploymentAudit(t.Context(), d.ID, 10)
+			audits := advanceAudits(mustDeploymentAudits(t, s, d.ID))
 			var fields struct {
 				RouteHealth api.RouteHealthDecision `json:"route_health"`
 			}
@@ -378,4 +410,26 @@ func routeHealthDecisionsEqual(a, b api.RouteHealthDecision) bool {
 	}
 	a.CheckedAt, b.CheckedAt = time.Time{}, time.Time{}
 	return a == b
+}
+
+// advanceAudits drops the rollout lifecycle rows (deploy.rollout_started and
+// deploy.rollout_completed, ADR-20261028110044 amendment 7) that going live
+// writes, leaving the rows the advance, hold or recovery under test wrote.
+func advanceAudits(audits []state.DeploymentAudit) []state.DeploymentAudit {
+	var out []state.DeploymentAudit
+	for _, audit := range audits {
+		if audit.Kind != state.DeployRolloutStarted && audit.Kind != state.DeployRolloutCompleted {
+			out = append(out, audit)
+		}
+	}
+	return out
+}
+
+func mustDeploymentAudits(t *testing.T, s *state.PgStore, deploymentID string) []state.DeploymentAudit {
+	t.Helper()
+	audits, err := s.ListDeploymentAudit(t.Context(), deploymentID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return audits
 }

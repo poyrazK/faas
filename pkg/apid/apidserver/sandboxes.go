@@ -1,0 +1,133 @@
+package apidserver
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// configureSandboxes wires ADR-20261027090013's sandbox session intents.
+// Their routes belong to the agents capability, like the agent API. The
+// token key derives from the session key, which every apid replica shares;
+// the data plane (rollout step 4) verifies the same tokens.
+func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) string) error {
+	// ADR-20261027090013 §11: preview URLs are off until the operator
+	// names a preview domain.
+	domain, err := api.NormalizeSandboxPreviewDomain(getenv("FAAS_SANDBOX_PREVIEW_DOMAIN"))
+	if err != nil {
+		return err
+	}
+	h := &sandboxes.Handler{
+		PreviewDomain: domain,
+		// ADR-20261027090013 item 17: public TCP ports are on once the
+		// operator names the edge host gatewayd-public's sandbox tcpd
+		// listens on.
+		TCPHost: strings.TrimSpace(getenv("FAAS_SANDBOX_TCP_HOST")),
+		// ADR-20261112121456 §6: web egress is on only where the operator
+		// says the fleet routes tenant egress through its gateway.
+		WebNetwork: strings.TrimSpace(getenv("FAAS_SANDBOX_WEB_NETWORK")) == "1",
+		// ADR-20261027090013 step 14: the code interpreter is on once the
+		// operator names its published image.
+		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
+		// ADR-20261128180407: the Ubuntu sandbox computer is on once the
+		// operator names its published image.
+		UbuntuImage: strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_IMAGE")),
+		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
+		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
+		EphemeralShape: s.sandboxEphemeralShape,
+		// ADR-20261124075005 amendment 2: desktops are on once agent-pool
+		// imaged stages the desktop base and schedd enables it.
+		DesktopBase: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_BASE")) == "1",
+		// ADR-20261122132055: persistent sessions are on once agentd,
+		// schedd and vmmd pause and resume them.
+		Persistent: strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
+		// ADR-20261116182615 rollout: browser sessions are on once vmmd,
+		// schedd and agentd carry them.
+		Browser: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1",
+		// ADR-20261128180713 rollout: the browser actions API is on once
+		// vmmd, schedd and agentd carry its kinds.
+		BrowserActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_ACTIONS_API")) == "1",
+		// ADR-20261128180713 rollout: the live view is on once vmmd starts
+		// the browser's live server and gateways name the preview mode.
+		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_LIVE")) == "1",
+		// ADR-20261128180713 rollout: browser profiles are on once vmmd
+		// loads and saves them and agentd reserves their saves.
+		BrowserProfiles: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_PROFILES")) == "1",
+		// ADR-20261201081510 rollout: browser recordings are on once vmmd
+		// uploads them and agentd reserves their segments.
+		BrowserRecording: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECORDING")) == "1",
+		// ADR-20261117091026 rollout: domain policies are on once vmmd,
+		// schedd and agentd enforce them.
+		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",
+		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
+			s.audit.Emit(ctx, action, &accountID, fields)
+		},
+		Log: s.log,
+	}
+	if pool != nil {
+		h.Store = agentstore.New(pool)
+	}
+	h.EnsureImage = s.ensureSessionImage
+	h.TemplateApps = s.sandboxTemplateApps()
+	if s.sessions != nil {
+		// Ed25519, derived from apid's session key: gateways verify with
+		// the public key from Auth.SandboxTokenKeys and cannot mint.
+		if issuer, err := sandboxtoken.NewIssuer(s.sessions.BindingKey()); err == nil {
+			h.Tokens = issuer
+		} else {
+			s.log.Warn("sandbox tokens disabled", "err", err)
+		}
+	}
+	s.sandboxAPI = h
+	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser
+	// sessions, under the same switches and plan limits.
+	if s.agentAPI != nil && h.Store != nil {
+		s.agentAPI.Browse = h.AdmitBrowse
+		// ADR-20261117065818 §3: gregale_browser opens its sessions the
+		// same way.
+		s.agentAPI.BrowserOpen = h.AdmitBrowserSession
+		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
+		// are on.
+		if h.DesktopBase {
+			s.agentAPI.DesktopOpen = h.AdmitDesktopSession
+		}
+	}
+	return nil
+}
+
+// sandboxRoute serves a sandbox route, or capacity_unavailable on an apid
+// configured without them.
+func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter, *http.Request, state.Account)) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if s.sandboxAPI == nil {
+			api.WriteProblem(w, api.ErrCapacity("sandbox sessions are unavailable on this control-plane host"))
+			return
+		}
+		next(s.sandboxAPI, w, r, acct)
+	}
+}
+
+// sandboxEphemeralShape is plan's ephemeral sandbox caps from the hot
+// sandbox_ephemeral_shape key (ADR-20261128180407 §3); without runtime config,
+// or with a stored value that no longer parses, the defaults apply.
+func (s *server) sandboxEphemeralShape(plan api.Plan) api.SandboxEphemeralShape {
+	var policy api.SandboxEphemeralShapePolicy
+	if s.runtimeConfig != nil {
+		if parsed, err := api.ParseSandboxEphemeralShapePolicy(s.runtimeConfig.Value(runtimeConfigSandboxEphemeralShape)); err == nil {
+			policy = parsed
+		}
+	}
+	return policy.For(plan)
+}

@@ -181,8 +181,13 @@ func envRollback(args []string) int {
 }
 
 func printConfigRollback(out api.ConfigRollbackResponse, app, scope string) {
+	if len(out.SecretsRestored) > 0 {
+		PrintOK(osStdout, "Restored secrets of revision %d from their retained values: %s.", out.RestoredRevision, strings.Join(out.SecretsRestored, ", "))
+	}
 	if len(out.Set) == 0 && len(out.Deleted) == 0 {
-		PrintOK(osStdout, "Variables already match revision %d; nothing changed.", out.RestoredRevision)
+		if len(out.SecretsRestored) == 0 {
+			PrintOK(osStdout, "Variables already match revision %d; nothing changed.", out.RestoredRevision)
+		}
 	} else {
 		PrintOK(osStdout, "Restored variables of revision %d (set %s; deleted %s).", out.RestoredRevision,
 			dashIfEmpty(strings.Join(out.Set, ", ")), dashIfEmpty(strings.Join(out.Deleted, ", ")))
@@ -209,6 +214,39 @@ func printConfigRollback(out api.ConfigRollbackResponse, app, scope string) {
 				s.Key, out.RestoredRevision, s.TargetVersion, s.CurrentVersion, recoveryCLI())
 		}
 	}
+}
+
+// configGuardRecentVerdict is how long env list keeps naming a guard that
+// restored or failed the scope's config.
+const configGuardRecentVerdict = 24 * time.Hour
+
+// configGuardVerdictTimeout bounds env list's optional guard read, so a slow
+// guard endpoint cannot hold the command open after its rows are printed.
+const configGuardVerdictTimeout = 3 * time.Second
+
+// printRecentConfigGuardVerdict says when the guard restored or flagged this
+// scope's config in the last day. Prod hunt r33: the guard removed a value
+// six minutes after env set, and env list said only "No results".
+func printRecentConfigGuardVerdict(ctx context.Context, client *Client, app, scope string) {
+	if jsonOutput || scope == api.EnvScopeAllSentinel {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, configGuardVerdictTimeout)
+	defer cancel()
+	g, err := client.GetConfigGuard(ctx, app, scope)
+	if err != nil || (g.Status != "restored" && g.Status != "regressed") {
+		return
+	}
+	closed, err := time.Parse(time.RFC3339Nano, g.ClosedAt)
+	if err != nil || time.Since(closed) > configGuardRecentVerdict {
+		return
+	}
+	scopeArg := ""
+	if scope != "" {
+		scopeArg = " --scope " + quoteCLIArg(scope)
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s Closed %s; see `%s env history --app %s%s`.\n",
+		configGuardLine(g), g.ClosedAt, recoveryCLI(), recoveryArgument(app), scopeArg)
 }
 
 // printConfigGuardNotice tells the person whether a config guard is

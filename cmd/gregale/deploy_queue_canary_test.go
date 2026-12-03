@@ -136,12 +136,21 @@ func TestQueueCanaryCLIRedeployment(t *testing.T) {
 	archive := queueCanaryArchive(t, "wrapper/", queueCanaryManifest)
 	var uploaded []map[string]string
 	mutations := 0
+	created := false
 	stub := main.NewZeroConfigStubServer(t, func(w http.ResponseWriter, r *http.Request, _ *main.ZeroConfigStubServer) {
 		if r.Method != http.MethodGet {
 			mutations++
 		}
 		switch {
 		case r.URL.Path == "/v1/apps" && r.Method == http.MethodPost:
+			created = true
+			main.WriteJSONTest(w, api.AppResponse{ID: "a1", Slug: "demo"})
+		case r.URL.Path == "/v1/apps/demo" && r.Method == http.MethodGet && created:
+			// The snapshot-hook step reads the app's lifecycle (ADR-20261110190000).
+			main.WriteJSONTest(w, api.AppResponse{ID: "a1", Slug: "demo"})
+		case r.URL.Path == "/v1/apps/demo" && r.Method == http.MethodGet:
+			// The function deploy reads the app to sync its snapshot hooks
+			// (ADR-20261110190000).
 			main.WriteJSONTest(w, api.AppResponse{ID: "a1", Slug: "demo"})
 		case r.URL.Path == "/v1/apps/demo/queue-bindings" && r.Method == http.MethodGet:
 			main.WriteJSONTest(w, []api.QueueBindingResponse{})
@@ -183,7 +192,9 @@ func TestQueueCanaryCLIRedeployment(t *testing.T) {
 		t.Fatalf("invalid: code=%d mutations=%d", code, mutations)
 	}
 	for _, opted := range []bool{true, false} {
-		args := append([]string{}, base...)
+		// demo already exists and this directory is not linked to it, so a
+		// redeploy confirms replacing its release (guardUnlinkedExistingApp).
+		args := append(append([]string{}, base...), "--yes")
 		if opted {
 			args = append(args, "--queue-canary-binding", "default")
 		}

@@ -2,7 +2,6 @@
 package apphealth
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -36,10 +35,19 @@ type Evidence struct {
 	HistoryComplete  bool
 	Instances        []state.Instance
 	InstancesKnown   bool
-	Readiness        map[string]map[string]state.InstanceReadiness
-	Nodes            map[string]state.ComputeNode
-	Metrics          appmetrics.RequestHealth
-	MetricsAllowed   bool
+	// RecentInstances are the app's newest instance rows in any state, so
+	// boots that failed are visible next to the replica still serving.
+	RecentInstances []state.Instance
+	// LivenessFailed are RecentInstances schedd stopped inside
+	// BootFailureWindow because their process exited or their liveness probe
+	// failed (its liveness_failed transition). A crash loop ends that way in
+	// STOPPED, not FAILED, so without these app health missed it (prod hunt
+	// r33).
+	LivenessFailed map[string]bool
+	Readiness      map[string]map[string]state.InstanceReadiness
+	Nodes          map[string]state.ComputeNode
+	Metrics        appmetrics.RequestHealth
+	MetricsAllowed bool
 	// AssessWorkers releases worker assessment (the app_health_workers
 	// platform flag); Worker is a worker-mode app's queue evidence
 	// (ADR-20261102091500).
@@ -49,6 +57,12 @@ type Evidence struct {
 	// flag); Memory is the app's memory-pressure rollup (ADR-20261102124306).
 	AssessMemory bool
 	Memory       MemoryEvidence
+	// MemoryPeak is the app's measured memory peak, for the down-sizing
+	// suggestion (ADR-20261107122928 amendment 8).
+	MemoryPeak MemoryPeakEvidence
+	// Awake is how much of the last day the app was awake, from the same
+	// minutes (ADR-20261107122928 amendment 9).
+	Awake AwakeEvidence
 	// Plan is the account's plan; with it the memory check says how much RAM
 	// the app needs (ADR-20261102124306 step 3).
 	Plan api.Plan
@@ -66,6 +80,8 @@ func Evaluate(e Evidence) api.AppHealthResponse {
 	if mode == api.ExecutionModeWorker && e.AssessWorkers {
 		evaluateWorker(&out, e)
 		assessMemory(&out, e)
+		assessMemorySize(&out, e)
+		assessAwake(&out, e)
 		return finish(out)
 	}
 	if mode != "" && mode != "request" && mode != "service" {
@@ -83,6 +99,7 @@ func Evaluate(e Evidence) api.AppHealthResponse {
 			out.Phase = "serving"
 		}
 		assessCapacity(&out, e, serving)
+		assessBootFailures(&out, e, serving)
 	}
 	if e.App.MaintenanceMode {
 		out.Phase = "maintenance"
@@ -90,6 +107,8 @@ func Evaluate(e Evidence) api.AppHealthResponse {
 	}
 	assessRequests(&out, e)
 	assessMemory(&out, e)
+	assessMemorySize(&out, e)
+	assessAwake(&out, e)
 	return finish(out)
 }
 
@@ -262,36 +281,96 @@ func assessCapacity(out *api.AppHealthResponse, e Evidence, live []state.Deploym
 	}
 }
 
+// BootFailureWindow is how far back app health counts failed boots of a
+// serving release.
+const BootFailureWindow = 15 * time.Minute
+
+// RecentInstanceScan bounds the newest instance rows read for failed boots.
+const RecentInstanceScan = 20
+
+// assessBootFailures reports instances of a serving release that started
+// inside BootFailureWindow and failed. Prod findings 2026-11-15 #43: every
+// fresh boot of a crash-looping release failed while the old replica kept
+// serving, and app health said "healthy".
+func assessBootFailures(out *api.AppHealthResponse, e Evidence, live []state.Deployment) {
+	serving := make(map[string]bool, len(live))
+	for _, d := range live {
+		serving[d.ID] = true
+	}
+	// A boot of a serving release that came up after the failures supersedes
+	// them: once a fix is applied, health said "unhealthy" for the rest of the
+	// window and `app restart --wait` waited out its timeout on a replica that
+	// was serving (prod hunt r52, rc.381). An older replica that kept serving
+	// does not: that is the crash loop #43 reports. A good boot covers only
+	// its own deployment: during a split, one release's healthy scale-out
+	// must not hide the other's crash loop.
+	lastGoodBoot := make(map[string]time.Time, len(live))
+	for _, i := range e.RecentInstances {
+		if serving[i.DeploymentID] && i.Kind == "" && bootedState(state.State(i.State)) && !e.LivenessFailed[i.ID] && i.StartedAt.After(lastGoodBoot[i.DeploymentID]) {
+			lastGoodBoot[i.DeploymentID] = i.StartedAt
+		}
+	}
+	failed, deploymentID := 0, ""
+	for _, i := range e.RecentInstances {
+		if !serving[i.DeploymentID] || i.Kind != "" || i.StartedAt.Before(lastGoodBoot[i.DeploymentID]) {
+			continue
+		}
+		bootFailed := state.State(i.State) == state.StateFailed && !i.StartedAt.Before(e.Now.Add(-BootFailureWindow))
+		if !bootFailed && !e.LivenessFailed[i.ID] {
+			continue
+		}
+		failed++
+		deploymentID = i.DeploymentID
+	}
+	if failed == 0 {
+		return
+	}
+	// The failures belong to the readiness check (its code is part of the
+	// API enum): they raise it to at least a warning, and to a failure when
+	// no replica is ready.
+	severity := Warning
+	if out.Capacity.Ready == 0 {
+		severity = Fail
+	}
+	detail := fmt.Sprintf("%d instance(s) of a serving release failed to boot, exited or failed liveness in the last %d minutes, so check the logs before the last ready replica stops.",
+		failed, int(BootFailureWindow.Minutes()))
+	for i := len(out.Checks) - 1; i >= 0; i-- {
+		check := &out.Checks[i]
+		if check.Code != "readiness" {
+			continue
+		}
+		if check.Status == NotApplicable {
+			return // a stopped service runs no replicas
+		}
+		rank := map[string]int{Pass: 0, Unknown: 1, Warning: 2, Fail: 3}
+		if rank[severity] > rank[check.Status] {
+			check.Status = severity
+		}
+		check.Detail = strings.TrimSpace(check.Detail + " " + detail)
+		check.Action = "logs"
+		if check.DeploymentID == "" {
+			check.DeploymentID = deploymentID
+		}
+		return
+	}
+	add(out, "readiness", severity, detail, "logs", deploymentID)
+}
+
+// bootedState reports a state an instance reaches only after its boot
+// succeeded. STOPPED is left out: a liveness kill ends there too.
+func bootedState(s state.State) bool {
+	switch s {
+	case state.StateRunning, state.StateWarm, state.StateDraining, state.StateSnapshotting,
+		state.StateParked, state.StateFrozen, state.StateMigrating:
+		return true
+	}
+	return false
+}
+
 // Match the gateway's independent primary-app and primary-ingress gates.
 // Decode only routing fields, never companion environment or probe output.
 func requiredSources(d state.Deployment) ([]string, error) {
-	var sources []string
-	if len(d.OverrideReadinessProbe) > 0 {
-		var p api.DeploymentReadinessProbe
-		if err := json.Unmarshal(d.OverrideReadinessProbe, &p); err != nil {
-			return nil, fmt.Errorf("decode readiness: %w", err)
-		}
-		if p.Path != "" || p.GRPC != nil {
-			sources = append(sources, "primary_app")
-		}
-	}
-	var companions []struct {
-		Name           string            `json:"name"`
-		Type           api.SidecarType   `json:"type"`
-		PrimaryIngress bool              `json:"primary_ingress"`
-		ReadinessProbe *api.SidecarProbe `json:"readiness_probe"`
-	}
-	if len(d.Sidecars) > 0 {
-		if err := json.Unmarshal(d.Sidecars, &companions); err != nil {
-			return nil, fmt.Errorf("decode companions: %w", err)
-		}
-	}
-	for _, c := range companions {
-		if c.Type == api.SidecarTypeSidecar && c.PrimaryIngress && c.ReadinessProbe != nil && c.Name != "" {
-			sources = append(sources, "sidecar:"+c.Name)
-		}
-	}
-	return sources, nil
+	return state.DeploymentReadinessSources(d)
 }
 
 func add(out *api.AppHealthResponse, code, status, detail, action, deploymentID string) {

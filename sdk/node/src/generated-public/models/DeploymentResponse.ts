@@ -4,7 +4,9 @@
 /* eslint-disable */
 import type { AppReleaseReview } from './AppReleaseReview.js';
 import type { BuildPlan } from './BuildPlan.js';
+import type { CanaryCachePreparation } from './CanaryCachePreparation.js';
 import type { DatabaseSwitch } from './DatabaseSwitch.js';
+import type { DeploymentCachePreflight } from './DeploymentCachePreflight.js';
 import type { DeploymentCompanion } from './DeploymentCompanion.js';
 import type { DeploymentConfigurationStatus } from './DeploymentConfigurationStatus.js';
 import type { DeploymentHealthcheck } from './DeploymentHealthcheck.js';
@@ -34,6 +36,8 @@ export type DeploymentResponse = {
    * Retained-event comparison performed for this guarded traffic update.
    */
   event_loss_promotion?: EventLossPromotionReport;
+  canary_cache_preflight?: DeploymentCachePreflight;
+  canary_cache_preparation?: CanaryCachePreparation;
   /**
    * Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
    */

@@ -324,8 +324,10 @@ func (s *Service) applyUpdate(
 	manifest.PreviewServiceCallsPolicy = previewServiceCallsPolicyForWorkload(a.Workload)
 	manifest.AllowedServiceCallers = a.Workload.AllowedServiceCallers
 	manifest.AllowedServiceCallScopes = a.Workload.AllowedServiceCallScopes
+	manifest.Uses = a.Workload.Uses.Clone()
 	manifest.Ports = portsWithInternal(manifest.Ports, a.Workload.InternalPorts)
 	manifest.BuildDockerfile = a.Workload.Dockerfile
+	manifest.BuildComposeContext = composeBuildContext(a.Workload)
 	manifest.DockerfileBuild = a.Workload.DockerfileBuild.Clone()
 	manifest.BuildGoCommand = a.Workload.GoCommand
 	releaseScanWorkerMode(&manifest, a.App.WorkloadClass, a.Workload)
@@ -409,15 +411,17 @@ func workloadToDraftApp(project state.Project, w reposcan.Workload, startCmd str
 			PreviewServiceCallsPolicy: previewServiceCallsPolicyForWorkload(w),
 			AllowedServiceCallers:     w.AllowedServiceCallers,
 			AllowedServiceCallScopes:  w.AllowedServiceCallScopes,
+			Uses:                      w.Uses.Clone(),
 			Ports:                     portsWithInternal(nil, w.InternalPorts),
 			// ADR-829: project-created apps get the same observe-only guard
 			// as POST /v1/apps. Drafts are create-only, so existing apps keep
 			// whatever they store.
 			PreAuthRateLimit: api.DefaultPreAuthRateLimit(plan),
 
-			BuildDockerfile: w.Dockerfile,
-			DockerfileBuild: w.DockerfileBuild.Clone(),
-			BuildGoCommand:  w.GoCommand,
+			BuildDockerfile:     w.Dockerfile,
+			BuildComposeContext: composeBuildContext(w),
+			DockerfileBuild:     w.DockerfileBuild.Clone(),
+			BuildGoCommand:      w.GoCommand,
 		},
 		RequireAuthn:           plan.RequireAuthnDefault(),
 		PublicAuthMode:         plan.PublicAuthModeDefault(),
@@ -426,8 +430,21 @@ func workloadToDraftApp(project state.Project, w reposcan.Workload, startCmd str
 		// visibility its owner set.
 		Visibility: reposcan.NewWorkloadVisibility(w),
 	}
+	if w.Access != "" {
+		app.RequireAuthn, app.PublicAuthMode = ServiceAccessAuth(w.Access, plan, app.RequireAuthn, app.PublicAuthMode)
+		app.Manifest.DeclaredAccess = w.Access
+	}
 	applyProjectImage(&app.Manifest, w)
 	applyComposeResources(&app, w)
+	applyWorkloadCreateSettings(&app, w, plan)
+	if w.Function != nil {
+		// A functions-project entry deploys as a function app, sized as
+		// `gregale deploy` creates one (ADR-20261108160000).
+		app.Type, app.Runtime = state.AppTypeFunction, w.Function.Runtime
+		if limits, ok := api.LimitsFor(plan); ok && app.RAMMB == 0 {
+			app.RAMMB = api.StandaloneAppDefaultRAMMB(limits)
+		}
+	}
 	if app.RAMMB == 0 {
 		app.RAMMB = api.ProjectWorkloadDefaultRAMMB
 	}
@@ -442,6 +459,9 @@ func ApplyScannedWorkloadToApp(app state.App, w reposcan.Workload, available map
 	if w.PlatformTenantRequired != nil {
 		app.PlatformTenantRequired = *w.PlatformTenantRequired
 	}
+	// The auth columns themselves change in apid before the reconcile
+	// (applyProjectServiceAccess); the manifest records what was declared.
+	app.Manifest.DeclaredAccess = w.Access
 	app.RootDir = w.RootDir
 	app.WorkloadName = w.Name
 	releaseScanWorkerMode(&app.Manifest, app.WorkloadClass, w)
@@ -457,13 +477,21 @@ func ApplyScannedWorkloadToApp(app state.App, w reposcan.Workload, available map
 	app.Manifest.PreviewServiceCallsPolicy = previewServiceCallsPolicyForWorkload(w)
 	app.Manifest.AllowedServiceCallers = w.AllowedServiceCallers
 	app.Manifest.AllowedServiceCallScopes = w.AllowedServiceCallScopes
+	app.Manifest.Uses = w.Uses.Clone()
 	app.Manifest.Ports = portsWithInternal(app.Manifest.Ports, w.InternalPorts)
 	app.Manifest.BuildDockerfile = w.Dockerfile
+	app.Manifest.BuildComposeContext = composeBuildContext(w)
 	app.Manifest.DockerfileBuild = w.DockerfileBuild.Clone()
 	app.Manifest.BuildGoCommand = w.GoCommand
 	applyProjectImage(&app.Manifest, w)
 	applyComposeResources(&app, w)
 	return app
+}
+
+// composeBuildContext reports a Compose service built from source: its
+// RootDir is its build context (state.AppManifest.BuildComposeContext).
+func composeBuildContext(w reposcan.Workload) bool {
+	return w.DetectedBy.Detector == reposcan.DetectorCompose && w.Image == ""
 }
 
 func applyProjectImage(manifest *state.AppManifest, w reposcan.Workload) {

@@ -227,11 +227,11 @@ func TestAuthTemplateRuntimeBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
+	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "testCodeMinDigits": api.AuthTestCodeMinDigits, "testCodeMaxDigits": api.AuthTestCodeMaxDigits, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
 		"bodyBytes": api.AuthMaxRequestBytes, "authzBodyBytes": api.AuthAuthzBodyBytes, "authzConfigBytes": api.AuthAuthzConfigBytes, "redirectURLs": api.AuthMaxRedirectURLs,
 		"migrationStatementMs": api.AuthMigrationStatementTimeoutMS, "invitationSeconds": api.AuthInvitationTTLSeconds,
 		"emailTimeoutMs": api.AuthEmailTimeoutMs, "hookBodyBytes": api.AuthHookBodyBytes, "storageURLSeconds": api.AuthStorageURLSeconds,
-		"adminBodyBytes": api.AuthAdminBodyBytes, "importBatch": api.AuthImportBatch, "adminPageSize": api.AuthAdminPageSize, "customClaimsBytes": api.AuthCustomClaimsMaxBytes, "signupDomains": api.AuthSignupDomainsMax, "waitlistPending": api.AuthWaitlistMaxPending, "signupApproveBatch": api.AuthSignupApproveBatch, "impersonationDefaultMinutes": api.AuthImpersonationDefaultMinutes, "impersonationMaxMinutes": api.AuthImpersonationMaxMinutes, "reauthenticationSeconds": api.AuthReauthenticationSeconds, "sessionMinMinutes": api.AuthSessionMinMinutes, "sessionMaxMinutes": api.AuthSessionMaxMinutes, "emailSubjectChars": api.AuthEmailSubjectMaxChars, "emailBodyBytes": api.AuthEmailBodyMaxBytes, "signingKeys": api.AuthMaxSigningKeys,
+		"adminBodyBytes": api.AuthAdminBodyBytes, "importBatch": api.AuthImportBatch, "legacyDigestBytes": api.AuthLegacyDigestMaxBytes, "legacyPBKDF2MaxIterations": api.AuthLegacyPBKDF2MaxIterations, "legacyScryptMaxBytes": api.AuthLegacyScryptMaxBytes, "legacyCheckTimeoutMs": api.AuthLegacyCheckTimeoutMs, "legacyClientSecretBytes": api.AuthLegacyClientSecretMaxBytes, "legacyResetBatch": api.AuthLegacyResetBatch, "legacyResetWorkers": api.AuthLegacyResetWorkers, "legacyChecksConcurrent": api.AuthLegacyChecksConcurrent, "legacyCheckWaitMs": api.AuthLegacyCheckWaitMs, "legacyRetryTimeoutMs": api.AuthLegacyRetryTimeoutMs, "legacyRemoteConcurrent": api.AuthLegacyRemoteConcurrent, "legacyRemoteFailures": api.AuthLegacyRemoteFailuresMax, "legacyRemoteTracked": api.AuthLegacyRemoteTracked, "legacyProviderDownMs": api.AuthLegacyProviderDownMs, "legacyNoRowsCacheMs": api.AuthLegacyNoRowsCacheMs, "legacyRedirectBytes": api.AuthLegacyRedirectMaxBytes, "importIdentities": api.AuthImportIdentitiesMax, "orgImportMembers": api.AuthOrgImportMembersMax, "orgImportRoleChars": api.AuthOrgImportRoleMaxChars, "roleNameChars": api.AuthRoleNameMaxChars, "importTOTPMinChars": api.AuthImportTOTPSecretMinChars, "importTOTPMaxChars": api.AuthImportTOTPSecretMaxChars, "importProviderIDChars": api.AuthImportProviderIDMaxChars, "orgNameChars": api.AuthOrgNameMaxChars, "adminPageSize": api.AuthAdminPageSize, "customClaimsBytes": api.AuthCustomClaimsMaxBytes, "signupDomains": api.AuthSignupDomainsMax, "waitlistPending": api.AuthWaitlistMaxPending, "signupApproveBatch": api.AuthSignupApproveBatch, "impersonationDefaultMinutes": api.AuthImpersonationDefaultMinutes, "impersonationMaxMinutes": api.AuthImpersonationMaxMinutes, "reauthenticationSeconds": api.AuthReauthenticationSeconds, "sessionMinMinutes": api.AuthSessionMinMinutes, "sessionMaxMinutes": api.AuthSessionMaxMinutes, "emailSubjectChars": api.AuthEmailSubjectMaxChars, "emailBodyBytes": api.AuthEmailBodyMaxBytes, "signingKeys": api.AuthMaxSigningKeys,
 		"emailGrantSeconds": api.ProductControlEmailGrantSeconds,
 		"teamMembers":       api.ProductControlTeamMaxMembers, "teamInvitations": api.ProductControlTeamMaxInvitations,
 		"teamEmailBytes": api.ProductControlTeamEmailMaxBytes, "teamContextBytes": api.ProductControlTeamContextMaxBytes,
@@ -242,7 +242,8 @@ func TestAuthTemplateRuntimeBounds(t *testing.T) {
 		"eventBatch": api.AuthEventBatch, "eventLeaseSeconds": api.AuthEventLeaseSeconds, "eventMaxBackoffSeconds": api.AuthEventMaxBackoffSeconds, "eventRetentionSeconds": api.AuthEventRetentionSeconds, "smsCodeSeconds": api.AuthSMSCodeSeconds,
 		"ssoMetadataBytes": api.AuthSSOMetadataBytes, "ssoDomains": api.AuthSSOMaxDomains, "smsCountries": api.AuthSMSMaxCountries,
 		"scimPageSize": api.AuthSCIMPageSize, "scimBodyBytes": api.AuthSCIMBodyBytes, "oauthClients": api.AuthOAuthMaxClients, "anonymousRetentionMaxDays": api.AuthAnonymousRetentionMaxDays,
-		"serviceAccountsPerOrg": api.AuthServiceAccountsPerOrg, "serviceAccountSecrets": api.AuthServiceAccountSecrets, "serviceAccountSecretMaxDays": api.AuthServiceAccountSecretMaxDays, "serviceAccountTokensPerMinute": api.AuthServiceAccountTokensPerMinute} {
+		"serviceAccountsPerOrg": api.AuthServiceAccountsPerOrg, "serviceAccountSecrets": api.AuthServiceAccountSecrets, "serviceAccountSecretMaxDays": api.AuthServiceAccountSecretMaxDays, "serviceAccountTokensPerMinute": api.AuthServiceAccountTokensPerMinute, "passwordMinLength": api.AuthPasswordMinLengthFloor,
+		"passwordFailuresPerAddress": api.AuthPasswordFailuresPerAddress, "passwordFailuresPerAccount": api.AuthPasswordFailuresPerAccount, "secondStepFailuresPerUser": api.AuthSecondStepFailuresPerUser, "attemptWindowSeconds": api.AuthAttemptWindowSeconds, "oauthRegistrationsPerAddress": api.AuthOAuthRegistrationsPerAddress, "oauthRegistrationWindowSeconds": api.AuthOAuthRegistrationWindowSeconds, "oauthUnusedClientHours": api.AuthOAuthUnusedClientHours, "oauthUnusedClients": api.AuthOAuthUnusedClients, "adminKeyLookupsPerAddress": api.AuthAdminKeyLookupsPerAddress, "trustedNetworkDays": api.AuthTrustedNetworkDays, "trustedNetworkMaxAccounts": api.AuthTrustedNetworkMaxAccounts, "trustedBudgetMultiplier": api.AuthTrustedBudgetMultiplier, "newDeviceDays": api.AuthNewDeviceDays, "signInSeenRefreshSeconds": api.AuthSignInSeenRefreshSeconds, "messagesPerRecipientDefault": api.AuthMessagesPerRecipientDefault, "messagesPerRecipientMax": api.AuthMessagesPerRecipientMax, "messagesPerNetworkMax": api.AuthMessagesPerNetworkMax, "messageWindowSeconds": api.AuthMessageWindowSeconds, "securityLogDaysDefault": api.AuthSecurityLogDaysDefault, "securityLogMaxDays": api.AuthSecurityLogMaxDays, "securityEventsQueued": api.AuthSecurityEventsQueued, "storageUploadDefaultBytes": api.AuthStorageUploadDefaultBytes, "storageUploadMaxBytes": int(api.AuthStorageUploadMaxBytes)} {
 		if !strings.Contains(string(config), fmt.Sprintf("%s: %d", name, bound)) {
 			t.Fatalf("runtime %s differs from canonical limit", name)
 		}
@@ -381,8 +382,8 @@ func TestDataAPIAuthFlagReplacesManualIssuer(t *testing.T) {
 	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--auth", "shop-auth", "--issuer", "https://other.example"}); code == 0 {
 		t.Fatal("--auth combined with an explicit issuer")
 	}
-	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db"}); code == 0 {
-		t.Fatal("create accepted without an issuer or --auth")
+	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--issuer", "https://id.example"}); code == 0 {
+		t.Fatal("create accepted a partial issuer without --jwks-url and --audience")
 	}
 	t.Setenv("HOME", t.TempDir())
 	resolved := false
@@ -532,6 +533,9 @@ func TestRealtimeCreateWithAuthWiresCallbackAndOIDC(t *testing.T) {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&endpoint)
 			main.WriteJSONTest(w, map[string]any{"id": "ep1", "app_slug": "shop", "enabled": true})
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop":
+			// The created endpoint's client URL is read from the app.
+			main.WriteJSONTest(w, map[string]any{"id": "shop-app", "slug": "shop", "url": "https://shop.gregale.app"})
 		case r.Method == "POST" && r.URL.Path == "/v1/apps/shop-auth/restart":
 			restarted++
 			main.WriteJSONTest(w, map[string]any{"app_id": "auth-app", "wake_id": "w1"})

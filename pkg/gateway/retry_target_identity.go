@@ -23,6 +23,16 @@ func requestForTarget(ctx context.Context, request *http.Request, app App, targe
 func platformIdentityForTarget(ctx context.Context, request *http.Request, app App, target Target) api.PlatformIdentity {
 	identity := target.PlatformIdentity(app.AccountID, requestIDFrom(request))
 	identity.PlatformTenantID = authenticatedFrom(ctx).PlatformTenantID
+	attrs := flagRequestAttributesFrom(ctx)
+	identity.ClientCountry, identity.ClientUAFamily = attrs.country, attrs.uaFamily
+	if attrs.kills != nil {
+		// Per target: a retry onto a sibling of another deployment gets
+		// that deployment's environment's kills.
+		identity.FlagKills = attrs.kills.FlagKillsHeader(ctx, target.DeploymentID)
+	}
+	if attrs.cohorts != nil && identity.PlatformTenantID != "" {
+		identity.FlagCohorts = attrs.cohorts.FlagCohortsHeader(ctx, target.DeploymentID, identity.PlatformTenantID)
+	}
 	if identity.AppID == "" {
 		identity.AppID = app.ID
 	}
@@ -32,7 +42,11 @@ func platformIdentityForTarget(ctx context.Context, request *http.Request, app A
 // Empty provenance must overwrite initial span attributes after a replay.
 // The ordinary identity attributes omit empty values at span creation.
 func completionTargetAttributes(target Target) []attribute.KeyValue {
-	return []attribute.KeyValue{
+	return appendCompletionTargetAttributes(make([]attribute.KeyValue, 0, 8), target)
+}
+
+func appendCompletionTargetAttributes(dst []attribute.KeyValue, target Target) []attribute.KeyValue {
+	return append(dst,
 		attribute.String("deployment_id", target.DeploymentID),
 		attribute.String("instance_id", target.InstanceID),
 		attribute.String("node_id", target.NodeID),
@@ -41,5 +55,5 @@ func completionTargetAttributes(target Target) []attribute.KeyValue {
 		attribute.String("deployment_tag", target.DeploymentTag),
 		attribute.String("deployment_created_at", target.DeploymentCreatedAt),
 		attribute.String("image_digest", target.ImageDigest),
-	}
+	)
 }

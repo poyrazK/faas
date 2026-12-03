@@ -90,3 +90,45 @@ DROP INDEX CONCURRENTLY IF EXISTS events_wake_id_idx;
 - File a follow-up typed operation for any recipe used. A repeated
   break-glass action is an operator-product bug.
 
+### Raise the ordinary Commit receipt limit
+
+If the platform storage budget allows an increase, bind the approved account
+limit as the integer psql variable `approved_limit` (10,001 through 50,000).
+Use an operator role with control-plane access. The account lock serializes the
+change with new Commit admission.
+
+```sql
+BEGIN;
+SET LOCAL statement_timeout = '5s';
+SET LOCAL lock_timeout = '2s';
+WITH account_to_update AS (
+  SELECT id FROM public.accounts WHERE id = :'account_id'::uuid FOR UPDATE
+)
+INSERT INTO public.commit_receipt_limit_overrides (account_id, receipt_limit)
+SELECT id, :'approved_limit'::integer FROM account_to_update
+ON CONFLICT (account_id) DO UPDATE SET receipt_limit = EXCLUDED.receipt_limit
+WHERE commit_receipt_limit_overrides.receipt_limit < EXCLUDED.receipt_limit;
+COMMIT;
+```
+
+### Raise the Postgres Changes receipt limits
+
+Set both approved limits under the same account lock used by admission. Retain
+the existing limits in any dimension without a newly approved increase.
+
+```sql
+BEGIN;
+SET LOCAL statement_timeout = '5s';
+SET LOCAL lock_timeout = '2s';
+WITH account_to_update AS (
+  SELECT id FROM public.accounts WHERE id=:'account_id'::uuid FOR UPDATE
+)
+INSERT INTO public.commit_changes_receipt_limit_overrides AS previous
+       (account_id,receipt_limit,payload_bytes_limit)
+SELECT id,:'approved_receipt_limit'::bigint,:'approved_payload_bytes_limit'::bigint
+FROM account_to_update
+ON CONFLICT (account_id) DO UPDATE
+SET receipt_limit=greatest(previous.receipt_limit,excluded.receipt_limit),
+    payload_bytes_limit=greatest(previous.payload_bytes_limit,excluded.payload_bytes_limit);
+COMMIT;
+```

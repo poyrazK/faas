@@ -174,7 +174,7 @@ func TestPostmasterReady(t *testing.T) {
 }
 
 func TestLookupPasswdUser(t *testing.T) {
-	passwd := []byte("root:x:0:0:root:/root:/bin/bash\npostgres:x:999:999::/var/lib/postgresql:/bin/bash\nbad:x:a:b::/:/bin/sh\n")
+	passwd := []byte("root:x:0:0:root:/root:/bin/bash\npostgres:x:999:999::/var/lib/postgresql:/bin/bash\nbad:x:a:b::/:/bin/sh\nwide:x:4294967297:999::/:/bin/sh\nneg:x:-1:999::/:/bin/sh\n")
 	if uid, gid, ok := lookupPasswdUser(passwd, "postgres"); !ok || uid != 999 || gid != 999 {
 		t.Fatalf("postgres = %d:%d ok=%v", uid, gid, ok)
 	}
@@ -183,6 +183,12 @@ func TestLookupPasswdUser(t *testing.T) {
 	}
 	if _, _, ok := lookupPasswdUser(passwd, "bad"); ok {
 		t.Fatal("non-numeric ids accepted")
+	}
+	// 4294967297 used to wrap to uid 1 at the uint32 conversion.
+	for _, name := range []string{"wide", "neg"} {
+		if uid, _, ok := lookupPasswdUser(passwd, name); ok {
+			t.Fatalf("%s: uid %d accepted", name, uid)
+		}
 	}
 	if _, _, ok := lookupPasswdUser(passwd, "missing"); ok {
 		t.Fatal("missing user found")
@@ -236,7 +242,7 @@ func TestExtractBaseTarRefusesEscapesAndLinks(t *testing.T) {
 }
 
 func TestRecoverySettingsTargetAndPromote(t *testing.T) {
-	got := strings.Join(recoverySettings(time.Date(2026, 10, 13, 9, 30, 15, 250000000, time.UTC)), " ")
+	got := strings.Join(recoverySettings(time.Date(2026, 10, 13, 9, 30, 15, 250000000, time.UTC), 0), " ")
 	for _, want := range []string{
 		"-c restore_command=/sbin/init archive-wal get %f %p",
 		"-c recovery_target_time=2026-10-13 09:30:15.25+00",
@@ -264,7 +270,7 @@ func TestArchivePendingCountsReadyFiles(t *testing.T) {
 }
 
 func TestRecoverySettingsWithoutTargetRecoverToTheEnd(t *testing.T) {
-	got := strings.Join(recoverySettings(time.Time{}), " ")
+	got := strings.Join(recoverySettings(time.Time{}, 0), " ")
 	if !strings.Contains(got, "restore_command=") || strings.Contains(got, "recovery_target") {
 		t.Fatalf("untargeted recovery settings = %q", got)
 	}
@@ -284,5 +290,15 @@ func TestParseReplayTimestamp(t *testing.T) {
 	}
 	if _, err := parseReplayTimestamp("yesterday"); err == nil {
 		t.Error("garbage parsed")
+	}
+}
+
+func TestRecoverySettingsPinTheVerifiedTimeline(t *testing.T) {
+	at := time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC)
+	for _, target := range []time.Time{at, {}} {
+		got := strings.Join(recoverySettings(target, 2), " ")
+		if !strings.Contains(got, "-c recovery_target_timeline=2") {
+			t.Fatalf("expected an explicit recovery timeline, got %s", got)
+		}
 	}
 }

@@ -36,6 +36,12 @@ func withoutFullEnvironmentClone(command cliCommand) cliCommand {
 		switch sub.Name {
 		case "clone-status":
 			continue
+		case "resume-automation":
+			// Branches copy their parent's automation paused too
+			// (ADR-20261031193635 amendment 2026-11-17).
+			if !environmentBranchCLI() {
+				continue
+			}
 		case "create":
 			sub.Flags = slices.DeleteFunc(slices.Clone(sub.Flags), func(f cliFlag) bool {
 				return slices.Contains(fullEnvironmentCloneCreateFlags, f.Name)

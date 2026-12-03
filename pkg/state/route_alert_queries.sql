@@ -15,6 +15,18 @@ WHERE app_id = sqlc.arg(app_id)::text::uuid
 ORDER BY opened_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::int;
 
+-- name: RouteMonitorIncidentOpenedBy :one
+-- The newest of an app's monitor incidents open at any time at or after since
+-- that had opened by opened_by: the incident a fired route alert links to,
+-- however many opened after it fired.
+SELECT id::text AS id
+FROM route_monitor_incidents
+WHERE app_id = sqlc.arg(app_id)::text::uuid
+  AND (status = 'open' OR closed_at >= sqlc.arg(since))
+  AND opened_at <= sqlc.arg(opened_by)
+ORDER BY opened_at DESC, id DESC
+LIMIT 1;
+
 -- name: RouteHealthHoldsSince :many
 -- ADR-20261028110044: an app's in-flight canaries the enforce-mode route
 -- health guard holds now, and its canaries the guard aborted at or after
@@ -99,6 +111,15 @@ FROM (
 ) selected
 WHERE coalesce(r->>'method', '') <> '' AND coalesce(r->>'path', '') <> ''
 ORDER BY label;
+
+-- name: RouteRemovalBaselineDoc :one
+-- ADR-20261028110044 amendment 6: the captured contract of the deployment an
+-- app's route removal policy holds as its baseline. The gateway labels
+-- requests with its templates when the app's current document no longer
+-- declares them, so a removed route's traffic keeps its own label.
+SELECT d.doc FROM app_route_removal_policies p
+JOIN deployment_openapi_docs d ON d.deployment_id = p.baseline_deployment_id AND d.app_id = p.app_id AND d.account_id = p.account_id
+WHERE p.app_id = sqlc.arg(app_id)::text::uuid AND p.account_id = sqlc.arg(account_id)::text::uuid AND NOT d.truncated;
 
 -- name: ReadDeploymentPromotedAt :one
 -- ADR-20261028110044 amendment 4: when a traffic change last took the

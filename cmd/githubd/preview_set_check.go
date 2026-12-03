@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/githubscope"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
@@ -51,18 +55,26 @@ func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installation
 	// name, not PR number. Two PRs can point at the same commit, so that check
 	// must represent every open preview set for the commit. The PR comment
 	// still reports only its own environment.
-	setRows, err := pool.Query(ctx, `select pr_number, root_app_id::text, member_app_ids, coalesce(setup_error, '')
+	setRows, err := pool.Query(ctx, `select pr_number, root_app_id::text, member_app_ids, coalesce(setup_error, ''),
+		       case when member_pins_head = commit_sha then member_pins end, coalesce(branch_fallback, '')
 		from pr_preview_sets where installation_id = $1 and repo_full_name = $2
-		  and commit_sha = $3 and closed_at is null order by pr_number`, installationID, repo, commitSHA)
+		  and commit_sha = $3 and closed_at is null and ($4='' or account_id::text=$4) order by pr_number`, installationID, repo, commitSHA, githubscope.Account(ctx))
 	if err != nil {
 		return previewSetCheck{}, fmt.Errorf("githubd: load preview sets for commit: %w", err)
 	}
 	var sets []state.PRPreviewSet
 	for setRows.Next() {
 		var candidate state.PRPreviewSet
-		if err := setRows.Scan(&candidate.PRNumber, &candidate.RootAppID, &candidate.MemberAppIDs, &candidate.SetupError); err != nil {
+		var pins []byte
+		if err := setRows.Scan(&candidate.PRNumber, &candidate.RootAppID, &candidate.MemberAppIDs, &candidate.SetupError, &pins, &candidate.BranchFallback); err != nil {
 			setRows.Close()
 			return previewSetCheck{}, fmt.Errorf("githubd: scan preview set for commit: %w", err)
+		}
+		if len(pins) > 0 {
+			if err := json.Unmarshal(pins, &candidate.MemberCommitSHAs); err != nil {
+				setRows.Close()
+				return previewSetCheck{}, fmt.Errorf("githubd: decode preview set pins: %w", err)
+			}
 		}
 		sets = append(sets, candidate)
 	}
@@ -73,12 +85,12 @@ func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installation
 	setRows.Close()
 	results := make([]previewPRResult, 0, len(sets))
 	for _, candidate := range sets {
-		members, err := loadPRPreviewMembers(ctx, pool, candidate.RootAppID, candidate.PRNumber, candidate.MemberAppIDs, commitSHA)
+		members, err := loadPRPreviewMembers(ctx, pool, candidate.RootAppID, candidate.PRNumber, candidate.MemberAppIDs, commitSHA, candidate.MemberCommitSHAs)
 		if err != nil {
 			return previewSetCheck{}, err
 		}
 		results = append(results, previewPRResult{PRNumber: candidate.PRNumber,
-			Check: aggregatePRPreviewMembers(candidate.PRNumber, candidate.RootAppID, members, candidate.SetupError)})
+			Check: withBranchFallback(aggregatePRPreviewMembers(candidate.PRNumber, candidate.RootAppID, members, candidate.SetupError), candidate.BranchFallback)})
 	}
 	return combinePreviewSetChecks(prNumber, results), nil
 }
@@ -95,7 +107,7 @@ func inactivePreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installati
 	if set.CommitSHA != commitSHA {
 		return previewSetCheck{SupersededBy: set.CommitSHA}, nil
 	}
-	members, err := loadPRPreviewMembers(ctx, pool, set.RootAppID, set.PRNumber, set.MemberAppIDs, commitSHA)
+	members, err := loadPRPreviewMembers(ctx, pool, set.RootAppID, set.PRNumber, set.MemberAppIDs, commitSHA, set.MemberCommitSHAs)
 	if err != nil {
 		return previewSetCheck{}, err
 	}
@@ -104,7 +116,7 @@ func inactivePreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installati
 			members[i].PreviewState = state.PreviewPrStateOpen
 		}
 	}
-	check := aggregatePRPreviewMembers(set.PRNumber, set.RootAppID, members, set.SetupError)
+	check := withBranchFallback(aggregatePRPreviewMembers(set.PRNumber, set.RootAppID, members, set.SetupError), set.BranchFallback)
 	check.ClosedHead = true
 	return check, nil
 }
@@ -115,7 +127,7 @@ func commitHeadsOtherOpenPR(ctx context.Context, pool *pgxpool.Pool, installatio
 	var shared bool
 	if err := pool.QueryRow(ctx, `select exists (select 1 from pr_preview_sets
 		where installation_id = $1 and repo_full_name = $2 and commit_sha = $3
-		  and closed_at is null and pr_number <> $4)`, installationID, repo, commitSHA, prNumber).Scan(&shared); err != nil {
+		  and closed_at is null and pr_number <> $4 and ($5='' or account_id::text=$5))`, installationID, repo, commitSHA, prNumber, githubscope.Account(ctx)).Scan(&shared); err != nil {
 		return false, fmt.Errorf("githubd: find open PRs sharing a preview commit: %w", err)
 	}
 	return shared, nil
@@ -175,7 +187,16 @@ func combinePreviewSetChecks(prNumber int, results []previewPRResult) previewSet
 	return check
 }
 
-func loadPRPreviewMembers(ctx context.Context, pool *pgxpool.Pool, rootAppID string, prNumber int, memberIDs []string, commitSHA string) ([]previewMemberStatus, error) {
+// A member a push did not rebuild is read at its pinned commit
+// (ADR-20261108150000); every other member at commitSHA.
+func loadPRPreviewMembers(ctx context.Context, pool *pgxpool.Pool, rootAppID string, prNumber int, memberIDs []string, commitSHA string, pins map[string]string) ([]previewMemberStatus, error) {
+	var rawPins []byte
+	if len(pins) > 0 {
+		var err error
+		if rawPins, err = json.Marshal(pins); err != nil {
+			return nil, fmt.Errorf("githubd: encode PR preview pins: %w", err)
+		}
+	}
 	rows, err := pool.Query(ctx, `
 		select expected.app_id,
 		       coalesce(a.slug, ''), coalesce(a.preview_of_slug, ''),
@@ -190,10 +211,11 @@ func loadPRPreviewMembers(ctx context.Context, pool *pgxpool.Pool, rootAppID str
 		  and a.preview_pr_number = $4
 		left join lateral (
 			select id, status from deployments
-			where app_id = a.id and kind = 'preview' and commit_sha = $2
+			where app_id = a.id and kind = 'preview'
+			  and commit_sha = coalesce($5::jsonb ->> expected.app_id, $2)
 			order by created_at desc, id desc limit 1
 		) d on true
-		order by expected.ordinal`, memberIDs, commitSHA, rootAppID, prNumber)
+		order by expected.ordinal`, memberIDs, commitSHA, rootAppID, prNumber, rawPins)
 	if err != nil {
 		return nil, fmt.Errorf("githubd: load PR preview members: %w", err)
 	}
@@ -216,6 +238,17 @@ func loadPRPreviewMembers(ctx context.Context, pool *pgxpool.Pool, rootAppID str
 // aggregatePRPreviewMembers is fail-closed. A missing or failed sibling takes
 // precedence over a live root; no event delivery order can make a partial
 // environment green. Only deployments for the recorded head reach this input.
+// withBranchFallback adds to the check why a pull request of a project on
+// branch previews got an app preview instead: the PR comment that also says
+// it cannot be posted by an installation without issue write permission
+// (prod 2026-11-29: the check said only "Preview failed").
+func withBranchFallback(check previewSetCheck, reason string) previewSetCheck {
+	if reason = strings.Join(strings.Fields(reason), " "); reason != "" {
+		check.Summary = strings.TrimSpace(check.Summary + "\n\nNot previewed as an environment branch: " + reason)
+	}
+	return check
+}
+
 func aggregatePRPreviewMembers(prNumber int, rootAppID string, members []previewMemberStatus, setupError string) previewSetCheck {
 	result := previewset.EvaluateSet(prNumber, rootAppID, members, setupError)
 	check := previewSetCheck{Summary: result.Summary, RootSlug: result.RootSlug, RootParentSlug: result.RootParentSlug}

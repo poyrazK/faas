@@ -48,6 +48,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_404
 
+    if response.status_code == 429:
+        response_429 = Problem.from_dict(response.json())
+
+        return response_429
+
     if response.status_code == 503:
         response_503 = Problem.from_dict(response.json())
 
@@ -76,6 +81,10 @@ def sync_detailed(
     idempotency_key: str | Unset = UNSET,
 ) -> Response[Any | Problem]:
     """Request durable replay after correcting an unaccepted source event.
+
+     The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently
+    blocked, unaccepted event in the bound database. Missing and already released events are safe no-
+    ops.
 
     Args:
         source (UUID):
@@ -112,6 +121,10 @@ def sync(
 ) -> Any | Problem | None:
     """Request durable replay after correcting an unaccepted source event.
 
+     The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently
+    blocked, unaccepted event in the bound database. Missing and already released events are safe no-
+    ops.
+
     Args:
         source (UUID):
         event (UUID):
@@ -141,6 +154,10 @@ async def asyncio_detailed(
     idempotency_key: str | Unset = UNSET,
 ) -> Response[Any | Problem]:
     """Request durable replay after correcting an unaccepted source event.
+
+     The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently
+    blocked, unaccepted event in the bound database. Missing and already released events are safe no-
+    ops.
 
     Args:
         source (UUID):
@@ -174,6 +191,10 @@ async def asyncio(
     idempotency_key: str | Unset = UNSET,
 ) -> Any | Problem | None:
     """Request durable replay after correcting an unaccepted source event.
+
+     The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently
+    blocked, unaccepted event in the bound database. Missing and already released events are safe no-
+    ops.
 
     Args:
         source (UUID):

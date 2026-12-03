@@ -18,17 +18,22 @@ import (
 var testImage = "registry.example/team/app@sha256:" + strings.Repeat("a", 64)
 
 type releaseFixture struct {
-	mu          sync.Mutex
-	account     string
-	app         api.AppResponse
-	current     string
-	latest      string
-	deployments map[string]api.DeploymentResponse
-	keys        map[string]api.DeploymentResponse
-	writes      int
-	ambiguous   bool
-	waitReads   int
-	sourceHead  string
+	mu              sync.Mutex
+	account         string
+	app             api.AppResponse
+	current         string
+	latest          string
+	deployments     map[string]api.DeploymentResponse
+	keys            map[string]api.DeploymentResponse
+	recoveries      map[string]api.RolloutTransitionResponse
+	writes          int
+	ambiguous       bool
+	waitReads       int
+	sourceHead      string
+	sourceReviewErr string
+	submissions     map[string]api.DeploymentSubmissionReceipt
+	attempts        []string
+	submissionReads int
 }
 
 func newReleaseFixture(t *testing.T, writes bool) (*releaseFixture, *mcp.ClientSession, context.Context) {
@@ -51,6 +56,12 @@ func (f *releaseFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodGet {
+		if r.URL.Path == "/v1/apps/alpha/source-review" && f.sourceReviewErr != "" {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(api.Problem{Status: http.StatusNotFound, Code: f.sourceReviewErr, Title: "GitHub installation not found"})
+			return
+		}
 		if r.URL.Path == "/v1/apps/alpha/source-review" {
 			var input api.SourceReviewRequest
 			if json.NewDecoder(r.Body).Decode(&input) != nil {
@@ -72,6 +83,20 @@ func (f *releaseFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mutate(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/apps/alpha/deployment-submissions/") {
+		f.submissionReads++
+		if r.Header.Get(api.DeploymentAttemptHeader) != "" || r.Header.Get("Idempotency-Key") != "" {
+			w.WriteHeader(400)
+			return
+		}
+		receipt, ok := f.submissions[strings.TrimPrefix(r.URL.Path, "/v1/apps/alpha/deployment-submissions/")]
+		if !ok {
+			w.WriteHeader(404)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(receipt)
 		return
 	}
 	switch r.URL.Path {
@@ -118,7 +143,25 @@ func (f *releaseFixture) mutate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing idempotency key", 400)
 		return
 	}
+	attempt := ""
+	if r.URL.Path == "/v1/apps/alpha/deployments" || r.URL.Path == "/v1/apps/alpha/deployments/source-ref" {
+		attempt = r.Header.Get(api.DeploymentAttemptHeader)
+		f.attempts = append(f.attempts, attempt)
+		if attempt != "" && !api.ValidDeploymentAttemptID(attempt) {
+			w.WriteHeader(400)
+			return
+		}
+		if receipt, ok := f.submissions[attempt]; ok {
+			_ = json.NewEncoder(w).Encode(f.deployments[receipt.DeploymentID])
+			return
+		}
+	}
+	if old, ok := f.recoveries[key]; ok {
+		_ = json.NewEncoder(w).Encode(old)
+		return
+	}
 	if old, ok := f.keys[key]; ok {
+		f.rememberSubmission(attempt, old)
 		_ = json.NewEncoder(w).Encode(old)
 		return
 	}
@@ -173,10 +216,20 @@ func (f *releaseFixture) mutate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d = f.deployments[body.DeploymentID]
-		d.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "abort", Phase: "pending", PredecessorDeploymentID: body.ExpectedPredecessorDeploymentID}
+		d.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "abort", Phase: "pending", Generation: 3, PredecessorDeploymentID: body.ExpectedPredecessorDeploymentID}
 		f.deployments[d.ID] = d
 		f.writes++
-		_ = json.NewEncoder(w).Encode(api.RolloutTransitionResponse{Deployment: d, ServiceRecovery: &api.ServiceRolloutRecoveryReceipt{DeploymentID: d.ID, PredecessorDeploymentID: body.ExpectedPredecessorDeploymentID, RequestID: "recovery-one", Status: "accepted"}})
+		result := api.RolloutTransitionResponse{Deployment: d, ServiceRecovery: &api.ServiceRolloutRecoveryReceipt{DeploymentID: d.ID, PredecessorDeploymentID: body.ExpectedPredecessorDeploymentID, RequestID: "recovery-one", Status: "accepted"}}
+		if f.recoveries == nil {
+			f.recoveries = make(map[string]api.RolloutTransitionResponse)
+		}
+		f.recoveries[key] = result
+		if f.ambiguous {
+			f.ambiguous = false
+			api.WriteProblem(w, api.NewProblem(503, "capacity", "Temporary failure", "Retry the same plan"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(result)
 		return
 	case "POST /v1/apps/alpha/rollback":
 		var body api.RollbackRequest
@@ -196,6 +249,7 @@ func (f *releaseFixture) mutate(w http.ResponseWriter, r *http.Request) {
 	}
 	f.writes++
 	f.keys[key], f.deployments[d.ID] = d, d
+	f.rememberSubmission(attempt, d)
 	if f.ambiguous {
 		f.ambiguous = false
 		api.WriteProblem(w, api.NewProblem(503, "capacity", "Temporary failure", "Retry the same plan"))
@@ -360,7 +414,7 @@ func TestManagementPlanExpirationAndCapacity(t *testing.T) {
 		t.Fatal("expired plan was retained")
 	}
 	for range maxReleasePlans {
-		if _, err := m.savePlan(&releasePlan{Action: "deploy", ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+		if _, err := m.savePlan(&releasePlan{Action: "deploy", AccountID: "account-one", APIBase: "https://api.example", App: "alpha", AppID: "app-one", Scope: api.DefaultEnvScope, ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -406,4 +460,14 @@ func TestManagementRejectsBackgroundReleasePlanning(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (f *releaseFixture) rememberSubmission(id string, d api.DeploymentResponse) {
+	if id == "" {
+		return
+	}
+	if f.submissions == nil {
+		f.submissions = map[string]api.DeploymentSubmissionReceipt{}
+	}
+	f.submissions[id] = api.DeploymentSubmissionReceipt{AttemptID: id, AppID: d.AppID, DeploymentID: d.ID, AcceptedAt: time.Now().UTC()}
 }

@@ -74,6 +74,14 @@ func newServiceTCPTargetResolver(store state.Store) gateway.ServiceTCPTargetReso
 			TCPPorts:    serviceTCPPorts(app, live),
 			IdleTimeout: serviceTCPIdleTimeout(resolved),
 		}
+		// A managed Redis cache gets the RESP-aware session (ADR-20261116192126).
+		if caches, ok := store.(state.ManagedValkeyStore); ok {
+			if _, cacheErr := caches.GetManagedValkeyCache(ctx, app.ID); cacheErr == nil {
+				result.Redis = true
+			} else if !errors.Is(cacheErr, state.ErrNotFound) {
+				return gateway.ServiceTCPTarget{}, false, fmt.Errorf("service TCP: managed cache: %w", cacheErr)
+			}
+		}
 		if caller.PreviewOfSlug != "" && caller.PreviewPrNumber == 0 {
 			member, memberErr := store.ScenarioTestMemberByApp(ctx, caller.ID)
 			if memberErr != nil && !errors.Is(memberErr, state.ErrNotFound) {
@@ -89,6 +97,30 @@ func newServiceTCPTargetResolver(store state.Store) gateway.ServiceTCPTargetReso
 			}
 		}
 		return result, true, nil
+	}
+}
+
+// newServiceTCPPinnedPortsResolver exposes only the pinned deployment's frozen
+// listener intent and serving port, even after it becomes a retained release.
+func newServiceTCPPinnedPortsResolver(store state.Store) func(context.Context, string, string) ([]int, error) {
+	return func(ctx context.Context, appID, deploymentID string) ([]int, error) {
+		app, err := store.AppByID(ctx, appID)
+		if err != nil {
+			return nil, err
+		}
+		dep, err := store.DeploymentByID(ctx, deploymentID)
+		if err != nil {
+			return nil, err
+		}
+		if app.Status == state.AppDeleted || dep.AppID != appID || dep.Status != state.DeployLive || dep.ParkedReason == string(state.ParkReasonSecurityScanRegressed) {
+			return nil, gateway.ErrServiceTCPTargetUnavailable
+		}
+		app, err = state.ResolveAppForDeployment(ctx, store, app, dep)
+		if err != nil {
+			return nil, err
+		}
+		dep.TrafficPercent = api.DeploymentTrafficPercentTotal
+		return serviceTCPPorts(app, []state.Deployment{dep}), nil
 	}
 }
 
@@ -175,10 +207,15 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 	}
 	metrics := tcpmetrics.New(deps.metrics.Registry(), "gatewayd_internal_service")
 	forwarder := gateway.TCPForwarder{Nodes: deps.nodeCache.cache, Metrics: metrics}
+	// Managed Redis usage samples (ADR-20261116192126 amendment 2); nil on a
+	// store that cannot hold them.
+	redisStats := gateway.NewRedisStatsRecorder(store, log)
+	go redisStats.Run(ctx)
 	proxy, err := gateway.NewServiceTCPProxy(gateway.ServiceTCPProxyConfig{
-		Services:     services,
-		ResolveChaos: newServiceTCPChaosResolver(store),
-		Resolve:      newServiceTCPTargetResolver(store),
+		Services:           services,
+		ResolveChaos:       newServiceTCPChaosResolver(store),
+		Resolve:            newServiceTCPTargetResolver(store),
+		ResolvePinnedPorts: newServiceTCPPinnedPortsResolver(store),
 		Forward: func(ctx context.Context, conn net.Conn, target gateway.Target, idle time.Duration) error {
 			session := forwarder
 			session.IdleTimeout = idle
@@ -192,6 +229,7 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 		WakeTimeout:         api.ServiceTCPWakeTimeout,
 		Metrics:             metrics,
 		Log:                 log,
+		RedisStats:          redisStats,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatewayd: service TCP proxy: %w", err)

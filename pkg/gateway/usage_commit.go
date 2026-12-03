@@ -27,15 +27,24 @@ func (a usageAttribution) financial() bool { return a.ConsumerID != "" || a.Plat
 
 func requestUsageAttribution(r *http.Request) usageAttribution {
 	var a usageAttribution
-	if identity, ok := authmw.ConsumerFromContext(r); ok {
-		// Consumer IDs are UUIDs in the control-plane store. Keep
-		// malformed/legacy context stamps out of the nullable DB
-		// column rather than turning telemetry into a request failure.
-		if parsed, err := uuid.Parse(identity.ID); err == nil {
-			a.ConsumerID = parsed.String()
-		}
-	}
 	auth := authenticatedFrom(r.Context())
+	if auth.StageConsumer {
+		// A stage's consumers are never billed (ADR-20261104120000).
+		return a
+	}
+	// A consumer key stamps its identity; an MCP OAuth caller enrolled as
+	// a consumer (attachOAuthConsumer) has only the authenticated
+	// consumer ID, and is billed the same (ADR-20261124094745).
+	consumerID := auth.ConsumerID
+	if identity, ok := authmw.ConsumerFromContext(r); ok {
+		consumerID = identity.ID
+	}
+	// Consumer IDs are UUIDs in the control-plane store. Keep
+	// malformed/legacy context stamps out of the nullable DB
+	// column rather than turning telemetry into a request failure.
+	if parsed, err := uuid.Parse(consumerID); err == nil {
+		a.ConsumerID = parsed.String()
+	}
 	if parsed, err := uuid.Parse(auth.PlatformTenantID); err == nil &&
 		(a.ConsumerID != "" || auth.PlatformTenantSurfaceID != "" || auth.PlatformTenantJWTAuthorizationRuleID != "") {
 		a.PlatformTenantID = parsed.String()
@@ -75,7 +84,7 @@ func (h *Handler) usageEvent(r *http.Request, in usageEventInput) usageoutbox.Ev
 	if in.status >= 400 {
 		errorCount = 1
 	}
-	if platformFailureUnbillable(r, in.status) {
+	if usageUnbillable(r, in.status) {
 		billableUnits = 0
 	}
 	event := usageoutbox.Event{
@@ -105,6 +114,9 @@ func (h *Handler) usageEvent(r *http.Request, in usageEventInput) usageoutbox.Ev
 		}
 		if event.DiscoveredRoute != "" {
 			event.DiscoveredAtUnixMs = in.at.UTC().UnixMilli()
+			if _, err := uuid.Parse(in.target.DeploymentID); err == nil {
+				event.DiscoveredDeploymentID = in.target.DeploymentID
+			}
 		}
 	}
 	if h.requestAuditEnabled {

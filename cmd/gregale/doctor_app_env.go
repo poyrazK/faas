@@ -32,6 +32,10 @@ func (e *doctorAppEnv) uncheckedReason() string {
 // not stall a local preflight.
 const doctorAppEnvTimeout = 10 * time.Second
 
+// doctorAppEnvQuickTimeout bounds the best-effort read a plain deploy makes,
+// so a slow API delays it by at most this much.
+const doctorAppEnvQuickTimeout = 3 * time.Second
+
 // loadDoctorAppEnv reads the env and secret names of the app doctor runs
 // for: --app, else the linked project's app. Nothing is read when no app is
 // known or the CLI is logged out; env-required then warns instead of
@@ -74,6 +78,16 @@ func loadDoctorAppEnv(parent context.Context, explicitApp, dir string) doctorApp
 	}
 	for _, row := range env.Env {
 		names[row.Key] = true
+	}
+	// Managed PostgreSQL bindings inject their own keys, such as the
+	// release-only MIGRATION_DATABASE_URL, which neither list shows (Hunt 33
+	// H33-60). The read is best effort: without it a binding key still warns.
+	if bindings, err := client.ListAppPostgresBindings(ctx, app); err == nil {
+		for _, binding := range bindings.Items {
+			if scopeOrDefault(binding.Scope) == scope && binding.EnvironmentKey != "" {
+				names[binding.EnvironmentKey] = true
+			}
+		}
 	}
 	return doctorAppEnv{App: app, Names: names}
 }

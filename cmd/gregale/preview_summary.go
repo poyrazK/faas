@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/deploydiff"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 )
 
 // Shared, additive CLI metadata. The underlying plans retain their own
@@ -22,11 +23,15 @@ type cliPreviewSummary struct {
 	ProfileSource      string                          `json:"profile_source"`
 	App                string                          `json:"app"`
 	AppSource          string                          `json:"app_source,omitempty"`
-	Environment        string                          `json:"environment"`
-	EnvironmentSource  string                          `json:"environment_source,omitempty"`
-	Source             string                          `json:"source,omitempty"`
-	LocalChanges       string                          `json:"local_changes,omitempty"`
-	Limits             string                          `json:"limits"`
+	// Target says whether the deploy creates the app or replaces the release
+	// of an existing one, and whether this directory is linked to it.
+	Target            string                                    `json:"target,omitempty"`
+	Environment       string                                    `json:"environment"`
+	EnvironmentSource string                                    `json:"environment_source,omitempty"`
+	Source            string                                    `json:"source,omitempty"`
+	LocalChanges      string                                    `json:"local_changes,omitempty"`
+	Limits            string                                    `json:"limits"`
+	PostgresCapacity  *postgresdiagnosis.RolloutCapacityPreview `json:"postgres_capacity,omitempty"`
 }
 
 func newCLIPreview(verification, app, environment, source, changes, limits string) *cliPreviewSummary {
@@ -48,7 +53,7 @@ func deploymentPreviewTargetSources(preview *cliPreviewSummary, source string, n
 	if nameExplicit && environmentExplicit {
 		return
 	}
-	link, _, err := findProjectContext(source)
+	link, _, err := targetProjectContext(source)
 	if err == nil {
 		if !nameExplicit && link.App != "" {
 			preview.AppSource = "saved source context"
@@ -74,6 +79,9 @@ func renderCLIPreview(w io.Writer, preview *cliPreviewSummary) {
 		environment = withPreviewSource(environment, preview.EnvironmentSource)
 	}
 	_, _ = fmt.Fprintf(w, "Preview: %s\n  Connection: %s\n  App: %s\n  Environment: %s\n", preview.Verification, connection, withPreviewSource(preview.App, preview.AppSource), environment)
+	if preview.Target != "" {
+		_, _ = fmt.Fprintf(w, "  Target: %s\n", preview.Target)
+	}
 	if preview.Source != "" {
 		_, _ = fmt.Fprintf(w, "  Source: %s\n", preview.Source)
 	}
@@ -81,6 +89,9 @@ func renderCLIPreview(w io.Writer, preview *cliPreviewSummary) {
 		_, _ = fmt.Fprintf(w, "  Local changes: %s\n", preview.LocalChanges)
 	}
 	_, _ = fmt.Fprintf(w, "  Limits: %s\n", preview.Limits)
+	if preview.PostgresCapacity != nil {
+		renderDeployPostgresCapacity(w, preview.PostgresCapacity)
+	}
 	renderDeployEventHistory(w, preview.EventHistory)
 	if gate := preview.EventLossGate; gate != nil {
 		_, _ = fmt.Fprintf(w, "Event loss gate %s (%d lost, budget %d)\n", gate.Status, gate.LostEventCount, gate.MaxEventLoss)

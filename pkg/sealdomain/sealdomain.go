@@ -37,6 +37,10 @@ const (
 	Delivery Domain = "delivery"
 	Control  Domain = "control"
 	Account  Domain = "account"
+	// Neon holds the per-project Neon API keys (ADR-20261112160000 §3).
+	// neond seals and opens them on the control plane; apid, which asks
+	// neond to call Neon, never holds the identity.
+	Neon Domain = "neon"
 
 	// Dedicated identities that predate the registry (ADR-1737, ADR
 	// 20261016151947, ADR-1591). They are listed so every sealed column has
@@ -109,10 +113,17 @@ var computeOnly = []string{RoleCompute}
 var bothRoles = []string{RoleControlPlane, RoleCompute}
 
 var registry = []Spec{
-	{Domain: Runtime, Readers: []string{"vmmd"}, Roles: computeOnly, Wired: true, Columns: join(
+	{Domain: Runtime, Readers: []string{"vmmd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("app_secrets", "ciphertext"),
 		cols("project_environment_secrets", "ciphertext"),
+		cols("secret_group_values", "ciphertext"),
 		cols("app_config_guard_secrets", "ciphertext"),
+		// ADR-20261128195037 §2: replaced values kept up to 30 days so a
+		// rollback restores them; copied as stored, never opened by apid.
+		cols("app_secret_versions", "ciphertext"),
+		cols("project_environment_secret_versions", "ciphertext"),
+		// ADR-20261130214124 §7: retained group values, copied back by undo.
+		cols("secret_group_value_versions", "ciphertext"),
 		cols("managed_postgres_cutover_credentials", "ciphertext"),
 		cols("deployment_release_secret_snapshots", "values_json"),
 		cols("project_release_secret_bundles", "values_json"),
@@ -127,12 +138,22 @@ var registry = []Spec{
 		// build domain's contract check waits for any such capture to
 		// expire.
 		cols("crash_captures", "sealed_key"),
+		// ADR-20261110210000 slice 3d-3: a park or warm snapshot's capture
+		// key, sealed at the source by vmmd exactly as a crash capture's,
+		// opened by vmmd (or secretd by reference) to restore it.
+		cols("snapshots", "sealed_key"),
+		// ADR-20261128180713 §2: a browser profile save's key, sealed at
+		// the source by vmmd to the fleet recipient (no secretd opener
+		// yet), opened by vmmd to load the profile into its next session.
+		cols("sandbox_browser_profiles", "sealed_key"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
 		cols("outbound_integration_credential_keys", "authorization_sealed"),
 	)},
-	{Domain: Build, Readers: []string{"imaged", "vmmd"}, Roles: computeOnly, Wired: true, Columns: join(
+	// ADR-20261110210000 slice 3j: the control plane's secretd pulls from
+	// apps' private registries with it.
+	{Domain: Build, Readers: []string{"imaged", "vmmd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("app_registry_credentials", "password_encrypted"),
 		cols("job_registry_credentials", "password_encrypted"),
 	)},
@@ -140,13 +161,15 @@ var registry = []Spec{
 		cols("github_installations", "sealed_install_token"),
 		cols("github_webhook_secrets", "secret_sealed"),
 	)},
-	// gatewayd-internal on compute opens basic-auth credentials and log
-	// drain headers. gatewayd-public's DNS-provider token is not stored in
-	// these columns, so it is not a reader.
-	{Domain: Edge, Readers: []string{"gatewayd-internal"}, Roles: computeOnly, Wired: true, Columns: join(
+	// gatewayd-internal on compute opens basic-auth credentials, log drain
+	// headers and sealed edge-rule request header values
+	// (ADR-20261108110000). gatewayd-public's DNS-provider token is not
+	// stored in these columns, so it is not a reader.
+	{Domain: Edge, Readers: []string{"gatewayd-internal", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("apps", "public_auth_basic"),
 		cols("app_log_drains", "auth_header_sealed"),
 		cols("application_standard_log_destinations", "auth_header_sealed"),
+		cols("edge_rule_header_secrets", "ciphertext"),
 	)},
 	// The apps domains' certificate key (ADR-20261103163954 §3). edgednsd
 	// seals it to this domain alone, never the fleet identity: the table is
@@ -157,23 +180,37 @@ var registry = []Spec{
 	)},
 	{Domain: Alerting, Readers: []string{"meterd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("alert_rules", "webhook_secret_sealed"),
+		cols("alert_webhook_stand_downs", "webhook_secret_sealed"),
+		cols("alert_channel_stand_downs", "pagerduty_target_sealed"),
 		cols("notification_channels", "target_sealed"),
 		cols("mcp_readiness_pagerduty_policies", "integration_key_sealed"),
 		cols("mcp_readiness_fallback_policies", "integration_key_sealed", "webhook_secret_sealed"),
 	)},
+	// Per-project Neon API keys (ADR-20261112160000 §3). neond seals each
+	// key to this domain alone and is its only reader: the table is new, so
+	// there is no fleet copy.
+	{Domain: Neon, Readers: []string{"neond"}, Roles: cpOnly, Wired: true, Columns: join(
+		cols("neon_project_keys", "sealed_key"),
+	)},
 	{Domain: Storage, Readers: []string{"s3-gatewayd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("object_storage_s3_credentials", "secret_sealed"),
+		// Short-lived workload credentials (ADR-20261122191423); new
+		// table, so there is no fleet copy.
+		cols("object_storage_workload_credentials", "secret_sealed"),
 	)},
 	// Trigger config envelopes (jsonb leaves, not listed here) belong to
 	// delivery too. apid merges an update without opening the stored config
 	// and seals new credentials to the domain and, for now, the fleet key:
 	// a schedd of the previous release opens them with the fleet key alone.
-	{Domain: Delivery, Readers: []string{"schedd"}, Roles: bothRoles, Wired: true, Columns: join(
+	{Domain: Delivery, Readers: []string{"schedd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("execution_payloads", "sealed_payload"),
 		cols("app_webhooks", "secret_sealed", "previous_secret_sealed"),
+		cols("api_sandbox_webhook_partners", "signing_secret_sealed"),
 		cols("commit_sources", "sealed_connection"),
 	)},
-	{Domain: Control, Readers: []string{"schedd"}, Roles: bothRoles, Wired: true, Columns: join(
+	// ADR-20261110210000 slice 3k: the control plane's secretd also opens the
+	// cluster key, to mint internal-service tokens for compute schedds.
+	{Domain: Control, Readers: []string{"schedd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("cluster_signing_keys", "sealed_blob"),
 	)},
 	// Account values are wired a group at a time (ADR 20261022111812):
@@ -186,10 +223,20 @@ var registry = []Spec{
 	// (Pipeline).
 	{Domain: Account, Readers: []string{"apid", "apid-clone-worker", "apid-data-pipeline-worker"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("accounts", "mfa_secret_encrypted"),
+		cols("tool_oauth_connections", "credentials_ciphertext"),
+		cols("tool_oauth_authorizations", "flow_ciphertext"),
+		cols("hosted_task_source_intents", "ciphertext"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),
+		// apid wraps each immutable Run object key; schedd receives only scoped
+		// delegated data keys inside its Delivery envelope (ADR 20261114030000).
+		cols("execution_files", "sealed_key"),
+		cols("execution_task_versions", "sealed_definition"),
 		cols("account_billing_connections", "sealed_secret"),
+		// apid keeps the Data API's MCP server key to relay agent requests
+		// (ADR-20261129150000); the runtime only ever sees its hash.
+		cols("data_api_mcp_keys", "sealed_key"),
 		cols("inbound_webhook_endpoints", "signing_secret_sealed", "previous_signing_secret_sealed"),
 		cols("gitlab_oauth_connections", "credentials_sealed"),
 		cols("issue_slack_installations", "token_sealed"),
@@ -250,6 +297,16 @@ var ProbeColumns = []Column{
 // sealed replacement being rolled out and is dropped in a later release.
 var PlaintextSecretColumns = []Column{
 	{Table: "github_webhook_secrets", Name: "secret_value"},
+}
+
+// NonSecretColumns hold binary data that does not require a seal domain.
+var NonSecretColumns = []Column{
+	// Only a SHA-256 digest of the short-lived grant is persisted.
+	{Table: "response_cache_check_grants", Name: "digest"},
+	// These payloads contain anonymous, cache-eligible public responses.
+	{Table: "response_cache_preparations", Name: "payload"},
+	{Table: "response_cache_publication_undo", Name: "payload"},
+	{Table: "response_cache_publications", Name: "payload"},
 }
 
 // All returns every domain in registry order.

@@ -1,5 +1,5 @@
 # Gregale FaaS — build & ops entrypoints (spec §Commands).
-# Go 1.26 with the patched 1.26.10 toolchain, pinned in go.mod and CI. One binary per cmd/ dir.
+# Go 1.26 with the patched 1.26.11 toolchain, pinned in go.mod and CI. One binary per cmd/ dir.
 
 GO      ?= go
 GOOS    ?= $(shell $(GO) env GOOS)
@@ -8,7 +8,7 @@ export GOOS GOARCH
 TLS_CUTOVER_MODE ?= dry-run
 PKGS    := ./...
 COVERAGE_DIR := coverage
-DAEMONS := apid profiled bridged gatewayd-public gatewayd-internal realtimed s3-gatewayd livequeryd mcp-bridged maild mail-report mail-metrics mail-feedback mailctl schedd vmmd pgproxyd dbbackupd vmmd-jail-helper vmmd-guestdisk vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-stream-bridge builderd imaged meterd githubd outboundd agentd edgednsd hostage-gen
+DAEMONS := apid profiled bridged gatewayd-public gatewayd-internal realtimed s3-gatewayd livequeryd mcp-bridged maild mail-report mail-metrics mail-feedback mailctl schedd vmmd pgproxyd dbbackupd vmmd-jail-helper vmmd-guestdisk vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-stream-bridge builderd imaged meterd githubd outboundd agentd agentproxyd edgednsd signd secretd neond hostage-gen
 GOVULNCHECK_VERSION ?= 1.7.0
 # gregale is the customer-facing CLI; gregalectl is the
 # operator-only companion CLI (issue #911 / ADR-110 PR-6.5).
@@ -31,6 +31,14 @@ GO_BUILD_FLAGS := -trimpath -buildvcs=false
 # serves the pages or sets grpc.EnableTracing
 # (docs/adr/20261020160744-daemon-blast-radius.md). Comma-separated.
 DAEMON_TAGS := metal,grpcnotrace
+# Build tags of the release's guest-init (PID 1 of every microVM). Every
+# runtime base embeds it and ADR-510 refuses a snapshot whose base changed, so
+# its code should change only when it must. guest/init links gRPC, whose trace
+# package keeps every exported method of every type it converts to an
+# interface (all of pkg/api's), so a change to the body of any of their methods
+# changed PID 1. Comma-separated; scripts/ci/daemon_deps.json forbids the
+# template packages (docs/adr/20261105150000-guest-init-reuse-keeps-bases-and-snapshots.md).
+GUEST_TAGS := grpcnotrace
 # Keep the build target's cgo setting separate from the test environment.
 # `make test` needs the host default for race-enabled tests, while release
 # binaries are always static.
@@ -72,7 +80,11 @@ BINDIR  := bin
 # the operator invokes make.
 ANSIBLE_CONFIG ?= $(CURDIR)/deploy/ansible/ansible.cfg
 ANSIBLE_INVENTORY ?= deploy/ansible/inventory/hosts.ini
-ANSIBLE_PLAYBOOK = ANSIBLE_CONFIG="$(ANSIBLE_CONFIG)" ansible-playbook
+# ANSIBLE_VARS_FILE: operator variables kept outside the repository (what CD
+# passes as --ansible-vars-file from CP_ANSIBLE_VARS_B64), e.g. for a control
+# plane rebuilt from backups (docs/runbooks/ControlPlaneStateBackup.md).
+ANSIBLE_VARS_FILE ?=
+ANSIBLE_PLAYBOOK = ANSIBLE_CONFIG="$(ANSIBLE_CONFIG)" ansible-playbook $(if $(ANSIBLE_VARS_FILE),-e @$(ANSIBLE_VARS_FILE))
 
 .DEFAULT_GOAL := help
 
@@ -84,6 +96,14 @@ test-data-repair: ## Run strict internal repair PostgreSQL, SDK and isolated ope
 
 test-commit: ## Run strict PostgreSQL and Linux process acceptance for Gregale Commit
 	@GO="$(GO)" sh scripts/test-commit.sh
+
+.PHONY: test-commit-load
+test-commit-load: ## Run isolated sustained Commit relay and reconciliation recovery qualification
+	@GO="$(GO)" sh scripts/test-commit-load.sh
+
+.PHONY: test-commit-consumer-load
+test-commit-consumer-load: ## Run sustained Commit producer-to-consumer recovery acceptance
+	@GO="$(GO)" sh scripts/test-commit-consumer-load.sh
 
 .PHONY: test-commit-native
 test-commit-native: ## Run native x86 KVM Commit snapshot and cold-boot completion gates
@@ -175,7 +195,7 @@ build: guest-runners ## Build every daemon + CLIs + guest init + function runner
 	  CGO_ENABLED=$(BUILD_CGO_ENABLED) $(GO) build $(GO_BUILD_FLAGS) -ldflags '$(LDFLAGS) -s -w' -o $(BINDIR)/$$c ./cmd/$$c || exit 1; \
 	done
 	@echo "building init (guest PID 1)"
-	@GOOS=linux GOARCH=amd64 CGO_ENABLED=$(BUILD_CGO_ENABLED) $(GO) build $(GO_BUILD_FLAGS) -o $(BINDIR)/init ./guest/init
+	@GOOS=linux GOARCH=amd64 CGO_ENABLED=$(BUILD_CGO_ENABLED) $(GO) build $(GO_BUILD_FLAGS) -tags $(GUEST_TAGS) -o $(BINDIR)/init ./guest/init
 	@install -m 0755 scripts/schedd-brokerq-apply $(BINDIR)/schedd-brokerq-apply
 
 # Function-runner shims live in the guest at /usr/local/bin/faas-runner and
@@ -214,7 +234,7 @@ build-release-batch: ## Build the complete static release binary set in batched 
 	  -ldflags '$(LDFLAGS) -s -w' -o $(BINDIR)/ $(addprefix ./cmd/,$(CLIS))
 	@echo "building init (guest PID 1)"
 	@GOOS=linux GOARCH=amd64 CGO_ENABLED=$(BUILD_CGO_ENABLED) $(GO) build \
-	  $(GO_BUILD_FLAGS) -o $(BINDIR)/init ./guest/init
+	  $(GO_BUILD_FLAGS) -tags $(GUEST_TAGS) -o $(BINDIR)/init ./guest/init
 	@echo "building function runners (batched)"
 	@runner_out=$$(mktemp -d); \
 	  trap 'rm -rf "$$runner_out"' EXIT; \
@@ -240,7 +260,7 @@ build-release-unit: ## Build one release binary: UNIT=<cmd> VERSION=unit-<commit
 	@case "$(VERSION)" in unit-*) ;; *) echo "VERSION=$(VERSION) must be unit-<commit>"; exit 2;; esac
 	@mkdir -p $(BINDIR)
 	@CGO_ENABLED=$(BUILD_CGO_ENABLED) $(GO) build $(GO_BUILD_FLAGS) $(if $(filter $(UNIT),$(DAEMONS)),-tags $(DAEMON_TAGS)) \
-	  -ldflags '$(LDFLAGS) -s -w' -o $(BINDIR)/$(UNIT) ./cmd/$(UNIT)
+	  -ldflags '$(LDFLAGS) -s -w -buildid=' -o $(BINDIR)/$(UNIT) ./cmd/$(UNIT)
 
 # Issue #295: images.yml attests an SPDX SBOM for every platform image,
 # release.yml one for the CLI archives, and the release ships release.sbom.json
@@ -362,8 +382,8 @@ test-apid: ## apidserver tests with bounded compiler memory (ADR-982); RUN='^Tes
 	$(GO_TEST) -count=1 $(if $(RACE),-race) $(if $(RUN),-run '$(RUN)') ./pkg/apid/apidserver/
 
 .PHONY: monetization-sandbox
-monetization-sandbox: ## API monetization end to end against real Stripe/Paddle/Lago sandboxes; keys in GREGALE_SANDBOX_* (docs/ops/api-monetization-release.md)
-	$(GO_TEST) -count=1 -tags monetization_sandbox -timeout=20m -v -run '^TestMonetizationSandbox' ./pkg/apid/apidserver/
+monetization-sandbox: ## API monetization against real provider sandboxes; RUN narrows the tests; keys in GREGALE_SANDBOX_*
+	$(GO_TEST) -count=1 -tags monetization_sandbox -timeout=20m -v -run '$(or $(RUN),^TestMonetizationSandbox)' ./pkg/apid/apidserver/
 
 .PHONY: product-control-provider-qualification
 product-control-provider-qualification: ## Qualify Product Control exports against real Stripe test mode, Paddle sandbox and a Lago test org; set FAAS_QUALIFY_* (docs/ops/product-control.md)
@@ -381,6 +401,10 @@ go-env: ## Machine setup (once, owner's call): bare go/gopls/golangci-lint use G
 .PHONY: trimpath-check
 trimpath-check: ## Static gate: no runtime.Caller(0) to find source files (module-relative under -trimpath; see GO_DEV_GOFLAGS)
 	@bash scripts/ci/check_trimpath_safe.sh $(CURDIR)
+
+.PHONY: node-trace-bundle
+node-trace-bundle: ## Rebuild pkg/sharedruntime/nodetrace/trace.cjs (ADR-20261130205742) from its lockfile; needs node + npm
+	cd pkg/sharedruntime/nodetrace && npm ci --no-audit --no-fund --ignore-scripts && node build.mjs
 
 .PHONY: clean-tmp
 clean-tmp: ## Free disk: remove go-build work dirs idle >2h in $$TMPDIR (left by killed builds); never clears the shared GOCACHE
@@ -405,6 +429,10 @@ coverage-checker-test: ## Exercise coverage block union and exact-package gates 
 .PHONY: daemon-deps-check
 daemon-deps-check: ## Fail when a release binary links a package scripts/ci/daemon_deps.json forbids (ADR-1650 unit blast radius)
 	python3 scripts/ci/check_daemon_deps.py
+
+.PHONY: guest-init-stability-check
+guest-init-stability-check: ## Build guest-init at HEAD with and without an unreferenced pkg/api file; fail if its code differs (ADR-20261105150000; two builds)
+	python3 scripts/ci/guest_init_stability.py
 
 .PHONY: memstore-stubs-check
 memstore-stubs-check: ## Fail pure nil-return MemStore methods that can make tests vacuous (issue #1529 / PR-2b)
@@ -446,6 +474,10 @@ adr-number-uniqueness-check-test: ## Exercise the ADR-number gate against synthe
 cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare's published lists (network; ADR-20261102081618)
 	bash scripts/ci/check_cloudflare_ranges.sh "$(CURDIR)"
 
+.PHONY: ai-prices-check
+ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
+	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
+
 .PHONY: cloudflare-ranges-check-test
 cloudflare-ranges-check-test: ## Exercise the Cloudflare range check offline
 	bash scripts/ci/check_cloudflare_ranges_test.sh
@@ -470,11 +502,20 @@ migration-lint: ## Expand/contract lint of the migrations added since BASE (defa
 release-safety-check-test: ## Unit tests of the version-skew check, migration linter and post-deploy SLO gate
 	python3 scripts/ci/check_migration_expand_contract_test.py
 	python3 scripts/ci/slo_gate_test.py
+	python3 scripts/migrations_land_test.py
 	$(GO) test -count=1 ./scripts/ci/versionskew
 
+.PHONY: migrations-land
+migrations-land: ## Merge origin/main into a migration-carrying branch: take main's digest, move this branch's migrations after main's, regenerate schema.sql + sqlc (DATABASE_URL or a throwaway Postgres); stages, never commits
+	python3 scripts/migrations_land.py
+
 .PHONY: agent-eval-test
-agent-eval-test: ## Unit tests of the coding-agent eval harness; runs no agents (ADR-20261026152009)
+agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live runs (ADR-20261026152009)
 	python3 scripts/agent-eval/agent_eval_test.py
+	python3 -I scripts/first-hour/baseline_test.py
+	python3 -I scripts/first-hour/qualify_release_test.py
+	python3 -I scripts/first-hour/onboarding_test.py
+	python3 scripts/ci/start-native_test.py
 
 AGENT_EVAL_AGENTS ?= claude
 AGENT_EVAL_TOOLSETS ?= core,all
@@ -521,6 +562,22 @@ environment-preflight-action-check: ## Verify the OIDC capability and promotion 
 canary-alert-test: ## Exercise the synthetic-canary Alertmanager payload against a fixture receiver
 	bash scripts/ops/canary_alert_test.sh
 
+.PHONY: canary-heartbeat-test
+canary-heartbeat-test: ## Verify scheduled-canary heartbeat eligibility, transport failures and credential redaction
+	python3 scripts/ops/canary_heartbeat_test.py
+
+.PHONY: canary-transport-test
+canary-transport-test: ## Verify bounded canary SSH preflight and independent notification fallback
+	python3 scripts/ops/canary_transport_test.py
+
+.PHONY: post-deployment-monitoring-test
+post-deployment-monitoring-test: ## Verify deployment-monitoring transport, evidence retention and recovery ordering
+	python3 scripts/ci/post_deployment_monitoring_test.py
+
+.PHONY: monitoring-qualification-test
+monitoring-qualification-test: ## Verify manual notification qualification, cleanup, evidence binding and receipt semantics
+	python3 scripts/ops/monitoring_qualification_test.py
+
 # coverage-floor: assert per-package coverage ≥ floor for each ship-blocking
 # package. Floors live beside the verifier in .claude/ci/coverage_floor.py.
 # Reads every coverage/cover-shard*.out and unions repeated source blocks,
@@ -540,6 +597,24 @@ coverage-floor: ## Assert ship-blocking package floors across all coverage/cover
 .PHONY: test-property
 test-property: ## Property-based invariant tests (no KVM, no DB needed). §6.2 invariants land here.
 	$(GO) test -race -count=1 -timeout=10m ./tests/property/...
+
+# Mutation testing (cmd/mutate): flip one operator at a time and check that a
+# test notices. Survivors are lines tests execute but do not pin down. Slow —
+# every mutant recompiles the package — so it runs weekly in
+# .github/workflows/mutation.yml, not in PR CI. Locally, narrow it with
+# MUTATE_SHARD=i/n, or MUTATE_FLAGS=-list to see mutants without running them.
+MUTATE_WORKERS ?= 2
+MUTATE_SHARD   ?= 1/1
+MUTATE_FLAGS   ?=
+MUTATE = $(GO_DEV_ENV) GOMEMLIMIT=$(GO_TEST_MEMLIMIT) $(GO) run ./cmd/mutate -workers $(MUTATE_WORKERS) -shard $(MUTATE_SHARD) -testflags=$(GO_TEST_LDFLAGS) $(MUTATE_FLAGS)
+
+.PHONY: test-mutation-billing
+test-mutation-billing: ## Mutation testing of pkg/billing against its own tests (MUTATE_SHARD=i/n, MUTATE_WORKERS=n, MUTATE_FLAGS=-list|-json f)
+	$(MUTATE) -pkg ./pkg/billing
+
+.PHONY: test-mutation-ledger
+test-mutation-ledger: ## Mutation testing of the schedd admission ledger (pkg/sched/admission*.go) against its tests + tests/property
+	$(MUTATE) -pkg ./pkg/sched -files 'admission*.go' -tests 'admission*_test.go,*ledger*_test.go,flexible_reserve_test.go,stage_capacity_test.go,vcpu_combined_test.go,frozen_test.go,cpu_admission_test.go,state_machine_edges_test.go' -also ./tests/property
 
 .PHONY: coverage
 coverage: ## Aggregate coverage/cover-shard*.out and print a sorted table per package.
@@ -640,6 +715,15 @@ hobby-route-audit: ## Tier A (ADR-093): Hobby-tier app audit. Read-only harness 
 .PHONY: test-load
 test-load: ## Hot-path load test (1k rps, //go:build load) — spec §14 M4 row 2. Needs ≥ 2 vCPU.
 	$(GO) test -tags=load -race -count=1 -v -timeout=10m ./pkg/gateway/...
+
+.PHONY: test-outbound-resilience
+test-outbound-resilience: ## Deadline, pool saturation/recovery and retry regressions; optional DATABASE_URL for Postgres
+	$(GO_TEST) -race -p=1 -count=1 -timeout=10m -run 'Test(Arch_ApidWarmsPoolBeforeBgBefore|BoundedPool|PoolConfig|PoolCollector|DaemonMinConnections|ConnectionWarmup|CanceledAcquires|OutboundRedisPool|ClientDeadline|RemoteCompilerDeadline|AMQPCallInterruptsStalledBroker|Delay|Cancellation|AcquireDeadline|QueryDeadline)' ./pkg/db ./pkg/pgpoolbounds ./pkg/gateway ./pkg/outbound ./pkg/livequery ./pkg/retry ./pkg/sched
+
+.PHONY: test-outbound-resilience-load
+test-outbound-resilience-load: ## Explicit Postgres/Redis fixtures: concurrency, latency, pool recovery and retry accounting
+	@test -n "$$FAAS_RESILIENCE_DATABASE_URL" -a -n "$$FAAS_RESILIENCE_REDIS_URL" || (echo 'Set FAAS_RESILIENCE_DATABASE_URL and FAAS_RESILIENCE_REDIS_URL to isolated test services'; exit 1)
+	$(GO_TEST) -race -p=1 -tags=load -count=1 -timeout=3m -v ./tests/outboundresilience
 
 .PHONY: gateway-bench
 gateway-bench: ## Bench gatewayd-internal cold/hot/concurrent paths with -race; emits ns/op + allocs/op
@@ -799,6 +883,7 @@ lint-drill: ## Static lint of restore, backup-retention, and TLS drill scripts
 	bash deploy/scripts/cloudflare-app-edge-tunnel_test.sh
 	bash deploy/scripts/cloudflare-s3-tunnel_test.sh
 	bash tests/load/s3-gateway/run_test.sh
+	bash tests/load/edge/run_test.sh
 	bash deploy/scripts/cloudflare-app-dns_test.sh
 	bash deploy/scripts/cloudflare-origin-pull_test.sh
 	bash deploy/scripts/gcp-compute-edge-address_test.sh
@@ -1088,14 +1173,20 @@ check-compute-edges: ## ADR-1343 §5: probe every compute node's app edge and tu
 .PHONY: systemd-hardening-check
 systemd-hardening-check: ## Static release gate for production systemd isolation directives
 	bash scripts/ci/check_systemd_hardening.sh $(CURDIR)
+	bash scripts/ci/check_systemd_hardening_test.sh
 
 .PHONY: canary-artifact-retention-test
 canary-artifact-retention-test: ## Test bounded validation-artifact inventory, safety proofs, and cleanup
 	python3 scripts/ops/faas_canary_artifacts_test.py
 
+.PHONY: go-cache-retention-test
+go-cache-retention-test: ## Test the acceptance-host Go build cache trim (disk high/low water, lock, entry guards)
+	python3 scripts/ops/faas_go_cache_trim_test.py
+
 .PHONY: serving-probe-test
 serving-probe-test: ## Test the compute-node serving probe (ADR-20261023124955 §5)
 	python3 scripts/ops/faas_serving_probe_test.py
+	python3 scripts/ops/serving_probe_coverage_test.py
 
 .PHONY: cgroup-metrics-test
 cgroup-metrics-test: ## Test the per-slice cgroup metrics collector (ADR-20261023124955)
@@ -1108,6 +1199,15 @@ postgres-activity-metrics-test: ## Test the control-plane PostgreSQL activity co
 .PHONY: obs-gate-test
 obs-gate-test: ## Test the observability go/no-go check (ADR-20261023124955 §7)
 	python3 scripts/ops/obs_gate_test.py
+
+.PHONY: notification-receiver-metrics-test
+notification-receiver-metrics-test: ## Test receiver transport observations and counter-reset handling
+	python3 scripts/ops/notification_receiver_metrics_test.py
+	python3 scripts/ops/notification_drill_test.py
+
+.PHONY: notification-delivery-check
+notification-delivery-check: ## Qualify local receipt, recovery, receiver failure and watchdog loss with pinned monitoring binaries
+	bash scripts/ci/check_notification_delivery.sh $(CURDIR)
 
 .PHONY: gcp-public-beta-policy-test
 gcp-public-beta-policy-test: ## Test the read-only GCP production policy and IAM transformer
@@ -1167,6 +1267,14 @@ bootstrap-database-nodes: ansible-preflight ## ADR-1027: authorize pgproxyd on t
 bootstrap-tenant-egress-gateway: ansible-preflight ## ADR-372: converge the tenant egress gateway, then register every compute node with it.
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/tenant_egress_gateway.yml
 
+.PHONY: bootstrap-agent-egress-gateway
+bootstrap-agent-egress-gateway: ansible-preflight ## ADR-20261117185346: converge the agent egress gateway, then register every compute node with it.
+	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/agent_egress_gateway.yml
+
+.PHONY: bootstrap-gateway-observability
+bootstrap-gateway-observability: ansible-preflight ## ADR-20261117185346 amendment 2026-11-19: wg-obs, Alloy and scrape targets for the egress gateway hosts.
+	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/gateway_observability.yml
+
 .PHONY: bootstrap-postgres-standby
 bootstrap-postgres-standby: ## ADR-1344 §8: seed and converge the warm-standby PostgreSQL replica (converge the control plane first).
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/postgres_standby.yml
@@ -1213,6 +1321,7 @@ ansible-syntax-check: ## Validate the bare-metal Ansible playbooks with the prod
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/standby_takeover.yml --syntax-check
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/cp_state_restore.yml --syntax-check
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/object_storage_reconcile.yml --syntax-check
+	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/kernel_patch_reboot.yml --syntax-check
 
 .PHONY: ansible-lint
 ansible-lint: ## Lint deploy/ansible at the production profile (config: deploy/ansible/.ansible-lint) — ADR-143
@@ -1432,7 +1541,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  cp pkg/mcpmanagement/statepg/queries.sql pkg/mcpmanagement/statepg/schema.sql "$$tmp/pkg/mcpmanagement/statepg/"; \
 	  mkdir -p "$$tmp/pkg/ci/db"; \
 	  cp pkg/ci/db/*.sql "$$tmp/pkg/ci/db/"; \
-	  for source_package in pkg/edgecert/certpg pkg/releasehistory pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/dataapiusage pkg/state/orgaccess pkg/state/resourceownership pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe; do \
+	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/dataapiusage pkg/state/dataapimcp pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/orgmoves pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
 	    mkdir -p "$$tmp/$$source_package"; \
 	    cp "$$source_package/queries.sql" "$$source_package/schema.sql" "$$tmp/$$source_package/"; \
 	  done; \
@@ -1451,7 +1560,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  mkdir -p "$$tmp/pkg/managedpostgres/connectioncapacity"; \
 	  cp pkg/managedpostgres/connectioncapacity/queries.sql pkg/managedpostgres/connectioncapacity/schema.sql "$$tmp/pkg/managedpostgres/connectioncapacity/"; \
 	  (cd "$$tmp" && $(SQLC) generate); \
-	  for package in pkg/edgecert/certpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/orgaccess/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
+	  for package in pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
 	    diff -r "$$package" "$$tmp/$$package" || \
 	      { echo "sqlc-check: generated $$package is out of sync; run 'make sqlc-generate' and commit the diff"; exit 1; }; \
 	  done
@@ -1524,11 +1633,11 @@ spec-lint: spec-install ## vacuum lint (style + rules) on the OpenAPI spec
 	@vacuum lint -r $(VACUUM_RULES) $(SPEC)
 
 .PHONY: spec-check
-spec-check: spec-install spec-lint spec-sync denylist-md subprocessor-md pricing-md docs-links-check ## CI gate: vacuum lint + AST parity + generated docs drift (runs in PR CI)
+spec-check: spec-install spec-lint spec-sync denylist-md subprocessor-md pricing-md error-codes-md docs-links-check ## CI gate: vacuum lint + AST parity + generated docs drift (runs in PR CI)
 	# No -race: the AST tests are pure CPU (no I/O, no goroutines). -race
 	# would double the wall time without adding signal.
 	@$(GO) test -count=1 -run TestSpecCompliance ./scripts/ci/speccompliance
-	@git diff --exit-code -- $(SPEC) $(SPEC_EMBED) $(VACUUM_RULES) docs/denylist.md docs/compliance/subprocessors.md docs/plans.md || \
+	@git diff --exit-code -- $(SPEC) $(SPEC_EMBED) $(VACUUM_RULES) docs/denylist.md docs/egress-denylist.md docs/compliance/subprocessors.md docs/plans.md docs/error-codes.md || \
 	  (echo "spec-check: drift (spec or generated docs) — re-run 'make spec-check' or hand-fix to match"; exit 1)
 	@echo "spec-check: OK"
 
@@ -1563,12 +1672,13 @@ images-lock-update: ## Operator-only: resolve current registry digests, update D
 	@echo "images-lock-update: not implemented in CI; run scripts/ci/images_lock_update.py locally"
 
 .PHONY: denylist-md
-denylist-md: ## Regenerate docs/denylist.md from the shared egress catalog (ADR-034 §Consequences)
+denylist-md: ## Regenerate docs/denylist.md (operators) and docs/egress-denylist.md (customers) from the shared egress catalog
 	# Pure-Go generator — no template strings, no timestamps. Deterministic
 	# order (v4 by prefix asc, v6 by prefix asc, SMTP by port asc) so the
 	# git diff stays reviewable.
 	@$(GO) run ./cmd/denylist-md > docs/denylist.md
-	@echo "denylist-md: docs/denylist.md regenerated"
+	@$(GO) run ./cmd/denylist-md -customer > docs/egress-denylist.md
+	@echo "denylist-md: docs/denylist.md and docs/egress-denylist.md regenerated"
 
 .PHONY: subprocessor-md
 subprocessor-md: ## Regenerate docs/compliance/subprocessors.md from docs/compliance/subprocessors.json
@@ -1636,6 +1746,12 @@ pricing-md: ## Regenerate customer plan/pricing page from api limits
 	@$(GO) run ./cmd/pricing-md > docs/plans.md
 	@echo "pricing-md: docs/plans.md regenerated"
 
+.PHONY: error-codes-md
+error-codes-md: ## Regenerate docs/error-codes.md, the customer error code reference, from the problems the API builds
+	# Codes of unpublished areas are listed in docs/error-codes-unpublished.txt.
+	@$(GO) run ./cmd/errorcodes-md > docs/error-codes.md.tmp && mv docs/error-codes.md.tmp docs/error-codes.md || (rm -f docs/error-codes.md.tmp; exit 1)
+	@echo "error-codes-md: docs/error-codes.md regenerated"
+
 .PHONY: pricing-check
 pricing-check: ## Verify generated customer pricing is in sync
 	@$(GO) run ./cmd/pricing-md > /tmp/faas-plans.md
@@ -1646,6 +1762,10 @@ pricing-check: ## Verify generated customer pricing is in sync
 docs-links-check: ## Verify every Gregale docs URL maps to a customer page source
 	@$(GO) run ./cmd/docs-links-check
 	@python3 scripts/ops/check_live_docs_test.py
+
+.PHONY: docs-commands-check
+docs-commands-check: ## Verify every gregale command in the customer docs runs as written, in the command tree's names
+	@$(GO) test -count=1 -run '^(TestDocsCommandsRunAsWritten|TestDocsSpellCommandsInTheTree)$$' ./cmd/gregale
 
 .PHONY: docs-live-check
 docs-live-check: ## Verify deployed docs headings and require real 404s (DOCS_BASE_URL optional)
@@ -1671,6 +1791,21 @@ sdk-check: ## CI gate: every OpenAPI route has a typed SDK method on pkg/api.Cli
 .PHONY: object-storage-qualify
 object-storage-qualify: ## Operator-only: run the opt-in live object-storage provider qualification
 	@FAAS_OBJECT_STORAGE_LIVE_TEST=1 $(GO) test ./pkg/objectstorage -run '^TestLiveProviderQualification$$' -count=1 -v
+
+.PHONY: object-storage-download-qualify
+object-storage-download-qualify: ## Operator-only: record live verified-download qualification for one backend
+	@python3 scripts/ops/s3_download_qualification.py record --go "$(GO)" \
+		--config "$${FAAS_OBJECT_STORAGE_CONFIG:?set the isolated qualification config}" \
+		--backend "$${FAAS_OBJECT_STORAGE_TEST_BACKEND:?set the backend ID}" \
+		--region "$${FAAS_OBJECT_STORAGE_TEST_REGION:?set the backend region}" \
+		--evidence-dir "$${GREGALE_S3_DOWNLOAD_EVIDENCE_DIR:?set the evidence directory}"
+
+.PHONY: object-storage-download-preflight
+object-storage-download-preflight: ## Read-only: check the candidate registry for matching live download qualification
+	@python3 scripts/ops/s3_download_qualification.py check \
+		--config "$${GREGALE_S3_RELEASE_CONFIG:?set the candidate storage registry}" \
+		--commit "$${GREGALE_S3_RELEASE_COMMIT:?set the candidate release commit}" \
+		--evidence-dir "$${GREGALE_S3_DOWNLOAD_EVIDENCE_DIR:?set the evidence directory}"
 
 .PHONY: object-storage-gateway-smoke
 object-storage-gateway-smoke: ## Operator-only: exercise s3.gregale.dev and delete all temporary data
@@ -1746,6 +1881,18 @@ test-auth-app: ## Application Auth template and @gregale/auth SDK unit tests (AD
 	  cp -R cmd/gregale/templates/auth "$$scratch/template" && (cd "$$scratch/template" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test) && \
 	  cp -R sdk/auth "$$scratch/sdk" && rm -rf "$$scratch/sdk/dist" "$$scratch/sdk/node_modules" && (cd "$$scratch/sdk" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test)
 
+.PHONY: test-agents-sandbox
+test-agents-sandbox: ## @gregale/agents-sandbox (OpenAI Agents SDK backend, ADR-20261027090013 §8) unit tests; needs Node 22+ and npm
+	@cd sdk/agents-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
+.PHONY: test-sandbox-e2b
+test-sandbox-e2b: ## @gregale/sandbox-e2b (E2B-compatible client, ADR-20261027090013 §12) unit tests; needs Node 22+ and npm
+	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
+.PHONY: test-sandbox-e2b-python
+test-sandbox-e2b-python: ## gregale-sandbox-e2b (E2B-compatible Python client, ADR-20261027090013 §12) unit tests; needs Python 3.12+, no packages
+	@cd sdk/sandbox-e2b-python && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -m unittest discover -s tests
+
 .PHONY: auth-staging-check auth-staging-canary
 auth-staging-check: ## Application Auth canary harness contracts without provider calls (ADR-1190)
 	@node --test tests/auth/staging/*.test.mjs
@@ -1753,13 +1900,16 @@ auth-staging-check: ## Application Auth canary harness contracts without provide
 auth-staging-canary: ## Opt-in application Auth native acceptance through Gregale's remote builder (ADR-1190)
 	@bash scripts/ci/run-auth-staging-canary.sh
 
-.PHONY: data-api-staging-check data-api-staging-canary
+.PHONY: data-api-staging-check data-api-staging-canary data-api-staging-smoke
 data-api-staging-check: ## Staging canary harness contracts without provider calls
 	@npm run build --prefix sdk/data
 	@node --test tests/data-api/staging/*.test.mjs
 
 data-api-staging-canary: ## Opt-in isolated Data API deployment through Gregale's remote builder
 	@bash scripts/ci/run-data-api-staging-canary.sh
+
+data-api-staging-smoke: ## Opt-in Data API staging check for candidate readiness, schema sync and SDK behavior
+	@bash scripts/ci/run-data-api-staging-canary.sh --mode smoke
 
 .PHONY: sdk-gen-python
 sdk-gen-python: ## Regenerate sdk/python/faas_sdk from api/openapi.yaml
@@ -1841,18 +1991,19 @@ sdk-smoke-python: ## Build fakeapid fixture + run Python SDK smoke + unit tests
 
 .PHONY: sdk-unit-python
 sdk-unit-python: ## Run Python SDK unit tests (no fixture required)
-	@cd sdk/python && .venv/bin/python -m pytest tests/test_client.py tests/test_sse.py tests/test_dev_bridge.py tests/test_flags.py tests/test_object_storage_runtime.py tests/test_trigger_batch.py
+	@cd sdk/python && .venv/bin/python -m pytest tests/test_client.py tests/test_sse.py tests/test_dev_bridge.py tests/test_flags.py tests/test_flags_attributes.py tests/test_flags_track.py tests/test_object_storage_runtime.py tests/test_trigger_batch.py
 
 .PHONY: test-flags
 test-flags: ## Validate customer-aware flag release, SDK and request evidence against disposable Postgres
 	@test -n "$(DATABASE_URL)" || (echo "DATABASE_URL is required for Flags acceptance"; exit 1)
-	@cd sdk/node && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm run test:build && node --test dist-test/test/flags.test.js
+	@cd sdk/node && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm run test:build && node --test dist-test/test/flags.test.js dist-test/test/flags-attributes.test.js dist-test/test/flags-track.test.js
 	@cd sdk/go && $(GO) test -count=1 ./...
 	@$(GO) test -p 1 ./pkg/flags ./pkg/workloadidentity
 	@DATABASE_URL="$(DATABASE_URL)" $(GO) test -p 1 ./pkg/flagsintegration
-	@$(GO) test -p 1 ./pkg/gateway -run 'TestFeatureFlag|TestFlagEvidence' -count=1
-	@GREGALE_FLAGS_ACCEPTANCE=1 DATABASE_URL="$(DATABASE_URL)" $(GO_TEST) -p 1 ./pkg/apid/apidserver -run '^TestFeatureFlags' -count=1
-	@$(GO) test -p 1 ./cmd/gregale -run '^TestCmdFlags' -count=1
+	@DATABASE_URL="$(DATABASE_URL)" $(GO_TEST) -p 1 ./pkg/state -run '^TestPg_FeatureFlag' -count=1
+	@$(GO) test -p 1 ./pkg/gateway -run 'TestFeatureFlag|TestFlagEvidence|TestFlagKill|TestFlagRequestAttributes|TestClientAttributeHeaders' -count=1
+	@GREGALE_FLAGS_ACCEPTANCE=1 DATABASE_URL="$(DATABASE_URL)" $(GO_TEST) -p 1 ./pkg/apid/apidserver -run '^TestFeatureFlag' -count=1
+	@$(GO) test -p 1 ./cmd/gregale -run '^(TestCmdFlags|TestFlags)' -count=1
 
 .PHONY: test-flags-metal
 test-flags-metal: ## Validate Node Flags refresh after native VM restore (root, KVM, FAAS_TEST_KERNEL, FAAS_BUILDER_BASE_PATH)
@@ -2004,3 +2155,7 @@ check-binding-runner-sync:
 .PHONY: test-data-pipeline
 test-data-pipeline: ## Real TLS Postgres replication and signed HTTP acceptance (Docker, Node, Go)
 	@$(GO_DEV_ENV) GOMEMLIMIT=$(GO_TEST_MEMLIMIT) bash scripts/test-data-pipeline.sh
+
+.PHONY: first-hour-check
+first-hour-check: agent-eval-test ## Validate first-hour evidence and agent task graders without deploying
+	@$(GO_TEST) -p 1 ./tests/journeys -run '^TestHarnessFirstHour' -count=1

@@ -615,7 +615,7 @@
       },
       "targets": [
         {
-          "expr": "(1 - ((sum(rate(gateway_platform_errors_total{app!=\"-\"}[5m])) or vector(0)) / sum(rate(gateway_requests_total{app!=\"-\",code=~\"2..|5..\"}[5m])))) * 100",
+          "expr": "(1 - ((sum(rate(gateway_platform_errors_total{app!=\"-\"}[5m])) or vector(0)) / (sum(rate(gateway_requests_total{app!=\"-\",code=~\"2..|5..\"}[5m])) - (sum(rate(gateway_service_requests_total{app!=\"-\",code=~\"2..|5..\"}[5m])) or vector(0))))) * 100",
           "refId": "A"
         }
       ],
@@ -686,7 +686,8 @@
     },
     {
       "type": "stat",
-      "title": "Resident GB per paying customer (per plan)",
+      "title": "Resident GB per paying customer vs plan model (per plan)",
+      "description": "Each plan's month-to-date resident GB per paying customer divided by its financial-model value (meterd_resident_gb_per_customer_planned). FaasResidentGbPerCustomerHigh warns above 1.5 with five or more paying customers (ADR-20261117070932).",
       "id": 12,
       "gridPos": {
         "h": 8,
@@ -700,14 +701,14 @@
       },
       "targets": [
         {
-          "expr": "meterd_resident_gb_per_customer{plan=~\".+\"}",
+          "expr": "meterd_resident_gb_per_customer{plan=~\".+\"} / meterd_resident_gb_per_customer_planned",
           "legendFormat": "{{plan}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "decgbytes",
+          "unit": "percentunit",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -717,11 +718,11 @@
               },
               {
                 "color": "yellow",
-                "value": 0.305
+                "value": 1
               },
               {
                 "color": "red",
-                "value": 0.45
+                "value": 1.5
               }
             ]
           }
@@ -3301,20 +3302,458 @@
       "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"}
     },
     {
-      "id": 436,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Unconfigured",
+                  "color": "yellow"
+                },
+                "1": {
+                  "text": "Configured",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "id": 440,
+      "type": "stat",
+      "title": "Serving probe inventory",
+      "description": "Independent control-plane deployment intent. Unconfigured and unavailable do not establish healthy coverage. An explicitly empty inventory expects zero probes.",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 340
+      },
+      "targets": [
+        {
+          "expr": "faas_serving_probe:inventory_status and (timestamp(faas_serving_probe:inventory_status) >= time() - 120)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "id": 441,
+      "type": "stat",
+      "title": "Expected serving probes",
+      "description": "Expected node/URL pairs. Shows no value while inventory is unconfigured or unavailable.",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 340
+      },
+      "targets": [
+        {
+          "expr": "faas_serving_probe_expected_pairs{job=\"node\"} and on() ((faas_serving_probe:inventory_status == 1) and (timestamp(faas_serving_probe:inventory_status) >= time() - 120))",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "Unavailable",
+          "min": 0,
+          "max": 1,
+          "displayName": "${__field.labels.probe_node}",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "id": 442,
+      "type": "stat",
+      "title": "Serving probe coverage by node",
+      "description": "Share of expected probes with fresh, unique evidence, enabled content checks, matching latency budgets and passing results. No expectation produces no healthy verdict.",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 340
+      },
+      "targets": [
+        {
+          "expr": "faas_serving_probe:coverage_ratio and (timestamp(faas_serving_probe:coverage_ratio) >= time() - 120)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Healthy",
+                  "color": "green"
+                },
+                "1": {
+                  "text": "Missing result",
+                  "color": "red"
+                },
+                "2": {
+                  "text": "Stale result",
+                  "color": "red"
+                },
+                "3": {
+                  "text": "Invalid telemetry",
+                  "color": "red"
+                },
+                "4": {
+                  "text": "Content validation disabled",
+                  "color": "red"
+                },
+                "5": {
+                  "text": "Latency budget mismatch",
+                  "color": "red"
+                },
+                "6": {
+                  "text": "Probe failing",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "id": 443,
+      "type": "table",
+      "title": "Serving probe status by node and URL",
+      "description": "Compares identities against deployment intent, so another node or URL cannot satisfy a missing probe. Inventory source health is shown separately above.",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 346
+      },
+      "targets": [
+        {
+          "expr": "faas_serving_probe:coverage_state and (timestamp(faas_serving_probe:coverage_state) >= time() - 120)",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "indexByName": {
+              "probe_node": 0,
+              "url": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "probe_node": "Node",
+              "url": "URL",
+              "Value": "Status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Unavailable or stale",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Fresh collector evidence",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "id": 450,
+      "type": "stat",
+      "title": "Notification receiver evidence",
+      "description": "Collector read health and freshness, independent of delivery. Missing, failed or frozen collection cannot establish receiver health.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 356
+      },
+      "targets": [
+        {
+          "expr": "faas_notification_receiver:collector_fresh and (timestamp(faas_notification_receiver:collector_fresh) >= time() - 120)",
+          "instant": true,
+          "format": "time_series",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "Unavailable",
+          "displayName": "${__field.labels.receiver} / ${__field.labels.integration}",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Unknown: no success observed",
+                  "color": "orange"
+                },
+                "-2": {
+                  "text": "Missing transport evidence",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "id": 451,
+      "type": "table",
+      "title": "Last successful transport observation by receiver",
+      "description": "Age since two collector observations confirmed a new successful completed request count. Cold start is Unknown. Includes retries; groups destinations sharing receiver/integration. Does not prove provider delivery time, external watchdog receipt or human acknowledgement.",
+      "gridPos": {
+        "h": 8,
+        "w": 18,
+        "x": 6,
+        "y": 356
+      },
+      "targets": [
+        {
+          "expr": "((clamp_min(time() - (max by(receiver,integration) (faas_notification_receiver_last_success_observed_timestamp_seconds{job=\"node\"} and on(job,instance) (faas_notification_receiver:source_up and (timestamp(faas_notification_receiver:source_up) >= time() - 120))) > 0), 0)) and on(receiver,integration) (faas_notification_receiver:telemetry_present == 1 and (timestamp(faas_notification_receiver:telemetry_present) >= time() - 120))) or (((max by(receiver,integration) (faas_notification_receiver_last_success_observed_timestamp_seconds{job=\"node\"} and on(job,instance) (faas_notification_receiver:source_up and (timestamp(faas_notification_receiver:source_up) >= time() - 120))) == 0) - 1) and on(receiver,integration) (faas_notification_receiver:telemetry_present == 1 and (timestamp(faas_notification_receiver:telemetry_present) >= time() - 120))) or ((((faas_notification_receiver:expected and (timestamp(faas_notification_receiver:expected) >= time() - 120)) unless on(receiver,integration) (faas_notification_receiver:telemetry_present == 1 and (timestamp(faas_notification_receiver:telemetry_present) >= time() - 120))) * 0 - 2) and on() (faas_notification_receiver:collector_fresh == 1 and (timestamp(faas_notification_receiver:collector_fresh) >= time() - 120)))",
+          "instant": true,
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unavailable",
+          "displayName": "${__field.labels.receiver} / ${__field.labels.integration}"
+        },
+        "overrides": []
+      },
+      "id": 452,
+      "type": "table",
+      "title": "Failed transport requests by receiver (10m)",
+      "description": "Completed requests returning an error, including retries. A healthy sibling cannot hide failed attempts. Unavailable when collection is missing or stale.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 364
+      },
+      "targets": [
+        {
+          "expr": "sum by(receiver,integration) (increase(faas_notification_receiver_failures_total{job=\"node\"}[10m]) and on(job,instance) (faas_notification_receiver:source_up and (timestamp(faas_notification_receiver:source_up) >= time() - 120))) and on(receiver,integration) (faas_notification_receiver:telemetry_present == 1 and (timestamp(faas_notification_receiver:telemetry_present) >= time() - 120))",
+          "instant": true,
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "Unavailable",
+          "displayName": "${__field.labels.receiver} / ${__field.labels.integration}"
+        },
+        "overrides": []
+      },
+      "id": 453,
+      "type": "table",
+      "title": "Mean completed transport request latency (10m)",
+      "description": "Transport duration across successful and failed completed requests, including retry attempts. No value without completed requests or fresh evidence; excludes alert grouping delay and human acknowledgement.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 364
+      },
+      "targets": [
+        {
+          "expr": "(sum by(receiver,integration) (increase(faas_notification_receiver_latency_seconds_total{job=\"node\"}[10m]) and on(job,instance) (faas_notification_receiver:source_up and (timestamp(faas_notification_receiver:source_up) >= time() - 120))) / (sum by(receiver,integration) (increase(faas_notification_receiver_requests_total{job=\"node\"}[10m]) and on(job,instance) (faas_notification_receiver:source_up and (timestamp(faas_notification_receiver:source_up) >= time() - 120))) > 0)) and on(receiver,integration) (faas_notification_receiver:telemetry_present == 1 and (timestamp(faas_notification_receiver:telemetry_present) >= time() - 120))",
+          "instant": true,
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 454,
       "type": "row",
       "title": "Event delivery health",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 340},
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 372
+      },
       "panels": []
     },
     {
-      "id": 437,
+      "id": 455,
       "type": "timeseries",
       "title": "Handler retry wake-to-claim p95 (5m)",
       "description": "Time from the recorded capacity wake to the retry claim. Durable wakes include any time spent waiting for registration or worker restart.",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 341},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 373
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, sum by (trigger, le) (rate(apid_event_handler_retry_wake_to_claim_seconds_bucket[5m])))",
@@ -3322,30 +3761,59 @@
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 438,
+      "id": 456,
       "type": "timeseries",
       "title": "Scheduled share of capacity retries (5m)",
       "description": "Share of committed retry attempts that started in a delivery capacity wait and ran on a scheduled check.",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 341},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 373
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "sum(rate(apid_event_handler_retry_capacity_attempts_total{trigger=\"scheduled_check\"}[5m])) / sum(rate(apid_event_handler_retry_capacity_attempts_total[5m]))",
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 439,
+      "id": 457,
       "type": "timeseries",
       "title": "Capacity retry queueing rate by trigger (5m)",
       "description": "Share of committed capacity retry outcomes that queued a replay, grouped by event trigger or scheduled check.",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 349},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 381
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "sum by (trigger) (rate(apid_event_handler_retry_capacity_outcomes_total{outcome=\"queued\"}[5m])) / sum by (trigger) (rate(apid_event_handler_retry_capacity_outcomes_total[5m]))",
@@ -3353,15 +3821,30 @@
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 440,
+      "id": 458,
       "type": "timeseries",
       "title": "Capacity retry outcomes by trigger (5m)",
       "description": "Committed capacity retry attempts over five minutes, grouped by trigger and outcome.",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 349},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 381
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "sum by (trigger, outcome) (increase(apid_event_handler_retry_capacity_outcomes_total[5m]))",
@@ -3369,90 +3852,175 @@
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 441,
+      "id": 459,
       "type": "timeseries",
       "title": "Ready handler retry wake backlog",
       "description": "Event-triggered capacity retries awaiting a committed attempt. The fleet maximum avoids adding observations of the same database across apid instances.",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 357},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 389
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "max(apid_event_handler_retry_ready_wakes)",
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 442,
+      "id": 460,
       "type": "timeseries",
       "title": "Oldest ready handler retry wake",
       "description": "Time since the oldest pending event trigger made a capacity retry ready. The alert threshold is two retry polling intervals.",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 357},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 389
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "max(apid_event_handler_retry_oldest_ready_wake_seconds)",
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 443,
+      "id": 461,
       "type": "timeseries",
       "title": "Slot release wakeups awaiting reconciliation",
       "description": "Unexpired slot releases with an eligible committed retry wait. Each release counts once.",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 365},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 397
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "max(apid_event_handler_retry_slot_release_wakes_awaiting_reconciliation)",
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 444,
+      "id": 462,
       "type": "timeseries",
       "title": "Oldest slot release wake awaiting reconciliation",
       "description": "Time since the oldest eligible unconsumed slot release was recorded.",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 365},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 397
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "max(apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds)",
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 445,
+      "id": 463,
       "type": "timeseries",
       "title": "Scheduled capacity retries with a pending slot release (5m)",
       "description": "Share of committed scheduled capacity retries that found an unexpired slot release matching their wait at claim time.",
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 373},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 405
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "sum(rate(apid_event_handler_retry_scheduled_with_pending_slot_release_total[5m])) / (sum(rate(apid_event_handler_retry_capacity_attempts_total{trigger=\"scheduled_check\"}[5m])) > 0)",
           "refId": "A"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 446,
+      "id": 464,
       "type": "timeseries",
       "title": "Capacity change wakeups awaiting reconciliation",
       "description": "Unexpired consumer limit increases and account plan upgrades with an eligible committed wait. Each wake counts once.",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 381},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 413
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "max(apid_event_handler_retry_consumer_limit_increase_wakes_awaiting_reconciliation)",
@@ -3465,15 +4033,29 @@
           "refId": "B"
         }
       ],
-      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 447,
+      "id": 465,
       "type": "timeseries",
       "title": "Oldest capacity change wake awaiting reconciliation",
       "description": "Time since the oldest eligible consumer limit increase or account plan upgrade was recorded, by source.",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 381},
-      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 413
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "max(apid_event_handler_retry_oldest_consumer_limit_increase_wake_awaiting_reconciliation_seconds)",
@@ -3486,7 +4068,13 @@
           "refId": "B"
         }
       ],
-      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
     }
   ],
   "refresh": "30s",
@@ -3507,6 +4095,6 @@
   "timezone": "",
   "title": "faas fleet (M8 §12)",
   "uid": "faas-fleet-m8",
-  "version": 3,
+  "version": 5,
   "weekStart": ""
 }

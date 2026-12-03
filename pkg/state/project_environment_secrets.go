@@ -14,11 +14,6 @@ import (
 // plan's ProjectSecretCountMax for one project environment.
 var ErrProjectEnvironmentSecretLimit = errors.New("state: project environment secret limit reached")
 
-// ErrProjectSecretCloneTransferUnsupported refuses a durable clone capture of
-// an environment with shared secrets: the capture cannot carry them yet, and
-// a clone without them would boot its services without credentials.
-var ErrProjectSecretCloneTransferUnsupported = errors.New("durable clones of an environment with shared secrets are not supported yet; clone it without the durable checkpoint")
-
 // ProjectEnvironmentSecret is one sealed secret shared by every service of a
 // project environment (ADR-1139). Ciphertext is a single-key age envelope; it
 // is set on writes and runtime reads and left empty in listings.
@@ -28,6 +23,10 @@ type ProjectEnvironmentSecret struct {
 	Kid, ValueHash                             string
 	SecretVersion                              int64
 	CreatedAt, UpdatedAt                       time.Time
+	// Source is empty for a project environment secret and "group:NAME" for
+	// a linked secret group's value in a runtime snapshot
+	// (ADR-20261130214124).
+	Source string
 }
 
 // ProjectEnvironmentSecretStore keeps project environment secrets. A set
@@ -79,6 +78,7 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	secret.UpdatedAt = now
 	secret.Ciphertext = append([]byte(nil), secret.Ciphertext...)
 	m.projectEnvironmentSecrets[id] = secret
+	m.advanceProjectSharedSecretGenerationLocked(secret.ProjectID, secret.EnvironmentSlug)
 	m.projectRuntimeChangeLocked(secret.ProjectID, secret.EnvironmentSlug, now)
 	listed := secret
 	listed.Ciphertext = nil
@@ -94,6 +94,7 @@ func (m *MemStore) DeleteProjectEnvironmentSecret(_ context.Context, accountID, 
 		return ErrNotFound
 	}
 	delete(m.projectEnvironmentSecrets, id)
+	m.advanceProjectSharedSecretGenerationLocked(projectID, environmentSlug)
 	m.projectRuntimeChangeLocked(projectID, environmentSlug, time.Now().UTC())
 	return nil
 }
@@ -163,6 +164,7 @@ func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnviro
 			m.projectEnvironmentSecrets = map[string]ProjectEnvironmentSecret{}
 		}
 		m.projectEnvironmentSecrets[projectEnvironmentSecretKey(clone.ProjectID, clone.TargetSlug, secret.Key)] = secret
+		m.advanceProjectSharedSecretGenerationLocked(clone.ProjectID, clone.TargetSlug)
 		copied++
 	}
 	if copied > 0 {
@@ -175,6 +177,23 @@ func (m *MemStore) deleteProjectEnvironmentSecretsLocked(projectID, environmentS
 	for id, secret := range m.projectEnvironmentSecrets {
 		if secret.ProjectID == projectID && secret.EnvironmentSlug == environmentSlug {
 			delete(m.projectEnvironmentSecrets, id)
+		}
+	}
+	// Mirrors secret_group_links_follow_environment (ADR-20261130214124).
+	for id, link := range m.secretGroupLinks {
+		if link.Target.Kind == SecretGroupTargetEnvironment && link.Target.ProjectID == projectID &&
+			link.Target.EnvironmentSlug == environmentSlug {
+			delete(m.secretGroupLinks, id)
+		}
+	}
+}
+
+// dropAppSecretGroupLinksLocked mirrors secret_group_links_follow_app: an
+// app's secret group links leave when it is deleted (ADR-20261130214124).
+func (m *MemStore) dropAppSecretGroupLinksLocked(appID string) {
+	for id, link := range m.secretGroupLinks {
+		if link.Target.Kind == SecretGroupTargetApp && link.Target.AppID == appID {
+			delete(m.secretGroupLinks, id)
 		}
 	}
 }

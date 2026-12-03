@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -11,12 +11,8 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.release_event_recovery_receipt import ReleaseEventRecoveryReceipt
-    from ..models.release_event_routing_receipt_recovery import (
-        ReleaseEventRoutingReceiptRecovery,
-    )
-    from ..models.release_event_routing_recovery_group import (
-        ReleaseEventRoutingRecoveryGroup,
-    )
+    from ..models.release_event_routing_receipt_recovery import ReleaseEventRoutingReceiptRecovery
+    from ..models.release_event_routing_recovery_group import ReleaseEventRoutingRecoveryGroup
 
 
 T = TypeVar("T", bound="ReleaseEventRoutingReceiptEvidence")
@@ -26,16 +22,16 @@ T = TypeVar("T", bound="ReleaseEventRoutingReceiptEvidence")
 class ReleaseEventRoutingReceiptEvidence:
     receipt: ReleaseEventRecoveryReceipt
     status: str
-    """ Current evidence status. Values include unverified, verified_delivery, eligible_for_recovery, ineligible and
-    recovery_approved. """
+    """Current evidence status. Values include unverified, verified_delivery, eligible_for_recovery, ineligible and
+    recovery_approved."""
     observed_at: datetime.datetime
-    """ When Gregale read this evidence. """
+    """When Gregale read this evidence."""
     reason: str | Unset = UNSET
-    """ Why the receipt is unverified. Values include routing_pending, handler_pending, history_missing,
-    deployment_unverified and evidence_limit. """
+    """Why the receipt is unverified. Values include routing_pending, handler_pending, history_missing,
+    deployment_unverified and evidence_limit."""
     recovery: ReleaseEventRoutingRecoveryGroup | Unset = UNSET
     approved_recovery: ReleaseEventRoutingReceiptRecovery | Unset = UNSET
-    """ Current routing and handler evidence for the backfill item that recovered the watched acceptance. """
+    """Current routing and handler evidence for the backfill item that recovered the watched acceptance."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,14 +70,10 @@ class ReleaseEventRoutingReceiptEvidence:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.release_event_recovery_receipt import ReleaseEventRecoveryReceipt
-        from ..models.release_event_routing_receipt_recovery import (
-            ReleaseEventRoutingReceiptRecovery,
-        )
-        from ..models.release_event_routing_recovery_group import (
-            ReleaseEventRoutingRecoveryGroup,
-        )
+        from ..models.release_event_routing_receipt_recovery import ReleaseEventRoutingReceiptRecovery
+        from ..models.release_event_routing_recovery_group import ReleaseEventRoutingRecoveryGroup
 
         d = dict(src_dict)
         receipt = ReleaseEventRecoveryReceipt.from_dict(d.pop("receipt"))

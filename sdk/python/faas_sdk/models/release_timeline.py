@@ -12,6 +12,7 @@ from ..models.release_timeline_phase import ReleaseTimelinePhase, check_release_
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.canary_cache_preparation import CanaryCachePreparation
     from ..models.release_approval_status import ReleaseApprovalStatus
     from ..models.release_event_execution_watch import ReleaseEventExecutionWatch
     from ..models.release_event_handler_check import ReleaseEventHandlerCheck
@@ -40,6 +41,8 @@ class ReleaseTimeline:
     traffic_percent: int
     created_at: datetime.datetime
     events: list[ReleaseTimelineEvent]
+    canary_cache_preparation: CanaryCachePreparation | Unset = UNSET
+    """Preparation and outcome for the final canary promotion."""
     revision: int | Unset = UNSET
     scope: str | Unset = UNSET
     canary_step: int | Unset = UNSET
@@ -64,7 +67,7 @@ class ReleaseTimeline:
     """Confirmed outcomes for original event deliveries after a production cutover."""
     event_handler_check: ReleaseEventHandlerCheck | Unset = UNSET
     event_recovery: ReleaseEventRecoveryStatus | Unset = UNSET
-    """Newest retained recovery jobs approved for a rolled-back deployment."""
+    """Newest retained event recovery jobs for the release, including approved routing incident backfills."""
     approval: ReleaseApprovalStatus | Unset = UNSET
     """A release's approval state."""
     schedule: ScheduledRelease | Unset = UNSET
@@ -94,6 +97,10 @@ class ReleaseTimeline:
         for events_item_data in self.events:
             events_item = events_item_data.to_dict()
             events.append(events_item)
+
+        canary_cache_preparation: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_cache_preparation, Unset):
+            canary_cache_preparation = self.canary_cache_preparation.to_dict()
 
         revision = self.revision
 
@@ -176,6 +183,8 @@ class ReleaseTimeline:
                 "events": events,
             }
         )
+        if canary_cache_preparation is not UNSET:
+            field_dict["canary_cache_preparation"] = canary_cache_preparation
         if revision is not UNSET:
             field_dict["revision"] = revision
         if scope is not UNSET:
@@ -225,6 +234,7 @@ class ReleaseTimeline:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.canary_cache_preparation import CanaryCachePreparation
         from ..models.release_approval_status import ReleaseApprovalStatus
         from ..models.release_event_execution_watch import ReleaseEventExecutionWatch
         from ..models.release_event_handler_check import ReleaseEventHandlerCheck
@@ -255,6 +265,13 @@ class ReleaseTimeline:
             events_item = ReleaseTimelineEvent.from_dict(events_item_data)
 
             events.append(events_item)
+
+        _canary_cache_preparation = d.pop("canary_cache_preparation", UNSET)
+        canary_cache_preparation: CanaryCachePreparation | Unset
+        if isinstance(_canary_cache_preparation, Unset):
+            canary_cache_preparation = UNSET
+        else:
+            canary_cache_preparation = CanaryCachePreparation.from_dict(_canary_cache_preparation)
 
         revision = d.pop("revision", UNSET)
 
@@ -361,6 +378,7 @@ class ReleaseTimeline:
             traffic_percent=traffic_percent,
             created_at=created_at,
             events=events,
+            canary_cache_preparation=canary_cache_preparation,
             revision=revision,
             scope=scope,
             canary_step=canary_step,

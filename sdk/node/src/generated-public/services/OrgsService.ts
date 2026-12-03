@@ -3,8 +3,13 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AccountOverageCapResponse } from '../models/AccountOverageCapResponse.js';
+import type { AddOrgOwnerRequest } from '../models/AddOrgOwnerRequest.js';
+import type { AgentActivityResponse } from '../models/AgentActivityResponse.js';
 import type { AgentConnectionsResponse } from '../models/AgentConnectionsResponse.js';
 import type { AgentConnectionsRevokeAllResponse } from '../models/AgentConnectionsRevokeAllResponse.js';
+import type { AgentUndoPlan } from '../models/AgentUndoPlan.js';
+import type { AgentUndoRequest } from '../models/AgentUndoRequest.js';
+import type { AgentUndoResult } from '../models/AgentUndoResult.js';
 import type { APIKeyResponse } from '../models/APIKeyResponse.js';
 import type { AppResponse } from '../models/AppResponse.js';
 import type { BillingPortalResponse } from '../models/BillingPortalResponse.js';
@@ -16,6 +21,8 @@ import type { CreateFinancialBudgetRequest } from '../models/CreateFinancialBudg
 import type { CreateOrgAPIKeyRequest } from '../models/CreateOrgAPIKeyRequest.js';
 import type { CreateOrgRequest } from '../models/CreateOrgRequest.js';
 import type { DeleteFinancialBudgetRequest } from '../models/DeleteFinancialBudgetRequest.js';
+import type { EgressOverageRequest } from '../models/EgressOverageRequest.js';
+import type { EgressOverageResponse } from '../models/EgressOverageResponse.js';
 import type { FinancialBudgetHistoryResponse } from '../models/FinancialBudgetHistoryResponse.js';
 import type { FinancialBudgetListResponse } from '../models/FinancialBudgetListResponse.js';
 import type { FinancialBudgetPreviewRequest } from '../models/FinancialBudgetPreviewRequest.js';
@@ -37,8 +44,11 @@ import type { OrgBillingEmailResponse } from '../models/OrgBillingEmailResponse.
 import type { OrgInvitationResponse } from '../models/OrgInvitationResponse.js';
 import type { OrgListResponse } from '../models/OrgListResponse.js';
 import type { OrgMemberResponse } from '../models/OrgMemberResponse.js';
+import type { OrgMoveRequest } from '../models/OrgMoveRequest.js';
+import type { OrgMoveResponse } from '../models/OrgMoveResponse.js';
 import type { OrgPlanResponse } from '../models/OrgPlanResponse.js';
 import type { OrgResponse } from '../models/OrgResponse.js';
+import type { OrgSecurityPolicy } from '../models/OrgSecurityPolicy.js';
 import type { PatchOrgRequest } from '../models/PatchOrgRequest.js';
 import type { Preview } from '../models/Preview.js';
 import type { PreviewList } from '../models/PreviewList.js';
@@ -53,6 +63,7 @@ import type { CancelablePromise } from '../../generated/core/CancelablePromise.j
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
 export class OrgsService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * List the agents acting in an organization.
    * Hosted MCP connections bound to the organization and its API keys
@@ -70,7 +81,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<AgentConnectionsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/agent-connections',
       path: {
@@ -82,7 +93,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -104,7 +117,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<AgentConnectionsRevokeAllResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/agent-connections/revoke_all',
       path: {
@@ -116,7 +129,164 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Plan undoing the changes of an agent acting in an organization.
+   * The organization's variant of planning an undo, for its owners and
+   * admins.
+   *
+   * @returns AgentUndoPlan The undo plan for the organization agent.
+   * @throws ApiError
+   */
+  public static planOrgAgentUndo({
+    slug,
+    id,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * API key id of the organization agent whose changes to undo.
+     */
+    id: string,
+    requestBody: AgentUndoRequest,
+  }): CancelablePromise<AgentUndoPlan> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/agent-connections/{id}/undo/plan',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Undo the changes of an agent acting in an organization.
+   * The organization's variant of applying a reviewed undo plan, for its
+   * owners and admins.
+   *
+   * @returns AgentUndoResult What the undo did to each of the organization agent's changes.
+   * @throws ApiError
+   */
+  public static applyOrgAgentUndo({
+    slug,
+    id,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * API key id of the organization agent whose changes are undone.
+     */
+    id: string,
+    requestBody: AgentUndoRequest,
+  }): CancelablePromise<AgentUndoResult> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/agent-connections/{id}/undo',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the activity of an agent acting in an organization.
+   * The write requests an agent acting in the organization made in the
+   * last 7 days, newest first. Owners and admins only; an id that is not
+   * one of the organization's agents is 404.
+   *
+   * @returns AgentActivityResponse One page of the organization agent's write requests, newest first.
+   * @throws ApiError
+   */
+  public static orgAgentConnectionActivity({
+    slug,
+    id,
+    before,
+    limit,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * API key id of the organization agent whose activity to read.
+     */
+    id: string,
+    /**
+     * The `next_before` value of an earlier activity page; omit it for the newest rows.
+     */
+    before?: string,
+    /**
+     * Activity rows per page, 1 to 200. Default 50.
+     */
+    limit?: number,
+  }): CancelablePromise<AgentActivityResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{slug}/agent-connections/{id}/activity',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      query: {
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -143,7 +313,7 @@ export class OrgsService {
      */
     id: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{slug}/agent-connections/{id}',
       path: {
@@ -157,7 +327,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -178,7 +350,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<OrgAgentPolicyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/agent-policy',
       path: {
@@ -190,7 +362,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -215,7 +389,7 @@ export class OrgsService {
     slug: string,
     requestBody: OrgAgentPolicyRequest,
   }): CancelablePromise<OrgAgentPolicyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{slug}/agent-policy',
       path: {
@@ -230,7 +404,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -253,7 +429,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<ListOrgAPIKeysResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/keys',
       path: {
@@ -266,7 +442,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -291,7 +469,7 @@ export class OrgsService {
     slug: string,
     requestBody: CreateOrgAPIKeyRequest,
   }): CancelablePromise<APIKeyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/keys',
       path: {
@@ -330,7 +508,7 @@ export class OrgsService {
      */
     id: string,
   }): CancelablePromise<APIKeyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/keys/{id}',
       path: {
@@ -344,7 +522,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -371,7 +551,7 @@ export class OrgsService {
      */
     id: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{slug}/keys/{id}',
       path: {
@@ -385,7 +565,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -416,7 +598,7 @@ export class OrgsService {
     id: string,
     requestBody?: RotateOrgAPIKeyRequest,
   }): CancelablePromise<RotateOrgAPIKeyResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/keys/{id}/rotate',
       path: {
@@ -432,7 +614,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -447,7 +631,7 @@ export class OrgsService {
    * @throws ApiError
    */
   public static listOrgs(): CancelablePromise<OrgListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs',
       errors: {
@@ -455,7 +639,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -485,7 +671,7 @@ export class OrgsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<OrgResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs',
       headers: {
@@ -511,7 +697,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -537,7 +725,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<OrgResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}',
       path: {
@@ -553,7 +741,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -583,7 +773,7 @@ export class OrgsService {
     slug: string,
     requestBody: PatchOrgRequest,
   }): CancelablePromise<OrgResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/orgs/{slug}',
       path: {
@@ -612,7 +802,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -621,7 +813,9 @@ export class OrgsService {
    * Soft-delete the org.
    * Marks the company organization as deleted_pending. Live managed
    * PostgreSQL databases must complete deletion first. Owner-only
-   * (`org.delete`); personal organizations are immutable.
+   * (`org.delete`); personal organizations are immutable. Needs a
+   * signed-in browser session with a fresh step-up; an API key cannot
+   * delete an organization. Owners and admins are emailed.
    *
    * @returns void
    * @throws ApiError
@@ -637,7 +831,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{slug}',
       path: {
@@ -647,7 +841,9 @@ export class OrgsService {
         401: `code: unauthorized`,
         403: `\`403 Forbidden\` — caller is authenticated but lacks the
         \`org.delete\` action. Owner-only. Stable code
-        \`org_role_forbidden\`.
+        \`org_role_forbidden\`. An API key gets
+        \`browser_session_required\`; a stale sign-in gets
+        \`step_up_required\`.
         `,
         404: `code: not_found`,
         409: `Personal organizations cannot be deleted (\`org_personal_immutable\`).
@@ -657,7 +853,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -713,7 +911,7 @@ export class OrgsService {
      */
     appId?: string,
   }): CancelablePromise<ListOrgActivityResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/activity',
       path: {
@@ -734,7 +932,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -761,7 +961,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<OrgAppListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/apps',
       path: {
@@ -774,7 +974,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -814,7 +1016,7 @@ export class OrgsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<AppResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/apps',
       path: {
@@ -835,7 +1037,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -863,7 +1067,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<MemberListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/members',
       path: {
@@ -878,7 +1082,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -916,7 +1122,7 @@ export class OrgsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<InvitationWithTokenResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/members',
       path: {
@@ -932,18 +1138,23 @@ export class OrgsService {
         401: `code: unauthorized`,
         403: `\`403 Forbidden\` — caller lacks \`org.invite_members\`, OR
         the resulting pending-invitation count would exceed the
-        plan cap (\`OrgPendingInvitationsMax\`).
+        plan cap (\`OrgPendingInvitationsMax\`), OR the members and
+        pending invitations already fill the plan's member seats.
         Stable codes \`org_role_forbidden\` | \`org_invitation_cap_exceeded\`.
         `,
         409: `\`409 Conflict\` — the target org is the caller's personal
         org (created by the backfill); personal orgs are immutable on POST /members (invite).
         immutable and cannot be modified by PATCH. Stable code
-        \`org_personal_immutable\`.
+        \`org_personal_immutable\`. Also \`org_already_member\` when the
+        email belongs to a member, and \`conflict\` when it already has a
+        pending invitation.
         `,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -969,7 +1180,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<PreviewList> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/previews',
       path: {
@@ -982,7 +1193,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1012,7 +1225,7 @@ export class OrgsService {
      */
     key: string,
   }): CancelablePromise<Preview> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{slug}/previews/{key}',
       path: {
@@ -1027,7 +1240,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1054,7 +1269,7 @@ export class OrgsService {
      */
     key: string,
   }): CancelablePromise<Preview> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{slug}/previews/{key}',
       path: {
@@ -1069,7 +1284,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1077,9 +1294,11 @@ export class OrgsService {
   /**
    * Change a member's role.
    * Owner-only (`org.change_role`). Role cannot be `owner` on
-   * this endpoint; transfer-ownership is the only path to owner.
-   * The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-   * active owner surfaces as 409 `org_last_owner`.
+   * this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+   * or transfer ownership. Demoting an owner needs a signed-in
+   * browser session (`browser_session_required` for an API key) and
+   * step-up; demoting the last active owner surfaces as 409
+   * `org_last_owner`.
    *
    * @returns OrgMemberResponse The updated member row.
    * @throws ApiError
@@ -1106,7 +1325,7 @@ export class OrgsService {
     userId: string,
     requestBody: ChangeMemberRoleRequest,
   }): CancelablePromise<OrgMemberResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/orgs/{slug}/members/{user_id}',
       path: {
@@ -1128,15 +1347,15 @@ export class OrgsService {
         another tenant (IDOR-safe cross-tenant collapse).
         Stable code \`org_role_forbidden\`.
         `,
-        409: `\`409 Conflict\` — caller attempted to demote or remove
-        the only remaining active owner of the org. The
-        exactly-one-owner invariant lives on the
-        \`org_memberships_one_owner_idx\` partial unique index. Stable code \`org_last_owner\`.
+        409: `\`409 Conflict\` — caller attempted to demote the last
+        active owner of the org. Stable code \`org_last_owner\`.
         `,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1145,11 +1364,14 @@ export class OrgsService {
    * Remove a member.
    * Owner-only (`org.remove_members`). Stamps `removed_at` on
    * the row (the row stays for audit; live-cap count drops).
-   * Self-removal is rejected at the boundary; the last-owner
-   * invariant surfaces as 409 `org_last_owner`. The member whose email
+   * Self-removal is rejected at the boundary. Removing an owner
+   * needs a signed-in browser session and step-up; removing the
+   * last owner surfaces as 409 `org_last_owner`. The member whose email
    * the organization bills to cannot be removed while the organization
    * has a billing customer (409 `billing_contact_member`); set another
    * billing email with `PUT /v1/orgs/{slug}/billing/email` first.
+   * If the billing-contact check cannot complete, returns retryable 503
+   * without removing the member.
    *
    * @returns void
    * @throws ApiError
@@ -1174,7 +1396,7 @@ export class OrgsService {
      */
     userId: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{slug}/members/{user_id}',
       path: {
@@ -1194,15 +1416,61 @@ export class OrgsService {
         to another tenant (IDOR-safe cross-tenant collapse).
         Stable codes \`org_role_forbidden\` | \`NotFound\`.
         `,
-        409: `\`409 Conflict\` — caller attempted to remove (DELETE) the only
-        the only remaining active owner of the org. The
-        exactly-one-owner invariant lives on the
-        \`org_memberships_one_owner_idx\` partial unique index. Stable code \`org_last_owner\`.
+        409: `\`409 Conflict\` — caller attempted to remove (DELETE) the
+        last active owner of the org. Stable code \`org_last_owner\`.
         `,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Leave an org.
+   * Ends the caller's own membership. Any role may leave; the last
+   * owner adds another owner or transfers ownership first
+   * (`org_last_owner`). A personal org cannot be left,
+   * and the org's billing contact must be replaced first
+   * (`billing_contact_member`).
+   *
+   * @returns void
+   * @throws ApiError
+   */
+  public static leaveOrg({
+    slug,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/leave',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `The caller is not an active member.`,
+        409: `The caller is the owner (\`org_last_owner\`), the org is personal, or the caller is the billing contact.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1212,9 +1480,12 @@ export class OrgsService {
    * Atomically promotes `new_owner_account_id` to owner and
    * demotes the caller to admin via `Store.TransferOrgOwnership`
    * (a single PostgreSQL tx with `FOR UPDATE` locks on both
-   * rows). The exactly-one-owner invariant is enforced by the
-   * partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
-   * member of the org.
+   * rows). To keep your own ownership, add an owner with
+   * `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
+   * member of the org whose account is active. For a Free organization, the recipient must have
+   * available Free-organization ownership capacity; admission is serialized
+   * with organization creation and other incoming transfers. Needs a
+   * signed-in browser session; an API key gets `browser_session_required`.
    *
    * @returns OrgResponse The org (post-transfer).
    * @throws ApiError
@@ -1232,7 +1503,7 @@ export class OrgsService {
     slug: string,
     requestBody: TransferOwnershipRequest,
   }): CancelablePromise<OrgResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/transfer_ownership',
       path: {
@@ -1244,15 +1515,220 @@ export class OrgsService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `\`403 Forbidden\` — caller is authenticated but is not the
-        active owner of the target org. Stable code
-        \`org_role_forbidden\`.
+        active owner of the target org (\`org_role_forbidden\`), or the
+        recipient already owns the maximum number of Free organizations
+        (\`org_free_limit_exceeded\`, with limit and observed count).
         `,
         404: `code: NotFound (new owner is not a member)`,
-        409: `code: org_last_owner (caller not the active owner OR new owner already owner)`,
+        409: `code: org_last_owner (caller not the active owner OR new owner already owner), or conflict (new owner's account is suspended or pending deletion)`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Make an active member another owner.
+   * Promotes `account_id` to owner. Owners are equal and nobody is
+   * demoted; the last owner cannot step down, leave or be removed
+   * (`org_last_owner`). Only an owner may call it, from a signed-in
+   * browser session (an API key gets `browser_session_required`) with
+   * step-up, or a recent sign-in for an account without two-factor.
+   * The member's account must be active. For a Free organization the
+   * member must have Free-organization ownership capacity. Every owner
+   * and the new owner are emailed. Answers 404 where adding owners is
+   * not available.
+   *
+   * @returns OrgMemberResponse The member, now an owner.
+   * @throws ApiError
+   */
+  public static addOrgOwner({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+    requestBody: AddOrgOwnerRequest,
+  }): CancelablePromise<OrgMemberResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/owners',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `\`403 Forbidden\` — the caller is not an owner (\`org_role_forbidden\`),
+        is not in a signed-in browser (\`browser_session_required\`), or the
+        member already owns the maximum number of Free organizations
+        (\`org_free_limit_exceeded\`, with limit and observed count).
+        `,
+        404: `code: not_found (the member is not an active member, or adding owners is not available)`,
+        409: `code: conflict (the member is already an owner, or their account is suspended or pending deletion)`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Move a project or a standalone app into this organization.
+   * Moves a project with every app in it, or one app that is not in a
+   * project, from `from_org` into `{slug}`, with the managed PostgreSQL
+   * databases and caches bound only to those apps. The caller must be an owner
+   * or admin of both organizations and needs a signed-in browser session
+   * with a recent sign-in; an API key gets `browser_session_required`.
+   * The target plan must fit the moved apps. Storage namespaces, secrets
+   * and usage history keep their values: usage before the move stays
+   * with `from_org`. A personal account only takes apps created under
+   * it. Moving back is the undo: send the same request with the
+   * organizations swapped. Released per organization; while it is off
+   * the route answers 404.
+   *
+   * @returns OrgMoveResponse The committed move.
+   * @throws ApiError
+   */
+  public static moveIntoOrg({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+    requestBody: OrgMoveRequest,
+  }): CancelablePromise<OrgMoveResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/moves',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `The caller is not an owner or admin of \`{slug}\`, the request did
+        not come from a browser session, or the target plan does not fit
+        (\`plan_limit_apps\`, \`plan_limit_ram\`, \`managed_postgres_quota_exceeded\`
+        with limit and observed value).
+        `,
+        404: `code: not_found (no such project, app or source organization the caller administers, or moves are not available)`,
+        409: `code: conflict (already in that organization, the app is in a project, or the detail lists what blocks the move: a database or cache grant shared with an app that is not moving, a database restore pair split by the move, a running restore drill, a backup bucket that is not moving, bound domains, crons, queues, buckets or alert rules, open previews, a standard assigned by the current organization, a project slug the target already uses)`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the organization's security policy.
+   * Any member can read whether the organization requires two-factor
+   * authentication.
+   *
+   * @returns OrgSecurityPolicy The organization's security policy.
+   * @throws ApiError
+   */
+  public static getOrgSecurityPolicy({
+    slug,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+  }): CancelablePromise<OrgSecurityPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{slug}/security-policy',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `\`org_mfa_required\` when the organization requires two-factor authentication and the caller has none.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Require or stop requiring two-factor authentication for members.
+   * Owner-only (`org.manage_security`) and needs a fresh step-up. While
+   * `require_mfa` is on, a member without two-factor authentication is
+   * refused on the organization's routes with `org_mfa_required`, by
+   * sessions and API keys alike, until they enrol. Turning it on needs
+   * the caller to have two-factor authentication. Owners and admins
+   * are emailed when the policy changes.
+   *
+   * @returns OrgSecurityPolicy The organization's security policy with the requested two-factor requirement applied.
+   * @throws ApiError
+   */
+  public static putOrgSecurityPolicy({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+    requestBody: OrgSecurityPolicy,
+  }): CancelablePromise<OrgSecurityPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{slug}/security-policy',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `\`org_role_forbidden\` for a non-owner; \`step_up_required\` for a stale sign-in.`,
+        404: `code: not_found`,
+        409: `\`conflict\` when the caller turning the requirement on has no two-factor authentication.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1280,7 +1756,7 @@ export class OrgsService {
      */
     token: string,
   }): CancelablePromise<OrgInvitationResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/invitations/{token}',
       path: {
@@ -1292,7 +1768,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1328,7 +1806,7 @@ export class OrgsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<OrgMemberResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/invitations/{token}/accept',
       path: {
@@ -1344,7 +1822,9 @@ export class OrgsService {
         (\`step_up_required\`), or the accepting account has not
         verified its email address (\`email_verification_required\`).
         The invitation's email match binds acceptance to the invitee
-        only for a verified address.
+        only for a verified address. A live invitation made for another
+        email answers \`org_invitation_email_mismatch\`, naming the masked
+        invited email and the signed-in one.
         `,
         409: `\`409 Conflict\` — the bearer is already an active member
         of the target org. The wire detail carries the
@@ -1357,7 +1837,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1395,7 +1877,7 @@ export class OrgsService {
      */
     invitationId: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{slug}/invitations/{invitation_id}',
       path: {
@@ -1414,7 +1896,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1442,7 +1926,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<SeatUsageResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/seat_usage',
       path: {
@@ -1457,7 +1941,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1509,7 +1995,7 @@ export class OrgsService {
      */
     limit?: number,
   }): CancelablePromise<InvitationListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/invitations',
       path: {
@@ -1531,7 +2017,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1553,7 +2041,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<BillingStatusResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/billing/status',
       path: {
@@ -1566,7 +2054,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1593,7 +2083,7 @@ export class OrgsService {
      */
     month?: string,
   }): CancelablePromise<Array<UsageResponse>> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/usage',
       path: {
@@ -1609,7 +2099,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1646,7 +2138,7 @@ export class OrgsService {
      */
     limit?: number,
   }): CancelablePromise<InvoiceListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/invoices',
       path: {
@@ -1664,7 +2156,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1686,7 +2180,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<BillingPortalResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/billing/portal',
       path: {
@@ -1699,7 +2193,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1716,6 +2212,10 @@ export class OrgsService {
    * Asking for the organization's current plan keeps its subscription,
    * undoing a scheduled cancellation or downgrade; while a cancellation is
    * scheduled any other plan answers 409 `billing_subscription_ending`.
+   * A plan whose seats the active members exceed (the owner always keeps
+   * one), or whose pending-invitation limit the pending invitations
+   * exceed, answers 409 `conflict` naming how many to remove or revoke
+   * first.
    *
    * @returns OrgPlanResponse The confirmed organization plan.
    * @throws ApiError
@@ -1743,7 +2243,7 @@ export class OrgsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<OrgPlanResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/orgs/{slug}/plan',
       path: {
@@ -1764,7 +2264,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1786,7 +2288,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<AccountOverageCapResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/overage-cap',
       path: {
@@ -1799,7 +2301,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1836,7 +2340,7 @@ export class OrgsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<AccountOverageCapResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/overage-cap',
       path: {
@@ -1855,7 +2359,102 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the organization's egress overage election.
+   * Requires current organization membership and usage:read. An organization that owns its resources elects egress overage apart from its members.
+   * @returns EgressOverageResponse The organization's election.
+   * @throws ApiError
+   */
+  public static getOrgEgressOverage({
+    slug,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+  }): CancelablePromise<EgressOverageResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{slug}/egress-overage',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Turn the organization's egress overage election on or off.
+   * Requires the organization owner, admin credential scope, verified email,
+   * MFA and recent step-up. `{"enabled": true|false}`; turning it on needs a
+   * paid plan (HTTP 402 `plan_egress_overage_not_allowed`).
+   *
+   * @returns EgressOverageResponse The organization's election after the change.
+   * @throws ApiError
+   */
+  public static setOrgEgressOverage({
+    slug,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+    requestBody: EgressOverageRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<EgressOverageResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{slug}/egress-overage',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_egress_overage_not_allowed — the organization's plan stops at its egress allowance; move the organization to a paid plan.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1886,7 +2485,7 @@ export class OrgsService {
      */
     month?: string,
   }): CancelablePromise<FinancialCostsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/billing/costs',
       path: {
@@ -1925,7 +2524,7 @@ export class OrgsService {
      */
     slug: string,
   }): CancelablePromise<FinancialBudgetListResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/billing/budgets',
       path: {
@@ -1974,7 +2573,7 @@ export class OrgsService {
     idempotencyKey: string,
     requestBody: CreateFinancialBudgetRequest,
   }): CancelablePromise<FinancialBudgetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/billing/budgets',
       path: {
@@ -2018,7 +2617,7 @@ export class OrgsService {
     slug: string,
     requestBody: FinancialBudgetPreviewRequest,
   }): CancelablePromise<FinancialBudgetPreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/orgs/{slug}/billing/budgets/preview',
       path: {
@@ -2061,7 +2660,7 @@ export class OrgsService {
      */
     id: string,
   }): CancelablePromise<FinancialBudgetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/billing/budgets/{id}',
       path: {
@@ -2109,7 +2708,7 @@ export class OrgsService {
     idempotencyKey: string,
     requestBody: UpdateFinancialBudgetRequest,
   }): CancelablePromise<FinancialBudgetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{slug}/billing/budgets/{id}',
       path: {
@@ -2164,7 +2763,7 @@ export class OrgsService {
     idempotencyKey: string,
     requestBody: DeleteFinancialBudgetRequest,
   }): CancelablePromise<FinancialBudgetResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/orgs/{slug}/billing/budgets/{id}',
       path: {
@@ -2221,7 +2820,7 @@ export class OrgsService {
      */
     limit?: number,
   }): CancelablePromise<FinancialBudgetHistoryResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/orgs/{slug}/billing/budgets/{id}/revisions',
       path: {
@@ -2282,7 +2881,7 @@ export class OrgsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<OrgBillingEmailResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/orgs/{slug}/billing/email',
       path: {
@@ -2302,7 +2901,9 @@ export class OrgsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         502: `The billing provider could not move the customer (\`billing_email_change_failed\`); the billing email is unchanged.`,
       },

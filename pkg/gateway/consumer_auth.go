@@ -26,6 +26,14 @@ type ConsumerAuthStore interface {
 	TouchConsumerKeyLastUsed(ctx context.Context, keyID string) error
 }
 
+// ConsumerAuthEnvironmentStore resolves a key for a request to one
+// environment's host: a stage that holds consumers of its own answers with
+// its keys only, and one with none with production's (ADR-20261104120000
+// amendment 2026-11-22).
+type ConsumerAuthEnvironmentStore interface {
+	ConsumerKeyForEnvironment(ctx context.Context, accountID, appID, environmentID, prefix string) (ConsumerAuthKey, error)
+}
+
 // ConsumerAuthKey is the read-only key shape required by the gateway. Hash is
 // the SHA-256 of the complete plaintext credential; the plaintext never enters
 // this type or the request context.
@@ -39,6 +47,9 @@ type ConsumerAuthKey struct {
 	Scopes     []string
 	ExpiresAt  *time.Time
 	RevokedAt  *time.Time
+	// EnvironmentID is the stage the key's consumer belongs to; empty for
+	// production (ADR-20261104120000 amendment 2026-11-22).
+	EnvironmentID string
 }
 
 // Active reports whether a key is eligible for authentication at now. The
@@ -57,6 +68,7 @@ type ConsumerAuthConsumer struct {
 	AccountID        string
 	AppID            string
 	PlatformTenantID string
+	ExternalRef      string
 	Status           string
 	RevokedAt        *time.Time
 }
@@ -150,7 +162,12 @@ func (h *Handler) enforceConsumerAuth(w http.ResponseWriter, r *http.Request, re
 
 	raw := r.Header.Get("Authorization")
 	if strings.TrimSpace(raw) == "" {
-		if mode == api.ConsumerAuthModeOptional {
+		// A browser never sends credentials on a CORS preflight, so
+		// required mode would refuse every cross-origin call before the
+		// edge CORS rule or the app could answer it (Hunt 34 H34-36). The
+		// preflight carries no consumer and the real request is still
+		// checked.
+		if mode == api.ConsumerAuthModeOptional || (!app.IsAPISandbox && isCORSPreflight(r)) {
 			return true
 		}
 		api.WriteProblem(w, api.ErrConsumerKeyRequired())
@@ -189,7 +206,15 @@ func (h *Handler) enforceConsumerAuth(w http.ResponseWriter, r *http.Request, re
 		return false
 	}
 	prefix := consumerKeyPrefixFromPlaintext(token)
-	key, err := h.consumerAuthStore.ConsumerKeyByAppAndPrefix(r.Context(), app.AccountID, app.ID, prefix)
+	keyAppID := app.ID
+	key, err := h.lookupConsumerKey(r.Context(), app, prefix)
+	if errors.Is(err, ErrConsumerAuthNotFound) && app.IsPreview && !app.IsAPISandbox && app.ProductionAppID != "" {
+		// A preview keeps its production app's consumer-auth gate, so it
+		// accepts that app's consumers' keys; without them a required-mode
+		// preview refused every request (ADR-20261105090226).
+		keyAppID = app.ProductionAppID
+		key, err = h.consumerAuthStore.ConsumerKeyByAppAndPrefix(r.Context(), app.AccountID, keyAppID, prefix)
+	}
 	if err != nil {
 		if !errors.Is(err, ErrConsumerAuthNotFound) {
 			if h.log != nil {
@@ -225,7 +250,7 @@ func (h *Handler) enforceConsumerAuth(w http.ResponseWriter, r *http.Request, re
 			return h.consumerAuthUnavailable(w, r, rec, app)
 		}
 	}
-	if !matched || key.AccountID != app.AccountID || key.AppID != app.ID || key.Prefix != prefix || key.ConsumerID == "" {
+	if !matched || key.AccountID != app.AccountID || key.AppID != keyAppID || key.Prefix != prefix || key.ConsumerID == "" {
 		h.keyLookups.fail(source)
 		api.WriteProblem(w, api.ErrConsumerKeyInvalid())
 		rec.status = http.StatusUnauthorized
@@ -252,7 +277,7 @@ func (h *Handler) enforceConsumerAuth(w http.ResponseWriter, r *http.Request, re
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return false
 	}
-	if consumer.ID != key.ConsumerID || consumer.AccountID != app.AccountID || consumer.AppID != app.ID {
+	if consumer.ID != key.ConsumerID || consumer.AccountID != app.AccountID || consumer.AppID != keyAppID {
 		api.WriteProblem(w, api.ErrConsumerKeyInvalid())
 		rec.status = http.StatusUnauthorized
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
@@ -264,20 +289,29 @@ func (h *Handler) enforceConsumerAuth(w http.ResponseWriter, r *http.Request, re
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return false
 	}
-	if !consumerScopeAllows(key.Scopes, r.Method) {
+	// MCP scopes (ADR-20261122194324) reach only a consumer-key MCP server's
+	// endpoint, whose policy then checks them.
+	mcpScoped := len(api.ConsumerKeyMCPScopes(key.Scopes)) > 0 && h.mcpConsumerKeyEndpoint(r, app)
+	if !mcpScoped && !consumerScopeAllows(key.Scopes, r.Method) {
 		api.WriteProblem(w, api.ErrConsumerScopeMissing(r.Method))
 		rec.status = http.StatusForbidden
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return false
 	}
 
+	if (app.APISandboxPartner || app.APISandboxRun) && !h.enforceIsolatedSandboxKey(w, r, rec, app, consumer, key) {
+		return false
+	}
+
 	authenticated := authenticatedFrom(r.Context())
 	authenticated.ConsumerID = consumer.ID
 	authenticated.ConsumerKeyID = key.ID
+	authenticated.ProductionConsumer = keyAppID != app.ID
 	authenticated.PlatformTenantID = consumer.PlatformTenantID
+	authenticated.StageConsumer = key.EnvironmentID != ""
 	ctx := authmw.WithConsumer(r.Context(), authmw.ConsumerIdentity{
 		ID:     consumer.ID,
-		AppID:  app.ID,
+		AppID:  keyAppID,
 		KeyID:  key.ID,
 		Scopes: key.Scopes,
 	})
@@ -306,8 +340,19 @@ func consumerKeyPrefixFromPlaintext(token string) string {
 	return ""
 }
 
+// isCORSPreflight reports a browser CORS preflight: OPTIONS with an Origin
+// and the method the page wants to send.
+func isCORSPreflight(r *http.Request) bool {
+	return r.Method == http.MethodOptions && r.Header.Get("Origin") != "" &&
+		strings.TrimSpace(r.Header.Get("Access-Control-Request-Method")) != ""
+}
+
+// consumerScopeAllows maps a key's scopes to the request method. read covers
+// the safe methods GET, HEAD and OPTIONS: HEAD is GET without a body (edge
+// rules treat it the same way) and OPTIONS reads capabilities (Hunt 34
+// H34-37, ADR-120 amendment 2026-11-12).
 func consumerScopeAllows(scopes []string, method string) bool {
-	readOnly := method == http.MethodGet
+	readOnly := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 	for _, scope := range scopes {
 		switch scope {
 		case "admin":
@@ -323,4 +368,16 @@ func consumerScopeAllows(scopes []string, method string) bool {
 		}
 	}
 	return false
+}
+
+// lookupConsumerKey reads the key for the request's environment: an
+// environment URL or scoped domain asks for that environment's keys, every
+// other host for production's.
+func (h *Handler) lookupConsumerKey(ctx context.Context, app App, prefix string) (ConsumerAuthKey, error) {
+	if app.PublicEnvironmentID != "" {
+		if environments, ok := h.consumerAuthStore.(ConsumerAuthEnvironmentStore); ok {
+			return environments.ConsumerKeyForEnvironment(ctx, app.AccountID, app.ID, app.PublicEnvironmentID, prefix)
+		}
+	}
+	return h.consumerAuthStore.ConsumerKeyByAppAndPrefix(ctx, app.AccountID, app.ID, prefix)
 }

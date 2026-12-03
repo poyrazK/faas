@@ -2195,6 +2195,21 @@ type EnqueueBuildRequest struct {
 	// github_installation_id identifies the installation used to validate
 	// github_source_ref. Zero means no mutable branch provenance was supplied.
 	GithubInstallationId int64 `protobuf:"varint,18,opt,name=github_installation_id,json=githubInstallationId,proto3" json:"github_installation_id,omitempty"`
+	// compose_service_addresses are this service's Compose environment values
+	// that call a sibling project service, already rewritten to that service's
+	// Gregale address (ADR-20261105104500). apid sets each key the app has no
+	// value for in deployment_scope before the build, as a reviewed project
+	// deploy does; a value already set is kept. Push events only.
+	ComposeServiceAddresses map[string]string `protobuf:"bytes,19,rep,name=compose_service_addresses,json=composeServiceAddresses,proto3" json:"compose_service_addresses,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// environment_branch marks a pull request build into the pull request's
+	// environment branch (ADR-20261113121342): app_id is the production app,
+	// deployment_scope the branch, and event_kind EVENT_KIND_PULL_REQUEST.
+	// apid checks the scope is that pull request's branch and builds a github
+	// deployment in it, without the preview-app steps. An older apid never
+	// receives one: githubd sends it only after EnsurePullRequestBranch.
+	EnvironmentBranch bool `protobuf:"varint,20,opt,name=environment_branch,json=environmentBranch,proto3" json:"environment_branch,omitempty"`
+	// Project-production fan-out ID; unset for independent apps and previews.
+	ProjectDeployGroupId string `protobuf:"bytes,21,opt,name=project_deploy_group_id,json=projectDeployGroupId,proto3" json:"project_deploy_group_id,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -2353,6 +2368,27 @@ func (x *EnqueueBuildRequest) GetGithubInstallationId() int64 {
 		return x.GithubInstallationId
 	}
 	return 0
+}
+
+func (x *EnqueueBuildRequest) GetComposeServiceAddresses() map[string]string {
+	if x != nil {
+		return x.ComposeServiceAddresses
+	}
+	return nil
+}
+
+func (x *EnqueueBuildRequest) GetEnvironmentBranch() bool {
+	if x != nil {
+		return x.EnvironmentBranch
+	}
+	return false
+}
+
+func (x *EnqueueBuildRequest) GetProjectDeployGroupId() string {
+	if x != nil {
+		return x.ProjectDeployGroupId
+	}
+	return ""
 }
 
 type EnqueueBuildResponse struct {
@@ -2633,6 +2669,73 @@ func (x *StreamSourceRefRequest) GetMaxArchiveBytes() int64 {
 	return 0
 }
 
+// StreamPublicSourceRefRequest is the public-repository source-ref
+// stream input (ADR-20261126164847). It carries no account or
+// installation: the repository must be public.
+type StreamPublicSourceRefRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// repo_full_name is "owner/name", validated like StreamSourceRef's.
+	RepoFullName string `protobuf:"bytes,1,opt,name=repo_full_name,json=repoFullName,proto3" json:"repo_full_name,omitempty"`
+	// ref is the requested commit SHA, branch, or tag.
+	Ref string `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
+	// max_archive_bytes is the caller's per-plan cap, applied exactly as
+	// StreamSourceRefRequest.max_archive_bytes.
+	MaxArchiveBytes int64 `protobuf:"varint,3,opt,name=max_archive_bytes,json=maxArchiveBytes,proto3" json:"max_archive_bytes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *StreamPublicSourceRefRequest) Reset() {
+	*x = StreamPublicSourceRefRequest{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamPublicSourceRefRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamPublicSourceRefRequest) ProtoMessage() {}
+
+func (x *StreamPublicSourceRefRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamPublicSourceRefRequest.ProtoReflect.Descriptor instead.
+func (*StreamPublicSourceRefRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *StreamPublicSourceRefRequest) GetRepoFullName() string {
+	if x != nil {
+		return x.RepoFullName
+	}
+	return ""
+}
+
+func (x *StreamPublicSourceRefRequest) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *StreamPublicSourceRefRequest) GetMaxArchiveBytes() int64 {
+	if x != nil {
+		return x.MaxArchiveBytes
+	}
+	return 0
+}
+
 // StreamSourceRefChunk is one frame of the source-ref archive
 // stream. The wire is a stream-of-bytes; chunk boundaries are
 // an implementation detail of the gRPC transport, NOT of the
@@ -2663,7 +2766,7 @@ type StreamSourceRefChunk struct {
 
 func (x *StreamSourceRefChunk) Reset() {
 	*x = StreamSourceRefChunk{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[37]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2675,7 +2778,7 @@ func (x *StreamSourceRefChunk) String() string {
 func (*StreamSourceRefChunk) ProtoMessage() {}
 
 func (x *StreamSourceRefChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[37]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2688,7 +2791,7 @@ func (x *StreamSourceRefChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamSourceRefChunk.ProtoReflect.Descriptor instead.
 func (*StreamSourceRefChunk) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{37}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *StreamSourceRefChunk) GetData() []byte {
@@ -2731,7 +2834,7 @@ type GetBranchHeadRequest struct {
 
 func (x *GetBranchHeadRequest) Reset() {
 	*x = GetBranchHeadRequest{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[38]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2743,7 +2846,7 @@ func (x *GetBranchHeadRequest) String() string {
 func (*GetBranchHeadRequest) ProtoMessage() {}
 
 func (x *GetBranchHeadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[38]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2756,7 +2859,7 @@ func (x *GetBranchHeadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBranchHeadRequest.ProtoReflect.Descriptor instead.
 func (*GetBranchHeadRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{38}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *GetBranchHeadRequest) GetAccountId() string {
@@ -2796,7 +2899,7 @@ type GetBranchHeadResponse struct {
 
 func (x *GetBranchHeadResponse) Reset() {
 	*x = GetBranchHeadResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[39]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2808,7 +2911,7 @@ func (x *GetBranchHeadResponse) String() string {
 func (*GetBranchHeadResponse) ProtoMessage() {}
 
 func (x *GetBranchHeadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[39]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2821,7 +2924,7 @@ func (x *GetBranchHeadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBranchHeadResponse.ProtoReflect.Descriptor instead.
 func (*GetBranchHeadResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{39}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *GetBranchHeadResponse) GetCommitSha() string {
@@ -2842,7 +2945,7 @@ type GetInstallationRepositoryRequest struct {
 
 func (x *GetInstallationRepositoryRequest) Reset() {
 	*x = GetInstallationRepositoryRequest{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[40]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2854,7 +2957,7 @@ func (x *GetInstallationRepositoryRequest) String() string {
 func (*GetInstallationRepositoryRequest) ProtoMessage() {}
 
 func (x *GetInstallationRepositoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[40]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2867,7 +2970,7 @@ func (x *GetInstallationRepositoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInstallationRepositoryRequest.ProtoReflect.Descriptor instead.
 func (*GetInstallationRepositoryRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{40}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetInstallationRepositoryRequest) GetAccountId() string {
@@ -2902,7 +3005,7 @@ type GetInstallationRepositoryResponse struct {
 
 func (x *GetInstallationRepositoryResponse) Reset() {
 	*x = GetInstallationRepositoryResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[41]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2914,7 +3017,7 @@ func (x *GetInstallationRepositoryResponse) String() string {
 func (*GetInstallationRepositoryResponse) ProtoMessage() {}
 
 func (x *GetInstallationRepositoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[41]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2927,7 +3030,7 @@ func (x *GetInstallationRepositoryResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetInstallationRepositoryResponse.ProtoReflect.Descriptor instead.
 func (*GetInstallationRepositoryResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{41}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GetInstallationRepositoryResponse) GetRepoId() int64 {
@@ -2963,7 +3066,7 @@ type GetCIPullRequestRequest struct {
 
 func (x *GetCIPullRequestRequest) Reset() {
 	*x = GetCIPullRequestRequest{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[42]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2975,7 +3078,7 @@ func (x *GetCIPullRequestRequest) String() string {
 func (*GetCIPullRequestRequest) ProtoMessage() {}
 
 func (x *GetCIPullRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[42]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2988,7 +3091,7 @@ func (x *GetCIPullRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCIPullRequestRequest.ProtoReflect.Descriptor instead.
 func (*GetCIPullRequestRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{42}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetCIPullRequestRequest) GetAccountId() string {
@@ -3037,7 +3140,7 @@ type GetCIPullRequestResponse struct {
 
 func (x *GetCIPullRequestResponse) Reset() {
 	*x = GetCIPullRequestResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[43]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3049,7 +3152,7 @@ func (x *GetCIPullRequestResponse) String() string {
 func (*GetCIPullRequestResponse) ProtoMessage() {}
 
 func (x *GetCIPullRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[43]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3062,7 +3165,7 @@ func (x *GetCIPullRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCIPullRequestResponse.ProtoReflect.Descriptor instead.
 func (*GetCIPullRequestResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{43}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetCIPullRequestResponse) GetNumber() int64 {
@@ -3148,7 +3251,7 @@ type GetCIChangedFilesRequest struct {
 
 func (x *GetCIChangedFilesRequest) Reset() {
 	*x = GetCIChangedFilesRequest{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[44]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3160,7 +3263,7 @@ func (x *GetCIChangedFilesRequest) String() string {
 func (*GetCIChangedFilesRequest) ProtoMessage() {}
 
 func (x *GetCIChangedFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[44]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3173,7 +3276,7 @@ func (x *GetCIChangedFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCIChangedFilesRequest.ProtoReflect.Descriptor instead.
 func (*GetCIChangedFilesRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{44}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GetCIChangedFilesRequest) GetAccountId() string {
@@ -3222,7 +3325,7 @@ type CIChangedFile struct {
 
 func (x *CIChangedFile) Reset() {
 	*x = CIChangedFile{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[45]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3234,7 +3337,7 @@ func (x *CIChangedFile) String() string {
 func (*CIChangedFile) ProtoMessage() {}
 
 func (x *CIChangedFile) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[45]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3247,7 +3350,7 @@ func (x *CIChangedFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CIChangedFile.ProtoReflect.Descriptor instead.
 func (*CIChangedFile) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{45}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CIChangedFile) GetPath() string {
@@ -3284,7 +3387,7 @@ type GetCIChangedFilesResponse struct {
 
 func (x *GetCIChangedFilesResponse) Reset() {
 	*x = GetCIChangedFilesResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[46]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3296,7 +3399,7 @@ func (x *GetCIChangedFilesResponse) String() string {
 func (*GetCIChangedFilesResponse) ProtoMessage() {}
 
 func (x *GetCIChangedFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[46]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3309,7 +3412,7 @@ func (x *GetCIChangedFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCIChangedFilesResponse.ProtoReflect.Descriptor instead.
 func (*GetCIChangedFilesResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{46}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *GetCIChangedFilesResponse) GetBaseSha() string {
@@ -3364,7 +3467,7 @@ type UpsertIssueCommentRequest struct {
 
 func (x *UpsertIssueCommentRequest) Reset() {
 	*x = UpsertIssueCommentRequest{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[47]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3376,7 +3479,7 @@ func (x *UpsertIssueCommentRequest) String() string {
 func (*UpsertIssueCommentRequest) ProtoMessage() {}
 
 func (x *UpsertIssueCommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[47]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3389,7 +3492,7 @@ func (x *UpsertIssueCommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertIssueCommentRequest.ProtoReflect.Descriptor instead.
 func (*UpsertIssueCommentRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{47}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *UpsertIssueCommentRequest) GetAccountId() string {
@@ -3446,7 +3549,7 @@ type UpsertIssueCommentResponse struct {
 
 func (x *UpsertIssueCommentResponse) Reset() {
 	*x = UpsertIssueCommentResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[48]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3458,7 +3561,7 @@ func (x *UpsertIssueCommentResponse) String() string {
 func (*UpsertIssueCommentResponse) ProtoMessage() {}
 
 func (x *UpsertIssueCommentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[48]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3471,7 +3574,7 @@ func (x *UpsertIssueCommentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertIssueCommentResponse.ProtoReflect.Descriptor instead.
 func (*UpsertIssueCommentResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{48}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *UpsertIssueCommentResponse) GetCommentId() int64 {
@@ -3511,7 +3614,7 @@ type PublishGitHubEventRequest struct {
 
 func (x *PublishGitHubEventRequest) Reset() {
 	*x = PublishGitHubEventRequest{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[49]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3523,7 +3626,7 @@ func (x *PublishGitHubEventRequest) String() string {
 func (*PublishGitHubEventRequest) ProtoMessage() {}
 
 func (x *PublishGitHubEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[49]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3536,7 +3639,7 @@ func (x *PublishGitHubEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishGitHubEventRequest.ProtoReflect.Descriptor instead.
 func (*PublishGitHubEventRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{49}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *PublishGitHubEventRequest) GetDeliveryId() string {
@@ -3584,7 +3687,7 @@ type PublishGitHubEventResponse struct {
 
 func (x *PublishGitHubEventResponse) Reset() {
 	*x = PublishGitHubEventResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[50]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3596,7 +3699,7 @@ func (x *PublishGitHubEventResponse) String() string {
 func (*PublishGitHubEventResponse) ProtoMessage() {}
 
 func (x *PublishGitHubEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[50]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3609,7 +3712,7 @@ func (x *PublishGitHubEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishGitHubEventResponse.ProtoReflect.Descriptor instead.
 func (*PublishGitHubEventResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{50}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *PublishGitHubEventResponse) GetAccountId() string {
@@ -3654,7 +3757,7 @@ type GetProtectedBranchEvidenceRequest struct {
 
 func (x *GetProtectedBranchEvidenceRequest) Reset() {
 	*x = GetProtectedBranchEvidenceRequest{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[51]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3666,7 +3769,7 @@ func (x *GetProtectedBranchEvidenceRequest) String() string {
 func (*GetProtectedBranchEvidenceRequest) ProtoMessage() {}
 
 func (x *GetProtectedBranchEvidenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[51]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3679,7 +3782,7 @@ func (x *GetProtectedBranchEvidenceRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetProtectedBranchEvidenceRequest.ProtoReflect.Descriptor instead.
 func (*GetProtectedBranchEvidenceRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{51}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *GetProtectedBranchEvidenceRequest) GetAccountId() string {
@@ -3743,7 +3846,7 @@ type GetProtectedBranchEvidenceResponse struct {
 
 func (x *GetProtectedBranchEvidenceResponse) Reset() {
 	*x = GetProtectedBranchEvidenceResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[52]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3755,7 +3858,7 @@ func (x *GetProtectedBranchEvidenceResponse) String() string {
 func (*GetProtectedBranchEvidenceResponse) ProtoMessage() {}
 
 func (x *GetProtectedBranchEvidenceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[52]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3768,7 +3871,7 @@ func (x *GetProtectedBranchEvidenceResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use GetProtectedBranchEvidenceResponse.ProtoReflect.Descriptor instead.
 func (*GetProtectedBranchEvidenceResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{52}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *GetProtectedBranchEvidenceResponse) GetQualified() bool {
@@ -3858,7 +3961,7 @@ type GetReviewedMergeEvidenceResponse struct {
 
 func (x *GetReviewedMergeEvidenceResponse) Reset() {
 	*x = GetReviewedMergeEvidenceResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[53]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3870,7 +3973,7 @@ func (x *GetReviewedMergeEvidenceResponse) String() string {
 func (*GetReviewedMergeEvidenceResponse) ProtoMessage() {}
 
 func (x *GetReviewedMergeEvidenceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[53]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3883,7 +3986,7 @@ func (x *GetReviewedMergeEvidenceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReviewedMergeEvidenceResponse.ProtoReflect.Descriptor instead.
 func (*GetReviewedMergeEvidenceResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{53}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetReviewedMergeEvidenceResponse) GetEvidenceJson() []byte {
@@ -3891,6 +3994,619 @@ func (x *GetReviewedMergeEvidenceResponse) GetEvidenceJson() []byte {
 		return x.EvidenceJson
 	}
 	return nil
+}
+
+// Account authorization is checked before provider metadata is read.
+type GetInstallationAccessRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AccountId      string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	InstallationId int64                  `protobuf:"varint,2,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetInstallationAccessRequest) Reset() {
+	*x = GetInstallationAccessRequest{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetInstallationAccessRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetInstallationAccessRequest) ProtoMessage() {}
+
+func (x *GetInstallationAccessRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetInstallationAccessRequest.ProtoReflect.Descriptor instead.
+func (*GetInstallationAccessRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *GetInstallationAccessRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *GetInstallationAccessRequest) GetInstallationId() int64 {
+	if x != nil {
+		return x.InstallationId
+	}
+	return 0
+}
+
+type GetInstallationAccessResponse struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	AccountType         string                 `protobuf:"bytes,1,opt,name=account_type,json=accountType,proto3" json:"account_type,omitempty"`
+	RepositorySelection string                 `protobuf:"bytes,2,opt,name=repository_selection,json=repositorySelection,proto3" json:"repository_selection,omitempty"`
+	Permissions         map[string]string      `protobuf:"bytes,3,rep,name=permissions,proto3" json:"permissions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GetInstallationAccessResponse) Reset() {
+	*x = GetInstallationAccessResponse{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetInstallationAccessResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetInstallationAccessResponse) ProtoMessage() {}
+
+func (x *GetInstallationAccessResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetInstallationAccessResponse.ProtoReflect.Descriptor instead.
+func (*GetInstallationAccessResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *GetInstallationAccessResponse) GetAccountType() string {
+	if x != nil {
+		return x.AccountType
+	}
+	return ""
+}
+
+func (x *GetInstallationAccessResponse) GetRepositorySelection() string {
+	if x != nil {
+		return x.RepositorySelection
+	}
+	return ""
+}
+
+func (x *GetInstallationAccessResponse) GetPermissions() map[string]string {
+	if x != nil {
+		return x.Permissions
+	}
+	return nil
+}
+
+type EnsurePullRequestBranchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// account_id is the account the project's GitHub binding belongs to.
+	AccountId         string `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	ProjectId         string `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	PullRequestNumber int32  `protobuf:"varint,3,opt,name=pull_request_number,json=pullRequestNumber,proto3" json:"pull_request_number,omitempty"`
+	// expires_at_unix is when the branch should expire, in Unix seconds.
+	ExpiresAtUnix int64 `protobuf:"varint,4,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnsurePullRequestBranchRequest) Reset() {
+	*x = EnsurePullRequestBranchRequest{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnsurePullRequestBranchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnsurePullRequestBranchRequest) ProtoMessage() {}
+
+func (x *EnsurePullRequestBranchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnsurePullRequestBranchRequest.ProtoReflect.Descriptor instead.
+func (*EnsurePullRequestBranchRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *EnsurePullRequestBranchRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *EnsurePullRequestBranchRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *EnsurePullRequestBranchRequest) GetPullRequestNumber() int32 {
+	if x != nil {
+		return x.PullRequestNumber
+	}
+	return 0
+}
+
+func (x *EnsurePullRequestBranchRequest) GetExpiresAtUnix() int64 {
+	if x != nil {
+		return x.ExpiresAtUnix
+	}
+	return 0
+}
+
+type EnsurePullRequestBranchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ready is true when the pull request's branch exists; its builds deploy
+	// into scope `environment`.
+	Ready       bool   `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
+	Environment string `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	// created is true when this call made the branch.
+	Created bool `protobuf:"varint,3,opt,name=created,proto3" json:"created,omitempty"`
+	// fallback_reason, when ready is false, says why the pull request gets an
+	// app preview instead. It is written for the pull request's check run.
+	FallbackReason string `protobuf:"bytes,4,opt,name=fallback_reason,json=fallbackReason,proto3" json:"fallback_reason,omitempty"`
+	// workloads are the branch's workloads with their stable URLs.
+	Workloads     []*PullRequestBranchWorkload `protobuf:"bytes,5,rep,name=workloads,proto3" json:"workloads,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnsurePullRequestBranchResponse) Reset() {
+	*x = EnsurePullRequestBranchResponse{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnsurePullRequestBranchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnsurePullRequestBranchResponse) ProtoMessage() {}
+
+func (x *EnsurePullRequestBranchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnsurePullRequestBranchResponse.ProtoReflect.Descriptor instead.
+func (*EnsurePullRequestBranchResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *EnsurePullRequestBranchResponse) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *EnsurePullRequestBranchResponse) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *EnsurePullRequestBranchResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+func (x *EnsurePullRequestBranchResponse) GetFallbackReason() string {
+	if x != nil {
+		return x.FallbackReason
+	}
+	return ""
+}
+
+func (x *EnsurePullRequestBranchResponse) GetWorkloads() []*PullRequestBranchWorkload {
+	if x != nil {
+		return x.Workloads
+	}
+	return nil
+}
+
+type PullRequestBranchWorkload struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	Workload      string                 `protobuf:"bytes,2,opt,name=workload,proto3" json:"workload,omitempty"`
+	Url           string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PullRequestBranchWorkload) Reset() {
+	*x = PullRequestBranchWorkload{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullRequestBranchWorkload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullRequestBranchWorkload) ProtoMessage() {}
+
+func (x *PullRequestBranchWorkload) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullRequestBranchWorkload.ProtoReflect.Descriptor instead.
+func (*PullRequestBranchWorkload) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *PullRequestBranchWorkload) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *PullRequestBranchWorkload) GetWorkload() string {
+	if x != nil {
+		return x.Workload
+	}
+	return ""
+}
+
+func (x *PullRequestBranchWorkload) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+type ClosePullRequestBranchRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	AccountId         string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	ProjectId         string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	PullRequestNumber int32                  `protobuf:"varint,3,opt,name=pull_request_number,json=pullRequestNumber,proto3" json:"pull_request_number,omitempty"`
+	ExpiresAtUnix     int64                  `protobuf:"varint,4,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ClosePullRequestBranchRequest) Reset() {
+	*x = ClosePullRequestBranchRequest{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClosePullRequestBranchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClosePullRequestBranchRequest) ProtoMessage() {}
+
+func (x *ClosePullRequestBranchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClosePullRequestBranchRequest.ProtoReflect.Descriptor instead.
+func (*ClosePullRequestBranchRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *ClosePullRequestBranchRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *ClosePullRequestBranchRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ClosePullRequestBranchRequest) GetPullRequestNumber() int32 {
+	if x != nil {
+		return x.PullRequestNumber
+	}
+	return 0
+}
+
+func (x *ClosePullRequestBranchRequest) GetExpiresAtUnix() int64 {
+	if x != nil {
+		return x.ExpiresAtUnix
+	}
+	return 0
+}
+
+type ClosePullRequestBranchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Closed        bool                   `protobuf:"varint,1,opt,name=closed,proto3" json:"closed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClosePullRequestBranchResponse) Reset() {
+	*x = ClosePullRequestBranchResponse{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClosePullRequestBranchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClosePullRequestBranchResponse) ProtoMessage() {}
+
+func (x *ClosePullRequestBranchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClosePullRequestBranchResponse.ProtoReflect.Descriptor instead.
+func (*ClosePullRequestBranchResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *ClosePullRequestBranchResponse) GetClosed() bool {
+	if x != nil {
+		return x.Closed
+	}
+	return false
+}
+
+type WritePostgresMigrationCheckRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AccountId      string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	InstallationId int64                  `protobuf:"varint,2,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
+	RepoFullName   string                 `protobuf:"bytes,3,opt,name=repo_full_name,json=repoFullName,proto3" json:"repo_full_name,omitempty"`
+	RepoId         int64                  `protobuf:"varint,4,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
+	PrNumber       int64                  `protobuf:"varint,5,opt,name=pr_number,json=prNumber,proto3" json:"pr_number,omitempty"`
+	BaseBranch     string                 `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	BaseSha        string                 `protobuf:"bytes,7,opt,name=base_sha,json=baseSha,proto3" json:"base_sha,omitempty"`
+	HeadSha        string                 `protobuf:"bytes,8,opt,name=head_sha,json=headSha,proto3" json:"head_sha,omitempty"`
+	BindingId      string                 `protobuf:"bytes,9,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	AppSlug        string                 `protobuf:"bytes,10,opt,name=app_slug,json=appSlug,proto3" json:"app_slug,omitempty"`
+	Status         string                 `protobuf:"bytes,11,opt,name=status,proto3" json:"status,omitempty"`
+	Code           string                 `protobuf:"bytes,12,opt,name=code,proto3" json:"code,omitempty"`
+	RunId          string                 `protobuf:"bytes,13,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *WritePostgresMigrationCheckRequest) Reset() {
+	*x = WritePostgresMigrationCheckRequest{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WritePostgresMigrationCheckRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WritePostgresMigrationCheckRequest) ProtoMessage() {}
+
+func (x *WritePostgresMigrationCheckRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WritePostgresMigrationCheckRequest.ProtoReflect.Descriptor instead.
+func (*WritePostgresMigrationCheckRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetInstallationId() int64 {
+	if x != nil {
+		return x.InstallationId
+	}
+	return 0
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetRepoFullName() string {
+	if x != nil {
+		return x.RepoFullName
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetRepoId() int64 {
+	if x != nil {
+		return x.RepoId
+	}
+	return 0
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetPrNumber() int64 {
+	if x != nil {
+		return x.PrNumber
+	}
+	return 0
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetBaseBranch() string {
+	if x != nil {
+		return x.BaseBranch
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetBaseSha() string {
+	if x != nil {
+		return x.BaseSha
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetHeadSha() string {
+	if x != nil {
+		return x.HeadSha
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetBindingId() string {
+	if x != nil {
+		return x.BindingId
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetAppSlug() string {
+	if x != nil {
+		return x.AppSlug
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+type WritePostgresMigrationCheckResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WritePostgresMigrationCheckResponse) Reset() {
+	*x = WritePostgresMigrationCheckResponse{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WritePostgresMigrationCheckResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WritePostgresMigrationCheckResponse) ProtoMessage() {}
+
+func (x *WritePostgresMigrationCheckResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WritePostgresMigrationCheckResponse.ProtoReflect.Descriptor instead.
+func (*WritePostgresMigrationCheckResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{63}
 }
 
 var File_onebox_faas_githubd_v1_githubd_proto protoreflect.FileDescriptor
@@ -4051,7 +4767,7 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x05phase\x18\x03 \x01(\x0e2\".onebox.faas.githubd.v1.CheckPhaseR\x05phase\x12\x19\n" +
 	"\blogs_url\x18\x04 \x01(\tR\alogsUrl\x12\x18\n" +
 	"\asummary\x18\x05 \x01(\tR\asummary\"\x14\n" +
-	"\x12WriteCheckResponse\"\x96\x05\n" +
+	"\x12WriteCheckResponse\"\xcf\a\n" +
 	"\x13EnqueueBuildRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -4077,7 +4793,13 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x10deployment_scope\x18\x0f \x01(\tR\x0fdeploymentScope\x12\x10\n" +
 	"\x03tag\x18\x10 \x01(\tR\x03tag\x12*\n" +
 	"\x11github_source_ref\x18\x11 \x01(\tR\x0fgithubSourceRef\x124\n" +
-	"\x16github_installation_id\x18\x12 \x01(\x03R\x14githubInstallationId\"m\n" +
+	"\x16github_installation_id\x18\x12 \x01(\x03R\x14githubInstallationId\x12\x84\x01\n" +
+	"\x19compose_service_addresses\x18\x13 \x03(\v2H.onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntryR\x17composeServiceAddresses\x12-\n" +
+	"\x12environment_branch\x18\x14 \x01(\bR\x11environmentBranch\x125\n" +
+	"\x17project_deploy_group_id\x18\x15 \x01(\tR\x14projectDeployGroupId\x1aJ\n" +
+	"\x1cComposeServiceAddressesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"m\n" +
 	"\x14EnqueueBuildResponse\x12\x19\n" +
 	"\bbuild_id\x18\x01 \x01(\tR\abuildId\x12#\n" +
 	"\rdeployment_id\x18\x02 \x01(\tR\fdeploymentId\x12\x15\n" +
@@ -4096,7 +4818,11 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\x12$\n" +
 	"\x0erepo_full_name\x18\x03 \x01(\tR\frepoFullName\x12\x10\n" +
 	"\x03ref\x18\x04 \x01(\tR\x03ref\x12*\n" +
-	"\x11max_archive_bytes\x18\x05 \x01(\x03R\x0fmaxArchiveBytes\"\x9f\x01\n" +
+	"\x11max_archive_bytes\x18\x05 \x01(\x03R\x0fmaxArchiveBytes\"\x82\x01\n" +
+	"\x1cStreamPublicSourceRefRequest\x12$\n" +
+	"\x0erepo_full_name\x18\x01 \x01(\tR\frepoFullName\x12\x10\n" +
+	"\x03ref\x18\x02 \x01(\tR\x03ref\x12*\n" +
+	"\x11max_archive_bytes\x18\x03 \x01(\x03R\x0fmaxArchiveBytes\"\x9f\x01\n" +
 	"\x14StreamSourceRefChunk\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\x12%\n" +
@@ -4208,7 +4934,63 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	" \x01(\tR\x10checkedAtRfc3339\x122\n" +
 	"\x15required_review_count\x18\v \x01(\x03R\x13requiredReviewCount\"G\n" +
 	" GetReviewedMergeEvidenceResponse\x12#\n" +
-	"\revidence_json\x18\x01 \x01(\fR\fevidenceJson*b\n" +
+	"\revidence_json\x18\x01 \x01(\fR\fevidenceJson\"f\n" +
+	"\x1cGetInstallationAccessRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
+	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\"\x9f\x02\n" +
+	"\x1dGetInstallationAccessResponse\x12!\n" +
+	"\faccount_type\x18\x01 \x01(\tR\vaccountType\x121\n" +
+	"\x14repository_selection\x18\x02 \x01(\tR\x13repositorySelection\x12h\n" +
+	"\vpermissions\x18\x03 \x03(\v2F.onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntryR\vpermissions\x1a>\n" +
+	"\x10PermissionsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb6\x01\n" +
+	"\x1eEnsurePullRequestBranchRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12.\n" +
+	"\x13pull_request_number\x18\x03 \x01(\x05R\x11pullRequestNumber\x12&\n" +
+	"\x0fexpires_at_unix\x18\x04 \x01(\x03R\rexpiresAtUnix\"\xed\x01\n" +
+	"\x1fEnsurePullRequestBranchResponse\x12\x14\n" +
+	"\x05ready\x18\x01 \x01(\bR\x05ready\x12 \n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x18\n" +
+	"\acreated\x18\x03 \x01(\bR\acreated\x12'\n" +
+	"\x0ffallback_reason\x18\x04 \x01(\tR\x0efallbackReason\x12O\n" +
+	"\tworkloads\x18\x05 \x03(\v21.onebox.faas.githubd.v1.PullRequestBranchWorkloadR\tworkloads\"`\n" +
+	"\x19PullRequestBranchWorkload\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x1a\n" +
+	"\bworkload\x18\x02 \x01(\tR\bworkload\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\xb5\x01\n" +
+	"\x1dClosePullRequestBranchRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12.\n" +
+	"\x13pull_request_number\x18\x03 \x01(\x05R\x11pullRequestNumber\x12&\n" +
+	"\x0fexpires_at_unix\x18\x04 \x01(\x03R\rexpiresAtUnix\"8\n" +
+	"\x1eClosePullRequestBranchResponse\x12\x16\n" +
+	"\x06closed\x18\x01 \x01(\bR\x06closed\"\x9c\x03\n" +
+	"\"WritePostgresMigrationCheckRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
+	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\x12$\n" +
+	"\x0erepo_full_name\x18\x03 \x01(\tR\frepoFullName\x12\x17\n" +
+	"\arepo_id\x18\x04 \x01(\x03R\x06repoId\x12\x1b\n" +
+	"\tpr_number\x18\x05 \x01(\x03R\bprNumber\x12\x1f\n" +
+	"\vbase_branch\x18\x06 \x01(\tR\n" +
+	"baseBranch\x12\x19\n" +
+	"\bbase_sha\x18\a \x01(\tR\abaseSha\x12\x19\n" +
+	"\bhead_sha\x18\b \x01(\tR\aheadSha\x12\x1d\n" +
+	"\n" +
+	"binding_id\x18\t \x01(\tR\tbindingId\x12\x19\n" +
+	"\bapp_slug\x18\n" +
+	" \x01(\tR\aappSlug\x12\x16\n" +
+	"\x06status\x18\v \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\f \x01(\tR\x04code\x12\x15\n" +
+	"\x06run_id\x18\r \x01(\tR\x05runId\"%\n" +
+	"#WritePostgresMigrationCheckResponse*b\n" +
 	"\fInstallState\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rNOT_INSTALLED\x10\x01\x12\x0e\n" +
@@ -4228,7 +5010,7 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x15EnqueueBuildEventKind\x12\x1a\n" +
 	"\x16EVENT_KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fEVENT_KIND_PUSH\x10\x01\x12\x1b\n" +
-	"\x17EVENT_KIND_PULL_REQUEST\x10\x022\x94\x18\n" +
+	"\x17EVENT_KIND_PULL_REQUEST\x10\x022\xca\x1d\n" +
 	"\aGithubd\x12r\n" +
 	"\x0fGetInstallState\x12..onebox.faas.githubd.v1.GetInstallStateRequest\x1a/.onebox.faas.githubd.v1.GetInstallStateResponse\x12x\n" +
 	"\x11ExchangeOAuthCode\x120.onebox.faas.githubd.v1.ExchangeOAuthCodeRequest\x1a1.onebox.faas.githubd.v1.ExchangeOAuthCodeResponse\x12\x81\x01\n" +
@@ -4242,11 +5024,14 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\n" +
 	"WriteCheck\x12).onebox.faas.githubd.v1.WriteCheckRequest\x1a*.onebox.faas.githubd.v1.WriteCheckResponse\x12{\n" +
 	"\x12VerifyInstallation\x121.onebox.faas.githubd.v1.VerifyInstallationRequest\x1a2.onebox.faas.githubd.v1.VerifyInstallationResponse\x12\x84\x01\n" +
+	"\x15GetInstallationAccess\x124.onebox.faas.githubd.v1.GetInstallationAccessRequest\x1a5.onebox.faas.githubd.v1.GetInstallationAccessResponse\x12\x84\x01\n" +
 	"\x15MintInstallationToken\x124.onebox.faas.githubd.v1.MintInstallationTokenRequest\x1a5.onebox.faas.githubd.v1.MintInstallationTokenResponse\x12q\n" +
-	"\x0fStreamSourceRef\x12..onebox.faas.githubd.v1.StreamSourceRefRequest\x1a,.onebox.faas.githubd.v1.StreamSourceRefChunk0\x01\x12l\n" +
+	"\x0fStreamSourceRef\x12..onebox.faas.githubd.v1.StreamSourceRefRequest\x1a,.onebox.faas.githubd.v1.StreamSourceRefChunk0\x01\x12}\n" +
+	"\x15StreamPublicSourceRef\x124.onebox.faas.githubd.v1.StreamPublicSourceRefRequest\x1a,.onebox.faas.githubd.v1.StreamSourceRefChunk0\x01\x12l\n" +
 	"\rGetBranchHead\x12,.onebox.faas.githubd.v1.GetBranchHeadRequest\x1a-.onebox.faas.githubd.v1.GetBranchHeadResponse\x12\x90\x01\n" +
 	"\x19GetInstallationRepository\x128.onebox.faas.githubd.v1.GetInstallationRepositoryRequest\x1a9.onebox.faas.githubd.v1.GetInstallationRepositoryResponse\x12u\n" +
-	"\x10GetCIPullRequest\x12/.onebox.faas.githubd.v1.GetCIPullRequestRequest\x1a0.onebox.faas.githubd.v1.GetCIPullRequestResponse\x12x\n" +
+	"\x10GetCIPullRequest\x12/.onebox.faas.githubd.v1.GetCIPullRequestRequest\x1a0.onebox.faas.githubd.v1.GetCIPullRequestResponse\x12\x96\x01\n" +
+	"\x1bWritePostgresMigrationCheck\x12:.onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest\x1a;.onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse\x12x\n" +
 	"\x11GetCIChangedFiles\x120.onebox.faas.githubd.v1.GetCIChangedFilesRequest\x1a1.onebox.faas.githubd.v1.GetCIChangedFilesResponse\x12\x93\x01\n" +
 	"\x1aGetProtectedBranchEvidence\x129.onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest\x1a:.onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse\x12\x8f\x01\n" +
 	"\x18GetReviewedMergeEvidence\x129.onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest\x1a8.onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse\x12\x87\x01\n" +
@@ -4255,7 +5040,9 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x10RetryCheckUpdate\x12/.onebox.faas.githubd.v1.RetryCheckUpdateRequest\x1a1.onebox.faas.githubd.v1.RetryRecoveryItemResponse\x12u\n" +
 	"\x10RetryAppActivity\x12/.onebox.faas.githubd.v1.RetryAppActivityRequest\x1a0.onebox.faas.githubd.v1.RetryAppActivityResponse\x12{\n" +
 	"\x12UpsertIssueComment\x121.onebox.faas.githubd.v1.UpsertIssueCommentRequest\x1a2.onebox.faas.githubd.v1.UpsertIssueCommentResponse\x12{\n" +
-	"\x12PublishGitHubEvent\x121.onebox.faas.githubd.v1.PublishGitHubEventRequest\x1a2.onebox.faas.githubd.v1.PublishGitHubEventResponseBHZFgithub.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1;githubdpbb\x06proto3"
+	"\x12PublishGitHubEvent\x121.onebox.faas.githubd.v1.PublishGitHubEventRequest\x1a2.onebox.faas.githubd.v1.PublishGitHubEventResponse\x12\x8a\x01\n" +
+	"\x17EnsurePullRequestBranch\x126.onebox.faas.githubd.v1.EnsurePullRequestBranchRequest\x1a7.onebox.faas.githubd.v1.EnsurePullRequestBranchResponse\x12\x87\x01\n" +
+	"\x16ClosePullRequestBranch\x125.onebox.faas.githubd.v1.ClosePullRequestBranchRequest\x1a6.onebox.faas.githubd.v1.ClosePullRequestBranchResponseBHZFgithub.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1;githubdpbb\x06proto3"
 
 var (
 	file_onebox_faas_githubd_v1_githubd_proto_rawDescOnce sync.Once
@@ -4270,65 +5057,77 @@ func file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP() []byte {
 }
 
 var file_onebox_faas_githubd_v1_githubd_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_onebox_faas_githubd_v1_githubd_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
+var file_onebox_faas_githubd_v1_githubd_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
 var file_onebox_faas_githubd_v1_githubd_proto_goTypes = []any{
-	(InstallState)(0),                          // 0: onebox.faas.githubd.v1.InstallState
-	(CheckPhase)(0),                            // 1: onebox.faas.githubd.v1.CheckPhase
-	(EnqueueBuildEventKind)(0),                 // 2: onebox.faas.githubd.v1.EnqueueBuildEventKind
-	(*ListRecoveryQueueItemsRequest)(nil),      // 3: onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
-	(*WebhookDeliveryRecord)(nil),              // 4: onebox.faas.githubd.v1.WebhookDeliveryRecord
-	(*CheckUpdateRecord)(nil),                  // 5: onebox.faas.githubd.v1.CheckUpdateRecord
-	(*ListRecoveryQueueItemsResponse)(nil),     // 6: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
-	(*RetryWebhookDeliveryRequest)(nil),        // 7: onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
-	(*RetryCheckUpdateRequest)(nil),            // 8: onebox.faas.githubd.v1.RetryCheckUpdateRequest
-	(*RetryRecoveryItemResponse)(nil),          // 9: onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	(*GetAppActivityRequest)(nil),              // 10: onebox.faas.githubd.v1.GetAppActivityRequest
-	(*WebhookActivity)(nil),                    // 11: onebox.faas.githubd.v1.WebhookActivity
-	(*CheckActivity)(nil),                      // 12: onebox.faas.githubd.v1.CheckActivity
-	(*GetAppActivityResponse)(nil),             // 13: onebox.faas.githubd.v1.GetAppActivityResponse
-	(*RetryAppActivityRequest)(nil),            // 14: onebox.faas.githubd.v1.RetryAppActivityRequest
-	(*RetryAppActivityResponse)(nil),           // 15: onebox.faas.githubd.v1.RetryAppActivityResponse
-	(*VerifyInstallationRequest)(nil),          // 16: onebox.faas.githubd.v1.VerifyInstallationRequest
-	(*VerifyInstallationResponse)(nil),         // 17: onebox.faas.githubd.v1.VerifyInstallationResponse
-	(*GetInstallStateRequest)(nil),             // 18: onebox.faas.githubd.v1.GetInstallStateRequest
-	(*GetInstallStateResponse)(nil),            // 19: onebox.faas.githubd.v1.GetInstallStateResponse
-	(*ExchangeOAuthCodeRequest)(nil),           // 20: onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
-	(*ExchangeOAuthCodeResponse)(nil),          // 21: onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
-	(*Repo)(nil),                               // 22: onebox.faas.githubd.v1.Repo
-	(*ListInstallableReposRequest)(nil),        // 23: onebox.faas.githubd.v1.ListInstallableReposRequest
-	(*ListInstallableReposResponse)(nil),       // 24: onebox.faas.githubd.v1.ListInstallableReposResponse
-	(*BindAppRepoRequest)(nil),                 // 25: onebox.faas.githubd.v1.BindAppRepoRequest
-	(*BindAppRepoResponse)(nil),                // 26: onebox.faas.githubd.v1.BindAppRepoResponse
-	(*UnbindAppRepoRequest)(nil),               // 27: onebox.faas.githubd.v1.UnbindAppRepoRequest
-	(*UnbindAppRepoResponse)(nil),              // 28: onebox.faas.githubd.v1.UnbindAppRepoResponse
-	(*GetAppBindingRequest)(nil),               // 29: onebox.faas.githubd.v1.GetAppBindingRequest
-	(*GetAppBindingResponse)(nil),              // 30: onebox.faas.githubd.v1.GetAppBindingResponse
-	(*CreateDeploymentFromPushRequest)(nil),    // 31: onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
-	(*CreateDeploymentFromPushResponse)(nil),   // 32: onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
-	(*WriteCheckRequest)(nil),                  // 33: onebox.faas.githubd.v1.WriteCheckRequest
-	(*WriteCheckResponse)(nil),                 // 34: onebox.faas.githubd.v1.WriteCheckResponse
-	(*EnqueueBuildRequest)(nil),                // 35: onebox.faas.githubd.v1.EnqueueBuildRequest
-	(*EnqueueBuildResponse)(nil),               // 36: onebox.faas.githubd.v1.EnqueueBuildResponse
-	(*MintInstallationTokenRequest)(nil),       // 37: onebox.faas.githubd.v1.MintInstallationTokenRequest
-	(*MintInstallationTokenResponse)(nil),      // 38: onebox.faas.githubd.v1.MintInstallationTokenResponse
-	(*StreamSourceRefRequest)(nil),             // 39: onebox.faas.githubd.v1.StreamSourceRefRequest
-	(*StreamSourceRefChunk)(nil),               // 40: onebox.faas.githubd.v1.StreamSourceRefChunk
-	(*GetBranchHeadRequest)(nil),               // 41: onebox.faas.githubd.v1.GetBranchHeadRequest
-	(*GetBranchHeadResponse)(nil),              // 42: onebox.faas.githubd.v1.GetBranchHeadResponse
-	(*GetInstallationRepositoryRequest)(nil),   // 43: onebox.faas.githubd.v1.GetInstallationRepositoryRequest
-	(*GetInstallationRepositoryResponse)(nil),  // 44: onebox.faas.githubd.v1.GetInstallationRepositoryResponse
-	(*GetCIPullRequestRequest)(nil),            // 45: onebox.faas.githubd.v1.GetCIPullRequestRequest
-	(*GetCIPullRequestResponse)(nil),           // 46: onebox.faas.githubd.v1.GetCIPullRequestResponse
-	(*GetCIChangedFilesRequest)(nil),           // 47: onebox.faas.githubd.v1.GetCIChangedFilesRequest
-	(*CIChangedFile)(nil),                      // 48: onebox.faas.githubd.v1.CIChangedFile
-	(*GetCIChangedFilesResponse)(nil),          // 49: onebox.faas.githubd.v1.GetCIChangedFilesResponse
-	(*UpsertIssueCommentRequest)(nil),          // 50: onebox.faas.githubd.v1.UpsertIssueCommentRequest
-	(*UpsertIssueCommentResponse)(nil),         // 51: onebox.faas.githubd.v1.UpsertIssueCommentResponse
-	(*PublishGitHubEventRequest)(nil),          // 52: onebox.faas.githubd.v1.PublishGitHubEventRequest
-	(*PublishGitHubEventResponse)(nil),         // 53: onebox.faas.githubd.v1.PublishGitHubEventResponse
-	(*GetProtectedBranchEvidenceRequest)(nil),  // 54: onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	(*GetProtectedBranchEvidenceResponse)(nil), // 55: onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
-	(*GetReviewedMergeEvidenceResponse)(nil),   // 56: onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	(InstallState)(0),                           // 0: onebox.faas.githubd.v1.InstallState
+	(CheckPhase)(0),                             // 1: onebox.faas.githubd.v1.CheckPhase
+	(EnqueueBuildEventKind)(0),                  // 2: onebox.faas.githubd.v1.EnqueueBuildEventKind
+	(*ListRecoveryQueueItemsRequest)(nil),       // 3: onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
+	(*WebhookDeliveryRecord)(nil),               // 4: onebox.faas.githubd.v1.WebhookDeliveryRecord
+	(*CheckUpdateRecord)(nil),                   // 5: onebox.faas.githubd.v1.CheckUpdateRecord
+	(*ListRecoveryQueueItemsResponse)(nil),      // 6: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
+	(*RetryWebhookDeliveryRequest)(nil),         // 7: onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
+	(*RetryCheckUpdateRequest)(nil),             // 8: onebox.faas.githubd.v1.RetryCheckUpdateRequest
+	(*RetryRecoveryItemResponse)(nil),           // 9: onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	(*GetAppActivityRequest)(nil),               // 10: onebox.faas.githubd.v1.GetAppActivityRequest
+	(*WebhookActivity)(nil),                     // 11: onebox.faas.githubd.v1.WebhookActivity
+	(*CheckActivity)(nil),                       // 12: onebox.faas.githubd.v1.CheckActivity
+	(*GetAppActivityResponse)(nil),              // 13: onebox.faas.githubd.v1.GetAppActivityResponse
+	(*RetryAppActivityRequest)(nil),             // 14: onebox.faas.githubd.v1.RetryAppActivityRequest
+	(*RetryAppActivityResponse)(nil),            // 15: onebox.faas.githubd.v1.RetryAppActivityResponse
+	(*VerifyInstallationRequest)(nil),           // 16: onebox.faas.githubd.v1.VerifyInstallationRequest
+	(*VerifyInstallationResponse)(nil),          // 17: onebox.faas.githubd.v1.VerifyInstallationResponse
+	(*GetInstallStateRequest)(nil),              // 18: onebox.faas.githubd.v1.GetInstallStateRequest
+	(*GetInstallStateResponse)(nil),             // 19: onebox.faas.githubd.v1.GetInstallStateResponse
+	(*ExchangeOAuthCodeRequest)(nil),            // 20: onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
+	(*ExchangeOAuthCodeResponse)(nil),           // 21: onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
+	(*Repo)(nil),                                // 22: onebox.faas.githubd.v1.Repo
+	(*ListInstallableReposRequest)(nil),         // 23: onebox.faas.githubd.v1.ListInstallableReposRequest
+	(*ListInstallableReposResponse)(nil),        // 24: onebox.faas.githubd.v1.ListInstallableReposResponse
+	(*BindAppRepoRequest)(nil),                  // 25: onebox.faas.githubd.v1.BindAppRepoRequest
+	(*BindAppRepoResponse)(nil),                 // 26: onebox.faas.githubd.v1.BindAppRepoResponse
+	(*UnbindAppRepoRequest)(nil),                // 27: onebox.faas.githubd.v1.UnbindAppRepoRequest
+	(*UnbindAppRepoResponse)(nil),               // 28: onebox.faas.githubd.v1.UnbindAppRepoResponse
+	(*GetAppBindingRequest)(nil),                // 29: onebox.faas.githubd.v1.GetAppBindingRequest
+	(*GetAppBindingResponse)(nil),               // 30: onebox.faas.githubd.v1.GetAppBindingResponse
+	(*CreateDeploymentFromPushRequest)(nil),     // 31: onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
+	(*CreateDeploymentFromPushResponse)(nil),    // 32: onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
+	(*WriteCheckRequest)(nil),                   // 33: onebox.faas.githubd.v1.WriteCheckRequest
+	(*WriteCheckResponse)(nil),                  // 34: onebox.faas.githubd.v1.WriteCheckResponse
+	(*EnqueueBuildRequest)(nil),                 // 35: onebox.faas.githubd.v1.EnqueueBuildRequest
+	(*EnqueueBuildResponse)(nil),                // 36: onebox.faas.githubd.v1.EnqueueBuildResponse
+	(*MintInstallationTokenRequest)(nil),        // 37: onebox.faas.githubd.v1.MintInstallationTokenRequest
+	(*MintInstallationTokenResponse)(nil),       // 38: onebox.faas.githubd.v1.MintInstallationTokenResponse
+	(*StreamSourceRefRequest)(nil),              // 39: onebox.faas.githubd.v1.StreamSourceRefRequest
+	(*StreamPublicSourceRefRequest)(nil),        // 40: onebox.faas.githubd.v1.StreamPublicSourceRefRequest
+	(*StreamSourceRefChunk)(nil),                // 41: onebox.faas.githubd.v1.StreamSourceRefChunk
+	(*GetBranchHeadRequest)(nil),                // 42: onebox.faas.githubd.v1.GetBranchHeadRequest
+	(*GetBranchHeadResponse)(nil),               // 43: onebox.faas.githubd.v1.GetBranchHeadResponse
+	(*GetInstallationRepositoryRequest)(nil),    // 44: onebox.faas.githubd.v1.GetInstallationRepositoryRequest
+	(*GetInstallationRepositoryResponse)(nil),   // 45: onebox.faas.githubd.v1.GetInstallationRepositoryResponse
+	(*GetCIPullRequestRequest)(nil),             // 46: onebox.faas.githubd.v1.GetCIPullRequestRequest
+	(*GetCIPullRequestResponse)(nil),            // 47: onebox.faas.githubd.v1.GetCIPullRequestResponse
+	(*GetCIChangedFilesRequest)(nil),            // 48: onebox.faas.githubd.v1.GetCIChangedFilesRequest
+	(*CIChangedFile)(nil),                       // 49: onebox.faas.githubd.v1.CIChangedFile
+	(*GetCIChangedFilesResponse)(nil),           // 50: onebox.faas.githubd.v1.GetCIChangedFilesResponse
+	(*UpsertIssueCommentRequest)(nil),           // 51: onebox.faas.githubd.v1.UpsertIssueCommentRequest
+	(*UpsertIssueCommentResponse)(nil),          // 52: onebox.faas.githubd.v1.UpsertIssueCommentResponse
+	(*PublishGitHubEventRequest)(nil),           // 53: onebox.faas.githubd.v1.PublishGitHubEventRequest
+	(*PublishGitHubEventResponse)(nil),          // 54: onebox.faas.githubd.v1.PublishGitHubEventResponse
+	(*GetProtectedBranchEvidenceRequest)(nil),   // 55: onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	(*GetProtectedBranchEvidenceResponse)(nil),  // 56: onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
+	(*GetReviewedMergeEvidenceResponse)(nil),    // 57: onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	(*GetInstallationAccessRequest)(nil),        // 58: onebox.faas.githubd.v1.GetInstallationAccessRequest
+	(*GetInstallationAccessResponse)(nil),       // 59: onebox.faas.githubd.v1.GetInstallationAccessResponse
+	(*EnsurePullRequestBranchRequest)(nil),      // 60: onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
+	(*EnsurePullRequestBranchResponse)(nil),     // 61: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
+	(*PullRequestBranchWorkload)(nil),           // 62: onebox.faas.githubd.v1.PullRequestBranchWorkload
+	(*ClosePullRequestBranchRequest)(nil),       // 63: onebox.faas.githubd.v1.ClosePullRequestBranchRequest
+	(*ClosePullRequestBranchResponse)(nil),      // 64: onebox.faas.githubd.v1.ClosePullRequestBranchResponse
+	(*WritePostgresMigrationCheckRequest)(nil),  // 65: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
+	(*WritePostgresMigrationCheckResponse)(nil), // 66: onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
+	nil, // 67: onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
+	nil, // 68: onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
 }
 var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	4,  // 0: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse.deliveries:type_name -> onebox.faas.githubd.v1.WebhookDeliveryRecord
@@ -4339,62 +5138,75 @@ var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	22, // 5: onebox.faas.githubd.v1.ListInstallableReposResponse.repos:type_name -> onebox.faas.githubd.v1.Repo
 	1,  // 6: onebox.faas.githubd.v1.WriteCheckRequest.phase:type_name -> onebox.faas.githubd.v1.CheckPhase
 	2,  // 7: onebox.faas.githubd.v1.EnqueueBuildRequest.event_kind:type_name -> onebox.faas.githubd.v1.EnqueueBuildEventKind
-	48, // 8: onebox.faas.githubd.v1.GetCIChangedFilesResponse.files:type_name -> onebox.faas.githubd.v1.CIChangedFile
-	18, // 9: onebox.faas.githubd.v1.Githubd.GetInstallState:input_type -> onebox.faas.githubd.v1.GetInstallStateRequest
-	20, // 10: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:input_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
-	23, // 11: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:input_type -> onebox.faas.githubd.v1.ListInstallableReposRequest
-	25, // 12: onebox.faas.githubd.v1.Githubd.BindAppRepo:input_type -> onebox.faas.githubd.v1.BindAppRepoRequest
-	27, // 13: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:input_type -> onebox.faas.githubd.v1.UnbindAppRepoRequest
-	29, // 14: onebox.faas.githubd.v1.Githubd.GetAppBinding:input_type -> onebox.faas.githubd.v1.GetAppBindingRequest
-	10, // 15: onebox.faas.githubd.v1.Githubd.GetAppActivity:input_type -> onebox.faas.githubd.v1.GetAppActivityRequest
-	31, // 16: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:input_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
-	35, // 17: onebox.faas.githubd.v1.Githubd.EnqueueBuild:input_type -> onebox.faas.githubd.v1.EnqueueBuildRequest
-	33, // 18: onebox.faas.githubd.v1.Githubd.WriteCheck:input_type -> onebox.faas.githubd.v1.WriteCheckRequest
-	16, // 19: onebox.faas.githubd.v1.Githubd.VerifyInstallation:input_type -> onebox.faas.githubd.v1.VerifyInstallationRequest
-	37, // 20: onebox.faas.githubd.v1.Githubd.MintInstallationToken:input_type -> onebox.faas.githubd.v1.MintInstallationTokenRequest
-	39, // 21: onebox.faas.githubd.v1.Githubd.StreamSourceRef:input_type -> onebox.faas.githubd.v1.StreamSourceRefRequest
-	41, // 22: onebox.faas.githubd.v1.Githubd.GetBranchHead:input_type -> onebox.faas.githubd.v1.GetBranchHeadRequest
-	43, // 23: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:input_type -> onebox.faas.githubd.v1.GetInstallationRepositoryRequest
-	45, // 24: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:input_type -> onebox.faas.githubd.v1.GetCIPullRequestRequest
-	47, // 25: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:input_type -> onebox.faas.githubd.v1.GetCIChangedFilesRequest
-	54, // 26: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	54, // 27: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	3,  // 28: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:input_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
-	7,  // 29: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:input_type -> onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
-	8,  // 30: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:input_type -> onebox.faas.githubd.v1.RetryCheckUpdateRequest
-	14, // 31: onebox.faas.githubd.v1.Githubd.RetryAppActivity:input_type -> onebox.faas.githubd.v1.RetryAppActivityRequest
-	50, // 32: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:input_type -> onebox.faas.githubd.v1.UpsertIssueCommentRequest
-	52, // 33: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
-	19, // 34: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
-	21, // 35: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
-	24, // 36: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
-	26, // 37: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
-	28, // 38: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
-	30, // 39: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
-	13, // 40: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
-	32, // 41: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
-	36, // 42: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
-	34, // 43: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
-	17, // 44: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
-	38, // 45: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
-	40, // 46: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
-	42, // 47: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
-	44, // 48: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
-	46, // 49: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
-	49, // 50: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
-	55, // 51: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
-	56, // 52: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
-	6,  // 53: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
-	9,  // 54: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	9,  // 55: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	15, // 56: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
-	51, // 57: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
-	53, // 58: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
-	34, // [34:59] is the sub-list for method output_type
-	9,  // [9:34] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	67, // 8: onebox.faas.githubd.v1.EnqueueBuildRequest.compose_service_addresses:type_name -> onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
+	49, // 9: onebox.faas.githubd.v1.GetCIChangedFilesResponse.files:type_name -> onebox.faas.githubd.v1.CIChangedFile
+	68, // 10: onebox.faas.githubd.v1.GetInstallationAccessResponse.permissions:type_name -> onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
+	62, // 11: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse.workloads:type_name -> onebox.faas.githubd.v1.PullRequestBranchWorkload
+	18, // 12: onebox.faas.githubd.v1.Githubd.GetInstallState:input_type -> onebox.faas.githubd.v1.GetInstallStateRequest
+	20, // 13: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:input_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
+	23, // 14: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:input_type -> onebox.faas.githubd.v1.ListInstallableReposRequest
+	25, // 15: onebox.faas.githubd.v1.Githubd.BindAppRepo:input_type -> onebox.faas.githubd.v1.BindAppRepoRequest
+	27, // 16: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:input_type -> onebox.faas.githubd.v1.UnbindAppRepoRequest
+	29, // 17: onebox.faas.githubd.v1.Githubd.GetAppBinding:input_type -> onebox.faas.githubd.v1.GetAppBindingRequest
+	10, // 18: onebox.faas.githubd.v1.Githubd.GetAppActivity:input_type -> onebox.faas.githubd.v1.GetAppActivityRequest
+	31, // 19: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:input_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
+	35, // 20: onebox.faas.githubd.v1.Githubd.EnqueueBuild:input_type -> onebox.faas.githubd.v1.EnqueueBuildRequest
+	33, // 21: onebox.faas.githubd.v1.Githubd.WriteCheck:input_type -> onebox.faas.githubd.v1.WriteCheckRequest
+	16, // 22: onebox.faas.githubd.v1.Githubd.VerifyInstallation:input_type -> onebox.faas.githubd.v1.VerifyInstallationRequest
+	58, // 23: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:input_type -> onebox.faas.githubd.v1.GetInstallationAccessRequest
+	37, // 24: onebox.faas.githubd.v1.Githubd.MintInstallationToken:input_type -> onebox.faas.githubd.v1.MintInstallationTokenRequest
+	39, // 25: onebox.faas.githubd.v1.Githubd.StreamSourceRef:input_type -> onebox.faas.githubd.v1.StreamSourceRefRequest
+	40, // 26: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:input_type -> onebox.faas.githubd.v1.StreamPublicSourceRefRequest
+	42, // 27: onebox.faas.githubd.v1.Githubd.GetBranchHead:input_type -> onebox.faas.githubd.v1.GetBranchHeadRequest
+	44, // 28: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:input_type -> onebox.faas.githubd.v1.GetInstallationRepositoryRequest
+	46, // 29: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:input_type -> onebox.faas.githubd.v1.GetCIPullRequestRequest
+	65, // 30: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:input_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
+	48, // 31: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:input_type -> onebox.faas.githubd.v1.GetCIChangedFilesRequest
+	55, // 32: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	55, // 33: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	3,  // 34: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:input_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
+	7,  // 35: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:input_type -> onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
+	8,  // 36: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:input_type -> onebox.faas.githubd.v1.RetryCheckUpdateRequest
+	14, // 37: onebox.faas.githubd.v1.Githubd.RetryAppActivity:input_type -> onebox.faas.githubd.v1.RetryAppActivityRequest
+	51, // 38: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:input_type -> onebox.faas.githubd.v1.UpsertIssueCommentRequest
+	53, // 39: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
+	60, // 40: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:input_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
+	63, // 41: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:input_type -> onebox.faas.githubd.v1.ClosePullRequestBranchRequest
+	19, // 42: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
+	21, // 43: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
+	24, // 44: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
+	26, // 45: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
+	28, // 46: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
+	30, // 47: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
+	13, // 48: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
+	32, // 49: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
+	36, // 50: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
+	34, // 51: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
+	17, // 52: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
+	59, // 53: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:output_type -> onebox.faas.githubd.v1.GetInstallationAccessResponse
+	38, // 54: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
+	41, // 55: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
+	41, // 56: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
+	43, // 57: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
+	45, // 58: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
+	47, // 59: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
+	66, // 60: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:output_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
+	50, // 61: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
+	56, // 62: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
+	57, // 63: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	6,  // 64: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
+	9,  // 65: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	9,  // 66: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	15, // 67: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
+	52, // 68: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
+	54, // 69: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
+	61, // 70: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:output_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
+	64, // 71: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:output_type -> onebox.faas.githubd.v1.ClosePullRequestBranchResponse
+	42, // [42:72] is the sub-list for method output_type
+	12, // [12:42] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_onebox_faas_githubd_v1_githubd_proto_init() }
@@ -4402,14 +5214,14 @@ func file_onebox_faas_githubd_v1_githubd_proto_init() {
 	if File_onebox_faas_githubd_v1_githubd_proto != nil {
 		return
 	}
-	file_onebox_faas_githubd_v1_githubd_proto_msgTypes[43].OneofWrappers = []any{}
+	file_onebox_faas_githubd_v1_githubd_proto_msgTypes[44].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_githubd_v1_githubd_proto_rawDesc), len(file_onebox_faas_githubd_v1_githubd_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   54,
+			NumMessages:   66,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

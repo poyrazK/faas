@@ -26,7 +26,11 @@ type fakeHost struct {
 	window  *[2]time.Time
 	// hidden names apps the caller may no longer read.
 	hidden map[string]bool
+	// team is what TeamApps answers: teammates' organization apps.
+	team []state.App
 }
+
+func (h fakeHost) TeamApps(context.Context, state.Account) []state.App { return h.team }
 
 func (h fakeHost) LoadApp(w http.ResponseWriter, _ *http.Request, acct state.Account, slug string) (state.App, bool) {
 	app, err := h.store.AppBySlug(context.Background(), slug)
@@ -93,7 +97,7 @@ func (f fixture) setState(t *testing.T, to state.AlertState, at time.Time) {
 
 func (f fixture) fire(t *testing.T, at time.Time, payload string) {
 	t.Helper()
-	if _, won, err := f.store.ClaimAlertFire(context.Background(), f.rule.ID, f.rule.ID+at.String(), []byte(payload), 9.5, at); err != nil || !won {
+	if _, won, _, err := f.store.ClaimAlertFire(context.Background(), f.rule.ID, f.rule.ID+at.String(), []byte(payload), 9.5, at); err != nil || !won {
 		t.Fatalf("ClaimAlertFire = %v, %v", won, err)
 	}
 }
@@ -180,14 +184,14 @@ func TestDetailCarriesFiresLogContextAndChanges(t *testing.T) {
 	f := newFixture(t)
 	opened := f.now.Add(-20 * time.Minute)
 	f.fire(t, opened.Add(-time.Hour), `{"event":"alert.fired"}`) // an earlier episode's fire
-	f.setState(t, state.AlertStateFiring, opened)
+	f.setState(t, state.AlertStateOk, opened.Add(-30*time.Minute))
 	f.fire(t, opened, `{"event":"alert.fired"}`)
 	f.fire(t, opened.Add(10*time.Minute), `{"event":"alert.fired","log_context":{"window":"15m","errors":4}}`)
 	f.setState(t, state.AlertStateOk, opened.Add(15*time.Minute))
 
 	var list api.IncidentsResponse
 	get(t, f.svc.List, f.acct, "/v1/incidents", "", &list)
-	if len(list.Incidents) != 1 {
+	if len(list.Incidents) != 2 || !list.Incidents[0].OpenedAt.Equal(opened) {
 		t.Fatalf("list = %+v", list)
 	}
 	var detail api.IncidentDetail
@@ -248,10 +252,10 @@ func TestPlatformDetailAndGate(t *testing.T) {
 		t.Fatalf("platform detail = %+v", detail)
 	}
 	f.svc.Enabled = false
-	if code := get(t, f.svc.List, f.acct, "/v1/incidents", "", nil); code != http.StatusServiceUnavailable {
-		t.Fatalf("gated list = %d, want 503", code)
+	if code := get(t, f.svc.List, f.acct, "/v1/incidents", "", nil); code != http.StatusForbidden {
+		t.Fatalf("gated list = %d, want 403", code)
 	}
-	if code := get(t, f.svc.Get, f.acct, "/v1/incidents/x", "platform-"+ev.PublicID, nil); code != http.StatusServiceUnavailable {
-		t.Fatalf("gated detail = %d, want 503", code)
+	if code := get(t, f.svc.Get, f.acct, "/v1/incidents/x", "platform-"+ev.PublicID, nil); code != http.StatusForbidden {
+		t.Fatalf("gated detail = %d, want 403", code)
 	}
 }

@@ -41,10 +41,18 @@ fleet:
       role: compute-only
       address: fsn-2.gregale.dev:50051
       tags: ["gcp-vpc"]
+      # ADR-20261102081618: gregale-compute-1's forwarding rule
+      # gregale-compute-1-edge-https, which carries TCP 443 alone
+      # (deploy/scripts/gcp-compute-edge-address.sh).
+      public_ipv4: 34.148.143.180
+      public_ipv4_forwarded: true
     - name: fsn-3
       role: compute-only
       address: fsn-3.gregale.dev:50051
       tags: ["gcp-vpc"]
+      # gregale-compute-2's forwarding rule gregale-compute-2-edge-https.
+      public_ipv4: 34.26.249.95
+      public_ipv4_forwarded: true
 
 daemons:
   schedd:
@@ -167,6 +175,82 @@ public_edge:
   # ADR-20261031105055: Cloudflare sends almost every request to one
   # connector; each edge hands a host to the node that last served it.
   placement_routing: true
+  # ADR-20261102081618 §5: spread each app host over every node it runs on,
+  # and serve from the node's own instances first. On by hand since
+  # 2026-11-02 (60-faas-edge-node-set.conf, 60-faas-edge-local-first.conf).
+  placement_node_set: true
+  # Off since 2026-11-14 (hand override 99-zz-local-first-off.conf, then this
+  # line). Local first kept every request on the entry node's instances until
+  # one VM had concurrency_per_vm (80 on Scale) in flight, and the edges did
+  # not spread hosts by node set, so scale-out instances on another node took
+  # no traffic: one instance served 100% while two sat idle. With it off,
+  # gatewayd-internal rotates over every ready instance; a 3-instance app on
+  # two nodes measured 508/539/513. Turn back on only once local first serves
+  # a share proportional to the node's ready instances.
+  local_first: false
+  # ADR-20261102081618: the edges also take TLS on 443 at their forwarded
+  # address, beside the tunnel. The role writes the listener and removes the
+  # hand-placed 60-faas-edge-direct.conf it replaces.
+  entry: both
+  # ADR-20261103163954: nothing in front of the direct-entry names. Clients
+  # reach the edges on the forwarded addresses, which take 443 from everyone
+  # and nothing else (the entry-address firewall, ahead of sshd); the edges
+  # apply the per-client limits themselves. Names not listed under dns stay
+  # on the tunnel, untouched.
+  front: none
+  # ADR-20261103163954 pilot: edgednsd keeps direct-pilot.gregale.app's
+  # DNS-only A records (TTL 60) pointed at the edges that are ready. An edge
+  # is ready only once it has loaded the certificate below, so no record
+  # points at an edge that cannot serve it.
+  # ADR-20261112114642: direct entry lives in the apps zone (gregale.app)
+  # only, so no compute node holds a browser-trusted key for the platform
+  # domain (gregale.dev: site, dashboard, api., s3., operations.). The
+  # gregale.dev pilot record edgednsd kept is removed by hand at the move
+  # (docs/runbooks/AppsDomainMove.md): edgednsd manages only these names.
+  dns:
+    zone_id: c04f636b34d3c83b7e05e4327cac75e7
+    names: ["direct-pilot.gregale.app"]
+    live: true
+    # §3: edgednsd orders the apps domains' certificate from Let's Encrypt
+    # with DNS-01 and stores it with its key sealed to the edge-tls seal
+    # domain; each edge serves it, its key opened in memory. A failed order
+    # is retried after 1 h, doubling to 12 h; meanwhile the pilot host has no
+    # records and nothing else changes.
+    certificate:
+      names: ["*.gregale.app"]
+      ca: letsencrypt
+      serve: letsencrypt
+      # Pages on a publicly trusted certificate under gregale.app that
+      # edgednsd did not issue. Allowed: Cloudflare's Universal SSL
+      # certificate (gregale.app, *.gregale.app), which the proxied app hosts
+      # on the tunnel use. The watch reads one domain; it followed direct
+      # entry from gregale.dev, whose hosts no compute node can now answer
+      # for.
+      transparency:
+        domain: gregale.app
+        allow_names: ["gregale.app", "*.gregale.app"]
+
+# Request- and wake-path switches on the compute nodes, each measured on
+# production by hand before it moved here (2026-11-06): the node journals
+# request IDs and collapses request telemetry per minute (control-plane
+# statements per request 0.21 -> 0.13), the edge keeps connections to each
+# node's gatewayd-internal, gatewayd-internal reaches vmmd on its local
+# socket, and schedd runs the frozen tier with its fast path and owner cache.
+hot_path:
+  local_request_id_journal: true
+  request_telemetry_minute_collapse: true
+  local_vmmd_data_socket: true
+  edge_keepalive_per_node: true
+  # ADR-20261110081523: the edge reaches its own node's gatewayd-internal in
+  # binary HTTP. On by hand on fsn-2/fsn-3 since 2026-11-15 with no fallbacks.
+  edge_binary_hop: true
+  frozen_tier: true
+  frozen_fast_path: true
+  owner_cache: true
+  # 2026-11-12 throughput test: 8 drain slots per schedd (shared by every
+  # tenant) held async invoke, event and webhook delivery near 17/s. Watch
+  # schedd_db_pool_canceled_acquires_total after rollout.
+  invocation_dispatch_concurrency: 32
 
 # Customer log archive (pkg/logarchive). Keyless: every node's attached
 # service account holds roles/storage.objectUser on the bucket, whose
@@ -176,8 +260,28 @@ log_archive:
   endpoint: https://storage.googleapis.com
   auth: gcp_metadata
 
+# docs/ops/serving-probe.md: each compute node requests the platform-owned
+# probe function (release-acceptance account) through the public edge every
+# five minutes and posts failures to the chat webhook in
+# /etc/faas/secrets/serving-probe/webhook_url on that node. The
+# post-deployment monitoring gate qualifies releases on these results. Keep
+# cron and synthetic checks off the probe app so it parks between probes.
+serving_probes:
+  # gregale.app since the apps-domain move (ADR-20261026100000): the
+  # gregale.dev name is an alias that redirect mode will answer with a 308.
+  urls: ["https://serving-probe.gregale.app/"]
+  expected_body: gregale-serving-probe-ok
+
 dns:
-  apps_domain: gregale.dev
+  # ADR-20261026100000: apps (and PR and deployment previews) move to
+  # gregale.app; the site, dashboard, API, emails and webhooks stay on
+  # gregale.dev, which keeps serving the old app URLs as an alias.
+  # docs/runbooks/AppsDomainMove.md. Switch the alias to redirect only after
+  # customers have moved.
+  platform_domain: gregale.dev
+  apps_domain: gregale.app
+  deploy_domain: gregale.app
+  apps_domain_aliases: [gregale.dev]
   mode: cloudflare
   # ADR-20261103172551: the control plane's platform site admits Cloudflare's
   # address ranges, which every Cloudflare zone uses. any_zone keeps admitting
@@ -237,6 +341,14 @@ storage:
 cgroups:
   slice: faas-cp.slice
   controllers: "memory,cpu,io,pids"
+
+# Control-plane artifact signer (ADR-20261109170000,
+# docs/runbooks/artifact-signer-rollout.md step 2): signd on the control plane
+# signs app layers and compute imaged signs through it. Needs the fleet
+# sign.key at /etc/faas/secrets/sign.key on the control plane first.
+# retire_compute_key (step 4) stays off until the full resign is clean.
+artifact_signer:
+  enabled: true
 
 # Workload-identity tokens for queue workers (ADR-1141). Off until an
 # operator runs `gregalectl workload-identity init --out DIR` on the

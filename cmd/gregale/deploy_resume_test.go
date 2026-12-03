@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,6 +185,68 @@ func TestDeployResumeCompletesSettingsWithoutSource(t *testing.T) {
 	}
 }
 
+func TestDeployResumeRecoversCaptureSetup(t *testing.T) {
+	fixture := newDeployResumeFixture()
+	fixture.dep.TrafficPercent = 100
+	var calls atomic.Int32
+	var ready atomic.Bool
+	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/demo/postgres-changes" {
+			fixture.serve(w, r)
+			return
+		}
+		if r.Method != http.MethodPut || r.URL.Query().Get("deployment_id") != fixture.dep.ID {
+			t.Errorf("unexpected capture request: %s %s", r.Method, r.URL)
+		}
+		calls.Add(1)
+		if !ready.Load() {
+			api.WriteProblem(w, api.NewProblem(422, "fixture_pending", "Fixture unavailable", "capture setup needs a retry"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.PostgresChangesResponse{Managed: true, Enabled: true, Connected: true})
+	})
+	dir := writePostgresChangesManifest(t, `postgres_changes:
+  database: shop
+  queue_name: order-changes
+  feeds: [{name: orders, table: public.orders, columns: [id]}]
+`)
+	client, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	session, lock, err := newSavedDeploySession(ctx, client, "demo", fixture.app.ID, dir, "intent", nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.record.PostgresChanges, err = readDeployPostgresChanges(dir)
+	if err != nil {
+		_ = lock.Close()
+		t.Fatal(err)
+	}
+	if err := session.submitted(fixture.dep, nil); err != nil {
+		_ = lock.Close()
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+	if err := session.applyActivatedPostgresChanges(ctx, client, fixture.dep); err == nil {
+		t.Fatal("expected a failed first capture request")
+	}
+	ready.Store(true)
+	out := &bytes.Buffer{}
+	osStdout = out
+	if code := cmdDeployTarball([]string{"resume", session.record.ID}); code != 0 {
+		t.Fatalf("resume exit=%d: %s", code, out)
+	}
+	var receipt DeployReceipt
+	if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || receipt.ConfigurationComplete == nil || !*receipt.ConfigurationComplete {
+		t.Fatalf("capture was not retried to completion: requests=%d receipt=%+v", calls.Load(), receipt)
+	}
+}
+
 func TestDeployResumeRejectsConflicts(t *testing.T) {
 	for _, mode := range []string{"setting", "newer", "app", "deployment", "failed", "superseded", "rollout", "dark"} {
 		t.Run(mode, func(t *testing.T) {
@@ -211,11 +274,28 @@ func TestDeployResumeRejectsConflicts(t *testing.T) {
 			if err := s.save(); err != nil {
 				t.Fatal(err)
 			}
+			stderr, restore := captureStderr(t)
+			defer restore()
 			if code := cmdDeployResume(context.Background(), []string{"--app", "demo"}); code == 0 {
 				t.Fatalf("unexpected success: %s", out)
 			}
 			if f.patches != 0 || f.submissions != 0 {
 				t.Fatalf("writes after conflict: patches=%d submissions=%d", f.patches, f.submissions)
+			}
+			if mode == "setting" || mode == "newer" || mode == "app" || mode == "deployment" {
+				var problem struct {
+					Recovery *deployRecovery `json:"recovery"`
+				}
+				want := "gregale --json app get demo"
+				if err := json.Unmarshal([]byte(stderr.String()), &problem); err != nil || problem.Recovery == nil || problem.Recovery.ResumeCommand != "" || problem.Recovery.NextCommand != want {
+					t.Fatalf("conflict problem=%s err=%v", stderr, err)
+				}
+				if mode == "setting" || mode == "newer" {
+					var receipt DeployReceipt
+					if err := json.Unmarshal(out.Bytes(), &receipt); err != nil || receipt.ResumeCommand != "" || receipt.Recovery == nil || receipt.Recovery.ResumeCommand != "" || receipt.Recovery.NextCommand != want {
+						t.Fatalf("conflict receipt=%s err=%v", out, err)
+					}
+				}
 			}
 		})
 	}
@@ -235,6 +315,7 @@ func TestDeployResumeRecoversLostSettingsReply(t *testing.T) {
 	if receipt.ConfigurationComplete == nil || *receipt.ConfigurationComplete || receipt.WaitStage != "configuration" {
 		t.Fatalf("false success receipt: %+v", receipt)
 	}
+	assertDeployRecoveryCommand(t, receipt.Recovery, "gregale --json release resume "+s.record.ID)
 	out.Reset()
 	if code := cmdDeployResume(context.Background(), []string{s.record.ID}); code != 0 {
 		t.Fatalf("resume exit=%d", code)

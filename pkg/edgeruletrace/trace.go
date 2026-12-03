@@ -273,6 +273,7 @@ type CachePolicyPreview struct {
 	Methods                     []string `json:"methods"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds"`
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
 	VaryOn                      []string `json:"vary_on,omitempty"`
 	RequestGate                 string   `json:"request_gate"`
@@ -410,6 +411,9 @@ func NormalizeInput(input Input) (Input, error) {
 	if !strings.HasPrefix(input.Path, "/") || len(input.Path) > 2048 {
 		return Input{}, fmt.Errorf("path must start with / and be at most 2048 characters")
 	}
+	// The gateway forwards, and its rules see, the normalized path
+	// (ADR-20261108100000).
+	input.Path = api.NormalizeEdgeRequestPath(input.Path)
 	input.Method = strings.ToUpper(strings.TrimSpace(input.Method))
 	if input.Method == "" {
 		input.Method = http.MethodGet
@@ -585,6 +589,21 @@ func PreviewInheritedRules(production []api.EdgeRuleResponse) []api.EdgeRuleResp
 	var out []api.EdgeRuleResponse
 	for _, rule := range production {
 		if api.IsEdgeRuleAppHosts(rule.MatchHost) && rule.Kind != "route" && rule.Kind != "async" {
+			out = append(out, rule)
+		}
+	}
+	return out
+}
+
+// CoveringRulesForHost keeps appID's own rules and the sibling apps' covering
+// rules whose host pattern matches the traced host. The other sibling rules
+// can never apply to this request, and listing them buried an app's own rows
+// under every other app's exact-host rules (prod hunt 2026-11-21: 9 of 14
+// rows were other apps' hosts).
+func CoveringRulesForHost(rules []api.EdgeRuleResponse, appID, host string) []api.EdgeRuleResponse {
+	var out []api.EdgeRuleResponse
+	for _, rule := range rules {
+		if rule.AppID == appID || HostMatches(rule.MatchHost, host) {
 			out = append(out, rule)
 		}
 	}
@@ -1767,6 +1786,7 @@ func previewCacheRule(rule api.EdgeRuleResponse, input Input) (string, string, *
 	policy := &CachePolicyPreview{
 		Methods: methods, MaxAgeSeconds: action.MaxAgeSeconds,
 		StaleWhileRevalidateSeconds: action.StaleWhileRevalidateSeconds,
+		RefreshOnlyWhenAwake:        action.RefreshOnlyWhenAwake,
 		StaleIfErrorSeconds:         action.StaleIfErrorSeconds,
 		VaryOn:                      varyOn,
 	}
@@ -2337,10 +2357,6 @@ func previewValidateParameters(rule api.EdgeRuleResponse, action api.EdgeRuleVal
 	if prob := p.Validate(rule.MatchPath); prob != nil {
 		return "unavailable", "validation parameters are invalid; gateway compilation would reject the rule", true
 	}
-	query, err := url.ParseQuery(input.Query)
-	if err != nil {
-		return "unavailable", "the request query string could not be parsed", true
-	}
 	for _, loc := range []struct {
 		name   string
 		schema json.RawMessage
@@ -2368,13 +2384,21 @@ func previewValidateParameters(rule api.EdgeRuleResponse, action api.EdgeRuleVal
 				values[name] = []string{v}
 			}
 		case "query":
+			query, err := api.ParseEdgeRuleQuery(input.Query)
+			if err != nil {
+				// Like the gateway, an undecodable escape is a query
+				// mismatch (HTTP 422 in enforce mode), checked only when
+				// the rule has a query schema.
+				preview.ValidationField = "query"
+				preview.ValidationKeyword = "query_string"
+				if outcome, reason, done := validateModeOutcome(rule, action, preview, "request query string has an undecodable percent-escape"); done {
+					return outcome, reason, true
+				}
+				continue
+			}
 			values = query
 		default:
-			for name := range kinds {
-				if raw := input.Headers.Values(name); len(raw) > 0 {
-					values[name] = raw
-				}
-			}
+			values = api.EdgeRuleHeaderParamValues(input.Headers, kinds)
 		}
 		instance, err := api.EdgeRuleParamInstance(kinds, values)
 		if err != nil {
@@ -2747,7 +2771,13 @@ func traceConditionMatches(rule api.EdgeRuleResponse, input Input, requestPath, 
 	if err != nil {
 		return false
 	}
-	return program.Matches(api.EdgeRuleMatchInput{
+	matches := program.Matches
+	if api.EdgeRuleKindUsesProtectivePathMatch(rule.Kind) {
+		// A gate's condition holds for any path form its match_path covers,
+		// as at the gateway (ADR-20261107190000).
+		matches = program.MatchesProtective
+	}
+	return matches(api.EdgeRuleMatchInput{
 		Method: method, Path: requestPath, Host: input.Host, Headers: headers,
 		ClientIP: net.ParseIP(input.ClientIP), Country: input.Country, ASN: input.ASN,
 		VerifiedBot:       traceVerifiedBot(input.VerifiedBot, headers),

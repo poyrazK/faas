@@ -110,6 +110,9 @@ type PatchOrgRequest struct {
 type InviteMemberRequest struct {
 	Email string `json:"email"`
 	Role  string `json:"role"`
+	// SendEmail false skips mailing the invitee; the token is returned
+	// either way. Absent means true (ADR-20261129120000).
+	SendEmail *bool `json:"send_email,omitempty"`
 }
 
 // ChangeRoleRequest is the PATCH /v1/orgs/{slug}/members/{user_id}
@@ -131,6 +134,54 @@ type ChangeRoleRequest = ChangeMemberRoleRequest
 // the org; the previous owner becomes admin on success.
 type TransferOwnershipRequest struct {
 	NewOwnerAccountID string `json:"new_owner_account_id"`
+}
+
+// OrgMoveKind names what an organization move takes: a project with every
+// app in it, or one app that is not in a project.
+const (
+	OrgMoveKindProject = "project"
+	OrgMoveKindApp     = "app"
+)
+
+// OrgMoveRequest is the POST /v1/orgs/{slug}/moves body. {slug} is the
+// organization the project or app moves into; FromOrg is the slug of the one
+// it is in now (a personal account's organization included). Name is the
+// project's slug in FromOrg, or the app's slug. FromOrg may be empty: an app
+// is looked up by its slug, and a project in the caller's personal
+// organization. DryRun runs every check and commits nothing.
+type OrgMoveRequest struct {
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	FromOrg string `json:"from_org,omitempty"`
+	DryRun  bool   `json:"dry_run,omitempty"`
+}
+
+// OrgMoveResponse records a committed move. Moving back is the undo: send
+// the same request with the organizations swapped.
+type OrgMoveResponse struct {
+	// ID and CreatedAt are absent on a dry run, which records nothing.
+	ID      string   `json:"id,omitempty"`
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	FromOrg string   `json:"from_org"`
+	ToOrg   string   `json:"to_org"`
+	AppIDs  []string `json:"app_ids"`
+	// DatabaseIDs are the managed PostgreSQL databases that moved with the
+	// apps.
+	DatabaseIDs []string  `json:"database_ids"`
+	CreatedAt   time.Time `json:"created_at,omitzero"`
+	// Apps and Databases name what moved (or would move), in AppIDs and
+	// DatabaseIDs order.
+	Apps      []string `json:"apps,omitempty"`
+	Databases []string `json:"databases,omitempty"`
+	// DryRun is set when the request was a dry run and nothing moved.
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// AddOrgOwnerRequest is the POST /v1/orgs/{slug}/owners body: the active
+// member to make one more owner. Nobody is demoted.
+type AddOrgOwnerRequest struct {
+	AccountID string `json:"account_id"`
 }
 
 // SeatUsageResponse is the wire shape for GET
@@ -221,6 +272,9 @@ type OrgAppSummary struct {
 	CreatedAt string `json:"created_at"`
 	// ProjectID is the parent project's UUID; omitted for standalone apps.
 	ProjectID string `json:"project_id,omitempty"`
+	// URL is the app's public address (ADR-20261128120000). An older apid
+	// leaves it out.
+	URL string `json:"url,omitempty"`
 }
 
 // OrgAppListResponse is the inventory envelope for GET /v1/orgs/{slug}/apps.
@@ -263,26 +317,30 @@ type OrgWithRole struct {
 type OrgMemberResponse struct {
 	AccountID string `json:"account_id"`
 	Email     string `json:"email"`
-	Role      string `json:"role"`
-	JoinedAt  string `json:"joined_at"`
+	// DisplayName is the member's optional name; omitted when unset.
+	DisplayName string `json:"display_name,omitempty"`
+	Role        string `json:"role"`
+	JoinedAt    string `json:"joined_at"`
 }
 
 // OrgMemberRow is the typed counterpart, joined with the account row.
 type OrgMemberRow struct {
-	AccountID string
-	Email     string
-	Role      string
-	JoinedAt  time.Time
+	AccountID   string
+	Email       string
+	DisplayName string
+	Role        string
+	JoinedAt    time.Time
 }
 
 // OrgMemberResponseFromRow renders a typed OrgMemberRow as the
 // wire-shaped OrgMemberResponse.
 func OrgMemberResponseFromRow(r OrgMemberRow) OrgMemberResponse {
 	return OrgMemberResponse{
-		AccountID: r.AccountID,
-		Email:     r.Email,
-		Role:      r.Role,
-		JoinedAt:  FormatAlertTime(r.JoinedAt),
+		AccountID:   r.AccountID,
+		Email:       r.Email,
+		DisplayName: r.DisplayName,
+		Role:        r.Role,
+		JoinedAt:    FormatAlertTime(r.JoinedAt),
 	}
 }
 
@@ -355,6 +413,9 @@ type OrgInvitationRow struct {
 type InvitationWithTokenResponse struct {
 	OrgInvitationResponse
 	Token string `json:"token"`
+	// Emailed reports that the invitee is being mailed the invitation link
+	// (ADR-20261129120000).
+	Emailed bool `json:"emailed,omitempty"`
 }
 
 // OrgInvitationWithToken is the historic name; renamed to
@@ -416,6 +477,10 @@ func ValidateOrgSlug(slug string) string {
 	if strings.ContainsAny(slug, "_") {
 		return "slug may not contain underscores"
 	}
+	if strings.HasPrefix(slug, "purged-") {
+		// Purged organizations' tombstone slugs (ADR-061 amendment 1).
+		return "slugs starting with purged- are reserved"
+	}
 	matched, err := regexp.MatchString(OrgSlugPattern, slug)
 	if err != nil {
 		return "invalid slug pattern"
@@ -424,4 +489,12 @@ func ValidateOrgSlug(slug string) string {
 		return "slug must be lowercase alphanumeric and may contain dashes"
 	}
 	return ""
+}
+
+// OrgSecurityPolicy is GET/PUT /v1/orgs/{slug}/security-policy (ADR
+// 20261114170352). RequireMFA keeps members without two-factor
+// authentication out of the organization until they turn it on.
+type OrgSecurityPolicy struct {
+	RequireMFA bool   `json:"require_mfa"`
+	UpdatedAt  string `json:"updated_at,omitempty"`
 }

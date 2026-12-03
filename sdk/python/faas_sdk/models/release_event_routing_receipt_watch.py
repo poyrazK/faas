@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -31,8 +31,8 @@ class ReleaseEventRoutingReceiptWatch:
     started_at: datetime.datetime
     finished_at: datetime.datetime | Unset = UNSET
     review_url: str | Unset = UNSET
-    """ Dashboard-relative path to recheck the exact watched receipt. Present for watches that became eligible for
-    recovery. """
+    """Dashboard-relative path to recheck the exact watched receipt. Present for watches that became eligible for
+    recovery."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,7 +74,7 @@ class ReleaseEventRoutingReceiptWatch:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.release_event_recovery_receipt import ReleaseEventRecoveryReceipt
 
         d = dict(src_dict)

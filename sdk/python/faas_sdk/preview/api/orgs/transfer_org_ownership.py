@@ -98,18 +98,19 @@ def sync_detailed(
      Atomically promotes `new_owner_account_id` to owner and
     demotes the caller to admin via `Store.TransferOrgOwnership`
     (a single PostgreSQL tx with `FOR UPDATE` locks on both
-    rows). The exactly-one-owner invariant is enforced by the
-    partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
-    member of the org.
+    rows). To keep your own ownership, add an owner with
+    `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
+    member of the org whose account is active. For a Free organization, the recipient must have
+    available Free-organization ownership capacity; admission is serialized
+    with organization creation and other incoming transfers. Needs a
+    signed-in browser session; an API key gets `browser_session_required`.
 
     Args:
         slug (str):
         body (TransferOwnershipRequest): POST /v1/orgs/{slug}/transfer_ownership body. The new
             owner
             must already be an active member of the org; the previous
-            owner becomes admin on success. The exactly-one-owner
-            invariant is enforced by the partial unique index
-            `org_memberships_one_owner_idx`.
+            owner becomes admin on success.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,18 +143,19 @@ def sync(
      Atomically promotes `new_owner_account_id` to owner and
     demotes the caller to admin via `Store.TransferOrgOwnership`
     (a single PostgreSQL tx with `FOR UPDATE` locks on both
-    rows). The exactly-one-owner invariant is enforced by the
-    partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
-    member of the org.
+    rows). To keep your own ownership, add an owner with
+    `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
+    member of the org whose account is active. For a Free organization, the recipient must have
+    available Free-organization ownership capacity; admission is serialized
+    with organization creation and other incoming transfers. Needs a
+    signed-in browser session; an API key gets `browser_session_required`.
 
     Args:
         slug (str):
         body (TransferOwnershipRequest): POST /v1/orgs/{slug}/transfer_ownership body. The new
             owner
             must already be an active member of the org; the previous
-            owner becomes admin on success. The exactly-one-owner
-            invariant is enforced by the partial unique index
-            `org_memberships_one_owner_idx`.
+            owner becomes admin on success.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,18 +183,19 @@ async def asyncio_detailed(
      Atomically promotes `new_owner_account_id` to owner and
     demotes the caller to admin via `Store.TransferOrgOwnership`
     (a single PostgreSQL tx with `FOR UPDATE` locks on both
-    rows). The exactly-one-owner invariant is enforced by the
-    partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
-    member of the org.
+    rows). To keep your own ownership, add an owner with
+    `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
+    member of the org whose account is active. For a Free organization, the recipient must have
+    available Free-organization ownership capacity; admission is serialized
+    with organization creation and other incoming transfers. Needs a
+    signed-in browser session; an API key gets `browser_session_required`.
 
     Args:
         slug (str):
         body (TransferOwnershipRequest): POST /v1/orgs/{slug}/transfer_ownership body. The new
             owner
             must already be an active member of the org; the previous
-            owner becomes admin on success. The exactly-one-owner
-            invariant is enforced by the partial unique index
-            `org_memberships_one_owner_idx`.
+            owner becomes admin on success.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -223,18 +226,19 @@ async def asyncio(
      Atomically promotes `new_owner_account_id` to owner and
     demotes the caller to admin via `Store.TransferOrgOwnership`
     (a single PostgreSQL tx with `FOR UPDATE` locks on both
-    rows). The exactly-one-owner invariant is enforced by the
-    partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
-    member of the org.
+    rows). To keep your own ownership, add an owner with
+    `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
+    member of the org whose account is active. For a Free organization, the recipient must have
+    available Free-organization ownership capacity; admission is serialized
+    with organization creation and other incoming transfers. Needs a
+    signed-in browser session; an API key gets `browser_session_required`.
 
     Args:
         slug (str):
         body (TransferOwnershipRequest): POST /v1/orgs/{slug}/transfer_ownership body. The new
             owner
             must already be an active member of the org; the previous
-            owner becomes admin on success. The exactly-one-owner
-            invariant is enforced by the partial unique index
-            `org_memberships_one_owner_idx`.
+            owner becomes admin on success.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

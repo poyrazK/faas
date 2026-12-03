@@ -78,6 +78,12 @@ type Service interface {
 	RetryCheckUpdate(ctx context.Context, deploymentID string) (bool, error)
 }
 
+// RepositoryCatalogService preserves request cancellation during provider
+// pagination. Optional for compatibility with older service implementations.
+type RepositoryCatalogService interface {
+	ListInstallableReposContext(context.Context, string, int64) ([]Repo, error)
+}
+
 // AppActivityService is an optional extension implemented by the recovery
 // decorator. Keeping it outside Service lets older/test RealService
 // implementations retain the existing OAuth contract while the production
@@ -174,7 +180,13 @@ func (s *Server) ExchangeOAuthCode(ctx context.Context, req *githubdpb.ExchangeO
 func (s *Server) ListInstallableRepos(ctx context.Context, req *githubdpb.ListInstallableReposRequest) (*githubdpb.ListInstallableReposResponse, error) {
 	const op = "ListInstallableRepos"
 	start := time.Now()
-	repos, err := s.svc.ListInstallableRepos(req.GetAccountId(), req.GetInstallationId())
+	var repos []Repo
+	var err error
+	if catalog, ok := s.svc.(RepositoryCatalogService); ok {
+		repos, err = catalog.ListInstallableReposContext(ctx, req.GetAccountId(), req.GetInstallationId())
+	} else {
+		repos, err = s.svc.ListInstallableRepos(req.GetAccountId(), req.GetInstallationId())
+	}
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
 		return nil, toStatusErr(err)
@@ -482,6 +494,14 @@ func (s *Server) StreamSourceRef(req *githubdpb.StreamSourceRefRequest, stream g
 	if rc == nil {
 		return status.Error(codes.Unavailable, "githubd: source-ref streamer returned nil body")
 	}
+	return sendSourceArchive(stream, rc, resolvedCommitSHA, serviceTruncated, req.GetMaxArchiveBytes())
+}
+
+// sendSourceArchive streams rc to the caller in 32 KiB frames, stamping the
+// cumulative byte count, the cap flag and the resolved commit on each frame,
+// and closes rc. StreamSourceRef and StreamPublicSourceRef share it so both
+// wires carry identical terminal metadata.
+func sendSourceArchive(stream grpc.ServerStreamingServer[githubdpb.StreamSourceRefChunk], rc io.ReadCloser, resolvedCommitSHA string, serviceTruncated bool, maxArchiveBytes int64) error {
 	defer func() { _ = rc.Close() }()
 
 	const chunkSize = 32 * 1024
@@ -495,7 +515,7 @@ func (s *Server) StreamSourceRef(req *githubdpb.StreamSourceRefRequest, stream g
 				Data:          append([]byte(nil), buf[:n]...),
 				BytesStreamed: streamed,
 				Truncated: (serviceTruncated ||
-					(req.GetMaxArchiveBytes() > 0 && streamed > req.GetMaxArchiveBytes())) &&
+					(maxArchiveBytes > 0 && streamed > maxArchiveBytes)) &&
 					rerr == io.EOF,
 				ResolvedCommitSha: resolvedCommitSHA,
 			}
@@ -510,7 +530,7 @@ func (s *Server) StreamSourceRef(req *githubdpb.StreamSourceRefRequest, stream g
 				// no data. It also carries the canonical SHA.
 				if serr := stream.Send(&githubdpb.StreamSourceRefChunk{
 					BytesStreamed:     streamed,
-					Truncated:         serviceTruncated || (req.GetMaxArchiveBytes() > 0 && streamed > req.GetMaxArchiveBytes()),
+					Truncated:         serviceTruncated || (maxArchiveBytes > 0 && streamed > maxArchiveBytes),
 					ResolvedCommitSha: resolvedCommitSHA,
 				}); serr != nil {
 					return toStatusErr(serr)

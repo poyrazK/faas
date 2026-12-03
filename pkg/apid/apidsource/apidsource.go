@@ -151,6 +151,7 @@ type HostingPhaseObserver interface {
 // bridge stamps it from req.Pusher.Login; the apid paths leave
 // it empty.
 type EnqueueParams struct {
+	ProjectDeployGroupID string
 	// IntentID gives durable non-webhook orchestration the same recovery
 	// guarantees as DeliveryID. The two namespaces cannot collide.
 	IntentID            string
@@ -186,8 +187,10 @@ type EnqueueParams struct {
 	ImageCommand        []string
 	FullRootfsAllowAuto bool
 	SourcePath          string
-	SourceBytes         int64
-	SourceRoot          string
+	// ExpectedSourceSHA256 pins privately reviewed bytes before publish.
+	ExpectedSourceSHA256 string
+	SourceBytes          int64
+	SourceRoot           string
 	// DockerfilePath is the explicit Dockerfile selected inside SourceRoot.
 	// It is captured in the deployment's immutable inferred profile.
 	DockerfilePath string
@@ -195,8 +198,11 @@ type EnqueueParams struct {
 	// (ADR-20261019142544), captured in the inferred profile beside the
 	// Dockerfile path.
 	DockerfileBuild *api.DockerfileBuildOptions
-	SourceURL       string
-	CommitSHA       string
+	// UploadedImage marks SourcePath as an already built single-image OCI
+	// archive (ADR-20261127120000); Kind must be DeploymentKindDockerfile.
+	UploadedImage *UploadedImage
+	SourceURL     string
+	CommitSHA     string
 	// GitHubSourceRef is populated when a GitHub deployment was resolved from
 	// a mutable branch (source-ref request or webhook push). Imaged rechecks
 	// it immediately before promotion.
@@ -226,6 +232,14 @@ type EnqueueParams struct {
 	// The activity is a prevalidated customer-safe projection; Enqueue fills
 	// its deployment identifiers before crossing the store boundary.
 	Activity *state.OrgActivity
+	// PrepareBuild applies required source configuration after the deployment
+	// is recorded and before its build becomes claimable.
+	PrepareBuild func(context.Context, state.Deployment) error
+	// BuildNotBefore, when set, queues the build so no claim takes it before
+	// then (ADR-20261021221906): the convergence build of a developer sync that
+	// already reached the running instance as a live patch. A store without
+	// state.DeferredBuildStore builds at once.
+	BuildNotBefore time.Time
 	// Annotation fields (issue #977 / ADR-116). Optional;
 	// empty/zero values mean "no annotation" and the pgstore
 	// collapses them to NULL on the row. PRNumber=0 → NULL via
@@ -245,16 +259,20 @@ type EnqueueParams struct {
 	MCPTaskMigrationOverride bool
 	OverrideHealthcheck      json.RawMessage
 	OverrideLivenessProbe    json.RawMessage
-	OverrideMainDependsOn    json.RawMessage
-	TrafficPercent           int
-	TrafficPercentExplicit   bool
-	RollbackOn5xx            bool
-	DisableStartupCPUBoost   bool
-	CanaryPreset             string
-	CanaryStep               int
-	CanaryTotalSteps         int
-	CanaryStepStartedAt      *time.Time
-	CanaryStages             json.RawMessage
+	// OverrideReadinessProbe is the primary app's steady-state traffic gate
+	// (request override or gregale.yaml hosting.readiness_probe). Source
+	// deploys dropped it before it reached the deployment row.
+	OverrideReadinessProbe json.RawMessage
+	OverrideMainDependsOn  json.RawMessage
+	TrafficPercent         int
+	TrafficPercentExplicit bool
+	RollbackOn5xx          bool
+	DisableStartupCPUBoost bool
+	CanaryPreset           string
+	CanaryStep             int
+	CanaryTotalSteps       int
+	CanaryStepStartedAt    *time.Time
+	CanaryStages           json.RawMessage
 	// ReleaseCommand is immutable source intent. The deployment orchestrator
 	// consumes it after the build has produced an artifact; Enqueue only pins
 	// the validated declaration to this exact deployment row.
@@ -422,6 +440,9 @@ func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) 
 	if p.SourcePath == "" {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: SourcePath is required")
 	}
+	if p.ExpectedSourceSHA256 != "" && (p.OperationID == "" || p.RetryOf != "" || p.ImageRef != "") {
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: reviewed source requires a source operation")
+	}
 	if len(p.ReleaseCommand) > 0 || p.ReleaseCommandShell {
 		resolved, problem := (api.CreateAppTaskRequest{
 			Command:      p.ReleaseCommand,
@@ -439,12 +460,51 @@ func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) 
 	if p.ImagePort < 0 || p.ImagePort > 65535 {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: port %d out of range", p.ImagePort)
 	}
+	reader, _ := any(store).(BuildMinutesStore)
+	if problem := buildMinutesProblem(ctx, reader, p); problem != nil {
+		return EnqueueResult{}, problem
+	}
 	sourceStorage, err := sourceBackendFromEnv(ctx)
 	if err != nil {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: %w", err)
 	}
 
 	return enqueueWithSourceStorage(ctx, store, notif, p, sourceStorage)
+}
+
+// BuildMinutesStore reads the builder time the account paying for an app used
+// this UTC month (ADR-20261104132753). *state.PgStore implements it.
+type BuildMinutesStore interface {
+	BuildSecondsThisMonth(ctx context.Context, appID string, now time.Time) (api.Plan, int64, error)
+}
+
+// buildMinutesNow is the clock of the build-minute check; tests replace it.
+var buildMinutesNow = time.Now
+
+// buildMinutesProblem refuses a build once the paying account used its plan's
+// monthly build minutes (ADR-20261104132753). A store without the read, a read
+// error or an unknown plan admits the build: the quota bounds shared builder
+// time, and an outage of its read must not stop every deploy.
+func buildMinutesProblem(ctx context.Context, reader BuildMinutesStore, p EnqueueParams) *api.Problem {
+	if reader == nil {
+		return nil
+	}
+	plan, usedSeconds, err := reader.BuildSecondsThisMonth(ctx, p.AppID, buildMinutesNow())
+	if err != nil {
+		if p.Log != nil {
+			p.Log.Warn("apidsource: build minutes read failed; admitting build", "app_id", p.AppID, "err", err)
+		}
+		return nil
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok || limits.BuildMinutesPerMonth <= 0 {
+		return nil
+	}
+	used := int(usedSeconds / 60)
+	if used < limits.BuildMinutesPerMonth {
+		return nil
+	}
+	return api.ErrPlanLimitBuildMinutes(limits, used)
 }
 
 func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, p EnqueueParams, sourceStorage storage.StorageBackend) (EnqueueResult, error) {
@@ -479,6 +539,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			if existing.AppID != p.AppID || existing.Kind != p.Kind || workflowScope(existing.Scope) != workflowScope(p.Scope) {
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: workflow deployment identity changed")
 			}
+			if p.ExpectedSourceSHA256 != "" && existing.SourceSHA256 != p.ExpectedSourceSHA256 {
+				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: reviewed source checksum changed")
+			}
 			build, buildErr := reader.BuildByID(ctx, buildID)
 			if buildErr == nil {
 				if build.DeploymentID != existing.ID {
@@ -500,6 +563,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	var sourceErr error
 	sourceSHA256 := ""
 	var inferredProfile json.RawMessage
+	// Slice 3j-4: recorded only from an accepted archive; a recovered row
+	// already has its own, a retry keeps none.
+	var buildRegistryScope []string
 	if recovered != nil {
 		sourceSHA256 = recovered.SourceSHA256
 		inferredProfile = append(json.RawMessage(nil), recovered.InferredProfile...)
@@ -510,8 +576,21 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		if err != nil {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: source integrity: %w", err)
 		}
+		if p.ExpectedSourceSHA256 != "" && sourceSHA256 != p.ExpectedSourceSHA256 {
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: reviewed source checksum changed")
+		}
 		profileStart := time.Now()
-		profile, profileErr := frameworkprofile.AnalyzeTarballAtRoot(p.SourcePath, p.SourceRoot)
+		var profile frameworkprofile.Profile
+		var profileErr error
+		if p.UploadedImage != nil {
+			// A prebuilt image has no source tree to analyze.
+			if p.Kind != state.DeploymentKindDockerfile || p.DockerfilePath != "" || p.SourceRoot != "" {
+				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: uploaded image must be a rootless Dockerfile-kind deployment")
+			}
+			profile = frameworkprofile.ForUploadedImage(p.UploadedImage.ManifestDigest, p.UploadedImage.Name, p.UploadedImage.Port)
+		} else {
+			profile, profileErr = frameworkprofile.AnalyzeTarballAtRoot(p.SourcePath, p.SourceRoot)
+		}
 		if p.HostingObserver != nil {
 			outcome := "completed"
 			if profileErr != nil {
@@ -584,6 +663,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				inferredProfile = nil
 			}
 		}
+		buildRegistryScope = sourceBuildRegistryScope(p)
 		sourceErr = publishSourceWithDeadline(ctx, sourceStorage, buildID, p.SourcePath, p.OperationID != "")
 	}
 	if err := sourceErr; err != nil {
@@ -611,6 +691,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	// chain, so pre-#606 callers that don't pass actor fields render
 	// identical wire shapes.
 	input := state.Deployment{
+		ProjectDeployGroupID: p.ProjectDeployGroupID,
 		BuildDependencies:    p.BuildDependencies,
 		ExpectedReview:       p.ExpectedReview,
 		ReviewedRolloutMode:  p.ReviewedRolloutMode,
@@ -651,8 +732,10 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		MCPTaskMigrationOverride: p.MCPTaskMigrationOverride,
 		OverrideHealthcheck:      append(json.RawMessage(nil), p.OverrideHealthcheck...),
 		OverrideLivenessProbe:    append(json.RawMessage(nil), p.OverrideLivenessProbe...),
+		OverrideReadinessProbe:   append(json.RawMessage(nil), p.OverrideReadinessProbe...),
 		OverrideMainDependsOn:    append(json.RawMessage(nil), p.OverrideMainDependsOn...),
 		InferredProfile:          append(json.RawMessage(nil), inferredProfile...),
+		BuildRegistryScope:       buildRegistryScope,
 		TrafficPercent:           p.TrafficPercent,
 		TrafficPercentExplicit:   p.TrafficPercentExplicit,
 		RollbackOn5xx:            p.RollbackOn5xx,
@@ -699,6 +782,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		if d.AppID != p.AppID {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: deployment id collision %s", deploymentID)
 		}
+		if p.ExpectedSourceSHA256 != "" && d.SourceSHA256 != p.ExpectedSourceSHA256 {
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: reviewed source checksum changed")
+		}
 		// The original create already performed any supersede transition.
 		// Do not emit a false supersede notification for the recovered row.
 		prev = state.Deployment{}
@@ -722,6 +808,17 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			case !errors.Is(readErr, state.ErrNotFound):
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, readErr)
 			}
+		}
+	}
+
+	if p.PrepareBuild != nil {
+		if err := p.PrepareBuild(ctx, d); err != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if cleanupErr := store.FailSourceDeployment(cleanupCtx, d.ID, err.Error()); cleanupErr != nil {
+				p.Log.Warn("apidsource.Enqueue: mark source deployment failed", "deployment", d.ID, "err", cleanupErr)
+			}
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: prepare build: %w", err)
 		}
 	}
 
@@ -751,29 +848,35 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	// pipeline at build time.
 	var build state.Build
 	var activityOutboxID int64
+	var activity *state.OrgActivity
 	if p.Activity != nil {
-		activity := *p.Activity
+		prepared := *p.Activity
 		deploymentID, parseErr := uuid.Parse(d.ID)
 		if parseErr != nil {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: parse activity deployment id: %w", parseErr)
 		}
-		activity.DeploymentID = &deploymentID
-		activity.SourceType = "deployment.requested"
-		activity.SourceID = d.ID
-		if activity.AppID == nil {
+		prepared.DeploymentID = &deploymentID
+		prepared.SourceType = "deployment.requested"
+		prepared.SourceID = d.ID
+		if prepared.AppID == nil {
 			appID, parseErr := uuid.Parse(d.AppID)
 			if parseErr != nil {
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: parse activity app id: %w", parseErr)
 			}
-			activity.AppID = &appID
+			prepared.AppID = &appID
 		}
-		if activityStore, ok := store.(state.OrgActivityDeploymentMutationStore); ok {
-			build, activityOutboxID, err = activityStore.CreateBuildWithIDAndActivity(ctx, buildID, d.ID, p.Kind, p.SourceBytes, filepath.Join(logDir, "build.log"), activity)
-		} else {
-			build, err = store.CreateBuildWithID(ctx, buildID, d.ID, p.Kind, p.SourceBytes, filepath.Join(logDir, "build.log"))
-		}
-	} else {
-		build, err = store.CreateBuildWithID(ctx, buildID, d.ID, p.Kind, p.SourceBytes, filepath.Join(logDir, "build.log"))
+		activity = &prepared
+	}
+	logPath := filepath.Join(logDir, "build.log")
+	deferredStore, canDefer := store.(state.DeferredBuildStore)
+	activityStore, hasActivity := store.(state.OrgActivityDeploymentMutationStore)
+	switch {
+	case !p.BuildNotBefore.IsZero() && canDefer:
+		build, activityOutboxID, err = deferredStore.CreateDeferredBuildWithID(ctx, buildID, d.ID, p.Kind, p.SourceBytes, logPath, p.BuildNotBefore, activity)
+	case activity != nil && hasActivity:
+		build, activityOutboxID, err = activityStore.CreateBuildWithIDAndActivity(ctx, buildID, d.ID, p.Kind, p.SourceBytes, logPath, *activity)
+	default:
+		build, err = store.CreateBuildWithID(ctx, buildID, d.ID, p.Kind, p.SourceBytes, logPath)
 	}
 	if err != nil {
 		if replayable && errors.Is(err, state.ErrConflict) {
@@ -822,17 +925,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	// Step 6: NotifyBuildQueued. Best-effort. builderd's poll-
 	// recovery (state.Store.ClaimNextQueuedBuild, FOR UPDATE SKIP
 	// LOCKED) files missing notifies.
-	queuedPayload, _ := json.Marshal(map[string]any{
-		"build":      build.ID,
-		"deployment": d.ID,
-		"app":        p.AppID,
-		"kind":       string(p.Kind),
-		"source":     source,
-	})
-	if err := notif.Notify(ctx, db.NotifyBuildQueued, string(queuedPayload)); err != nil {
-		p.Log.Warn("apidsource.Enqueue: notify build_queued (durable recovery will pick it up)",
-			"build", build.ID, "deployment", d.ID, "app", p.AppID, "err", err)
-	}
+	NotifyBuildQueued(ctx, notif, p.Log, build, p.AppID, source)
 
 	// Step 7: notify only when CreateDeployment actually superseded the
 	// predecessor. Stable redeploys deliberately keep a live predecessor
@@ -909,4 +1002,25 @@ func workflowScope(scope string) string {
 		return api.DefaultEnvScope
 	}
 	return scope
+}
+
+// NotifyBuildQueued tells builderd a build is claimable. Best-effort:
+// builderd's polling claim (state.Store.ClaimNextQueuedBuild) files missing
+// notifications. apid calls it again when it starts a deferred build early
+// (ADR-20261021221906).
+func NotifyBuildQueued(ctx context.Context, notif Notifier, log *slog.Logger, build state.Build, appID, source string) {
+	if source == "" {
+		source = string(build.Kind)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"build":      build.ID,
+		"deployment": build.DeploymentID,
+		"app":        appID,
+		"kind":       string(build.Kind),
+		"source":     source,
+	})
+	if err := notif.Notify(ctx, db.NotifyBuildQueued, string(payload)); err != nil && log != nil {
+		log.Warn("apidsource: notify build_queued (durable recovery will pick it up)",
+			"build", build.ID, "deployment", build.DeploymentID, "app", appID, "err", err)
+	}
 }

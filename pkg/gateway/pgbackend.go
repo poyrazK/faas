@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/publicrouting"
 	"github.com/onebox-faas/faas/pkg/trafficrevocation"
 	"golang.org/x/sync/singleflight"
@@ -52,8 +53,8 @@ type WarmHintFunc func(appID string) (nodeID string, found bool)
 type Router interface {
 	// ResolveHost maps a request hostname (lowercased, port-stripped) to its
 	// routing app. ok=false means "no app is routed here" (a 404, not an error);
-	// a non-nil error means the lookup itself failed (Postgres down) and the
-	// caller should surface it as a 404 without caching.
+	// a non-nil error means the lookup itself failed (Postgres down). It is
+	// never cached; the host policy lookup retries it and then refuses with 503.
 	ResolveHost(ctx context.Context, host string) (app App, ok bool, err error)
 }
 
@@ -273,13 +274,26 @@ func (s *targetSet) routableCount() int {
 // deployments but does not deadlock the request. PR-C ships
 // wake-fan-out to remove this fallback.
 type PGBackend struct {
-	trafficRevocations atomic.Pointer[trafficrevocation.Registry]
-	publicRoutingView  atomic.Pointer[publicrouting.Registry]
-	workloadAdmissions workloadAdmissionCache
-	router             Router
-	sched              Scheduler
-	log                *slog.Logger
-	metrics            *Metrics
+	projectRollbackWatches sync.Map // app ID -> *projectRollbackWatch
+	trafficRevocations     atomic.Pointer[trafficrevocation.Registry]
+	publicRoutingView      atomic.Pointer[publicrouting.Registry]
+	workloadAdmissions     workloadAdmissionCache
+	// flagKills caches each deployment's X-Faas-Flag-Kills value
+	// (ADR 20261114150000 §3); nil until WithFlagKillLoader.
+	flagKills *FlagKillCache
+	// edgeFlags caches each app environment's edge-routed flags
+	// (ADR-20261124212701); nil until WithEdgeFlagLoader.
+	edgeFlags *EdgeFlagCache
+	// flagCohorts caches each deployment and customer's
+	// X-Faas-Flag-Cohorts value (ADR 20261119102741 §4); nil until
+	// WithFlagCohortLoader.
+	flagCohorts *FlagCohortCache
+	// boots tracks other gateways' boots in progress (at-capacity waits).
+	boots   bootTracker
+	router  Router
+	sched   Scheduler
+	log     *slog.Logger
+	metrics *Metrics
 
 	routes *RouteCache // host -> app_id (LRU)
 	// rechecks keeps the warm custom-domain registry rechecks briefly.
@@ -362,6 +376,9 @@ type PGBackend struct {
 	// crashCaptureRequest records an ADR-733 crash capture request; nil
 	// when crash snapshots are disabled on this node.
 	crashCaptureRequest func(ctx context.Context, appID, instanceID string, statusCode int, route string)
+	// probeWakeRecorder writes the ADR-20261116120000 probe wake ledger;
+	// nil leaves unbilled health probes billed like route probes.
+	probeWakeRecorder PlatformProbeWakeRecorder
 	// liveTargetHydration coalesces cache-reconciliation reads for the same
 	// app. A gateway restart can receive a burst before the first request has
 	// populated the process-local picker; those requests must share one
@@ -836,6 +853,13 @@ func (b *PGBackend) EnsureWarm(ctx context.Context, appID, scope, trigger string
 		return "", WakeMethodUnspecified, false, err
 	}
 	markWakeAdmissionStarted(ctx)
+	if b.log != nil {
+		rpcStart := time.Now()
+		b.log.Debug("gateway: ensure wake rpc start", "app_id", appID, "trigger", trigger)
+		defer func() {
+			b.log.Debug("gateway: ensure wake rpc end", "app_id", appID, "took", time.Since(rpcStart).String(), "err", err)
+		}()
+	}
 	var identity api.PlatformIdentity
 	var instanceID, nodeID, deploymentID, wakeID string
 	var rawMethod int32
@@ -907,6 +931,15 @@ func (b *PGBackend) ObserveEdgeListenerHeartbeat(at time.Time) {
 	}
 }
 
+// ForgetDeletedAppRequestCounts drops a deleted app's request counters
+// (ADR 20261104091530).
+func (b *PGBackend) ForgetDeletedAppRequestCounts(appID string) {
+	if b == nil || b.metrics == nil || appID == "" {
+		return
+	}
+	b.metrics.ForgetAppRequestCounts(appID)
+}
+
 // PreInstantiateAppMetrics publishes the aggregate app/class histogram rows at
 // zero. app_changed calls this before invalidating routing so a newly created
 // app is visible to Prometheus before its first request completes.
@@ -946,6 +979,12 @@ func NewPGBackend(router Router, sched Scheduler, log *slog.Logger) *PGBackend {
 		staleTargets:    map[string]time.Time{},
 		smokeChallenges: map[string][]deploymentSmokeChallenge{},
 	}
+}
+
+// PreloadKnownHosts lets every host in known skip the new-host lookup
+// budget (ADR-20261103163954 §4). Call it before the backend serves.
+func (b *PGBackend) PreloadKnownHosts(known *knownhosts.Set) {
+	b.misses.preloaded = known
 }
 
 func smokeChallengeKey(appID, deploymentID string) string { return appID + "\x00" + deploymentID }
@@ -1140,16 +1179,32 @@ const RouteCacheCap = 10_000
 // yields ok=false so the handler writes a 404. A Router error (ADR-190) is
 // answered from the stale tier when the host resolved successfully within
 // FAAS_GATEWAY_ROUTE_STALE_TTL, so a Postgres outage does not take down
-// routes that were invalidated or evicted; without a stale entry it is a
-// 404 as before. A host the store just said routes nowhere is answered from
+// routes that were invalidated or evicted. Without a stale entry the host
+// policy lookup gets the error, so the handler retries it within the cold
+// bound and then refuses with 503 (ADR-20261027085556 amendment 3); Lookup's
+// callers, which have no error path, still treat it as a miss. A host the
+// store just said routes nowhere is answered from
 // memory, and a read of a host this gateway has never seen route spends a
 // per-gateway budget; a read past the budget is errRouteLookupShed
 // (route_miss_guard.go).
 func (b *PGBackend) LookupHostPolicy(ctx context.Context, host string) (App, bool, error) {
+	resolve := b.lookup
 	if b.requiresFreshHostPolicy() {
-		return b.router.ResolveHost(ctx, host)
+		resolve = b.router.ResolveHost
 	}
-	return b.lookup(ctx, host)
+	app, found, err := resolve(ctx, host)
+	// The route cache pins this preview, not the production app it depends
+	// on. A stale binding must refuse traffic even with a warm guest.
+	if err == nil && found && app.IsPreview {
+		if guard, ok := b.router.(interface {
+			CheckSupabasePreviewRoute(context.Context, App) error
+		}); ok {
+			if err := guard.CheckSupabasePreviewRoute(ctx, app); err != nil {
+				return App{}, false, err
+			}
+		}
+	}
+	return app, found, err
 }
 
 func (b *PGBackend) requiresFreshHostPolicy() bool {
@@ -1157,15 +1212,17 @@ func (b *PGBackend) requiresFreshHostPolicy() bool {
 	return ok && router.RequiresFreshHostPolicy()
 }
 
-// Lookup is LookupHostPolicy for callers without an error path: a shed read
-// is a miss there.
+// Lookup is LookupHostPolicy for callers without an error path: a shed or
+// failed read is a miss there.
 func (b *PGBackend) Lookup(ctx context.Context, host string) (App, bool) {
-	app, found, _ := b.lookup(ctx, host)
+	app, found, _ := b.LookupHostPolicy(ctx, host)
 	return app, found
 }
 
-// lookup returns an error only when the route miss guard refused the store
-// read; every other failure is served from the stale tier or is a miss.
+// lookup returns an error when the route miss guard refused the store read,
+// or when a read failed and no last-known-good route answers it, so the host
+// policy lookup retries it and then refuses with 503 instead of calling the
+// host unknown (ADR-20261027085556 amendment 3).
 func (b *PGBackend) lookup(ctx context.Context, host string) (App, bool, error) {
 	matcher, dynamic := b.router.(DynamicRouteHostMatcher)
 	if fresh := b.requiresFreshHostPolicy(); fresh || dynamic && matcher.IsDynamicRouteHost(host) {
@@ -1179,7 +1236,7 @@ func (b *PGBackend) lookup(ctx context.Context, host string) (App, bool, error) 
 			if b.log != nil {
 				b.log.Warn("gateway: authoritative host policy lookup failed", "host", host, "err", err)
 			}
-			return App{}, false, nil
+			return App{}, false, err
 		}
 		if found && !fresh {
 			b.misses.found(host)
@@ -1218,8 +1275,8 @@ func (b *PGBackend) lookup(ctx context.Context, host string) (App, bool, error) 
 				app.PinnedDeploymentScope = target.PinnedDeploymentScope
 				app.RoutedSurfaceID = target.RoutedSurfaceID
 				app.CustomDomainRoute = target.CustomDomain
-				if !b.prepareProductionWeights(ctx, app) {
-					return App{}, false, nil
+				if err := b.prepareProductionWeights(ctx, app); err != nil {
+					return App{}, false, err
 				}
 				if target.CustomDomain {
 					// The registry just confirmed this route, so its stale
@@ -1258,8 +1315,8 @@ func (b *PGBackend) lookup(ctx context.Context, host string) (App, bool, error) 
 		// by app ID would replace production's settings with a stage's.
 		return app, true, nil
 	}
-	if !b.prepareProductionWeights(ctx, app) {
-		return App{}, false, nil
+	if err := b.prepareProductionWeights(ctx, app); err != nil {
+		return App{}, false, err
 	}
 	if !b.routeInvalidations.unchangedSince(app.ID, readSeq) {
 		// The app changed while the read was in flight, so the row may be
@@ -1327,7 +1384,7 @@ func (b *PGBackend) PrepareRouteTarget(ctx context.Context, app App) bool {
 	if app.PinnedDeploymentID != "" || app.DynamicRoute || app.EnvironmentNotReady {
 		return true
 	}
-	if !b.prepareProductionWeights(ctx, app) {
+	if b.prepareProductionWeights(ctx, app) != nil {
 		return false
 	}
 	if _, cached := b.getApp(app.ID); !cached {
@@ -1339,15 +1396,15 @@ func (b *PGBackend) PrepareRouteTarget(ctx context.Context, app App) bool {
 // prepareProductionWeights hydrates weights once before an ordinary route can
 // use targets learned from any scope. Exact deployment routes use their own
 // target sets and do not require production to exist.
-func (b *PGBackend) prepareProductionWeights(ctx context.Context, app App) bool {
+func (b *PGBackend) prepareProductionWeights(ctx context.Context, app App) error {
 	if app.PinnedDeploymentID != "" {
-		return true
+		return nil
 	}
 	if err := b.ensureDeploymentWeights(ctx, app.ID); err != nil {
 		b.log.Warn("gateway: production deployment weights unavailable", "app_id", app.ID, "err", err)
-		return false
+		return err
 	}
-	return true
+	return nil
 }
 
 func (b *PGBackend) ensureDeploymentWeights(ctx context.Context, appID string) error {
@@ -1500,12 +1557,13 @@ func (l *routeInvalidationLog) unchangedSince(appID string, seq uint64) bool {
 	return l.flushed <= seq && l.apps[appID] <= seq
 }
 
-// lookupStale is the Router-error branch of Lookup (ADR-190).
+// lookupStale is the Router-error branch of Lookup (ADR-190). Without a
+// last-known-good route it returns the read's error.
 func (b *PGBackend) lookupStale(ctx context.Context, host string, err error) (App, bool, error) {
 	app, ok, shouldLog := b.stale.Get(host)
 	if !ok {
 		b.log.Warn("gateway: route lookup failed", "host", host, "err", err)
-		return App{}, false, nil
+		return App{}, false, err
 	}
 	valid, _ := b.cachedPlatformTenantRouteValid(ctx, host,
 		RouteTarget{AppID: app.ID, RoutedSurfaceID: app.RoutedSurfaceID}, &app)
@@ -1904,6 +1962,37 @@ func (b *PGBackend) CapacityCount(appID string) int {
 	return n
 }
 
+// LaneCapacityCount counts the live cached instances of one serving lane of
+// the app. An exact deployment outside the production weights (a stage or
+// preview environment) is its own lane; otherwise the lane is the production
+// traffic set. Environments carry their own max_concurrency, so a warm stage
+// instance must not count against production's ceiling (prod 2026-11-19).
+func (b *PGBackend) LaneCapacityCount(appID, deploymentID string) int {
+	b.tgtMu.RLock()
+	defer b.tgtMu.RUnlock()
+	picker := b.appsPicker[appID]
+	if picker == nil {
+		return 0
+	}
+	production := make(map[string]bool, len(picker.weights))
+	for _, weight := range picker.weights {
+		production[weight.DeploymentID] = true
+	}
+	if deploymentID != "" && !production[deploymentID] {
+		if set := picker.sets[deploymentID]; set != nil {
+			return len(set.entries)
+		}
+		return 0
+	}
+	n := 0
+	for id, set := range picker.sets {
+		if production[id] {
+			n += len(set.entries)
+		}
+	}
+	return n
+}
+
 func (b *PGBackend) routableTargetCountLocked(appID string) int {
 	picker := b.appsPicker[appID]
 	if picker == nil {
@@ -1969,6 +2058,11 @@ func (b *PGBackend) recordTargetLocked(appID string, target Target) {
 	b.purgeReadinessStateLocked(time.Now())
 	if b.targetQuarantinedLocked(appID, target, time.Now()) {
 		return
+	}
+	if b.metrics != nil {
+		// A new release's request series start at zero from its first
+		// routed instance, not its first request (prod hunt r58 follow-up).
+		b.metrics.deploymentLabels.admitSeen(appID, target.DeploymentID)
 	}
 	if target.ReadinessGates != nil && len(target.ReadinessGates.RequiredSources) > 0 {
 		target.RequiresReadiness = true
@@ -2314,9 +2408,10 @@ func (b *PGBackend) admitSynchronous(ctx context.Context, appID, deploymentID, s
 	b.recordScope(appID, scope)
 	// Cheap fast path: refuse before we spend a gRPC round-trip.
 	// Σ over all per-deployment targetSets (issue #556 acceptance #3).
+	// A deployment smoke always asks schedd (skipsAdmitFastPath).
 	b.tgtMu.Lock()
 	picker := b.appsPicker[appID]
-	if picker != nil {
+	if picker != nil && !skipsAdmitFastPath(trigger) {
 		total := 0
 		for _, set := range picker.sets {
 			total += len(set.entries)
@@ -3317,6 +3412,16 @@ func (b *PGBackend) InvalidateResponseCacheByApp(appID string) {
 	b.refreshResponseCacheMetrics()
 }
 
+// InvalidateResponseCacheForDeploymentChange keeps staged groups private
+// until the newly committed routing view proves which one can serve.
+func (b *PGBackend) InvalidateResponseCacheForDeploymentChange(appID string) {
+	if b == nil || b.responseCache == nil {
+		return
+	}
+	_ = b.responseCache.invalidateByApp(appID, true)
+	b.refreshResponseCacheMetrics()
+}
+
 // PurgeResponseCacheByApp is the error-reporting variant used by the durable
 // explicit-purge path. Other invalidation callers retain their best-effort
 // contract, while a purge watermark advances only after both tiers succeed.
@@ -3474,7 +3579,12 @@ func (b *PGBackend) resolveSched(ctx context.Context, appID string) (Scheduler, 
 			b.putApp(app)
 		}
 		if app.NodeID == "" {
-			return nil, fmt.Errorf("gatewayd-internal: app %s has empty NodeID (pre-migration row; legacy single-box fallback removed in PR-7)", appID)
+			if !app.HasLiveDeployment {
+				return nil, fmt.Errorf("gatewayd-internal: app %s: %w", appID, ErrAppNotPlaced)
+			}
+			// Deployed but unplaced: the claim failed (capacity, no schedd
+			// claiming). A platform fault; the SLO counts its 503.
+			return nil, fmt.Errorf("gatewayd-internal: app %s has a live deployment but no compute node (placement claim pending or failing)", appID)
 		}
 		cli, ok, err := b.clientForApp(ctx, app)
 		if err != nil {

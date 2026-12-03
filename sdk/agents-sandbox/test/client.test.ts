@@ -1,0 +1,604 @@
+// adr: 20261027090013 §8 — GregaleSandboxClient creates a session, waits for
+// it to run, materializes the manifest, runs commands (polling background
+// ones by session ID), reads and edits files, exposes ports with a token
+// that is never part of the state, serializes only the session's identity,
+// refuses state for another API origin, and closes the session.
+
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { test } from 'node:test';
+import { run } from '@openai/agents-core';
+import { Manifest, SandboxAgent, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
+import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents-core/testing';
+import { GregaleSandboxClient } from '../src/index.js';
+import { triagePullRequest } from '../examples/pr-triage.js';
+
+const API = 'https://api.gregale.test';
+const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
+
+type Command = { cmd: string[]; env?: Record<string, string>; run_as?: string };
+
+/** An in-memory Gregale API: one session, a workspace of files, and commands. */
+class FakeGregale {
+  state = 'queued';
+  kind = 'ephemeral';
+  controls: string[] = [];
+  reads = 0;
+  tokens = 0;
+  staleTokens = new Set<string>();
+  files = new Map<string, Uint8Array>();
+  hydrated: Uint8Array[] = [];
+  commands: Command[] = [];
+  created?: Record<string, unknown>;
+  batch?: Record<string, unknown>;
+  refuseBatch = false;
+  ports: Record<string, unknown>[] = [];
+  fileLinks: Record<string, unknown>[] = [];
+  deleted = 0;
+  background = new Map<string, { out: string; polls: number; finishAfter: number }>();
+  inputs: { handle: string; data: string }[] = [];
+  browserUp = false;
+  actions: Record<string, unknown>[] = [];
+  actionReads = 0;
+  lives: Record<string, unknown>[] = [];
+  profileSaves = 0;
+  profilesDeleted: string[] = [];
+  recordingListBefore: string | null = null;
+  recordingsDeleted = 0;
+
+  fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const url = new URL(String(input));
+    const auth = new Headers(init.headers).get('Authorization') ?? '';
+    const method = init.method ?? 'GET';
+    const path = url.pathname;
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    const control = auth === 'Bearer key-1';
+    const data = auth.startsWith('Bearer sbx-') && !this.staleTokens.has(auth.slice(7));
+    const body = init.body;
+    const text = typeof body === 'string' ? body : '';
+    const base = `/v1/sandboxes/${ID}`;
+
+    if (control && method === 'POST' && path === '/v1/sandboxes') {
+      this.created = JSON.parse(text);
+      if (this.created?.kind) this.kind = String(this.created.kind);
+      return json(201, this.view());
+    }
+    if (control && method === 'POST' && path === `${base}/file-links`) {
+      const req = JSON.parse(text);
+      this.fileLinks.push(req);
+      const verb = req.op === 'write' ? 'upload' : 'download';
+      return json(201, { path: req.path, op: req.op ?? 'read', url: `${base}/files:${verb}?gregale_file_token=sbxf1.secret`, expires_at: '2026-11-30T00:15:00Z' });
+    }
+    if (control && method === 'POST' && path === '/v1/sandboxes:batch_create') {
+      if (this.refuseBatch) return json(429, { code: 'agent_limit', status: 429, title: 'Agent limit reached', detail: 'AgentRunQueuedPerAccount' });
+      this.batch = JSON.parse(text);
+      // One fake session stands in for each of the batch's.
+      return json(201, { sandboxes: Array.from({ length: Number(this.batch?.count) }, () => this.view()) });
+    }
+    if (control && method === 'POST' && (path === `${base}/pause` || path === `${base}/resume`)) {
+      this.controls.push(path.slice(base.length));
+      this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
+      return json(202, this.view());
+    }
+    if (control && method === 'GET' && path === base) {
+      this.reads++;
+      if (this.state === 'queued') this.state = 'starting';
+      else if (this.state === 'starting' || this.state === 'resuming') this.state = 'ready';
+      else if (this.state === 'pausing') this.state = 'paused';
+      return json(200, this.view());
+    }
+    if (control && method === 'DELETE' && path === base) {
+      this.deleted++;
+      this.state = 'closed';
+      return json(200, this.view());
+    }
+    if (control && method === 'POST' && path === `${base}/ports`) {
+      const req = JSON.parse(text);
+      this.ports.push(req);
+      return json(201, {
+        port: req.port,
+        visibility: req.visibility,
+        url: `https://${req.port}-${ID}.preview.test`,
+        created_at: '2026-11-05T00:00:00Z',
+        ...(req.visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
+      });
+    }
+    if (control && method === 'POST' && path === `${base}/actions`) {
+      this.actions.push(JSON.parse(text));
+      return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    if (control && method === 'GET' && path === `${base}/actions/1`) {
+      // The first read's wait runs out with the action still running.
+      this.actionReads++;
+      return this.actionReads === 1
+        ? json(200, { sandbox_id: ID, seq: 1, kind: 'click', state: 'running' })
+        : json(200, { sandbox_id: ID, seq: 1, kind: 'click', state: 'done', exit_code: 0, result: { url: 'https://example.test/' } });
+    }
+    if (control && method === 'POST' && path === `${base}/live`) {
+      this.lives.push(JSON.parse(text));
+      return json(201, { url: `https://9223-${ID}.preview.test/?t=sbxp1.live`, mode: JSON.parse(text).control ? 'control' : 'view', expires_at: '2026-11-05T01:00:00Z' });
+    }
+    if (control && method === 'GET' && path === '/v1/browser-profiles') {
+      return json(200, {
+        items: [{ name: 'shop', bytes: 2048, generation: 3, created_at: 'c', updated_at: 'u', last_used_at: 'l', in_use_by: ID }],
+      });
+    }
+    if (control && method === 'GET' && path === `${base}/recording`) {
+      return json(200, { sandbox_id: ID, state: 'finished', truncated: false, bytes: 4096, frames: 12, duration_ms: 30000, started_at: 's', ended_at: 'e', expires_at: 'x', player_url: `/v1/sandboxes/${ID}/recording/player`, segments: [{ n: 1, start_ms: 0, end_ms: 10000, frames: 12, bytes: 4096, url: `${base}/recording/segments/1` }] });
+    }
+    if (control && method === 'GET' && path === `${base}/recording/timeline`) {
+      return json(200, { events: [{ t: 5, type: 'action', fields: { action_id: 'a' }, action: { seq: 1, kind: 'click', state: 'done', exit_code: 0, result_url: `${base}/actions/1` } }] });
+    }
+    if (control && method === 'GET' && path === '/v1/browser-recordings') {
+      this.recordingListBefore = url.searchParams.get('before');
+      return json(200, { items: [{ sandbox_id: ID, state: 'finished', truncated: false, bytes: 4096, frames: 12, duration_ms: 30000, started_at: 's', ended_at: 'e', expires_at: 'x', player_url: `/v1/sandboxes/${ID}/recording/player` }], next: 'n1' });
+    }
+    if (control && method === 'DELETE' && path === `${base}/recording`) {
+      this.recordingsDeleted++;
+      return new Response(null, { status: 204 });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/browser-profiles/')) {
+      this.profilesDeleted.push(decodeURIComponent(path.slice('/v1/browser-profiles/'.length)));
+      return new Response(null, { status: 204 });
+    }
+    if (!path.startsWith(base)) return new Response('404 page not found', { status: 404 });
+    if (!data) return new Response('404 page not found', { status: 404 });
+    const sub = path.slice(base.length);
+    const rel = url.searchParams.get('path') ?? '';
+    switch (`${method} ${sub}`) {
+      case 'POST /exec': {
+        const req = JSON.parse(text) as Command & { background?: boolean };
+        this.commands.push(req);
+        const script = req.cmd[2] ?? '';
+        if (req.background) {
+          const handle = `c${this.background.size + 1}`;
+          const long = script.includes('server');
+          this.background.set(handle, { out: long ? 'listening\n' : `ran ${script}\n`, polls: 0, finishAfter: long ? 4 : 0 });
+          return json(202, { handle, exit_code: 0, wall_time_ms: 0 });
+        }
+        if (script === 'gregale-browser --wait 1') {
+          return json(200, { stdout: '', stderr: '', exit_code: this.browserUp ? 0 : 1, wall_time_s: 1 });
+        }
+        if (script.startsWith('tar ')) {
+          const name = /-cf \/workspace\/(\S+)/.exec(script)![1]!;
+          this.files.set(name, new TextEncoder().encode('TARBYTES'));
+        }
+        return json(200, { stdout: `ran\n`, stderr: '', exit_code: 0, wall_time_s: 0.01 });
+      }
+      case 'GET /files': {
+        const f = this.files.get(rel);
+        return f ? new Response(f, { status: 200 }) : json(404, { code: 'sandbox_entry_not_found', status: 404 });
+      }
+      case 'PUT /files':
+        this.files.set(rel, new Uint8Array(body as Uint8Array));
+        return json(200, { bytes: (body as Uint8Array).length });
+      case 'GET /files:stat':
+        return this.files.has(rel)
+          ? json(200, { path: rel, type: 'file', size: this.files.get(rel)!.length })
+          : rel === 'src'
+            ? json(200, { path: rel, type: 'dir', size: 0 })
+            : json(404, { code: 'sandbox_entry_not_found', status: 404 });
+      case 'GET /files:list':
+        return json(200, {
+          entries: [
+            { path: 'src/a.ts', type: 'file', size: 1 },
+            { path: 'src/lib', type: 'dir', size: 0 },
+            { path: 'src/link', type: 'symlink', size: 0 },
+          ],
+        });
+      case 'POST /files:remove':
+        this.files.delete(JSON.parse(text).path);
+        return json(200, {});
+      case 'POST /browser-profile:save':
+        this.profileSaves++;
+        return json(200, { bytes: 2048, sha256: 'cd' });
+      case 'POST /workspace:hydrate':
+        this.hydrated.push(new Uint8Array(body as Uint8Array));
+        return json(200, { bytes: 1, entries: 1 });
+    }
+    const typed = /^\/exec\/(c\d+)\/input$/.exec(sub);
+    if (method === 'POST' && typed) {
+      this.inputs.push({ handle: typed[1]!, data: Buffer.from(JSON.parse(text).data, 'base64').toString() });
+      return json(200, { handle: typed[1], argv: [], running: true });
+    }
+    const out = /^\/exec\/(c\d+)$/.exec(sub);
+    if (method === 'GET' && out) {
+      const cmd = this.background.get(out[1]!)!;
+      const offset = Number(url.searchParams.get('stdout_offset'));
+      cmd.polls++;
+      const running = cmd.polls <= cmd.finishAfter;
+      const chunk = cmd.out.slice(offset);
+      return json(200, {
+        handle: out[1],
+        running,
+        exit_code: running ? 0 : 3,
+        stdout: Buffer.from(chunk).toString('base64'),
+        stderr: null,
+        stdout_offset: cmd.out.length,
+        stderr_offset: 0,
+      });
+    }
+    return json(404, { code: 'not_found' });
+  };
+
+  view() {
+    const placed = this.state === 'ready';
+    const token = `sbx-${++this.tokens}`;
+    return {
+      id: ID,
+      state: this.state,
+      kind: this.kind,
+      preset: 'codex',
+      ram_mb: 1024,
+      network: { mode: 'registries' },
+      expires_at: '2026-11-05T04:00:00Z',
+      labels: {},
+      // As apid: every live session's read mints a token; a paused one's
+      // names no VM, and a call with it resumes the session.
+      ...(this.state !== 'closed' ? { token, token_expires_at: new Date(Date.now() + (placed ? 900_000 : 900_000)).toISOString() } : {}),
+    };
+  }
+}
+
+function setup() {
+  const fake = new FakeGregale();
+  const client = new GregaleSandboxClient({ apiKey: 'key-1', apiBase: API, fetch: fake.fetch as typeof fetch, readyTimeoutMs: 10_000 });
+  return { fake, client };
+}
+
+test('create waits for the VM and materializes the manifest', async () => {
+  const { fake, client } = setup();
+  const dir = await mkdtemp(join(tmpdir(), 'gregale-sbx-'));
+  await writeFile(join(dir, 'notes.txt'), 'local notes');
+  const manifest = new Manifest({
+    entries: {
+      'README.md': { type: 'file', content: 'hello' },
+      docs: { type: 'local_dir', src: dir },
+      repo: { type: 'git_repo', repo: 'openai/openai-agents-js', ref: 'main' },
+    },
+    environment: { CI: '1' },
+  });
+  const session = await client.create({ manifest, options: { network: 'web', labels: { team: 'triage' } } });
+  assert.equal(fake.state, 'ready');
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web' }, labels: { team: 'triage' } });
+  assert.equal(fake.hydrated.length, 1);
+  const archive = new TextDecoder('latin1').decode(gunzipSync(fake.hydrated[0]!));
+  for (const name of ['README.md', 'hello', 'docs/', 'docs/notes.txt', 'local notes']) assert.ok(archive.includes(name), name);
+  const clone = fake.commands.find((c) => c.cmd[2]?.includes('git fetch'));
+  assert.ok(clone?.cmd[2]?.includes("'https://github.com/openai/openai-agents-js.git'"));
+  assert.ok(clone?.cmd[2]?.includes("origin 'main'"));
+  assert.deepEqual(clone?.env, { CI: '1' });
+  assert.equal(session.state.workspaceReady, true);
+});
+
+// adr: 20261027090013 item 16 — createMany sends one batch request and
+// builds every session's workspace; a refused batch starts none.
+test('createMany creates a batch in one request', async () => {
+  const { fake, client } = setup();
+  const manifest = new Manifest({ entries: { 'README.md': { type: 'file', content: 'hello' } } });
+  const sessions = await client.createMany(2, { manifest, options: { labels: { eval: 'run-7' } } });
+  assert.equal(sessions.length, 2);
+  assert.deepEqual(fake.batch, { preset: 'codex', labels: { eval: 'run-7' }, count: 2 });
+  assert.equal(fake.hydrated.length, 2);
+  assert.ok(sessions.every((s) => s.state.workspaceReady));
+  await assert.rejects(client.createMany(0), /count must be/);
+  fake.refuseBatch = true;
+  await assert.rejects(client.createMany(3), /AgentRunQueuedPerAccount|limit/i);
+  assert.equal(fake.deleted, 0);
+});
+
+test('unsupported manifests fail before a session is created', async () => {
+  const { fake, client } = setup();
+  const manifest = new Manifest({ entries: { data: { type: 's3_mount', bucket: 'b' } as never } });
+  await assert.rejects(client.create({ manifest }), (err) => err instanceof SandboxUnsupportedFeatureError && /"data"/.test(err.message));
+  await assert.rejects(client.create({ manifest: new Manifest({ root: '/app' }) }), SandboxUnsupportedFeatureError);
+  assert.equal(fake.created, undefined);
+});
+
+test('commands run to completion or yield a session ID that write_stdin polls', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const quick = await session.execCommand({ cmd: 'ls', yieldTimeMs: 2_000 });
+  assert.match(quick, /Process exited with code 3/);
+  assert.match(quick, /ran ls/);
+  const server = await session.execCommand({ cmd: 'npm run server', yieldTimeMs: 0, tty: true });
+  assert.match(server, /Process running with session ID 1/);
+  assert.match(server, /listening/);
+  assert.equal((fake.commands.at(-1) as { tty?: boolean }).tty, true);
+  const done = await session.writeStdin({ sessionId: 1, chars: 'q', yieldTimeMs: 5_000 });
+  assert.deepEqual(fake.inputs, [{ handle: 'c2', data: 'q' }]);
+  assert.match(done, /Process exited with code 3/);
+  await assert.rejects(session.writeStdin({ sessionId: 1 }), /no running command/);
+  assert.equal(session.supportsPty(), true);
+  assert.deepEqual(fake.commands.at(-1)?.cmd, ['/bin/sh', '-c', 'npm run server']);
+  await assert.rejects(session.exec({ cmd: 'id', runAs: 'nobody' }), SandboxUnsupportedFeatureError);
+  const root = await session.exec({ cmd: 'id', runAs: 'root' });
+  assert.equal(root.exitCode, 0);
+  assert.equal(fake.commands.at(-1)?.run_as, 'root');
+});
+
+test('files: read, list, stat and the editor', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  fake.files.set('src/a.ts', new TextEncoder().encode('const a = 1;\n'));
+  assert.equal(new TextDecoder().decode(await session.readFile({ path: '/workspace/src/a.ts' })), 'const a = 1;\n');
+  assert.equal(await session.pathExists('src/a.ts'), true);
+  assert.equal(await session.pathExists('/workspace/missing'), false);
+  assert.equal(await session.directoryExists('src'), true);
+  assert.deepEqual(await session.listDir({ path: '/workspace/src' }), [
+    { name: 'a.ts', path: '/workspace/src/a.ts', type: 'file' },
+    { name: 'lib', path: '/workspace/src/lib', type: 'dir' },
+    { name: 'link', path: '/workspace/src/link', type: 'other' },
+  ]);
+  await assert.rejects(session.readFile({ path: '/workspace/missing' }), /no such file/);
+  await assert.rejects(session.readFile({ path: 'src/a.ts', maxBytes: 4 }), /over maxBytes/);
+  const editor = session.createEditor();
+  await editor.updateFile({ type: 'update_file', path: 'src/a.ts', diff: '@@\n-const a = 1;\n+const a = 2;\n' });
+  assert.equal(new TextDecoder().decode(fake.files.get('src/a.ts')), 'const a = 2;\n');
+  await editor.createFile({ type: 'create_file', path: 'src/b.ts', diff: '+export {};\n' });
+  assert.equal(new TextDecoder().decode(fake.files.get('src/b.ts')), 'export {};');
+  await editor.deleteFile({ type: 'delete_file', path: 'src/b.ts' });
+  assert.equal(fake.files.has('src/b.ts'), false);
+  await assert.rejects(session.writeFile('/etc/passwd', 'x'), /outside/);
+});
+
+test('a stale token is re-minted once', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  for (let i = 1; i <= fake.tokens; i++) fake.staleTokens.add(`sbx-${i}`);
+  const reads = fake.reads;
+  const res = await session.exec({ cmd: 'true' });
+  assert.equal(res.exitCode, 0);
+  assert.equal(fake.reads, reads + 1);
+});
+
+// adr: 20261122132055 — a paused session whose token went stale is not
+// waited on until it is placed, which it never would be: the SDK takes the
+// paused session's fresh token, and the call itself resumes the session.
+test('a paused session is reached with a fresh token, not waited on', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  fake.state = 'paused';
+  for (let i = 1; i <= fake.tokens; i++) fake.staleTokens.add(`sbx-${i}`);
+  const commands = fake.commands.length;
+  const res = await session.exec({ cmd: 'true' });
+  assert.equal(res.exitCode, 0);
+  assert.equal(fake.commands.length, commands + 1);
+  assert.deepEqual(fake.controls, [], 'the SDK asked for the resume itself');
+});
+
+// adr: 20261122132055 §1 — an answer whose call resumed the session carries
+// a fresh token, which the next calls use without reading the session; a
+// refusal that carries one is retried with it at once.
+test('a fresh token from the data plane is used for the next calls', async () => {
+  const fake = new FakeGregale();
+  const seen: string[] = [];
+  let answer: 'fresh' | 'refuse' | 'plain' = 'plain';
+  const expires = new Date(Date.now() + 900_000).toISOString();
+  const wrapped = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    const auth = headers.get('Authorization') ?? '';
+    if (!auth.startsWith('Bearer sbx-')) return await fake.fetch(input, init);
+    seen.push(auth.slice(7));
+    const mode = answer;
+    answer = 'plain';
+    if (mode === 'refuse') {
+      return new Response(JSON.stringify({ status: 503, code: 'sandbox_not_ready' }), { status: 503,
+        headers: { 'Retry-After': '0', 'X-Gregale-Sandbox-Token': 'sbx-fresh-2', 'X-Gregale-Sandbox-Token-Expires-At': expires } });
+    }
+    if (auth.startsWith('Bearer sbx-fresh')) headers.set('Authorization', `Bearer sbx-${fake.tokens}`);
+    const res = await fake.fetch(input, { ...init, headers });
+    if (mode !== 'fresh') return res;
+    const out = new Headers(res.headers);
+    out.set('X-Gregale-Sandbox-Token', 'sbx-fresh-1');
+    out.set('X-Gregale-Sandbox-Token-Expires-At', expires);
+    return new Response(res.body, { status: res.status, headers: out });
+  };
+  const client = new GregaleSandboxClient({ apiKey: 'key-1', apiBase: API, fetch: wrapped as typeof fetch, readyTimeoutMs: 10_000 });
+  const session = await client.create();
+  const reads = fake.reads;
+  seen.length = 0;
+  answer = 'fresh';
+  await session.exec({ cmd: 'true' });
+  await session.exec({ cmd: 'true' });
+  assert.equal(seen[1], 'sbx-fresh-1');
+  answer = 'refuse';
+  await session.exec({ cmd: 'true' });
+  assert.deepEqual(seen.slice(2), ['sbx-fresh-1', 'sbx-fresh-2']);
+  assert.equal(fake.reads, reads, 'a call read the session');
+});
+
+test('ports carry their token outside the session state', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const endpoint = await session.resolveExposedPort(3000);
+  assert.deepEqual(fake.ports, [{ port: 3000, visibility: 'private' }]);
+  assert.equal(endpoint.host, `3000-${ID}.preview.test`);
+  assert.equal(endpoint.port, 443);
+  assert.equal(endpoint.tls, true);
+  assert.equal(endpoint.query, 'gregale_preview_token=sbxp1.secret');
+  assert.equal(session.state.exposedPorts, undefined);
+  const serialized = JSON.stringify(await client.serializeSessionState(session.state));
+  assert.ok(!serialized.includes('secret') && !serialized.includes('sbx-'));
+});
+
+// adr: 20261027090013 item 15 — a file link is minted on the control plane
+// for one workspace file and is never kept in the session state.
+test('file links reach one workspace file', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const read = await session.fileLink('/workspace/out/report.csv', { expiresInS: 600 });
+  assert.equal(read.url, `${API}/v1/sandboxes/${ID}/files:download?gregale_file_token=sbxf1.secret`);
+  assert.equal(read.op, 'read');
+  assert.equal(read.path, 'out/report.csv');
+  const write = await session.fileLink('in/data.bin', { op: 'write' });
+  assert.ok(write.url.includes('/files:upload?'));
+  assert.deepEqual(fake.fileLinks, [{ path: 'out/report.csv', expires_in_s: 600 }, { path: 'in/data.bin', op: 'write' }]);
+  await assert.rejects(session.fileLink('/etc/passwd'), /inside \/workspace/);
+  await assert.rejects(session.fileLink('/workspace'), /inside \/workspace/);
+  assert.equal(fake.fileLinks.length, 2);
+  assert.ok(!JSON.stringify(await client.serializeSessionState(session.state)).includes('sbxf1'));
+});
+
+test('the browser starts once and is reached over a private CDP port', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const browser = await session.startBrowser();
+  const scripts = fake.commands.map((c) => `${c.cmd[2]}${(c as { background?: boolean }).background ? ' &' : ''}`);
+  assert.deepEqual(scripts, ['gregale-browser --wait 1', 'gregale-browser &', 'gregale-browser --wait 30']);
+  assert.deepEqual(fake.ports, [{ port: 9222, visibility: 'private' }]);
+  assert.equal(browser.cdpUrl, `https://9222-${ID}.preview.test`);
+  assert.deepEqual(browser.headers, { Authorization: 'Bearer sbxp1.secret' });
+  assert.equal(JSON.stringify(session.state).includes('secret'), false);
+
+  const browserSession = await client.create({ options: { browser: true, ramMb: 1024 } });
+  assert.equal(fake.created?.browser, true);
+  assert.equal(fake.created?.ram_mb, 1024);
+  await browserSession.close();
+
+  fake.browserUp = true;
+  fake.commands.length = 0;
+  await session.startBrowser();
+  assert.deepEqual(fake.commands.map((c) => c.cmd[2]), ['gregale-browser --wait 1'], 'a running browser is not started again');
+});
+
+test('browser actions, the live view and profiles', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, ramMb: 1024, browserProfile: { name: 'shop' } } });
+  assert.deepEqual(fake.created?.browser_profile, { name: 'shop' });
+
+  const res = await session.browserAction({ kind: 'click', ref: 4, waitFor: 'load' });
+  assert.deepEqual(fake.actions, [{ kind: 'click', ref: 4, wait_for: 'load' }]);
+  assert.equal(fake.actionReads, 2, 'the action is read again until it ends');
+  assert.deepEqual(res, { seq: 1, kind: 'click', exitCode: 0, result: { url: 'https://example.test/' } });
+
+  const live = await session.openLiveView({ control: true });
+  assert.deepEqual(fake.lives, [{ control: true }]);
+  assert.equal(live.mode, 'control');
+  assert.equal(JSON.stringify(session.state).includes('sbxp1.live'), false, 'the live link is not session state');
+
+  assert.deepEqual(await session.saveBrowserProfile(), { bytes: 2048, sha256: 'cd' });
+  assert.equal(fake.profileSaves, 1);
+  const profiles = await client.listBrowserProfiles();
+  assert.deepEqual(profiles, [{ name: 'shop', bytes: 2048, generation: 3, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', inUseBy: ID }]);
+  await client.deleteBrowserProfile('shop/x');
+  assert.deepEqual(fake.profilesDeleted, ['shop/x']);
+});
+
+test('browser recordings', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, ramMb: 1024, record: true } });
+  assert.equal(fake.created?.record, true);
+  const rec = await session.recording();
+  assert.equal(rec.durationMs, 30000);
+  assert.equal(rec.playerUrl, `/v1/sandboxes/${ID}/recording/player`);
+  assert.deepEqual(rec.segments, [{ n: 1, startMs: 0, endMs: 10000, frames: 12, bytes: 4096, url: `/v1/sandboxes/${ID}/recording/segments/1` }]);
+  const timeline = await session.recordingTimeline();
+  assert.equal(timeline.events[0]?.action?.seq, 1);
+  const list = await client.listBrowserRecordings('n0');
+  assert.equal(fake.recordingListBefore, 'n0');
+  assert.equal(list.next, 'n1');
+  assert.deepEqual(list.items[0]?.segments, []);
+  await client.deleteBrowserRecording(ID);
+  assert.equal(fake.recordingsDeleted, 1);
+});
+
+test('state serializes to its identity and resumes only on this API', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const saved = await client.serializeSessionState(session.state);
+  assert.deepEqual(saved, { sandboxId: ID, apiBase: API });
+  const state = await client.deserializeSessionState({ ...saved, manifest: { root: '/workspace' } });
+  const resumed = await client.resume(state);
+  assert.equal(resumed.sandboxId, ID);
+  await assert.rejects(client.deserializeSessionState({ sandboxId: ID, apiBase: 'https://evil.test' }), /not this client's/);
+  await assert.rejects(client.deserializeSessionState({ sandboxId: '../../v1/keys', apiBase: API }), /names no Gregale sandbox/);
+  await resumed.close();
+  await resumed.close();
+  assert.equal(fake.deleted, 1);
+  assert.equal(await resumed.running(), false);
+  await assert.rejects(client.resume(state), /is closed/);
+});
+
+test('a persistent session pauses on stop and resume resumes it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent', volumeGb: 10, vcpu: 2 } });
+  assert.deepEqual([fake.created?.kind, fake.created?.volume_gb, fake.created?.vcpu], ['persistent', 10, 2]);
+  await session.stop();
+  assert.equal(fake.state, 'paused');
+  assert.equal(fake.deleted, 0, 'stop keeps a persistent session');
+  assert.equal(await session.running(), false);
+  assert.equal(await session.pause(), false, 'already paused');
+  const state = await client.deserializeSessionState({ ...(await client.serializeSessionState(session.state)), manifest: { root: '/workspace' } });
+  const resumed = await client.resume(state);
+  assert.deepEqual(fake.controls, ['/pause', '/resume']);
+  assert.equal(fake.state, 'ready');
+  assert.equal(await resumed.running(), true);
+  await resumed.close();
+  assert.equal(fake.deleted, 1);
+});
+
+test('an ephemeral session does not pause; stop closes it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  await assert.rejects(session.pause(), /freezes on its own/);
+  await session.stop();
+  assert.equal(fake.deleted, 1);
+});
+
+test('the workspace round-trips as an archive', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const archive = await session.persistWorkspace();
+  assert.equal(new TextDecoder().decode(archive), 'TARBYTES');
+  assert.equal([...fake.files.keys()].filter((k) => k.startsWith('.gregale-persist-')).length, 0);
+  await session.hydrateWorkspace(archive);
+  assert.equal(gunzipSync(fake.hydrated.at(-1)!).toString(), 'TARBYTES');
+});
+
+test('the client needs an API key', () => {
+  const saved = process.env.GREGALE_API_KEY;
+  delete process.env.GREGALE_API_KEY;
+  try {
+    assert.throws(() => new GregaleSandboxClient({ apiBase: API }), /API key/);
+  } finally {
+    if (saved !== undefined) process.env.GREGALE_API_KEY = saved;
+  }
+});
+
+// The SDK's own runner drives the client: it creates the session, the
+// shell tool runs in it, and the run's owned session is closed at the end.
+test('a SandboxAgent run executes its shell tool in a Gregale session', async () => {
+  const { fake, client } = setup();
+  const model = new ScriptedModel([
+    [functionCall('exec_command', { cmd: 'ls' }, { callId: 'call-1' })],
+    [assistantMessage('triaged')],
+  ]);
+  const agent = new SandboxAgent({ name: 'triage', instructions: 'Triage the PR.', model, capabilities: [shell()] });
+  const result = await run(agent, 'go', { sandbox: { client, manifest: new Manifest({ entries: { 'PR.md': { type: 'file', content: '# PR' } } }) } });
+  assert.equal(result.finalOutput, 'triaged');
+  assert.ok(fake.commands.some((c) => c.cmd[2] === 'ls'), 'the shell tool ran in the session');
+  assert.equal(fake.hydrated.length, 1);
+  const toolOutput = JSON.stringify(model.calls.at(-1));
+  assert.match(toolOutput, /Process exited with code 3/);
+  assert.equal(fake.deleted, 1, 'the owned session was closed');
+});
+
+// The acceptance example, with a scripted model: the PR head is checked out
+// in the session, the agent inspects it there, and the report comes back.
+test('the PR triage example checks out the PR and reports', async () => {
+  const { fake, client } = setup();
+  const model = new ScriptedModel([
+    [functionCall('exec_command', { cmd: 'git -C /workspace/repo log -1 --stat' }, { callId: 'call-1' })],
+    [assistantMessage('Risk: low. Labels: docs.')],
+  ]);
+  const report = await triagePullRequest({ repo: 'openai/openai-agents-js', pr: 42, client, model });
+  assert.equal(report, 'Risk: low. Labels: docs.');
+  const clone = fake.commands.find((c) => c.cmd[2]?.includes('git fetch'));
+  assert.ok(clone?.cmd[2]?.includes("origin 'refs/pull/42/head'"));
+  assert.ok(fake.commands.some((c) => c.cmd[2] === 'git -C /workspace/repo log -1 --stat'));
+  assert.equal(fake.deleted, 1);
+});

@@ -20,10 +20,11 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
-	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/apid/devloop"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/sourcecontext"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/statefuldenylist"
 	"github.com/onebox-faas/faas/pkg/statelessshape"
 	"github.com/onebox-faas/faas/pkg/tarball"
 )
@@ -156,6 +157,8 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		releaseAt                string
 		releaseNotify            []string
 		healthcheck              *api.DeploymentHealthcheck
+		livenessProbe            *api.DeploymentLivenessProbe
+		readinessProbe           *api.DeploymentReadinessProbe
 		overrideEnv              map[string]string
 		overrideEnvSeen          bool
 		noTriggers               bool
@@ -221,12 +224,15 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 				api.WriteProblem(w, api.ErrSourceInvalid("source_root is too long"))
 				return
 			}
-			storedRoot, rootErr := sourcecontext.StorageRoot(string(b))
+			normalizedRoot, rootErr := sourcecontext.Normalize(string(b))
 			if rootErr != nil {
 				api.WriteProblem(w, api.ErrSourceInvalid("invalid source_root: "+rootErr.Error()))
 				return
 			}
-			sourceRoot = storedRoot
+			sourceRoot = strings.TrimSpace(string(b))
+			if sourceRoot != "" {
+				sourceRoot = normalizedRoot
+			}
 		case "source_url":
 			b, readErr := io.ReadAll(io.LimitReader(part, 1025))
 			if readErr != nil || len(b) > 1024 {
@@ -346,6 +352,18 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 				api.WriteProblem(w, api.ErrValidation("healthcheck must be a valid startup probe object"))
 				return
 			}
+		case "liveness_probe":
+			b, readErr := io.ReadAll(io.LimitReader(part, (64<<10)+1))
+			if readErr != nil || len(b) > 64<<10 || json.Unmarshal(b, &livenessProbe) != nil || livenessProbe == nil {
+				api.WriteProblem(w, api.ErrValidation("liveness_probe must be a valid liveness probe object"))
+				return
+			}
+		case "readiness_probe":
+			b, readErr := io.ReadAll(io.LimitReader(part, (64<<10)+1))
+			if readErr != nil || len(b) > 64<<10 || json.Unmarshal(b, &readinessProbe) != nil || readinessProbe == nil {
+				api.WriteProblem(w, api.ErrValidation("readiness_probe must be a valid readiness probe object"))
+				return
+			}
 		case "override_env":
 			if overrideEnvSeen {
 				api.WriteProblem(w, api.ErrValidation("override_env may be specified only once"))
@@ -376,7 +394,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			ann.PRNumber = value
-		case "dev_source_base", "dev_source_target", "dev_source_deleted":
+		case "dev_source_base", "dev_source_target", "dev_source_deleted", "dev_source_build_now":
 			if !developerSource {
 				_, _ = io.Copy(io.Discard, part)
 				break
@@ -403,19 +421,27 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			"Source required", "multipart deploys require a 'source' file field"))
 		return
 	}
+	explicitSourceRoot := strings.TrimSpace(sourceRoot) != ""
+	sourceRoot, err = sourcecontext.DeploymentRoot(sourceRoot, app.RootDir)
+	if err != nil {
+		api.WriteProblem(w, api.ErrSourceInvalid("invalid source_root: "+err.Error()))
+		return
+	}
 	if prob := validateSourceProvenance(sourceURL, commitSHA); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
-	rolloutReq := &api.CreateDeploymentRequest{Scope: scope, Environment: environment, TrafficPercent: trafficPercent, Canary: canarySpec, RollbackOn5xx: rollbackOn5xx, DisableStartupCPUBoost: disableStartupCPUBoost, MCPTaskMigrationOverride: mcpTaskMigrationOverride, OverrideFreeze: overrideFreeze, ReleaseAt: releaseAt, ReleaseNotify: releaseNotify, Sidecars: sidecars}
+	rolloutReq := &api.CreateDeploymentRequest{Scope: scope, Environment: environment, TrafficPercent: trafficPercent, Canary: canarySpec, RollbackOn5xx: rollbackOn5xx, DisableStartupCPUBoost: disableStartupCPUBoost, MCPTaskMigrationOverride: mcpTaskMigrationOverride, OverrideFreeze: overrideFreeze, ReleaseAt: releaseAt, ReleaseNotify: releaseNotify, Sidecars: sidecars, Workflows: workflows}
 	rolloutReq.Overrides = sourceHealthcheckOverrides(healthcheck)
+	rolloutReq.Overrides = sourceLivenessOverrides(rolloutReq.Overrides, livenessProbe, limits)
+	rolloutReq.Overrides = sourceReadinessOverrides(rolloutReq.Overrides, readinessProbe)
 	if len(overrideEnv) > 0 {
 		if rolloutReq.Overrides == nil {
 			rolloutReq.Overrides = &api.CreateDeploymentOverrides{}
 		}
 		rolloutReq.Overrides.Env = overrideEnv
 	}
-	deploymentOverrides, overrideProblem := validateOverrides(rolloutReq, limits, acct.Plan)
+	_, overrideProblem := validateOverrides(rolloutReq, limits, acct.Plan)
 	if overrideProblem != nil {
 		api.WriteProblem(w, overrideProblem)
 		return
@@ -430,35 +456,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	sched, prob := s.releaseFreezeOrSchedule(r, acct, app, rolloutReq)
-	if prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	release.ApplyDefault(r.Context(), s.store, s.log, app, acct.Plan, rolloutReq)
-	if ap := s.releaseApprovalCanaryProblem(r.Context(), app, rolloutReq); ap != nil {
-		api.WriteProblem(w, ap)
-		return
-	}
-	if prob := validateDeploymentTrafficOptions(rolloutReq, acct.Plan); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	if prob := validateDeploymentRollbackOptions(rolloutReq, acct.Plan); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	if prob := s.validateAndPlanSidecars(rolloutReq, acct, limits); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
 	if prob := validateAnnotationForm(ann); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	sched.park(rolloutReq)
-	rollout, prob := buildDeploymentForInsert(app, rolloutReq, deploymentOverrides, limits, acct.Plan)
-	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -482,17 +480,32 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		}
 		sourceBytes = preparedBytes
 		deltaOutcome = "completed"
-		devPatch = s.planDevPatch(r.Context(), app, sourcePath, sourceRoot, limits)
 	}
 	if sourceRoot != "" {
-		present, rootErr := archiveHasSourceRoot(sourcePath, sourceRoot)
+		resolved, present, rootErr := resolveArchiveSourceRoot(sourcePath, sourceRoot, explicitSourceRoot)
 		if rootErr != nil {
 			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad source", rootErr.Error()))
 			return
 		}
 		if !present {
-			api.WriteProblem(w, api.ErrSourceInvalid(fmt.Sprintf("source_root %q is not present in the source archive", sourceRoot)))
+			api.WriteProblem(w, sourceRootMissingProblem(sourceRoot, explicitSourceRoot))
 			return
+		}
+		sourceRoot = resolved
+	}
+	// A live patch is planned against the root the build copies into the
+	// image: the selected root below the CLI's single wrapper directory
+	// (tarball.ResolveSourceRoot). Planned against the raw archive, patch
+	// entries kept the wrapper ("<dir>/version.txt"), so they landed in
+	// /app/<dir>/ where the app never reads them, and no rebuild path
+	// (package.json, lockfiles) ever matched (prod 2026-11-18).
+	devPatchRoot := sourceRoot
+	if developerSource {
+		if logical, rootErr := archiveLogicalRoot(sourcePath, sourceRoot); rootErr != nil {
+			s.log.Warn("developer live patch: source root not resolved; the build delivers this sync", "app_id", app.ID, "error", rootErr)
+		} else {
+			devPatchRoot = logical
+			devPatch = s.planDevPatch(r.Context(), app, sourcePath, devPatchRoot, limits)
 		}
 	}
 
@@ -515,9 +528,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	manifestApp := app
-	if sourceRoot != "" {
-		manifestApp.RootDir = sourceRoot
-	}
+	manifestApp.RootDir = sourceRoot
 	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.agentStepsAllowed(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
@@ -531,7 +542,12 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	if hasSourceBuild {
 		kind, dockerfile = state.DeploymentKindDockerfile, true
 	}
-	releaseCommand, releaseProblem := resolveSourceReleaseCommand(sourcePath, manifestApp, manifest)
+	rollout, sched, prob := s.prepareSourceDeploymentRollout(r, acct, app, manifest, rolloutReq)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	releaseCommand, releaseProblem := resolveSourceReleaseCommand(sourcePath, manifestApp, manifest, s.releasePhaseOff)
 	if releaseProblem != nil {
 		api.WriteProblem(w, releaseProblem)
 		return
@@ -597,7 +613,16 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		// legacy hardcoded "image" diverged from Kind for tarball /
 		// dockerfile deploys and produced misleading split-by-source
 		// dashboards.
-		res, err := apidsource.Enqueue(r.Context(), s.store, s.notif, apidsource.EnqueueParams{
+		// ADR-20261021221906: a sync about to reach the running instance as a live
+		// patch holds its build back; a later sync supersedes it.
+		buildNotBefore := devloop.BuildNotBefore(time.Now(), devPatch.preview, devPatchDeliveryEnabled(), devSource.buildNow, devloop.CoalesceWindow(os.Getenv))
+		deployCtx, scheduleResult, ok := s.withDeploymentSchedule(r.Context(), w, r, acct, app, sched)
+		if !ok {
+			return
+		}
+		res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
+			BuildNotBefore:            buildNotBefore,
 			OperationDefinitions:      sourceOperationSpecs(manifest),
 			OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, sourceOperationSpecs(manifest)),
 			Activity:                  s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": string(kind), "scope": rollout.Scope}),
@@ -618,7 +643,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			ActorUserID:               actorAccount(r, acct).ID,
 			ActorVia:                  routeKindForRequest(r),
 			ActorFromIP:               middleware.ClientIP(r),
-			Workflows:                 marshalWorkflowDefinitions(workflows),
+			Workflows:                 append(json.RawMessage(nil), rollout.Workflows...),
 			Sidecars:                  append(json.RawMessage(nil), rollout.Sidecars...),
 			Reason:                    ann.Reason,
 			Tag:                       ann.Tag,
@@ -629,7 +654,10 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			RollbackOn5xx:             rollout.RollbackOn5xx,
 			DisableStartupCPUBoost:    rollout.DisableStartupCPUBoost,
 			OverrideHealthcheck:       append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
+			OverrideReadinessProbe:    append(json.RawMessage(nil), rollout.OverrideReadinessProbe...),
+			OverrideLivenessProbe:     append(json.RawMessage(nil), rollout.OverrideLivenessProbe...),
 			OverrideEnv:               append(json.RawMessage(nil), rollout.OverrideEnv...),
+			OverrideMainDependsOn:     append(json.RawMessage(nil), rollout.OverrideMainDependsOn...),
 			MCPTaskMigrationOverride:  rollout.MCPTaskMigrationOverride,
 			CanaryPreset:              rollout.CanaryPreset,
 			CanaryStep:                rollout.CanaryStep,
@@ -640,7 +668,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			ReleaseCommandShell:       releaseCommand.shell,
 			HostingObserver:           s.ops,
 			HostingFlow:               hostingFlow,
-			ServiceRollout:            app.Manifest.ExecutionMode == api.ExecutionModeService && trafficPercent == nil && canarySpec == nil,
+			ServiceRollout:            state.IsServiceRollout(rollout),
 		})
 		if err != nil {
 			s.writeDeploymentCreateError(w, err)
@@ -663,12 +691,11 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if developerSource {
-			s.recordDevPatchSource(r.Context(), app, d.ID, sourcePath, sourceRoot, devPatch)
+			s.cancelSupersededDevBuilds(r.Context(), acct, app, d.ID)
+			published := s.recordDevPatchSource(r.Context(), app, d.ID, sourcePath, devPatchRoot, devPatch)
+			s.settleDeferredDevBuild(r.Context(), app, d.ID, buildNotBefore, published, devPatch.preview)
 		}
-		if prob := s.recordReleaseSchedule(r, acct, app, d, sched); prob != nil {
-			api.WriteProblem(w, prob)
-			return
-		}
+		s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
 		response := s.deploymentResponse(r.Context(), d, app)
 		response.DevPatch = devPatch.preview
 		writeJSON(w, http.StatusAccepted, response)
@@ -1055,9 +1082,10 @@ const dockerfileMaxBytes = 256 * 1024
 // The checks are intentionally narrow: VOLUME on its own line, and
 // mkfs/mount -t ext4|xfs inside any RUN. We do NOT try to be clever
 // about RUN continuations or here-docs — adversarial users can `RUN
-// echo VOLUME > /tmp/x` to bypass. The deny-list at the base-image
-// level (pkg/imaged/base.go) catches the postgres/redis/mysql case
-// which is the actually common one.
+// echo VOLUME > /tmp/x` to bypass. The postgres/redis/mysql case, the
+// common one, is the final stage's base image: pkg/imaged's denylist only
+// sees `--image` deploys, so a one-line `FROM redis` Dockerfile is checked
+// here against the same pkg/statefuldenylist set (2026-11-15 agent eval).
 func scanDockerfileForStatefulShape(b []byte) string {
 	scanner := bufio.NewScanner(bytes.NewReader(b))
 	// Allow long lines (some RUN directives run thousands of chars).
@@ -1082,12 +1110,12 @@ func scanDockerfileForStatefulShape(b []byte) string {
 		}
 		upper := strings.ToUpper(line)
 		if strings.HasPrefix(upper, "VOLUME") {
-			// VOLUME ["/data"] or VOLUME /data /var — extract the args.
-			args := strings.Fields(line)
-			if len(args) > 1 {
-				return "VOLUME " + strings.Join(args[1:], " ")
+			// VOLUME ["/data"] or VOLUME /data /var. Scratch paths such as
+			// /tmp keep nothing worth losing, so only the others refuse.
+			if stateful := statelessshape.StatefulVolume(line); len(stateful) > 0 {
+				return "VOLUME " + strings.Join(stateful, " ")
 			}
-			return "VOLUME"
+			continue
 		}
 		if strings.HasPrefix(upper, "RUN") {
 			inRun = strings.HasSuffix(scanner.Text(), `\`)
@@ -1096,6 +1124,9 @@ func scanDockerfileForStatefulShape(b []byte) string {
 				return "mkfs/mount of a block device inside RUN"
 			}
 		}
+	}
+	if base, hint, denied := statefuldenylist.MatchDockerfile(b); denied {
+		return fmt.Sprintf("FROM %s runs a datastore, which loses its data when the app parks; %s", base, hint)
 	}
 	return ""
 }

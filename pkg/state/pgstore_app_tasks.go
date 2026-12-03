@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/exclusivework"
@@ -33,7 +35,7 @@ const appTaskSelectColumns = `id, account_id, app_id, deployment_id, kind,
        stdout_tail, stderr_tail, output_truncated, exit_code,
        failure_code, failure_message, started_at, finished_at,
        created_at, updated_at, cron_id, scheduled_for,
-       failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification`
+       failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, run_limit`
 
 type appTaskRowScanner interface {
 	Scan(dest ...any) error
@@ -49,7 +51,7 @@ func scanAppTask(row appTaskRowScanner) (AppTask, error) {
 	var leaseToken pgtype.UUID
 	var leaseOwner, failureCode, failureMessage pgtype.Text
 	var leaseExpiresAt, cancelRequestedAt, startedAt, finishedAt, scheduledFor, retryAt, startDeadlineAt pgtype.Timestamptz
-	var exitCode pgtype.Int4
+	var exitCode, runLimit pgtype.Int4
 	var failureRules, workDecision, bindingVerification []byte
 	if err := row.Scan(
 		&id, &accountID, &appID, &deploymentID, &task.Kind,
@@ -62,11 +64,12 @@ func scanAppTask(row appTaskRowScanner) (AppTask, error) {
 		&task.CreatedAt, &task.UpdatedAt, &cronID, &scheduledFor,
 		&failureRules, &occurrenceID, &startDeadlineAt, &workDecision, &task.OutcomeCode,
 		&exclusiveOperationID, &exclusiveGeneration,
-		&bindingVerification,
+		&bindingVerification, &runLimit,
 	); err != nil {
 		return AppTask{}, err
 	}
 	task.ID = pgUUIDString(id)
+	task.RunLimit = executionIntPtr(runLimit)
 	if len(bindingVerification) > 0 {
 		if err := json.Unmarshal(bindingVerification, &task.BindingVerification); err != nil {
 			return AppTask{}, err
@@ -137,6 +140,54 @@ func (s *PgStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams)
 	if resolved.RequireLiveDeployment {
 		return s.createServiceBindingSmokeTask(ctx, resolved)
 	}
+	if resolved.Kind == AppTaskKindRelease && resolved.ReleaseApprovalPolicyUpdatedAt != nil {
+		return s.createAppTaskWithSandboxSuite(ctx, resolved)
+	}
+	if capsAppTaskConcurrency(resolved) {
+		return s.createCappedAppTask(ctx, resolved)
+	}
+	return createAppTaskOnDB(ctx, s.pool, resolved)
+}
+
+// createCappedAppTask counts the account's active manual tasks and inserts
+// the new one under a per-account advisory lock, so concurrent submissions
+// cannot both pass the count.
+func (s *PgStore) createCappedAppTask(ctx context.Context, resolved CreateAppTaskParams) (AppTask, error) {
+	var task AppTask
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('gregale.app-task-concurrency.' || $1::text, 0))`, resolved.AccountID); err != nil {
+			return fmt.Errorf("lock app task concurrency: %w", err)
+		}
+		rows, err := tx.Query(ctx, `
+			select command from app_tasks
+			 where account_id = $1 and kind = 'manual'
+			   and status in ('queued', 'restoring', 'running')`, resolved.AccountID)
+		if err != nil {
+			return fmt.Errorf("count active app tasks: %w", err)
+		}
+		commands, err := pgx.CollectRows(rows, pgx.RowTo[[]string])
+		if err != nil {
+			return fmt.Errorf("count active app tasks: %w", err)
+		}
+		active := 0
+		for _, command := range commands {
+			if api.AppTaskCountsTowardConcurrency(command) {
+				active++
+			}
+		}
+		if err := admitCappedAppTask(&resolved, active); err != nil {
+			return err
+		}
+		task, err = createAppTaskOnDB(ctx, tx, resolved)
+		return err
+	})
+	if err != nil {
+		return AppTask{}, err
+	}
+	return task, nil
+}
+
+func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTaskParams) (AppTask, error) {
 	// ADR-1037: an interactive task's attach record is inserted by the same
 	// statement, so no claim can observe the task without it.
 	var interactiveTTY bool
@@ -145,18 +196,20 @@ func (s *PgStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams)
 		interactiveTTY = resolved.Interactive.TTY
 		attachDigest = familyStoredCredential(credhash.FamilyAttach, credTagInteractiveAttach, resolved.Interactive.TokenSHA256)
 	}
-	row := s.pool.QueryRow(ctx, `
+	row := db.QueryRow(ctx, `
 		with created as (
 		insert into app_tasks (
 			account_id, app_id, deployment_id, kind, command, command_shell,
 			deployment_scope, artifact_key, image_digest, timeout_seconds,
 			max_output_bytes, created_at, updated_at, cron_id, scheduled_for,
-			failure_rules, occurrence_id, start_deadline_at, exclusive_operation_id, exclusive_generation
+			failure_rules, occurrence_id, start_deadline_at, exclusive_operation_id, exclusive_generation,
+			run_limit
 		)
 		select $1, a.id, d.id, $4, $5, $6,
 		       coalesce(nullif(d.scope, ''), 'default'), d.rootfs_key, d.image_digest,
 		       $7, $8, $9, $9, $10::uuid, $11::timestamptz,
-		       $12::jsonb, $13::uuid, $14::timestamptz, $15::uuid, $16::bigint
+		       $12::jsonb, $13::uuid, $14::timestamptz, $15::uuid, $16::bigint,
+		       $19::integer
 		  from apps a
 		  join deployments d on d.app_id = a.id
 		 where a.id = $2
@@ -186,7 +239,7 @@ func (s *PgStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams)
 		resolved.MaxOutputBytes, resolved.CreatedAt, nullableCronID(resolved.CronID), resolved.ScheduledFor,
 		policyJSON(resolved.FailureRules), nullableCronID(resolved.OccurrenceID), resolved.StartDeadlineAt,
 		nullableCronID(resolved.ExclusiveOperationID), nullableGeneration(resolved.ExclusiveGeneration),
-		interactiveTTY, attachDigest)
+		interactiveTTY, attachDigest, nullableRunLimit(resolved.runLimit))
 	task, err := scanAppTask(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if resolved.ExclusiveOperationID != "" {
@@ -198,6 +251,13 @@ func (s *PgStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams)
 		return AppTask{}, mapErr(err)
 	}
 	return task, nil
+}
+
+func nullableRunLimit(limit int) any {
+	if limit <= 0 {
+		return nil
+	}
+	return limit
 }
 
 func nullableGeneration(generation int64) any {
@@ -269,9 +329,10 @@ func (s *PgStore) CreateScheduledCronAppTask(ctx context.Context, cronID string,
 		   and d.status = 'live'
 		   and d.rootfs_key is not null and d.rootfs_key <> ''
 		   and d.image_digest <> ''
+		   and `+cronScopeDeploymentSQL("$2")+`
 		 order by (d.traffic_percent > 0) desc, d.created_at desc, d.id desc
 		 limit 1
-		 for update of d`, appID).
+		 for update of d`, appID, cronID).
 		Scan(&accountID, &deploymentID, &scope, &artifactKey, &imageDigest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AppTask{}, false, ErrAppTaskDeploymentUnavailable
@@ -433,8 +494,9 @@ func (s *PgStore) CreateScheduledCronAppTaskOccurrence(ctx context.Context, cron
 			  from deployments d
 			 where d.app_id = $1::uuid and d.status = 'live'
 			   and d.rootfs_key is not null and d.rootfs_key <> '' and d.image_digest <> ''
+			   and `+cronScopeDeploymentSQL("$2")+`
 			 order by (d.traffic_percent > 0) desc, d.created_at desc, d.id desc
-			 limit 1 for update`, cron.AppID).Scan(&deploymentID, &scope, &artifactKey, &imageDigest)
+			 limit 1 for update`, cron.AppID, cron.ID).Scan(&deploymentID, &scope, &artifactKey, &imageDigest)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return AppTask{}, ScheduleOccurrence{}, false, ErrAppTaskDeploymentUnavailable
 		}
@@ -609,8 +671,9 @@ func (s *PgStore) CreateManualCronAppTaskForFireNow(ctx context.Context, request
 		 where d.app_id = $1::uuid and d.status = 'live'
 		   and d.rootfs_key is not null and d.rootfs_key <> ''
 		   and d.image_digest <> ''
+		   and `+cronScopeDeploymentSQL("$2")+`
 		 order by (d.traffic_percent > 0) desc, d.created_at desc, d.id desc
-		 limit 1 for update`, appID).
+		 limit 1 for update`, appID, cronID).
 		Scan(&deploymentID, &scope, &artifactKey, &imageDigest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AppTask{}, ErrAppTaskDeploymentUnavailable
@@ -742,8 +805,21 @@ func (s *PgStore) ListAppTasks(ctx context.Context, accountID, appID string, lim
 }
 
 func (s *PgStore) ClaimNextAppTask(ctx context.Context, owner string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
+	return s.ClaimNextAppTaskForNode(ctx, owner, "", claimedAt, leaseDuration)
+}
+
+// ClaimNextAppTaskForNode is ClaimNextAppTask restricted to apps a schedd on
+// nodeID may place: apps it owns and unowned apps. An empty nodeID claims
+// any app.
+func (s *PgStore) ClaimNextAppTaskForNode(ctx context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
 	if owner == "" || leaseDuration <= 0 || claimedAt.IsZero() {
 		return AppTask{}, ErrAppTaskInvalid
+	}
+	var node pgtype.UUID
+	if nodeID != "" {
+		if err := node.Scan(nodeID); err != nil {
+			return AppTask{}, fmt.Errorf("%w: node id: %w", ErrAppTaskInvalid, err)
+		}
 	}
 	claimedAt = claimedAt.UTC()
 	expiresAt := claimedAt.Add(leaseDuration)
@@ -751,12 +827,60 @@ func (s *PgStore) ClaimNextAppTask(ctx context.Context, owner string, claimedAt 
 	if err := q.CancelExpiredAppTasksForClaim(ctx, s.pool, pgtype.Timestamptz{Time: claimedAt, Valid: true}); err != nil {
 		return AppTask{}, mapErr(err)
 	}
-	row, err := q.ClaimNextUnfencedAppTask(ctx, s.pool, sqlc.ClaimNextUnfencedAppTaskParams{
+	params := sqlc.ClaimNextUnfencedAppTaskParams{
 		Owner: owner, ClaimedAt: pgtype.Timestamptz{Time: claimedAt, Valid: true},
 		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		NodeID:    node,
+	}
+	// A claim that lost the run-limit race to another worker is undone; by
+	// then the winner has committed, so the next attempt skips that account.
+	for range appTaskClaimRunLimitAttempts {
+		task, err := s.claimNextAppTaskOnce(ctx, params)
+		if !errors.Is(err, errAppTaskRunLimitRace) {
+			return task, err
+		}
+	}
+	return AppTask{}, ErrNotFound
+}
+
+const appTaskClaimRunLimitAttempts = 3
+
+var errAppTaskRunLimitRace = errors.New("state: app task claim lost the run-limit race")
+
+// claimNextAppTaskOnce claims one task. The claim query skips a task whose
+// account already has RunLimit capped tasks restoring or running (ADR-230),
+// but two workers can each claim one of the account's tasks at once; a
+// capped claim therefore recounts under the account's admission lock before
+// it commits and returns errAppTaskRunLimitRace past the limit.
+func (s *PgStore) claimNextAppTaskOnce(ctx context.Context, params sqlc.ClaimNextUnfencedAppTaskParams) (AppTask, error) {
+	var row sqlc.AppTask
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		row, err = sqlc.New().ClaimNextUnfencedAppTask(ctx, tx, params)
+		if err != nil || !row.RunLimit.Valid {
+			return err
+		}
+		accountID := pgUUIDString(row.AccountID)
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('gregale.app-task-concurrency.' || $1::text, 0))`, accountID); err != nil {
+			return fmt.Errorf("lock app task concurrency: %w", err)
+		}
+		var running int
+		if err := tx.QueryRow(ctx, `
+			select count(*) from app_tasks
+			 where account_id = $1 and kind = 'manual' and run_limit is not null
+			   and status in ('restoring', 'running')`, accountID).Scan(&running); err != nil {
+			return fmt.Errorf("count running app tasks: %w", err)
+		}
+		if running > int(row.RunLimit.Int32) {
+			return errAppTaskRunLimitRace
+		}
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AppTask{}, ErrNotFound
+	}
+	if errors.Is(err, errAppTaskRunLimitRace) {
+		return AppTask{}, err
 	}
 	if err != nil {
 		return AppTask{}, mapErr(err)
@@ -774,9 +898,33 @@ func (s *PgStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken str
 		return AppTask{}, mapErr(err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// Take lifecycle parent locks before the task row, matching traffic writes
+	// and app cancellation. Release and schema-run starts serialize with
+	// rollback cutover.
+	parentID, err := sqlc.New().ReadStartingReleaseApp(ctx, tx, taskID)
+	if err == nil {
+		if err = pgLockProductionLifecycleApp(ctx, tx, uuidString(parentID)); err != nil {
+			return AppTask{}, mapErr(err)
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return AppTask{}, mapErr(err)
+	}
 	current, err := scanAppTask(tx.QueryRow(ctx, `select `+appTaskSelectColumns+` from app_tasks where id = $1 for update`, taskID))
+	if err == nil && current.Kind.ChangesSchema() {
+		admitted, clockErr := sqlc.New().ReleaseAdmissionTime(ctx, tx)
+		if clockErr != nil {
+			return AppTask{}, clockErr
+		}
+		if admitted.Time.After(startedAt) {
+			startedAt = admitted.Time
+		}
+	}
+
 	if err != nil || current.Status != AppTaskRestoring || current.LeaseToken == nil || *current.LeaseToken != leaseToken ||
 		current.CancelRequested != nil || current.LeaseExpiresAt == nil || !current.LeaseExpiresAt.After(startedAt) {
+		return AppTask{}, ErrAppTaskLeaseLost
+	}
+	if current.Kind.ChangesSchema() && (!parentID.Valid || current.AppID != uuidString(parentID)) {
 		return AppTask{}, ErrAppTaskLeaseLost
 	}
 	if err := lockAppTaskExclusiveOwner(ctx, tx, current); err != nil {
@@ -817,10 +965,50 @@ func (s *PgStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken str
 	if err != nil {
 		return AppTask{}, err
 	}
+	if current.Kind.ChangesSchema() {
+		if err := sqlc.New().BumpReleaseHistoryAdmission(ctx, tx, mustPgUUID(current.AppID)); err != nil {
+			return AppTask{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return AppTask{}, mapErr(err)
 	}
 	return task, nil
+}
+
+var _ AppTaskCapacityDeferrer = (*PgStore)(nil)
+
+func (s *PgStore) DeferAppTaskForCapacity(ctx context.Context, taskID, leaseToken string, at, retryAt time.Time, maxWait time.Duration) (time.Time, bool, error) {
+	if taskID == "" || leaseToken == "" || at.IsZero() || retryAt.Before(at) || maxWait <= 0 {
+		return time.Time{}, false, ErrAppTaskInvalid
+	}
+	at, retryAt = at.UTC(), retryAt.UTC()
+	q := sqlc.New()
+	started, err := q.DeferAppTaskForCapacity(ctx, s.pool, sqlc.DeferAppTaskForCapacityParams{
+		ID: taskID, Token: leaseToken,
+		At:      pgtype.Timestamptz{Time: at, Valid: true},
+		RetryAt: pgtype.Timestamptz{Time: retryAt, Valid: true},
+		MaxWait: pgtype.Interval{Microseconds: maxWait.Microseconds(), Valid: true},
+	})
+	if err == nil {
+		return started.Time.UTC(), true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, mapErr(err)
+	}
+	// Not deferred: tell a lost lease apart from a wait that is over.
+	current, err := scanAppTask(s.pool.QueryRow(ctx, `select `+appTaskSelectColumns+` from app_tasks where id = $1`, taskID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, ErrAppTaskLeaseLost
+	}
+	if err != nil {
+		return time.Time{}, false, mapErr(err)
+	}
+	if current.Status != AppTaskRestoring || current.LeaseToken == nil || *current.LeaseToken != leaseToken ||
+		current.CancelRequested != nil || current.LeaseExpiresAt == nil || !current.LeaseExpiresAt.After(at) {
+		return time.Time{}, false, ErrAppTaskLeaseLost
+	}
+	return time.Time{}, false, nil
 }
 
 func (s *PgStore) RenewAppTaskLease(ctx context.Context, taskID, leaseToken string, renewedAt time.Time, leaseDuration time.Duration) error {
@@ -963,6 +1151,9 @@ func (s *PgStore) CompleteAppTask(ctx context.Context, params CompleteAppTaskPar
 	if err := validateCompleteAppTask(params, current.MaxOutputBytes); err != nil {
 		return AppTask{}, err
 	}
+	if err := validateDataAPIInspectionExecution(current, params); err != nil {
+		return AppTask{}, err
+	}
 	if current.CancelRequested != nil && params.Status != AppTaskCancelled {
 		return AppTask{}, ErrAppTaskCancellationPending
 	}
@@ -1061,6 +1252,12 @@ func (s *PgStore) CompleteAppTask(ctx context.Context, params CompleteAppTaskPar
 	}
 	if err := enqueueTerminalReleaseTask(ctx, tx, completed); err != nil {
 		return AppTask{}, err
+	}
+	if params.DataAPIInspectionProtocol != 0 {
+		digest := sha256.Sum256([]byte(params.StdoutTail))
+		if _, err := tx.Exec(ctx, `INSERT INTO data_api_inspection_executions (task_id,protocol_version,stdout_sha256,finished_at) VALUES ($1,$2,$3,$4)`, params.ID, int16(params.DataAPIInspectionProtocol), digest[:], params.FinishedAt); err != nil {
+			return AppTask{}, mapErr(err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AppTask{}, fmt.Errorf("complete app task: commit: %w", err)

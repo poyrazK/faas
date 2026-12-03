@@ -3,6 +3,7 @@ package managedpostgres
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/google/uuid"
 )
@@ -57,7 +58,7 @@ func (s *CutoverService) Prepare(ctx context.Context, r PrepareCutoverRequest) (
 	}
 	for _, member := range members {
 		if member.AppID == r.AppID && member.Scope == r.Scope {
-			if err := backend.Capabilities.SupportsCredentialAccess(member.Access); err != nil {
+			if err := backend.SupportsBindingAccess(target.Spec, member.Access); err != nil {
 				return Cutover{}, err
 			}
 		}
@@ -147,7 +148,7 @@ func (s *CutoverService) Reconcile(ctx context.Context, account, id string) (Cut
 			}
 			err = s.store.RevokeCutoverCredential(ctx, c, member, s.bindings.now())
 		} else {
-			if err = backend.Capabilities.SupportsCredentialAccess(member.Access); err != nil {
+			if err = backend.SupportsBindingAccess(c.Target.Spec, member.Access); err != nil {
 				cancel()
 				return c, s.release(ctx, c, "credential_access_unsupported", err)
 			}
@@ -197,7 +198,12 @@ func (s *CutoverService) verifyClaim(ctx context.Context, c Cutover) (Cutover, e
 		if !m.VerifiedAt.IsZero() && !m.VerifiedAt.After(s.bindings.now()) && s.bindings.now().Sub(m.VerifiedAt) <= CutoverVerificationMaxAge {
 			continue
 		}
-		err := s.verifier.VerifyCredential(probe, cutoverBinding(c, m), m.Sealed, target)
+		var err error
+		if verifier, ok := s.verifier.(CutoverCredentialVerifier); ok {
+			err = verifier.VerifyCutoverCredential(probe, c, m, target)
+		} else {
+			err = s.verifier.VerifyCredential(probe, cutoverBinding(c, m), m.Sealed, target)
+		}
 		if err == nil {
 			err = probe.Err()
 		}
@@ -222,6 +228,10 @@ func (s *CutoverService) release(ctx context.Context, c Cutover, code string, ca
 		return ctx.Err()
 	}
 	normalized := normalizeProviderError(cause)
+	// The cutover only records the code; keep the cause in the log
+	// (Hunt 33 H33-58: verifying stayed at credential_verification_failed
+	// with no reason anywhere).
+	slog.Default().Warn("managed postgres cutover released", "cutover_id", c.ID, "code", code, "err", cause)
 	now := s.bindings.now()
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultStoreTimeout)
 	defer cancel()

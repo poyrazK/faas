@@ -54,6 +54,13 @@ type Reconciler struct {
 	observe             func(ReconcileObservation)
 	logger              *slog.Logger
 	restoreSlots        *RestoreSlotSweeper
+	branches            *BranchExpirySweeper
+}
+
+// SetBranchExpiry makes every sweep also purge branches whose TTL has ended
+// (ADR-20261106103654). apid sets it once the binding service exists.
+func (r *Reconciler) SetBranchExpiry(sweeper *BranchExpirySweeper) {
+	r.branches = sweeper
 }
 
 // SetRestoreSlots makes every sweep also release and end restore slots
@@ -115,7 +122,13 @@ func (r *Reconciler) Sweep(ctx context.Context) (ReconcileSummary, error) {
 		var result Database
 		if database.State == StateDeleting {
 			operation = StateDeleting
-			result, err = r.service.Delete(ctx, database.AccountID, database.ID)
+			if database.Restorable(r.now()) {
+				result, err = r.service.reconcileScheduledDelete(ctx, database)
+			} else if isRestoreDrillDatabase(database) {
+				result, err = r.service.delete(ctx, database)
+			} else {
+				result, err = r.service.Delete(ctx, database.AccountID, database.ID)
+			}
 		} else {
 			result, err = r.service.Reconcile(ctx, database.AccountID, database.ID)
 		}
@@ -152,10 +165,21 @@ func (r *Reconciler) Sweep(ctx context.Context) (ReconcileSummary, error) {
 			sweepErrors = append(sweepErrors, err)
 		}
 	}
+	if r.branches != nil {
+		if _, err := r.branches.Sweep(ctx); err != nil {
+			sweepErrors = append(sweepErrors, err)
+		}
+	}
 	return summary, errors.Join(sweepErrors...)
 }
 
 func (r *Reconciler) Run(ctx context.Context) error {
+	if r.service.autoGrowAllowance != nil {
+		go r.runAutoGrow(ctx)
+	}
+	if _, ok := r.service.store.(restoreDrillStore); ok {
+		go r.runRestoreDrills(ctx)
+	}
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
 	for {
@@ -165,6 +189,26 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// SweepRestoreDrills advances the private copy lifecycle independently of Sweep.
+func (r *Reconciler) SweepRestoreDrills(ctx context.Context) error {
+	return r.service.sweepRestoreDrills(ctx, min(r.batchSize, 4))
+}
+
+func (r *Reconciler) runRestoreDrills(ctx context.Context) {
+	ticker := time.NewTicker(r.interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if err := r.SweepRestoreDrills(ctx); err != nil && ctx.Err() == nil {
+			r.logger.Warn("managed postgres restore drill sweep failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
 		}
 	}
@@ -184,4 +228,19 @@ func classifyReconcileResult(database Database, err error) ReconcileOutcome {
 		return OutcomeDeferred
 	}
 	return OutcomeFailed
+}
+
+func (r *Reconciler) runAutoGrow(ctx context.Context) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		if err := r.service.autoGrowSweep(ctx, r.batchSize); err != nil && ctx.Err() == nil {
+			r.logger.Warn("managed postgres auto-grow sweep failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

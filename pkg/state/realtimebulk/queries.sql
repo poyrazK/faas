@@ -14,7 +14,7 @@ SELECT status,ordering_key,dead_since,deadline_invalid,coalesce(delivery_deadlin
 SELECT EXISTS(SELECT 1 FROM managed_realtime_consumer_group_messages WHERE group_id=sqlc.arg(group_id)::text::uuid AND ordering_key=sqlc.arg(ordering_key)::text AND status='leased')::boolean;
 
 -- name: ReplayDeadLetter :exec
-UPDATE managed_realtime_consumer_group_messages SET status='ready',attempts=0,worker='',token_hash=NULL,lease_until=NULL,
+UPDATE managed_realtime_consumer_group_messages SET status='ready',attempts=0,release_count=0,worker='',token_hash=NULL,lease_until=NULL,
  failure_code='',credential_id=NULL,available_at=clock_timestamp() WHERE group_id=sqlc.arg(group_id)::text::uuid AND sequence=sqlc.arg(sequence)::bigint AND status='dead';
 
 -- name: FreezeDeadline :exec
@@ -190,10 +190,17 @@ WITH removed AS (DELETE FROM managed_realtime_group_delivery_history WHERE group
 UPDATE managed_realtime_consumer_groups SET history_pruned_events=history_pruned_events+(SELECT count(*) FROM removed) WHERE id=sqlc.arg(group_id)::text::uuid AND EXISTS(SELECT 1 FROM removed);
 
 -- name: ReleaseGroupMessage :one
-UPDATE managed_realtime_consumer_group_messages SET status='ready',attempts=greatest(0,attempts-1),release_count=release_count+1,
- worker='',token_hash=NULL,lease_until=NULL,credential_id=NULL,failure_code='',available_at=clock_timestamp()
+-- A release hands the attempt back; at max_releases it dead-letters as
+-- release_limit instead, so a worker that always releases cannot loop on
+-- one message forever.
+UPDATE managed_realtime_consumer_group_messages SET
+ status=CASE WHEN release_count+1>=sqlc.arg(max_releases)::integer THEN 'dead' ELSE 'ready' END,
+ attempts=greatest(0,attempts-1),release_count=release_count+1,
+ worker='',token_hash=NULL,lease_until=NULL,credential_id=NULL,
+ failure_code=CASE WHEN release_count+1>=sqlc.arg(max_releases)::integer THEN 'release_limit' ELSE '' END,
+ available_at=clock_timestamp()
  WHERE group_id=sqlc.arg(group_id)::text::uuid AND sequence=sqlc.arg(sequence)::bigint AND status='leased'
- AND token_hash=sqlc.arg(token_hash)::bytea AND lease_until>clock_timestamp() RETURNING available_at;
+ AND token_hash=sqlc.arg(token_hash)::bytea AND lease_until>clock_timestamp() RETURNING status, available_at;
 
 -- name: PruneSettlementReceipts :exec
 DELETE FROM managed_realtime_group_settlement_receipts WHERE group_id=sqlc.arg(group_id)::text::uuid AND expires_at<=clock_timestamp();
@@ -271,13 +278,22 @@ DELETE FROM managed_realtime_replay_jobs WHERE group_id=sqlc.arg(group_id)::uuid
 
 -- name: RecordRealtimeUsage :execrows
 -- Cumulative per-process values only grow, so taking the larger value makes
--- repeated and out-of-order reports harmless. Unknown endpoints record nothing.
+-- repeated and out-of-order reports harmless. An endpoint deleted after its
+-- node last reported keeps the owner its earlier usage rows recorded, so the
+-- bytes it delivered before deletion are still metered (ADR-20261121231500).
+-- Endpoints never seen record nothing.
 INSERT INTO realtime_usage_hours AS t (endpoint_id,hour,node_name,incarnation,account_id,app_id,minute_peak_connections,
  connection_seconds,delivered_messages,delivered_bytes,received_messages,received_bytes,reported_at)
 SELECT e.id,sqlc.arg(hour)::timestamptz,sqlc.arg(node_name)::text,sqlc.arg(incarnation)::uuid,e.account_id,e.app_id,
  sqlc.arg(minute_peak_connections)::integer[],sqlc.arg(connection_seconds)::bigint,sqlc.arg(delivered_messages)::bigint,
  sqlc.arg(delivered_bytes)::bigint,sqlc.arg(received_messages)::bigint,sqlc.arg(received_bytes)::bigint,clock_timestamp()
-FROM managed_realtime_endpoints e WHERE e.id=sqlc.arg(endpoint_id)::uuid
+FROM (
+ (SELECT me.id,me.account_id,me.app_id FROM managed_realtime_endpoints me WHERE me.id=sqlc.arg(endpoint_id)::uuid)
+ UNION ALL
+ (SELECT h.endpoint_id,h.account_id,h.app_id FROM realtime_usage_hours h WHERE h.endpoint_id=sqlc.arg(endpoint_id)::uuid
+   AND NOT EXISTS (SELECT 1 FROM managed_realtime_endpoints live WHERE live.id=sqlc.arg(endpoint_id)::uuid)
+   ORDER BY h.hour DESC LIMIT 1)
+) e
 ON CONFLICT (endpoint_id,hour,node_name,incarnation) DO UPDATE SET
  minute_peak_connections=ARRAY(SELECT greatest(t.minute_peak_connections[g.i],excluded.minute_peak_connections[g.i]) FROM generate_series(1,60) AS g(i) ORDER BY g.i),
  connection_seconds=greatest(t.connection_seconds,excluded.connection_seconds),
@@ -333,6 +349,26 @@ WHERE c.node_name<>sqlc.arg(node_name)::text
  AND s.synced_at>clock_timestamp()-make_interval(secs=>sqlc.arg(stale_seconds)::double precision)
 GROUP BY c.account_id ORDER BY sum(c.connections) DESC,c.account_id
 LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: ClearNodeEndpointConnectionsExcept :exec
+DELETE FROM realtime_node_endpoint_connections WHERE node_name=sqlc.arg(node_name)::text AND NOT (endpoint_id=ANY(sqlc.arg(endpoint_ids)::uuid[]));
+
+-- name: UpsertNodeEndpointConnections :exec
+-- Writes only the counts that changed since the node's previous sync.
+INSERT INTO realtime_node_endpoint_connections AS t (node_name,endpoint_id,connections)
+SELECT sqlc.arg(node_name)::text,(sqlc.arg(endpoint_ids)::uuid[])[g.i],(sqlc.arg(counts)::integer[])[g.i]
+FROM generate_subscripts(sqlc.arg(endpoint_ids)::uuid[],1) AS g(i)
+ON CONFLICT (node_name,endpoint_id) DO UPDATE SET connections=excluded.connections
+WHERE t.connections<>excluded.connections;
+
+-- name: ReadRemoteNodeEndpointConnections :many
+-- Other nodes' fresh counts for the endpoints this node reported.
+SELECT c.endpoint_id::text AS endpoint_id,sum(c.connections)::bigint AS connections
+FROM realtime_node_endpoint_connections c JOIN realtime_node_connection_syncs s ON s.node_name=c.node_name
+WHERE c.node_name<>sqlc.arg(node_name)::text
+ AND c.endpoint_id=ANY(sqlc.arg(endpoint_ids)::uuid[])
+ AND s.synced_at>clock_timestamp()-make_interval(secs=>sqlc.arg(stale_seconds)::double precision)
+GROUP BY c.endpoint_id;
 
 -- name: ReadAccountOpenConnections :one
 -- An account's open connections across nodes with a fresh sync (ADR-1323).

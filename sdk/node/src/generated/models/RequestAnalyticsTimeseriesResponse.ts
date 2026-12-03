@@ -5,8 +5,9 @@
 import type { RequestAnalyticsTelemetryGap } from './RequestAnalyticsTelemetryGap.js';
 import type { RequestAnalyticsTimeseriesPoint } from './RequestAnalyticsTimeseriesPoint.js';
 import type { RequestAnalyticsTimeseriesSeries } from './RequestAnalyticsTimeseriesSeries.js';
+import type { RequestAnalyticsWindowTotals } from './RequestAnalyticsWindowTotals.js';
 /**
- * Zero-filled UTC hourly request analytics for
+ * Zero-filled UTC request analytics for
  * `GET /v1/apps/{slug}/analytics/timeseries`. The effective window is
  * half-open [from, until) and bounded by plan retention.
  *
@@ -20,17 +21,17 @@ export type RequestAnalyticsTimeseriesResponse = {
   /**
    * Exact method filter when a route-level series was requested.
    */
-  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'OTHER';
   /**
    * Effective series lookback after retention clamping.
    */
   since: string;
   /**
-   * First instant represented by the hourly series.
+   * First instant represented by the series.
    */
   from: string;
   /**
-   * Exclusive end instant represented by the hourly series.
+   * Exclusive end instant represented by the series.
    */
   until: string;
   /**
@@ -40,8 +41,12 @@ export type RequestAnalyticsTimeseriesResponse = {
   /**
    * UTC bucket size.
    */
-  bucket: '1h';
+  bucket: '1h' | '5m';
   points: Array<RequestAnalyticsTimeseriesPoint>;
+  /**
+   * Included for an ungrouped series filtered to an exact route and method.
+   */
+  window_totals?: RequestAnalyticsWindowTotals;
   group_by?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id';
   series?: Array<RequestAnalyticsTimeseriesSeries>;
   /**

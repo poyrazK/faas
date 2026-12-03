@@ -27,6 +27,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // CreateAppWebhook is the un-capped insert path used by tests.
@@ -45,16 +47,20 @@ func (s *PgStore) CreateAppWebhook(ctx context.Context, in AppWebhook) (AppWebho
 	if in.DeliveryFormat == "" {
 		in.DeliveryFormat = AppWebhookDeliveryFormatJSON
 	}
+	dataChange, err := appWebhookDataChangeJSON(in.DataChange)
+	if err != nil {
+		return AppWebhook{}, err
+	}
 	row := s.pool.QueryRow(ctx, `
 		insert into app_webhooks
 			(app_id, account_id, target_url, secret_sealed,
-			 event_filter, retry_policy, delivery_format, enabled, created_by_account_id)
-		values ($1, $2, $3, $4, $5::text[], $6, $7, $8, NULLIF($9, '')::uuid)
+			 event_filter, retry_policy, delivery_format, enabled, created_by_account_id, data_change_filter)
+		values ($1, $2, $3, $4, $5::text[], $6, $7, $8, NULLIF($9, '')::uuid, $10::jsonb)
 		returning id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
 		          event_filter, retry_policy, delivery_format, enabled,
-		          created_at, updated_at
+		          created_at, updated_at, data_change_filter
 	`, in.AppID, in.AccountID, in.TargetURL, in.SecretSealed,
-		filterArr, string(in.RetryPolicy), string(in.DeliveryFormat), in.Enabled, in.CreatedByAccountID)
+		filterArr, string(in.RetryPolicy), string(in.DeliveryFormat), in.Enabled, in.CreatedByAccountID, dataChange)
 	w, err := scanAppWebhook(row)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -135,16 +141,20 @@ func (s *PgStore) CreateAppWebhookIfUnderQuota(ctx context.Context, in AppWebhoo
 	if in.DeliveryFormat == "" {
 		in.DeliveryFormat = AppWebhookDeliveryFormatJSON
 	}
+	dataChange, err := appWebhookDataChangeJSON(in.DataChange)
+	if err != nil {
+		return AppWebhook{}, err
+	}
 	row := tx.QueryRow(ctx, `
 		insert into app_webhooks
 			(app_id, account_id, target_url, secret_sealed,
-			 event_filter, retry_policy, delivery_format, enabled, created_by_account_id)
-		values ($1, $2, $3, $4, $5::text[], $6, $7, $8, NULLIF($9, '')::uuid)
+			 event_filter, retry_policy, delivery_format, enabled, created_by_account_id, data_change_filter)
+		values ($1, $2, $3, $4, $5::text[], $6, $7, $8, NULLIF($9, '')::uuid, $10::jsonb)
 		returning id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
 		          event_filter, retry_policy, delivery_format, enabled,
-		          created_at, updated_at
+		          created_at, updated_at, data_change_filter
 	`, in.AppID, in.AccountID, in.TargetURL, in.SecretSealed,
-		filterArr, string(in.RetryPolicy), string(in.DeliveryFormat), in.Enabled, in.CreatedByAccountID)
+		filterArr, string(in.RetryPolicy), string(in.DeliveryFormat), in.Enabled, in.CreatedByAccountID, dataChange)
 	w, err := scanAppWebhook(row)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -162,7 +172,7 @@ func (s *PgStore) AppWebhookByID(ctx context.Context, id string) (AppWebhook, er
 	row := s.pool.QueryRow(ctx, `
 		select id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
 		       event_filter, retry_policy, delivery_format, enabled,
-		       created_at, updated_at
+		       created_at, updated_at, data_change_filter
 		  from app_webhooks where id = $1
 	`, id)
 	w, err := scanAppWebhook(row)
@@ -185,6 +195,10 @@ func (s *PgStore) UpdateAppWebhook(ctx context.Context, id string, p UpdateAppWe
 	if err != nil {
 		return AppWebhook{}, err
 	}
+	if strings.HasPrefix(current.TargetURL, api.APISandboxWebhookReceiverPrefix) ||
+		(p.TargetURL != nil && strings.HasPrefix(*p.TargetURL, api.APISandboxWebhookReceiverPrefix)) {
+		return AppWebhook{}, ErrConflict
+	}
 	if current.Scope == AppWebhookScopePlatformTenant && p.EventFilter != nil {
 		return AppWebhook{}, ErrInvalidAppWebhookScope
 	}
@@ -202,6 +216,16 @@ func (s *PgStore) UpdateAppWebhook(ctx context.Context, id string, p UpdateAppWe
 	}
 	if p.Enabled != nil {
 		current.Enabled = *p.Enabled
+	}
+	if p.DataChange != nil {
+		current.DataChange = p.DataChange
+	}
+	if p.ClearDataChange {
+		current.DataChange = nil
+	}
+	dataChange, err := appWebhookDataChangeJSON(current.DataChange)
+	if err != nil {
+		return AppWebhook{}, err
 	}
 	var previousUntil any
 	if p.WebhookSecretSealed != nil {
@@ -233,13 +257,14 @@ func (s *PgStore) UpdateAppWebhook(ctx context.Context, id string, p UpdateAppWe
 			    then secret_sealed else previous_secret_sealed end,
 			previous_secret_expires_at = case when $8::timestamptz is not null and secret_sealed is distinct from $7
 			    then $8::timestamptz else previous_secret_expires_at end,
+			data_change_filter = $9::jsonb,
 			updated_at = now()
 		where id = $1
 		returning id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
 		          event_filter, retry_policy, delivery_format, enabled,
-		          created_at, updated_at
+		          created_at, updated_at, data_change_filter
 	`, id, current.TargetURL, filterArr, string(current.RetryPolicy),
-		string(current.DeliveryFormat), current.Enabled, current.SecretSealed, previousUntil)
+		string(current.DeliveryFormat), current.Enabled, current.SecretSealed, previousUntil, dataChange)
 	w, err := scanAppWebhook(row)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -269,11 +294,26 @@ func (s *PgStore) PreviousAppWebhookSecret(ctx context.Context, webhookID string
 }
 
 func (s *PgStore) DeleteAppWebhook(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `delete from app_webhooks where id = $1`, id)
+	// The deliveries cascade with the webhook, but their unified dead-letter
+	// projections have no foreign key: they stayed listed and answered 404 on
+	// replay (ChronoLake finding 28). Both go in one statement; the CTE sees
+	// the deliveries before the cascade removes them.
+	var deleted int
+	err := s.pool.QueryRow(ctx, `
+		with projections as (
+			delete from dead_letter_events e
+			 using app_webhook_deliveries d
+			 where d.webhook_id = $1 and e.source = 'webhook_delivery' and e.source_id = d.id
+			returning e.id
+		), doomed as (
+			delete from app_webhooks where id = $1 returning id
+		)
+		select count(*) from doomed
+	`, id).Scan(&deleted)
 	if err != nil {
 		return fmt.Errorf("state: delete app_webhook: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
+	if deleted == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -283,7 +323,7 @@ func (s *PgStore) ListAppWebhooksForApp(ctx context.Context, appID string) ([]Ap
 	rows, err := s.pool.Query(ctx, `
 		select id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
 		       event_filter, retry_policy, delivery_format, enabled,
-		       created_at, updated_at
+		       created_at, updated_at, data_change_filter
 		  from app_webhooks
 		 where app_id = $1
 		 order by created_at desc
@@ -299,7 +339,7 @@ func (s *PgStore) ListAppWebhooksForAccount(ctx context.Context, accountID strin
 	rows, err := s.pool.Query(ctx, `
 		select id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
 		       event_filter, retry_policy, delivery_format, enabled,
-		       created_at, updated_at
+		       created_at, updated_at, data_change_filter
 		  from app_webhooks
 		 where account_id = $1
 		 order by created_at desc
@@ -329,6 +369,16 @@ func (s *PgStore) RecordAppWebhookDelivery(ctx context.Context, in AppWebhookDel
 		return AppWebhookDelivery{}, fmt.Errorf("state: begin app_webhook_delivery admission: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if in.SourceEventID != "" {
+		// A retried source event already recorded needs no outbox room.
+		exists, err := sqlc.New().AppWebhookDeliveryRecorded(ctx, tx, sqlc.AppWebhookDeliveryRecordedParams{SourceEventID: in.SourceEventID, WebhookID: in.WebhookID})
+		if err != nil {
+			return AppWebhookDelivery{}, fmt.Errorf("state: check app_webhook_delivery source event: %w", err)
+		}
+		if exists {
+			return AppWebhookDelivery{}, ErrAppWebhookDeliveryRecorded
+		}
+	}
 	if err := checkAppWebhookOutboxAdmissionTx(ctx, tx, in); err != nil {
 		return AppWebhookDelivery{}, err
 	}
@@ -359,8 +409,12 @@ func checkAppWebhookOutboxAdmissionTx(ctx context.Context, tx pgx.Tx, in AppWebh
 	var pending, held int64
 	if err := tx.QueryRow(ctx, `
 		select count(*), coalesce(sum(pg_column_size(d.payload)), 0)::bigint
-		  from (select payload from app_webhook_deliveries
-		         where account_id = $1 and status in ('pending', 'in_flight')
+		  from (select w.payload from app_webhook_deliveries w
+		         where w.account_id = $1 and w.status in ('pending', 'in_flight')
+		           -- A deleted app's deliveries wait unsent until its purge;
+		           -- they must not hold the account's outbox full meanwhile.
+		           and (w.app_id is null or exists (select 1 from apps a
+		                 where a.id = w.app_id and a.status <> 'deleted'))
 		         limit case when $2::bigint < 0 then null else $2::bigint end) d
 	`, in.AccountID, scan).Scan(&pending, &held); err != nil {
 		return fmt.Errorf("state: count app webhook outbox: %w", err)
@@ -377,14 +431,18 @@ func insertAppWebhookDelivery(ctx context.Context, q appWebhookDeliveryInserter,
 	row := q.QueryRow(ctx, `
 		insert into app_webhook_deliveries
 			(webhook_id, app_id, account_id, event, payload,
-			 attempt, status, next_attempt_at)
-		values ($1, nullif($2, '')::uuid, $3, $4, $5::jsonb, $6, $7, $8)
+			 attempt, status, next_attempt_at, source_event_id)
+		values ($1, nullif($2, '')::uuid, $3, $4, $5::jsonb, $6, $7, $8, nullif($9, '')::uuid)
+		on conflict (source_event_id, webhook_id) where source_event_id is not null do nothing
 		returning id, webhook_id, app_id, account_id, event, payload,
 		          attempt, status, last_error, last_response_code,
 		          next_attempt_at, delivered_at, created_at, updated_at
 	`, in.WebhookID, in.AppID, in.AccountID, string(in.Event),
-		string(in.Payload), in.Attempt, string(in.Status), in.NextAttemptAt)
+		string(in.Payload), in.Attempt, string(in.Status), in.NextAttemptAt, in.SourceEventID)
 	d, err := scanAppWebhookDelivery(row)
+	if errors.Is(err, pgx.ErrNoRows) && in.SourceEventID != "" {
+		return AppWebhookDelivery{}, ErrAppWebhookDeliveryRecorded
+	}
 	if err != nil {
 		return AppWebhookDelivery{}, fmt.Errorf("state: insert app_webhook_delivery: %w", err)
 	}
@@ -780,21 +838,37 @@ func (s *PgStore) ResetAppWebhookDeliveryFromDead(ctx context.Context, id, webho
 	// below only distinguishes "wrong status" (ErrConflict,
 	// since the caller must be the owner — they had to look
 	// it up to find the id) from "no such row" (ErrNotFound).
-	tag, err := s.pool.Exec(ctx, `
-		update app_webhook_deliveries set
-			status = 'pending',
-			attempt = 0,
-			replay_generation = replay_generation + 1,
-			last_error = '',
-			last_response_code = 0,
-			next_attempt_at = $4,
-			updated_at = now()
-		where id = $1 and webhook_id = $2 and account_id = $3 and status = 'dead'
-	`, id, webhookID, accountID, now)
+	//
+	// The unified dead-letter projection is stamped replayed in the same
+	// statement, exactly as `dlq replay` stamps it: a delivery retried
+	// through `webhook retry` otherwise stayed an active failed event after
+	// it succeeded (ChronoLake finding 28). A later death re-projects it
+	// (the capture trigger clears replayed_at).
+	var reset int
+	err := s.pool.QueryRow(ctx, `
+		with reset as (
+			update app_webhook_deliveries set
+				status = 'pending',
+				attempt = 0,
+				replay_generation = replay_generation + 1,
+				last_error = '',
+				last_response_code = 0,
+				next_attempt_at = $4,
+				updated_at = now()
+			where id = $1 and webhook_id = $2 and account_id = $3 and status = 'dead'
+			returning id
+		), stamped as (
+			update dead_letter_events e set replayed_at = now()
+			  from reset
+			 where e.source = 'webhook_delivery' and e.source_id = reset.id and e.replayed_at is null
+			returning e.id
+		)
+		select count(*) from reset
+	`, id, webhookID, accountID, now).Scan(&reset)
 	if err != nil {
 		return fmt.Errorf("state: reset from dead: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
+	if reset == 0 {
 		// Probe ownership first. If the row exists AND its
 		// (webhook_id, account_id) match the caller but status
 		// is not 'dead' → ErrConflict (caller owns it; wrong
@@ -1115,13 +1189,20 @@ func scanAppWebhook(s appWebhookScanner) (AppWebhook, error) {
 		filter         []string
 		retry          string
 		format         string
+		dataChange     []byte
 	)
 	err := s.Scan(
 		&w.ID, &appID, &platformTenant, &w.AccountID, &scope, &w.TargetURL, &w.SecretSealed,
-		&filter, &retry, &format, &w.Enabled, &w.CreatedAt, &w.UpdatedAt,
+		&filter, &retry, &format, &w.Enabled, &w.CreatedAt, &w.UpdatedAt, &dataChange,
 	)
 	if err != nil {
 		return AppWebhook{}, err
+	}
+	if len(dataChange) > 0 {
+		w.DataChange = new(api.AppWebhookDataChange)
+		if err := json.Unmarshal(dataChange, w.DataChange); err != nil {
+			return AppWebhook{}, fmt.Errorf("state: decode app_webhook data_change_filter: %w", err)
+		}
 	}
 	if appID.Valid {
 		w.AppID = appID.String
@@ -1252,4 +1333,17 @@ func decodePageToken(token string) (time.Time, string, bool) {
 		}
 	}
 	return time.Time{}, "", false
+}
+
+// appWebhookDataChangeJSON encodes a webhook's Data API change rules for the
+// data_change_filter column: nil stays SQL NULL.
+func appWebhookDataChangeJSON(d *api.AppWebhookDataChange) (any, error) {
+	if d == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return nil, fmt.Errorf("state: encode app_webhook data_change_filter: %w", err)
+	}
+	return string(b), nil
 }

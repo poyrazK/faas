@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -61,7 +62,7 @@ func BuildEnv(base []string, m api.AppManifest) []string {
 //
 //	base (os.Environ) < manifest env < apiEnv < secrets env
 //
-// All four sources must conform to the [A-Z][A-Z0-9_]* key shape; entries
+// All four sources must conform to the [A-Za-z][A-Za-z0-9_]* key shape; entries
 // that do not are silently skipped (defense in depth — the SQL CHECK
 // already enforces shape, but an out-of-band writer shouldn't be able to
 // crash execve with a malformed env entry).
@@ -142,24 +143,23 @@ func StampSecretsFileEnvAtPaths(env []string, enabled bool, secretsPath, revisio
 	)
 }
 
-// validEnvKey enforces the same ^[A-Z][A-Z0-9_]* shape the SQL CHECK and
-// apid validator do. Untyped key names reaching execve can take several
-// unfun paths through libc; we'd rather drop a single bad entry than risk
-// it leaking into the spawning environ.
+// validEnvKey enforces the shape ^[A-Za-z][A-Za-z0-9_]* that the SQL CHECK
+// and apid validator (api.EnvKeyPattern) do. Mixed case is real
+// configuration (DOTNET_EnableDiagnostics); a name must still start with a
+// letter, which keeps platform-stamped names such as
+// __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS out of customer reach. Untyped key
+// names reaching execve can take several unfun paths through libc; we'd
+// rather drop a single bad entry than risk it leaking into the spawning
+// environ.
 func validEnvKey(k string) bool {
 	if k == "" || len(k) > 128 {
 		return false
 	}
-	c := k[0]
-	if c < 'A' || c > 'Z' {
-		return false
-	}
-	for i := 1; i < len(k); i++ {
+	for i := 0; i < len(k); i++ {
 		c := k[i]
 		switch {
-		case c >= 'A' && c <= 'Z':
-		case c >= '0' && c <= '9':
-		case c == '_':
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z':
+		case (c >= '0' && c <= '9' || c == '_') && i > 0:
 		default:
 			return false
 		}
@@ -220,6 +220,34 @@ func StampDefaultHomeEnv(env []string, imageHome string) []string {
 }
 
 const defaultWorkloadHome = "/tmp"
+
+// railpackMiseCacheDir is the MISE_CACHE_DIR Railpack bakes into every image
+// it builds. It is root-owned in the image and read-only for the workload.
+const railpackMiseCacheDir = "/mise/cache"
+
+// StampMiseCacheEnv moves mise's cache under the workload's HOME when the
+// image points it at Railpack's root-owned /mise/cache. Every start of a
+// Railpack app through a mise shim (pnpm, yarn, bun) printed "mise WARN
+// failed to write cache file: /mise/cache/…: Permission denied" several times
+// (prod hunt r28). A customer-chosen MISE_CACHE_DIR is kept. Call it after
+// StampDefaultHomeEnv so HOME is writable.
+func StampMiseCacheEnv(env []string) []string {
+	cacheDir, home := "", ""
+	for _, kv := range env {
+		if k, v, ok := cut(kv); ok {
+			switch k {
+			case "MISE_CACHE_DIR":
+				cacheDir = v
+			case "HOME":
+				home = v
+			}
+		}
+	}
+	if cacheDir != railpackMiseCacheDir || home == "" || home == "/" {
+		return env
+	}
+	return append(env, "MISE_CACHE_DIR="+strings.TrimRight(home, "/")+"/.cache/mise")
+}
 
 // StampPlatformIdentityEnv copies only Gregale-owned identity keys from the
 // shared app env map onto a workload's environment. Sidecars intentionally do

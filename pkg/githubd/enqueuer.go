@@ -63,7 +63,8 @@ import (
 // builderd never fetches it. SourceBytes is the on-disk size
 // of the staged tarball.
 type BuildSpec struct {
-	App state.App
+	App                  state.App
+	ProjectDeployGroupID string
 	// DeliveryID is the authenticated X-GitHub-Delivery value for the
 	// durable inbox item currently being dispatched. The apid bridge derives
 	// stable deployment/build IDs from (delivery, app), making a reclaimed
@@ -104,6 +105,13 @@ type BuildSpec struct {
 	// Dispatchers set it explicitly per call site; zero ==
 	// EVENT_KIND_UNSPECIFIED == legacy wire == DeploymentKindGitHub.
 	EventKind githubdpb.EnqueueBuildEventKind
+	// ComposeServiceAddresses are the service's Compose values that call a
+	// sibling, rewritten to its Gregale address; apid sets the unset ones
+	// (ADR-20261105104500). Push events only.
+	ComposeServiceAddresses map[string]string
+	// EnvironmentBranch marks a pull request build of a production app into
+	// the pull request's environment branch, Scope (ADR-20261113121342).
+	EnvironmentBranch bool
 }
 
 // BuildEnqueuer is the seam githubd uses to schedule a build

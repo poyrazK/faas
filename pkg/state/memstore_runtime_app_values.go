@@ -53,7 +53,7 @@ func (m *MemStore) runtimeAppValuesLocked(accountID, appID, deploymentID string)
 		}
 	}
 	sort.Slice(result.Secrets, func(i, j int) bool { return result.Secrets[i].Key < result.Secrets[j].Key })
-	result.InheritedSecrets = m.inheritedProjectSecretsLocked(result)
+	result.InheritedSecrets = withSecretGroupValues(result, m.inheritedProjectSecretsLocked(result), m.runtimeSecretGroupValuesLocked(result))
 	runtimeApp, err := AppForDeploymentRuntime(m.apps[appID], d)
 	if err != nil {
 		return RuntimeAppValuesSnapshot{}, err
@@ -70,6 +70,18 @@ func (m *MemStore) runtimeAppValuesLocked(accountID, appID, deploymentID string)
 			return RuntimeAppValuesSnapshot{}, ErrConflict
 		}
 		settings = spec.Settings
+		if d.EnvironmentWorkloadRuntime != "" {
+			// Guest fields follow the frozen candidate overlay, as PgStore does.
+			overlaid, err := settings.ApplyTo(App{ID: appID, AccountID: accountID})
+			if err == nil {
+				overlaid, err = AppForDeploymentRuntime(overlaid, d)
+			}
+			if err != nil {
+				return RuntimeAppValuesSnapshot{}, err
+			}
+			settings.Manifest, settings.StartCommand = overlaid.Manifest, overlaid.StartCommand
+			settings.Type, settings.Runtime, settings.WorkloadClass = overlaid.Type, overlaid.Runtime, overlaid.WorkloadClass
+		}
 	}
 	result.SidecarLayers = []DeploymentSidecarLayer{}
 	for _, layer := range m.deploymentSidecarLayers {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -9,14 +10,17 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
     from ..models.binding_check_report import BindingCheckReport
     from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
+    from ..models.mcp_tool_scan_finding import MCPToolScanFinding
     from ..models.release_approval_status import ReleaseApprovalStatus
     from ..models.release_freeze import ReleaseFreeze
     from ..models.release_restore_point import ReleaseRestorePoint
     from ..models.rollback_crossed_release import RollbackCrossedRelease
+    from ..models.run_budget_refusal import RunBudgetRefusal
     from ..models.secret_finding import SecretFinding
 
 
@@ -56,8 +60,16 @@ class Problem:
     code: str
     """Stable machine-readable error code. See StatusForCode."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    active_operation_id: UUID | Unset = UNSET
+    """The running project rollback identified by a project rollback start conflict."""
+    run_budget: RunBudgetRefusal | Unset = UNSET
+    """Budget limit that prevented admission and the current usage against it."""
     current_sequence: int | Unset = UNSET
     """Observed channel head on realtime_sequence_conflict."""
+    agent_approval: AgentApprovalPendingInfo | Unset = UNSET
+    """The approval request behind an approval_required, approval_denied or approval_expired problem. On
+    approval_required a person opens review_url to decide, then the agent repeats the same request once; on the
+    other two the agent should stop repeating it."""
     condition_field: str | Unset = UNSET
     condition_index: int | Unset = UNSET
     field_exists: bool | Unset = UNSET
@@ -86,6 +98,8 @@ class Problem:
     detail: str | Unset = UNSET
     limit: int | None | Unset = UNSET
     observed: int | None | Unset = UNSET
+    limit_kind: str | Unset = UNSET
+    """Machine-readable quota identifier for the limit and observed fields."""
     limit_bytes: int | None | Unset = UNSET
     """Explicit byte limit for request-body and other byte-oriented errors."""
     observed_bytes: int | None | Unset = UNSET
@@ -96,6 +110,10 @@ class Problem:
     checkout_url: str | Unset = UNSET
     """Provider-neutral hosted checkout URL on a `payment_required`
     402 when a paid plan upgrade requires a new subscription.
+    """
+    upgrade_url: str | Unset = UNSET
+    """On a `consumer_plan_limit_exceeded` 429, the API's hosted page
+    where the consumer moves to another plan.
     """
     billing_portal_url: str | Unset = UNSET
     paddle_checkout_url: str | Unset = UNSET
@@ -121,6 +139,10 @@ class Problem:
     is shared with the on-disk `SecretScanResult` so a
     programmatic consumer can render the same UI for both
     rejection paths. Optional + omitempty.
+    """
+    tool_scan_findings: list[MCPToolScanFinding] | Unset = UNSET
+    """High-severity tool safety scan findings. Populated by 422
+    `code: mcp_tool_scan_blocked`.
     """
     secret_hint: str | Unset = UNSET
     """Customer-facing remediation nudge attached to a
@@ -166,6 +188,18 @@ class Problem:
     each per CLI tripwire). The CLI renders the first 5
     inline as a fenced block. Optional + omitempty.
     """
+    fix_commands: list[str] | Unset = UNSET
+    """The runnable commands quoted in `fix`, in order, with this
+    failure's values (app, deployment) filled in. A command that
+    still needs a value nobody knew is left out rather than shown
+    with a placeholder. Omitted when there are none.
+    """
+    retryable: bool | Unset = UNSET
+    """Whether repeating the same request can succeed without a
+    change: true for rate limits, a Retry-After and transient
+    platform errors; false when the request or the app must
+    change. Absent when unknown.
+    """
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -179,7 +213,19 @@ class Problem:
         if not isinstance(self.event_loss_promotion, Unset):
             event_loss_promotion = self.event_loss_promotion.to_dict()
 
+        active_operation_id: str | Unset = UNSET
+        if not isinstance(self.active_operation_id, Unset):
+            active_operation_id = str(self.active_operation_id)
+
+        run_budget: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.run_budget, Unset):
+            run_budget = self.run_budget.to_dict()
+
         current_sequence = self.current_sequence
+
+        agent_approval: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.agent_approval, Unset):
+            agent_approval = self.agent_approval.to_dict()
 
         condition_field = self.condition_field
 
@@ -246,6 +292,8 @@ class Problem:
         else:
             observed = self.observed
 
+        limit_kind = self.limit_kind
+
         limit_bytes: int | None | Unset
         if isinstance(self.limit_bytes, Unset):
             limit_bytes = UNSET
@@ -263,6 +311,8 @@ class Problem:
         retry_after_seconds = self.retry_after_seconds
 
         checkout_url = self.checkout_url
+
+        upgrade_url = self.upgrade_url
 
         billing_portal_url = self.billing_portal_url
 
@@ -284,6 +334,13 @@ class Problem:
                 secret_findings_item = secret_findings_item_data.to_dict()
                 secret_findings.append(secret_findings_item)
 
+        tool_scan_findings: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.tool_scan_findings, Unset):
+            tool_scan_findings = []
+            for tool_scan_findings_item_data in self.tool_scan_findings:
+                tool_scan_findings_item = tool_scan_findings_item_data.to_dict()
+                tool_scan_findings.append(tool_scan_findings_item)
+
         secret_hint = self.secret_hint
 
         hint = self.hint
@@ -299,6 +356,12 @@ class Problem:
                 relevant_logs_item = relevant_logs_item_data.to_dict()
                 relevant_logs.append(relevant_logs_item)
 
+        fix_commands: list[str] | Unset = UNSET
+        if not isinstance(self.fix_commands, Unset):
+            fix_commands = self.fix_commands
+
+        retryable = self.retryable
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -310,8 +373,14 @@ class Problem:
         )
         if event_loss_promotion is not UNSET:
             field_dict["event_loss_promotion"] = event_loss_promotion
+        if active_operation_id is not UNSET:
+            field_dict["active_operation_id"] = active_operation_id
+        if run_budget is not UNSET:
+            field_dict["run_budget"] = run_budget
         if current_sequence is not UNSET:
             field_dict["current_sequence"] = current_sequence
+        if agent_approval is not UNSET:
+            field_dict["agent_approval"] = agent_approval
         if condition_field is not UNSET:
             field_dict["condition_field"] = condition_field
         if condition_index is not UNSET:
@@ -350,6 +419,8 @@ class Problem:
             field_dict["limit"] = limit
         if observed is not UNSET:
             field_dict["observed"] = observed
+        if limit_kind is not UNSET:
+            field_dict["limit_kind"] = limit_kind
         if limit_bytes is not UNSET:
             field_dict["limit_bytes"] = limit_bytes
         if observed_bytes is not UNSET:
@@ -360,6 +431,8 @@ class Problem:
             field_dict["retry_after_seconds"] = retry_after_seconds
         if checkout_url is not UNSET:
             field_dict["checkout_url"] = checkout_url
+        if upgrade_url is not UNSET:
+            field_dict["upgrade_url"] = upgrade_url
         if billing_portal_url is not UNSET:
             field_dict["billing_portal_url"] = billing_portal_url
         if paddle_checkout_url is not UNSET:
@@ -370,6 +443,8 @@ class Problem:
             field_dict["errors"] = errors
         if secret_findings is not UNSET:
             field_dict["secret_findings"] = secret_findings
+        if tool_scan_findings is not UNSET:
+            field_dict["tool_scan_findings"] = tool_scan_findings
         if secret_hint is not UNSET:
             field_dict["secret_hint"] = secret_hint
         if hint is not UNSET:
@@ -380,19 +455,26 @@ class Problem:
             field_dict["fix"] = fix
         if relevant_logs is not UNSET:
             field_dict["relevant_logs"] = relevant_logs
+        if fix_commands is not UNSET:
+            field_dict["fix_commands"] = fix_commands
+        if retryable is not UNSET:
+            field_dict["retryable"] = retryable
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
         from ..models.binding_check_report import BindingCheckReport
         from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
+        from ..models.mcp_tool_scan_finding import MCPToolScanFinding
         from ..models.release_approval_status import ReleaseApprovalStatus
         from ..models.release_freeze import ReleaseFreeze
         from ..models.release_restore_point import ReleaseRestorePoint
         from ..models.rollback_crossed_release import RollbackCrossedRelease
+        from ..models.run_budget_refusal import RunBudgetRefusal
         from ..models.secret_finding import SecretFinding
 
         d = dict(src_dict)
@@ -409,7 +491,28 @@ class Problem:
         else:
             event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
 
+        _active_operation_id = d.pop("active_operation_id", UNSET)
+        active_operation_id: UUID | Unset
+        if isinstance(_active_operation_id, Unset):
+            active_operation_id = UNSET
+        else:
+            active_operation_id = UUID(_active_operation_id)
+
+        _run_budget = d.pop("run_budget", UNSET)
+        run_budget: RunBudgetRefusal | Unset
+        if isinstance(_run_budget, Unset):
+            run_budget = UNSET
+        else:
+            run_budget = RunBudgetRefusal.from_dict(_run_budget)
+
         current_sequence = d.pop("current_sequence", UNSET)
+
+        _agent_approval = d.pop("agent_approval", UNSET)
+        agent_approval: AgentApprovalPendingInfo | Unset
+        if isinstance(_agent_approval, Unset):
+            agent_approval = UNSET
+        else:
+            agent_approval = AgentApprovalPendingInfo.from_dict(_agent_approval)
 
         condition_field = d.pop("condition_field", UNSET)
 
@@ -494,6 +597,8 @@ class Problem:
 
         observed = _parse_observed(d.pop("observed", UNSET))
 
+        limit_kind = d.pop("limit_kind", UNSET)
+
         def _parse_limit_bytes(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -517,6 +622,8 @@ class Problem:
         retry_after_seconds = d.pop("retry_after_seconds", UNSET)
 
         checkout_url = d.pop("checkout_url", UNSET)
+
+        upgrade_url = d.pop("upgrade_url", UNSET)
 
         billing_portal_url = d.pop("billing_portal_url", UNSET)
 
@@ -542,6 +649,15 @@ class Problem:
 
                 secret_findings.append(secret_findings_item)
 
+        _tool_scan_findings = d.pop("tool_scan_findings", UNSET)
+        tool_scan_findings: list[MCPToolScanFinding] | Unset = UNSET
+        if _tool_scan_findings is not UNSET:
+            tool_scan_findings = []
+            for tool_scan_findings_item_data in _tool_scan_findings:
+                tool_scan_findings_item = MCPToolScanFinding.from_dict(tool_scan_findings_item_data)
+
+                tool_scan_findings.append(tool_scan_findings_item)
+
         secret_hint = d.pop("secret_hint", UNSET)
 
         hint = d.pop("hint", UNSET)
@@ -559,12 +675,19 @@ class Problem:
 
                 relevant_logs.append(relevant_logs_item)
 
+        fix_commands = cast(list[str], d.pop("fix_commands", UNSET))
+
+        retryable = d.pop("retryable", UNSET)
+
         problem = cls(
             title=title,
             status=status,
             code=code,
             event_loss_promotion=event_loss_promotion,
+            active_operation_id=active_operation_id,
+            run_budget=run_budget,
             current_sequence=current_sequence,
+            agent_approval=agent_approval,
             condition_field=condition_field,
             condition_index=condition_index,
             field_exists=field_exists,
@@ -584,21 +707,26 @@ class Problem:
             detail=detail,
             limit=limit,
             observed=observed,
+            limit_kind=limit_kind,
             limit_bytes=limit_bytes,
             observed_bytes=observed_bytes,
             docs_url=docs_url,
             retry_after_seconds=retry_after_seconds,
             checkout_url=checkout_url,
+            upgrade_url=upgrade_url,
             billing_portal_url=billing_portal_url,
             paddle_checkout_url=paddle_checkout_url,
             tx_id=tx_id,
             errors=errors,
             secret_findings=secret_findings,
+            tool_scan_findings=tool_scan_findings,
             secret_hint=secret_hint,
             hint=hint,
             why=why,
             fix=fix,
             relevant_logs=relevant_logs,
+            fix_commands=fix_commands,
+            retryable=retryable,
         )
 
         problem.additional_properties = d

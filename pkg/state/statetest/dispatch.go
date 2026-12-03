@@ -27,17 +27,31 @@ import (
 
 // memDispatched lists the methods Mem forwards to its override.
 var memDispatched = map[string]bool{
+	"AlertDeferredFireRecipients":            true,
+	"CountDeploymentOutcomesSince":           true,
+	"UpdateAlertDeliveryStatus":              true,
+	"ClaimAlertFire":                         true,
+	"ListEnabledAlertRules":                  true,
+	"RecordAlertAnomalyEvaluation":           true,
+	"ListDeploymentPromotions":               true,
+	"AdmitExecution":                         true,
+	"CompleteSnapshotPrimeHandoff":           true,
+	"GetEdgeRuleByID":                        true,
+	"LookupEventSchemaForPublish":            true,
+	"LookupPublishedEventAcceptance":         true,
 	"ListEdgeRulesForApp":                    true,
 	"ApplyConfigRestore":                     true,
-	"EvaluateAutomationFailurePolicies":      true,
-	"GetAutomationFailurePolicy":             true,
+	"EvaluateStoredWorkflowFailurePolicies":  true,
+	"GetStoredWorkflowFailurePolicy":         true,
 	"DefaultCustomDomain":                    true,
 	"DefaultCustomDomains":                   true,
 	"DeploymentWorkerDrainStatus":            true,
 	"DeploymentWorkerDrainStatuses":          true,
 	"MCPTaskPromotionHold":                   true,
 	"MCPTaskPromotionHolds":                  true,
+	"MatchHostedTaskRehearsalReservation":    true,
 	"DeleteAppPermanently":                   true,
+	"EndAppDeleteGrace":                      true,
 	"DeleteProjectIfNoStages":                true,
 	"ListApplicationStandardRebinds":         true,
 	"RecordApplicationStandardRebind":        true,
@@ -45,6 +59,7 @@ var memDispatched = map[string]bool{
 	"RestoreAppWithActivity":                 true,
 	"AppTaskByID":                            true,
 	"LiveDeployment":                         true,
+	"GetObjectBucketVersioning":              true,
 	"RuntimeConfigReceiptRequired":           true,
 	"ResolveEnvironmentGitOpsServiceBinding": true,
 
@@ -52,6 +67,7 @@ var memDispatched = map[string]bool{
 	"ClaimQueuedBuild":                                        true,
 	"ListBuildsAwaitingImage":                                 true,
 	"ListDeploymentsForOperator":                              true,
+	"SetDeploymentRuntimeProfile":                             true,
 	"ListResumableImagePreparations":                          true,
 	"PublishImagePreparationLayer":                            true,
 	"RequeueBuildIfClaim":                                     true,
@@ -74,6 +90,8 @@ var memDispatched = map[string]bool{
 	"ListInstancesForApp":                                     true,
 	"ListLiveInstancesForApps":                                true,
 	"AccountByID":                                             true,
+	"SetAccountKeyGraceWindow":                                true,
+	"RestoreAccount":                                          true,
 	"InstanceListByNodeForRecovery":                           true,
 	"ActiveComputeNodes":                                      true,
 	"ActivePrewarmFloor":                                      true,
@@ -83,6 +101,9 @@ var memDispatched = map[string]bool{
 	"AdmitScheduledWorkflow":                                  true,
 	"AppByID":                                                 true,
 	"AppBySlug":                                               true,
+	"BuildProvenanceByBuildID":                                true,
+	"ApplyProductCustomerChange":                              true,
+	"FinalizeProductBilling":                                  true,
 	"GetProductBillingDocument":                               true,
 	"ListProductBillingDocuments":                             true,
 	"GetProductBillingHandoff":                                true,
@@ -106,6 +127,7 @@ var memDispatched = map[string]bool{
 	"CreateProjectEnvironmentPromotion":                       true,
 	"CreateTCPListener":                                       true,
 	"DeadLetterEventByID":                                     true,
+	"InvocationByID":                                          true,
 	"DomainByName":                                            true,
 	"DeploymentByID":                                          true,
 	"DeploymentSnapshotBackoffActive":                         true,
@@ -179,6 +201,7 @@ var memDispatched = map[string]bool{
 	"RenewOperationExecution":                                 true,
 	"RequestTelemetryAnalyticsByDimension":                    true,
 	"RequestTelemetryAnalyticsByRoute":                        true,
+	"GetRequestTelemetryByAppAndIdentifier":                   true,
 	"RequestTelemetryRouteCustomers":                          true,
 	"ResolveEnvironmentQualificationService":                  true,
 	"ResolveInstanceMigrationCommit":                          true,
@@ -194,6 +217,15 @@ var memDispatched = map[string]bool{
 	"RouteInsightCandidateApps":                               true,
 	"RouteInsightsDetectedSince":                              true,
 	"RouteMonitorIncidentsSince":                              true,
+	"RouteMonitorIncidentOpenedBy":                            true,
+	"AIBudgetAlertsSince":                                     true,
+	"CountAccountFailedJobRuns":                               true,
+	"CountFailedCronInvocations":                              true,
+	"CronLastSuccesses":                                       true,
+	"ListCronsForApp":                                         true,
+	"ListAppBootFailures":                                     true,
+	"ListAccountFailedJobRuns":                                true,
+	"ListFailedInvocations":                                   true,
 	"RouteHealthHoldsSince":                                   true,
 	"UpsertRouteInsight":                                      true,
 	"RouteAwakeRouteMinutes":                                  true,
@@ -298,6 +330,76 @@ var memDispatched = map[string]bool{
 	"CountOpenAPIDocsByAccount":                     true,
 }
 
+func (s *Mem) UpdateAlertDeliveryStatus(ctx context.Context, id string, status state.AlertDeliveryStatus, attempts, code int, detail string, deliveredAt *time.Time) error {
+	if override, ok := s.over.(interface {
+		UpdateAlertDeliveryStatus(context.Context, string, state.AlertDeliveryStatus, int, int, string, *time.Time) error
+	}); ok {
+		return override.UpdateAlertDeliveryStatus(ctx, id, status, attempts, code, detail, deliveredAt)
+	}
+	return s.MemStore.UpdateAlertDeliveryStatus(ctx, id, status, attempts, code, detail, deliveredAt)
+}
+
+func (s *Mem) AlertDeferredFireRecipients(ctx context.Context, ruleID string, firedAt time.Time) (state.AlertDeferredRecipients, error) {
+	if override, ok := s.over.(interface {
+		AlertDeferredFireRecipients(context.Context, string, time.Time) (state.AlertDeferredRecipients, error)
+	}); ok {
+		return override.AlertDeferredFireRecipients(ctx, ruleID, firedAt)
+	}
+	return s.MemStore.AlertDeferredFireRecipients(ctx, ruleID, firedAt)
+}
+
+func (s *Mem) CountDeploymentOutcomesSince(ctx context.Context, since time.Time, excludedAccounts ...string) (state.DeploymentOutcomeCounts, error) {
+	if override, ok := s.over.(interface {
+		CountDeploymentOutcomesSince(context.Context, time.Time, ...string) (state.DeploymentOutcomeCounts, error)
+	}); ok {
+		return override.CountDeploymentOutcomesSince(ctx, since, excludedAccounts...)
+	}
+	return s.MemStore.CountDeploymentOutcomesSince(ctx, since, excludedAccounts...)
+}
+
+func (s *Mem) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (string, bool, state.AlertFireRecipients, error) {
+	if override, ok := s.over.(interface {
+		ClaimAlertFire(context.Context, string, string, []byte, float64, time.Time) (string, bool, state.AlertFireRecipients, error)
+	}); ok {
+		return override.ClaimAlertFire(ctx, ruleID, idempotencyKey, payload, observed, at)
+	}
+	return s.MemStore.ClaimAlertFire(ctx, ruleID, idempotencyKey, payload, observed, at)
+}
+
+func (s *Mem) ListEnabledAlertRules(ctx context.Context) ([]state.AlertRule, error) {
+	if override, ok := s.over.(interface {
+		ListEnabledAlertRules(context.Context) ([]state.AlertRule, error)
+	}); ok {
+		return override.ListEnabledAlertRules(ctx)
+	}
+	return s.MemStore.ListEnabledAlertRules(ctx)
+}
+
+func (s *Mem) RecordAlertAnomalyEvaluation(ctx context.Context, rule state.AlertRule, at time.Time, evidence api.AlertAnomalyEvaluation) (bool, error) {
+	if override, ok := s.over.(interface {
+		RecordAlertAnomalyEvaluation(context.Context, state.AlertRule, time.Time, api.AlertAnomalyEvaluation) (bool, error)
+	}); ok {
+		return override.RecordAlertAnomalyEvaluation(ctx, rule, at, evidence)
+	}
+	return s.MemStore.RecordAlertAnomalyEvaluation(ctx, rule, at, evidence)
+}
+
+func (s *Mem) ListDeploymentPromotions(ctx context.Context, accountID, appID, scope string, before time.Time, limit int) ([]state.DeploymentPromotion, error) {
+	if override, ok := s.over.(state.DeploymentPromotionHistoryStore); ok {
+		return override.ListDeploymentPromotions(ctx, accountID, appID, scope, before, limit)
+	}
+	return s.MemStore.ListDeploymentPromotions(ctx, accountID, appID, scope, before, limit)
+}
+
+func (s *Mem) GetEdgeRuleByID(ctx context.Context, id string) (state.EdgeRule, error) {
+	if over, ok := s.over.(interface {
+		GetEdgeRuleByID(context.Context, string) (state.EdgeRule, error)
+	}); ok {
+		return over.GetEdgeRuleByID(ctx, id)
+	}
+	return s.MemStore.GetEdgeRuleByID(ctx, id)
+}
+
 func (s *Mem) ListEdgeRulesForApp(ctx context.Context, app string) ([]state.EdgeRule, error) {
 	if over, ok := s.over.(interface {
 		ListEdgeRulesForApp(context.Context, string) ([]state.EdgeRule, error)
@@ -316,22 +418,22 @@ func (s *Mem) ApplyConfigRestore(ctx context.Context, restore state.ConfigRestor
 	return s.MemStore.ApplyConfigRestore(ctx, restore)
 }
 
-func (s *Mem) EvaluateAutomationFailurePolicies(ctx context.Context, owner, after string, limit int, now time.Time) (string, error) {
+func (s *Mem) EvaluateStoredWorkflowFailurePolicies(ctx context.Context, owner, after string, limit int, now time.Time) (string, error) {
 	if o, ok := s.over.(interface {
-		EvaluateAutomationFailurePolicies(context.Context, string, string, int, time.Time) (string, error)
+		EvaluateStoredWorkflowFailurePolicies(context.Context, string, string, int, time.Time) (string, error)
 	}); ok {
-		return o.EvaluateAutomationFailurePolicies(ctx, owner, after, limit, now)
+		return o.EvaluateStoredWorkflowFailurePolicies(ctx, owner, after, limit, now)
 	}
-	return s.MemStore.EvaluateAutomationFailurePolicies(ctx, owner, after, limit, now)
+	return s.MemStore.EvaluateStoredWorkflowFailurePolicies(ctx, owner, after, limit, now)
 }
 
-func (s *Mem) GetAutomationFailurePolicy(ctx context.Context, appID, name string) (api.AutomationFailurePolicyResponse, error) {
+func (s *Mem) GetStoredWorkflowFailurePolicy(ctx context.Context, appID, name string) (api.StoredWorkflowFailurePolicyResponse, error) {
 	if o, ok := s.over.(interface {
-		GetAutomationFailurePolicy(context.Context, string, string) (api.AutomationFailurePolicyResponse, error)
+		GetStoredWorkflowFailurePolicy(context.Context, string, string) (api.StoredWorkflowFailurePolicyResponse, error)
 	}); ok {
-		return o.GetAutomationFailurePolicy(ctx, appID, name)
+		return o.GetStoredWorkflowFailurePolicy(ctx, appID, name)
 	}
-	return s.MemStore.GetAutomationFailurePolicy(ctx, appID, name)
+	return s.MemStore.GetStoredWorkflowFailurePolicy(ctx, appID, name)
 }
 
 func (s *Mem) AppTaskByID(ctx context.Context, account, app, id string) (state.AppTask, error) {
@@ -404,6 +506,15 @@ func (s *Mem) MCPTaskPromotionHolds(ctx context.Context, ids []string) (map[stri
 		return o.MCPTaskPromotionHolds(ctx, ids)
 	}
 	return s.MemStore.MCPTaskPromotionHolds(ctx, ids)
+}
+
+func (s *Mem) GetObjectBucketVersioning(ctx context.Context, account, app, bucket string) (state.ObjectBucketVersioning, error) {
+	if o, ok := s.over.(interface {
+		GetObjectBucketVersioning(context.Context, string, string, string) (state.ObjectBucketVersioning, error)
+	}); ok {
+		return o.GetObjectBucketVersioning(ctx, account, app, bucket)
+	}
+	return s.MemStore.GetObjectBucketVersioning(ctx, account, app, bucket)
 }
 
 func (s *Mem) LiveDeployment(ctx context.Context, appID string) (state.Deployment, error) {
@@ -501,6 +612,13 @@ func (s *Mem) ActiveProjectReleaseSet(p0 context.Context, p1 string, p2 string, 
 		return o.ActiveProjectReleaseSet(p0, p1, p2, p3)
 	}
 	return s.MemStore.ActiveProjectReleaseSet(p0, p1, p2, p3)
+}
+
+func (s *Mem) AdmitExecution(ctx context.Context, identity state.ExecutionAdmissionIdentity, prepare state.PrepareExecutionAdmission) (state.Execution, bool, error) {
+	if override, ok := s.over.(state.ExecutionAdmissionStore); ok {
+		return override.AdmitExecution(ctx, identity, prepare)
+	}
+	return s.MemStore.AdmitExecution(ctx, identity, prepare)
 }
 
 func (s *Mem) AdmitPublishedEventRecipient(p0 context.Context, p1 state.PublishedEventRoutingClaim) (state.PublishedEventRoutingResult, error) {
@@ -618,6 +736,15 @@ func (s *Mem) DeleteAppPermanently(p0 context.Context, p1 string) error {
 	return s.MemStore.DeleteAppPermanently(p0, p1)
 }
 
+func (s *Mem) EndAppDeleteGrace(p0 context.Context, p1 string) (state.App, error) {
+	if o, ok := s.over.(interface {
+		EndAppDeleteGrace(context.Context, string) (state.App, error)
+	}); ok {
+		return o.EndAppDeleteGrace(p0, p1)
+	}
+	return s.MemStore.EndAppDeleteGrace(p0, p1)
+}
+
 func (s *Mem) AppByID(p0 context.Context, p1 string) (state.App, error) {
 	if o, ok := s.over.(interface {
 		AppByID(context.Context, string) (state.App, error)
@@ -625,6 +752,15 @@ func (s *Mem) AppByID(p0 context.Context, p1 string) (state.App, error) {
 		return o.AppByID(p0, p1)
 	}
 	return s.MemStore.AppByID(p0, p1)
+}
+
+func (s *Mem) BuildProvenanceByBuildID(p0 context.Context, p1 string) (state.BuildProvenance, error) {
+	if o, ok := s.over.(interface {
+		BuildProvenanceByBuildID(context.Context, string) (state.BuildProvenance, error)
+	}); ok {
+		return o.BuildProvenanceByBuildID(p0, p1)
+	}
+	return s.MemStore.BuildProvenanceByBuildID(p0, p1)
 }
 
 func (s *Mem) AppBySlug(p0 context.Context, p1 string) (state.App, error) {
@@ -753,6 +889,15 @@ func (s *Mem) CreateTCPListener(p0 context.Context, p1 state.TCPListener) (state
 	return s.MemStore.CreateTCPListener(p0, p1)
 }
 
+func (s *Mem) InvocationByID(p0 context.Context, p1 string) (state.Invocation, error) {
+	if o, ok := s.over.(interface {
+		InvocationByID(context.Context, string) (state.Invocation, error)
+	}); ok {
+		return o.InvocationByID(p0, p1)
+	}
+	return s.MemStore.InvocationByID(p0, p1)
+}
+
 func (s *Mem) DeadLetterEventByID(p0 context.Context, p1 string, p2 string) (state.DeadLetterEvent, error) {
 	if o, ok := s.over.(interface {
 		DeadLetterEventByID(context.Context, string, string) (state.DeadLetterEvent, error)
@@ -807,6 +952,78 @@ func (s *Mem) RouteInsightsDetectedSince(p0 context.Context, p1 string, p2 time.
 	return s.MemStore.RouteInsightsDetectedSince(p0, p1, p2, p3)
 }
 
+func (s *Mem) AIBudgetAlertsSince(p0 context.Context, p1, p2 string, p3 time.Time, p4 int) ([]state.AIBudgetAlert, int64, error) {
+	if o, ok := s.over.(interface {
+		AIBudgetAlertsSince(context.Context, string, string, time.Time, int) ([]state.AIBudgetAlert, int64, error)
+	}); ok {
+		return o.AIBudgetAlertsSince(p0, p1, p2, p3, p4)
+	}
+	return s.MemStore.AIBudgetAlertsSince(p0, p1, p2, p3, p4)
+}
+
+func (s *Mem) CountAccountFailedJobRuns(p0 context.Context, p1, p2 string, p3, p4 time.Time) (int64, error) {
+	if o, ok := s.over.(interface {
+		CountAccountFailedJobRuns(context.Context, string, string, time.Time, time.Time) (int64, error)
+	}); ok {
+		return o.CountAccountFailedJobRuns(p0, p1, p2, p3, p4)
+	}
+	return s.MemStore.CountAccountFailedJobRuns(p0, p1, p2, p3, p4)
+}
+
+func (s *Mem) CountFailedCronInvocations(p0 context.Context, p1, p2, p3, p4 string, p5 time.Time) (int64, error) {
+	if o, ok := s.over.(interface {
+		CountFailedCronInvocations(context.Context, string, string, string, string, time.Time) (int64, error)
+	}); ok {
+		return o.CountFailedCronInvocations(p0, p1, p2, p3, p4, p5)
+	}
+	return s.MemStore.CountFailedCronInvocations(p0, p1, p2, p3, p4, p5)
+}
+
+func (s *Mem) CronLastSuccesses(p0 context.Context, p1 string) (map[string]time.Time, error) {
+	if o, ok := s.over.(interface {
+		CronLastSuccesses(context.Context, string) (map[string]time.Time, error)
+	}); ok {
+		return o.CronLastSuccesses(p0, p1)
+	}
+	return s.MemStore.CronLastSuccesses(p0, p1)
+}
+
+func (s *Mem) ListCronsForApp(p0 context.Context, p1 string) ([]state.Cron, error) {
+	if o, ok := s.over.(interface {
+		ListCronsForApp(context.Context, string) ([]state.Cron, error)
+	}); ok {
+		return o.ListCronsForApp(p0, p1)
+	}
+	return s.MemStore.ListCronsForApp(p0, p1)
+}
+
+func (s *Mem) ListAppBootFailures(p0 context.Context, p1 string, p2, p3 time.Time, p4 int) ([]state.FailedBoot, error) {
+	if o, ok := s.over.(interface {
+		ListAppBootFailures(context.Context, string, time.Time, time.Time, int) ([]state.FailedBoot, error)
+	}); ok {
+		return o.ListAppBootFailures(p0, p1, p2, p3, p4)
+	}
+	return s.MemStore.ListAppBootFailures(p0, p1, p2, p3, p4)
+}
+
+func (s *Mem) ListAccountFailedJobRuns(p0 context.Context, p1, p2 string, p3, p4 time.Time, p5 int) ([]state.FailedJobRun, error) {
+	if o, ok := s.over.(interface {
+		ListAccountFailedJobRuns(context.Context, string, string, time.Time, time.Time, int) ([]state.FailedJobRun, error)
+	}); ok {
+		return o.ListAccountFailedJobRuns(p0, p1, p2, p3, p4, p5)
+	}
+	return s.MemStore.ListAccountFailedJobRuns(p0, p1, p2, p3, p4, p5)
+}
+
+func (s *Mem) ListFailedInvocations(p0 context.Context, p1, p2, p3 string, p4 state.AlertFailureSource, p5 string, p6 time.Time, p7 int) ([]state.FailedInvocation, error) {
+	if o, ok := s.over.(interface {
+		ListFailedInvocations(context.Context, string, string, string, state.AlertFailureSource, string, time.Time, int) ([]state.FailedInvocation, error)
+	}); ok {
+		return o.ListFailedInvocations(p0, p1, p2, p3, p4, p5, p6, p7)
+	}
+	return s.MemStore.ListFailedInvocations(p0, p1, p2, p3, p4, p5, p6, p7)
+}
+
 func (s *Mem) RouteMonitorIncidentsSince(p0 context.Context, p1 string, p2 time.Time, p3 int) ([]state.RouteMonitorIncidentAlert, int64, error) {
 	if o, ok := s.over.(interface {
 		RouteMonitorIncidentsSince(context.Context, string, time.Time, int) ([]state.RouteMonitorIncidentAlert, int64, error)
@@ -814,6 +1031,15 @@ func (s *Mem) RouteMonitorIncidentsSince(p0 context.Context, p1 string, p2 time.
 		return o.RouteMonitorIncidentsSince(p0, p1, p2, p3)
 	}
 	return s.MemStore.RouteMonitorIncidentsSince(p0, p1, p2, p3)
+}
+
+func (s *Mem) RouteMonitorIncidentOpenedBy(p0 context.Context, p1 string, p2, p3 time.Time) (string, error) {
+	if o, ok := s.over.(interface {
+		RouteMonitorIncidentOpenedBy(context.Context, string, time.Time, time.Time) (string, error)
+	}); ok {
+		return o.RouteMonitorIncidentOpenedBy(p0, p1, p2, p3)
+	}
+	return s.MemStore.RouteMonitorIncidentOpenedBy(p0, p1, p2, p3)
 }
 
 func (s *Mem) RouteHealthHoldsSince(p0 context.Context, p1 string, p2 time.Time, p3 int) ([]state.RouteHealthHoldAlert, int64, error) {
@@ -1410,6 +1636,15 @@ func (s *Mem) RenewOperationExecution(p0 context.Context, p1 string, p2 int, p3 
 	return s.MemStore.RenewOperationExecution(p0, p1, p2, p3)
 }
 
+func (s *Mem) GetRequestTelemetryByAppAndIdentifier(ctx context.Context, query sqlc.GetRequestTelemetryByAppAndIdentifierParams) (sqlc.GetRequestTelemetryByAppAndIdentifierRow, error) {
+	if override, ok := s.over.(interface {
+		GetRequestTelemetryByAppAndIdentifier(context.Context, sqlc.GetRequestTelemetryByAppAndIdentifierParams) (sqlc.GetRequestTelemetryByAppAndIdentifierRow, error)
+	}); ok {
+		return override.GetRequestTelemetryByAppAndIdentifier(ctx, query)
+	}
+	return s.MemStore.GetRequestTelemetryByAppAndIdentifier(ctx, query)
+}
+
 func (s *Mem) RequestTelemetryAnalyticsByDimension(p0 context.Context, p1 sqlc.RequestTelemetryAnalyticsByDimensionParams) ([]sqlc.RequestTelemetryAnalyticsByDimensionRow, error) {
 	if o, ok := s.over.(interface {
 		RequestTelemetryAnalyticsByDimension(context.Context, sqlc.RequestTelemetryAnalyticsByDimensionParams) ([]sqlc.RequestTelemetryAnalyticsByDimensionRow, error)
@@ -1930,6 +2165,24 @@ func (s *Mem) AccountByID(p0 context.Context, p1 string) (state.Account, error) 
 	return s.MemStore.AccountByID(p0, p1)
 }
 
+func (s *Mem) SetAccountKeyGraceWindow(ctx context.Context, accountID string, days *int) error {
+	if over, ok := s.over.(interface {
+		SetAccountKeyGraceWindow(context.Context, string, *int) error
+	}); ok {
+		return over.SetAccountKeyGraceWindow(ctx, accountID, days)
+	}
+	return s.MemStore.SetAccountKeyGraceWindow(ctx, accountID, days)
+}
+
+func (s *Mem) RestoreAccount(ctx context.Context, id string) error {
+	if o, ok := s.over.(interface {
+		RestoreAccount(context.Context, string) error
+	}); ok {
+		return o.RestoreAccount(ctx, id)
+	}
+	return s.MemStore.RestoreAccount(ctx, id)
+}
+
 func (s *Mem) InstanceListByNodeForRecovery(p0 context.Context, p1 string) ([]state.RecoveryInstance, error) {
 	if o, ok := s.over.(interface {
 		InstanceListByNodeForRecovery(context.Context, string) ([]state.RecoveryInstance, error)
@@ -1941,77 +2194,83 @@ func (s *Mem) InstanceListByNodeForRecovery(p0 context.Context, p1 string) ([]st
 
 // pgDispatched lists the methods Pg forwards to its override.
 var pgDispatched = map[string]bool{
-	"DeploymentByID":                                                     true,
-	"MigrateInstanceOwnerWithRuntimeConfig":                              true,
-	"ResolveInstanceMigrationCommit":                                     true,
-	"ScenarioWebhookDeliveryBlocked":                                     true,
-	"SubmitOperatorRecovery":                                             true,
-	"AbandonProjectEnvironmentCloneConfigurationFence":                   true,
-	"AbandonProjectEnvironmentCloneObjectWriteFences":                    true,
-	"AcquireProjectEnvironmentCloneConfigurationFence":                   true,
-	"AcquireProjectEnvironmentCloneObjectWriteFence":                     true,
-	"AdoptProjectEnvironmentCloneCheckpoint":                             true,
-	"AdoptProjectEnvironmentClonePostgresSnapshotRestore":                true,
-	"AdvanceProjectEnvironmentCloneCheckpointIntent":                     true,
-	"AdvanceProjectEnvironmentCloneOperation":                            true,
-	"AllocateProjectEnvironmentClonePostgresVerificationRead":            true,
-	"BeginProjectEnvironmentClonePostgresCopyReaderCleanup":              true,
-	"BeginProjectEnvironmentClonePostgresCopyTargetCleanup":              true,
-	"BeginProjectEnvironmentClonePostgresSnapshotRestoreCleanup":         true,
-	"ClaimNextProjectEnvironmentClone":                                   true,
-	"ClaimProjectEnvironmentCloneCheckpointCaptureRetirement":            true,
-	"ClaimProjectEnvironmentCloneCheckpointObjectCopy":                   true,
-	"ClaimProjectEnvironmentCloneCheckpointObjectRetirement":             true,
-	"ClaimProjectEnvironmentCloneCheckpointObjectTarget":                 true,
-	"ClaimProjectEnvironmentCloneCheckpointObjectVerification":           true,
-	"ClaimProjectEnvironmentCloneCheckpointPgActivation":                 true,
-	"ClaimProjectEnvironmentCloneCheckpointPostgresCopyRetirement":       true,
-	"ClaimProjectEnvironmentCloneCheckpointPostgresCredential":           true,
-	"ClaimProjectEnvironmentCloneCheckpointPostgresCredentialRetirement": true,
-	"ClaimProjectEnvironmentCloneCheckpointPostgresIsolation":            true,
-	"ClaimProjectEnvironmentCloneCheckpointPostgresRuntime":              true,
-	"ClaimProjectEnvironmentCloneCheckpointPostgresTargetCompensation":   true,
-	"ClaimProjectEnvironmentCloneCheckpointPostgresVerification":         true,
-	"ClaimProjectEnvironmentCloneCheckpointRelease":                      true,
-	"ClaimProjectEnvironmentCloneCheckpointSourceCompensation":           true,
-	"ClaimProjectEnvironmentCloneCheckpointWorkloadRetirement":           true,
-	"ClaimProjectEnvironmentClonePostgresArchiveUpload":                  true,
-	"ClaimProjectEnvironmentClonePostgresCopyReaderCleanup":              true,
-	"ClaimProjectEnvironmentClonePostgresCopyReaderRequest":              true,
-	"ClaimProjectEnvironmentClonePostgresImport":                         true,
-	"ClaimProjectEnvironmentClonePostgresSnapshotRestoreRequest":         true,
-	"ClaimProjectEnvironmentClonePostgresVerification":                   true,
-	"ClaimProjectEnvironmentClonePostgresVerificationAttempt":            true,
-	"CleanupProjectEnvironmentCloneConfigurationForLease":                true,
-	"CleanupProjectEnvironmentCloneDeploymentsForLease":                  true,
-	"CleanupProjectEnvironmentCloneEnvironmentForLease":                  true,
-	"CleanupProjectEnvironmentCloneWorkloadsForLease":                    true,
-	"CompleteInvocationClaim":                                            true,
-	"CompleteProjectEnvironmentCloneCheckpointCompensation":              true,
-	"ConsumerKeyByAppAndPrefix":                                          true,
-	"DispatchProjectEnvironmentCloneObjectGrantRevocation":               true,
-	"EnqueueInvocation": true,
-	"FinishProjectEnvironmentCloneCheckpointCaptureRetirement":            true,
-	"FinishProjectEnvironmentCloneCheckpointObjectCopy":                   true,
-	"FinishProjectEnvironmentCloneCheckpointObjectRetirement":             true,
-	"FinishProjectEnvironmentCloneCheckpointObjectTarget":                 true,
-	"FinishProjectEnvironmentCloneCheckpointObjectVerification":           true,
-	"FinishProjectEnvironmentCloneCheckpointPgActivation":                 true,
-	"FinishProjectEnvironmentCloneCheckpointPostgresCopyRetirement":       true,
-	"FinishProjectEnvironmentCloneCheckpointPostgresCredential":           true,
-	"FinishProjectEnvironmentCloneCheckpointPostgresCredentialRetirement": true,
-	"FinishProjectEnvironmentCloneCheckpointPostgresIsolation":            true,
-	"FinishProjectEnvironmentCloneCheckpointPostgresRuntime":              true,
-	"FinishProjectEnvironmentCloneCheckpointPostgresTargetCompensation":   true,
-	"FinishProjectEnvironmentCloneCheckpointPostgresVerification":         true,
-	"FinishProjectEnvironmentCloneCheckpointRelease":                      true,
-	"FinishProjectEnvironmentCloneCheckpointSourceCompensation":           true,
-	"FinishProjectEnvironmentCloneCheckpointWorkloadRetirement":           true,
-	"FinishProjectEnvironmentClonePostgresCopyReaderCleanup":              true,
-	"FinishProjectEnvironmentClonePostgresCopyTargetCleanup":              true,
-	"FinishProjectEnvironmentClonePostgresSnapshotCleanup":                true,
-	"FinishProjectEnvironmentClonePostgresSnapshotRestoreCleanup":         true,
-	"FinishProjectEnvironmentClonePostgresWriteFenceAbandonment":          true,
+	"ListEdgeRulesForApp":                                                    true,
+	"SetDeploymentFailed":                                                    true,
+	"CompleteSnapshotPrimeHandoff":                                           true,
+	"FailDeploymentWithHostingReceipt":                                       true,
+	"AccountByID":                                                            true,
+	"SetAccountKeyGraceWindow":                                               true,
+	"DeploymentByID":                                                         true,
+	"MigrateInstanceOwnerWithRuntimeConfig":                                  true,
+	"ResolveInstanceMigrationCommit":                                         true,
+	"ScenarioWebhookDeliveryBlocked":                                         true,
+	"SubmitOperatorRecovery":                                                 true,
+	"AbandonProjectEnvironmentCloneConfigurationFence":                       true,
+	"AbandonProjectEnvironmentCloneObjectWriteFences":                        true,
+	"AcquireProjectEnvironmentCloneConfigurationFence":                       true,
+	"AcquireProjectEnvironmentCloneObjectWriteFence":                         true,
+	"AdoptProjectEnvironmentCloneCheckpoint":                                 true,
+	"AdoptProjectEnvironmentClonePostgresSnapshotRestore":                    true,
+	"AdvanceProjectEnvironmentCloneCheckpointIntent":                         true,
+	"AdvanceProjectEnvironmentCloneOperation":                                true,
+	"AllocateProjectEnvironmentClonePostgresVerificationRead":                true,
+	"BeginProjectEnvironmentClonePostgresCopyReaderCleanup":                  true,
+	"BeginProjectEnvironmentClonePostgresCopyTargetCleanup":                  true,
+	"BeginProjectEnvironmentClonePostgresSnapshotRestoreCleanup":             true,
+	"ClaimNextProjectEnvironmentClone":                                       true,
+	"ClaimProjectEnvironmentCloneCheckpointCaptureRetirement":                true,
+	"ClaimProjectEnvironmentCloneCheckpointObjectCopy":                       true,
+	"ClaimProjectEnvironmentCloneCheckpointObjectRetirement":                 true,
+	"ClaimProjectEnvironmentCloneCheckpointObjectTarget":                     true,
+	"ClaimProjectEnvironmentCloneCheckpointObjectVerification":               true,
+	"ClaimProjectEnvironmentCloneCheckpointPgActivation":                     true,
+	"ClaimProjectEnvironmentCloneCheckpointPostgresCopyRetirement":           true,
+	"ClaimProjectEnvironmentCloneCheckpointPostgresCredential":               true,
+	"ClaimProjectEnvironmentCloneCheckpointPostgresCredentialRetirement":     true,
+	"ClaimProjectEnvironmentCloneCheckpointPostgresIsolation":                true,
+	"ClaimProjectEnvironmentCloneCheckpointPostgresRuntime":                  true,
+	"ClaimProjectEnvironmentCloneCheckpointPostgresTargetCompensation":       true,
+	"ClaimProjectEnvironmentCloneCheckpointPostgresVerification":             true,
+	"ClaimProjectEnvironmentCloneCheckpointRelease":                          true,
+	"ClaimProjectEnvironmentCloneCheckpointSourceCompensation":               true,
+	"ClaimProjectEnvironmentCloneCheckpointWorkloadRetirement":               true,
+	"ClaimProjectEnvironmentClonePostgresArchiveUpload":                      true,
+	"ClaimProjectEnvironmentClonePostgresCopyReaderCleanup":                  true,
+	"ClaimProjectEnvironmentClonePostgresCopyReaderRequest":                  true,
+	"ClaimProjectEnvironmentClonePostgresImport":                             true,
+	"ClaimProjectEnvironmentClonePostgresSnapshotRestoreRequest":             true,
+	"ClaimProjectEnvironmentClonePostgresVerification":                       true,
+	"ClaimProjectEnvironmentClonePostgresVerificationAttempt":                true,
+	"CleanupProjectEnvironmentCloneConfigurationForLease":                    true,
+	"CleanupProjectEnvironmentCloneDeploymentsForLease":                      true,
+	"CleanupProjectEnvironmentCloneEnvironmentForLease":                      true,
+	"CleanupProjectEnvironmentCloneWorkloadsForLease":                        true,
+	"CompleteInvocationClaim":                                                true,
+	"CompleteProjectEnvironmentCloneCheckpointCompensation":                  true,
+	"ConsumerKeyByAppAndPrefix":                                              true,
+	"DispatchProjectEnvironmentCloneObjectGrantRevocation":                   true,
+	"EnqueueInvocation":                                                      true,
+	"FinishProjectEnvironmentCloneCheckpointCaptureRetirement":               true,
+	"FinishProjectEnvironmentCloneCheckpointObjectCopy":                      true,
+	"FinishProjectEnvironmentCloneCheckpointObjectRetirement":                true,
+	"FinishProjectEnvironmentCloneCheckpointObjectTarget":                    true,
+	"FinishProjectEnvironmentCloneCheckpointObjectVerification":              true,
+	"FinishProjectEnvironmentCloneCheckpointPgActivation":                    true,
+	"FinishProjectEnvironmentCloneCheckpointPostgresCopyRetirement":          true,
+	"FinishProjectEnvironmentCloneCheckpointPostgresCredential":              true,
+	"FinishProjectEnvironmentCloneCheckpointPostgresCredentialRetirement":    true,
+	"FinishProjectEnvironmentCloneCheckpointPostgresIsolation":               true,
+	"FinishProjectEnvironmentCloneCheckpointPostgresRuntime":                 true,
+	"FinishProjectEnvironmentCloneCheckpointPostgresTargetCompensation":      true,
+	"FinishProjectEnvironmentCloneCheckpointPostgresVerification":            true,
+	"FinishProjectEnvironmentCloneCheckpointRelease":                         true,
+	"FinishProjectEnvironmentCloneCheckpointSourceCompensation":              true,
+	"FinishProjectEnvironmentCloneCheckpointWorkloadRetirement":              true,
+	"FinishProjectEnvironmentClonePostgresCopyReaderCleanup":                 true,
+	"FinishProjectEnvironmentClonePostgresCopyTargetCleanup":                 true,
+	"FinishProjectEnvironmentClonePostgresSnapshotCleanup":                   true,
+	"FinishProjectEnvironmentClonePostgresSnapshotRestoreCleanup":            true,
+	"FinishProjectEnvironmentClonePostgresWriteFenceAbandonment":             true,
 	"GetAPIConsumerByID":                                                     true,
 	"MaterializeProjectEnvironmentCloneForLease":                             true,
 	"PrepareProjectEnvironmentCloneCheckpointObjectCredentialValues":         true,
@@ -2082,6 +2341,33 @@ var pgDispatched = map[string]bool{
 
 	"WithPublicHostPolicySnapshot":  true,
 	"WithInvocationVersionSnapshot": true,
+}
+
+func (s *Pg) FailDeploymentWithHostingReceipt(ctx context.Context, id string, raw []byte, code, message string) (bool, error) {
+	if o, ok := s.over.(interface {
+		FailDeploymentWithHostingReceipt(context.Context, string, []byte, string, string) (bool, error)
+	}); ok {
+		return o.FailDeploymentWithHostingReceipt(ctx, id, raw, code, message)
+	}
+	return s.PgStore.FailDeploymentWithHostingReceipt(ctx, id, raw, code, message)
+}
+
+func (s *Pg) AccountByID(ctx context.Context, accountID string) (state.Account, error) {
+	if over, ok := s.over.(interface {
+		AccountByID(context.Context, string) (state.Account, error)
+	}); ok {
+		return over.AccountByID(ctx, accountID)
+	}
+	return s.PgStore.AccountByID(ctx, accountID)
+}
+
+func (s *Pg) SetAccountKeyGraceWindow(ctx context.Context, accountID string, days *int) error {
+	if over, ok := s.over.(interface {
+		SetAccountKeyGraceWindow(context.Context, string, *int) error
+	}); ok {
+		return over.SetAccountKeyGraceWindow(ctx, accountID, days)
+	}
+	return s.PgStore.SetAccountKeyGraceWindow(ctx, accountID, days)
 }
 
 func (s *Pg) DeploymentByID(ctx context.Context, id string) (state.Deployment, error) {
@@ -3328,6 +3614,9 @@ func (s *Pg) WithInvocationVersionSnapshot(p0 context.Context, p1 func(state.Inv
 
 // storeDispatched lists the methods Store forwards to its override.
 var storeDispatched = map[string]bool{
+	"LiveDeployments":                               true,
+	"RequestTelemetryAnalyticsTimeseries":           true,
+	"RequestTelemetryAnalyticsTimeseriesGrouped":    true,
 	"ListAllApps":                                   true,
 	"ListAllInstances":                              true,
 	"OperatorAlertCollectionHistory":                true,
@@ -3577,6 +3866,15 @@ func (s *Store) ListApps(p0 context.Context, p1 string) ([]state.App, error) {
 		return o.ListApps(p0, p1)
 	}
 	return s.Store.ListApps(p0, p1)
+}
+
+func (s *Store) LiveDeployments(p0 context.Context, p1 string) ([]state.Deployment, error) {
+	if o, ok := s.over.(interface {
+		LiveDeployments(context.Context, string) ([]state.Deployment, error)
+	}); ok {
+		return o.LiveDeployments(p0, p1)
+	}
+	return s.Store.LiveDeployments(p0, p1)
 }
 
 func (s *Store) ListDeploymentsForApp(p0 context.Context, p1 string, p2 int, p3 int) ([]state.Deployment, error) {
@@ -4624,6 +4922,17 @@ func (s *Mem) RecordDeploymentRegistryVerification(p0 context.Context, p1 state.
 	return s.MemStore.RecordDeploymentRegistryVerification(p0, p1)
 }
 
+// MatchHostedTaskRehearsalReservation is an optional scheduler capability
+// implemented by PgStore. A memory fixture without a matcher owns no reservation.
+func (s *Mem) MatchHostedTaskRehearsalReservation(ctx context.Context, account, run, plan string, reservedAt time.Time) (bool, error) {
+	if override, ok := s.over.(interface {
+		MatchHostedTaskRehearsalReservation(context.Context, string, string, string, time.Time) (bool, error)
+	}); ok {
+		return override.MatchHostedTaskRehearsalReservation(ctx, account, run, plan, reservedAt)
+	}
+	return false, nil
+}
+
 func (s *Mem) RuntimeReleaseQualification(p0 context.Context, p1 string) (state.RuntimeReleaseQualification, error) {
 	if o, ok := s.over.(interface {
 		RuntimeReleaseQualification(context.Context, string) (state.RuntimeReleaseQualification, error)
@@ -4631,6 +4940,15 @@ func (s *Mem) RuntimeReleaseQualification(p0 context.Context, p1 string) (state.
 		return o.RuntimeReleaseQualification(p0, p1)
 	}
 	return s.MemStore.RuntimeReleaseQualification(p0, p1)
+}
+
+func (s *Mem) SetDeploymentRuntimeProfile(ctx context.Context, id string, profile []byte) error {
+	if f, ok := s.over.(interface {
+		SetDeploymentRuntimeProfile(context.Context, string, []byte) error
+	}); ok {
+		return f.SetDeploymentRuntimeProfile(ctx, id, profile)
+	}
+	return s.MemStore.SetDeploymentRuntimeProfile(ctx, id, profile)
 }
 
 func (s *Mem) SetDeploymentFailed(p0 context.Context, p1 string, p2 string, p3 string) (state.Deployment, error) {
@@ -4757,6 +5075,24 @@ func (s *Store) ListProjectsForOrg(ctx context.Context, orgID string) ([]state.P
 		return override.ListProjectsForOrg(ctx, orgID)
 	}
 	return s.Store.ListProjectsForOrg(ctx, orgID)
+}
+
+func (s *Mem) ApplyProductCustomerChange(ctx context.Context, account, app string, request api.ProductCustomerChangeRequest) (api.ProductCustomerChangeReceipt, error) {
+	if override, ok := s.over.(interface {
+		ApplyProductCustomerChange(context.Context, string, string, api.ProductCustomerChangeRequest) (api.ProductCustomerChangeReceipt, error)
+	}); ok {
+		return override.ApplyProductCustomerChange(ctx, account, app, request)
+	}
+	return s.MemStore.ApplyProductCustomerChange(ctx, account, app, request)
+}
+
+func (s *Mem) FinalizeProductBilling(ctx context.Context, scope state.ProductBillingScope, hash string) (api.ProductBillingDocument, error) {
+	if override, ok := s.over.(interface {
+		FinalizeProductBilling(context.Context, state.ProductBillingScope, string) (api.ProductBillingDocument, error)
+	}); ok {
+		return override.FinalizeProductBilling(ctx, scope, hash)
+	}
+	return s.MemStore.FinalizeProductBilling(ctx, scope, hash)
 }
 
 func (s *Mem) GetProductBillingDocument(p0 context.Context, p1 state.ProductBillingScope, p2 string) (api.ProductBillingDocument, error) {
@@ -4937,4 +5273,74 @@ func (s *Mem) GetSLO(p0 context.Context, p1 string, p2 string) (state.SLO, error
 		return o.GetSLO(p0, p1, p2)
 	}
 	return s.MemStore.GetSLO(p0, p1, p2)
+}
+
+func (s *Mem) CompleteSnapshotPrimeHandoff(ctx context.Context, i state.Instance, next, channel string, payload json.RawMessage) error {
+	if o, ok := s.over.(interface {
+		CompleteSnapshotPrimeHandoff(context.Context, state.Instance, string, string, json.RawMessage) error
+	}); ok {
+		return o.CompleteSnapshotPrimeHandoff(ctx, i, next, channel, payload)
+	}
+	return s.MemStore.CompleteSnapshotPrimeHandoff(ctx, i, next, channel, payload)
+}
+func (s *Pg) CompleteSnapshotPrimeHandoff(ctx context.Context, i state.Instance, next, channel string, payload json.RawMessage) error {
+	if o, ok := s.over.(interface {
+		CompleteSnapshotPrimeHandoff(context.Context, state.Instance, string, string, json.RawMessage) error
+	}); ok {
+		return o.CompleteSnapshotPrimeHandoff(ctx, i, next, channel, payload)
+	}
+	return s.PgStore.CompleteSnapshotPrimeHandoff(ctx, i, next, channel, payload)
+}
+
+func (s *Pg) ListEdgeRulesForApp(ctx context.Context, app string) ([]state.EdgeRule, error) {
+	if o, ok := s.over.(interface {
+		ListEdgeRulesForApp(context.Context, string) ([]state.EdgeRule, error)
+	}); ok {
+		return o.ListEdgeRulesForApp(ctx, app)
+	}
+	return s.PgStore.ListEdgeRulesForApp(ctx, app)
+}
+func (s *Pg) SetDeploymentFailed(ctx context.Context, id, code, detail string) (state.Deployment, error) {
+	if o, ok := s.over.(interface {
+		SetDeploymentFailed(context.Context, string, string, string) (state.Deployment, error)
+	}); ok {
+		return o.SetDeploymentFailed(ctx, id, code, detail)
+	}
+	return s.PgStore.SetDeploymentFailed(ctx, id, code, detail)
+}
+
+func (s *Store) RequestTelemetryAnalyticsTimeseries(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {
+	if override, ok := s.over.(interface {
+		RequestTelemetryAnalyticsTimeseries(context.Context, sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error)
+	}); ok {
+		return override.RequestTelemetryAnalyticsTimeseries(ctx, arg)
+	}
+	return s.Store.RequestTelemetryAnalyticsTimeseries(ctx, arg)
+}
+
+func (s *Store) RequestTelemetryAnalyticsTimeseriesGrouped(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesGroupedParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesGroupedRow, error) {
+	if override, ok := s.over.(interface {
+		RequestTelemetryAnalyticsTimeseriesGrouped(context.Context, sqlc.RequestTelemetryAnalyticsTimeseriesGroupedParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesGroupedRow, error)
+	}); ok {
+		return override.RequestTelemetryAnalyticsTimeseriesGrouped(ctx, arg)
+	}
+	return s.Store.RequestTelemetryAnalyticsTimeseriesGrouped(ctx, arg)
+}
+
+func (s *Mem) LookupEventSchemaForPublish(ctx context.Context, accountID, source, typ, version string) (bool, json.RawMessage, error) {
+	if over, ok := s.over.(interface {
+		LookupEventSchemaForPublish(context.Context, string, string, string, string) (bool, json.RawMessage, error)
+	}); ok {
+		return over.LookupEventSchemaForPublish(ctx, accountID, source, typ, version)
+	}
+	return s.MemStore.LookupEventSchemaForPublish(ctx, accountID, source, typ, version)
+}
+
+func (s *Mem) LookupPublishedEventAcceptance(ctx context.Context, account string, payload []byte) (state.PublishedEventAcceptance, error) {
+	if over, ok := s.over.(interface {
+		LookupPublishedEventAcceptance(context.Context, string, []byte) (state.PublishedEventAcceptance, error)
+	}); ok {
+		return over.LookupPublishedEventAcceptance(ctx, account, payload)
+	}
+	return s.MemStore.LookupPublishedEventAcceptance(ctx, account, payload)
 }

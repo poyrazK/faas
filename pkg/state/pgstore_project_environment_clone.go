@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -112,6 +113,11 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		if err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
+		clone.capturedCrons = capturedCloneCrons(records)
+		clone.capturedEventSubscriptions = capturedCloneEventSubscriptions(records)
+		clone.capturedConsumers = capturedCloneConsumers(records)
+		clone.capturedAlertRules = capturedCloneAlertRules(records)
+		clone.capturedStoredWorkflows = capturedCloneStoredWorkflows(records)
 	} else {
 		source, err := readCloneFeatureFlagsTx(ctx, tx, clone.AccountID, clone.ProjectID, clone.SourceSlug)
 		if err != nil {
@@ -120,6 +126,11 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		flagSnapshot, err = captureCloneFeatureFlags(source)
 		if err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
+		if clone.branch != nil {
+			if err := captureBranchAutomationDB(ctx, tx, &clone); err != nil {
+				return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+			}
 		}
 	}
 	clone.sourceValueScopesJSON, err = projectCloneValueScopesTx(ctx, tx, clone)
@@ -154,16 +165,46 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		}
 	}
 	if !clone.ShareResources && !clone.ManagedBindingsPrepared {
-		if err := checkProjectEnvironmentCloneManagedBindings(ctx, tx, clone); err != nil {
+		if clone.branch != nil {
+			// A branch copies managed PostgreSQL and object storage after it
+			// is created (ADR-20261031193635 slices 2 and 3).
+			postgres, err := checkProjectEnvironmentBranchManagedBindings(ctx, tx, clone)
+			if err != nil {
+				return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+			}
+			clone.branchManagedPostgres = postgres
+		} else if err := checkProjectEnvironmentCloneManagedBindings(ctx, tx, clone); err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
 	}
 	if err := checkProjectEnvironmentCloneQuota(ctx, tx, clone, limits); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
+	// Copied crons count against the plan's cron limits; the quota lock holds
+	// the count until commit (ADR-20261104120000 amendment 2026-11-12).
+	if err := checkCloneCronQuotaTx(ctx, tx, clone.capturedCrons, limits, true); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	// Copied keys and alert rules count against the plan's caps
+	// (ADR-20261104120000 amendment 2026-11-28).
+	if err := checkCloneIdentityQuotaTx(ctx, tx, clone, limits); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := checkCloneStoredWorkflowQuotaTx(ctx, tx, clone.capturedStoredWorkflows, limits); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
 	created, err := insertClonedProjectEnvironment(ctx, tx, clone)
 	if err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if clone.branch != nil {
+		branch, err := insertProjectEnvironmentBranchTx(ctx, tx, *clone.branch, created, clone.branchManagedPostgres > 0)
+		if err != nil {
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
+		if clone.branchOut != nil {
+			*clone.branchOut = branch
+		}
 	}
 	if err := copyCloneFeatureFlagsTx(ctx, tx, created, flagSnapshot); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
@@ -173,6 +214,15 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	}
 	result, err := copyProjectEnvironmentRows(ctx, tx, clone)
 	if err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := copyCapturedConsumersTx(ctx, tx, clone, created, &result); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := copyCapturedAlertRulesTx(ctx, tx, clone, created, &result); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := copyCapturedStoredWorkflowsTx(ctx, tx, clone, created, &result); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
 	if err := validateClonedEnvironmentPolicyProjections(ctx, tx, clone); err != nil {
@@ -411,9 +461,11 @@ func insertClonedProjectEnvironment(ctx context.Context, tx pgx.Tx, clone Projec
 
 func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnvironmentClone) (ProjectEnvironmentCloneResult, error) {
 	result := ProjectEnvironmentCloneResult{}
-	if err := tx.QueryRow(ctx, `select count(*) from apps where account_id = $1 and project_id = $2 and status <> 'deleted' and preview_of_slug is null`, clone.AccountID, clone.ProjectID).Scan(&result.WorkloadsCopied); err != nil {
-		return result, mapErr(err)
+	var scopes map[string]string
+	if err := json.Unmarshal(clone.sourceValueScopesJSON, &scopes); err != nil {
+		return result, err
 	}
+	result.WorkloadsCopied = len(scopes)
 	configurationCopied, err := copyProjectEnvironmentConfig(ctx, tx, clone)
 	if err != nil {
 		return result, err
@@ -423,8 +475,23 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 	if err != nil {
 		return result, err
 	}
+	if clone.capturedPolicies == nil && clone.branch != nil {
+		// A branch's paused automation (captureBranchAutomationDB).
+		if err := copyCapturedCronsTx(ctx, tx, clone, &result); err != nil {
+			return result, err
+		}
+		if err := copyCapturedEventSubscriptionsTx(ctx, tx, clone, &result); err != nil {
+			return result, err
+		}
+	}
 	if clone.capturedPolicies != nil {
 		if err := copyCapturedProjectEnvironmentScopedPolicies(ctx, tx, clone, &result); err != nil {
+			return result, err
+		}
+		if err := copyCapturedCronsTx(ctx, tx, clone, &result); err != nil {
+			return result, err
+		}
+		if err := copyCapturedEventSubscriptionsTx(ctx, tx, clone, &result); err != nil {
 			return result, err
 		}
 		if result.RoutesCopied < result.WorkloadsCopied {
@@ -445,13 +512,32 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 		result.ProjectSecretsCopied = int(projectSecretsCopied)
 		refsCopied, err := sqlc.New().CopyProjectEnvironmentSecretReferences(ctx, tx, sqlc.CopyProjectEnvironmentSecretReferencesParams{
 			AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug,
+			ValueScopes: clone.sourceValueScopesJSON,
 		})
 		if err != nil {
 			return result, mapErr(err)
 		}
 		result.SecretReferencesCopied = int(refsCopied)
-		if err := sqlc.New().CopyProjectEnvironmentSecretSuppressions(ctx, tx, sqlc.CopyProjectEnvironmentSecretSuppressionsParams{AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug}); err != nil {
+		if err := sqlc.New().CopyProjectEnvironmentSecretSuppressions(ctx, tx, sqlc.CopyProjectEnvironmentSecretSuppressionsParams{AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug, ValueScopes: clone.sourceValueScopesJSON}); err != nil {
 			return result, mapErr(err)
+		}
+	} else if clone.CloneOperationID != "" {
+		// A durable clone writes the shared secrets it captured
+		// (ADR-20261104120000 amendment 2026-11-21).
+		records, err := cloneWorkloadRecordsDB(ctx, tx, clone.AccountID, clone.ProjectID, clone.CloneOperationID)
+		if err != nil {
+			return result, err
+		}
+		if len(records) > 0 {
+			shared, err := capturedCloneSharedSecrets(records)
+			if err != nil {
+				return result, err
+			}
+			if shared != nil {
+				if result.ProjectSecretsCopied, result.SecretReferencesCopied, err = materializeCloneSharedSecretsTx(ctx, tx, clone, *shared); err != nil {
+					return result, err
+				}
+			}
 		}
 	}
 	if err := tx.QueryRow(ctx, `
@@ -465,12 +551,13 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 			  left join project_environment_route_policies p
 			    on p.app_id = a.id and p.environment_slug = $3
 		 where a.account_id = $1 and a.project_id = $2 and a.status <> 'deleted' and a.preview_of_slug is null
+		   and ($5::jsonb ? a.id::text)
 		   and not (coalesce(p.only_allow_declared_routes, a.only_declared_routes)
 		            and jsonb_array_length(coalesce(p.declared_routes, a.declared_routes, '[]'::jsonb)) = 0)
 			returning 1
 		)
 		select count(*) from copied
-	`, clone.AccountID, clone.ProjectID, clone.SourceSlug, clone.TargetSlug).Scan(&result.RoutesCopied); err != nil {
+	`, clone.AccountID, clone.ProjectID, clone.SourceSlug, clone.TargetSlug, clone.sourceValueScopesJSON).Scan(&result.RoutesCopied); err != nil {
 		return result, mapErr(err)
 	}
 	if result.RoutesCopied < result.WorkloadsCopied {
@@ -485,10 +572,11 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 			  join apps a on a.id = p.app_id
 			 where p.account_id = $1 and p.project_id = $2 and p.environment_slug = $3
 			   and a.status <> 'deleted' and a.preview_of_slug is null
+			   and ($5::jsonb ? a.id::text)
 			returning 1
 		)
 		select count(*) from copied
-	`, clone.AccountID, clone.ProjectID, clone.SourceSlug, clone.TargetSlug).Scan(&result.PoliciesCopied); err != nil {
+	`, clone.AccountID, clone.ProjectID, clone.SourceSlug, clone.TargetSlug, clone.sourceValueScopesJSON).Scan(&result.PoliciesCopied); err != nil {
 		return result, mapErr(err)
 	}
 	result.SharedResources = append(result.SharedResources, "policies")

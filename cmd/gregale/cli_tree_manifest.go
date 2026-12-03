@@ -64,6 +64,36 @@ func (d cliTreeDiscovery) shortcutCommand(command cliCommand) cliCommand {
 // have tree names elsewhere (`apps tcp` is `app listener`).
 var cliTreeBarePaths = map[string]bool{"app list": true}
 
+// cliTreeLeafPositionals replace the positionals a tree verb inherits from
+// today's command when its verbs split that command (`postgres overage get`
+// takes no `[on|off]`; prod hunt r29).
+var cliTreeLeafPositionals = map[string][]string{"postgres overage get": nil}
+
+// withoutSiblingVerbExamples drops a sibling verb's examples from a tree verb
+// that runs the same command today: `postgres overage get` and `set` both run
+// `postgres overage`, so each inherited the other's example, renamed to
+// `postgres overage get set on` (prod hunt r29).
+func withoutSiblingVerbExamples(examples []string, prefix []string, head, old string) []string {
+	self := "gregale " + strings.Join(append(slices.Clone(prefix), head), " ") + " "
+	var siblings []string
+	for _, alias := range cliTreeAliases {
+		path := strings.Fields(alias.New)
+		if alias.Old == old && len(path) == len(prefix)+1 && slices.Equal(path[:len(prefix)], prefix) && path[len(prefix)] != head {
+			siblings = append(siblings, self+path[len(prefix)]+" ")
+		}
+	}
+	if len(siblings) == 0 {
+		return examples
+	}
+	kept := make([]string, 0, len(examples))
+	for _, example := range examples {
+		if !slices.ContainsFunc(siblings, func(s string) bool { return strings.HasPrefix(example+" ", s) }) {
+			kept = append(kept, example)
+		}
+	}
+	return kept
+}
+
 // treeCommand builds a noun's command. A noun that names one of today's
 // paths takes that path's flags, notes and examples.
 func (d cliTreeDiscovery) treeCommand(noun cliTreeNoun) (cliCommand, bool) {
@@ -151,6 +181,32 @@ func (d cliTreeDiscovery) runsToday(words []string) (string, bool) {
 	return path, true
 }
 
+// groupListsRunner reports whether the tree group at path lists, among its
+// verbs, the tree path that runs today's command old while another of its
+// verbs runs a different command: `event backfill` runs `events backfill`,
+// which the table names `event backfill create`, beside `get`
+// (`events backfill-status`). A group whose verbs all run old
+// (`edge rule attack-mode set|get`) shares old's flags, so it keeps them.
+func (d cliTreeDiscovery) groupListsRunner(path []string, old string, verbs []cliSub) bool {
+	if len(verbs) == 0 {
+		return false
+	}
+	prefix := strings.Join(path, " ") + " "
+	runsOld, runsOther := false, false
+	for _, alias := range cliTreeAliases {
+		verb, under := strings.CutPrefix(alias.New, prefix)
+		if !under || strings.Contains(verb, " ") || !slices.ContainsFunc(verbs, func(sub cliSub) bool { return sub.Name == verb }) {
+			continue
+		}
+		if alias.Old == old {
+			runsOld = true
+		} else {
+			runsOther = true
+		}
+	}
+	return runsOld && runsOther
+}
+
 // cliTreeRenamesPath reports a path of today's that the table gives a tree
 // name of its own.
 func cliTreeRenamesPath(old string) bool {
@@ -223,6 +279,10 @@ func (d cliTreeDiscovery) treeSubs(prefix []string) []cliSub {
 			if sub, ok := d.subAt(old); ok {
 				sub = renameCliSub(sub, old, strings.Join(child, " "))
 				sub.Name, sub.Aliases = head, nil
+				sub.Examples = withoutSiblingVerbExamples(sub.Examples, prefix, head, old)
+				if positionals, ok := cliTreeLeafPositionals[strings.Join(child, " ")]; ok {
+					sub.Positionals = positionals
+				}
 				if short, ok := cliTreeShorts[strings.Join(child, " ")]; ok {
 					sub.Short = short
 				}
@@ -231,6 +291,13 @@ func (d cliTreeDiscovery) treeSubs(prefix []string) []cliSub {
 					sub.Subcommands = nil
 				case !sub.SubcommandsAfterPositionals:
 					sub.Subcommands = d.treeSubs(child)
+				}
+				if d.groupListsRunner(child, old, sub.Subcommands) {
+					// The group (`event backfill`) runs today's leaf only
+					// through one of its verbs (`create`), so the leaf's
+					// positionals and flags belong to that verb: on the group
+					// they told `get <job-id>` to take `<app> --from ...`.
+					sub.Positionals, sub.Flags, sub.Examples, sub.Notes = nil, nil, nil, nil
 				}
 				add(sub)
 			}
@@ -241,7 +308,17 @@ func (d cliTreeDiscovery) treeSubs(prefix []string) []cliSub {
 			for _, sub := range group {
 				verbs = append(verbs, sub.Name)
 			}
-			add(cliSub{Name: head, Short: strings.Join(verbs, " · "), Subcommands: group})
+			short := strings.Join(verbs, " · ")
+			switch {
+			case cliTreeShorts[strings.Join(child, " ")] != "":
+				short = cliTreeShorts[strings.Join(child, " ")]
+			case len(group) == 1 && group[0].Short != "":
+				// A one-verb group (`queue dlq list`) summarized as just
+				// "list" in `queue --help` (prod 2026-11-19); its verb says
+				// what it does.
+				short = group[0].Short
+			}
+			add(cliSub{Name: head, Short: short, Subcommands: group})
 		}
 	}
 	if old, ok := d.runsToday(prefix); ok {
@@ -324,7 +401,7 @@ func withAppTarget(sub cliSub, target string) cliSub {
 }
 
 // standardCliVerbs spells verbs in their standard form, dropping a synonym
-// whose standard verb is also listed (`rm` beside `delete`).
+// that is an alias of its listed standard verb (`rm` beside `delete`).
 func standardCliVerbs(subs []cliSub) []cliSub {
 	standard := make([]cliSub, 0, len(subs))
 	for _, sub := range subs {

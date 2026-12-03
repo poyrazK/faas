@@ -90,6 +90,25 @@ type Config struct {
 	// ledger proves. Shadow only counts them. Empty is off;
 	// FAAS_QUIET_PAUSE_UNBILLED overrides it.
 	QuietPauseUnbilled string `toml:"quiet_pause_unbilled"`
+	// BillingUsageSource (ADR-20261107105126) is off, ledger_shadow or
+	// ledger: what the provider pusher quantifies billed hours from, and
+	// whether it compares usage_minutes with the financial ledger. Empty is
+	// ledger_shadow; FAAS_BILLING_USAGE_SOURCE overrides it.
+	BillingUsageSource string `toml:"billing_usage_source"`
+	// InternalEgressUnbilled (billing review R8-2, ADR-20261114100000)
+	// leaves the bytes an instance sends to internal destinations (the host
+	// bridge, private ranges) out of billed egress. Code default off;
+	// FAAS_INTERNAL_EGRESS_UNBILLED overrides it, and the fleet turns it on
+	// (group_vars/control_plane/internal_egress_unbilled.yml).
+	InternalEgressUnbilled bool `toml:"internal_egress_unbilled"`
+	// GatewayResponseEgress (ADR-20261121210517) bills the response bytes
+	// gatewayd-internal forwards from an instance as that instance's app
+	// egress (usage_minutes.net_tx_bytes). It is for compute nodes on the
+	// namespace-local bridge, whose public responses never cross the
+	// instance veth that net_tx_bytes otherwise counts. Turn it off before
+	// any compute node runs public forwarding (ADR-1749), which moves those
+	// bytes onto the veth. FAAS_GATEWAY_RESPONSE_EGRESS overrides it.
+	GatewayResponseEgress bool `toml:"gateway_response_egress"`
 	// QuotaInterval is how often the quota loop walks every account.
 	// Zero means the production default (60 s).
 	QuotaInterval time.Duration
@@ -257,7 +276,7 @@ func (c *Config) Defaults() {
 		c.ResidencyInterval = 60 * time.Second
 	}
 	if c.AlertEvalInterval == 0 {
-		c.AlertEvalInterval = 60 * time.Second
+		c.AlertEvalInterval = api.AlertEvaluationDefaultInterval
 	}
 	if c.RollupInterval == 0 {
 		c.RollupInterval = 5 * time.Minute

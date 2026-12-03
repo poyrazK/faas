@@ -14,15 +14,14 @@ cd customer-platform
 ```
 
 Use an existing Gregale managed PostgreSQL database, or create one with
-`gregale postgres create customer-db --region <region>`. Reserve the app and
+`gregale postgres create customer-db`. Reserve the app and
 attach separate runtime and migration bindings:
 
 ```sh
 gregale deploy --create-only --template customer-platform --name <slug>
 gregale postgres attach customer-db <slug> --access read_write --env DATABASE_URL
 gregale postgres attach customer-db <slug> --access migration --env MIGRATION_DATABASE_URL
-# Pro/Scale: permit PostgreSQL on TCP 5432 when required by your egress policy.
-gregale app <slug> egress-ports add 5432
+# postgres attach opened outbound TCP 5432 for the app; nothing else to do.
 gregale deploy --name <slug> --platform-tenant-required --no-require-authn
 ```
 
@@ -63,8 +62,8 @@ this starter reads it at process startup.
 ## Onboard and issue a customer key
 
 Run `tools/customer.js` on your operator machine. It uses the existing Gregale
-REST API. Set `FAAS_TOKEN` to your account-owner credential using your secret
-manager or CLI environment; optionally set `FAAS_API` (default
+REST API. Set `GREGALE_TOKEN` to your account-owner credential using your secret
+manager or CLI environment; optionally set `GREGALE_API_URL` (default
 `https://api.gregale.dev`). **Never put the owner token in the app's secrets.**
 Owner API scopes, MFA requirements, and quotas still apply.
 
@@ -106,7 +105,7 @@ changing credentials to another Gregale account will fail ownership checks.
 ## Customer API
 
 Send the customer's key as `Authorization: Bearer <customer-key>` to
-`https://<slug>.gregale.dev`:
+`https://<slug>.gregale.app`:
 
 | Method | Path | Body / result |
 | --- | --- | --- |
@@ -154,8 +153,8 @@ timezone, overlap behavior, and input. A schedule trigger may opt in to
 tenant-specific cadence controls with `tenant_configurable: true`; the app owner
 still controls the workflow definition and input, and the app-wide concurrency
 limit is shared across tenants. Grant a tenant token
-`platform_tenant:automations:read` to list opted-in schedules and
-`platform_tenant:automations:manage` to change that tenant's schedule:
+`platform_tenant:stored_workflows:read` to list opted-in schedules and
+`platform_tenant:stored_workflows:manage` to change that tenant's schedule:
 
 ```http
 GET /v1/platform-tenant-self/apps/{slug}/workflows/schedules

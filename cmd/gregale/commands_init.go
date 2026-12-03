@@ -36,6 +36,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -53,7 +54,7 @@ import (
 // initCmdUsage is the top-of-failure-line shown for `gregale init` errors.
 // Mirrors PrintUsage's docs URL convention (output.go:144) so the line
 // carries the stable docs site pointer.
-const initCmdUsage = "usage: gregale init --template <name> --path <dir> [--deploy] [--name <slug>] [--secrets-file <path>] | --list"
+const initCmdUsage = "usage: gregale init --template <name> --path <dir> [--deploy] [--name <slug>] [--secrets-file <path>] | --agents [--path <dir>] [--name <slug>] [--dry-run] | --list"
 
 // initReceipt is the machine-readable result of a successful scaffolding
 // operation. The path is absolute because that is what the CLI actually
@@ -64,6 +65,9 @@ type initReceipt struct {
 	Path     string `json:"path"`
 	Status   string `json:"status"`
 	Deployed bool   `json:"deployed,omitempty"`
+	// MCPConfig is the .mcp.json init wrote, so agents opened in the
+	// project are offered Gregale's MCP server (ADR-20261109121411 §6).
+	MCPConfig string `json:"mcp_config,omitempty"`
 }
 
 // initCmdDocsTopic identifies the CLI help topic passed to PrintUsage.
@@ -80,11 +84,43 @@ func cmdInit(args []string) int {
 	name := fs.String("name", "", "app slug to pass to --deploy (default: derive from --path basename)")
 	secretsFile := fs.String("secrets-file", "", "read KEY=VALUE pairs and set them before the first deployment (requires --deploy)")
 	list := fs.Bool("list", false, "print available templates grouped by category and exit")
-	if err := fs.Parse(args); err != nil {
+	noMCP := fs.Bool("no-mcp", false, "do not write .mcp.json")
+	agents := fs.Bool("agents", false, "set up an existing project for coding agents instead of scaffolding one")
+	dryRun := fs.Bool("dry-run", false, "with --agents, show the changes without writing them")
+	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 0 {
-		PrintUsage(os.Stderr, initCmdUsage, initCmdDocsTopic)
+	// `gregale init --template X my-app` printed only the usage on prod
+	// (prod hunt r47): with the template named, one bare word is the
+	// directory, as in most scaffolders.
+	if *tpl != "" && *dest == "" && fs.NArg() == 1 && !templates.Exists(fs.Arg(0)) {
+		*dest = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		usage := initCmdUsage
+		// `gregale init function-python313 .` printed only the usage on prod
+		// (hunt 2026-11-21): name the command the words meant.
+		if pos := fs.Args(); templates.Exists(pos[0]) && fs.NArg() <= 2 && *tpl == "" {
+			dir := "./" + pos[0]
+			if fs.NArg() == 2 {
+				dir = pos[1]
+			}
+			usage += fmt.Sprintf("\n  error: the template is a flag; did you mean: gregale init --template %s --path %s", pos[0], recoveryArgument(dir))
+		}
+		PrintUsage(osStderr, usage, initCmdDocsTopic)
+		return 1
+	}
+	if *agents {
+		if *tpl != "" || *deploy || *secretsFile != "" || *list {
+			PrintUsage(os.Stderr, initCmdUsage+"\n  error: --agents takes only --path, --name and --dry-run", initCmdDocsTopic)
+			return 1
+		}
+		if *dest == "" {
+			*dest = "."
+		}
+		return runInitAgents(*dest, *name, *dryRun, osStdout)
+	}
+	if *dryRun {
+		PrintUsage(os.Stderr, initCmdUsage+"\n  error: --dry-run requires --agents", initCmdDocsTopic)
 		return 1
 	}
 	// --list is a discovery short-circuit. It runs before --template /
@@ -122,6 +158,12 @@ func cmdInit(args []string) int {
 		PrintUsage(os.Stderr, initCmdUsage+"\n  error: --path is required", initCmdDocsTopic)
 		return 1
 	}
+	// A template --list leaves out still scaffolds when named; say before
+	// any deploy that this account cannot run it.
+	if what, capability, hidden := hiddenManifestCapability(context.Background(), *tpl, ""); hidden && !jsonOutput {
+		_, _ = fmt.Fprintf(osStderr, "warning: %s uses %s, which is not enabled for this account; gregale deploy will refuse it (see gregale feature list --early-access)\n", what, capability)
+	}
+	initWriteMCP = !*noMCP
 	return runCmdInitWithSecrets(*tpl, *dest, *deploy, *name, *secretsFile, osStdout, os.Stderr)
 }
 
@@ -289,38 +331,40 @@ func runCmdInitWithSecrets(tpl, dest string, deploy bool, name, secretsFile stri
 		return printErr("Could not create "+absDest, err)
 	}
 
-	// Step 5: materialize the embedded template into the destination.
-	// templates.Materialize is os.CopyFS under the hood (embed.go:79);
-	// no chdir, no intermediate tmp.
-	if err := templates.Materialize(tpl, absDest); err != nil {
+	slug := name
+	if slug == "" {
+		slug = sanitizeSlug(filepath.Base(absDest))
+	}
+	if tpl == templates.PrivateNode {
+		err = templates.MaterializePrivateNode(absDest, slug)
+	} else {
+		err = templates.Materialize(tpl, absDest)
+	}
+	if err != nil {
 		return printErr("Could not write template into "+absDest, err)
+	}
+	mcpConfig, err := writeProjectMCPConfig(absDest)
+	if err != nil {
+		return printErr("Could not write .mcp.json", err)
 	}
 	if jsonOutput {
 		if !deploy {
-			return writeInitJSON(stdout, initReceipt{Template: tpl, Path: absDest, Status: "created"})
+			return writeInitJSON(stdout, initReceipt{Template: tpl, Path: absDest, Status: "created", MCPConfig: mcpConfig})
 		}
 		// The deploy composite has its own JSON receipt. Suppress that
 		// nested output so `init --json --deploy` still emits exactly one
 		// parseable document describing the complete operation.
-		deploySlug := name
-		if deploySlug == "" {
-			deploySlug = sanitizeSlug(filepath.Base(absDest))
-		}
-		deployArgs := []string{
-			"--template", tpl,
-			"--name", deploySlug,
-		}
-		if secretsFile != "" {
-			deployArgs = append(deployArgs, "--secrets-file", secretsFile)
-		}
 		oldOut := osStdout
 		osStdout = io.Discard
-		code := cmdDeployTarball(deployArgs)
+		code := deployInitTemplate(tpl, absDest, slug, secretsFile)
 		osStdout = oldOut
 		if code != 0 {
 			return code
 		}
-		return writeInitJSON(stdout, initReceipt{Template: tpl, Path: absDest, Status: "created", Deployed: true})
+		if err := rememberInitTemplate(tpl, absDest, slug); err != nil {
+			_, _ = fmt.Fprintf(stderr, "warning: deployed %s but could not remember it in %s: %v; run gregale deploy --name %s there\n", slug, absDest, err, slug)
+		}
+		return writeInitJSON(stdout, initReceipt{Template: tpl, Path: absDest, Status: "created", Deployed: true, MCPConfig: mcpConfig})
 	}
 
 	// Step 6: surface the customer's next steps. Per-template
@@ -328,6 +372,9 @@ func runCmdInitWithSecrets(tpl, dest string, deploy bool, name, secretsFile stri
 	// guide for the selected runtime/workflow so a plain function scaffold
 	// does not send customers to unrelated storage documentation.
 	PrintProgress(stdout, "Wrote %s template to %s", tpl, absDest)
+	if mcpConfig != "" {
+		PrintProgress(stdout, "Wrote .mcp.json: agents opened here are offered Gregale's MCP server")
+	}
 	PrintProgress(stdout, "Next:")
 	for _, line := range nextStepsFor(tpl) {
 		// The steps are written with a <dest> placeholder; show the
@@ -336,31 +383,116 @@ func runCmdInitWithSecrets(tpl, dest string, deploy bool, name, secretsFile stri
 	}
 	PrintProgress(stdout, "Docs: %s", docsURLForTemplate(tpl))
 
-	// Step 7: optional deploy chain. When --deploy is set, we hand off
-	// to cmdDeployTarball with --template + --name; cmdDeployTarball
-	// re-materializes the template into its own tmpdir, tar.gz's it,
-	// and runs the upload + log-stream flow. The customer's --path
-	// stays untouched (their working copy).
 	if !deploy {
 		return 0
 	}
-	slug := name
-	if slug == "" {
-		slug = sanitizeSlug(filepath.Base(absDest))
-	}
 	PrintProgress(stdout, "Deploying %s as %s", tpl, slug)
-	deployArgs := []string{
-		"--template", tpl,
-		"--name", slug,
+	if code := deployInitTemplate(tpl, absDest, slug, secretsFile); code != 0 {
+		return code
+	}
+	if err := rememberInitTemplate(tpl, absDest, slug); err != nil {
+		_, _ = fmt.Fprintf(stderr, "warning: deployed %s but could not remember it in %s: %v; run gregale deploy --name %s there\n", slug, absDest, err, slug)
+		return 0
+	}
+	PrintOK(stdout, "Remembered app %s in %s", slug, projectContextPath(absDest))
+	return 0
+}
+
+func deployInitTemplate(tpl, dir, slug, secretsFile string) int {
+	args := initDeployArgs(tpl, dir, slug, secretsFile)
+	if templatesDeployAsMCP[tpl] {
+		if mcpHostingAvailable() {
+			return cmdMCPDeploy(args)
+		}
+		// MCP hosting needs streaming, which the plan lacks: deploy the app as
+		// before rather than fail after the files are written.
+		_, _ = fmt.Fprintf(osStderr, "Note: MCP hosting needs a plan with streaming; deploying %s as a private app. After upgrading, run: gregale mcp server deploy --path %s --name %s\n", slug, dir, slug)
+		args = plainInitDeployArgs(tpl, dir, slug, secretsFile)
+	}
+	if tpl != templates.PrivateNode {
+		return cmdDeployTarball(args)
+	}
+	return cmdDeployTarballToExisting(context.Background(), args, false, deployExecution{
+		projectPlan: func(ctx context.Context, client *Client, plan api.PlanResponse) error {
+			if err := validatePrivateNodePlan(plan, slug, ""); err != nil {
+				return err
+			}
+			return verifyUnusedPrivateNodeProject(ctx, client, slug)
+		},
+	})
+}
+
+// initDeployArgs are the deploy flags `init --deploy` runs. A template whose
+// callers cannot present a Gregale API key deploys public, as its README and
+// next steps do (prod hunt r35: init --deploy still made them private).
+func initDeployArgs(tpl, dir, slug, secretsFile string) []string {
+	if templatesDeployAsMCP[tpl] {
+		args := []string{"--path", dir, "--name", slug}
+		if secretsFile != "" {
+			args = append(args, "--secrets-file", secretsFile)
+		}
+		return args
+	}
+	return plainInitDeployArgs(tpl, dir, slug, secretsFile)
+}
+
+// mcpHostingAvailable reports whether the account's plan can host an MCP
+// server (`mcp server deploy` needs streaming). When the plan cannot be read
+// it answers true and lets the MCP deploy report the error.
+func mcpHostingAvailable() bool {
+	client, err := authedClient()
+	if err != nil {
+		return true
+	}
+	account, err := client.Whoami(context.Background())
+	return err != nil || api.Plan(account.Plan).StreamingEnabled()
+}
+
+// plainInitDeployArgs are the `gregale deploy` flags for tpl.
+func plainInitDeployArgs(tpl, dir, slug, secretsFile string) []string {
+	args := []string{"--template", tpl, "--name", slug}
+	if tpl == templates.PrivateNode {
+		args = privateNodeDeployArgs(dir, slug)
+		if jsonOutput || !stdinIsTTY() {
+			args = append(args, "--yes")
+		}
 	}
 	if secretsFile != "" {
-		deployArgs = append(deployArgs, "--secrets-file", secretsFile)
+		args = append(args, "--secrets-file", secretsFile)
 	}
-	return cmdDeployTarball(deployArgs)
+	if templatesPublicOnPurpose[tpl] {
+		args = append(args, "--no-require-authn")
+	}
+	return args
+}
+
+func rememberInitTemplate(tpl, dir, slug string) error {
+	if tpl != templates.PrivateNode {
+		return rememberInitApp(dir, slug)
+	}
+	if err := ensureProjectContextIgnored(dir); err != nil {
+		return fmt.Errorf("ignore local context: %w", err)
+	}
+	_, err := saveProjectContext(dir, localProjectContext{Version: projectContextVersion, Project: slug, App: slug})
+	return err
+}
+
+// rememberInitApp saves the app init --deploy created as dir's standalone
+// default, so a later plain gregale deploy there updates it instead of
+// creating an app named after the directory. init created dir empty, so no
+// other saved default can be replaced.
+func rememberInitApp(dir, slug string) error {
+	if err := ensureProjectContextIgnored(dir); err != nil {
+		return fmt.Errorf("ignore local context: %w", err)
+	}
+	_, err := saveProjectContext(dir, localProjectContext{Version: standaloneContextVersion, App: slug})
+	return err
 }
 
 func docsURLForTemplate(name string) string {
 	switch name {
+	case templates.PrivateNode:
+		return "https://gregale.dev/docs/quickstart#deploy-a-private-node-app-on-free"
 	case "hello-node", "hello-python", "hello-go", "customer-platform":
 		return deployFromSourceDocsURL
 	case "function-node", "function-python", "function-go", "function-node24", "function-python313", "function-rust", "ai-chat",
@@ -376,7 +508,7 @@ func docsURLForTemplate(name string) string {
 		return "https://gregale.dev/docs/durable-entity-development"
 	case "data-api", "data-api-starter", "data-api-teams", "data-api-support-console":
 		return "https://gregale.dev/docs/data-api"
-	case "mcp-node", "mcp-go", "mcp-python":
+	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks":
 		return "https://gregale.dev/docs/mcp"
 	case "customer-operation-export", "customer-operation-job-export", "customer-operation-workflow-export":
 		return "https://gregale.dev/docs/operations"
@@ -427,16 +559,30 @@ func pluralY(n int) string {
 func requireTemplateSecretsBeforeFirstStart(ctx context.Context, apps interface {
 	GetApp(context.Context, string) (api.AppResponse, error)
 }, tpl, secretsFile string, createOnly bool, slug string) error {
-	if tpl == "" || secretsFile != "" || createOnly {
+	if tpl == "" || createOnly {
 		return nil
 	}
-	missing := validateTemplateSecrets(tpl, nil)
-	if missing == nil {
+	var missing error
+	if secretsFile == "" {
+		missing = validateTemplateSecrets(tpl, nil)
+	}
+	// A binding never comes from a secrets file, so a secrets file does not
+	// excuse it: object-storage-node deployed with its token file and crashed
+	// on startup_unavailable for want of its bucket (prod hunt r41).
+	binding := templateRequiredBindings[tpl]
+	bucket := templateRequiredBuckets[tpl]
+	if missing == nil && binding == "" && bucket == "" {
 		return nil
 	}
 	var ae *APIError
 	if _, err := apps.GetApp(ctx, slug); !errors.As(err, &ae) || ae.Problem.Status != http.StatusNotFound {
 		return nil
+	}
+	if binding != "" {
+		return fmt.Errorf("template %s needs a managed database binding (%s) before its first start, so nothing was deployed. As README.md \"Configure and deploy\" shows: reserve the app with `gregale deploy --create-only --path . --dockerfile --name %s`, run `gregale postgres attach <database> %s --access migration --env %s`, wait until `gregale postgres bindings get <binding-id>` reports ready (attach opens outbound TCP 5432), then deploy", tpl, binding, slug, slug, binding)
+	}
+	if bucket != "" {
+		return fmt.Errorf("template %s needs a managed bucket before its first start, so nothing was deployed. As README.md shows: reserve the app with `gregale deploy --create-only --template %s --name %s`, run `%s`, then deploy with your secrets file", tpl, tpl, slug, strings.ReplaceAll(bucket, "<slug>", slug))
 	}
 	return fmt.Errorf("%w; template %s cannot start without them. Pass --secrets-file <file> on the first deploy, or reserve the app with --create-only, set them with `gregale env set --app %s ...`, then deploy", missing, tpl, slug)
 }
@@ -489,6 +635,8 @@ func validateTemplateSecrets(tpl string, pairs []secretsPair) error {
 // the template README so the README and CLI hint stay in lockstep.
 func nextStepsFor(tpl string) []string {
 	switch tpl {
+	case templates.PrivateNode:
+		return []string{"Review and deploy the internal app with gregale start <dest>."}
 	case "customer-operation-workflow-export":
 		return []string{
 			"Read <dest>/README.md and place the local SDK package at <dest>/packages/gregale-sdk.tgz.",
@@ -521,8 +669,14 @@ func nextStepsFor(tpl string) []string {
 			"Configure a qualified preview deployment and customer credentials as described in README.md.",
 			"Customer admission remains closed by default; the starter does not enable it.",
 		}
+	case "mcp-node-tasks":
+		return []string{"cd <dest> && npm ci && npm test", "Read README.md: Tasks are off until you bind PostgreSQL, set MCP_TASK_OWNER_KEY and set tasks.enabled in gregale-mcp.json.", "gregale mcp server deploy --path <dest> --name <slug>"}
 	case "mcp-node":
 		return []string{"cd <dest> && npm ci && npm test", "Review gregale-mcp.json: the sample catalog is public; configure external OAuth before adding sensitive entries.", "gregale mcp server deploy --path <dest> --name <slug>", "gregale mcp server doctor --app <slug> --legacy --stream-tool stream_demo"}
+	case "mcp-go-tasks":
+		return []string{"cd <dest> && go test ./...", "Read README.md: Tasks are off until you bind PostgreSQL, set MCP_TASK_OWNER_KEY and set tasks.enabled in gregale-mcp.json.", "gregale mcp server deploy --path <dest> --name <slug>"}
+	case "mcp-python-tasks":
+		return []string{"cd <dest> && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt", "python -m unittest", "Read README.md: Tasks are off until you bind PostgreSQL, set MCP_TASK_OWNER_KEY and set tasks.enabled in gregale-mcp.json.", "gregale mcp server deploy --path <dest> --name <slug>"}
 	case "mcp-go":
 		return []string{"cd <dest> && go test ./...", "Review gregale-mcp.json: the sample catalog is public; configure external OAuth before adding sensitive entries.", "gregale mcp server deploy --path <dest> --name <slug>"}
 	case "mcp-python":
@@ -534,7 +688,7 @@ func nextStepsFor(tpl string) []string {
 			"  gregale postgres attach <database> <slug> --access read_write --env DATABASE_URL",
 			"  gregale postgres attach <database> <slug> --access migration --env MIGRATION_DATABASE_URL",
 			"Use a runtime role without superuser or BYPASSRLS privileges.",
-			"For PostgreSQL on TCP 5432 (Pro/Scale): `gregale app <slug> egress-ports add 5432`.",
+			"postgres attach opens outbound TCP 5432 itself; only an external PostgreSQL needs `gregale app <slug> egress-ports add 5432` (Pro/Scale).",
 			"  cd <dest> && gregale deploy --name <slug> --platform-tenant-required --no-require-authn",
 			"The Procfile release command installs the tenant-scoped document schema before activation.",
 			"Onboard customers locally with `node tools/customer.js onboard <slug> <external-ref> <customer-name>`.",
@@ -548,8 +702,9 @@ func nextStepsFor(tpl string) []string {
 			"  gregale deploy --create-only --template object-storage-python --name <slug>",
 			"  gregale add bucket assets --app <slug> --permission read_write --prefix GREGALE_S3_ASSETS",
 			"Set STORAGE_APP_TOKEN from a 0600 secrets file outside the source directory; see README.md.",
-			"  cd <dest> && gregale deploy --name <slug> --secrets-file <secrets-file>",
-			"Use a Bearer token for PUT/GET /objects/<key>; /readyz reports adoption and restore readiness.",
+			"  cd <dest> && gregale deploy --name <slug> --secrets-file <secrets-file> --no-require-authn",
+			"  (public on purpose: the app checks STORAGE_APP_TOKEN itself, and a Gregale API key would take the same Authorization header)",
+			"Use a Bearer token for PUT/GET /objects/<key>; read /readyz (adoption and restore readiness) with `gregale release verify <deployment-id> --app <slug> --path /readyz`: the edge answers it publicly.",
 		}
 	case "object-storage-node":
 		return []string{
@@ -558,8 +713,9 @@ func nextStepsFor(tpl string) []string {
 			"  gregale deploy --create-only --template object-storage-node --name <slug>",
 			"  gregale add bucket assets --app <slug> --permission read_write --prefix GREGALE_S3_ASSETS",
 			"Set STORAGE_APP_TOKEN from a 0600 secrets file outside the source directory; see README.md.",
-			"  cd <dest> && gregale deploy --name <slug> --secrets-file <secrets-file>",
-			"Use a Bearer token for PUT/GET /objects/<key>; /readyz reports storage adoption and restore readiness.",
+			"  cd <dest> && gregale deploy --name <slug> --secrets-file <secrets-file> --no-require-authn",
+			"  (public on purpose: the app checks STORAGE_APP_TOKEN itself, and a Gregale API key would take the same Authorization header)",
+			"Use a Bearer token for PUT/GET /objects/<key>; read /readyz (storage adoption and restore readiness) with `gregale release verify <deployment-id> --app <slug> --path /readyz`: the edge answers it publicly.",
 		}
 	case "s3-uploader":
 		return []string{
@@ -583,12 +739,13 @@ func nextStepsFor(tpl string) []string {
 			"  SLACK_SIGNING_SECRET=...",
 			"  (optional SLACK_BOT_TOKEN=xoxb-...)",
 			"First deploy with secrets sealed before startup:",
-			"  cd <dest> && gregale deploy --secrets-file <secrets-file>",
+			"  cd <dest> && gregale deploy --secrets-file <secrets-file> --no-require-authn",
+			"  (public on purpose: the sender cannot present a Gregale API key; the handler checks the sender's own secret or signature)",
 			"After the app exists, rotate/add with `gregale env set --app <slug> ...`.",
 			"Or reserve the app before setting secrets separately:",
 			"  gregale deploy --create-only --template slack-bot --name <slug>",
 			"  gregale env set --app <slug> SLACK_SIGNING_SECRET=... SLACK_BOT_TOKEN=xoxb-...",
-			"  cd <dest> && gregale deploy",
+			"  cd <dest> && gregale deploy --no-require-authn",
 		}
 	case "auth":
 		return []string{"Deploy application Auth bound to a ready managed database:", "  gregale auth create <slug> --database <database> --site-url https://app.example.com", "See README.md for sign-up, tokens and Data API RLS."}
@@ -621,7 +778,7 @@ func nextStepsFor(tpl string) []string {
 			"  gregale deploy --create-only --template " + tpl + " --name <slug>",
 			"  gregale postgres attach <database> <slug> --access read_write --env DATABASE_URL",
 			"  gregale postgres attach <database> <slug> --access migration --env MIGRATION_DATABASE_URL",
-			"For PostgreSQL on TCP 5432 (Pro/Scale): `gregale app <slug> egress-ports add 5432`.",
+			"postgres attach opens outbound TCP 5432 itself; only an external PostgreSQL needs `gregale app <slug> egress-ports add 5432` (Pro/Scale).",
 			"  cd <dest> && gregale deploy --name <slug>",
 			"The Procfile release command creates the schema before activation.",
 			"For external PostgreSQL, run migrations locally; see README.md for gregale env set and --secrets-file setup.",
@@ -634,6 +791,15 @@ func nextStepsFor(tpl string) []string {
 			"  cd <dest> && gregale deploy --secrets-file <secrets-file>",
 			"After the app exists, rotate the credential with `gregale env rotate --app <slug> ... --wait-for-ack`.",
 		}
+	case "cron-example":
+		// Prod hunt r39: the steps ended at deploy, so `init --deploy` left an
+		// app that nothing ever called; the schedule was only in README.md.
+		return []string{
+			"cd <dest> && gregale deploy",
+			"Schedule it (a POST to / every 5 minutes):",
+			"  cd <dest> && gregale cron create --schedule '*/5 * * * *' --path /",
+			"Watch it fire: cd <dest> && gregale logs --follow",
+		}
 	case "cron-worker":
 		return []string{
 			"Create a 0600 secrets file outside this directory (one KEY=VALUE per line):",
@@ -642,13 +808,14 @@ func nextStepsFor(tpl string) []string {
 			"  UPSTASH_REDIS_REST_URL=...",
 			"  UPSTASH_REDIS_REST_TOKEN=...",
 			"First deploy with secrets sealed before startup:",
-			"  cd <dest> && gregale deploy --secrets-file <secrets-file>",
+			"  cd <dest> && gregale deploy --secrets-file <secrets-file> --no-require-authn",
+			"  (public on purpose: the sender cannot present a Gregale API key; the handler checks the sender's own secret or signature)",
 			"Then wire QStash to invoke the function (curl or the QStash dashboard).",
 			"After the app exists, rotate/add with `gregale env set --app <slug> ...`.",
 			"Or reserve the app before setting secrets separately:",
 			"  gregale deploy --create-only --template cron-worker --name <slug>",
 			"  gregale env set --app <slug> QSTASH_CURRENT_SIGNING_KEY=... QSTASH_NEXT_SIGNING_KEY=... UPSTASH_REDIS_REST_URL=... UPSTASH_REDIS_REST_TOKEN=...",
-			"  cd <dest> && gregale deploy",
+			"  cd <dest> && gregale deploy --no-require-authn",
 		}
 	case "webhook-receiver":
 		return []string{
@@ -656,8 +823,9 @@ func nextStepsFor(tpl string) []string {
 			"  WEBHOOK_SECRET=$(openssl rand -hex 32)",
 			"  (optional WEBHOOK_ALLOWED_PATHS=/stripe,/github)",
 			"First deploy with secrets sealed before startup:",
-			"  cd <dest> && gregale deploy --secrets-file <secrets-file>",
-			"Wire the provider's webhook URL to https://<slug>.gregale.dev/<your-path>.",
+			"  cd <dest> && gregale deploy --secrets-file <secrets-file> --no-require-authn",
+			"  (public on purpose: the sender cannot present a Gregale API key; the handler checks the sender's own secret or signature)",
+			"Wire the provider's webhook URL to https://<slug>.gregale.app/<your-path>.",
 			"After the app exists, rotate/add with `gregale env set --app <slug> ...`.",
 		}
 	case "ai-chat":
@@ -685,4 +853,33 @@ func nextStepsFor(tpl string) []string {
 			"  cd <dest> && gregale deploy",
 		}
 	}
+}
+
+// initWriteMCP is cleared by `gregale init --no-mcp`.
+var initWriteMCP = true
+
+// writeProjectMCPConfig adds a .mcp.json naming Gregale's hosted MCP server,
+// so Claude Code and Cursor offer it to anyone who opens the project. It
+// holds no secret: the agent signs in through the browser. A template that
+// ships its own .mcp.json keeps it. Returns the path written, or "".
+func writeProjectMCPConfig(dest string) (string, error) {
+	if !initWriteMCP {
+		return "", nil
+	}
+	path := filepath.Join(dest, ".mcp.json")
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	config := map[string]any{"mcpServers": map[string]any{mcpServerName: map[string]any{
+		"type": "http",
+		"url":  strings.TrimRight(apiBase(), "/") + "/mcp",
+	}}}
+	data, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
 }

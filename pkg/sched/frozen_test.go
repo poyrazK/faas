@@ -129,10 +129,9 @@ func newFrozenFixtureInStore(t *testing.T, store *state.MemStore, withSnapshot b
 	}
 	vmm := &frozenFakeVMM{fakeVMM: &fakeVMM{}}
 	e := newEngine(t, store, vmm, &fakeNotifier{}, "1.10.0").WithOpsMetrics(wire.NewOpsMetrics("schedd"))
-	limits := api.MustLimitsFor(api.PlanPro)
 	if err := e.Ledger().Admit(Request{
 		Instance: ins.ID, AppID: app.ID, DeploymentID: dep.ID, Plan: api.PlanPro,
-		RAMMB: app.RAMMB, VCPU: limits.VCPU, CPUMillicores: 1000, MaxConcurrency: app.MaxConcurrency, NodeID: node.ID,
+		RAMMB: app.RAMMB, VCPU: api.SizeVCPUs(app.RAMMB), CPUMillicores: 1000, MaxConcurrency: app.MaxConcurrency, NodeID: node.ID,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -410,6 +409,24 @@ func TestFreezeIdleFreezesAppsWithTheAppsSwitch(t *testing.T) {
 	}
 }
 
+// A managed cache never freezes: a frozen VM parks by destroy, which would
+// drop the cache's data, so the reaper parks it and captures its memory.
+func TestFreezeIdleRefusesManagedCaches(t *testing.T) {
+	f := newFrozenFixture(t, true, state.AppTypeApp)
+	if _, err := f.store.CreateManagedValkeyCache(t.Context(), state.ManagedValkeyCache{
+		AppID: f.app.ID, AccountID: f.app.AccountID, MemoryMB: 64, EvictionPolicy: "allkeys-lru",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.e.EnableFrozenTier()
+	f.e.EnableFrozenTierApps()
+	handled, err := f.e.FreezeIdle(t.Context(), f.ins.ID, 150)
+	if err != nil || handled || f.vmm.freezes != 0 || f.state(t) != state.StateRunning {
+		t.Fatalf("FreezeIdle on a managed cache = %v, %v, freezes %d, state %s; want refused and running",
+			handled, err, f.vmm.freezes, f.state(t))
+	}
+}
+
 // A session pinned to a frozen VM thaws that VM even when another frozen VM
 // of the deployment would come first.
 func TestFrozenCandidatesPreferTheSessionInstance(t *testing.T) {
@@ -478,7 +495,7 @@ func TestEvictUnderPressureCompressesFrozenInstances(t *testing.T) {
 			}
 			booked := f.e.Ledger().ResidentRAMForNode(f.ins.NodeID)
 			f.vmm.compressReport, f.vmm.compressErr = tc.report, tc.err
-			if err := f.e.EvictUnderPressure(t.Context(), f.ins.ID); err != nil {
+			if err := f.e.EvictUnderPressure(t.Context(), f.ins.ID, EvictionReasonMeasuredMemory); err != nil {
 				t.Fatal(err)
 			}
 			if f.vmm.compresses != 1 || f.state(t) != tc.wantState {
@@ -532,7 +549,7 @@ func TestCompressFrozenProactiveNeverParks(t *testing.T) {
 
 func TestEvictUnderPressureEvictsRunningInstances(t *testing.T) {
 	f := newFrozenFixture(t, true)
-	if err := f.e.EvictUnderPressure(t.Context(), f.ins.ID); err != nil {
+	if err := f.e.EvictUnderPressure(t.Context(), f.ins.ID, EvictionReasonMeasuredMemory); err != nil {
 		t.Fatal(err)
 	}
 	if f.vmm.compresses != 0 || f.state(t) != state.StateStopped {

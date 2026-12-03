@@ -1,6 +1,6 @@
 package faas
 
-import "github.com/poyrazK/faas/sdk/go/internal/api"
+import "github.com/gregale-dev/gregale-go/internal/api"
 
 // Type aliases for every request/response DTO the Client methods
 // accept and return. The aliases preserve identity (a faas.App
@@ -120,6 +120,7 @@ type (
 	UsageSummaryResponse          = api.UsageSummaryResponse
 	ExecutionUsageSummaryResponse = api.ExecutionUsageSummaryResponse
 	AccountUsageResponse          = api.AccountUsageResponse
+	ObjectBucketUploadCapacity    = api.ObjectBucketUploadCapacity
 	ObjectStorageUsageResponse    = api.ObjectStorageUsageResponse
 	ManagedPostgresUsageResponse  = api.ManagedPostgresUsageResponse
 
@@ -195,6 +196,7 @@ type (
 	AppManifest          = api.AppManifest
 	AfterRestoreHook     = api.AfterRestoreHook
 	BeforeCheckpointHook = api.BeforeCheckpointHook
+	WarmupHook           = api.WarmupHook
 	ServiceReplicas      = api.ServiceReplicas
 
 	// Issue #477 / ADR-079: per-app public-URL auth. Both
@@ -426,3 +428,16 @@ type IssueCompoundAlertPolicy = api.IssueCompoundAlertPolicy
 type UpdateIssueCompoundAlertPolicyRequest = api.UpdateIssueCompoundAlertPolicyRequest
 type PreviewIssueCompoundAlertRequest = api.PreviewIssueCompoundAlertRequest
 type IssueCompoundAlertPreview = api.IssueCompoundAlertPreview
+
+type CreateManagedExecutionWorkflowRequest = api.CreateManagedExecutionWorkflowRequest
+type CreateManagedExecutionWorkflowStep = api.CreateManagedExecutionWorkflowStep
+type ManagedExecutionWorkflowArtifactInput = api.ManagedExecutionWorkflowArtifactInput
+type ManagedExecutionWorkflowStatus = api.ManagedExecutionWorkflowStatus
+type ManagedExecutionWorkflowResponse = api.ManagedExecutionWorkflowResponse
+type ExecutionPipelineOptions = api.ExecutionPipelineOptions
+type ExecutionRetryPolicy = api.ExecutionRetryPolicy
+type ExecutionTaskBatch = api.ExecutionTaskBatch
+type ExecutionTaskBatchItem = api.ExecutionTaskBatchItem
+type ExecutionPipelineResponse = api.ExecutionPipelineResponse
+type ExecutionPipelineStepResponse = api.ExecutionPipelineStepResponse
+type ExecutionPipelineAttemptResponse = api.ExecutionPipelineAttemptResponse

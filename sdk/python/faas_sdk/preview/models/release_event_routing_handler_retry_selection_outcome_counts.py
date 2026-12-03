@@ -17,7 +17,7 @@ class ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts:
     succeeded: int
     """The linked replay succeeded."""
     failed: int
-    """The linked replay failed"""
+    """The linked replay failed, was dead-lettered, expired, or was superseded."""
     cancelled: int
     """The selected item or its linked replay was cancelled."""
     skipped: int

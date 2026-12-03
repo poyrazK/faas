@@ -15,13 +15,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/eventfilter"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -41,6 +44,7 @@ type deploymentReleaseCommand struct {
 type sourceRefManifestStaged struct {
 	accountID             string
 	appID                 string
+	baselineDeploymentID  string
 	edgeRuleChanges       []sourceRefManifestEdgeRuleChange
 	cronIDs               []string
 	cronIntent            *api.DeploymentCronStagingRequest
@@ -52,6 +56,7 @@ type sourceRefManifestStaged struct {
 	eventVersionChanges   []sourceRefEventVersionsChange
 	workPolicyChanges     []sourceRefWorkPolicyChange
 	bindingIDs            []string
+	queueBindingChanges   []sourceRefQueueBindingChange
 	scalingChanged        bool
 	previousScalingPolicy *state.ScalingPolicy
 	appliedScalingPolicy  *state.ScalingPolicy
@@ -60,6 +65,14 @@ type sourceRefManifestStaged struct {
 	appliedRetryPolicy    json.RawMessage
 	lifecycleChanged      bool
 	previousLifecycle     state.AppManifest
+	appliedLifecycle      state.AppManifest
+	// postgresChanges is the validated gregale.yaml postgres_changes block,
+	// stored with the deployment and reconciled when it serves production.
+	postgresChanges          *deploymentPostgresChanges
+	reconcilePostgresChanges bool
+	// accessRestore is the app's access before the deploy applied its
+	// gregale.yaml access key (ADR-20261124090000 amendment 1).
+	accessRestore *sourceAccessRestore
 
 	// ADR-20261031130000: subscriptions this deploy disabled or re-enabled,
 	// restored if the deploy rolls back.
@@ -95,7 +108,7 @@ func sourceRefManifestNeedsRollback(staged sourceRefManifestStaged) bool {
 	return staged.cronIntent != nil || staged.scalingChanged || staged.retryPolicyChanged || staged.lifecycleChanged || len(staged.edgeRuleChanges) > 0 ||
 		len(staged.cronIDs) > 0 || len(staged.triggerIDs) > 0 || len(staged.triggerWorkChanges) > 0 ||
 		len(staged.eventSubscriptionIDs) > 0 || len(staged.eventWorkChanges) > 0 || len(staged.eventRetryChanges) > 0 || len(staged.eventVersionChanges) > 0 ||
-		len(staged.workPolicyChanges) > 0 || len(staged.bindingIDs) > 0 ||
+		len(staged.workPolicyChanges) > 0 || len(staged.bindingIDs) > 0 || len(staged.queueBindingChanges) > 0 ||
 		len(staged.eventSubscriptionsEnabled) > 0
 }
 
@@ -119,11 +132,14 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agen
 	if err != nil {
 		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", err.Error())
 	}
+	if m == nil {
+		return nil, nil
+	}
 	if prob := validateManifestAgainstPlan(m, plan, agentSteps); prob != nil {
 		return nil, prob
 	}
 	if err := m.ValidateForPlan(plan); err != nil {
-		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", err.Error())
+		return nil, manifestValidationProblem(err)
 	}
 	if skip, err := m.RepositoryDeployFunctions(app.Type == state.AppTypeFunction); err != nil {
 		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", err.Error())
@@ -153,7 +169,8 @@ func (s *server) applyManifestWorkloads(
 		return nil, false, problem
 	}
 	dependencies := manifest.MainWorkloadDependencies()
-	if len(manifest.Companions) == 0 && len(manifest.Extensions) == 0 && len(dependencies) == 0 {
+	readiness := manifestReadinessProbe(manifest)
+	if len(manifest.Companions) == 0 && len(manifest.Extensions) == 0 && len(dependencies) == 0 && readiness == nil {
 		return nil, false, nil
 	}
 	if problem := req.NormalizeCompanions(); problem != nil {
@@ -174,6 +191,19 @@ func (s *server) applyManifestWorkloads(
 		}
 		req.Overrides.MainDependsOn = dependencies
 	}
+	// gregale.yaml hosting.readiness_probe; a request override wins for that
+	// one deployment.
+	if readiness != nil && (req.Overrides == nil || req.Overrides.ReadinessProbe == nil) {
+		if req.Overrides == nil {
+			req.Overrides = &api.CreateDeploymentOverrides{}
+		}
+		probe := *readiness
+		if readiness.GRPC != nil {
+			grpc := *readiness.GRPC
+			probe.GRPC = &grpc
+		}
+		req.Overrides.ReadinessProbe = &probe
+	}
 	overrides, problem := validateOverrides(req, limits, acct.Plan)
 	if problem != nil {
 		return nil, false, problem
@@ -190,7 +220,49 @@ func (s *server) applyManifestWorkloads(
 // stored as a single shell command, matching Heroku's Procfile semantics.
 // A source that declares neither keeps the release command its project's
 // Compose file gave the app (ADR-20261102192943).
-func resolveSourceReleaseCommand(sourcePath string, app state.App, manifest *gregalemanifest.Manifest) (deploymentReleaseCommand, *api.Problem) {
+//
+// A deployment that declares one is refused while this installation cannot
+// run release commands (releasePhaseOff), rather than failing in imaged after
+// its build.
+func resolveSourceReleaseCommand(sourcePath string, app state.App, manifest *gregalemanifest.Manifest, releasePhaseOff bool) (deploymentReleaseCommand, *api.Problem) {
+	resolved, problem := resolveSourceReleaseDeclaration(sourcePath, app, manifest)
+	if problem == nil && releasePhaseOff && len(resolved.command) > 0 {
+		return deploymentReleaseCommand{}, releasePhaseOffProblem()
+	}
+	return resolved, problem
+}
+
+// releasePhaseOffProblem refuses a deployment that declares a release command
+// while FAAS_RELEASE_PHASE_ENABLED is off on apid: imaged would fail it after
+// the build with the same code.
+func releasePhaseOffProblem() *api.Problem {
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeReleasePhaseUnavailable, "Release commands unavailable",
+		"This deployment declares a release command (gregale.yaml release.command, a Procfile release: process, or its project's Compose file), "+
+			"but release commands are not available on this Gregale installation yet. Remove the declaration and run the command from the app or a machine you control.")
+}
+
+// resolveSourceReleaseDeclaration refuses a release command on a function
+// app: release tasks run the deployment's container image, and a function
+// deployment has none, so imaged retried "app task deployment artifact is
+// unavailable" until the deploy was cancelled (Hunt 33 H33-54).
+func resolveSourceReleaseDeclaration(sourcePath string, app state.App, manifest *gregalemanifest.Manifest) (deploymentReleaseCommand, *api.Problem) {
+	resolved, problem := declaredSourceReleaseCommand(sourcePath, app, manifest)
+	if problem == nil && len(resolved.command) > 0 && app.Type == state.AppTypeFunction {
+		return deploymentReleaseCommand{}, functionReleaseCommandProblem()
+	}
+	return resolved, problem
+}
+
+func functionReleaseCommandProblem() *api.Problem {
+	return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Release commands need an app",
+		"This function app declares a release command (gregale.yaml release.command, a Procfile release: process, or its project's Compose file). "+
+			"Release commands run in an app's container image, which a function deployment does not have. "+
+			"Remove the declaration and run it from an app (type: app) in the same project: give that app a migration binding "+
+			"(gregale postgres attach <database> <app> --access migration) and declare release.command there, "+
+			"or open psql through it with gregale postgres connect <database> --app <app> --access migration.")
+}
+
+func declaredSourceReleaseCommand(sourcePath string, app state.App, manifest *gregalemanifest.Manifest) (deploymentReleaseCommand, *api.Problem) {
 	if manifest != nil && manifest.Release != nil && manifest.Release.Command != "" {
 		return validateDeploymentReleaseCommand(manifest.Release.Command)
 	}
@@ -345,7 +417,17 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	if m == nil {
 		return staged, nil
 	}
+	if _, lifecycle := m.LifecycleRequest(); lifecycle || m.RetryPolicy != nil || m.ScalingPolicyRequest() != nil {
+		baseline, err := s.store.LatestDeployment(ctx, app.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return staged, api.ErrCapacity("could not read deployment before manifest settings")
+		}
+		staged.baselineDeploymentID = baseline.ID
+	}
 	if problem := s.applyManifestLabels(ctx, acct, app, m.Labels); problem != nil {
+		return staged, problem
+	}
+	if problem := s.applyManifestProtection(ctx, acct, app, m.Protection); problem != nil {
 		return staged, problem
 	}
 	if !s.operation.OperationDefinitionsAdmission(acct.ID, app.ID, deploymentScope, sourceOperationSpecs(m)) {
@@ -360,66 +442,11 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		return staged, problem
 	}
 	staged.bindingIDs = bindingIDs
-	if m.RetryPolicy != nil {
-		desiredDTO := retryPolicyDTOFromManifest(m.RetryPolicy)
-		desired, retryProblem := marshalAppRetryPolicy(desiredDTO)
-		if retryProblem != nil {
-			return staged, retryProblem
-		}
-		if !retryPoliciesEqual(app.RetryPolicyJSON, desired) {
-			updated, err := s.store.UpdateApp(ctx, app.ID, state.UpdateAppParams{
-				RetryPolicyJSON: &desired,
-				SetRetryPolicy:  true,
-			})
-			if err != nil {
-				return staged, sourceRefRetryPolicyStoreProblem(err)
-			}
-			staged.retryPolicyChanged = true
-			staged.previousRetryPolicy = cloneRetryPolicyJSON(app.RetryPolicyJSON)
-			staged.appliedRetryPolicy = cloneRetryPolicyJSON(updated.RetryPolicyJSON)
-			if len(staged.appliedRetryPolicy) == 0 {
-				staged.appliedRetryPolicy = cloneRetryPolicyJSON(desired)
-			}
-			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
-				fmt.Sprintf(`{"kind":"updated","slug":"%s","app_id":"%s","retry_policy_changed":true}`, app.Slug, app.ID))
-		}
+	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
+		return staged, problem
 	}
-	// A worker block's scale applies here too, as the CLI applies it
-	// (ADR-20261018101500 amendment 2026-10-27).
-	if policy := m.ScalingPolicyRequest(); policy != nil {
-		limits, ok := api.LimitsFor(acct.Plan)
-		if !ok {
-			return staged, api.ErrCapacity("could not resolve account plan limits")
-		}
-		scalingReq := &api.UpdateAppRequest{ScalingPolicy: policy}
-		if lifecycle, ok := m.LifecycleRequest(); ok {
-			// The lifecycle step below sets the mode a queue target needs.
-			scalingReq.ExecutionMode = lifecycle.ExecutionMode
-		}
-		if prob := validateUpdateApp(scalingReq, acct, limits, app); prob != nil {
-			return staged, prob
-		}
-		desired := policyPtrFromReq(scalingReq)
-		if !scalingPoliciesEqual(app.ScalingPolicy, desired) {
-			updated, err := s.store.UpdateApp(ctx, app.ID, state.UpdateAppParams{
-				ScalingPolicy:    desired,
-				SetScalingPolicy: true,
-			})
-			if err != nil {
-				return staged, sourceRefScalingStoreProblem(err)
-			}
-			staged.scalingChanged = true
-			staged.previousScalingPolicy = cloneScalingPolicy(app.ScalingPolicy)
-			staged.appliedScalingPolicy = cloneScalingPolicy(updated.ScalingPolicy)
-			if staged.appliedScalingPolicy == nil {
-				staged.appliedScalingPolicy = cloneScalingPolicy(desired)
-			}
-			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
-				fmt.Sprintf(`{"kind":"updated","slug":"%s","app_id":"%s","scaling_changed":true}`, app.Slug, app.ID))
-		}
-	}
-	if req, ok := m.LifecycleRequest(); ok {
-		if problem := s.applySourceRefLifecycle(ctx, acct, app, req, &staged); problem != nil {
+	if ctx.Value(deferPostgresQueueBindingsKey{}) != true {
+		if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
 			return staged, problem
 		}
 	}
@@ -462,7 +489,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	}
 	if len(m.Triggers) == 0 && len(m.EventTriggers) == 0 {
 		if sourceManifestReconcilesEvents(ctx) {
-			if problem := s.applySourceRefEventTriggers(ctx, acct, app, m, &staged); problem != nil {
+			if problem := s.applySourceRefEventTriggers(ctx, acct, app, m, deploymentScope, &staged); problem != nil {
 				return staged, problem
 			}
 		}
@@ -525,6 +552,9 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			}
 			if limits.CronLimitPerApp == 0 {
 				return staged, api.ErrPlanCronsNotAllowed(acct.Plan)
+			}
+			if problem := state.CronFrequencyProblem(acct.Plan, limits, declaration.Schedule); problem != nil {
+				return staged, problem
 			}
 			if problem := api.ValidateCronPath(declaration.Path); problem != nil {
 				return staged, problem
@@ -632,7 +662,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		})
 	}
 	if len(m.EventTriggers) > 0 || sourceManifestReconcilesEvents(ctx) {
-		if problem := s.applySourceRefEventTriggers(ctx, acct, app, m, &staged); problem != nil {
+		if problem := s.applySourceRefEventTriggers(ctx, acct, app, m, deploymentScope, &staged); problem != nil {
 			return staged, problem
 		}
 	}
@@ -668,7 +698,7 @@ func eventSubscriptionManifestKey(source, typ string, filter json.RawMessage) (s
 }
 
 // applySourceRefEventTriggers stages a production release set or applies a direct batch.
-func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, staged *sourceRefManifestStaged) *api.Problem {
+func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, deploymentScope string, staged *sourceRefManifestStaged) *api.Problem {
 	if sourceManifestReconcilesEvents(ctx) {
 		return s.stageReleaseEventSubscriptions(ctx, acct, app, m, staged)
 	}
@@ -682,6 +712,18 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 		}
 		return api.ErrCapacity("event subscriptions are unavailable")
 	}
+	// A deploy installs into its own environment (ADR-20261104120000): a
+	// stage's subscriptions receive the stage's events, never production's.
+	scope := state.NormalizeCronDeploymentScope(deploymentScope)
+	if app.ProjectID == "" {
+		// A project-less app's legacy deployment scopes are not
+		// environments; its subscriptions stay app-wide, as before.
+		scope = ""
+	}
+	scoped, ok := s.store.(state.EventSubscriptionScopeStore)
+	if !ok && scope != "" {
+		return api.ErrCapacity("environment event subscriptions are unavailable")
+	}
 	workBindings, ok := s.store.(state.EventWorkBindingStore)
 	if !ok {
 		return api.ErrCapacity("event work bindings are unavailable")
@@ -693,6 +735,9 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 	subscriptionKeys := make(map[string]state.EventSubscription, len(subscriptions))
 	ids := make([]string, 0, len(subscriptions))
 	for _, subscription := range subscriptions {
+		if subscription.DeploymentScope != scope {
+			continue
+		}
 		key, keyErr := eventSubscriptionManifestKey(subscription.Source, subscription.Type, subscription.Filter)
 		if keyErr == nil {
 			subscriptionKeys[key] = subscription
@@ -709,7 +754,13 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 		}
 		subscription, convertErr := declaration.AsSubscription(acct.ID)
 		if convertErr != nil {
-			return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", convertErr.Error())
+			return manifestValidationProblem(convertErr)
+		}
+		// Work policies are the app's production configuration; a stage's
+		// event deliveries run as plain stage invocations for now.
+		if scope != "" && (declaration.WorkPolicy != "" || declaration.Ordered) {
+			return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest",
+				"triggers.event work_policy and ordered are not yet available in environment "+scope+"; deploy them to production")
 		}
 		key, keyErr := eventSubscriptionManifestKey(subscription.Source, subscription.Type, subscription.Filter)
 		if keyErr != nil {
@@ -722,15 +773,18 @@ func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Acc
 		if !exists || !row.Enabled {
 			wasDisabled := exists && !row.Enabled
 			var inserted bool
-			row, inserted, err = eventStore.UpsertEventSubscription(ctx, acct.ID, app.ID, subscription.Source, subscription.Type, subscription.Filter)
+			if scope == "" {
+				row, inserted, err = eventStore.UpsertEventSubscription(ctx, acct.ID, app.ID, subscription.Source, subscription.Type, subscription.Filter)
+			} else {
+				row, inserted, err = scoped.UpsertEventSubscriptionInScope(ctx, acct.ID, app.ID, scope, subscription.Source, subscription.Type, subscription.Filter)
+				if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrInvalidArgument) {
+					return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest",
+						"environment "+scope+" does not exist in the app's project")
+				}
+			}
 			if err != nil {
 				return sourceRefEventSubscriptionProblem(err)
 			}
-			if problem := s.applySourceRefEventVersions(ctx, acct.ID, app.ID, row, declaration, createdHere, staged); problem != nil {
-				return problem
-			}
-			row.SchemaVersions, _ = api.NormalizeEventSchemaVersions(declaration.SchemaVersions)
-			subscriptionKeys[key] = row
 			if wasDisabled {
 				staged.eventSubscriptionsEnabled = append(staged.eventSubscriptionsEnabled, sourceRefEventSubscriptionToggle{row.ID, row.AccountID})
 			}
@@ -834,11 +888,152 @@ func (s *server) checkSourceRefEventSubscriptionQuota(ctx context.Context, acct 
 	return nil
 }
 
+// manifestValidationProblem maps a manifest validation error to its problem:
+// an event filter over its size or depth cap is a limit problem with the
+// limit and observed value, anything else is app_manifest_invalid.
+func manifestValidationProblem(err error) *api.Problem {
+	if problem := eventFilterBoundProblem(err); problem != nil {
+		return problem
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", err.Error())
+}
+
+// eventFilterBoundProblem returns the limit problem for an event filter over
+// its cap (events hunt #9), or nil when err is not one.
+func eventFilterBoundProblem(err error) *api.Problem {
+	var bound *eventfilter.BoundError
+	if !errors.As(err, &bound) {
+		return nil
+	}
+	if bound.Bound == eventfilter.BoundDepth {
+		return api.ErrEventSubscriptionFilterTooDeep("event trigger filter", bound.Limit, bound.Observed)
+	}
+	return api.ErrEventSubscriptionFilterTooLarge("event trigger filter", bound.Limit, bound.Observed)
+}
+
 func sourceRefEventSubscriptionProblem(err error) *api.Problem {
+	if problem := eventFilterBoundProblem(err); problem != nil {
+		return problem
+	}
 	if errors.Is(err, state.ErrNotFound) {
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
 	}
 	return api.ErrCapacity("could not apply manifest event subscription")
+}
+
+// applySourceManifestSettings applies a gregale.yaml's app settings: its retry
+// policy, its scaling policy and its lifecycle block (after_restore,
+// before_checkpoint, restart policy, timeouts, replicas). Single-app deploys
+// apply them through applySourceRefManifest; project applies and GitHub
+// deploys apply them per service (ADR-20261104221217), since a project
+// service's own gregale.yaml was otherwise ignored. staged records each change
+// so rollbackSourceRefManifest can undo it.
+func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, staged *sourceRefManifestStaged) *api.Problem {
+	if m.RetryPolicy != nil {
+		desiredDTO := retryPolicyDTOFromManifest(m.RetryPolicy)
+		desired, retryProblem := marshalAppRetryPolicy(desiredDTO)
+		if retryProblem != nil {
+			return retryProblem
+		}
+		if !retryPoliciesEqual(app.RetryPolicyJSON, desired) {
+			updated, err := s.store.UpdateApp(ctx, app.ID, sourceManifestSettingsParams(*staged, func(current state.App) (state.UpdateAppParams, error) {
+				if !retryPoliciesEqual(current.RetryPolicyJSON, app.RetryPolicyJSON) {
+					return state.UpdateAppParams{}, state.ErrConflict
+				}
+				return state.UpdateAppParams{RetryPolicyJSON: &desired, SetRetryPolicy: true}, nil
+			}))
+			if err != nil {
+				return sourceRefRetryPolicyStoreProblem(err)
+			}
+			staged.retryPolicyChanged = true
+			staged.previousRetryPolicy = cloneRetryPolicyJSON(app.RetryPolicyJSON)
+			staged.appliedRetryPolicy = cloneRetryPolicyJSON(updated.RetryPolicyJSON)
+			if len(staged.appliedRetryPolicy) == 0 {
+				staged.appliedRetryPolicy = cloneRetryPolicyJSON(desired)
+			}
+			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
+				fmt.Sprintf(`{"kind":"updated","slug":"%s","app_id":"%s","retry_policy_changed":true}`, app.Slug, app.ID))
+		}
+	}
+	// A worker block's scale applies here too, as the CLI applies it
+	// (ADR-20261018101500 amendment 2026-10-27).
+	if policy := m.ScalingPolicyRequest(); policy != nil {
+		limits, ok := api.LimitsFor(acct.Plan)
+		if !ok {
+			return api.ErrCapacity("could not resolve account plan limits")
+		}
+		scalingReq := &api.UpdateAppRequest{ScalingPolicy: policy}
+		if lifecycle, ok := m.LifecycleRequest(); ok {
+			// The lifecycle step below sets the mode a queue target needs.
+			scalingReq.ExecutionMode = lifecycle.ExecutionMode
+		}
+		if prob := validateUpdateApp(scalingReq, acct, limits, app); prob != nil {
+			return prob
+		}
+		desired := policyPtrFromReq(scalingReq)
+		if !scalingPoliciesEqual(app.ScalingPolicy, desired) {
+			updated, err := s.store.UpdateApp(ctx, app.ID, sourceManifestSettingsParams(*staged, func(current state.App) (state.UpdateAppParams, error) {
+				if !scalingPoliciesEqual(current.ScalingPolicy, app.ScalingPolicy) {
+					return state.UpdateAppParams{}, state.ErrConflict
+				}
+				return state.UpdateAppParams{ScalingPolicy: desired, SetScalingPolicy: true}, nil
+			}))
+			if err != nil {
+				return sourceRefScalingStoreProblem(err)
+			}
+			staged.scalingChanged = true
+			staged.previousScalingPolicy = cloneScalingPolicy(app.ScalingPolicy)
+			staged.appliedScalingPolicy = cloneScalingPolicy(updated.ScalingPolicy)
+			if staged.appliedScalingPolicy == nil {
+				staged.appliedScalingPolicy = cloneScalingPolicy(desired)
+			}
+			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
+				fmt.Sprintf(`{"kind":"updated","slug":"%s","app_id":"%s","scaling_changed":true}`, app.Slug, app.ID))
+		}
+	}
+	if req, ok := m.LifecycleRequest(); ok {
+		if problem := s.applySourceRefLifecycle(ctx, acct, app, req, staged); problem != nil {
+			return problem
+		}
+	}
+	return nil
+}
+
+// applyBridgeSourceSettings applies a GitHub deploy's gregale.yaml settings
+// for the githubd bridge, which has no server of its own. It returns the app
+// as it now is and the undo for a failed enqueue. push names the environment
+// the push deploys ("" is production) and who pushed; a function's settings
+// follow the environment and are attributed to the pusher.
+func (s *server) applyBridgeSourceSettings(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, push sourcePush) (state.App, func(context.Context), *api.Problem) {
+	staged := sourceRefManifestStaged{accountID: acct.ID, appID: app.ID}
+	baseline, err := s.store.LatestDeployment(ctx, app.ID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return app, func(context.Context) {}, api.ErrCapacity("could not read deployment before manifest settings")
+	}
+	staged.baselineDeploymentID = baseline.ID
+	undo := func(ctx context.Context) {
+		if err := s.rollbackSourceRefManifest(ctx, staged); err != nil {
+			s.log.Warn("apid: roll back GitHub deploy settings", "app_id", app.ID, "err", err)
+		}
+	}
+	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
+		undo(context.WithoutCancel(ctx))
+		return app, func(context.Context) {}, problem
+	}
+	if staged.lifecycleChanged || staged.scalingChanged || staged.retryPolicyChanged {
+		if reloaded, err := s.store.AppByID(ctx, app.ID); err == nil {
+			app = reloaded
+		}
+	}
+	if m.FunctionSettings != nil {
+		updated, problem := s.applySourceFunctionSettings(ctx, acct, app, *m.FunctionSettings, push)
+		if problem != nil {
+			undo(context.WithoutCancel(ctx))
+			return app, func(context.Context) {}, problem
+		}
+		app = updated
+	}
+	return app, undo, nil
 }
 
 // applySourceRefLifecycle applies a manifest's lifecycle and worker blocks with
@@ -854,6 +1049,9 @@ func (s *server) applySourceRefLifecycle(ctx context.Context, acct state.Account
 	if prob := validateUpdateApp(&req, acct, limits, app); prob != nil {
 		return prob
 	}
+	if prob := s.afterRestoreBudgetProblem(ctx, acct.ID, app.ID, req.AfterRestore); prob != nil {
+		return prob
+	}
 	if prob := s.executionModeApprovalProblem(ctx, app, &req); prob != nil {
 		return prob
 	}
@@ -861,7 +1059,14 @@ func (s *server) applySourceRefLifecycle(ctx context.Context, acct state.Account
 	if !changed || reflect.DeepEqual(sourceLifecycleFields(*updated), sourceLifecycleFields(app.Manifest)) {
 		return nil
 	}
-	if _, err := s.store.UpdateApp(ctx, app.ID, state.UpdateAppParams{Manifest: updated}); err != nil {
+	applied, err := s.store.UpdateApp(ctx, app.ID, sourceManifestSettingsParams(*staged, func(current state.App) (state.UpdateAppParams, error) {
+		if !reflect.DeepEqual(sourceLifecycleFields(current.Manifest), sourceLifecycleFields(app.Manifest)) {
+			return state.UpdateAppParams{}, state.ErrConflict
+		}
+		manifest, _ := stateManifestForUpdate(current, &req)
+		return state.UpdateAppParams{Manifest: manifest}, nil
+	}))
+	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
 			return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
 		}
@@ -869,6 +1074,7 @@ func (s *server) applySourceRefLifecycle(ctx context.Context, acct state.Account
 	}
 	staged.lifecycleChanged = true
 	staged.previousLifecycle = sourceLifecycleFields(app.Manifest)
+	staged.appliedLifecycle = sourceLifecycleFields(applied.Manifest)
 	if !reflect.DeepEqual(updated.BeforeCheckpoint, app.Manifest.BeforeCheckpoint) ||
 		!reflect.DeepEqual(updated.Profiling, app.Manifest.Profiling) || !reflect.DeepEqual(updated.Tracing, app.Manifest.Tracing) {
 		// As PATCH /v1/apps/{slug} does: existing process snapshots were
@@ -885,18 +1091,40 @@ func (s *server) applySourceRefLifecycle(ctx context.Context, acct state.Account
 // rollbackSourceRefLifecycle restores only the fields a lifecycle or worker
 // block can set, so a concurrent change to other manifest fields survives.
 func (s *server) rollbackSourceRefLifecycle(ctx context.Context, staged sourceRefManifestStaged) error {
-	current, err := s.store.AppByID(ctx, staged.appID)
+	changed, err := s.rollbackSourceManifestSettings(ctx, staged, func(current state.App) (state.UpdateAppParams, error) {
+		if !reflect.DeepEqual(sourceLifecycleFields(current.Manifest), staged.appliedLifecycle) {
+			return state.UpdateAppParams{}, state.ErrConflict
+		}
+		restored := current.Manifest
+		copySourceLifecycleFields(&restored, staged.previousLifecycle)
+		return state.UpdateAppParams{Manifest: &restored}, nil
+	})
 	if err != nil {
-		return fmt.Errorf("rollback manifest lifecycle: read app: %w", err)
-	}
-	restored := current.Manifest
-	copySourceLifecycleFields(&restored, staged.previousLifecycle)
-	if _, err := s.store.UpdateApp(ctx, staged.appID, state.UpdateAppParams{Manifest: &restored}); err != nil {
 		return fmt.Errorf("rollback manifest lifecycle: %w", err)
 	}
-	_ = s.notif.Notify(ctx, db.NotifyAppChanged,
-		fmt.Sprintf(`{"kind":"updated","app_id":"%s","lifecycle_changed":true}`, staged.appID))
+	if changed {
+		_ = s.notif.Notify(ctx, db.NotifyAppChanged,
+			fmt.Sprintf(`{"kind":"updated","app_id":"%s","lifecycle_changed":true}`, staged.appID))
+	}
 	return nil
+}
+
+// Compare and restore under the store's app lock. A newer accepted deployment
+// or edit owns its settings; a failed older request must leave them intact.
+func (s *server) rollbackSourceManifestSettings(ctx context.Context, staged sourceRefManifestStaged, prepare func(state.App) (state.UpdateAppParams, error)) (bool, error) {
+	_, err := s.store.UpdateApp(ctx, staged.appID, sourceManifestSettingsParams(staged, prepare))
+	if errors.Is(err, state.ErrConflict) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func sourceManifestSettingsParams(staged sourceRefManifestStaged, prepare func(state.App) (state.UpdateAppParams, error)) state.UpdateAppParams {
+	return state.UpdateAppParams{DeploySettingsGuard: &state.DeploySettingsGuard{
+		AppID: staged.appID, AccountID: staged.accountID,
+		DeploymentID: staged.baselineDeploymentID, MatchDeploymentIDOnly: true,
+		Prepare: prepare,
+	}}
 }
 
 // sourceLifecycleFields projects the manifest fields that
@@ -912,6 +1140,7 @@ func copySourceLifecycleFields(dst *state.AppManifest, src state.AppManifest) {
 	dst.RestartPolicy = src.RestartPolicy
 	dst.AfterRestore = src.AfterRestore
 	dst.BeforeCheckpoint = src.BeforeCheckpoint
+	dst.Warmup = src.Warmup
 	dst.Pause = src.Pause
 	dst.Profiling = src.Profiling
 	dst.Tracing = src.Tracing
@@ -962,6 +1191,8 @@ func cloneScalingPolicy(policy *state.ScalingPolicy) *state.ScalingPolicy {
 		return nil
 	}
 	clone := *policy
+	clone.Targets = append([]state.ScalingTarget(nil), policy.Targets...)
+	clone.Schedules = append([]state.ScalingSchedule(nil), policy.Schedules...)
 	if policy.Target != nil {
 		target := *policy.Target
 		clone.Target = &target
@@ -973,18 +1204,17 @@ func scalingPoliciesEqual(left, right *state.ScalingPolicy) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
 	}
-	if left.MinInstances != right.MinInstances || left.MaxInstances != right.MaxInstances ||
-		left.ScaleOutCooldownS != right.ScaleOutCooldownS || left.ScaleInCooldownS != right.ScaleInCooldownS ||
-		left.ConcurrencyOverflow != right.ConcurrencyOverflow || left.MaxQueueWaitMS != right.MaxQueueWaitMS ||
-		left.MaxQueueDepth != right.MaxQueueDepth || left.WakeMaxQueueDepth != right.WakeMaxQueueDepth ||
-		left.WakeMaxQueueWaitSeconds != right.WakeMaxQueueWaitSeconds ||
-		left.PerInstanceConcurrency != right.PerInstanceConcurrency {
-		return false
-	}
-	if left.Target == nil || right.Target == nil {
-		return left.Target == nil && right.Target == nil
-	}
-	return left.Target.Metric == right.Target.Metric && left.Target.Value == right.Target.Value
+	// Compare every policy field, while treating omitted and empty lists alike.
+	leftFields, rightFields := *left, *right
+	leftFields.Targets, rightFields.Targets = nil, nil
+	leftFields.Schedules, rightFields.Schedules = nil, nil
+	return reflect.DeepEqual(leftFields, rightFields) && slices.EqualFunc(left.Targets, right.Targets, scalingTargetsEqual) &&
+		slices.Equal(left.Schedules, right.Schedules)
+}
+
+// scalingTargetsEqual compares targets with nil and empty labels alike.
+func scalingTargetsEqual(a, b state.ScalingTarget) bool {
+	return a.Metric == b.Metric && a.Value == b.Value && a.Name == b.Name && maps.Equal(a.Labels, b.Labels)
 }
 
 func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Problem {
@@ -1010,6 +1240,9 @@ func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Pro
 
 func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRefManifestStaged) error {
 	var errs []error
+	if err := s.restoreManifestAccess(ctx, staged.appID, staged.accessRestore); err != nil {
+		errs = append(errs, err)
+	}
 	if err := s.cancelSourceManifestCrons(ctx, staged); err != nil {
 		errs = append(errs, err)
 	}
@@ -1022,15 +1255,21 @@ func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRef
 		if restore == nil {
 			restore = &state.ScalingPolicy{}
 		}
-		if _, err := s.store.UpdateApp(ctx, staged.appID, state.UpdateAppParams{
-			ScalingPolicy:    restore,
-			SetScalingPolicy: true,
-		}); err != nil {
+		changed, err := s.rollbackSourceManifestSettings(ctx, staged, func(current state.App) (state.UpdateAppParams, error) {
+			if !scalingPoliciesEqual(current.ScalingPolicy, staged.appliedScalingPolicy) {
+				return state.UpdateAppParams{}, state.ErrConflict
+			}
+			return state.UpdateAppParams{ScalingPolicy: restore, SetScalingPolicy: true}, nil
+		})
+		if err != nil {
 			errs = append(errs, err)
-		} else {
+		} else if changed {
 			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
 				fmt.Sprintf(`{"kind":"updated","app_id":"%s","scaling_changed":true}`, staged.appID))
 		}
+	}
+	if err := s.rollbackSourceRefQueueBindings(ctx, staged); err != nil {
+		errs = append(errs, err)
 	}
 	if staged.lifecycleChanged {
 		if err := s.rollbackSourceRefLifecycle(ctx, staged); err != nil {
@@ -1043,12 +1282,15 @@ func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRef
 			restore = json.RawMessage(`{}`)
 		}
 		restoreBytes := []byte(restore)
-		if _, err := s.store.UpdateApp(ctx, staged.appID, state.UpdateAppParams{
-			RetryPolicyJSON: &restoreBytes,
-			SetRetryPolicy:  true,
-		}); err != nil {
+		changed, err := s.rollbackSourceManifestSettings(ctx, staged, func(current state.App) (state.UpdateAppParams, error) {
+			if !retryPoliciesEqual(current.RetryPolicyJSON, staged.appliedRetryPolicy) {
+				return state.UpdateAppParams{}, state.ErrConflict
+			}
+			return state.UpdateAppParams{RetryPolicyJSON: &restoreBytes, SetRetryPolicy: true}, nil
+		})
+		if err != nil {
 			errs = append(errs, err)
-		} else {
+		} else if changed {
 			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
 				fmt.Sprintf(`{"kind":"updated","app_id":"%s","retry_policy_changed":true}`, staged.appID))
 		}
@@ -1168,4 +1410,12 @@ func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRef
 		_ = s.notif.Notify(ctx, db.NotifyCronChanged, `{"kind":"deleted","app_id":"`+staged.appID+`"}`)
 	}
 	return errors.Join(errs...)
+}
+
+// manifestReadinessProbe is gregale.yaml's hosting.readiness_probe, or nil.
+func manifestReadinessProbe(manifest *gregalemanifest.Manifest) *api.DeploymentReadinessProbe {
+	if manifest == nil || manifest.Hosting == nil {
+		return nil
+	}
+	return manifest.Hosting.ReadinessProbe
 }

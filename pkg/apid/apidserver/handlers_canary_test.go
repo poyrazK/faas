@@ -45,8 +45,24 @@ func TestAdvanceCanaryDerivesStageAndRejectsStaleWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := e.Do(t, http.MethodPost, "/v1/deployments/"+canary.ID+"/canary/advance",
-		api.AdvanceCanaryRequest{ExpectedStep: 0}, nil)
+	path := "/v1/deployments/" + canary.ID + "/canary/advance"
+	cases := []struct {
+		recovery api.CanaryCacheRecovery
+		status   int
+		code     string
+	}{
+		{api.CanaryCacheRecovery{HoldID: "missing", Action: "regular_refresh"}, http.StatusBadRequest, api.CodeValidation},
+		{api.CanaryCacheRecovery{HoldID: "9d23b14c-b853-4435-ab55-39587e833fac", Action: "skip"}, http.StatusBadRequest, api.CodeValidation},
+		{api.CanaryCacheRecovery{HoldID: "9d23b14c-b853-4435-ab55-39587e833fac", Action: "regular_refresh"}, http.StatusConflict, api.CodeCanaryCacheHoldChanged},
+	}
+	for _, tc := range cases {
+		rec := e.Do(t, http.MethodPost, path, api.AdvanceCanaryRequest{ExpectedStep: 0, CacheRecovery: &tc.recovery}, nil)
+		var p api.Problem
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || rec.Code != tc.status || p.Code != tc.code {
+			t.Fatalf("recovery choice %+v: status %d, body %s", tc.recovery, rec.Code, rec.Body.String())
+		}
+	}
+	rec := e.Do(t, http.MethodPost, path, api.AdvanceCanaryRequest{ExpectedStep: 0}, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("advance status = %d, body=%s", rec.Code, rec.Body.String())
 	}

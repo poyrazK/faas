@@ -13,7 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Remote agents deploy code they wrote (ADR-20261026195952). A one-time
@@ -27,10 +30,19 @@ const (
 	uploadReadDeadline   = 10 * time.Minute
 	maxUploadsPerAccount = 2
 	maxUploads           = 200
-	maxUploadEntries     = 10_000
-	maxInlineFiles       = 200
-	maxInlineBytes       = 96 << 10
-	maxUploadPath        = 1024
+	// Staged bytes (bug hunt H92): an upload reserves its compressed limit
+	// and a plan directory four times it from creation until it is removed,
+	// per account and across the bridge, and nothing new is staged while the
+	// upload directory's filesystem has less than uploadFreeFloor free.
+	maxStagedPerAccount      = 4
+	maxStagedBytesPerAccount = int64(2 << 30)
+	maxStagedBytes           = int64(16 << 30)
+	uploadFreeFloor          = int64(4 << 30)
+	unpackFactor             = 4
+	maxUploadEntries         = 10_000
+	maxInlineFiles           = 200
+	maxInlineBytes           = api.MCPInlineSourceMaxBytes
+	maxUploadPath            = 1024
 )
 
 // uploadStore holds pending uploads and the directories plans deploy from.
@@ -40,7 +52,19 @@ type uploadStore struct {
 	base    string
 	uploads map[string]*sourceUpload
 	tokens  map[string]string
-	dirs    map[string]time.Time
+	dirs    map[string]planDir
+	state   *StateStore
+	// freeBytes reports the free space under root; tests replace it.
+	freeBytes func(string) (int64, error)
+}
+
+// planDir is a directory a plan deploys from, with what it reserves.
+type planDir struct {
+	accountID string
+	expires   time.Time
+	bytes     int64
+	inUse     int
+	approval  *storedUploadApproval
 }
 
 type sourceUpload struct {
@@ -51,19 +75,18 @@ type sourceUpload struct {
 	size                        int64
 }
 
-// newUploadStore empties root, which only the bridge uses, and serves upload
-// URLs under resourceURL + "/uploads/".
-func newUploadStore(root, resourceURL string) (*uploadStore, error) {
+// openUploadStore serves temporary intake URLs and restores only directories
+// bound to an unexpired native commit approval in the bridge journal.
+func openUploadStore(root, resourceURL string, state *StateStore) (*uploadStore, error) {
 	if root == "" || !filepath.IsAbs(root) {
 		return nil, errors.New("the upload directory must be an absolute path")
 	}
-	if err := os.RemoveAll(root); err != nil {
-		return nil, fmt.Errorf("reset upload directory: %w", err)
+	u := &uploadStore{root: filepath.Clean(root), base: resourceURL + "/uploads/", state: state,
+		uploads: map[string]*sourceUpload{}, tokens: map[string]string{}, dirs: map[string]planDir{}, freeBytes: defaultFreeBytes}
+	if err := u.openDirectories(); err != nil {
+		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(root, "plans"), 0o700); err != nil {
-		return nil, fmt.Errorf("create upload directory: %w", err)
-	}
-	return &uploadStore{root: root, base: resourceURL + "/uploads/", uploads: map[string]*sourceUpload{}, tokens: map[string]string{}, dirs: map[string]time.Time{}}, nil
+	return u, nil
 }
 
 func randomHex(n int) (string, error) {
@@ -77,7 +100,7 @@ func randomHex(n int) (string, error) {
 func (u *uploadStore) tarball(id string) string { return filepath.Join(u.root, id+".tar.gz") }
 
 // pruneLocked forgets expired uploads and removes directories past their use.
-func (u *uploadStore) pruneLocked() {
+func (u *uploadStore) pruneLocked() error {
 	now := time.Now()
 	for id, up := range u.uploads {
 		if now.After(up.expires) && !up.receiving {
@@ -90,27 +113,49 @@ func (u *uploadStore) pruneLocked() {
 			delete(u.tokens, token)
 		}
 	}
-	for dir, expires := range u.dirs {
-		if now.After(expires) {
-			_ = os.RemoveAll(dir)
-			delete(u.dirs, dir)
+	var dirs []string
+	records := map[string]any{}
+	for dir, d := range u.dirs {
+		if d.inUse == 0 && !now.Before(d.expires) {
+			dirs = append(dirs, dir)
+			if d.approval != nil {
+				records[uploadApprovalNamespace+filepath.Base(dir)] = nil
+			}
 		}
 	}
+	if len(records) > 0 {
+		if err := u.state.updateMany(records); err != nil {
+			return err
+		}
+	}
+	for _, dir := range dirs {
+		removeUploadPlanFiles(dir)
+		delete(u.dirs, dir)
+	}
+	return nil
 }
 
 // create reserves a one-time upload for one grant and app.
 func (u *uploadStore) create(grantID, accountID, app string, maxBytes int64) (*sourceUpload, string, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.pruneLocked()
+	if err := u.pruneLocked(); err != nil {
+		return nil, "", err
+	}
 	pending := 0
 	for _, up := range u.uploads {
 		if up.accountID == accountID && !up.taken {
 			pending++
 		}
 	}
-	if pending >= maxUploadsPerAccount || len(u.uploads) >= maxUploads {
+	if pending >= maxUploadsPerAccount {
 		return nil, "", invalid("upload_capacity", fmt.Sprintf("at most %d uploads may wait per account; deploy or let one expire", maxUploadsPerAccount))
+	}
+	if len(u.uploads) >= maxUploads {
+		return nil, "", errUploadsBusy
+	}
+	if err := u.admitLocked(accountID, maxBytes); err != nil {
+		return nil, "", err
 	}
 	id, err := randomHex(16)
 	if err != nil {
@@ -134,7 +179,11 @@ func (u *uploadStore) receive(w http.ResponseWriter, req *http.Request) {
 	}
 	token := strings.TrimPrefix(req.URL.Path, "/mcp/uploads/")
 	u.mu.Lock()
-	u.pruneLocked()
+	if err := u.pruneLocked(); err != nil {
+		u.mu.Unlock()
+		writeOAuthJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		return
+	}
 	up := u.uploads[u.tokens[tokenHash(token)]]
 	if up == nil || len(token) != 64 || up.received || up.receiving {
 		u.mu.Unlock()
@@ -187,7 +236,9 @@ func (u *uploadStore) store(up *sourceUpload, body io.Reader) (int64, error) {
 func (u *uploadStore) take(grantID, id string) (*sourceUpload, string, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.pruneLocked()
+	if err := u.pruneLocked(); err != nil {
+		return nil, "", err
+	}
 	up := u.uploads[id]
 	if up == nil || up.grantID != grantID || up.taken {
 		return nil, "", invalid("unknown_upload", "the upload is unknown, expired, already planned, or belongs to another connection")
@@ -199,27 +250,118 @@ func (u *uploadStore) take(grantID, id string) (*sourceUpload, string, error) {
 	return up, u.tarball(id), nil
 }
 
-// newDir is a private directory a plan deploys from, removed after use.
-func (u *uploadStore) newDir() (string, error) {
+// errUploadsBusy is the bridge-wide refusal, distinct from one account's
+// limit.
+var errUploadsBusy = invalid("upload_service_busy", "the hosted bridge is holding as many uploads as it can; retry in a few minutes")
+
+// stagedLocked counts what accountID holds (uploads not yet planned, and
+// live plan directories, so a create, upload and plan loop stays bounded)
+// and the bytes the account and the bridge reserve.
+func (u *uploadStore) stagedLocked(accountID string) (items int, accountBytes, totalBytes int64) {
+	for _, up := range u.uploads {
+		// A taken upload's archive is unpacked into a plan directory, which
+		// holds the reservation from then on.
+		if up.taken {
+			continue
+		}
+		totalBytes += up.maxBytes
+		if up.accountID == accountID {
+			items++
+			accountBytes += up.maxBytes
+		}
+	}
+	for _, d := range u.dirs {
+		totalBytes += d.bytes
+		if d.accountID == accountID {
+			items++
+			accountBytes += d.bytes
+		}
+	}
+	return items, accountBytes, totalBytes
+}
+
+// admitLocked refuses staging bytes more for accountID past the account's
+// share, the bridge's total or the disk's free-space floor (bug hunt H92).
+func (u *uploadStore) admitLocked(accountID string, bytes int64) error {
+	items, accountBytes, totalBytes := u.stagedLocked(accountID)
+	if items >= maxStagedPerAccount || accountBytes+bytes > maxStagedBytesPerAccount {
+		return invalid("upload_capacity", fmt.Sprintf("this account already stages %d uploads or plans (at most %d, %d bytes); deploy or let one expire",
+			items, maxStagedPerAccount, maxStagedBytesPerAccount))
+	}
+	if totalBytes+bytes > maxStagedBytes {
+		return errUploadsBusy
+	}
+	if u.freeBytes != nil {
+		free, err := u.freeBytes(u.root)
+		if err != nil || free-bytes < uploadFreeFloor {
+			return errUploadsBusy
+		}
+	}
+	return nil
+}
+
+// newDir is a private directory a plan deploys from, removed after use. It
+// reserves bytes for accountID until then.
+func (u *uploadStore) newDir(accountID string, bytes int64) (string, error) {
+	u.mu.Lock()
+	if err := u.pruneLocked(); err != nil {
+		u.mu.Unlock()
+		return "", err
+	}
+	if err := u.admitLocked(accountID, bytes); err != nil {
+		u.mu.Unlock()
+		return "", err
+	}
 	id, err := randomHex(16)
 	if err != nil {
+		u.mu.Unlock()
 		return "", err
 	}
 	dir := filepath.Join(u.root, "plans", id)
+	u.dirs[dir] = planDir{accountID: accountID, expires: time.Now().Add(uploadDirTTL), bytes: bytes}
+	u.mu.Unlock()
 	if err := os.Mkdir(dir, 0o700); err != nil {
+		u.removeDir(dir)
 		return "", err
 	}
-	u.mu.Lock()
-	u.dirs[dir] = time.Now().Add(uploadDirTTL)
-	u.mu.Unlock()
 	return dir, nil
+}
+
+// pinDir holds staged files and the CLI checkpoint while apply is in flight.
+func (u *uploadStore) pinDir(dir string) (func(), error) {
+	u.mu.Lock()
+	d, ok := u.dirs[dir]
+	if !ok || !time.Now().Before(d.expires) {
+		u.mu.Unlock()
+		return nil, invalid("plan_expired", "the reviewed upload is no longer staged; create a new plan")
+	}
+	d.inUse++
+	u.dirs[dir] = d
+	u.mu.Unlock()
+	return func() {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if d, ok := u.dirs[dir]; ok {
+			d.inUse--
+			u.dirs[dir] = d
+		}
+	}, nil
 }
 
 func (u *uploadStore) removeDir(dir string) {
 	u.mu.Lock()
 	delete(u.dirs, dir)
 	u.mu.Unlock()
+	removeUploadPlanFiles(dir)
+}
+
+// The CLI checkpoint lives beside the source, so the source fingerprint and
+// deployment archive never include it. Only the bridge chooses the path.
+func uploadPlanCLIStateDir(dir string) string { return dir + ".cli-state" }
+
+func removeUploadPlanFiles(dir string) {
 	_ = os.RemoveAll(dir)
+	_ = os.RemoveAll(uploadPlanCLIStateDir(dir))
 }
 
 // uploadPath validates one archive or inline path: relative, no empty, "."
@@ -241,6 +383,15 @@ func uploadPath(dir, name string) (string, error) {
 		return "", fmt.Errorf("linked project context %q is not allowed; deploy the project with the CLI", name)
 	}
 	return filepath.Join(append([]string{dir}, parts...)...), nil
+}
+
+// localContextPath reports an entry under .gregale/, the CLI's local context
+// (the project link `gregale deploy` writes into every directory it deploys,
+// and env declarations). It is never part of the source: an upload of a
+// directory deployed before used to fail on its link.
+func localContextPath(name string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(name, "./"), "/")
+	return strings.EqualFold(first, ".gregale")
 }
 
 // writeUploadFile creates one regular file; a repeated path is refused.
@@ -298,7 +449,7 @@ func extractUpload(archive, dir string, limit int64) error {
 		if entries++; entries > maxUploadEntries {
 			return fmt.Errorf("the upload has more than %d entries", maxUploadEntries)
 		}
-		if h.Name == "./" || h.Name == "." {
+		if h.Name == "./" || h.Name == "." || localContextPath(h.Name) {
 			continue
 		}
 		target, err := uploadPath(dir, h.Name)
@@ -345,6 +496,9 @@ func writeInlineFiles(dir string, files []inlineFile) error {
 		return fmt.Errorf("inline files total %d bytes; the limit is %d. Use gregale_create_source_upload", total, maxInlineBytes)
 	}
 	for _, file := range files {
+		if localContextPath(file.Path) {
+			continue
+		}
 		target, err := uploadPath(dir, file.Path)
 		if err != nil {
 			return err
@@ -354,4 +508,17 @@ func writeInlineFiles(dir string, files []inlineFile) error {
 		}
 	}
 	return nil
+}
+
+// defaultFreeBytes measures new stores' free space; tests replace it so
+// they do not depend on the machine's disk.
+var defaultFreeBytes = filesystemFreeBytes
+
+// filesystemFreeBytes is the space available to the bridge under dir.
+func filesystemFreeBytes(dir string) (int64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return int64(uint64(st.Bavail) * uint64(st.Bsize)), nil //nolint:gosec // block counts fit int64 on any real filesystem
 }

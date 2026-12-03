@@ -102,13 +102,13 @@ var catalog = map[string]row{
 	"cold_start_10pct": {
 		Explanation: Explanation{
 			Title:   "Cold starts exceed 10% of traffic",
-			Hint:    "more than 10% of your requests woke a parked instance in the last hour",
-			Why:     "the gateway counted wake events versus total requests for your app over a rolling 1-hour window; the cold-start rate crossed the 10% threshold. Cold starts add ~250 ms of latency while the microVM boots",
+			Hint:    "more than 10% of your requests needed a cold boot in the last hour",
+			Why:     "the gateway counted requests that needed a cold boot (no usable snapshot) versus total requests for your app over a rolling 1-hour window; the cold-start rate crossed the 10% threshold. A cold boot takes far longer than a snapshot wake",
 			Fix:     "• if traffic is bursty by design (cron, batch), this is expected — consider warming with a low-frequency probe\n• if traffic is steady but under your plan's idle timeout, raise the timeout (api.IdleTimeoutSeconds in pkg/api/limits.go) — but you'll pay for the resident RAM\n• if traffic is steady AND under the timeout, your idle window is too aggressive",
 			DocsURL: "/docs/alerts/cold-starts",
 		},
 		Observed: func(observed float64) (why, fix string) {
-			return fmt.Sprintf("the gateway counted wake events versus total requests for your app over a rolling 1-hour window; the cold-start rate landed at %.1f%%, past the 10%% threshold. Cold starts add ~250 ms of latency while the microVM boots", observed),
+			return fmt.Sprintf("the gateway counted requests that needed a cold boot (no usable snapshot) versus total requests for your app over a rolling 1-hour window; the cold-start rate landed at %.1f%%, past the 10%% threshold. A cold boot takes far longer than a snapshot wake", observed),
 				fmt.Sprintf("• if traffic is bursty by design (cron, batch), this is expected — consider warming with a low-frequency probe\n• if traffic is steady but under your plan's idle timeout, raise the timeout (api.IdleTimeoutSeconds in pkg/api/limits.go) — but you'll pay for the resident RAM\n• if traffic is steady AND under the timeout, your idle window is too aggressive (you saw %.1f%% cold starts — that's a wake-vs-resident imbalance)", observed)
 		},
 	},
@@ -128,14 +128,14 @@ var catalog = map[string]row{
 	},
 	"spend_eur_20": {
 		Explanation: Explanation{
-			Title:   "Daily spend exceeds $20",
-			Hint:    "your account's 24-hour rolling spend crossed the $20 threshold",
-			Why:     "meterd sums the per-instance RAM-seconds cost (plan RAM + 8 MB overhead, billed at the plan rate) for the last 24 hours; the total crossed the $20 threshold. Billing is plan RAM + 8 MB per running second (§4.7) — NOT sampled RSS",
+			Title:   "Monthly spend exceeds $20",
+			Hint:    "your account's month-to-date charges beyond its plan crossed the $20 threshold",
+			Why:     "meterd sums this month's charges beyond your plan: compute overage (plan RAM + 8 MB per running second past the included GB-hours, §4.7, NOT sampled RSS), elected egress overage and object storage; the total crossed the $20 threshold",
 			Fix:     "• if the spend is unexpected, check the instances panel — a runaway loop or ungraceful crash can keep waking instances\n• consider raising idle timeout to park instances faster\n• for predictable workloads, the Scale plan's GB-h pool is the cheapest path (3000 GB-h included)",
 			DocsURL: "/docs/runbooks/FaasSpendEur20",
 		},
 		Observed: func(observed float64) (why, fix string) {
-			return fmt.Sprintf("meterd summed the per-instance RAM-seconds cost for the last 24 hours; the total landed at $%.2f, past the $20 threshold", observed),
+			return fmt.Sprintf("meterd summed this month's compute, egress and object-storage charges beyond your plan; the total landed at $%.2f, past the $20 threshold", observed),
 				fmt.Sprintf("• if the spend is unexpected ($%.2f is unusual for this app shape), check the instances panel — a runaway loop or ungraceful crash can keep waking instances\n• consider raising idle timeout to park instances faster\n• for predictable workloads, the Scale plan's GB-h pool is the cheapest path (3000 GB-h included)", observed)
 		},
 	},
@@ -152,18 +152,91 @@ var catalog = map[string]row{
 				"• check the latest deployment: `gregale deploys status <id>` shows the failing stage + error code\n• if it's a build failure, the error-explanations catalog entry for that Code… has the remediation\n• if it's a readiness failure, the boot log is in `gregale logs <slug>`"
 		},
 	},
+	"boot_failing": {
+		Explanation: Explanation{
+			Title:   "App is failing to start",
+			Hint:    "the app failed to boot 3 or more times in the last 15 minutes",
+			Why:     "every wake that cannot start an instance records a failed boot with its reason; the app recorded at least 3 within the rolling 15-minute window. An app that crashes on start can still answer some requests between attempts, so availability alerts may stay quiet",
+			Fix:     "• check `gregale logs <slug>` for the crash at startup (missing secret, bad config, failed migration)\n• if the last deploy introduced it, roll back with `gregale rollback <slug>`\n• an app killed for memory while starting also fails to boot; if `oom_kills` fires too, raise the app's RAM",
+			DocsURL: "/docs/alerts#boot-and-job-failures",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("every wake that cannot start an instance records a failed boot with its reason; the app recorded %.0f within the rolling 15-minute window, at or past the threshold of 3", observed),
+				"• check `gregale logs <slug>` for the crash at startup (missing secret, bad config, failed migration)\n• if the last deploy introduced it, roll back with `gregale rollback <slug>`\n• an app killed for memory while starting also fails to boot; if `oom_kills` fires too, raise the app's RAM"
+		},
+	},
+	"cron_missed": {
+		Explanation: Explanation{
+			Title:   "A cron stopped succeeding",
+			Hint:    "a cron of this app has not succeeded for 3 or more of its scheduled times",
+			Why:     "each scheduled time of an enabled cron should end in a successful run; one cron of this app reached 3 or more scheduled times since its last success. Its runs may be failing, or not starting at all: Gregale pauses a cron whose runs keep failing, and holds crons while the app has no live deployment",
+			Fix:     "• `gregale cron status` shows whether the cron is paused and why\n• `gregale cron runs <cron-id>` lists its recent runs and their errors\n• a cron paused after failing runs resumes when you update it or deploy",
+			DocsURL: "/docs/alerts#missed-cron-runs",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("each scheduled time of an enabled cron should end in a successful run; one cron of this app has gone %.0f scheduled times without one, at or past the threshold of 3. Its runs may be failing, or not starting at all", observed),
+				"• `gregale cron status` shows whether the cron is paused and why\n• `gregale cron runs <cron-id>` lists its recent runs and their errors\n• a cron paused after failing runs resumes when you update it or deploy"
+		},
+	},
+	"job_failures": {
+		Explanation: Explanation{
+			Title:   "Job runs are failing",
+			Hint:    "a job run in this account finished failed or dead-lettered in the last hour",
+			Why:     "each job run records its final status; at least one run of a job in this account finished failed or dead-lettered within the rolling 1-hour window. The alert counts every job in the account, not only jobs related to this app",
+			Fix:     "• `gregale job runs <job>` lists recent runs and their status\n• `gregale job logs <job> <run> <task>` shows why a task failed\n• retry a run with `gregale job retry <job> <run> <task>` once the cause is fixed",
+			DocsURL: "/docs/alerts#boot-and-job-failures",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			runs := "job runs"
+			if observed == 1 {
+				runs = "job run"
+			}
+			return fmt.Sprintf("each job run records its final status; %.0f %s in this account finished failed or dead-lettered within the rolling 1-hour window", observed, runs),
+				"• `gregale job runs <job>` lists recent runs and their status\n• `gregale job logs <job> <run> <task>` shows why a task failed\n• retry a run with `gregale job retry <job> <run> <task>` once the cause is fixed"
+		},
+	},
+	"cache_reset": {
+		Explanation: Explanation{
+			Title:   "Cache restarted empty",
+			Hint:    "the cache came back without its data in the last hour",
+			Why:     "the gateway samples the cache's server id while apps use it; the id changed on the same deployment within the rolling 1-hour window, so the cache started fresh instead of resuming from its snapshot and every key was lost. A resize or update starts a new deployment and does not count",
+			Fix:     "• treat the cache as disposable: apps must rebuild keys on a miss\n• `gregale redis get <name>` shows uptime and memory; a cache that keeps resetting near its memory limit may be killed for memory, so raise `--memory` with `gregale redis resize`",
+			DocsURL: "/docs/redis#usage-and-alerts",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			times := "times"
+			if observed == 1 {
+				times = "time"
+			}
+			return fmt.Sprintf("the gateway samples the cache's server id while apps use it; it changed %.0f %s on the same deployment within the rolling 1-hour window, so the cache started empty", observed, times),
+				"• treat the cache as disposable: apps must rebuild keys on a miss\n• `gregale redis get <name>` shows uptime and memory; a cache that keeps resetting near its memory limit may be killed for memory, so raise `--memory` with `gregale redis resize`"
+		},
+	},
+	"cache_memory_high": {
+		Explanation: Explanation{
+			Title:   "Cache memory nearly full",
+			Hint:    "the cache used 90% or more of its memory in the last 15 minutes",
+			Why:     "the gateway samples the cache's memory while apps use it; a sample within the rolling 15-minute window reached 90% of maxmemory. Past the limit the cache evicts keys under its eviction policy, or refuses writes under noeviction",
+			Fix:     "• `gregale redis get <name>` shows memory used, keys and evictions\n• give keys a TTL so old ones expire\n• raise the limit with `gregale redis resize <name> --memory <MB>`",
+			DocsURL: "/docs/redis#usage-and-alerts",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("the gateway samples the cache's memory while apps use it; the highest sample within the rolling 15-minute window was %.1f%% of maxmemory, at or past the threshold of 90%%", observed),
+				"• `gregale redis get <name>` shows memory used, keys and evictions\n• give keys a TTL so old ones expire\n• raise the limit with `gregale redis resize <name> --memory <MB>`"
+		},
+	},
 	"cert_expiring_14d": {
 		Explanation: Explanation{
 			Title:   "TLS certificate expires within 14 days",
 			Hint:    "your custom-domain certificate will expire in less than 14 days",
 			Why:     "apid inspects the certificate on every custom-domain renewal scan; the notAfter timestamp is less than 14 days (1209600 seconds) away. Renewals normally run automatically via the cert engine (ADR-099) — this alert fires when auto-renew failed for 7+ days",
-			Fix:     "• check the renewal log: `gregale certs status <hostname>` shows the last attempt + ACME challenge outcome\n• if the ACME challenge is failing, the most common cause is a CAA record blocking issuance or a DNS propagation delay\n• if renewal is genuinely blocked, replace the cert manually (`gregale certs rotate <hostname>`)",
+			Fix:     "• check the certificate: `gregale domain status <hostname>` shows its Ready, Verified and CertificateReady conditions\n• if the ACME challenge is failing, the most common cause is a CAA record blocking issuance or a DNS propagation delay\n• if renewal is genuinely blocked, `gregale domain doctor <hostname>` names the failing check; fix it and run `gregale domain verify <hostname> --wait`",
 			DocsURL: "/docs/runbooks/FaasTLSCertExpiryPage",
 		},
 		Observed: func(observed float64) (why, fix string) {
 			days := observed / 86400
 			return fmt.Sprintf("apid inspected the certificate and the notAfter timestamp is %.0f seconds (%.1f days) away, under the 14-day threshold", observed, days),
-				fmt.Sprintf("• check the renewal log: `gregale certs status <hostname>` shows the last attempt + ACME challenge outcome (cert has %.1f days left)\n• if the ACME challenge is failing, the most common cause is a CAA record blocking issuance or a DNS propagation delay\n• if renewal is genuinely blocked, replace the cert manually (`gregale certs rotate <hostname>`)", days)
+				fmt.Sprintf("• check the certificate: `gregale domain status <hostname>` shows its Ready, Verified and CertificateReady conditions (cert has %.1f days left)\n• if the ACME challenge is failing, the most common cause is a CAA record blocking issuance or a DNS propagation delay\n• if renewal is genuinely blocked, `gregale domain doctor <hostname>` names the failing check; fix it and run `gregale domain verify <hostname> --wait`", days)
 		},
 	},
 	"queue_backlog_growing": {

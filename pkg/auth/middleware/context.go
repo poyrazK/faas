@@ -120,6 +120,11 @@ func principalFrom(r *http.Request) (principal, bool) {
 // Unexported — only RequireSession stamps; only principalFrom +
 // AccountFromContext read.
 func withPrincipal(ctx context.Context, p principal) context.Context {
+	if p.Key != nil {
+		// An organization-owned key acts with its own role in the store's
+		// membership and access checks (ADR-20261129100000).
+		ctx = state.WithOrgKeyPrincipal(ctx, *p.Key)
+	}
 	return context.WithValue(ctx, principalCtxKey, p)
 }
 
@@ -224,7 +229,13 @@ func WithSession(ctx context.Context, sess state.Session) context.Context {
 // RequireSession's cookie branch. ok=false means the request
 // didn't authenticate via cookie (bearer-key paths).
 func SessionFromContext(r *http.Request) (*state.Session, bool) {
-	v := r.Context().Value(sessionCtxKey{})
+	return SessionFromCtx(r.Context())
+}
+
+// SessionFromCtx is SessionFromContext for code that holds only the
+// request's context.
+func SessionFromCtx(ctx context.Context) (*state.Session, bool) {
+	v := ctx.Value(sessionCtxKey{})
 	if v == nil {
 		return nil, false
 	}

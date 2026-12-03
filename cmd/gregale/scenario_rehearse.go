@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -42,14 +43,18 @@ type testRehearsalIdentity struct {
 
 type testRehearsalReport struct {
 	testRehearsalIdentity
-	StartedAt     time.Time            `json:"started_at"`
-	FinishedAt    time.Time            `json:"finished_at"`
-	BaselineRuns  []testRunReceipt     `json:"baseline_runs"`
-	CandidateRuns []testRunReceipt     `json:"candidate_runs"`
-	Comparison    testReportComparison `json:"comparison"`
+	EfficiencyControl *testEfficiencyControl `json:"efficiency_control,omitempty"`
+	StartedAt         time.Time              `json:"started_at"`
+	FinishedAt        time.Time              `json:"finished_at"`
+	BaselineRuns      []testRunReceipt       `json:"baseline_runs"`
+	CandidateRuns     []testRunReceipt       `json:"candidate_runs"`
+	Comparison        testReportComparison   `json:"comparison"`
 }
 
 type testRehearsalOptions struct {
+	Efficiency                                bool
+	EfficiencyIdleGap                         time.Duration
+	EfficiencyComputeBudget                   *float64
 	Repo, Base, Candidate, Manifest, Scenario string
 	Engine, Profile                           string
 	Repeat, MaxWorkloadMinutes                int
@@ -78,6 +83,9 @@ func cmdTestRehearse(args []string) int {
 	fs.IntVar(&o.Repeat, "repeat", 1, "fresh runs per revision and profile (1..20)")
 	fs.IntVar(&o.MaxWorkloadMinutes, "max-workload-minutes", 0, "required total real-vm workload-minute limit across both revisions")
 	fs.BoolVar(&o.Validate, "validate", false, "materialize and validate both revisions without executing code")
+	fs.BoolVar(&o.Efficiency, "efficiency", false, "measure steady and burst HTTP efficiency on both pinned revisions")
+	fs.DurationVar(&o.EfficiencyIdleGap, "efficiency-idle-gap", 75*time.Second, "idle time between the two bursts")
+	budget := fs.Float64("efficiency-compute-budget", 0, "advisory compute increase budget in percent, with same-build calibration")
 	fs.StringVar(&o.Report, "report", "", "combined JSON receipt; output must be a new file")
 	fs.StringVar(&o.HTML, "html", "", "standalone comparison HTML; output must be a new file")
 	fs.StringVar(&o.Markdown, "markdown", "", "comparison Markdown; output must be a new file")
@@ -88,7 +96,17 @@ func cmdTestRehearse(args []string) int {
 		return printErr("Invalid rehearsal", errors.New("rehearse accepts flags only; pass --base, --candidate, and --scenario"))
 	}
 	profileSet := false
-	fs.Visit(func(f *flag.Flag) { profileSet = profileSet || f.Name == "profile" })
+	idleGapSet := false
+	fs.Visit(func(f *flag.Flag) {
+		profileSet = profileSet || f.Name == "profile"
+		idleGapSet = idleGapSet || f.Name == "efficiency-idle-gap"
+		if f.Name == "efficiency-compute-budget" {
+			o.EfficiencyComputeBudget = budget
+		}
+	})
+	if idleGapSet && !o.Efficiency {
+		return printErr("Invalid rehearsal", errors.New("--efficiency-idle-gap requires --efficiency"))
+	}
 	if err := validateTestRehearsalOptions(o, profileSet); err != nil {
 		return printErr("Invalid rehearsal", err)
 	}
@@ -117,19 +135,22 @@ func cmdTestRehearse(args []string) int {
 		return printErr("Invalid rehearsal output", err)
 	}
 	if local := testRehearsalLocalExecution(session.scenario, o.Engine); local != "" {
-		_, _ = fmt.Fprintf(osStderr, "Warning: %s, inside each checked-out revision and with your environment (FAAS_TOKEN removed). Rehearse only revisions you trust.\n", local)
+		_, _ = fmt.Fprintf(osStderr, "Warning: %s, inside each checked-out revision and with your environment (GREGALE_TOKEN and FAAS_TOKEN removed). Rehearse only revisions you trust.\n", local)
 	}
 	report := runTestRehearsal(ctx, client, session, o)
-	if err := saveTestRehearsalReport(o, report); err != nil {
-		return printErr("Could not save rehearsal", err)
-	}
+	outputErr := saveTestRehearsalReport(o, report)
 	if jsonOutput {
-		if code := rehearsalJSONResult(report); code != 0 {
-			return code
+		if err := writeJSON(report); err != nil {
+			outputErr = errors.Join(outputErr, fmt.Errorf("JSON stdout: %w", err))
 		}
 	} else {
 		printTestReportComparison(osStdout, report.Comparison)
-		_, _ = fmt.Fprintf(osStdout, "Rehearsal: %s · combined receipt: %s\n", report.Status, o.Report)
+		if outputErr == nil {
+			_, _ = fmt.Fprintf(osStdout, "Rehearsal: %s · combined receipt: %s\n", report.Status, o.Report)
+		}
+	}
+	if outputErr != nil {
+		return printErr("Could not save rehearsal", &exitErr{msg: outputErr.Error(), code: 1})
 	}
 	if report.Status != "passed" {
 		return 1
@@ -162,6 +183,17 @@ func validateTestRehearsalOptions(o testRehearsalOptions, profileSet bool) error
 	}
 	if o.Engine == "real-vm" && o.MaxWorkloadMinutes <= 0 {
 		return errors.New("real-vm rehearsals require --max-workload-minutes for both revisions together")
+	}
+	if o.Efficiency && (o.Engine != "real-vm" || o.Profile != "warm" || o.EfficiencyIdleGap < 5*time.Second || o.EfficiencyIdleGap > 3*time.Minute) {
+		return errors.New("--efficiency requires the real-vm warm profile and an idle gap between 5s and 3m")
+	}
+	if budget := o.EfficiencyComputeBudget; budget != nil {
+		if !o.Efficiency || o.Repeat < testEfficiencyMinimumPairs {
+			return fmt.Errorf("--efficiency-compute-budget requires --efficiency and at least %d repeats", testEfficiencyMinimumPairs)
+		}
+		if *budget < 0 || math.IsNaN(*budget) || math.IsInf(*budget, 0) {
+			return errors.New("--efficiency-compute-budget must be a finite, nonnegative percentage")
+		}
 	}
 	if o.Validate && (o.Report != "" || o.HTML != "" || o.Markdown != "") {
 		return errors.New("--validate does not execute scenarios or write reports")
@@ -232,12 +264,7 @@ func runTestRehearsal(ctx context.Context, client *Client, session *testRehearsa
 		}
 		return receipt
 	}
-	for attempt := 1; attempt <= o.Repeat; attempt++ {
-		for _, profile := range profiles {
-			report.BaselineRuns = append(report.BaselineRuns, run(0, profile, attempt))
-			report.CandidateRuns = append(report.CandidateRuns, run(1, profile, attempt))
-		}
-	}
+	runTestRehearsalTrials(&report, o, profiles, run)
 	// Remove all extracted application and trusted input files before deciding
 	// success. Hosted resources have already gone through each runner's cleanup.
 	if err := os.RemoveAll(session.root); err != nil {
@@ -268,8 +295,47 @@ func runTestRehearsal(ctx context.Context, client *Client, session *testRehearsa
 	if report.Status == "" || report.CleanupError != "" || err != nil {
 		report.Status = "inconclusive"
 	}
+	if o.Efficiency {
+		report.Comparison.Efficiency = compareTestEfficiency(report.BaselineRuns, report.CandidateRuns)
+		for _, comparison := range report.Comparison.Efficiency {
+			if comparison.Status != "available" && report.Status == "passed" {
+				report.Status = "inconclusive"
+				break
+			}
+		}
+	}
+	if control := report.EfficiencyControl; control != nil {
+		controlPairs := compareTestEfficiency(control.FirstRuns, control.SecondRuns)
+		report.Comparison.EfficiencyRegression = compareTestEfficiencyRegression(
+			controlPairs, report.Comparison.Efficiency, *o.EfficiencyComputeBudget, o.Repeat,
+		)
+	}
 	report.Comparison.Rehearsal = &report.testRehearsalIdentity
 	return report
+}
+
+func runTestRehearsalTrials(report *testRehearsalReport, o testRehearsalOptions, profiles []string, run func(int, string, int) testRunReceipt) {
+	if o.EfficiencyComputeBudget != nil {
+		report.EfficiencyControl = &testEfficiencyControl{}
+		for attempt := 1; attempt <= o.Repeat; attempt++ {
+			report.EfficiencyControl.FirstRuns = append(report.EfficiencyControl.FirstRuns, run(0, o.Profile, attempt))
+			report.EfficiencyControl.SecondRuns = append(report.EfficiencyControl.SecondRuns, run(0, o.Profile, attempt))
+		}
+	}
+	for attempt := 1; attempt <= o.Repeat; attempt++ {
+		for _, profile := range profiles {
+			var baseline, candidate testRunReceipt
+			if o.Efficiency && attempt%2 == 0 {
+				candidate = run(1, profile, attempt)
+				baseline = run(0, profile, attempt)
+			} else {
+				baseline = run(0, profile, attempt)
+				candidate = run(1, profile, attempt)
+			}
+			report.BaselineRuns = append(report.BaselineRuns, baseline)
+			report.CandidateRuns = append(report.CandidateRuns, candidate)
+		}
+	}
 }
 
 func (s *testRehearsalSession) run(ctx context.Context, client *Client, o testRehearsalOptions, side int, profile string, attempt int) (receipt testRunReceipt) {
@@ -320,27 +386,22 @@ func (s *testRehearsalSession) run(ctx context.Context, client *Client, o testRe
 		return receipt
 	}
 	p := &testPreparedScenario{Name: o.Scenario, Scenario: s.scenario, ManifestDir: manifestDir, Engine: o.Engine}
+	if o.Efficiency {
+		p.Scenario.efficiencyIdleGap = o.EfficiencyIdleGap
+	}
 	receipt = executeTestRunPlan(ctx, client, testRunPlan{Prepared: p, Profile: profile, Attempt: attempt})
 	return receipt
 }
 
 func saveTestRehearsalReport(o testRehearsalOptions, report testRehearsalReport) error {
 	body, err := json.MarshalIndent(report, "", "  ")
+	if err == nil {
+		err = os.WriteFile(o.Report, append(body, '\n'), 0o600)
+	}
 	if err != nil {
-		return err
+		err = fmt.Errorf("JSON report: %w", err)
 	}
-	if err := os.WriteFile(o.Report, append(body, '\n'), 0o600); err != nil {
-		return err
-	}
-	if o.HTML != "" {
-		if err := writeTestComparisonHTML(o.HTML, report.Comparison); err != nil {
-			return err
-		}
-	}
-	if o.Markdown != "" {
-		return writeTestComparisonMarkdown(o.Markdown, report.Comparison)
-	}
-	return nil
+	return errors.Join(err, writeTestComparisonReports(report.Comparison, o.HTML, o.Markdown, ""))
 }
 
 func prepareTestRehearsal(ctx context.Context, o testRehearsalOptions) (*testRehearsalSession, error) {

@@ -59,7 +59,7 @@ func TestRecoveryNextActionResumesOrGathersEvidence(t *testing.T) {
 				t.Fatalf("unsafe wait recovery: %+v", waiting)
 			}
 			failure := main.FailedDeploymentRecovery("sample-app", api.DeploymentResponse{ID: "failed-id", Status: "failed"})
-			if failure.ResumeCommand != "" || !strings.Contains(failure.NextCommand, "logs sample-app --deployment failed-id --explain") {
+			if failure.ResumeCommand != "" || !strings.HasSuffix(failure.NextCommand, "logs sample-app --deployment failed-id") {
 				t.Fatalf("wrong failed-build recovery: %+v", failure)
 			}
 			unknown := main.NewDeployRecovery("submit", "sample-app", "", "retry-id", 0, false)
@@ -158,7 +158,7 @@ func TestSavedScalePlanRetainsVersionOneFields(t *testing.T) {
 	_, restore := main.CaptureStdout(t)
 	defer restore()
 	ram := 256
-	if code := main.CmdAppScalePlan(client, main.EnvironmentAppClient{Client: client}, "sample-app", "", api.UpdateAppRequest{RAMMB: &ram}, path, nil); code != 0 {
+	if code := main.CmdAppScalePlan(client, main.EnvironmentAppClient{Client: client}, "sample-app", "", api.UpdateAppRequest{RAMMB: &ram}, path, nil, 0); code != 0 {
 		t.Fatalf("save scale plan exit=%d", code)
 	}
 	body, err := os.ReadFile(path)

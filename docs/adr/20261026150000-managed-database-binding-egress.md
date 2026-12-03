@@ -61,3 +61,66 @@ resolver, which tells vmmd the answered addresses before replying.
   is not reused.
 - Unit tests cover rendering, vmmd admission and seeding, the RPC, the
   resolver index and the sink; the namespace rule still needs a metal run.
+
+## Amendment 2026-11-10: booting guests
+
+A guest's workload runs before vmmd publishes the instance (a cold boot waits
+for readiness and characterization), but the grant above needed a live owner.
+A connection made at boot got its DNS answer and then timed out at the egress
+gate: a Data API reached its database 16 s late or crash-looped (prod test
+2026-11-09). The same held for ADR-373 resolved egress.
+
+vmmd now registers each booting guest's network owner once its namespace
+exists (`pkg/fcvm/booting_egress.go`). It resolves as the identity the wake
+fixed, under the same exclusions as a live slot (qualification, execution,
+paused, builder, job), receives resolved and database grants, and hands them
+and its network generation to the published instance, so an answer captured
+during boot still applies after publication. Teardown drops it. Service calls
+are unchanged: they still require the caller's `running` instance row, and a
+booting managed probe resolves without its app-task flag, so its task lease
+cannot authenticate service calls before publication.
+
+## Amendment 2026-11-10 (2): booting guests make service calls
+
+Requiring a `running` row left service calls and service-alias lookups made
+at boot without a caller: an instance's row is `cold_booting` or `waking`, and
+carries no host address, until readiness passes. A readiness check that asks
+a sibling service failed the deployment, and a cold-boot wake of such an app
+failed the same way. gatewayd-internal now attributes such a caller when vmmd owns the
+address for a booting app guest and no serving row claims it: it reads the
+instance by the id vmmd reported and requires that row to be `cold_booting`
+or `waking` and to name the same app and deployment on this node
+(`bootingServiceCaller`, `cmd/gatewayd-internal/service_proxy_live_identity.go`).
+A serving row for the address still decides, a booting app task still has
+no service identity, and any mismatch answers none.
+Validation: `TestBootingServiceCallerRequiresMatchingBootingRow`.
+
+## Amendment 2026-12-01: service DNS names booting callers
+
+The amendment above let a booting guest call a service, but service-address
+DNS (ADR-576) still required the caller's `running` row. A booting app that
+opened a managed cache or TCP service at startup got the bridge address,
+and the bridge resets every port but the HTTP mesh: `redis://<cache>.svc.gregale`
+failed until the app was published, so an app that awaits its cache before
+listening never passed readiness (found deploying a multi-service compose
+project).
+
+When no serving row claims the source address, service DNS now asks vmmd for
+the booting owner and applies the same row checks (`bootingInstance`, shared
+with `bootingServiceCaller`). The readiness gate uses the row's `started_at`,
+which schedd stamps when it creates the row, before vmmd builds the
+namespace. A serving row still decides, app tasks and job tasks still get no
+booting identity, and an older vmmd or any error keeps the bridge answer.
+Validation: `TestServiceAddressLookupAnswersBootingCaller`.
+
+## Amendment 2026-12-01 (2): attach no longer widens the app's ports
+
+Item 4 kept `postgres attach` (and `databases:` in gregale.yaml) adding 5432
+to `apps.egress_ports` on plans that allow it. That opened the port toward
+every host, although the binding already opens it toward its own database on
+every plan (prod hunt r95). Attach and manifest bindings now leave
+`apps.egress_ports` alone and say the binding carries the port; an owner who
+wants 5432 toward other hosts adds it with `gregale app egress-ports add`.
+`data-api create` and `auth init` still set it on the single-purpose apps they
+create. Validation: `TestAnnouncePostgresEgressLeavesPortsAlone`,
+`TestDeployManifestPostgresBindingsLeavesEgressPortsAlone`.

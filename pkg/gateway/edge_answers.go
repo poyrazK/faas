@@ -9,7 +9,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
-	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 // EdgeAnswerKind is the bounded label vocabulary for gateway answers that do
@@ -68,6 +67,8 @@ func (h *Handler) markHealthFailure(appID string, err error) {
 	reason := "wake_failed"
 	if prob := api.AsProblem(err); prob != nil && prob.Code != "" {
 		reason = prob.Code
+	} else if errors.Is(err, ErrAppNotPlaced) {
+		reason = api.CodeNoLiveDeployment
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		reason = "wake_timeout"
 	} else if errors.Is(err, context.Canceled) {
@@ -135,6 +136,13 @@ func (c *edgeHeadHeaderCache) put(appID string, header http.Header) {
 	if c == nil || appID == "" || len(header) == 0 {
 		return
 	}
+	// Every successful live response lands here, and an app's responses
+	// almost always carry the same shareable headers: skip the copy (a new
+	// map and a slice per header) when the cached entry already holds
+	// exactly what this response would store.
+	if c.holds(appID, header) {
+		return
+	}
 	copyHeader := make(http.Header)
 	totalBytes := 0
 	for key, values := range header {
@@ -164,6 +172,37 @@ func (c *edgeHeadHeaderCache) put(appID string, header http.Header) {
 	}
 	c.entries[appID] = copyHeader
 	c.mu.Unlock()
+}
+
+// holds reports whether the entry for appID equals what put would store for
+// header. It answers false whenever a value would be dropped by put's size
+// caps (which depend on map order), so put then builds the entry as before.
+func (c *edgeHeadHeaderCache) holds(appID string, header http.Header) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	existing, ok := c.entries[appID]
+	if !ok {
+		return false
+	}
+	keys, totalBytes := 0, 0
+	for key, values := range header {
+		canonical := http.CanonicalHeaderKey(key)
+		if !edgeHeadHeaderAllowed(canonical) || len(values) == 0 {
+			continue
+		}
+		cached := existing[canonical]
+		if len(cached) != len(values) {
+			return false
+		}
+		for i, value := range values {
+			if len(value) > 8*1024 || totalBytes+len(value) > edgeHeadHeaderMaxBytes || cached[i] != value {
+				return false
+			}
+			totalBytes += len(value)
+		}
+		keys++
+	}
+	return keys == len(existing)
 }
 
 func (c *edgeHeadHeaderCache) get(appID string) (http.Header, bool) {
@@ -204,9 +243,9 @@ func isPerRequestPlatformHeader(key string) bool {
 	return api.HasLowerPrefix(strings.TrimSpace(key), "x-faas-")
 }
 
-// serveEdgeAnswer handles the three M1 paths after host resolution and before
-// any auth, limiter, or wake work. It returns true when the request is fully
-// answered at the gateway. Static answers intentionally use the normal
+// serveEdgeAnswer answers /favicon.ico and /robots.txt after host resolution
+// and before any auth, limiter, or wake work. It returns true when the request
+// is fully answered at the gateway. Static answers intentionally use the normal
 // request observation funnel so they remain visible as requests while never
 // creating an instance transition or usage row.
 func (h *Handler) serveEdgeAnswer(w http.ResponseWriter, r *http.Request, app App) bool {
@@ -215,44 +254,7 @@ func (h *Handler) serveEdgeAnswer(w http.ResponseWriter, r *http.Request, app Ap
 	}
 	// The generic handler starts with "hot" so early auth and policy exits
 	// expose a bounded wake value. Edge answers do not consult a VM at all.
-	w.Header().Del(wire.WakeHeader)
-
-	if r.URL.Path == normalizeHealthPath(app.HealthPath) && !app.HealthPathWakes && !h.authorizedDeploymentSmoke(r, app) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			return false
-		}
-		snapshot := h.healthSnapshotFor(r.Context(), app)
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Faas-Health-Source", "edge")
-		if snapshot.ready {
-			w.Header().Set("Content-Type", "application/json")
-			body := `{"status":"ok","source":"edge"}`
-			w.Header().Set("Content-Length", itoa(uint64(len(body))))
-			w.WriteHeader(http.StatusOK)
-			if r.Method == http.MethodGet {
-				_, _ = w.Write([]byte(body))
-			}
-			if h.metrics != nil {
-				h.metrics.ObserveHealthEdgeAnswered(app.ID, "healthy")
-			}
-			return true
-		}
-		reason := snapshot.reason
-		if reason == "" {
-			reason = "unknown"
-		}
-		w.Header().Set("X-Faas-Health-Reason", reason)
-		if r.Method == http.MethodHead {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		} else {
-			api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable,
-				api.CodeAppHealthUnavailable, "App health is unavailable", "last wake status: "+reason))
-		}
-		if h.metrics != nil {
-			h.metrics.ObserveHealthEdgeAnswered(app.ID, "unhealthy")
-		}
-		return true
-	}
+	w.Header().Del(canonicalWakeHeader)
 
 	switch r.URL.Path {
 	case "/favicon.ico":
@@ -295,34 +297,100 @@ func (h *Handler) serveEdgeAnswer(w http.ResponseWriter, r *http.Request, app Ap
 		h.observeEdgeAnswer(w, r, app, EdgeAnswerRobots)
 		return true
 
-	case "/":
-		if r.Method != http.MethodHead || app.HeadWakes || h.headWakes {
-			return false
-		}
-		// The cached headers come from a live response to a client the
-		// app's public access gate admitted, and this answer runs before
-		// that gate: an IP-allowlisted or credential-gated app replayed them,
-		// with a 200, to clients the gate refuses. Its HEAD takes the gate.
-		if mode := app.PublicAuth.Mode; mode != "" && mode != publicAuthModeOpen {
-			return false
-		}
-		if h.backend.HealthyCount(app.ID) != 0 {
-			return false
-		}
-		if headers, ok := h.headHeaders.get(app.ID); ok {
-			for key, values := range headers {
-				for _, value := range values {
-					w.Header().Add(key, value)
-				}
-			}
-			w.WriteHeader(http.StatusOK)
-		} else {
-			w.WriteHeader(http.StatusNoContent)
-		}
-		h.observeEdgeAnswer(w, r, app, EdgeAnswerHead)
-		return true
 	}
 	return false
+}
+
+// edgeHealthPath reports whether path is the app's health path and the
+// gateway, not the app, answers it.
+func (h *Handler) edgeHealthPath(r *http.Request, app App, path string) bool {
+	return path == normalizeHealthPath(app.HealthPath) && !app.HealthPathWakes && !h.authorizedDeploymentSmoke(r, app)
+}
+
+// answersHealthAtEdge reports whether serveGatedEdgeAnswer will answer this
+// request from the gateway without a VM.
+func (h *Handler) answersHealthAtEdge(r *http.Request, app App, path string) bool {
+	if h == nil || r == nil || hasDevBridgeScope(r.Context()) {
+		return false
+	}
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && h.edgeHealthPath(r, app, path)
+}
+
+// serveGatedEdgeAnswer answers the app's health path and a parked app's
+// HEAD / without a VM. It runs after the edge access gates (ip, geo, jwt,
+// maintenance, challenge, penalty box) and before rate limits and wake
+// (ADR-091 amendment 2026-11-04, round 12): it ran before them, so a client
+// those rules refuse got a 200 or 204 and the last wake failure reason. path
+// is the path the client asked for, before any rewrite.
+func (h *Handler) serveGatedEdgeAnswer(w http.ResponseWriter, r *http.Request, app App, path string) bool {
+	if h == nil || r == nil || hasDevBridgeScope(r.Context()) {
+		return false
+	}
+	if h.edgeHealthPath(r, app, path) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			return false
+		}
+		snapshot := h.healthSnapshotFor(r.Context(), app)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Faas-Health-Source", "edge")
+		if snapshot.ready {
+			w.Header().Set("Content-Type", "application/json")
+			body := `{"status":"ok","source":"edge"}`
+			w.Header().Set("Content-Length", itoa(uint64(len(body))))
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(body))
+			}
+			if h.metrics != nil {
+				h.metrics.ObserveHealthEdgeAnswered(app.ID, "healthy")
+			}
+			return true
+		}
+		reason := snapshot.reason
+		if reason == "" {
+			reason = "unknown"
+		}
+		w.Header().Set("X-Faas-Health-Reason", reason)
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		} else {
+			api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable,
+				api.CodeAppHealthUnavailable, "App health is unavailable", "last wake status: "+reason))
+		}
+		if h.metrics != nil {
+			h.metrics.ObserveHealthEdgeAnswered(app.ID, "unhealthy")
+		}
+		return true
+	}
+
+	if path != "/" {
+		return false
+	}
+	if r.Method != http.MethodHead || app.HeadWakes || h.headWakes {
+		return false
+	}
+	// The cached headers come from a live response to a client the
+	// app's public access gate admitted, and this answer runs before
+	// that gate: an IP-allowlisted or credential-gated app replayed them,
+	// with a 200, to clients the gate refuses. Its HEAD takes the gate.
+	if mode := app.PublicAuth.Mode; mode != "" && mode != publicAuthModeOpen {
+		return false
+	}
+	if h.backend.HealthyCount(app.ID) != 0 {
+		return false
+	}
+	if headers, ok := h.headHeaders.get(app.ID); ok {
+		for key, values := range headers {
+			for _, value := range values {
+				w.Header().Add(key, value)
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
+	h.observeEdgeAnswer(w, r, app, EdgeAnswerHead)
+	return true
 }
 
 func (h *Handler) observeEdgeAnswer(w http.ResponseWriter, r *http.Request, app App, kind EdgeAnswerKind) {

@@ -27,6 +27,9 @@ func (m *MemStore) secretRekeyDocumentsLocked() []SecretRekeyDocument {
 	for _, p := range m.projectEnvironmentSecrets {
 		add("project", p.AccountID+"/"+p.ProjectID+"/"+p.EnvironmentSlug+"/"+p.Key, []projectSecretRekeyRow{projectSecretRekeyRowOf(p)})
 	}
+	for _, v := range m.secretGroupValues {
+		add("group", v.AccountID+"/"+v.GroupID+"/"+v.Key, []projectSecretRekeyRow{secretGroupRekeyRowOf(v)})
+	}
 	for id, rows := range m.releaseSecretPins {
 		add("deployment", id, rows)
 	}
@@ -107,6 +110,15 @@ func (m *MemStore) CompareAndSwapSecretRekeyDocument(_ context.Context, before S
 		p := m.projectEnvironmentSecrets[id]
 		p.Kid, p.Ciphertext = rows[0].Kid, append([]byte(nil), rows[0].Ciphertext...)
 		m.projectEnvironmentSecrets[id] = p
+	case "group":
+		var rows []projectSecretRekeyRow
+		if len(parts) != 3 || json.Unmarshal(after, &rows) != nil || len(rows) != 1 {
+			return ErrInvalidArgument
+		}
+		id := secretGroupValueKey(parts[1], parts[2])
+		v := m.secretGroupValues[id]
+		v.Kid, v.Ciphertext = rows[0].Kid, append([]byte(nil), rows[0].Ciphertext...)
+		m.secretGroupValues[id] = v
 	case "bundle":
 		if len(parts) != 2 {
 			return ErrInvalidArgument
@@ -154,7 +166,7 @@ func (m *MemStore) secretEncryptionKeyUsageLocked(kid string) (SecretEncryptionK
 			continue
 		}
 		switch d.Kind {
-		case "app", "project":
+		case "app", "project", "group":
 			usage.LiveSecrets++
 		case "bundle":
 			usage.StagedBundles++

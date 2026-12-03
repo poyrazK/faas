@@ -535,6 +535,18 @@ func (d *Drain) tickExclusiveOperations(ctx context.Context) {
 	}
 }
 
+func deferOrFailExclusiveLookup(ctx context.Context, owners state.ExclusiveWorkStore, op state.ExclusiveOperation, err error, reason string) string {
+	if ctx.Err() != nil {
+		return "retry"
+	}
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrInvalidArgument) || errors.Is(err, state.ErrConflict) {
+		_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, reason)
+		return "failed"
+	}
+	_ = owners.DeferPendingExclusiveOperation(ctx, op.AccountID, op.ID, reason)
+	return "retry"
+}
+
 func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.ExclusiveWorkStore, op state.ExclusiveOperation) {
 	dispatchOutcome := "failed"
 	defer func() {
@@ -566,7 +578,7 @@ func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.Exc
 	}
 	app, err := d.store.AppByID(ctx, op.AppID)
 	if err != nil {
-		_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, "application is unavailable")
+		dispatchOutcome = deferOrFailExclusiveLookup(ctx, owners, op, err, "application is unavailable")
 		return
 	}
 	scope := state.DefaultEnvScope
@@ -582,7 +594,11 @@ func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.Exc
 			return
 		}
 		env, e := environments.ProjectEnvironmentByID(ctx, op.Policy.EnvironmentID)
-		if e != nil || env.AccountID != op.AccountID || env.ProjectID != app.ProjectID {
+		if e != nil {
+			dispatchOutcome = deferOrFailExclusiveLookup(ctx, owners, op, e, "environment is unavailable")
+			return
+		}
+		if env.AccountID != op.AccountID || env.ProjectID != app.ProjectID {
 			_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, "environment is unavailable")
 			return
 		}
@@ -603,7 +619,7 @@ func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.Exc
 	}
 	inv, version, err := state.ResolveInvocationVersion(ctx, d.store, inv)
 	if err != nil {
-		_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, "accepted deployment version is unavailable")
+		dispatchOutcome = deferOrFailExclusiveLookup(ctx, owners, op, err, "accepted deployment version is unavailable")
 		return
 	}
 	coordinated, err := d.engine.EnsureWakeForDeployment(ctx, op.AppID, version.DeploymentID, scope, TriggerInvocation)
@@ -819,9 +835,10 @@ func (d *Drain) dispatchOne(ctx context.Context, inv state.Invocation) {
 	if !d.engine.ownsApp(app) {
 		return
 	}
-	if d.cronRunOrphaned(ctx, inv) {
+	cronPath, cronStopped := d.cronRunTarget(ctx, inv)
+	if cronStopped {
 		if _, err := d.store.CancelPendingInvocation(ctx, inv.ID); err != nil && !errors.Is(err, state.ErrNotFound) {
-			d.log.Warn("drain: cancel a deleted cron's run", "inv", inv.ID, "err", err)
+			d.log.Warn("drain: cancel a removed or stopped cron's run", "inv", inv.ID, "err", err)
 		}
 		return
 	}
@@ -891,6 +908,14 @@ func (d *Drain) dispatchOne(ctx context.Context, inv state.Invocation) {
 			"inv", inv.ID, "app_id", inv.AppID)
 		return
 	}
+	// Maintenance mode answers every request 503 without a wake; queued,
+	// async and cron deliveries woke the app anyway (prod hunt r81). Hold
+	// them, without spending an attempt, until maintenance is turned off.
+	if app.MaintenanceMode {
+		_ = d.store.FailInvocation(ctx, inv.ID, "app in maintenance mode; delivery held", time.Duration(api.EdgeRuleMaintenanceRetryAfterSeconds)*time.Second, 0)
+		d.log.Debug("drain: app in maintenance; deferred", "inv", inv.ID, "app_id", inv.AppID)
+		return
+	}
 	// 3. Claim. An app whose invocations may run past 30 s holds a lease
 	// that outlasts the run; an expired lease would requeue the invocation
 	// while its handler still ran (ADR-1180). Its delivery runs in the
@@ -934,6 +959,9 @@ func (d *Drain) dispatchOne(ctx context.Context, inv state.Invocation) {
 	// Use the post-claim row for attempt-aware retry/dead-letter decisions.
 	// ClaimInvocation increments attempts atomically; keeping the pre-claim
 	// snapshot here would delay the terminal callback by one delivery cycle.
+	if cronPath != "" {
+		claimed.Path = cronPath
+	}
 	if timeout > api.AsyncInvocationTimeoutFloor {
 		go func() {
 			defer release()
@@ -984,6 +1012,9 @@ func (d *Drain) acquireLongDispatch(inv state.Invocation) (func(), bool) {
 // deliverClaimed wakes the app, delivers a claimed invocation and records
 // its outcome. timeout is how long the invocation may run (ADR-1180).
 func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeout time.Duration) {
+	if d.deadLetterAsyncLoop(ctx, inv) {
+		return
+	}
 	claimCtx, stopClaim := d.operationClaimContext(ctx, inv)
 	defer stopClaim()
 	if timeout > api.AsyncInvocationTimeoutFloor {
@@ -1024,7 +1055,7 @@ func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeou
 				retryAfter = 0
 			}
 			budget := d.invocationAttemptBudget(ctx, inv)
-			failErr := d.store.FailInvocation(ctx, inv.ID, "debug replay: "+err.Error(), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
+			failErr := d.store.FailInvocation(ctx, inv.ID, "debug replay: "+invocationErrorText(err), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
 			if failErr == nil && retryAfter == 0 {
 				d.emitDone(ctx, inv, state.InvocationFailed)
 			}
@@ -1183,19 +1214,22 @@ func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeou
 		}
 	}
 	if err != nil {
-		// Permanent invoke errors (4xx) terminal-fail; transient
-		// (network / 5xx) retry. The gateway is the source of
-		// truth — it knows whether the failure is recoverable.
+		// The gateway's verdict decides first: permanent invoke errors
+		// (the app's own 4xx or thrown handler) terminal-fail, transient
+		// ones (network, platform 5xx) retry. applicationFailure then
+		// retries or dead-letters the app's own failures on durable async
+		// sources so none ends as a plain, unreplayable failure.
 		retryAfter := d.invocationRetryDelay(ctx, inv)
 		if errors.Is(err, ErrPermanentInvoke) {
 			retryAfter = 0
 		}
+		retryAfter = asyncTimeoutRetryDelay(inv, err, retryAfter)
 		budget := d.invocationAttemptBudget(ctx, inv)
-		retryAfter, budget = d.eventDeliveryFailure(ctx, inv, err, retryAfter, budget)
+		retryAfter, budget = d.applicationFailure(ctx, inv, err, retryAfter, budget)
 		if errors.Is(err, ErrDispatchRefused) {
 			retryAfter, budget = cronPlatformRetry(inv, retryAfter, budget)
 		}
-		failErr := d.store.FailInvocation(ctx, inv.ID, "invoke: "+err.Error(), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
+		failErr := d.store.FailInvocation(ctx, inv.ID, "invoke: "+invocationErrorText(err), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
 		d.observeScheduledFailure(inv, retryAfter, budget, failErr, err)
 		if failErr == nil && retryAfter == 0 {
 			d.emitDone(ctx, inv, state.InvocationFailed)
@@ -1256,7 +1290,7 @@ func (d *Drain) settleCronWorkPolicyResponse(ctx context.Context, inv, response 
 	budget := 0
 	var message string
 	if dispatchErr != nil {
-		message = "invoke: " + dispatchErr.Error()
+		message = "invoke: " + invocationErrorText(dispatchErr)
 	} else {
 		message = fmt.Sprintf("scheduled outcome %q classified as %s", response.OutcomeCode, decision.Action)
 	}
@@ -1514,6 +1548,36 @@ func (d *Drain) invocationRetryDelay(ctx context.Context, inv state.Invocation) 
 	return time.Duration(d.retryAfterSeconds) * time.Second
 }
 
+// asyncTimeoutBackoff is the retry curve for an async invoke whose request
+// timed out: the app received it and may still be running it, so the flat
+// default delay started a second copy beside the first (prod 2026-11-15: a
+// 45 s job behind a 30 s request timeout ran 6 times, ~32 s apart).
+var asyncTimeoutBackoff = dispatch.RetryPolicy{BaseSeconds: 30, MaxSeconds: 900}
+
+// asyncTimeoutRetryDelay stretches the retry delay of a timed-out async
+// invoke without its own retry policy onto asyncTimeoutBackoff. Other
+// sources, explicit policies and terminal failures keep retryAfter.
+func asyncTimeoutRetryDelay(inv state.Invocation, err error, retryAfter time.Duration) time.Duration {
+	// apid stamps the plan's max_attempts on every async invocation, so only
+	// a declared delay curve counts as the caller's own policy. Checking the
+	// whole policy for Zero left this backoff dead on prod: a 45 s job behind
+	// a 30 s dispatch limit was retried 2/3/5/9/17 s after each timeout and
+	// never completed (2026-11-19).
+	if retryAfter <= 0 || inv.Source != state.InvocationAsyncInvoke || hasRetryDelayCurve(inv.RetryPolicy()) {
+		return retryAfter
+	}
+	if !errors.Is(err, ErrDispatchTimeout) && !errors.Is(err, context.DeadlineExceeded) {
+		return retryAfter
+	}
+	return max(retryAfter, asyncTimeoutBackoff.Backoff(inv.Attempts))
+}
+
+// hasRetryDelayCurve reports whether a retry policy declares its own delays;
+// max_attempts alone does not.
+func hasRetryDelayCurve(p dispatch.RetryPolicy) bool {
+	return p.BaseSeconds != 0 || p.MaxSeconds != 0 || p.JitterSeconds != 0
+}
+
 // cronPlatformRetry lets a plain HTTP cron run that Gregale refused before
 // the app received the request try again: the app has not seen it, so a
 // retry cannot repeat its side effects (ADR-20261026201726 amendment
@@ -1566,30 +1630,58 @@ func invocationRetryPolicy(inv state.Invocation, app *state.App) dispatch.RetryP
 // DeleteCron cancels its own runs, but a cron removed by a deploy's
 // gregale.yaml, a project apply or an app's deletion left its queued and
 // retrying runs to reach the app (crons audit 2026-11-02).
-func (d *Drain) cronRunOrphaned(ctx context.Context, inv state.Invocation) bool {
+//
+// cronRunTarget also stops a run whose cron is disabled or suspended, and
+// returns the cron's current path. Disabling a cron, or the suspension of an
+// app without a live deployment, left its queued runs (those the spend cap or
+// a budget held back, retries, manual runs) to reach the app, and a run
+// queued before a path change was delivered to the old path (crons audit
+// 2026-11-05). A read error other than not-found delivers the run as queued.
+func (d *Drain) cronRunTarget(ctx context.Context, inv state.Invocation) (path string, stopped bool) {
 	if inv.Source != state.InvocationCron {
-		return false
+		return "", false
 	}
 	if inv.CronID == nil {
-		return true
+		return "", true
 	}
-	_, err := d.store.CronByID(ctx, *inv.CronID)
-	return errors.Is(err, state.ErrNotFound)
+	c, err := d.store.CronByID(ctx, *inv.CronID)
+	if errors.Is(err, state.ErrNotFound) {
+		return "", true
+	}
+	if err != nil {
+		return "", false
+	}
+	if !c.Enabled || c.SuspendedReason != "" {
+		return "", true
+	}
+	return c.Path, false
 }
 
 // financialHoldDeferral is how far a row of an app held by its compute
 // budget moves back: out of the head of the walk, attempts untouched.
 const financialHoldDeferral = time.Minute
 
-// eventDeliveryFailure applies ADR-20261031100001 to a failed event
-// delivery. A handler that threw (the runner's 500) or asked to be retried
-// (408, 429) retries with the event backoff and is dead-lettered when its
-// attempts run out; any other 4xx is final but dead-lettered at once, so it
-// can be replayed after a fix. Every other invocation keeps the gateway's
-// verdict, as does a failure the app's code did not return.
-func (d *Drain) eventDeliveryFailure(ctx context.Context, inv state.Invocation, err error, retryAfter time.Duration, budget int) (time.Duration, int) {
+// applicationFailure applies ADR-20261031100001 to a failed event delivery
+// and, since its 2026-11-07 amendment, to every durable async source
+// (state.RetriesApplicationFailures): async invocations, async routes,
+// inbound webhooks, queue messages and delayed tasks. A handler that threw
+// (the runner's 500) or asked to be retried (408, 429) retries with the
+// invocation's backoff and is dead-lettered when its attempts run out; any
+// other 4xx is final but dead-lettered at once, so it can be replayed after a
+// fix. Before the amendment a thrown handler on those sources failed after
+// one attempt with no dead letter, and an inbound provider that had already
+// received 202 never sent the event again. Cron runs and exclusive operations
+// keep the gateway's verdict, as does a failure the app's code did not return.
+func (d *Drain) applicationFailure(ctx context.Context, inv state.Invocation, err error, retryAfter time.Duration, budget int) (time.Duration, int) {
+	if state.IsSyncInvoke(inv) && errors.Is(err, ErrAppAnswered) {
+		// A sync invoke's caller is answered with what the app returned, a
+		// 5xx included, so the row ends on it. Retrying an app's 502 ran up
+		// to 25 attempts after the CLI had given up, re-running the handler
+		// each time (Hunt 33 H33-30). Platform failures still retry.
+		return 0, budget
+	}
 	var appErr applicationStatusError
-	if !state.IsEventDelivery(inv) || !errors.As(err, &appErr) {
+	if !state.RetriesApplicationFailures(inv) || !errors.As(err, &appErr) {
 		return retryAfter, budget
 	}
 	delay := d.invocationRetryDelay(ctx, inv)

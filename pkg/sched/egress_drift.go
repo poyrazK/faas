@@ -187,11 +187,11 @@ func (e *EgressDriftSubscriber) reconcileAppCPULimit(ctx context.Context, appID 
 }
 
 func (e *EgressDriftSubscriber) applyCPULimitTarget(ctx context.Context, store state.AppCPUPolicyConvergenceStore, target state.AppCPUPolicyApplyTarget) {
-	var applyErr error
+	// An app instance runs its own CPU value; vmmd runs the default without a
+	// quota (ADR-20261109172421).
+	applyErr := errors.New("app CPU policy update is unsupported by routed VMM")
 	if router, ok := e.router.(appCPULimitPolicyRouter); ok {
 		applyErr = router.UpdateAppCPULimit(ctx, target.NodeID, target.AppID, target.Revision, target.CPUMillicores)
-	} else {
-		applyErr = errors.New("app CPU policy update is unsupported by routed VMM")
 	}
 	if err := store.RecordAppCPUPolicyApply(ctx, target.AppID, target.NodeID, target.Revision, applyErr); err != nil {
 		e.log.Warn("schedd: record app CPU policy apply failed", "app", target.AppID, "node", target.NodeID,
@@ -326,6 +326,7 @@ func (e *EgressDriftSubscriber) fanOut(ctx context.Context, appID, slug string) 
 			"app", appID, "slug", slug, "err", err)
 		return
 	}
+	app = app.WithAPISandboxEgress()
 	allowlist := app.EgressAllowlist
 
 	// ListInstancesForApp returns every row the app owns,

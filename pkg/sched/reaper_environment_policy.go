@@ -78,9 +78,15 @@ func (l *Loop) enrichReaperEnvironmentPolicies(ctx context.Context, apps []state
 				if policy.err == nil {
 					policy.scope = normalizedDeploymentScope(policy.deployment.Scope)
 				}
-				// A cancelled or failed deployment has no runtime policy left to
-				// resolve; its instances only need retiring.
-				resolve := policy.err == nil && !reaperDeploymentEnded(policy.deployment.Status)
+				// A cancelled, failed or superseded deployment has no runtime
+				// policy left to resolve; its instances only need retiring. A
+				// superseded deployment of a deleted environment branch has no
+				// environment left to resolve against (state: conflict), so
+				// resolving it first marked its instances policy-unavailable and
+				// they kept running and holding RAM (prod 2026-12-02: nine
+				// instances of deleted brtrial branches).
+				resolve := policy.err == nil && !reaperDeploymentEnded(policy.deployment.Status) &&
+					policy.deployment.Status != state.DeploySuperseded
 				if resolve {
 					policy.app, policy.err = state.ResolveAppForDeployment(ctx, store, app, policy.deployment)
 				}
@@ -128,7 +134,7 @@ func (l *Loop) enrichReaperEnvironmentPolicies(ctx context.Context, apps []state
 		row.LastScaleInAt, row.LastScaleOutAt = app.LastScaleInAt, app.LastScaleOutAt
 		row.ScaleInCooldownS = state.ScalingPolicyOrDefault(app.ScalingPolicy).ScaleInCooldownS
 		row.ConfiguredMinInstances = app.EffectiveMinInstances()
-		row.MinInstances = max(row.MinInstances, row.ConfiguredMinInstances)
+		row.MinInstances = planCappedFloor(row.Plan, max(row.MinInstances, row.ConfiguredMinInstances))
 		row.PrewarmMinInstances = 0
 		if reaperProductionScope(row.Scope) {
 			row.PrewarmMinInstances = prewarmFloors[row.AppID]
@@ -176,4 +182,19 @@ func (l *Loop) reaperDeployments(ctx context.Context, snapshot []InstanceInfo) m
 		return nil
 	}
 	return deployments
+}
+
+// planCappedFloor caps a configured min-instances floor at what plan allows
+// (ADR-20261105120000). A floor saved under a larger plan otherwise kept that
+// many instances from idling out after a downgrade. An unresolved plan ("")
+// leaves the floor as configured, as a failed plan read does elsewhere in the
+// reaper. Prewarm floors are not configured floors and are not capped here.
+func planCappedFloor(plan api.Plan, floor int) int {
+	if plan == "" {
+		return floor
+	}
+	if !plan.MinInstancesAllowed() {
+		return 0
+	}
+	return min(floor, plan.MaxMinInstances())
 }

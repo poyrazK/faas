@@ -23,13 +23,16 @@ func (m *MemStore) captureCloneBindingsLocked(accountID, appID, scope string, va
 		for _, c := range m.objectS3Credentials {
 			if c.AccountID == accountID && c.BucketID == bucket.ID && c.Status == ObjectS3CredentialStatusActive && c.RotationParentID == "" {
 				capture.Credentials = append(capture.Credentials, ProjectEnvironmentCloneObjectCredential{ID: c.ID, Label: c.Label, Permission: c.Permission,
-					ManagedAppID: c.ManagedAppID, ManagedScope: c.ManagedScope, ManagedPrefix: c.ManagedPrefix})
+					ManagedAppID: c.ManagedAppID, ManagedScope: c.ManagedScope, ManagedPrefix: c.ManagedPrefix, KeyPrefix: c.KeyPrefix})
 			}
 		}
 		for _, grant := range m.objectAccessGrants {
 			if grant.AccountID == accountID && grant.BucketID == bucket.ID {
 				capture.AccessGrants = append(capture.AccessGrants, ProjectEnvironmentCloneObjectAccessGrant{APIKeyID: grant.APIKeyID, Permission: grant.Permission})
 			}
+		}
+		if p, ok := m.objectNotifications[bucket.ID]; ok {
+			capture.Notifications = cloneObjectNotificationsFrom(p)
 		}
 		definitions.Buckets = append(definitions.Buckets, capture)
 	}

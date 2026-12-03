@@ -76,6 +76,17 @@ func (m *MemStore) StageObjectVersionInventoryPage(ctx context.Context, id, toke
 			return cloneObjectCapacityJob(j), ErrConflict
 		}
 		j.ScannedBytes = boundedObjectAdd(j.ScannedBytes, item.Bytes)
+		switch item.Kind {
+		case InventoryVersionCurrent:
+			j.InventoryVersionBreakdown.CurrentBytes = boundedObjectAdd(j.InventoryVersionBreakdown.CurrentBytes, item.Bytes)
+		case InventoryVersionRetained:
+			j.InventoryVersionBreakdown.RetainedVersionBytes = boundedObjectAdd(j.InventoryVersionBreakdown.RetainedVersionBytes, item.Bytes)
+		case InventoryVersionMarker:
+			j.InventoryVersionBreakdown.DeleteMarkerBytes = boundedObjectAdd(j.InventoryVersionBreakdown.DeleteMarkerBytes, item.Bytes)
+		default:
+			continue
+		}
+		j.InventoryClassifiedVersions++
 	}
 	j.ScannedPages++
 	j.ScannedVersions += int64(len(items))
@@ -102,6 +113,7 @@ func (m *MemStore) StageObjectVersionInventoryPage(ctx context.Context, id, toke
 		j.RetryAt = now
 		j.UpdatedAt = now
 		m.objectCapacityJobs[id] = j
+		m.markObjectBucketMutatedLocked(j.BucketID)
 		return cloneObjectCapacityJob(j), nil
 	}
 	u := m.objectUsage[j.BucketID]
@@ -113,6 +125,12 @@ func (m *MemStore) StageObjectVersionInventoryPage(ctx context.Context, id, toke
 	u.GrantedBytes = 0
 	u.GrantedKeys = 0
 	u.ObservedAt = now
+	u.VersionBreakdownObservedAt = time.Time{}
+	u.VersionBreakdown = api.ObjectVersionInventoryBreakdown{}
+	if j.InventoryClassifiedVersions == j.ScannedVersions {
+		u.VersionBreakdownObservedAt = now
+		u.VersionBreakdown = j.InventoryVersionBreakdown
+	}
 	u.AttemptAt = now
 	u.Token = ""
 	u.LeaseUntil = time.Time{}
@@ -133,5 +151,6 @@ func (m *MemStore) StageObjectVersionInventoryPage(ctx context.Context, id, toke
 	j.InventoryCursors = nil
 	j = completeObjectCapacityJob(j, j.ScannedBytes, j.ScannedVersions, now)
 	m.objectCapacityJobs[id] = j
+	m.markObjectBucketMutatedLocked(j.BucketID)
 	return cloneObjectCapacityJob(j), nil
 }

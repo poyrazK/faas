@@ -21,9 +21,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/abusescan"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/approval"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/buildcache"
@@ -36,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
 	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/registryproxy"
 	"github.com/onebox-faas/faas/pkg/rehearsalcommand"
 	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -96,15 +99,34 @@ type LayerBuilder interface {
 // advances a deployment row through the build pipeline until a snapshot row
 // exists, at which point schedd picks it up on the next reaper tick.
 type Handler struct {
-	validatorArtifactCheck func(context.Context, string, string) error
-	store                  state.Store
-	notif                  Notifier
-	oci                    oci.Puller
-	builder                LayerBuilder
+	executionEnvironmentsEnabled bool
+	validatorArtifactCheck       func(context.Context, string, string) error
+	store                        state.Store
+	notif                        Notifier
+	oci                          oci.Puller
+	builder                      LayerBuilder
 	// layerDigests remembers the digest of each layer this process just
 	// published, so the deploy scan does not hash the same bytes again.
 	layerDigests *publishedLayerDigests
-	log          *slog.Logger
+	// verifiedBases remembers the base artifacts this process verified
+	// from its node cache (ADR-595 amendment 2026-11-17).
+	verifiedBases *verifiedBaseFiles
+	// runtimeBaseRetries defers a preparation whose runtime-base staging
+	// lost to another node's base to the recovery loop; nil defers nothing.
+	runtimeBaseRetries *runtimeBaseRetries
+	// deferredScans runs the deploy scan after the snapshot handoff when
+	// the app does not gate on it (ADR-075 amendment 2026-11-17); nil
+	// scans every deploy before the handoff.
+	deferredScans *deferredScans
+	// layerReuse is the app layer reuse index (ADR-20261112170911); nil
+	// turns reuse off.
+	layerReuse       *layerReuseIndex
+	layerReuseMetric *prometheus.CounterVec
+	guestInitDigests fileDigests
+	log              *slog.Logger
+	// sandboxBaseRetryFirst is the first wait before a failed optional
+	// sandbox base staging is retried; zero is the package default.
+	sandboxBaseRetryFirst time.Duration
 	// profilingOnDemand stamps dormant guest collectors into manifests for
 	// plans that include profiling (ADR-1155, FAAS_PROFILING_ON_DEMAND).
 	profilingOnDemand bool
@@ -136,6 +158,11 @@ type Handler struct {
 	// serving VM is booted. It is an exact opt-in while app-task dispatch is
 	// still dark-launched in schedd.
 	releasePhaseEnabled bool
+	// releasePaused reports the break-glass release pause (ADR
+	// 20261022140000). An approved release held before its release command
+	// does not resume while it is on (ADR-20261020085706 amendment 13). Nil
+	// is never paused.
+	releasePaused func() bool
 	// rehearsalCommandsEnabled mirrors apid's FAAS_REHEARSAL_COMMAND_EXECUTION
 	// gate for the release commands imaged pins in contained rehearsals.
 	rehearsalCommandsEnabled bool
@@ -257,6 +284,10 @@ type Handler struct {
 	// reuse, so every renewal scans.
 	scannerIdentityProbe func(context.Context) (installedScanner, error)
 	scannerIdentityCache scannerIdentityCache
+	// scannerInstallStamp describes the installed scanner binary and
+	// database files; while it is unchanged a probed identity is kept past
+	// api.ScannerIdentityCacheTTL. Nil keeps the one-minute cache.
+	scannerInstallStamp func() string
 	// scannerDBUpdater refreshes the vulnerability database outside any scan.
 	scannerDBUpdater func(context.Context) error
 	// Active entries live only for a job; restart reconstructs work from durable
@@ -340,6 +371,10 @@ type Handler struct {
 	// place of the secretbox identities: the build seal-domain identity
 	// first, then the fleet and host identities (ADR 20261022111812).
 	registryIdentities []*age.X25519Identity
+	// registryProxy, when set, pulls private images through the control
+	// plane's secretd (ADR-20261110210000 slice 3j-2): this node never
+	// opens an app's registry password.
+	registryProxy *registryproxy.Proxy
 	// baseConvergence (ADR-567) tracks the bases this daemon staged so the
 	// convergence loop can keep each local copy byte-identical to the
 	// shared publication.
@@ -357,8 +392,9 @@ func New(store state.Store, notif Notifier, puller oci.Puller, b LayerBuilder,
 		puller = oci.DefaultPuller{}
 	}
 	return &Handler{
-		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{},
+		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{}, verifiedBases: &verifiedBaseFiles{},
 		guestInitPath: guestInitPath, appsRoot: appsRoot, log: log, servingSince: time.Now().UTC(),
+		runtimeBaseRetries: newRuntimeBaseRetries(),
 	}
 }
 
@@ -439,8 +475,30 @@ func (h *Handler) imageSignaturePublishers(ctx context.Context, app state.App) (
 // reads. Only a missing attachment is classified as missing; registry failures
 // remain failures. The signed source may be an index whose verified child is
 // selected by the resolver (ADR-435).
+//
+// The caller fails the deployment with the returned error. A missing or
+// untrusted signature returns a typed problem, so the deployment carries
+// deploy_signature_invalid with a fix instead of deploy_failed and raw cosign
+// text; a registry or database blip is retried a few times before it fails a
+// deploy that is otherwise fine (deploy-path review P6).
 func (h *Handler) verifyImageSignature(ctx context.Context, app state.App, dep state.Deployment, ref, expectedDigest string, auth *oci.BasicAuth) (cosign.ImageSignatureProof, error) {
-	proof, err := h.checkImageSignatureProof(ctx, app, ref, auth)
+	var (
+		proof cosign.ImageSignatureProof
+		err   error
+	)
+	for attempt := 0; ; attempt++ {
+		proof, err = h.checkImageSignatureProof(ctx, app, ref, auth)
+		if err == nil || !transientSignatureError(err) || attempt >= len(externalVerifyRetryDelays) || ctx.Err() != nil {
+			break
+		}
+		if h.log != nil {
+			h.log.Warn("imaged: image signature verification failed transiently; retrying", "deployment", dep.ID, "attempt", attempt+1, "err", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(externalVerifyRetryDelays[attempt]):
+		}
+	}
 	if err == nil && proof.SubjectDigest != expectedDigest {
 		err = fmt.Errorf("%w: verified subject differs from selected source", cosign.ErrSignatureInvalid)
 	}
@@ -449,18 +507,41 @@ func (h *Handler) verifyImageSignature(ctx context.Context, app state.App, dep s
 	}
 	switch {
 	case errors.Is(err, cosign.ErrSignatureMissing):
-		_ = h.markDeployFailed(ctx, dep.ID, err, "signature_missing: no signature for ref")
 		h.emitSignatureAudit(ctx, "app.signature_missing", app, dep, ref, "")
+		return cosign.ImageSignatureProof{}, errors.Join(signatureProblem(app.Slug, ref, false), err)
 	case errors.Is(err, cosign.ErrSignatureInvalid):
-		_ = h.markDeployFailed(ctx, dep.ID, err, "signature_invalid: no trusted publisher matched")
 		h.emitSignatureAudit(ctx, "app.signature_invalid", app, dep, ref, "")
+		return cosign.ImageSignatureProof{}, errors.Join(signatureProblem(app.Slug, ref, true), err)
 	case errors.Is(err, errTrustedPublishersUnavailable):
-		_ = h.markDeployFailed(ctx, dep.ID, err, "signature_verify: trusted publisher list unavailable")
+		return cosign.ImageSignatureProof{}, fmt.Errorf("signature_verify: trusted publisher list unavailable: %w", err)
 	default:
-		_ = h.markDeployFailed(ctx, dep.ID, err, "signature_verify: registry error")
 		h.emitSignatureAudit(ctx, "app.signature_invalid", app, dep, ref, "")
+		return cosign.ImageSignatureProof{}, fmt.Errorf("signature_verify: registry error: %w", err)
 	}
-	return cosign.ImageSignatureProof{}, err
+}
+
+// externalVerifyRetryDelays are the waits between attempts when a go-live
+// check against an outside service (the image registry, the trusted-publisher
+// read, GitHub's branch head) fails for a reason that says nothing about the
+// deployment itself.
+var externalVerifyRetryDelays = []time.Duration{time.Second, 3 * time.Second, 9 * time.Second}
+
+// transientSignatureError reports a verification failure that says nothing
+// about the image: the registry or the trusted-publisher read failed.
+func transientSignatureError(err error) bool {
+	return !errors.Is(err, cosign.ErrSignatureMissing) && !errors.Is(err, cosign.ErrSignatureInvalid) &&
+		!errors.Is(err, context.Canceled)
+}
+
+// signatureProblem is the customer-facing refusal of an unsigned or
+// untrusted image.
+func signatureProblem(slug, ref string, untrusted bool) *api.Problem {
+	if untrusted {
+		return api.ErrDeploySignatureInvalid("image " + ref + " is signed, but by no trusted publisher of " + slug).
+			WithHint("List the app's trusted publishers with `gregale trusted-publishers list --app " + slug + "`, then sign the image with one of their keys or add the publisher that signed it.")
+	}
+	return api.ErrDeploySignatureInvalid("image " + ref + " has no signature, and " + slug + " requires signed images").
+		WithHint("Sign the image digest with a trusted publisher's key (for example `cosign sign --key <key> " + ref + "`) and deploy again; list the publishers with `gregale trusted-publishers list --app " + slug + "`.")
 }
 
 // emitSignatureAudit fires the audit row for verify failures. Mirrors
@@ -642,6 +723,17 @@ func (h *Handler) WithReleasePhaseEnabled(enabled bool) *Handler {
 	return h
 }
 
+// WithReleasePause follows the break-glass release pause (ADR
+// 20261022140000) for releases resuming after approval.
+func (h *Handler) WithReleasePause(paused func() bool) *Handler {
+	h.releasePaused = paused
+	return h
+}
+
+func (h *Handler) releasePauseOn() bool {
+	return h.releasePaused != nil && h.releasePaused()
+}
+
 // WithLegacyParentDeferral is for the rolling pre-stage only. A child base
 // whose parent the serving (previous-release) vmmd cannot materialize is left
 // for the serving imaged, which stages it against the new vmmd before ready.
@@ -787,14 +879,19 @@ func (h *Handler) WithOpsMetrics(ops *wire.OpsMetrics) *Handler {
 	if h.postCaptureMetrics != nil && h.ops != nil && h.ops.Registry() != nil {
 		h.ops.Registry().Unregister(h.postCaptureMetrics)
 	}
+	if h.layerReuseMetric != nil && h.ops != nil && h.ops.Registry() != nil {
+		h.ops.Registry().Unregister(h.layerReuseMetric)
+	}
 	h.ops = ops
 	h.handoffMetrics = nil
 	h.preparationMetrics = nil
 	h.postCaptureMetrics = nil
+	h.layerReuseMetric = nil
 	if ops != nil && ops.Registry() != nil {
 		h.handoffMetrics = newBuildImageHandoffMetrics(ops.Registry())
 		h.preparationMetrics = newImagePreparationProgressMetrics(ops.Registry())
 		h.postCaptureMetrics = newPostCaptureMetrics(ops.Registry())
+		h.layerReuseMetric = newLayerReuseMetric(ops.Registry())
 	}
 	return h
 }
@@ -930,6 +1027,13 @@ func (h *Handler) WithSecretboxIdentity(ident *age.X25519Identity) *Handler {
 // passwords. Crash captures keep the secretbox identities.
 func (h *Handler) WithRegistryIdentities(identities []*age.X25519Identity) *Handler {
 	h.registryIdentities = identities
+	return h
+}
+
+// WithRegistryProxy pulls apps' private images through secretd instead of
+// opening their registry passwords here (ADR-20261110210000 slice 3j-2).
+func (h *Handler) WithRegistryProxy(p *registryproxy.Proxy) *Handler {
+	h.registryProxy = p
 	return h
 }
 
@@ -1207,6 +1311,12 @@ func (h *Handler) runDeployScan(ctx context.Context, app state.App, dep state.De
 	}
 	defer cleanup()
 	markScanPhase(ctx, "stage")
+	// Grype runs while the artifact is hashed rather than after it: each took
+	// about 7 s on production and the deploy waited for both in turn
+	// (deploy-path review P15). The hash still decides reuse, which cancels
+	// the scan; the stop runs before cleanup removes the staged artifact.
+	scan := h.startDeployGrype(ctx, scanDir)
+	defer scan.stop()
 	artifactDigest, artifactErr := h.scanArtifactDigest(be, storagekey.AppLayer(scanLayer(app.Slug, dep)), scanDir)
 	markScanPhase(ctx, "digest")
 	if artifactErr != nil {
@@ -1220,10 +1330,12 @@ func (h *Handler) runDeployScan(ctx context.Context, app state.App, dep state.De
 		result = h.reusableDeployScan(ctx, app, dep, artifactDigest)
 	}
 	if result != nil {
+		scan.stop()
 		markScanPhase(ctx, "reuse")
 	} else {
-		result, err = h.runGrype(ctx, scanDir)
+		result, err = scan.wait()
 		h.lastDeployScanner.record(result, err, time.Now())
+		markScanPhase(ctx, "scan_wait")
 	}
 	if err != nil {
 		// Fail the scan, not the deploy. Log the grype error
@@ -1298,8 +1410,8 @@ func (h *Handler) runDeployScan(ctx context.Context, app state.App, dep state.De
 		"deployment", dep.ID, "app", app.Slug,
 		"critical", result.SeverityCounts.Critical, "high", result.SeverityCounts.High,
 		"medium", result.SeverityCounts.Medium, "low", result.SeverityCounts.Low, "unknown", result.SeverityCounts.Unknown,
-		"reused_from", result.ReusedFrom,
-	}, timing.attrs()...)...)
+		"reused_from", result.ReusedFrom, "deferred", deferredScan(ctx),
+	}, append(timing.attrs(), scan.phaseAttrs()...)...)...)
 	return checkVerifiedScanGate(app.SecurityPolicy, dep, "complete", result)
 }
 
@@ -1606,6 +1718,10 @@ func isDeploymentIDSafe(id string) bool {
 // Advisory listeners may log and ignore the error, while the durable replay
 // worker passes it through to its retry path.
 func (h *Handler) HandleNotification(ctx context.Context, n db.Notification) error {
+	return settleEarlyDependencyStop(h.handleNotification(ctx, n))
+}
+
+func (h *Handler) handleNotification(ctx context.Context, n db.Notification) error {
 	switch n.Channel {
 	case db.NotifyDeploymentChanged, db.NotifyEnvironmentWorkloadImage:
 		var p deploymentChangedPayload
@@ -1956,6 +2072,11 @@ type snapshotWrittenPayload struct {
 	WarmMinMs       *int   `json:"warm_min_ms,omitempty"`
 	RequestCount    *int64 `json:"request_count,omitempty"`
 	ReadyToParkMs   *int64 `json:"framework_ready_to_park_ms,omitempty"`
+	// SealedKey and SealedCaptureID describe a snapshot vmmd sealed at the
+	// source (ADR-20261110210000 slice 3d-3): its capture key, sealed to the
+	// capture recipient, and the capture id it is bound to. Both or neither.
+	SealedKey       []byte `json:"sealed_key,omitempty"`
+	SealedCaptureID string `json:"sealed_capture_id,omitempty"`
 }
 
 // deploymentReadyPayload is the non-snapshot sibling of
@@ -2131,24 +2252,48 @@ func (h *Handler) handoffSnapshotPrime(ctx context.Context, app state.App, dep s
 		// command, queue consumer or serving deployment to execute.
 		return nil
 	}
+	// A pull request's build into its environment branch waits for the
+	// branch's data: its release command and workloads read the branch's
+	// binding URLs. The release approval sweep resumes one with a release
+	// command, and the branch data reconciler primes one without.
+	if held, err := h.holdForEnvironmentBranchData(ctx, dep); err != nil || held {
+		return err
+	}
 	if len(dep.ReleaseCommand) > 0 {
 		if !h.releasePhaseEnabled {
 			return h.failReleasePhaseUnavailable(ctx, dep)
+		}
+		// ADR-20261020085706 amendment 13: a release a newer revision
+		// overtook never runs its release command.
+		if superseded, err := h.supersedeOutpacedRelease(ctx, dep); err != nil || superseded {
+			return err
 		}
 		// ADR-20261020085706 amendment 12: a release its app's approvals
 		// gate runs its release command only once approved.
 		if held, err := h.holdReleaseCommandForApproval(ctx, app, dep); err != nil || held {
 			return err
 		}
+		// ADR-20261022140000 amendment 2: no release command starts during
+		// the break-glass pause, whenever its release was created.
+		if held, err := h.holdReleaseCommandForPause(ctx, dep); err != nil || held {
+			return err
+		}
+		// ADR-1448 amendment 1: no release command after one whose effect
+		// on the database is unknown, until a person checks it.
+		if closed, err := h.failAfterUncertainRelease(ctx, app, dep); err != nil || closed {
+			return err
+		}
 		task, err := h.ensureReleaseTask(ctx, app, dep)
-		if errors.Is(err, errReleaseDeploymentClosed) {
+		if errors.Is(err, errReleaseDeploymentClosed) || errors.Is(err, errReleaseApprovalWait) ||
+			errors.Is(err, state.ErrPassingSandboxSuiteRequired) || errors.Is(err, state.ErrReleaseApprovalPolicyChanged) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		h.retireOutpacedReleases(ctx, dep)
 		wait, err := h.applyReleaseTaskOutcome(ctx, dep, task)
-		if err != nil || wait {
+		if err != nil || wait || state.HostedTaskRehearsalMigrationRelease(task) {
 			return err
 		}
 	}
@@ -2174,10 +2319,24 @@ func (h *Handler) ensureReleaseTask(ctx context.Context, app state.App, dep stat
 	if !errors.Is(err, state.ErrNotFound) {
 		return state.AppTask{}, fmt.Errorf("imaged: load deployment release task: %w", err)
 	}
+	current, err := h.store.DeploymentByID(ctx, dep.ID)
+	if err != nil {
+		return state.AppTask{}, fmt.Errorf("imaged: read release before admission: %w", err)
+	}
+	wait, err := approval.LoadReleaseCommandWait(ctx, h.store, app, current, time.Now())
+	if err != nil {
+		return state.AppTask{}, err
+	}
+	if wait.Waits && wait.Status.State != api.ReleaseApprovalStateApproved {
+		return state.AppTask{}, errReleaseApprovalWait
+	}
 	params := state.CreateAppTaskParams{
 		AccountID: app.AccountID, AppID: app.ID, DeploymentID: dep.ID,
 		Kind: state.AppTaskKindRelease, Command: append([]string(nil), dep.ReleaseCommand...),
 		CommandShell: dep.ReleaseCommandShell,
+	}
+	if wait.Waits {
+		params.ReleaseApprovalPolicyUpdatedAt = &wait.Policy.UpdatedAt
 	}
 	contained, err := h.prepareContainedRelease(ctx, app, dep, &params)
 	if err != nil {
@@ -2203,6 +2362,8 @@ func (h *Handler) ensureReleaseTask(ctx context.Context, app state.App, dep stat
 // errReleaseDeploymentClosed reports that release admission already failed the
 // deployment durably; there is nothing left to wait for or prime.
 var errReleaseDeploymentClosed = errors.New("imaged: release admission closed the deployment")
+
+var errReleaseApprovalWait = errors.New("imaged: release approval is still required")
 
 // prepareContainedRelease pins the release of an app enrolled in a contained
 // rehearsal as that run's contained command (ADR-20261020150000): it executes
@@ -2262,7 +2423,27 @@ func (h *Handler) applyReleaseTaskOutcome(ctx context.Context, dep state.Deploym
 		if task.FailureMessage != nil && *task.FailureMessage != "" {
 			detail += ": " + *task.FailureMessage
 		}
-		if _, err := h.store.SetDeploymentFailed(ctx, dep.ID, api.CodeReleaseCommandFailed, detail); err != nil {
+		// Hunt 32 H32-12: the failure named neither the exit code nor where
+		// the output is. The output itself stays out of the deployment error,
+		// which reaches notifications; the task receipt keeps it.
+		if task.ExitCode != nil {
+			// The path named a literal {slug} (prod 2026-11-19); name the app.
+			appRef := dep.AppID
+			if app, appErr := h.store.AppByID(ctx, dep.AppID); appErr == nil && app.Slug != "" {
+				appRef = app.Slug
+			}
+			detail += fmt.Sprintf(" (exit code %d; the task's captured output is in its receipt, GET /v1/apps/%s/tasks/%s)", *task.ExitCode, appRef, task.ID)
+		}
+		var err error
+		if task.Status == state.AppTaskFailed && task.FailureCode != nil && releaseTaskInfrastructureFailure(*task.FailureCode) {
+			// The platform could not run or observe the command; the
+			// customer's command is not what failed.
+			explained := whycopy.Decorate(&api.Problem{Code: api.CodeReleaseInfrastructure}, api.CodeReleaseInfrastructure, *task.FailureCode)
+			_, err = h.store.SetDeploymentFailedEx(ctx, dep.ID, api.CodeReleaseInfrastructure, detail, explained.Hint, explained.Why, explained.Fix, nil)
+		} else {
+			_, err = h.store.SetDeploymentFailed(ctx, dep.ID, api.CodeReleaseCommandFailed, detail)
+		}
+		if err != nil {
 			return true, fmt.Errorf("imaged: fail deployment after release task: %w", err)
 		}
 		h.notifyDeploymentState(ctx, dep.AppID, dep.ID, state.DeployFailed)
@@ -2318,7 +2499,7 @@ func (h *Handler) handleAppTaskChanged(ctx context.Context, payload db.AppTaskCh
 		return fmt.Errorf("imaged: release-gated deployment %s is in %q", dep.ID, dep.Status)
 	}
 	wait, err := h.applyReleaseTaskOutcome(ctx, dep, task)
-	if err != nil || wait {
+	if err != nil || wait || state.HostedTaskRehearsalMigrationRelease(task) {
 		return err
 	}
 	return h.notifySnapshotPrime(ctx, dep.AppID, dep.ID)
@@ -2355,6 +2536,9 @@ func (h *Handler) handleAppTaskChanged(ctx context.Context, payload db.AppTaskCh
 // parsed ref ensures a customer can never accidentally widen the
 // credential to a different registry by manipulating a request body.
 func (h *Handler) resolveRegistryAuth(ctx context.Context, app state.App, host string) (*oci.BasicAuth, error) {
+	if h.registryProxy != nil {
+		return h.proxiedRegistryAuth(ctx, app, host)
+	}
 	identities := h.registryCredentialIdentities()
 	if len(identities) == 0 {
 		return nil, nil
@@ -2440,6 +2624,8 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		return frozenErr
 	}
 	ref := dep.ImageDigest
+	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
+	imageProgressf(ctx, "preparing %s", ref)
 
 	// Issue #461 / ADR-062: resolve the per-app private-registry Basic
 	// Auth credential (if any) keyed by the OCI ref's host. The plaintext
@@ -2483,6 +2669,10 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 	if hint, denied := StatefulDenyListMatch(ref); denied {
 		err := fmt.Errorf("%w: %s — %s", errStatefulViolation, ref, hint)
 		_ = h.markDeployFailed(ctx, dep.ID, err, "stateful base image denied")
+		return err
+	}
+	if err := h.managedValkeyImageCheck(ctx, app, ref); err != nil {
+		_ = h.markDeployFailed(ctx, dep.ID, err, "managed cache image denied")
 		return err
 	}
 
@@ -2558,6 +2748,10 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		_ = h.markDeployFailed(ctx, dep.ID, err, "persist secret reload support")
 		return fmt.Errorf("imaged: persist secret reload support: %w", err)
 	}
+	if err := h.store.SetDeploymentBeforeCheckpointHook(ctx, dep.ID, manifest.BeforeCheckpoint != nil); err != nil {
+		_ = h.markDeployFailed(ctx, dep.ID, err, "persist before_checkpoint hook")
+		return fmt.Errorf("imaged: persist before_checkpoint hook: %w", err)
+	}
 	profile := frameworkprofile.Profile{Version: frameworkprofile.Version, Framework: "unknown"}
 	if len(dep.InferredProfile) != 0 {
 		if err := json.Unmarshal(dep.InferredProfile, &profile); err != nil {
@@ -2622,7 +2816,19 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		var above aboveBaseStream
 		var diffs []string
 		fullRootfsDispatched := dep.FullRootfsOverride != nil && *dep.FullRootfsOverride
-		if fullRootfsDispatched {
+		reuseKey, layerReused := "", false
+		if !fullRootfsDispatched {
+			var reuseErr error
+			reuseKey, layerReused, reuseErr = h.reuseRegistryAppLayer(ctx, app, dep, acct, prepared, manifest, be, appsKey)
+			if reuseErr != nil {
+				_ = h.markDeployFailed(ctx, dep.ID, reuseErr, "stamp reused rootfs")
+				return reuseErr
+			}
+		}
+		if layerReused {
+			// The recorded layer was republished, stamped and replicated:
+			// nothing below reads the image's layers.
+		} else if fullRootfsDispatched {
 			// An explicit full-rootfs image is self-contained. Pulling the
 			// shared runtime base first would make this path depend on an
 			// unrelated registry and turn an unreachable base into a deploy
@@ -2667,7 +2873,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		}
 		// dispatchFullRootfs already published the complete main image;
 		// otherwise build the above-base delta through the two-drive path.
-		if !fullRootfsDispatched {
+		if !fullRootfsDispatched && !layerReused {
 			// Issue #461 / ADR-062: mark credential used after a successful
 			// above-base resolution — every authenticated pull above this
 			// line was either app manifest, app config, or app blob.
@@ -2694,6 +2900,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 				SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
 			})
 			if err != nil {
+				err = attributeAppImage(err, dep)
 				_ = h.markDeployFailed(ctx, dep.ID, err, "build app layer")
 				return fmt.Errorf("imaged: build app layer: %w", err)
 			}
@@ -2715,6 +2922,10 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			if err := h.replicateLayer(ctx, appsKey); err != nil {
 				_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 				return err
+			}
+			if reuseKey != "" {
+				// The two-drive build embeds the manifest as given.
+				h.recordAppLayer(reuseKey, app, dep, result, &layerManifests{input: manifest, final: manifest}, true)
 			}
 			h.log.Info("imaged: build app layer (two-drive)",
 				"app", app.Slug, "digest", digest, "key", result.ImageKey,
@@ -2761,6 +2972,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
 		})
 		if err != nil {
+			err = attributeAppImage(err, dep)
 			_ = h.markDeployFailed(ctx, dep.ID, err, "build app layer")
 			return fmt.Errorf("imaged: build app layer: %w", err)
 		}
@@ -2791,6 +3003,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 	// deploy — a partial sidecar set is worse than a clean
 	// failure because vmmd expects every name in the jsonb
 	// contract surface to have a row.
+	imageProgressf(ctx, "published")
 	scFindings, err := h.buildSidecarLayers(ctx, app, dep, acct)
 	if err != nil {
 		return err
@@ -2921,9 +3134,32 @@ func (h *Handler) buildSidecarLayers(ctx context.Context, app state.App, dep sta
 		// rootfs's empty lower dir. This mirrors the M5 fallback
 		// in buildImageLayer and keeps the sidecar semantics
 		// independent of the main image's runtime selection.
+		scCtx := withImageProgress(ctx, h.store, dep.ID, companionWorkload(sc.Name))
+		// An unsigned companion image converted before for the same
+		// contract is republished without pulling its layers.
+		companionReuseKey := ""
+		if contract, contractErr := h.sidecarWorkloadManifest(sc, selected.Config); contractErr == nil {
+			companionReuseKey = h.companionLayerReuseKey(app, acct, selected, sc.Name, contract)
+			if companionReuseKey != "" {
+				if reuseBE, beErr := h.storageFor(); beErr == nil {
+					if result, ok := h.reuseAppLayer(scCtx, companionReuseKey, app, dep, rootfs.BuildInput{Manifest: api.SidecarBuildManifest(), Storage: reuseBE, StorageKey: layerKey}); ok {
+						scFindings, err := h.finishCompanionLayer(scCtx, app, dep, selected, sc, contract, layerKey, result)
+						findings = append(findings, scFindings...)
+						if err != nil {
+							return findings, err
+						}
+						continue
+					}
+				}
+			}
+		}
+		imageProgressf(scCtx, "pulling %s", selected.Reference)
 		start := time.Now()
 		pulled, err := pullLayersWithAuth(ctx, h.oci, selected.Reference, auth)
 		h.ops.ObserveImagedOCIPull("sidecar_blob", pullResult(err), time.Since(start))
+		if err == nil {
+			imageProgressf(scCtx, "pulled %d layers in %s", len(pulled.Layers), progressElapsed(start))
+		}
 		if err != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q pull", sc.Name))
 			return findings, fmt.Errorf("imaged: sidecar %q pull: %w", sc.Name, err)
@@ -2954,7 +3190,7 @@ func (h *Handler) buildSidecarLayers(ctx context.Context, app state.App, dep sta
 			_ = h.markDeployFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q manifest", sc.Name))
 			return findings, fmt.Errorf("imaged: sidecar %q manifest: %w", sc.Name, err)
 		}
-		result, err := h.buildAppLayer(ctx, rootfs.BuildInput{
+		result, err := h.buildAppLayer(scCtx, rootfs.BuildInput{
 			Layers:           layersAsReaders(pulled.Layers),
 			Manifest:         api.SidecarBuildManifest(),
 			WorkloadName:     sc.Name,
@@ -2965,43 +3201,27 @@ func (h *Handler) buildSidecarLayers(ctx context.Context, app state.App, dep sta
 			StorageKey:       layerKey,
 		})
 		if err != nil {
-			_ = h.markDeployFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q build", sc.Name))
-			return findings, fmt.Errorf("imaged: sidecar %q build: %w", sc.Name, err)
+			image := sc.Image
+			if selected.Digest != "" {
+				image = selected.Reference
+			}
+			err = attributeCompanion(err, sc.Name, image)
+			_ = h.markDeployFailed(ctx, dep.ID, err, "")
+			return findings, fmt.Errorf("imaged: %w", err)
 		}
 		selected, err = consumedContainerLayers(selected, layersAsReaders(pulled.Layers), 0)
 		if err != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, err, "verify consumed sidecar layers")
 			return findings, err
 		}
-		if err := h.publishContainerRootfs(ctx, app, dep, selected, sc.Name, "sidecar-layer", layerKey, result); err != nil {
-			_ = h.markDeployFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q stamp", sc.Name))
-			return findings, fmt.Errorf("imaged: sidecar %q stamp: %w", sc.Name, err)
-		}
-		if sc.Type == api.SidecarTypeSidecar {
-			if err := h.store.SetDeploymentSidecarSecretReloadSignal(ctx, dep.ID, sc.Name, workloadManifest.SecretReloadSignal); err != nil {
-				_ = h.markDeployFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q secret reload metadata", sc.Name))
-				return findings, fmt.Errorf("imaged: persist sidecar %q secret reload support: %w", sc.Name, err)
-			}
-		}
-		if err := h.replicateLayer(ctx, layerKey); err != nil {
-			_ = h.markDeployFailed(ctx, dep.ID, err, "replicate sidecar layer")
+		scFindings, err := h.finishCompanionLayer(scCtx, app, dep, selected, sc, workloadManifest, layerKey, result)
+		findings = append(findings, scFindings...)
+		if err != nil {
 			return findings, err
 		}
-		// Per-sidecar secret-can-on-image scan (PR-A). Mirrors the
-		// main-image scan above — same engine, same loud-fail
-		// posture. The "layer" label is "sidecar-<slug>" so the
-		// dashboard can attribute findings to the right sidecar.
-		// We ACCUMULATE findings here and let handleDeployment
-		// stamp the audit row ONCE at the end — otherwise each
-		// sidecar's clean walk would overwrite the prior sidecar's
-		// findings (UpsertDeploymentSecretFindings is an
-		// overwrite-not-append). The first failure for any sidecar
-		// short-circuits the rest of the sidecar loop (a partial
-		// sidecar set is worse than a clean failure — see the
-		// comment block above).
-		if scFindings, _ := h.runDeployLayerSecretScan(ctx, app, dep, "sidecar-"+sc.Name); len(scFindings) > 0 {
-			findings = append(findings, scFindings...)
-			return findings, errImageSecretDetected
+		if companionReuseKey != "" {
+			sidecarManifest := api.SidecarBuildManifest()
+			h.recordAppLayer(companionReuseKey, app, dep, result, &layerManifests{input: sidecarManifest, final: sidecarManifest}, true)
 		}
 		h.log.Info("imaged: build sidecar layer",
 			"app", app.Slug, "sidecar", sc.Name, "kind", sc.Type,
@@ -3009,6 +3229,40 @@ func (h *Handler) buildSidecarLayers(ctx context.Context, app state.App, dep sta
 			"layers", len(pulled.Layers))
 	}
 	return findings, nil
+}
+
+// finishCompanionLayer stamps a built or reused companion layer, persists its
+// secret reload support, replicates it and runs its secret scan. It marks the
+// deployment failed on any error.
+func (h *Handler) finishCompanionLayer(ctx context.Context, app state.App, dep state.Deployment, selected preparedContainerWorkload, sc api.Sidecar, workloadManifest api.AppManifest, layerKey string, result rootfs.BuildResult) ([]secretscan.Finding, error) {
+	if err := h.publishContainerRootfs(ctx, app, dep, selected, sc.Name, "sidecar-layer", layerKey, result); err != nil {
+		_ = h.markDeployFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q stamp", sc.Name))
+		return nil, fmt.Errorf("imaged: sidecar %q stamp: %w", sc.Name, err)
+	}
+	if sc.Type == api.SidecarTypeSidecar {
+		if err := h.store.SetDeploymentSidecarSecretReloadSignal(ctx, dep.ID, sc.Name, workloadManifest.SecretReloadSignal); err != nil {
+			_ = h.markDeployFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q secret reload metadata", sc.Name))
+			return nil, fmt.Errorf("imaged: persist sidecar %q secret reload support: %w", sc.Name, err)
+		}
+	}
+	if err := h.replicateLayer(ctx, layerKey); err != nil {
+		_ = h.markDeployFailed(ctx, dep.ID, err, "replicate sidecar layer")
+		return nil, err
+	}
+	imageProgressf(ctx, "published")
+	// Per-sidecar secret-can-on-image scan (PR-A). Mirrors the main-image
+	// scan — same engine, same loud-fail posture. The "layer" label is
+	// "sidecar-<slug>" so the dashboard can attribute findings to the right
+	// sidecar. Findings ACCUMULATE in the caller and handleDeployment stamps
+	// the audit row ONCE at the end — otherwise each sidecar's clean walk
+	// would overwrite the prior sidecar's findings
+	// (UpsertDeploymentSecretFindings is an overwrite-not-append). The first
+	// failure for any sidecar short-circuits the rest of the sidecar loop (a
+	// partial sidecar set is worse than a clean failure).
+	if scFindings, _ := h.runDeployLayerSecretScan(ctx, app, dep, "sidecar-"+sc.Name); len(scFindings) > 0 {
+		return scFindings, errImageSecretDetected
+	}
+	return nil, nil
 }
 
 // sidecarWorkloadManifest projects the OCI image config plus the deployment's
@@ -3226,7 +3480,8 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		_ = h.markDeployFailed(ctx, dep.ID, err, "manifest overrides: decode failed")
 		return fmt.Errorf("imaged: apply overrides: %w", err)
 	}
-	manifest = applyFunctionConcurrency(h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app)
+	manifest = applyFunctionInputSchema(applyFunctionCallables(applyFunctionConcurrency(h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app), app), app)
+	manifest = applyFunctionWorkflow(manifest, app, dep)
 	manifest, err = state.ApplyDeploymentRuntime(manifest, dep)
 	if err != nil {
 		return fmt.Errorf("imaged: scoped runtime: %w", err)
@@ -3238,6 +3493,10 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 	if err := h.store.SetDeploymentSecretReloadSignal(ctx, dep.ID, manifest.SecretReloadSignal); err != nil {
 		_ = h.markDeployFailed(ctx, dep.ID, err, "persist secret reload support")
 		return fmt.Errorf("imaged: persist secret reload support: %w", err)
+	}
+	if err := h.store.SetDeploymentBeforeCheckpointHook(ctx, dep.ID, manifest.BeforeCheckpoint != nil); err != nil {
+		_ = h.markDeployFailed(ctx, dep.ID, err, "persist before_checkpoint hook")
+		return fmt.Errorf("imaged: persist before_checkpoint hook: %w", err)
 	}
 	// Source builds arrive with a builderd-produced local OCI archive in
 	// dep.RootfsPath. Keep the original source tarball for the customer
@@ -3449,9 +3708,17 @@ func manifestFromImageConfig(cfg oci.ImageConfig) (api.AppManifest, error) {
 // (buildLocalOCIAppLayer in local_oci.go) share the exact same
 // seeding rule — the F8 fixup consolidates what was duplicated.
 func applyContainerDefaults(m *api.AppManifest) {
+	applyContainerHealthDefault(m)
+	applyContainerEnvDefaults(m)
+}
+
+func applyContainerHealthDefault(m *api.AppManifest) {
 	if m.Healthz == "" {
 		m.Healthz = defaultHealthzPath
 	}
+}
+
+func applyContainerEnvDefaults(m *api.AppManifest) {
 	if m.Env == nil {
 		m.Env = make(map[string]string, 1)
 	}
@@ -3593,12 +3860,34 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		h.log.Info("imaged: snapshot publication skipped for inactive deployment", "deployment_id", dep.ID, "status", dep.Status)
 		return h.discardStaleSnapshotCapture(ctx, state.Snapshot{DeploymentID: dep.ID, StorageKey: snapshot.StorageKey, Tier: snapshot.Tier})
 	}
+	if ready == nil && dep.DeletedAt != nil {
+		// A deleted stage cannot resolve runtime policy from its replacement.
+		// Discard this unreferenced capture before attempting that lookup.
+		if err := h.discardStaleSnapshotCapture(ctx, state.Snapshot{DeploymentID: dep.ID, StorageKey: snapshot.StorageKey, Tier: snapshot.Tier}); err != nil {
+			return err
+		}
+		return fmt.Errorf("imaged: snapshot deployment was deleted: %w", state.ErrNotFound)
+	}
 	if dep.EnvironmentWorkloadHeld() {
 		return fmt.Errorf("imaged: %w: environment workload graph is not qualified", state.ErrInvalidArgument)
 	}
 	app, err := state.AppForDeployment(ctx, h.store, dep)
 	if err != nil {
 		return fmt.Errorf("imaged: load app for deployment activation: %w", err)
+	}
+	if dep.Status != state.DeployLive && !dep.Status.IsTerminal() {
+		valuesStore, ok := h.store.(state.RuntimeAppValuesStore)
+		if !ok {
+			return errors.New("imaged: deployment activation requires runtime configuration values")
+		}
+		values, err := valuesStore.RuntimeAppValuesForDeployment(ctx, app.AccountID, dep.AppID, dep.ID)
+		if err != nil {
+			return fmt.Errorf("imaged: load snapshot activation inputs: %w", err)
+		}
+		ctx, err = state.WithDeploymentActivationAttempt(ctx, dep, values)
+		if err != nil {
+			return fmt.Errorf("imaged: bind snapshot activation attempt: %w", err)
+		}
 	}
 
 	if ready != nil {
@@ -3612,11 +3901,24 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		if ready.ExecutionMode != mode {
 			return fmt.Errorf("imaged: deployment_ready mode mismatch: payload=%q app=%q", ready.ExecutionMode, mode)
 		}
-		if ready.NoSnapshotReason == "rehearsal_cold_start" {
+		switch ready.NoSnapshotReason {
+		case "rehearsal_cold_start":
 			if err := h.validateColdStartActivation(ctx, app, dep, *ready); err != nil {
 				return err
 			}
-		} else {
+		case state.EnvironmentBranchActivationReason:
+			if err := h.validateEnvironmentBranchActivation(ctx, dep, *ready, mode); err != nil {
+				return err
+			}
+		case state.DeveloperPrimeActivationReason:
+			if dep.Status == state.DeployLive {
+				return nil
+			}
+			ctx, err = h.developerPrimeActivation(ctx, app, dep, *ready, mode)
+			if err != nil {
+				return err
+			}
+		default:
 			switch mode {
 			case api.ExecutionModeWorker:
 				if ready.NoSnapshotReason != "" {
@@ -3636,6 +3938,10 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 					ins.Mode != string(state.InstanceModeWorker) || ins.State != string(state.StateRunning) {
 					return fmt.Errorf("imaged: worker readiness proof does not match a running worker instance")
 				}
+				ctx, err = state.WithWorkerDeploymentActivation(ctx, dep, ins.ID)
+				if err != nil {
+					return err
+				}
 			case api.ExecutionModeJob:
 				if ready.NoSnapshotReason != "" {
 					return errors.New("imaged: job deployment_ready must not carry no_snapshot_reason")
@@ -3647,8 +3953,11 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 					return nil
 				}
 			case api.ExecutionModeRequest, api.ExecutionModeService:
-				if ready.NoSnapshotReason != "ephemeral_secret" {
-					return fmt.Errorf("imaged: %s deployment_ready requires snapshot activation unless an authorized ephemeral-secret proof is supplied", mode)
+				// Both reasons prove a healthy boot with a STOPPED instance:
+				// one retired before capture for its ephemeral secrets, one
+				// whose capture failed (deploy-path review P13, ADR-005).
+				if ready.NoSnapshotReason != "ephemeral_secret" && ready.NoSnapshotReason != state.SnapshotPrimeCaptureFailedReason {
+					return fmt.Errorf("imaged: %s deployment_ready requires snapshot activation unless an authorized ephemeral-secret or failed-capture proof is supplied", mode)
 				}
 				if ready.InstanceID == "" {
 					return fmt.Errorf("imaged: %s ephemeral-secret readiness missing instance_id", mode)
@@ -3667,6 +3976,10 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 				if ins.AppID != dep.AppID || ins.DeploymentID != dep.ID ||
 					ins.Mode != string(wantMode) || ins.State != string(state.StateStopped) {
 					return fmt.Errorf("imaged: ephemeral-secret readiness proof does not match a stopped %s instance", mode)
+				}
+				ctx, err = state.WithEphemeralDeploymentActivation(ctx, dep, ins)
+				if err != nil {
+					return err
 				}
 			default:
 				return fmt.Errorf("imaged: execution mode %q requires snapshot activation unless authorized ephemeral-secret readiness is supplied", mode)
@@ -3723,6 +4036,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 			DiskBytes:                       snapshot.VMStateBytes,
 			StoredBytes:                     snapshot.StoredBytes,
 			ApplicationStandardCaptureToken: snapshot.ApplicationStandardCaptureToken,
+			// ADR-20261110210000 slice 3d-3: a snapshot sealed at the source.
+			SealedKey:       snapshot.SealedKey,
+			SealedCaptureID: snapshot.SealedCaptureID,
 			// Tier (issue #470 / PR #470-FU-B). Empty payload falls
 			// back to "init" (the DB column default and the legacy
 			// pre-#470 behaviour); warm-tier rows are only ever
@@ -3733,7 +4049,7 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		}
 		stored, createErr := h.store.PublishSnapshotIfRuntimeFresh(ctx, snap, snapshot.SourceInstanceID, snapshot.SourceStartedAt)
 		created := createErr == nil
-		if errors.Is(createErr, state.ErrSnapshotRuntimeStale) {
+		if errors.Is(createErr, state.ErrSnapshotRuntimeStale) || errors.Is(createErr, state.ErrDeploymentActivationStale) {
 			h.ops.RecordSnapshotPublication(snap.Tier, wire.SnapshotPublicationStaleConfig)
 			h.log.Info("imaged: discarded stale snapshot capture", "deployment", snapshot.DeploymentID,
 				"source_instance", snapshot.SourceInstanceID, "tier", snap.Tier)
@@ -3762,7 +4078,28 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 			// capture replaces it.
 			unrestorable := state.SnapshotDriveKey(stored) == ""
 			otherFC := snap.FCVersion != "" && stored.FCVersion != snap.FCVersion
-			if (unrestorable || otherFC) && state.SnapshotDriveKey(snap) != "" {
+			// A managed cache's capture holds its data, so the newest one
+			// always replaces the live row (ADR-20261116192126).
+			cacheCapture := h.isManagedCacheDeployment(ctx, snapshot.DeploymentID)
+			if cacheCapture && !unrestorable && !otherFC && state.SnapshotDriveKey(snap) != "" {
+				// Swap in one transaction: a wake between a retire and a
+				// separate publish found no row and cold-booted the cache
+				// empty (native run redis-20261118T230904).
+				replaced := stored.ID
+				stored, createErr = h.store.PublishSnapshotIfRuntimeFresh(state.WithReplacedSnapshot(ctx, replaced), snap, snapshot.SourceInstanceID, snapshot.SourceStartedAt)
+				if errors.Is(createErr, state.ErrSnapshotRuntimeStale) || errors.Is(createErr, state.ErrDeploymentActivationStale) {
+					h.ops.RecordSnapshotPublication(snap.Tier, wire.SnapshotPublicationStaleConfig)
+					h.log.Info("imaged: discarded stale managed cache capture", "deployment", snapshot.DeploymentID,
+						"source_instance", snapshot.SourceInstanceID, "tier", snap.Tier)
+					return h.discardStaleSnapshotCapture(ctx, snap)
+				} else if createErr != nil {
+					h.ops.RecordSnapshotPublication(snap.Tier, wire.SnapshotPublicationWriteError)
+					return fmt.Errorf("imaged: replace managed cache snapshot %s: %w", replaced, createErr)
+				}
+				h.log.Info("imaged: managed cache capture replaced the live snapshot",
+					"deployment", snapshot.DeploymentID, "tier", snap.Tier, "replaced", replaced, "snapshot", stored.ID)
+				created = true
+			} else if (unrestorable || otherFC) && state.SnapshotDriveKey(snap) != "" {
 				if markErr := h.store.MarkSnapshotStale(ctx, stored.ID); markErr != nil {
 					h.ops.RecordSnapshotPublication(snap.Tier, wire.SnapshotPublicationWriteError)
 					return fmt.Errorf("imaged: retire unrestorable snapshot %s: %w", stored.ID, markErr)
@@ -3772,7 +4109,7 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 					"missing_drive", unrestorable, "retired_fc_version", stored.FCVersion,
 					"capture_fc_version", snap.FCVersion)
 				retired := stored.ID
-				if stored, createErr = h.store.PublishSnapshotIfRuntimeFresh(ctx, snap, snapshot.SourceInstanceID, snapshot.SourceStartedAt); errors.Is(createErr, state.ErrSnapshotRuntimeStale) {
+				if stored, createErr = h.store.PublishSnapshotIfRuntimeFresh(ctx, snap, snapshot.SourceInstanceID, snapshot.SourceStartedAt); errors.Is(createErr, state.ErrSnapshotRuntimeStale) || errors.Is(createErr, state.ErrDeploymentActivationStale) {
 					h.ops.RecordSnapshotPublication(snap.Tier, wire.SnapshotPublicationStaleConfig)
 					h.log.Info("imaged: discarded stale snapshot capture after retirement", "deployment", snapshot.DeploymentID,
 						"source_instance", snapshot.SourceInstanceID, "tier", snap.Tier)
@@ -3902,6 +4239,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		}
 		detail := contractErr.Error()
 		_, markErr := h.store.SetDeploymentFailed(ctx, dep.ID, code, detail)
+		if errors.Is(markErr, state.ErrDeploymentActivationStale) {
+			return nil
+		}
 		if markErr != nil {
 			h.log.Warn("api contract gate: mark deployment failed", "deployment_id", dep.ID, "err", markErr)
 		}
@@ -3972,6 +4312,18 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	var promoteErr error
 	if !checkedRollback && dep.GitHubSourceRef != "" {
 		stale, verifyErr := h.gitHubSourceRefIsStale(ctx, dep)
+		if stale && verifyErr == nil {
+			// A newer push of the branch already has its own deployment:
+			// this one was overtaken, not broken. Failing it put a red
+			// "faas / build" check on the older commit (deploy-path review
+			// P11). Without a newer deployment the branch moved under a
+			// one-off deploy, which still fails as stale.
+			if superseded, err := h.supersedeOutpacedRelease(ctx, dep); err != nil {
+				return err
+			} else if superseded {
+				return nil
+			}
+		}
 		if stale || verifyErr != nil {
 			code := api.CodeSourceRefStale
 			detail := fmt.Sprintf("GitHub branch %q no longer points to deployment commit %s", dep.GitHubSourceRef, dep.CommitSHA)
@@ -3980,10 +4332,18 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 				detail = "could not verify GitHub source branch before promotion: " + verifyErr.Error()
 			}
 			if _, markErr := h.store.SetDeploymentFailed(ctx, dep.ID, code, detail); markErr != nil {
+				if errors.Is(markErr, state.ErrDeploymentActivationStale) {
+					return nil
+				}
 				return fmt.Errorf("imaged: mark unverified GitHub source ref failed: %w", markErr)
 			}
 			h.notifyDeploymentState(ctx, dep.AppID, dep.ID, state.DeployFailed)
 			return nil
+		}
+	}
+	if !checkedRollback {
+		if frozen, err := h.refuseReleaseFrozenSinceDeploy(ctx, dep); err != nil || frozen {
+			return err
 		}
 	}
 	recovering, _ := ctx.Value(mcpTaskRecoveryContextKey{}).(bool)
@@ -4004,6 +4364,22 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		promoteErr = h.store.MarkDeploymentLive(state.WithPreparedRollbackPromotion(ctx), dep.ID)
 	} else {
 		promoteErr = h.store.MarkDeploymentLive(ctx, dep.ID)
+	}
+	if errors.Is(promoteErr, state.ErrDeploymentActivationStale) {
+		h.log.Info("imaged: activation verification belongs to an earlier attempt", "deployment_id", dep.ID)
+		return nil
+	}
+	if errors.Is(promoteErr, state.ErrRollbackCrossesRelease) || errors.Is(promoteErr, state.ErrRollbackTargetDatabaseRestored) {
+		code, detail := api.CodeRollbackCrossesRelease, "Release commands started after this rollback was reviewed. Review migration history and submit a new rollback with acknowledgement."
+		if errors.Is(promoteErr, state.ErrRollbackTargetDatabaseRestored) {
+			code, detail = api.CodeRollbackTargetDatabaseRestored, "This deployment's release command was undone by a database restore."
+		}
+		failed, err := h.store.SetDeploymentFailed(ctx, dep.ID, code, detail)
+		if err != nil {
+			return fmt.Errorf("imaged: record rollback release refusal: %w", err)
+		}
+		h.notifyDeploymentState(ctx, dep.AppID, dep.ID, failed.Status)
+		return nil
 	}
 	if errors.Is(promoteErr, state.ErrDeploymentSuperseded) {
 		h.notifyDeploymentState(ctx, dep.AppID, dep.ID, state.DeploySuperseded)
@@ -4030,6 +4406,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		var routeRemovalBlocker *state.RouteRemovalBlockedError
 		if errors.As(promoteErr, &routeRemovalBlocker) {
 			_, markErr := h.store.SetDeploymentFailed(ctx, dep.ID, api.CodeRouteRemovalRequired, routeRemovalBlocker.Error())
+			if errors.Is(markErr, state.ErrDeploymentActivationStale) {
+				return nil
+			}
 			if markErr != nil {
 				return fmt.Errorf("imaged: record route removal blocker: %w", markErr)
 			}
@@ -4397,14 +4776,23 @@ func (h *Handler) ensureDeploymentRuntimeBase(ctx context.Context, app state.App
 	}
 	if app.Runtime == "" {
 		if _, err := h.EnsureMinimalBase(ctx, oci.ImageArchitecture, os.Getenv); err != nil {
-			return fmt.Errorf("imaged: ensure minimal base: %w", err)
+			return fmt.Errorf("imaged: ensure minimal base: %w", runtimeBaseStagingError(err))
 		}
 		return nil
 	}
 	if _, err := h.EnsureRuntimeBase(ctx, app.Runtime, oci.ImageArchitecture, os.Getenv); err != nil {
-		return fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, err)
+		return fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, runtimeBaseStagingError(err))
 	}
 	return nil
+}
+
+// runtimeBaseStagingError marks a staging failure that another node's base
+// publication caused with errRuntimeBaseStale.
+func runtimeBaseStagingError(err error) error {
+	if errors.Is(err, state.ErrApplicationStandardRuntimeStale) {
+		return fmt.Errorf("%w: %w", errRuntimeBaseStale, err)
+	}
+	return err
 }
 
 // transition is the only place imaged writes to deployments.status. Keeps
@@ -4467,6 +4855,11 @@ func hostingPhaseForStage(stage state.StageName) string {
 }
 
 func (h *Handler) transitionWithStage(ctx context.Context, depID string, from, to state.StageName, status state.DeploymentStatus, errMsg string, hostingFlow ...string) error {
+	if dependencyCheckedStage(to) {
+		if err := h.failIfDependencyFailed(ctx, depID); err != nil {
+			return err
+		}
+	}
 	if err := h.transition(ctx, depID, status, errMsg); err != nil {
 		return err
 	}
@@ -4545,9 +4938,23 @@ func (h *Handler) markDeployFailed(ctx context.Context, depID string, err error,
 	var hint, why, fix string
 	if p := api.AsProblem(err); code == "" && p != nil && p.Code != "" {
 		code, detail = p.Code, p.Detail
-		explained := whycopy.Decorate(&api.Problem{Code: p.Code, Hint: p.Hint, Why: p.Why, Fix: p.Fix}, p.Code, nil)
+		// An app layer over the cap names what fills it (ADR-20261130120000).
+		var observed any
+		if breakdown, ok := rootfs.AppLayerBreakdownOf(err); ok {
+			observed = breakdown
+		}
+		explained := whycopy.Decorate(&api.Problem{Code: p.Code, Hint: p.Hint, Why: p.Why, Fix: p.Fix}, p.Code, observed)
 		hint, why, fix = explained.Hint, explained.Why, explained.Fix
-		if code == api.CodeAppLayerTooBig {
+		workload, attributed := workloadOf(err)
+		if attributed {
+			// The typed detail alone does not say which image failed.
+			detail = workloadDetail(workload, detail)
+		}
+		if attributed && workload.Companion != "" {
+			if code == api.CodeAppLayerTooBig {
+				fix = strings.TrimSpace(fmt.Sprintf("Shrink or remove companion %q; each companion image is checked against the plan's filesystem capacity on its own, separately from the app image.", workload.Companion) + "\n" + fix)
+			}
+		} else if code == api.CodeAppLayerTooBig {
 			if versionFix := h.layerTooLargeVersionFix(ctx, depID); versionFix != "" {
 				fix = strings.TrimSpace(versionFix + "\n" + fix)
 			}
@@ -5259,16 +5666,15 @@ func (h *Handler) emitWarmSnapshotStale(ctx context.Context, fcVersion string, b
 //
 // Tri-state resolution:
 //   - dep.FullRootfsOverride=&false → today-equivalent failure (force-off).
-//   - dep.FullRootfsOverride=&true  → full-rootfs (force-on, even on Free).
+//   - dep.FullRootfsOverride=&true  → full-rootfs (force-on).
 //   - dep.FullRootfsOverride=nil:
-//   - dep.FullRootfsAllowAuto && paid plan → full-rootfs (auto).
-//   - else                              → today-equivalent failure.
+//   - dep.FullRootfsAllowAuto && api.PlanMeetsFullRootfs → full-rootfs (auto).
+//   - else                                             → today-equivalent failure.
 //
-// "Paid plan" means PlanHobby / PlanPro / PlanScale per
-// api.PlanMeetsMinimumPlan(_, PlanHobby). Free plan auto-fallback
-// is rejected; the customer MUST opt in via FullRootfsOverride=&true.
-// The two-drive path's behavior is unchanged for any image whose
-// layers prefix one of our runner-* bases.
+// Every plan, Free included, meets api.PlanMeetsFullRootfs since the
+// ADR-147 amendment of 2026-11-28; the layer stays within the plan's
+// app-layer cap. The two-drive path's behavior is unchanged for any
+// image whose layers prefix one of our runner-* bases.
 func (h *Handler) dispatchFullRootfs(
 	ctx context.Context,
 	app state.App,
@@ -5288,15 +5694,14 @@ func (h *Handler) dispatchFullRootfs(
 		return h.buildFullRootfsLayer(ctx, app, dep, acct, manifest, appAuth, prepared)
 	}
 	if dep.FullRootfsAllowAuto && api.PlanMeetsFullRootfs(acct.Plan) {
-		// Auto-dispatch: paid plans opt-in by default. Free plans
-		// must explicitly opt in via FullRootfsOverride=&true.
+		// Auto-dispatch: every plan opts in by default.
 		return h.buildFullRootfsLayer(ctx, app, dep, acct, manifest, appAuth, prepared)
 	}
-	// Default: today-equivalent failure on Free without override
-	// (and on any future plan whose AllowAuto=false without
-	// override).
-	return fmt.Errorf("%w: plan %s does not auto-dispatch to full-rootfs; pass FullRootfsOverride=&true to opt in",
-		oci.ErrLayersNotAboveBase, acct.Plan)
+	// Default: today-equivalent failure when the deployment turned
+	// auto-fallback off (full_rootfs_allow_auto=false), or on a plan
+	// outside api.FullRootfsAllowedPlans. The message is customer-facing.
+	return fmt.Errorf("%w: this image is not built on a Gregale runtime base and self-contained deploys are off for this deployment; set full_rootfs_override to true, or deploy from a Dockerfile",
+		oci.ErrLayersNotAboveBase)
 }
 
 // buildFullRootfsLayer pulls ALL of the app image's layers

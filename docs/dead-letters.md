@@ -6,7 +6,7 @@ cause, or purge it.
 
 | Source | What lands there | Shown as |
 |---|---|---|
-| `invocation` | async invocations, queue messages, delayed tasks and event subscription deliveries whose handler failed on every attempt | `origin` is `event_subscription` for event deliveries |
+| `invocation` | async invocations (including async routes), inbound webhook deliveries, queue messages, delayed tasks and event subscription deliveries whose handler failed on every attempt, or refused its input with a 4xx | `origin` is `event_subscription` for event deliveries |
 | `trigger` | broker trigger records (Kafka, NATS, Redis Streams) that exhausted their attempts or had no stable identity | the trigger's id |
 | `webhook` | outbound webhook deliveries that exhausted their retries | the webhook's id |
 | `event_route` | published events that could not be routed to a subscription | not replayable; see [routing failures](events.md#routing-failures-in-the-dead-letter-queue) |
@@ -29,7 +29,11 @@ gregale dlq purge my-api --all              # delete every entry (asks first)
 
 A replay keeps the original payload and identity, so a handler that is
 idempotent for the first attempt is idempotent for the replay. An entry
-is marked replayed and is not replayed twice.
+is marked replayed and is not replayed twice. If a replayed message fails
+again, the same entry reopens with the new failure so you can replay it
+again; `gregale dlq get` then shows `replays: N (last <time>)` (API:
+`replay_count`, `last_replayed_at`) so you can tell a repeat failure from a
+first one.
 
 ## From the API
 

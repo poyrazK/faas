@@ -115,7 +115,7 @@ func (s *PgStore) CreateCapturedProjectEnvironmentCloneOperation(ctx context.Con
 	if err != nil {
 		return op, mapErr(err)
 	}
-	records, err := captureCloneConfigurationWorkloadsTx(ctx, tx, op)
+	records, err := captureCloneConfigurationWorkloadsTx(ctx, tx, op, nil)
 	if errors.Is(err, ErrNotFound) {
 		// The source exists (checked above); a workload in it has no live
 		// deployment to clone, which is not a missing environment. Callers
@@ -136,6 +136,16 @@ func (s *PgStore) CreateCapturedProjectEnvironmentCloneOperation(ctx context.Con
 		}
 		if ids := cloneSourceBucketIDs(records); len(ids) > 0 && request.CheckObjectCapacity != nil {
 			if err := request.CheckObjectCapacity(ctx, ids); err != nil {
+				return ProjectEnvironmentCloneOperation{}, err
+			}
+		}
+		if request.CronLimits != nil {
+			if err := checkCloneCronQuotaTx(ctx, tx, capturedCloneCrons(records), *request.CronLimits, false); err != nil {
+				return ProjectEnvironmentCloneOperation{}, err
+			}
+		}
+		if request.WorkflowLimits != nil {
+			if err := checkCloneStoredWorkflowQuotaTx(ctx, tx, capturedCloneStoredWorkflows(records), *request.WorkflowLimits); err != nil {
 				return ProjectEnvironmentCloneOperation{}, err
 			}
 		}
@@ -192,7 +202,9 @@ func lockCloneAdmissionSwitchesTx(ctx context.Context, tx pgx.Tx, keys []string)
 	return nil
 }
 
-func captureCloneConfigurationWorkloadsTx(ctx context.Context, tx pgx.Tx, op ProjectEnvironmentCloneOperation) ([]projectCloneWorkloadRecord, error) {
+// copyWorkflows is the frozen capture's stored-workflow decision on a
+// re-capture; nil reads StageWorkflowNameReuseRuntimeKey.
+func captureCloneConfigurationWorkloadsTx(ctx context.Context, tx pgx.Tx, op ProjectEnvironmentCloneOperation, copyWorkflows *bool) ([]projectCloneWorkloadRecord, error) {
 	if err := lockProjectEnvironmentCloneSource(ctx, tx, ProjectEnvironmentClone{AccountID: op.AccountID, ProjectID: op.ProjectID, SourceSlug: op.SourceEnvironment}); err != nil {
 		return nil, err
 	}
@@ -200,10 +212,14 @@ func captureCloneConfigurationWorkloadsTx(ctx context.Context, tx pgx.Tx, op Pro
 	if err != nil {
 		return nil, err
 	}
-	return captureCloneConfigurationWorkloadsForScopesTx(ctx, tx, op, scopesRaw, true)
+	return captureCloneConfigurationWorkloadsForScopesTx(ctx, tx, op, scopesRaw, true, copyWorkflows)
 }
 
-func captureCloneConfigurationWorkloadsForScopesTx(ctx context.Context, tx pgx.Tx, op ProjectEnvironmentCloneOperation, scopesRaw []byte, lockFlags bool) ([]projectCloneWorkloadRecord, error) {
+func captureCloneConfigurationWorkloadsForScopesTx(ctx context.Context, tx pgx.Tx, op ProjectEnvironmentCloneOperation, scopesRaw []byte, lockFlags bool, copyWorkflows *bool) ([]projectCloneWorkloadRecord, error) {
+	copyStoredWorkflows, err := resolveCloneStoredWorkflowCopyDB(ctx, tx, copyWorkflows)
+	if err != nil {
+		return nil, err
+	}
 	var scopes map[string]string
 	if json.Unmarshal(scopesRaw, &scopes) != nil || len(scopes) == 0 {
 		return nil, ErrProjectEnvironmentCloneBindingCaptureUnavailable
@@ -245,6 +261,33 @@ func captureCloneConfigurationWorkloadsForScopesTx(ctx context.Context, tx pgx.T
 		if err := captureCloneQueuesTx(ctx, tx, op, &snapshot); err != nil {
 			return nil, err
 		}
+		crons, err := captureCloneCronsDB(ctx, tx, appID, op.SourceEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.Crons = &crons
+		subscriptions, err := captureCloneEventSubscriptionsDB(ctx, tx, appID, op.SourceEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.EventSubscriptions = &subscriptions
+		identityEnvironment, err := cloneIdentityEnvironmentDB(ctx, tx, op.ProjectID, op.SourceEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		consumers, err := captureCloneConsumersDB(ctx, tx, appID, identityEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.Consumers = &consumers
+		rules, err := captureCloneAlertRulesDB(ctx, tx, appID, identityEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.AlertRules = &rules
+		if snapshot.StoredWorkflows, err = captureCloneStoredWorkflowsDB(ctx, tx, appID, identityEnvironment, copyStoredWorkflows); err != nil {
+			return nil, err
+		}
 		raw, hash, err := encodeCloneWorkloadSnapshot(snapshot)
 		if err != nil {
 			return nil, err
@@ -254,6 +297,29 @@ func captureCloneConfigurationWorkloadsForScopesTx(ctx context.Context, tx pgx.T
 			return nil, err
 		}
 		records = append(records, record)
+	}
+	appIDs := make([]string, 0, len(records))
+	for _, record := range records {
+		appIDs = append(appIDs, record.AppID)
+	}
+	if err := requireCloneCronsCapturedDB(ctx, tx, op.ProjectID, op.SourceEnvironment, appIDs); err != nil {
+		return nil, err
+	}
+	if err := requireCloneEventSubscriptionsCapturedDB(ctx, tx, op.ProjectID, op.SourceEnvironment, appIDs); err != nil {
+		return nil, err
+	}
+	identityEnvironment, err := cloneIdentityEnvironmentDB(ctx, tx, op.ProjectID, op.SourceEnvironment)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireCloneIdentitiesCapturedDB(ctx, tx, op.ProjectID, identityEnvironment, appIDs); err != nil {
+		return nil, err
+	}
+	if err := requireCloneStoredWorkflowsCapturedDB(ctx, tx, op.ProjectID, identityEnvironment, appIDs, copyStoredWorkflows); err != nil {
+		return nil, err
+	}
+	if err := requireCloneNotificationDestinations(records); err != nil {
+		return nil, err
 	}
 	return records, nil
 }
@@ -358,7 +424,9 @@ func (s *PgStore) ValidateProjectEnvironmentCloneSourceConfigurationForLease(ctx
 	if err != nil {
 		return zero, mapErr(err)
 	}
-	liveRecords, err := captureCloneConfigurationWorkloadsTx(ctx, tx, op)
+	// Compare like with like: the frozen capture decided whether workflows
+	// are copied, whatever the runtime key says now.
+	liveRecords, err := captureCloneConfigurationWorkloadsTx(ctx, tx, op, frozenCloneStoredWorkflowCopy(records))
 	if err != nil {
 		return zero, mapProjectCloneSnapshotErr(err)
 	}

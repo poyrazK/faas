@@ -1,6 +1,6 @@
 package preview
 
-import "github.com/poyrazK/faas/sdk/go/internal/api"
+import "github.com/gregale-dev/gregale-go/internal/api"
 
 type ManagedPostgresDatabase = api.ManagedPostgresDatabase
 type ManagedPostgresHealth = api.ManagedPostgresHealth
@@ -10,3 +10,11 @@ type RestoreManagedPostgresDatabaseRequest = api.RestoreManagedPostgresDatabaseR
 type ManagedPostgresBinding = api.ManagedPostgresBinding
 type ManagedPostgresBindingList = api.ManagedPostgresBindingList
 type CreateManagedPostgresBindingRequest = api.CreateManagedPostgresBindingRequest
+
+type ManagedPostgresBindingTimeouts = api.ManagedPostgresBindingTimeouts
+type ManagedPostgresBackupSchedule = api.ManagedPostgresBackupSchedule
+type ManagedPostgresErrorHistory = api.ManagedPostgresErrorHistory
+type ManagedPostgresQueryError = api.ManagedPostgresQueryError
+type SetManagedPostgresErrorHistoryRequest = api.SetManagedPostgresErrorHistoryRequest
+type SetManagedPostgresBackupScheduleRequest = api.SetManagedPostgresBackupScheduleRequest
+type SetManagedPostgresBindingTimeoutsRequest = api.SetManagedPostgresBindingTimeoutsRequest

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -22,22 +22,22 @@ class ReleaseEventRoutingReceiptRecovery:
 
     job_id: UUID
     item_url: str
-    """ Metadata endpoint filtered to the exact backfill item. """
+    """Metadata endpoint filtered to the exact backfill item."""
     routing_state: str
-    """ Current routing state of the backfill item. """
+    """Current routing state of the backfill item."""
     routing_attempts: int
     failure_code: str | Unset = UNSET
     execution: EventRecoveryExecution | Unset = UNSET
-    """ Read-only observation of the exact admitted replay, workflow resume, or release recovery backfill
+    """Read-only observation of the exact admitted replay, workflow resume, or release recovery backfill
     invocation. Invocation mode prefers saved confirmed terminal results, retained with the recovery job. Workflow
     mode prefers saved terminal results for the admitted resume, then live retained run and resume evidence. Missing
     evidence without a saved result is unknown. Native failed/dead runs both report failed. Pending and running
     workflow states report queued and running; awaiting_event also reports running. Without a saved result, later
     native resumes report superseded with no completion time. Saved native results survive workflow-history pruning
     for the recovery job retention period; the first confirmed terminal result wins across later resumes. Omitted
-    for routing recovery and items not admitted. """
+    for routing recovery and items not admitted."""
     invocation_url: str | Unset = UNSET
-    """ Link to the exact retained handler invocation when the caller has access. """
+    """Link to the exact retained handler invocation when the caller has access."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,7 +77,7 @@ class ReleaseEventRoutingReceiptRecovery:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.event_recovery_execution import EventRecoveryExecution
 
         d = dict(src_dict)

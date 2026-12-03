@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { createServer } from '../server.mjs'
 import { runtimeConfig } from '../config.mjs'
-import { runtimeFailure } from '../logging.mjs'
+import { EventEmitter } from 'node:events'
+import { runtimeFailure, traceRequest, markRequest } from '../logging.mjs'
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
@@ -124,4 +125,49 @@ test('opt-in query shapes use catalog metadata and redact values, claims, bodies
  const response=await fetch(base+'/rest/v1/notes');await response.text();await new Promise(setImmediate)
  assert.equal(logs.at(-1).operation,undefined)
  assert.throws(()=>runtimeConfig({ DATABASE_URL:'postgres://restricted:p@localhost/db',DATA_API_ISSUER:'https://issuer.example',DATA_API_JWKS_URL:'https://issuer.example/jwks',DATA_API_AUDIENCE:'notes',DATA_API_QUERY_SHAPES:'anything' }))
+})
+
+// ChronoLake finding 19: a startup crash logged only
+// data_api_configuration_invalid; the stage and a value-free reason say why.
+test('startup failures name a stage and a value-free reason', t => {
+  const lines = []
+  t.mock.method(process.stderr, 'write', line => { lines.push(line); return true })
+  let configError
+  try { runtimeConfig({ DATA_API_ISSUER: 'https://issuer.example', DATA_API_JWKS_URL: 'https://issuer.example/jwks', DATA_API_AUDIENCE: 'notes' }) } catch (error) { configError = error }
+  assert.ok(configError)
+  runtimeFailure('data_api_configuration_invalid', { stage: 'configuration', error: configError })
+  const driver = Object.assign(new Error('password authentication failed for user "secret-sentinel" at postgres://u:secret-sentinel@h/db'), { code: '28P01' })
+  runtimeFailure('data_api_database_unavailable', { stage: 'inspection', error: driver })
+  runtimeFailure('data_api_configuration_invalid', { stage: 'forged\nstage', error: { message: 'postgres://u:secret-sentinel@h', name: 'Bad Name!' } })
+  const records = lines.map(line => JSON.parse(line))
+  assert.deepEqual([records[0].stage, records[0].reason], ['configuration', configError.message])
+  assert.match(records[0].reason, /^Invalid [A-Z_]+$/)
+  assert.deepEqual([records[1].event, records[1].stage, records[1].reason], ['data_api_database_unavailable', 'inspection', '28P01'])
+  assert.equal(records[2].stage, undefined)
+  assert.equal(records[2].reason, 'Error')
+  assert.doesNotMatch(lines.join(''), /secret-sentinel|postgres:|forged/)
+})
+
+// Search, embedding and storage maintenance failures keep their code; a
+// provider's own text does not reach the log.
+test('search, embedding and storage maintenance failures keep their code in the request log', () => {
+  for (const [code, status, outcome] of [
+    ['data_api_query_too_long', 422, 'rejected'],
+    ['data_api_embeddings_unavailable', 503, 'unavailable'],
+    ['data_api_embeddings_unreachable', 503, 'unavailable'],
+    ['data_api_embeddings_unconfigured', 503, 'unavailable'],
+    ['data_api_embeddings_response_too_large', 502, 'rejected'],
+    ['embedding_dimensions_mismatch', 502, 'rejected'],
+    ['embedding_refused_429', 503, 'rejected'],
+    ['storage_maintenance_unavailable', 503, 'unavailable'],
+    ['provider_text_sentinel', 502, 'rejected'],
+  ]) {
+    const records = []
+    const res = Object.assign(new EventEmitter(), { setHeader () {}, statusCode: status, headersSent: true })
+    traceRequest({ method: 'GET', url: '/rest/v1/rpc/search_docs' }, res, record => records.push(record))
+    markRequest(res, code)
+    res.emit('finish')
+    assert.equal(records[0].code, code === 'provider_text_sentinel' ? null : code, code)
+    assert.equal(records[0].outcome, outcome, code)
+  }
 })

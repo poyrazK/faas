@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -11,12 +11,8 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.release_event_routing_receipt_evidence import (
-        ReleaseEventRoutingReceiptEvidence,
-    )
-    from ..models.release_event_routing_recovery_group import (
-        ReleaseEventRoutingRecoveryGroup,
-    )
+    from ..models.release_event_routing_receipt_evidence import ReleaseEventRoutingReceiptEvidence
+    from ..models.release_event_routing_recovery_group import ReleaseEventRoutingRecoveryGroup
 
 
 T = TypeVar("T", bound="ReleaseEventRoutingRecoveryPreview")
@@ -29,25 +25,25 @@ class ReleaseEventRoutingRecoveryPreview:
     subscriber_deployment_id: UUID
     groups: list[ReleaseEventRoutingRecoveryGroup]
     window_start: datetime.datetime | Unset = UNSET
-    """ Fixed start of the incident window. """
+    """Fixed start of the incident window."""
     window_end: datetime.datetime | Unset = UNSET
-    """ Exclusive end of the incident window. """
+    """Exclusive end of the incident window."""
     scanned_from: datetime.datetime | Unset = UNSET
-    """ Oldest acceptance boundary reached by this page. """
+    """Oldest acceptance boundary reached by this page."""
     scanned_through: datetime.datetime | Unset = UNSET
-    """ Newest acceptance boundary for this page. """
+    """Newest acceptance boundary for this page."""
     examined_count: int | Unset = UNSET
-    """ Publisher receipts evaluated on this page. """
+    """Publisher receipts evaluated on this page."""
     unverified_count: int | Unset = UNSET
-    """ Publisher receipts with unverified delivery evidence on this page. """
+    """Publisher receipts with unverified delivery evidence on this page."""
     unverified_receipts: list[ReleaseEventRoutingReceiptEvidence] | Unset = UNSET
-    """ Receipt links and reasons for the unverified outcomes on this page. """
+    """Receipt links and reasons for the unverified outcomes on this page."""
     coverage_reasons: list[str] | Unset = UNSET
-    """ Known gaps in historical evidence such as receipt_retention or incident_start_unverified. """
+    """Known gaps in historical evidence such as receipt_retention or incident_start_unverified."""
     next_cursor: str | Unset = UNSET
-    """ Fetch older receipts for this incident with the after query parameter. """
+    """Fetch older receipts for this incident with the after query parameter."""
     partial: bool | Unset = UNSET
-    """ Additional pages remain or this page encountered a historical coverage gap or an unverified outcome. """
+    """Additional pages remain or this page encountered a historical coverage gap or an unverified outcome."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -131,13 +127,9 @@ class ReleaseEventRoutingRecoveryPreview:
         return field_dict
 
     @classmethod
-    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
-        from ..models.release_event_routing_receipt_evidence import (
-            ReleaseEventRoutingReceiptEvidence,
-        )
-        from ..models.release_event_routing_recovery_group import (
-            ReleaseEventRoutingRecoveryGroup,
-        )
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.release_event_routing_receipt_evidence import ReleaseEventRoutingReceiptEvidence
+        from ..models.release_event_routing_recovery_group import ReleaseEventRoutingRecoveryGroup
 
         d = dict(src_dict)
         incident_id = UUID(d.pop("incident_id"))
@@ -190,9 +182,7 @@ class ReleaseEventRoutingRecoveryPreview:
         if _unverified_receipts is not UNSET:
             unverified_receipts = []
             for unverified_receipts_item_data in _unverified_receipts:
-                unverified_receipts_item = ReleaseEventRoutingReceiptEvidence.from_dict(
-                    unverified_receipts_item_data
-                )
+                unverified_receipts_item = ReleaseEventRoutingReceiptEvidence.from_dict(unverified_receipts_item_data)
 
                 unverified_receipts.append(unverified_receipts_item)
 

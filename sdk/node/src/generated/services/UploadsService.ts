@@ -10,6 +10,7 @@ import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class UploadsService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * Open a resumable upload session.
    * @returns UploadStartResponse Session opened.
@@ -20,7 +21,7 @@ export class UploadsService {
   }: {
     requestBody: UploadStartRequest,
   }): CancelablePromise<UploadStartResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/uploads',
       body: requestBody,
@@ -33,7 +34,9 @@ export class UploadsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -51,7 +54,7 @@ export class UploadsService {
      */
     id: string,
   }): CancelablePromise<UploadSessionResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/uploads/{id}',
       path: {
@@ -82,7 +85,7 @@ export class UploadsService {
     uploadOffset: number,
     requestBody: Blob,
   }): CancelablePromise<string> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PATCH',
       url: '/v1/uploads/{id}',
       path: {
@@ -116,7 +119,7 @@ export class UploadsService {
      */
     id: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/uploads/{id}',
       path: {
@@ -153,7 +156,7 @@ export class UploadsService {
      */
     deploymentAttemptId?: string,
   }): CancelablePromise<DeploymentResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/uploads/{id}/commit',
       path: {

@@ -461,6 +461,42 @@ func TestOnlyAllowDeclaredRoutesRejectsBeforeWake(t *testing.T) {
 	}
 }
 
+// TestOnlyAllowDeclaredRoutesKeepsEdgeHealthAnswer pins Hunt 32 H32-48: the
+// gateway answers /healthz itself, so the declared-route gate must not 404 it;
+// a POST to it, or a health path that wakes the app, stays gated.
+func TestOnlyAllowDeclaredRoutesKeepsEdgeHealthAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		method      string
+		healthWakes bool
+		wantGated   bool
+	}{
+		{"edge GET", http.MethodGet, false, false},
+		{"edge HEAD", http.MethodHead, false, false},
+		{"POST is app surface", http.MethodPost, false, true},
+		{"health path that wakes", http.MethodGet, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, b, _ := newTestHandler(t)
+			b.app.OnlyAllowDeclaredRoutes = true
+			b.app.HealthPathWakes = tc.healthWakes
+			m := &declaredRouteMatcherStub{}
+			h.WithDeclaredRouteMatcher(m)
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(tc.method, "http://jane-api.apps.dom/healthz", nil))
+
+			gated := rec.Header().Get("x-faas-error-reason") == api.CodeUndeclaredRoute
+			if gated != tc.wantGated {
+				t.Fatalf("gated = %t, want %t (status %d, %s)", gated, tc.wantGated, rec.Code, rec.Body)
+			}
+			if !tc.wantGated && rec.Header().Get("X-Faas-Health-Source") != "edge" {
+				t.Fatalf("health answer source = %q, want edge (status %d)", rec.Header().Get("X-Faas-Health-Source"), rec.Code)
+			}
+		})
+	}
+}
+
 func TestOnlyAllowDeclaredRoutesAllowsDeclaredPathToWake(t *testing.T) {
 	h, b, _ := newTestHandler(t)
 	b.app.OnlyAllowDeclaredRoutes = true
@@ -644,11 +680,15 @@ func TestRequestIDRoundTrip(t *testing.T) {
 
 func TestRateLimitReturns429(t *testing.T) {
 	h, b, _ := newTestHandler(t)
-	b.setLegacyHot()          // hot path; the rate-limit test doesn't care about wake
-	b.app.Plan = api.PlanFree // burst 20
+	b.setLegacyHot() // hot path; the rate-limit test doesn't care about wake
+	b.app.Plan = api.PlanFree
+	burst := api.MustLimitsFor(api.PlanFree).RateLimitBurst
+	// A frozen clock stops refill while the loop drains the bucket.
+	fixed := time.Now()
+	h.WithLimiter(NewLimiterWithClock(func() time.Time { return fixed }))
 
 	got429 := false
-	for i := 0; i < 30; i++ {
+	for i := 0; i < burst+10; i++ {
 		req := httptest.NewRequest("GET", "http://jane-api.apps.dom/", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -660,7 +700,7 @@ func TestRateLimitReturns429(t *testing.T) {
 			if rec.Header().Get("x-faas-rate-limit-scope") != "app" {
 				t.Error("app-scope 429 should carry x-faas-rate-limit-scope: app")
 			}
-			assertRateLimitedProblem(t, rec, 20)
+			assertRateLimitedProblem(t, rec, int64(burst))
 			break
 		}
 	}
@@ -1082,12 +1122,16 @@ func TestEdgeRuleThrottlePolicyHeader_PerConsumerCollapse(t *testing.T) {
 func TestAccountRateLimitReturns429(t *testing.T) {
 	h, b, _ := newTestHandler(t)
 	b.setLegacyHot()
-	b.app.Plan = api.PlanFree // smallest account bucket: 300 RPM
+	b.app.Plan = api.PlanFree // smallest account bucket
 	b.app.AccountID = "acct-rl"
 	h.WithLimiter(NewLimiter().WithNoop()) // bypass per-app scope
+	rpm := api.PlanFree.RateLimitPerAccountRPM()
+	// A frozen clock stops refill while the loop drains the bucket.
+	fixed := time.Now()
+	h.WithAccountLimiter(NewLimiterWithClock(func() time.Time { return fixed }))
 
 	got429 := false
-	for i := 0; i < 350; i++ {
+	for i := 0; i < rpm+50; i++ {
 		req := httptest.NewRequest("GET", "http://jane-api.apps.dom/", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -1100,12 +1144,12 @@ func TestAccountRateLimitReturns429(t *testing.T) {
 				t.Errorf("account-scope 429 should carry x-faas-rate-limit-scope: account; got %q",
 					rec.Header().Get("x-faas-rate-limit-scope"))
 			}
-			assertRateLimitedProblem(t, rec, 300)
+			assertRateLimitedProblem(t, rec, int64(rpm))
 			break
 		}
 	}
 	if !got429 {
-		t.Error("exceeding the per-account Free burst (300) should yield 429")
+		t.Errorf("exceeding the per-account Free burst (%d) should yield 429", rpm)
 	}
 	// The metric counter for account-scope rejections must have
 	// incremented. Scrape the registry and confirm.
@@ -1422,11 +1466,14 @@ func TestMetricsSpec12(t *testing.T) {
 		t.Errorf("requests_total{404}=%v, want 1", got)
 	}
 
-	// Rate limit (Free plan burst 20, 25 requests): +rate_limited_total{1}.
+	// Rate limit (Free plan burst + 5 requests): +rate_limited_total{1}.
 	h2, b2, _ := newTestHandler(t)
 	h2.SetWakeGateHook()
 	b2.app.Plan = api.PlanFree
-	for i := 0; i < 25; i++ {
+	// A frozen clock stops refill while the loop drains the bucket.
+	fixed := time.Now()
+	h2.WithLimiter(NewLimiterWithClock(func() time.Time { return fixed }))
+	for i := 0; i < api.MustLimitsFor(api.PlanFree).RateLimitBurst+5; i++ {
 		req := httptest.NewRequest("GET", "http://jane-api.apps.dom/", nil)
 		rec = httptest.NewRecorder()
 		h2.ServeHTTP(rec, req)
@@ -1562,6 +1609,12 @@ func TestHandlerObserveRequestDuration(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if got := histogramCountFromBody(t, h.metrics, `app="app-1",class="2xx"`); got != 1 {
 		t.Errorf("request_duration{app-1,2xx} count = %d, want 1", got)
+	}
+	// adr: 744 covers the default scope used by anomaly rules for normal routes.
+	scoped := httptest.NewRecorder()
+	h.metrics.Handler().ServeHTTP(scoped, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(scoped.Body.String(), `gateway_environment_request_duration_seconds_count{app="app-1",class="2xx",scope="default"} 1`) {
+		t.Error("the normal app route did not record its default environment's duration")
 	}
 
 	// Cold success (parked app, fresh admit).
@@ -3124,7 +3177,7 @@ func TestApplyEdgeRuleLimit_ContentLengthFastPath_DenyBeforeBackendPick(t *testi
 	if got, _ := prob["observed_bytes"].(float64); int64(got) != 30*1024*1024 {
 		t.Errorf("observed_bytes = %v; want %d", prob["observed_bytes"], 30*1024*1024)
 	}
-	if docs, _ := prob["docs_url"].(string); !strings.Contains(docs, "signed-uploads") {
+	if docs, _ := prob["docs_url"].(string); !strings.Contains(docs, "/docs/storage") {
 		t.Errorf("docs_url = %q; want signed-upload guidance", docs)
 	}
 	if hint, _ := prob["hint"].(string); !strings.Contains(hint, "signed URL") {

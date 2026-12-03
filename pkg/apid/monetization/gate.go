@@ -20,10 +20,16 @@ var routes = []string{
 	"/v1/apps/{}/rate-cards",
 	"/v1/apps/{}/consumer-plans",
 	"/v1/apps/{}/consumer-billing-policy",
+	"/v1/apps/{}/consumer-credit-packs",
 	"/v1/apps/{}/consumer-overdue-holds",
 	"/v1/apps/{}/consumer-signup",
 	"/v1/apps/{}/consumer-signups",
+	"/v1/apps/{}/mcp-stats",
+	"/v1/apps/{}/mcp-listing",
+	"/v1/apps/{}/mcp-contract",
 	"/v1/apps/{}/consumers/{}/usage/quote",
+	"/v1/apps/{}/monetization-funnel",
+	"/v1/apps/{}/consumers/{}/billing-progress",
 	"/v1/apps/{}/consumers/{}/usage-alerts",
 	"/v1/apps/{}/consumers/{}/usage-completeness",
 	"/v1/apps/{}/consumers/{}/usage-statements",
@@ -81,6 +87,7 @@ var WebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	"mcp.contract.changed",
 	"platform_tenant.statement.finalized",
 }
 
@@ -92,6 +99,7 @@ var Schemas = []string{
 	"APIConsumerSignedUpWebhookPayload",
 	"APIConsumerPlanChangedWebhookPayload",
 	"APIConsumerClosedWebhookPayload",
+	"MCPContractChangedWebhookPayload",
 	"PlatformTenantStatementFinalizedWebhookPayload",
 }
 

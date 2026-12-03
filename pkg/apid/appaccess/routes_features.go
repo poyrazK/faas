@@ -40,42 +40,49 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/alerts/{id}/mcp-readiness-reminder-defaults":                 authz.OrgActionManageAppSecurity,
 	// audit
 	"GET /v1/apps/{slug}/audit/requests": authz.OrgActionReadApp,
-	// automations
-	"GET /v1/apps/{slug}/automations":                                                              authz.OrgActionReadApp,
-	"DELETE /v1/apps/{slug}/automations/{name}":                                                    authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/automations/{name}":                                                       authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/automations/{name}":                                                       authz.OrgActionConfigureApp,
-	"PUT /v1/apps/{slug}/automations/{name}/enabled":                                               authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/automations/{name}/failure-policy":                                        authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/automations/{name}/failure-policy":                                        authz.OrgActionConfigureApp,
-	"POST /v1/apps/{slug}/automations/{name}/failure-policy/resume":                                authz.OrgActionDeployApp,
-	"GET /v1/apps/{slug}/automations/{name}/health":                                                authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-baselines":                                        authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-baselines/{baseline}":                             authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-baselines/{baseline}/history":                     authz.OrgActionReadAppLogs,
-	"PUT /v1/apps/{slug}/automations/{name}/live-baselines/{baseline}/promotions/{promotion_id}":   authz.OrgActionConfigureApp,
-	"PUT /v1/apps/{slug}/automations/{name}/live-baselines/{baseline}/retirements/{retirement_id}": authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-suites":                                           authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-suites/{suite_id}":                                authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/automations/{name}/live-suites/{suite_id}":                                authz.OrgActionConfigureApp,
-	"POST /v1/apps/{slug}/automations/{name}/live-suites/{suite_id}/advance":                       authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-suites/{suite_id}/compare/{baseline_id}":          authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/automations/{name}/live-suites/{suite_id}/start":                         authz.OrgActionDeployApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-verifications":                                    authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/automations/{name}/live-verifications":                                   authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/automations/{name}/live-verifications/{run_id}":                           authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/automations/{name}/live-verifications/{run_id}/check":                    authz.OrgActionConfigureApp,
-	"POST /v1/apps/{slug}/automations/{name}/publish":                                              authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/automations/{name}/publish-check":                                        authz.OrgActionDeployApp,
-	"GET /v1/apps/{slug}/automations/{name}/revisions":                                             authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/automations/{name}/revisions/{version}":                                   authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/automations/{name}/revisions/{version}/restore":                          authz.OrgActionConfigureApp,
-	"PUT /v1/apps/{slug}/automations/{name}/tests":                                                 authz.OrgActionConfigureApp,
-	"POST /v1/apps/{slug}/automations/{name}/tests/run":                                            authz.OrgActionDeployApp,
-	"GET /v1/apps/{slug}/automations:publish-policy":                                               authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/automations:publish-policy":                                               authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/automations:simulate":                                                    authz.OrgActionConfigureApp,
-	"POST /v1/apps/{slug}/automations:validate":                                                    authz.OrgActionConfigureApp,
+
+	// Postgres change workers (ADR-20261112140000) and managed database switches.
+	"GET /v1/apps/{slug}/postgres-changes":            authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/postgres-changes":            authz.OrgActionConfigureApp,
+	"DELETE /v1/apps/{slug}/postgres-changes":         authz.OrgActionConfigureApp,
+	"PUT /v1/apps/{slug}/postgres-changes/connection": authz.OrgActionManageAppSecrets,
+	"POST /v1/apps/{slug}/database-switches":          authz.OrgActionDeployApp,
+	// stored workflows
+	"GET /v1/apps/{slug}/workflows/stored":                                                              authz.OrgActionReadApp,
+	"DELETE /v1/apps/{slug}/workflows/stored/{name}":                                                    authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}":                                                       authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/workflows/stored/{name}":                                                       authz.OrgActionConfigureApp,
+	"PUT /v1/apps/{slug}/workflows/stored/{name}/enabled":                                               authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/failure-policy":                                        authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/workflows/stored/{name}/failure-policy":                                        authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/failure-policy/resume":                                authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/health":                                                authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-baselines":                                        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}":                             authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}/history":                     authz.OrgActionReadAppLogs,
+	"PUT /v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}/promotions/{promotion_id}":   authz.OrgActionConfigureApp,
+	"PUT /v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}/retirements/{retirement_id}": authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-suites":                                           authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}":                                authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}":                                authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}/advance":                       authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}/compare/{baseline_id}":          authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}/start":                         authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-verifications":                                    authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/live-verifications":                                   authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/live-verifications/{run_id}":                           authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/live-verifications/{run_id}/check":                    authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/publish":                                              authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/publish-check":                                        authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/revisions":                                             authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/workflows/stored/{name}/revisions/{version}":                                   authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/revisions/{version}/restore":                          authz.OrgActionConfigureApp,
+	"PUT /v1/apps/{slug}/workflows/stored/{name}/tests":                                                 authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/workflows/stored/{name}/tests/run":                                            authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/workflows/stored:publish-policy":                                               authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/workflows/stored:publish-policy":                                               authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/workflows/stored:simulate":                                                    authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/workflows/stored:validate":                                                    authz.OrgActionConfigureApp,
 	// bindings
 	"GET /v1/apps/{slug}/bindings":                                             authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/bindings/queue-canaries":                             authz.OrgActionDeployApp,
@@ -107,6 +114,14 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"DELETE /v1/apps/{slug}/consumer-billing-policy": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/consumer-billing-policy":    authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/consumer-billing-policy":    authz.OrgActionManageAppSecurity,
+	// consumer-credit-packs
+	"GET /v1/apps/{slug}/consumer-credit-packs": authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/consumer-credit-packs": authz.OrgActionManageAppSecurity,
+	// consumer-identities: OAuth sign-in identities linked to key consumers;
+	// unlinking one lets it enroll a fresh consumer, so it manages app security
+	// like the consumers themselves.
+	"DELETE /v1/apps/{slug}/consumer-identities/{id}": authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/consumer-identities":         authz.OrgActionManageAppSecurity,
 	// consumer-overdue-holds
 	"GET /v1/apps/{slug}/consumer-overdue-holds": authz.OrgActionReadApp,
 	// consumer-plans
@@ -119,6 +134,17 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/consumer-signup":    authz.OrgActionManageAppSecurity,
 	// consumer-signups
 	"GET /v1/apps/{slug}/consumer-signups": authz.OrgActionReadApp,
+	// mcp-stats (ADR-20261126082046) names customers and revenue, like
+	// monetization-funnel.
+	"GET /v1/apps/{slug}/mcp-stats": authz.OrgActionManageAppSecurity,
+	// mcp-listing (ADR-20261126175800) publishes a public page for the app.
+	"GET /v1/apps/{slug}/mcp-listing":    authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/mcp-listing":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/mcp-listing": authz.OrgActionManageAppSecurity,
+	// mcp-contract (ADR-20261127191645): an override lets a breaking
+	// release reach paying customers.
+	"GET /v1/apps/{slug}/mcp-contract":            authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/mcp-contract/overrides": authz.OrgActionManageAppSecurity,
 	// consumers
 	"POST /v1/apps/{slug}/consumers":                                                        authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/consumers/{consumer_id}/credits":                                   authz.OrgActionManageAppSecurity,
@@ -144,6 +170,11 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/consumers/{consumer_id}/usage-statements/{statement_id}/invoice":   authz.OrgActionManageAppSecurity,
 	"POST /v1/apps/{slug}/consumers/{consumer_id}/usage-statements/{statement_id}/invoice":  authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/consumers/{consumer_id}/usage/quote":                               authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/monetization-funnel":                                               authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/consumers/{consumer_id}/billing-progress":                          authz.OrgActionManageAppSecurity,
+
+	"POST /v1/apps/{slug}/consumers/{consumer_id}/usage-statements/{statement_id}/invoice/draft": authz.OrgActionManageAppSecurity,
+
 	// crash-snapshots
 	"GET /v1/apps/{slug}/crash-snapshots":            authz.OrgActionManageAppSecurity,
 	"POST /v1/apps/{slug}/crash-snapshots":           authz.OrgActionManageAppSecurity,
@@ -157,11 +188,31 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/custom-metrics/{name}":        authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/custom-metrics/{name}/series": authz.OrgActionReadApp,
 	// data-api
-	"GET /v1/apps/{slug}/data-api/connection-budget":   authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/data-api/contract-tasks":     authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}": authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/data-api/runtime":             authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/data-api/usage":               authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/connection-budget":       authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/pool-evidence/{binding}": authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/data-api/contract-tasks":         authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}":     authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/runtime":                 authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/status":                  authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/usage":                   authz.OrgActionReadApp,
+	// MCP data tools (ADR-20261129150000): the key is a credential, reads
+	// return customer rows as the owner's server key, so a viewer (who
+	// cannot query managed Postgres either) cannot read through it; writes
+	// change rows.
+	"GET /v1/apps/{slug}/data-api/mcp":              authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/data-api/mcp":              authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/data-api/mcp":           authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/data-api/mcp/read":        authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/data-api/mcp/write":       authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api/mcp/delete":      authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api-inspections":     authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api-inspections/{id}": authz.OrgActionReadApp,
+	// Binding metadata contains no credentials or live database access.
+	"GET /v1/apps/{slug}/postgres-bindings": authz.OrgActionReadApp,
+	// Rehearsal metadata is read-only; starting an attempt provisions a database.
+	"GET /v1/apps/{slug}/postgres/rehearsals/{run}":                  authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}": authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/postgres/rehearsals":                       authz.OrgActionManagePostgres,
 	// data-repair
 	"GET /v1/apps/{slug}/data-repair/doctor":                            authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/data-repair/operations":                       authz.OrgActionDeployApp,
@@ -182,8 +233,14 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/database-switches":              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/database-switches/{id}":         authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel": authz.OrgActionDeployApp,
+	// A managed Postgres migration activation switches the app's database
+	// like a database switch.
+	"GET /v1/apps/{slug}/database-switches/migration":              authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/database-switches/migration/{id}":         authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/database-switches/migration":             authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/database-switches/migration/{id}/cancel": authz.OrgActionDeployApp,
 	// debug
-	"POST /v1/apps/{slug}/debug/compare":                   authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/debug/compare":                   authz.OrgActionReadAppLogs, // read-only; POST only carries the body
 	"GET /v1/apps/{slug}/debug/coverage":                   authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/critical-paths":             authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/dependencies":               authz.OrgActionReadAppLogs,
@@ -198,6 +255,9 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/debug/requests/{req_id}/replay":  authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/debug/running":                    authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/status":                     authz.OrgActionReadAppLogs,
+
+	"GET /v1/apps/{slug}/debug/requests/{req_id}/sandbox-scenario-draft": authz.OrgActionReadAppLogs,
+
 	// delayed-tasks
 	"GET /v1/apps/{slug}/delayed-tasks":  authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/delayed-tasks": authz.OrgActionConfigureApp,
@@ -233,6 +293,16 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/deployments/{deployment}/instances/{instance}/mcp-probe":                                                              authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/deployments/{deployment}/response-check":                                                                              authz.OrgActionDeployApp,
 	"DELETE /v1/deployments/{id}":                                                                                                               authz.OrgActionDeployApp,
+	"GET /v1/deployments/{id}/mcp-admissions":                                                                                                   authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/mcp-readiness":                                                                                                    authz.OrgActionReadApp,
+	"POST /v1/deployments/{id}/mcp-readiness":                                                                                                   authz.OrgActionDeployApp,
+	"POST /v1/deployments/{id}/mcp-readiness-overrides":                                                                                         authz.OrgActionManageAppSecurity,
+	"POST /v1/deployments/{id}/mcp-task-hold/retry":                                                                                             authz.OrgActionDeployApp,
+	"POST /v1/deployments/{id}/reorder":                                                                                                         authz.OrgActionDeployApp,
+	"GET /v1/deployments/{id}/runtime":                                                                                                          authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/runtime/upgrade-preview":                                                                                          authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/status":                                                                                                           authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/url":                                                                                                              authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/event-recovery":                                                                                                   authz.OrgActionReadApp,
 	"POST /v1/deployments/{id}/event-recovery":                                                                                                  authz.OrgActionDeployApp,
 	"GET /v1/deployments/{id}/event-recovery/executions":                                                                                        authz.OrgActionReadApp,
@@ -258,16 +328,37 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches":                                                  authz.OrgActionDeployApp,
 	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review":                                 authz.OrgActionReadApp,
 	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery":                                                                  authz.OrgActionDeployApp,
-	"GET /v1/deployments/{id}/mcp-admissions":                                                                                                   authz.OrgActionReadApp,
-	"GET /v1/deployments/{id}/mcp-readiness":                                                                                                    authz.OrgActionReadApp,
-	"POST /v1/deployments/{id}/mcp-readiness":                                                                                                   authz.OrgActionDeployApp,
-	"POST /v1/deployments/{id}/mcp-readiness-overrides":                                                                                         authz.OrgActionManageAppSecurity,
-	"POST /v1/deployments/{id}/mcp-task-hold/retry":                                                                                             authz.OrgActionDeployApp,
-	"POST /v1/deployments/{id}/reorder":                                                                                                         authz.OrgActionDeployApp,
-	"GET /v1/deployments/{id}/runtime":                                                                                                          authz.OrgActionReadApp,
-	"GET /v1/deployments/{id}/runtime/upgrade-preview":                                                                                          authz.OrgActionReadApp,
-	"GET /v1/deployments/{id}/status":                                                                                                           authz.OrgActionReadApp,
-	"GET /v1/deployments/{id}/url":                                                                                                              authz.OrgActionReadApp,
+	// api-sandboxes
+	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              authz.OrgActionDeployApp,
+	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              authz.OrgActionDeployApp,
+	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/partner":      authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/api-sandbox-scenarios":                                            authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                                 authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/api-sandbox-suite":                                                authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons":                 authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons/{comparison}":    authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs":                        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}":                  authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/receiver-invite":  authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{deployment}/api-sandbox-scenario":                    authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{deployment}/api-sandboxes":                           authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/approvals/sandbox-checks":                                    authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/approvals/sandbox-checks/{check}":                            authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/approvals/sandbox-suite-runs":                                authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/approvals/sandbox-suite-runs/{run}":                          authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/invite":          authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/receiver-invite": authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/report-link":     authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/invites":        authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/partner/invite": authz.OrgActionDeployApp,
+	"PUT /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                                 authz.OrgActionDeployApp,
+	"PUT /v1/apps/{slug}/api-sandbox-suite":                                                authz.OrgActionDeployApp,
+	"PUT /v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons/{comparison}":    authz.OrgActionDeployApp,
+	"PUT /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}":                  authz.OrgActionDeployApp,
+	"PUT /v1/apps/{slug}/deployments/{deployment}/api-sandbox-scenario":                    authz.OrgActionDeployApp,
+	"PUT /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":                 authz.OrgActionDeployApp,
+	"PUT /v1/deployments/{id}/approvals/sandbox-checks/{check}":                            authz.OrgActionDeployApp,
+	"PUT /v1/deployments/{id}/approvals/sandbox-suite-runs/{run}":                          authz.OrgActionDeployApp,
 	// diff
 	"POST /v1/apps/{slug}/diff": authz.OrgActionConfigureApp,
 	// discovered-routes
@@ -408,17 +499,19 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// health
 	"GET /v1/apps/{slug}/health":         authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/health/history": authz.OrgActionReadAppLogs,
+	// image-base
+	"GET /v1/apps/{slug}/image-base": authz.OrgActionDeployApp,
 	// image-published
 	"POST /v1/apps/{slug}/image-published": authz.OrgActionConfigureApp,
 	// inbound-webhooks
-	"POST /v1/apps/{slug}/inbound-webhooks":                                    authz.OrgActionManageAppSecurity,
-	"DELETE /v1/apps/{slug}/inbound-webhooks/{id}/automation-binding":          authz.OrgActionManageAppSecurity,
-	"GET /v1/apps/{slug}/inbound-webhooks/{id}/automation-binding":             authz.OrgActionManageAppSecurity,
-	"PUT /v1/apps/{slug}/inbound-webhooks/{id}/automation-binding":             authz.OrgActionManageAppSecurity,
-	"GET /v1/apps/{slug}/inbound-webhooks/{id}/automation-receipts/{event_id}": authz.OrgActionManageAppSecurity,
-	"DELETE /v1/apps/{slug}/inbound-webhooks/{id}/operation-binding":           authz.OrgActionManageAppSecurity,
-	"GET /v1/apps/{slug}/inbound-webhooks/{id}/operation-binding":              authz.OrgActionManageAppSecurity,
-	"PUT /v1/apps/{slug}/inbound-webhooks/{id}/operation-binding":              authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/inbound-webhooks":                                  authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/inbound-webhooks/{id}/workflow-binding":          authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/inbound-webhooks/{id}/workflow-binding":             authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/inbound-webhooks/{id}/workflow-binding":             authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/inbound-webhooks/{id}/workflow-receipts/{event_id}": authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/inbound-webhooks/{id}/operation-binding":         authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/inbound-webhooks/{id}/operation-binding":            authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/inbound-webhooks/{id}/operation-binding":            authz.OrgActionManageAppSecurity,
 	// inbox
 	"POST /v1/apps/{slug}/inbox": authz.OrgActionConfigureApp,
 	// initial-recovery-reviews
@@ -809,19 +902,21 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// rename
 	"POST /v1/apps/{slug}/rename": authz.OrgActionConfigureApp,
 	// route-budgets
-	"GET /v1/apps/{slug}/route-budgets": authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/route-budgets": authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-budgets":                       authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/route-budgets":                       authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-budgets/receipts/{request_id}": authz.OrgActionReadApp,
 	// route-lifecycle
 	"POST /v1/apps/{slug}/route-lifecycle/approvals":              authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/route-lifecycle/approvals/{approval_id}": authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/route-lifecycle/history":                 authz.OrgActionReadAppLogs,
 	// route-monitor
-	"GET /v1/apps/{slug}/route-monitor":                      authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/route-monitor":                      authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/route-monitor/incidents":            authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}": authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/route-monitor/preview":             authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/route-monitor/report":               authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor":                        authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/route-monitor":                        authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-monitor/incidents":              authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}":   authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor/regressions/{incident}": authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/route-monitor/preview":               authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-monitor/report":                 authz.OrgActionReadApp,
 	// route-priorities
 	"DELETE /v1/apps/{slug}/route-priorities": authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/route-priorities":    authz.OrgActionReadApp,
@@ -869,6 +964,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/slos/{id}":    authz.OrgActionReadApp,
 	// source-review
 	"POST /v1/apps/{slug}/source-review": authz.OrgActionConfigureApp,
+	// egress-blocked
+	"GET /v1/apps/{slug}/egress/blocked": authz.OrgActionReadApp,
 	// static-egress-ip
 	"DELETE /v1/apps/{slug}/static-egress-ip": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/static-egress-ip":    authz.OrgActionReadApp,

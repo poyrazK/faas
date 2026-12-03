@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sort"
@@ -44,6 +45,17 @@ func (m *MemStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if capsAppTaskConcurrency(resolved) {
+		active := 0
+		for _, task := range m.appTasks {
+			if task.AccountID == resolved.AccountID && countsTowardAppTaskConcurrency(task) {
+				active++
+			}
+		}
+		if err := admitCappedAppTask(&resolved, active); err != nil {
+			return AppTask{}, err
+		}
+	}
 	return m.createAppTaskLocked(resolved)
 }
 
@@ -82,10 +94,22 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 			return AppTask{}, ErrNotFound
 		}
 	}
+	var suiteRunID string
 	if resolved.Kind == AppTaskKindRelease {
 		for _, task := range m.appTasks {
 			if task.DeploymentID == resolved.DeploymentID && task.Kind == AppTaskKindRelease {
 				return AppTask{}, ErrConflict
+			}
+		}
+		if revision := resolved.ReleaseApprovalPolicyUpdatedAt; revision != nil {
+			if policy, ok := m.releaseApprovalPolicies[app.ID]; !ok || !policy.UpdatedAt.Equal(*revision) {
+				return AppTask{}, ErrReleaseApprovalPolicyChanged
+			}
+			if gate := m.sandboxReleaseGateLocked(resolved.AppID, resolved.DeploymentID); gate != nil {
+				if gate.Status != "passed" {
+					return AppTask{}, ErrPassingSandboxSuiteRequired
+				}
+				suiteRunID = gate.SuiteRunID
 			}
 		}
 	}
@@ -118,7 +142,17 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 		CreatedAt:            now,
 		UpdatedAt:            now,
 	}
+	if resolved.runLimit > 0 {
+		limit := resolved.runLimit
+		task.RunLimit = &limit
+	}
 	m.appTasks[task.ID] = task
+	if suiteRunID != "" {
+		if m.apiSandboxReleaseAdmissions == nil {
+			m.apiSandboxReleaseAdmissions = make(map[string]string)
+		}
+		m.apiSandboxReleaseAdmissions[task.DeploymentID] = suiteRunID
+	}
 	if resolved.Interactive != nil {
 		if m.appTaskAttach == nil {
 			m.appTaskAttach = make(map[string]AppTaskAttach)
@@ -213,7 +247,7 @@ func (m *MemStore) CreateScheduledCronAppTask(_ context.Context, cronID string, 
 	var deployment Deployment
 	for _, candidate := range m.deployments {
 		if candidate.AppID != app.ID || candidate.Status != DeployLive ||
-			candidate.RootfsKey == "" || candidate.ImageDigest == "" {
+			candidate.RootfsKey == "" || candidate.ImageDigest == "" || !CronInScope(cron, normalizedDeploymentScope(candidate.Scope)) {
 			continue
 		}
 		if deployment.ID == "" || (candidate.TrafficPercent > 0 && deployment.TrafficPercent == 0) ||
@@ -304,7 +338,7 @@ func (m *MemStore) CreateScheduledCronAppTaskOccurrence(_ context.Context, cronI
 	var deployment Deployment
 	if status == "queued" {
 		for _, candidate := range m.deployments {
-			if candidate.AppID != app.ID || candidate.Status != DeployLive || candidate.RootfsKey == "" || candidate.ImageDigest == "" {
+			if candidate.AppID != app.ID || candidate.Status != DeployLive || candidate.RootfsKey == "" || candidate.ImageDigest == "" || !CronInScope(cron, normalizedDeploymentScope(candidate.Scope)) {
 				continue
 			}
 			if deployment.ID == "" || (candidate.TrafficPercent > 0 && deployment.TrafficPercent == 0) ||
@@ -452,7 +486,7 @@ func (m *MemStore) CreateExclusiveCommandCronAppTask(_ context.Context, accountI
 	}
 	var deployment Deployment
 	for _, candidate := range m.deployments {
-		if candidate.AppID != appID || candidate.Status != DeployLive || candidate.RootfsKey == "" || candidate.ImageDigest == "" {
+		if candidate.AppID != appID || candidate.Status != DeployLive || candidate.RootfsKey == "" || candidate.ImageDigest == "" || !CronInScope(cron, normalizedDeploymentScope(candidate.Scope)) {
 			continue
 		}
 		if deployment.ID == "" || (candidate.TrafficPercent > 0 && deployment.TrafficPercent == 0) ||
@@ -527,7 +561,7 @@ func (m *MemStore) AdmitExclusiveCommandCronFireNow(_ context.Context, requestID
 	}
 	deploymentAvailable := false
 	for _, deployment := range m.deployments {
-		if deployment.AppID == app.ID && deployment.Status == DeployLive && deployment.RootfsKey != "" && deployment.ImageDigest != "" {
+		if deployment.AppID == app.ID && deployment.Status == DeployLive && deployment.RootfsKey != "" && deployment.ImageDigest != "" && CronInScope(cron, normalizedDeploymentScope(deployment.Scope)) {
 			deploymentAvailable = true
 			break
 		}
@@ -612,7 +646,7 @@ func (m *MemStore) CreateManualCronAppTaskForFireNow(_ context.Context, requestI
 	var deployment Deployment
 	for _, candidate := range m.deployments {
 		if candidate.AppID != app.ID || candidate.Status != DeployLive ||
-			candidate.RootfsKey == "" || candidate.ImageDigest == "" {
+			candidate.RootfsKey == "" || candidate.ImageDigest == "" || !CronInScope(cron, normalizedDeploymentScope(candidate.Scope)) {
 			continue
 		}
 		if deployment.ID == "" || (candidate.TrafficPercent > 0 && deployment.TrafficPercent == 0) ||
@@ -745,7 +779,14 @@ func (m *MemStore) ListAppTasks(_ context.Context, accountID, appID string, limi
 	return rows[offset:end], nil
 }
 
-func (m *MemStore) ClaimNextAppTask(_ context.Context, owner string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
+func (m *MemStore) ClaimNextAppTask(ctx context.Context, owner string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
+	return m.ClaimNextAppTaskForNode(ctx, owner, "", claimedAt, leaseDuration)
+}
+
+// ClaimNextAppTaskForNode is ClaimNextAppTask restricted to apps a schedd on
+// nodeID may place: apps it owns and unowned apps. An empty nodeID claims
+// any app.
+func (m *MemStore) ClaimNextAppTaskForNode(_ context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
 	if owner == "" || leaseDuration <= 0 || claimedAt.IsZero() {
 		return AppTask{}, ErrAppTaskInvalid
 	}
@@ -763,6 +804,9 @@ func (m *MemStore) ClaimNextAppTask(_ context.Context, owner string, claimedAt t
 			!m.appTaskExclusiveCurrentLocked(candidate, claimedAt) {
 			continue
 		}
+		if app, ok := m.apps[candidate.AppID]; nodeID != "" && ok && app.NodeID != "" && app.NodeID != nodeID {
+			continue
+		}
 		if workpolicy.DeadlineMissed(candidate.StartDeadlineAt, claimedAt) && !m.appTaskOccurrenceStartedLocked(candidate) {
 			candidate.Status = AppTaskCancelled
 			candidate.FinishedAt = appTaskTimePtr(claimedAt)
@@ -772,7 +816,8 @@ func (m *MemStore) ClaimNextAppTask(_ context.Context, owner string, claimedAt t
 			m.syncAppTaskOccurrenceLocked(candidate, claimedAt)
 			continue
 		}
-		if !m.migrationTaskAllowedLocked(candidate) {
+		if !m.migrationTaskAllowedLocked(candidate) || !m.releaseTaskTurnLocked(candidate) ||
+			!m.appTaskRunSlotFreeLocked(candidate) {
 			continue
 		}
 		priority := candidate.CreatedAt
@@ -811,6 +856,27 @@ func (m *MemStore) ClaimNextAppTask(_ context.Context, owner string, claimedAt t
 	return cloneAppTask(*selected), nil
 }
 
+// appTaskRunSlotFreeLocked reports whether a task admitted under a run
+// limit may start: fewer than RunLimit of its account's capped tasks are
+// restoring or running (ADR-230).
+func (m *MemStore) appTaskRunSlotFreeLocked(candidate AppTask) bool {
+	if candidate.RunLimit == nil {
+		return true
+	}
+	return m.appTaskRunningCappedLocked(candidate.AccountID) < *candidate.RunLimit
+}
+
+func (m *MemStore) appTaskRunningCappedLocked(accountID string) int {
+	running := 0
+	for _, task := range m.appTasks {
+		if task.AccountID == accountID && task.Kind == AppTaskKindManual && task.RunLimit != nil &&
+			(task.Status == AppTaskRestoring || task.Status == AppTaskRunning) {
+			running++
+		}
+	}
+	return running
+}
+
 func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken string, startedAt time.Time) (AppTask, error) {
 	if taskID == "" || leaseToken == "" || startedAt.IsZero() {
 		return AppTask{}, ErrAppTaskInvalid
@@ -819,6 +885,11 @@ func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken stri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	task, ok := m.appTasks[taskID]
+	if ok && task.Kind == AppTaskKindRelease {
+		if admitted := m.clock().UTC(); admitted.After(startedAt) {
+			startedAt = admitted
+		}
+	}
 	if !ok || task.Status != AppTaskRestoring || task.LeaseToken == nil ||
 		m.financialPreviewCommandHeldLocked(task, startedAt) ||
 		*task.LeaseToken != leaseToken || task.CancelRequested != nil || task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(startedAt) ||
@@ -843,6 +914,7 @@ func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken stri
 		m.syncAppTaskOccurrenceLocked(task, startedAt)
 		return AppTask{}, ErrAppTaskLeaseLost
 	}
+	delete(m.appTaskCapacityWaits, task.ID)
 	task.Status = AppTaskRunning
 	task.StartedAt = appTaskTimePtr(startedAt)
 	task.AttemptCount++
@@ -857,6 +929,45 @@ func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken stri
 	m.appTasks[task.ID] = task
 	m.syncAppTaskOccurrenceLocked(task, startedAt)
 	return cloneAppTask(task), nil
+}
+
+var _ AppTaskCapacityDeferrer = (*MemStore)(nil)
+
+func (m *MemStore) DeferAppTaskForCapacity(_ context.Context, taskID, leaseToken string, at, retryAt time.Time, maxWait time.Duration) (time.Time, bool, error) {
+	if taskID == "" || leaseToken == "" || at.IsZero() || retryAt.Before(at) || maxWait <= 0 {
+		return time.Time{}, false, ErrAppTaskInvalid
+	}
+	at, retryAt = at.UTC(), retryAt.UTC()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	task, ok := m.appTasks[taskID]
+	if !ok || task.Status != AppTaskRestoring || task.LeaseToken == nil || *task.LeaseToken != leaseToken ||
+		task.CancelRequested != nil || task.LeaseExpiresAt == nil || !task.LeaseExpiresAt.After(at) {
+		return time.Time{}, false, ErrAppTaskLeaseLost
+	}
+	if task.Kind != AppTaskKindRelease || task.StartedAt != nil {
+		return time.Time{}, false, nil
+	}
+	started, waiting := m.appTaskCapacityWaits[taskID]
+	if !waiting {
+		started = at
+	}
+	if !started.After(at.Add(-maxWait)) {
+		return started, false, nil
+	}
+	if m.appTaskCapacityWaits == nil {
+		m.appTaskCapacityWaits = make(map[string]time.Time)
+	}
+	m.appTaskCapacityWaits[taskID] = started
+	task.Status = AppTaskQueued
+	task.RetryAt = appTaskTimePtr(retryAt)
+	task.LeaseToken = nil
+	task.LeaseOwner = nil
+	task.LeaseExpiresAt = nil
+	task.UpdatedAt = at
+	m.appTasks[task.ID] = task
+	m.syncAppTaskOccurrenceLocked(task, at)
+	return started, true, nil
 }
 
 func (m *MemStore) RenewAppTaskLease(_ context.Context, taskID, leaseToken string, renewedAt time.Time, leaseDuration time.Duration) error {
@@ -926,6 +1037,9 @@ func (m *MemStore) CompleteAppTask(_ context.Context, params CompleteAppTaskPara
 	if err := validateCompleteAppTask(params, task.MaxOutputBytes); err != nil {
 		return AppTask{}, err
 	}
+	if err := validateDataAPIInspectionExecution(task, params); err != nil {
+		return AppTask{}, err
+	}
 	if err := m.validateRehearsalTaskCompletionLocked(task, params); err != nil {
 		return AppTask{}, err
 	}
@@ -974,6 +1088,12 @@ func (m *MemStore) CompleteAppTask(_ context.Context, params CompleteAppTaskPara
 	task.LeaseOwner = nil
 	task.LeaseExpiresAt = nil
 	m.appTasks[task.ID] = task
+	if params.DataAPIInspectionProtocol != 0 {
+		if m.dataAPIInspectionExecutions == nil {
+			m.dataAPIInspectionExecutions = make(map[string]DataAPIInspectionExecution)
+		}
+		m.dataAPIInspectionExecutions[task.ID] = DataAPIInspectionExecution{TaskID: task.ID, AppID: task.AppID, DeploymentID: task.DeploymentID, ProtocolVersion: params.DataAPIInspectionProtocol, StdoutSHA256: sha256.Sum256([]byte(params.StdoutTail)), FinishedAt: finishedAt}
+	}
 	m.syncAppTaskOccurrenceLocked(task, finishedAt)
 	return cloneAppTask(task), nil
 }

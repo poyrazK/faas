@@ -37,7 +37,7 @@ func TestNftCommandsPrivateNetworkAcceptPrecedesDeny(t *testing.T) {
 	deny := -1
 	for i, cmd := range cmds {
 		line := strings.Join(cmd, " ")
-		if strings.Contains(line, "ip daddr { 10.42.0.0/16 }") {
+		if strings.Contains(line, "ip faas forward") && strings.Contains(line, "ip daddr { 10.42.0.0/16 }") {
 			private = i
 		}
 		if strings.Contains(line, "ip daddr 10.0.0.0/8") && strings.HasSuffix(line, "drop") {
@@ -142,7 +142,7 @@ func TestNftCommandsPrivateFirewallRulesFailClosed(t *testing.T) {
 	if !containsCommand(joined, "iifname gpn-p00001 ip saddr { 10.42.8.0/24 } ip daddr 10.0.0.2 meta l4proto tcp ct original proto-dst 443 accept") {
 		t.Fatalf("protocol-aware ingress rule missing: %v", joined)
 	}
-	if !containsCommand(joined, "iifname tap0 ip daddr { 10.42.8.0/24 } drop") || !containsCommand(joined, "iifname gpn-p00001 drop") {
+	if !containsCommand(joined, "iifname tap0 ip daddr { 10.42.8.0/24 } goto egress_drop") || !containsCommand(joined, "iifname gpn-p00001 drop") {
 		t.Fatalf("firewall rules did not install terminal drops: %v", joined)
 	}
 }

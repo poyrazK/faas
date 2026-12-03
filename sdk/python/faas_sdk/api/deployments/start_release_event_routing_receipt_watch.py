@@ -8,12 +8,8 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.problem import Problem
-from ...models.release_event_routing_receipt_watch import (
-    ReleaseEventRoutingReceiptWatch,
-)
-from ...models.release_event_routing_receipt_watch_request import (
-    ReleaseEventRoutingReceiptWatchRequest,
-)
+from ...models.release_event_routing_receipt_watch import ReleaseEventRoutingReceiptWatch
+from ...models.release_event_routing_receipt_watch_request import ReleaseEventRoutingReceiptWatchRequest
 from ...types import Response
 
 

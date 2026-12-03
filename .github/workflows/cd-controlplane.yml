@@ -72,6 +72,16 @@ on:
         required: false
         default: control-plane
         type: string
+      host_config_rollback_to:
+        description: "Converge the control plane's host roles back to this known-good commit and deploy nothing else (post-deploy watch breach, ADR-20261122170000); with units_run_id and the control-plane lane"
+        required: false
+        default: ""
+        type: string
+      host_config_changed:
+        description: "release-units' verdict: 'false' when the unit release changed no control-plane host role since its base full release, which skips the host-config job (ADR-20261122170000); empty runs it"
+        required: false
+        default: ""
+        type: string
       slo_gate:
         description: "SLO gate for this host: canary (full) or follower (short); durations in scripts/ci/release_units.json"
         required: false
@@ -126,6 +136,16 @@ on:
         required: false
         default: control-plane
         type: string
+      host_config_rollback_to:
+        description: "Converge the control plane's host roles back to this known-good commit and deploy nothing else (post-deploy watch breach, ADR-20261122170000); with units_run_id and the control-plane lane"
+        required: false
+        default: ""
+        type: string
+      host_config_changed:
+        description: "release-units' verdict: 'false' when the unit release changed no control-plane host role since its base full release, which skips the host-config job (ADR-20261122170000); empty runs it"
+        required: false
+        default: ""
+        type: string
       slo_gate:
         description: "SLO gate for this host: canary (full) or follower (short); durations in scripts/ci/release_units.json"
         required: false
@@ -173,6 +193,19 @@ jobs:
       # compute hosts. Keep the shared storage.env credential read-only.
       APID_STORAGE_LIFECYCLE_ENV: ${{ secrets.COMPUTE_IMAGED_STORAGE_ENV }}
       RELEASE_TAG: ${{ inputs.release_tag }}
+      # ADR-20261110210000 §2: escrow reads the fleet and seal-domain private
+      # identities from the control plane's key escrow (scripts/ci/key_escrow.sh)
+      # instead of the FLEET_AGE_KEY / SEAL_DOMAIN_*_AGE_KEY secrets.
+      SEAL_DOMAIN_KEY_SOURCE: ${{ vars.SEAL_DOMAIN_KEY_SOURCE }}
+      # ADR-20261110210000 §3: true stages the runtime identity on the control
+      # plane too, for secretd (scripts/ci/seal_domain_vars.sh).
+      SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE: ${{ vars.SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE }}
+      # ADR-20261110210000 slice 3f: true stages the edge identity on the
+      # control plane too, for secretd's log drain headers.
+      SEAL_DOMAIN_EDGE_ON_CONTROL_PLANE: ${{ vars.SEAL_DOMAIN_EDGE_ON_CONTROL_PLANE }}
+      # ADR-20261110210000 slice 3j: true stages the build identity on the
+      # control plane too, for secretd's private-registry pulls.
+      SEAL_DOMAIN_BUILD_ON_CONTROL_PLANE: ${{ vars.SEAL_DOMAIN_BUILD_ON_CONTROL_PLANE }}
       # The canary app the activation observer gates on. Unset, it defaults
       # to an always-deployed app in scripts/ci/observe_remote_rollout.sh.
       ROLLOUT_APP_PROBE_URL: ${{ vars.ROLLOUT_APP_PROBE_URL }}
@@ -407,7 +440,7 @@ jobs:
             remote_stage="$1"
             trap 'rm -f -- "$remote_stage"' EXIT
             test -s /etc/faas/storage.env
-            grep -Eq '^FAAS_STORAGE_BACKEND=(oci|gcs)$' /etc/faas/storage.env
+            grep -Eq '^FAAS_STORAGE_BACKEND=(oci|gcs|s3)$' /etc/faas/storage.env
             getent group faas >/dev/null
             # Unchanged bytes keep their modification time, so deployctl can
             # still hand apid off instead of restarting it (see the
@@ -458,6 +491,11 @@ jobs:
           '
 
       - name: Build immutable release bundle
+        env:
+          # Per-environment billing switch: disabled (public-beta default) or
+          # live. scripts/ci/faas_billing_mode.sh validates it and stages the
+          # same value for Ansible so both renders of the drop-in match.
+          FAAS_BILLING_MODE_SETTING: ${{ vars.FAAS_BILLING_MODE }}
         run: |
           set -euo pipefail
           # Same umask as the canonical download step: see there.
@@ -592,6 +630,15 @@ jobs:
             deploy/ansible/roles/edgednsd_service/files/faas-edgednsd.service \
             "${BUNDLE_ROOT}/optional-systemd/faas-edgednsd.service"
           install -m 0644 \
+            deploy/ansible/roles/signd_service/files/faas-signd.service \
+            "${BUNDLE_ROOT}/optional-systemd/faas-signd.service"
+          install -m 0644 \
+            deploy/ansible/roles/secretd_service/files/faas-secretd.service \
+            "${BUNDLE_ROOT}/optional-systemd/faas-secretd.service"
+          install -m 0644 \
+            deploy/ansible/roles/neond_service/files/faas-neond.service \
+            "${BUNDLE_ROOT}/optional-systemd/faas-neond.service"
+          install -m 0644 \
             deploy/ansible/roles/control_plane_service/files/faas-mcp-bridge.service \
             "${BUNDLE_ROOT}/optional-systemd/faas-mcp-bridge.service"
           # Files required before deployctl can activate outboundd. Keep the
@@ -609,11 +656,13 @@ jobs:
           [Service]
           Environment=FAAS_OUTBOUNDD_ROLE=control-plane
           EOF
+          billing_mode="$(bash scripts/ci/faas_billing_mode.sh resolve)"
           for service in faas-apid faas-meterd; do
             cat > "${BUNDLE_ROOT}/systemd/${service}.service.d/zz-faas-billing-mode.conf" <<'EOF'
           [Service]
-          Environment=FAAS_BILLING_MODE=disabled
+          Environment=FAAS_BILLING_MODE=@FAAS_BILLING_MODE@
           EOF
+            sed -i "s/@FAAS_BILLING_MODE@/${billing_mode}/" "${BUNDLE_ROOT}/systemd/${service}.service.d/zz-faas-billing-mode.conf"
           done
           cat > "${BUNDLE_ROOT}/systemd/faas-apid.service.d/zz-faas-public-status.conf" <<'EOF'
           [Service]
@@ -741,15 +790,45 @@ jobs:
           COMPUTE_VERIFY_KEY: ${{ secrets.COMPUTE_VERIFY_KEY }}
         run: |
           set -euo pipefail
-          [[ -n "${FLEET_AGE_KEY:-}" && -n "${FLEET_AGE_RECIPIENT:-}" && -n "${COMPUTE_VERIFY_KEY:-}" ]] || {
-            echo "::error::production secrets FLEET_AGE_KEY, FLEET_AGE_RECIPIENT and COMPUTE_VERIFY_KEY are required" >&2
-            exit 1
-          }
           stage="$RUNNER_TEMP/fleet-age"
+          rm -rf -- "$stage"
           install -d -m 0700 "$stage"
-          # Age identities are byte-exact single-line values. A trailing
-          # newline makes the strict fleet-seal parser reject the key.
-          printf '%s' "$FLEET_AGE_KEY" > "$stage/fleet.age"
+          trap 'rm -rf -- "$stage"' EXIT
+          case "${SEAL_DOMAIN_KEY_SOURCE:-secrets}" in
+            secrets)
+              [[ -n "${FLEET_AGE_KEY:-}" && -n "${FLEET_AGE_RECIPIENT:-}" && -n "${COMPUTE_VERIFY_KEY:-}" ]] || {
+                echo "::error::production secrets FLEET_AGE_KEY, FLEET_AGE_RECIPIENT and COMPUTE_VERIFY_KEY are required" >&2
+                exit 1
+              }
+              # Age identities are byte-exact single-line values. A trailing
+              # newline makes the strict fleet-seal parser reject the key.
+              printf '%s' "$FLEET_AGE_KEY" > "$stage/fleet.age"
+              ;;
+            escrow)
+              # ADR-20261110210000 §2: the fleet identity comes from the
+              # control plane's own key escrow; GitHub holds no copy.
+              [[ -z "${FLEET_AGE_KEY:-}" ]] || {
+                echo "::error::SEAL_DOMAIN_KEY_SOURCE=escrow, but FLEET_AGE_KEY is still a GitHub secret; delete it and rotate it (docs/runbooks/seal-domain-key-escrow.md)" >&2
+                exit 1
+              }
+              [[ -n "${FLEET_AGE_RECIPIENT:-}" && -n "${COMPUTE_VERIFY_KEY:-}" ]] || {
+                echo "::error::production secrets FLEET_AGE_RECIPIENT and COMPUTE_VERIFY_KEY are required" >&2
+                exit 1
+              }
+              [[ -f scripts/ci/key_escrow.sh ]] || {
+                echo "::error::${RELEASE_TAG} predates the key escrow (ADR-20261110210000)" >&2
+                exit 1
+              }
+              KEY_ESCROW_HOST="$CP_HOST" KEY_ESCROW_SSH_KEY="$HOME/.ssh/deploy_key" KEY_ESCROW_KNOWN_HOSTS="$HOME/.ssh/known_hosts" \
+                scripts/ci/key_escrow.sh fetch "$stage/escrow" fleet
+              install -m 0600 "$stage/escrow/fleet.age" "$stage/fleet.age"
+              rm -rf -- "$stage/escrow"
+              ;;
+            *)
+              echo "::error::environment variable SEAL_DOMAIN_KEY_SOURCE is '${SEAL_DOMAIN_KEY_SOURCE}'; want secrets or escrow" >&2
+              exit 1
+              ;;
+          esac
           printf '%s' "$FLEET_AGE_RECIPIENT" > "$stage/fleet.age.pub"
           # Exactly one trailing newline, however the secret was pasted.
           printf '%s\n' "$(printf '%s' "$COMPUTE_VERIFY_KEY")" > "$stage/sign-pub.pem"
@@ -866,6 +945,8 @@ jobs:
           SEAL_DOMAIN_EDGE_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_AGE_RECIPIENT }}
           SEAL_DOMAIN_EDGE_TLS_AGE_KEY: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_KEY }}
           SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT }}
+          SEAL_DOMAIN_NEON_AGE_KEY: ${{ secrets.SEAL_DOMAIN_NEON_AGE_KEY }}
+          SEAL_DOMAIN_NEON_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_NEON_AGE_RECIPIENT }}
           SEAL_DOMAIN_ALERTING_AGE_KEY: ${{ secrets.SEAL_DOMAIN_ALERTING_AGE_KEY }}
           SEAL_DOMAIN_ALERTING_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_ALERTING_AGE_RECIPIENT }}
           SEAL_DOMAIN_STORAGE_AGE_KEY: ${{ secrets.SEAL_DOMAIN_STORAGE_AGE_KEY }}
@@ -879,9 +960,17 @@ jobs:
           COMPUTE_SSH_KEY: ${{ secrets.COMPUTE_SSH_KEY }}
           COMPUTE_KNOWN_HOSTS: ${{ secrets.COMPUTE_KNOWN_HOSTS }}
           EDGEDNSD_CF_TOKEN: ${{ secrets.EDGEDNSD_CF_TOKEN }}
+          ALERTMANAGER_EMAIL_TO: ${{ vars.ALERTMANAGER_EMAIL_TO }}
+          ALERTMANAGER_EMAIL_FROM: ${{ vars.ALERTMANAGER_EMAIL_FROM }}
+          ALERTMANAGER_SMTP_SMARTHOST: ${{ vars.ALERTMANAGER_SMTP_SMARTHOST }}
+          ALERTMANAGER_SMTP_USERNAME: ${{ vars.ALERTMANAGER_SMTP_USERNAME }}
+          ALERTMANAGER_CHAT_WEBHOOK: ${{ vars.ALERTMANAGER_CHAT_WEBHOOK }}
           POSTGRES_RUNTIME_ROLES_ENABLED: ${{ vars.POSTGRES_RUNTIME_ROLES_ENABLED }}
           POSTGRES_OWNER_CONTRACT_ENABLED: ${{ vars.POSTGRES_OWNER_CONTRACT_ENABLED }}
+          POSTGRES_COMPUTE_DAEMON_ROLES_ENABLED: ${{ vars.POSTGRES_COMPUTE_DAEMON_ROLES_ENABLED }}
+          POSTGRES_COMPUTE_ROLE_KEY: ${{ secrets.POSTGRES_COMPUTE_ROLE_KEY }}
           DEPLOY_ENVIRONMENT: ${{ inputs.deploy_environment }}
+          FAAS_BILLING_MODE_SETTING: ${{ vars.FAAS_BILLING_MODE }}
         run: |
           set -euo pipefail
           if [[ ! -f deploy/ansible/control_plane_converge.yml ]]; then
@@ -901,7 +990,26 @@ jobs:
           printf '%s' "$CP_ANSIBLE_VARS_B64" | base64 --decode > "$work/vars.yml"
           # ADR 20261022111812: the seal_domains role stages the domain keys
           # held as SEAL_DOMAIN_* secrets; the write modes stay in the vars.
-          scripts/ci/seal_domain_vars.sh control-plane "$work/seal-domains" "$work/vars.yml"
+          # ADR-20261110210000 §2: with SEAL_DOMAIN_KEY_SOURCE=escrow the
+          # identities come from the control plane's key escrow, not secrets.
+          escrow_dir=""
+          if [[ "${SEAL_DOMAIN_KEY_SOURCE:-secrets}" == escrow ]]; then
+            [[ -f scripts/ci/key_escrow.sh ]] || {
+              echo "::error::${RELEASE_TAG:-this release} predates the key escrow (ADR-20261110210000)" >&2
+              exit 1
+            }
+            escrow_dir="$work/escrow"
+            mapfile -t escrow_names < <(scripts/ci/seal_domain_vars.sh --identities control-plane)
+            if [[ ${#escrow_names[@]} -gt 0 ]]; then
+              KEY_ESCROW_HOST="$CP_HOST" KEY_ESCROW_SSH_KEY="$HOME/.ssh/deploy_key" KEY_ESCROW_KNOWN_HOSTS="$HOME/.ssh/known_hosts" \
+                scripts/ci/key_escrow.sh fetch "$escrow_dir" "${escrow_names[@]}"
+            else
+              install -d -m 0700 "$escrow_dir"
+            fi
+          fi
+          SEAL_DOMAIN_ESCROW_DIR="$escrow_dir" \
+            scripts/ci/seal_domain_vars.sh control-plane "$work/seal-domains" "$work/vars.yml"
+          [[ -z "$escrow_dir" ]] || rm -rf -- "$escrow_dir"
           # ADR-20261102081618: edgednsd's DNS token, from the EDGEDNSD_CF_TOKEN
           # secret. A release cut before the script stages none.
           if [[ -f scripts/ci/edgednsd_vars.sh ]]; then
@@ -912,12 +1020,29 @@ jobs:
           if [[ -f scripts/ci/faas_environment_vars.sh ]]; then
             bash scripts/ci/faas_environment_vars.sh "$work/vars.yml"
           fi
+          # Alert email through an SMTP relay when the environment sets
+          # ALERTMANAGER_EMAIL_TO; the relay password is a host file. A release
+          # cut before the script stages none.
+          if [[ -f scripts/ci/alertmanager_email_vars.sh ]]; then
+            bash scripts/ci/alertmanager_email_vars.sh "$work/vars.yml"
+          fi
+          # The environment's FAAS_BILLING_MODE, so Ansible renders the drop-in
+          # the bundle installs. A release cut before the script stages none.
+          if [[ -f scripts/ci/faas_billing_mode.sh ]]; then
+            bash scripts/ci/faas_billing_mode.sh vars "$work/vars.yml"
+          fi
           # ADR-20261023104734: daemons log in as their own runtime roles when
           # the environment variable POSTGRES_RUNTIME_ROLES_ENABLED is true
           # (step 1); POSTGRES_OWNER_CONTRACT_ENABLED then leaves the owner to
           # root alone (step 2). A release cut before the script stages nothing.
           if [[ -f scripts/ci/postgres_runtime_roles_vars.sh ]]; then
             bash scripts/ci/postgres_runtime_roles_vars.sh "$work/vars.yml"
+          fi
+          # ADR-20261023104734 step 3: one role per compute daemon; the roles'
+          # SCRAM verifiers derive from POSTGRES_COMPUTE_ROLE_KEY. Off unless
+          # POSTGRES_COMPUTE_DAEMON_ROLES_ENABLED is true.
+          if [[ -f scripts/ci/compute_db_roles.py ]]; then
+            python3 -I scripts/ci/compute_db_roles.py verifiers "$work/vars.yml"
           fi
           printf '%s\n' "$COMPUTE_SSH_KEY" > "$work/ssh-key"
           printf '%s\n' "$COMPUTE_KNOWN_HOSTS" > "$work/known_hosts"
@@ -1060,7 +1185,16 @@ jobs:
           trap - EXIT
 
           ident_file="$(sudo -u postgres psql -X -A -t -c 'show ident_file')"
-          if ! grep -qE '^faas_map[[:space:]]+faas-outboundd[[:space:]]+faas$' "$ident_file"; then
+          # ADR-20261023104734 step 2: once the postgres role has contracted
+          # the owner (its marker beside pg_ident.conf), only root may map to
+          # `faas`; outboundd logs in as faas_outboundd. Drop the legacy line
+          # instead of adding it back.
+          if [[ -e "$(dirname "$ident_file")/faas-owner-contracted" ]]; then
+            if grep -qE '^faas_map[[:space:]]+faas-outboundd[[:space:]]+faas$' "$ident_file"; then
+              sed -i -E '/^faas_map[[:space:]]+faas-outboundd[[:space:]]+faas$/d' "$ident_file"
+              systemctl reload postgresql@16-main.service
+            fi
+          elif ! grep -qE '^faas_map[[:space:]]+faas-outboundd[[:space:]]+faas$' "$ident_file"; then
             printf 'faas_map  faas-outboundd  faas\n' >> "$ident_file"
             systemctl reload postgresql@16-main.service
           fi
@@ -1111,7 +1245,7 @@ jobs:
           # atomic, cluster-version-independent update and pg_reload_conf
           # applies it without restarting the database.
           read -r -d '' archive_command <<'ARCHIVE_COMMAND' || true
-          if test ! -f /var/lib/pgsql/archive/%f; then cp %p /var/lib/pgsql/archive/%f || exit 1; fi; if test -r /var/lib/pgsql/backup-rclone.conf && grep -Fqx '[offhostbox]' /var/lib/pgsql/backup-rclone.conf; then /usr/local/lib/faas/faas-rclone-backup-identity.py copyto /var/lib/pgsql/archive/%f "offhostbox:faas-pg-wal/%f" --config=/var/lib/pgsql/backup-rclone.conf --stats=0 --quiet && touch /var/lib/pgsql/archive/.offhost-last-success || echo "off-host WAL push failed for %f" >&2; fi; exit 0
+          if test ! -f /var/lib/pgsql/archive/%f; then cp %p /var/lib/pgsql/archive/%f || exit 1; fi; if test ! -e /var/lib/pgsql/offhost-wal-withheld && test -r /var/lib/pgsql/backup-rclone.conf && grep -Fqx '[offhostbox]' /var/lib/pgsql/backup-rclone.conf; then /usr/local/lib/faas/faas-rclone-backup-identity.py copyto /var/lib/pgsql/archive/%f "offhostbox:faas-pg-wal/%f" --config=/var/lib/pgsql/backup-rclone.conf --stats=0 --quiet && touch /var/lib/pgsql/archive/.offhost-last-success || echo "off-host WAL push failed for %f" >&2; fi; exit 0
           ARCHIVE_COMMAND
           runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 \
             --set=archive_command="$archive_command" <<'SQL'
@@ -1369,6 +1503,201 @@ jobs:
           exit 1
           REMOTE
 
+      # edgednsd_service converges before the release activates, so it starts
+      # edgednsd only when the binary is already current. This step starts
+      # (or restarts) it from the release just activated and checks its
+      # metrics listener (ADR-20261102081618; rc.323 failed without it).
+      - name: Restart configured optional edge DNS daemon
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            root@${{ env.CP_HOST }} "bash -s -- '${RELEASE_ID}'" <<'REMOTE'
+          set -euo pipefail
+          release_id="$1"
+          dropin=/etc/systemd/system/faas-edgednsd.service.d/50-faas-edgednsd.conf
+          source_unit="/opt/faas/releases/${release_id}/optional-systemd/faas-edgednsd.service"
+          installed_unit=/etc/systemd/system/faas-edgednsd.service
+
+          # edgednsd_service writes the drop-in only where faas_edgednsd_enabled
+          # is set. Without it a release leaves edgednsd off.
+          if [[ ! -s "$dropin" ]]; then
+            echo "faas-edgednsd is not configured; edge DNS remains off"
+            exit 0
+          fi
+          test -f "$source_unit"
+          test -x "/opt/faas/releases/${release_id}/bin/edgednsd"
+          if [[ -L "$installed_unit" || ( -e "$installed_unit" && ! -f "$installed_unit" ) ]]; then
+            echo "faas-edgednsd unit path is not a regular file" >&2
+            exit 1
+          fi
+          staged_unit="${installed_unit}.new-${release_id}"
+          trap 'rm -f -- "$staged_unit"' EXIT
+          install -o root -g root -m 0644 "$source_unit" "$staged_unit"
+          mv -Tf "$staged_unit" "$installed_unit"
+          trap - EXIT
+
+          metrics_addr="$(sed -n 's/^Environment=FAAS_EDGEDNS_METRICS_ADDR=//p' "$dropin" | tail -1)"
+          [[ -n "$metrics_addr" ]] || metrics_addr=127.0.0.1:9113
+          systemctl daemon-reload
+          systemctl reset-failed faas-edgednsd.service || true
+          systemctl enable faas-edgednsd.service
+          systemctl restart faas-edgednsd.service
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 --output /dev/null "http://${metrics_addr}/metrics"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          journalctl -u faas-edgednsd.service -n 100 --no-pager >&2
+          exit 1
+          REMOTE
+
+      # signd_service converges before the release activates, so it can only
+      # start signd once the binary is current. This step starts (or
+      # restarts) it from the release just activated and waits for its
+      # listener (ADR-20261109170000). Without the role's drop-in signd is off.
+      - name: Restart configured artifact signer
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            root@${{ env.CP_HOST }} "bash -s -- '${RELEASE_ID}'" <<'REMOTE'
+          set -euo pipefail
+          release_id="$1"
+          dropin=/etc/systemd/system/faas-signd.service.d/50-faas-signd.conf
+          source_unit="/opt/faas/releases/${release_id}/optional-systemd/faas-signd.service"
+          installed_unit=/etc/systemd/system/faas-signd.service
+
+          if [[ ! -s "$dropin" ]]; then
+            echo "faas-signd is not configured; compute nodes keep signing locally"
+            exit 0
+          fi
+          test -f "$source_unit"
+          test -x "/opt/faas/releases/${release_id}/bin/signd"
+          if [[ -L "$installed_unit" || ( -e "$installed_unit" && ! -f "$installed_unit" ) ]]; then
+            echo "faas-signd unit path is not a regular file" >&2
+            exit 1
+          fi
+          staged_unit="${installed_unit}.new-${release_id}"
+          trap 'rm -f -- "$staged_unit"' EXIT
+          install -o root -g root -m 0644 "$source_unit" "$staged_unit"
+          mv -Tf "$staged_unit" "$installed_unit"
+          trap - EXIT
+
+          listen="$(sed -n 's/^Environment=FAAS_SIGND_LISTEN=tcp:\/\///p' "$dropin" | tail -1)"
+          port="${listen##*:}"
+          [[ "$port" =~ ^[0-9]+$ ]]
+          systemctl daemon-reload
+          systemctl reset-failed faas-signd.service || true
+          systemctl enable faas-signd.service
+          systemctl restart faas-signd.service
+          for attempt in $(seq 1 30); do
+            if systemctl is-active --quiet faas-signd.service &&
+               ss -Hltn "sport = :${port}" | grep -q .; then
+              exit 0
+            fi
+            sleep 2
+          done
+          journalctl -u faas-signd.service -n 100 --no-pager >&2
+          exit 1
+          REMOTE
+
+      # secretd_service converges before the release activates, so it can
+      # only start secretd once the binary is current. This step starts (or
+      # restarts) it from the release just activated and waits for its
+      # listener (ADR-20261110210000 §3). Without the role's drop-in secretd
+      # is off.
+      - name: Restart configured secret opener
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            root@${{ env.CP_HOST }} "bash -s -- '${RELEASE_ID}'" <<'REMOTE'
+          set -euo pipefail
+          release_id="$1"
+          dropin=/etc/systemd/system/faas-secretd.service.d/50-faas-secretd.conf
+          source_unit="/opt/faas/releases/${release_id}/optional-systemd/faas-secretd.service"
+          installed_unit=/etc/systemd/system/faas-secretd.service
+
+          if [[ ! -s "$dropin" ]]; then
+            echo "faas-secretd is not configured; compute nodes keep opening runtime secrets themselves"
+            exit 0
+          fi
+          test -f "$source_unit"
+          test -x "/opt/faas/releases/${release_id}/bin/secretd"
+          if [[ -L "$installed_unit" || ( -e "$installed_unit" && ! -f "$installed_unit" ) ]]; then
+            echo "faas-secretd unit path is not a regular file" >&2
+            exit 1
+          fi
+          staged_unit="${installed_unit}.new-${release_id}"
+          trap 'rm -f -- "$staged_unit"' EXIT
+          install -o root -g root -m 0644 "$source_unit" "$staged_unit"
+          mv -Tf "$staged_unit" "$installed_unit"
+          trap - EXIT
+
+          listen="$(sed -n 's/^Environment=FAAS_SECRETD_LISTEN=tcp:\/\///p' "$dropin" | tail -1)"
+          port="${listen##*:}"
+          [[ "$port" =~ ^[0-9]+$ ]]
+          systemctl daemon-reload
+          systemctl reset-failed faas-secretd.service || true
+          systemctl enable faas-secretd.service
+          systemctl restart faas-secretd.service
+          for attempt in $(seq 1 30); do
+            if systemctl is-active --quiet faas-secretd.service &&
+               ss -Hltn "sport = :${port}" | grep -q .; then
+              exit 0
+            fi
+            sleep 2
+          done
+          journalctl -u faas-secretd.service -n 100 --no-pager >&2
+          exit 1
+          REMOTE
+
+      # neond_service converges before the release activates, so it can only
+      # start neond once the binary is current. This step restarts it from
+      # the release just activated and waits for its socket
+      # (ADR-20261112160000). Without the role's drop-in neond is off and apid
+      # calls Neon itself.
+      - name: Restart configured Neon key holder
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            root@${{ env.CP_HOST }} "bash -s -- '${RELEASE_ID}'" <<'REMOTE'
+          set -euo pipefail
+          release_id="$1"
+          dropin=/etc/systemd/system/faas-neond.service.d/50-faas-neond.conf
+          source_unit="/opt/faas/releases/${release_id}/optional-systemd/faas-neond.service"
+          installed_unit=/etc/systemd/system/faas-neond.service
+          socket=/run/faas/neond.sock
+
+          if [[ ! -s "$dropin" ]]; then
+            echo "faas-neond is not configured; apid calls Neon directly"
+            exit 0
+          fi
+          test -f "$source_unit"
+          test -x "/opt/faas/releases/${release_id}/bin/neond"
+          if [[ -L "$installed_unit" || ( -e "$installed_unit" && ! -f "$installed_unit" ) ]]; then
+            echo "faas-neond unit path is not a regular file" >&2
+            exit 1
+          fi
+          staged_unit="${installed_unit}.new-${release_id}"
+          trap 'rm -f -- "$staged_unit"' EXIT
+          install -o root -g root -m 0644 "$source_unit" "$staged_unit"
+          mv -Tf "$staged_unit" "$installed_unit"
+          trap - EXIT
+
+          systemctl daemon-reload
+          systemctl reset-failed faas-neond.service || true
+          systemctl enable faas-neond.service
+          systemctl restart faas-neond.service
+          for attempt in $(seq 1 30); do
+            if systemctl is-active --quiet faas-neond.service && [[ -S "$socket" ]]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          journalctl -u faas-neond.service -n 100 --no-pager >&2
+          exit 1
+          REMOTE
+
       - name: Converge Prometheus config and rules
         run: |
           set -euo pipefail
@@ -1446,13 +1775,16 @@ jobs:
           # the complete target and metering gate after cd-compute succeeds.
           # `compute` lists every HTTP-SD job of prometheus.yml.j2's
           # control-plane block, including the compute-node app edge.
+          # The egress gateways' jobs are left out too: no release pipeline
+          # deploys the gateways, and their own alerts cover them
+          # (ADR-20261117185346 amendment 2026-11-19).
           # The optional daemons were restarted by the steps above, so a
           # release that fixes one is not gated on its previous failed start
           # (rc.300 left mcp-bridged down and rc.301 failed here).
           targets_healthy=0
           for _ in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:9095/api/v1/targets |
-              python3 -c 'import json,sys; compute={"gatewayd-internal","vmmd","imaged","builderd","node-compute","realtimed","schedd-compute","gatewayd-public-edge","cloudflared","s3-gatewayd-compute","cloudflared-s3","promtail-compute"}; targets=json.load(sys.stdin)["data"]["activeTargets"]; control=[t for t in targets if t.get("labels",{}).get("job") not in compute]; raise SystemExit(0 if control and all(t.get("health") == "up" for t in control) else 1)'; then
+              python3 -c 'import json,sys; compute={"gatewayd-internal","vmmd","imaged","builderd","node-compute","realtimed","schedd-compute","gatewayd-public-edge","cloudflared","s3-gatewayd-compute","cloudflared-s3","promtail-compute","promtail-egress-gateway","agentproxyd"}; targets=json.load(sys.stdin)["data"]["activeTargets"]; control=[t for t in targets if t.get("labels",{}).get("job") not in compute]; raise SystemExit(0 if control and all(t.get("health") == "up" for t in control) else 1)'; then
               targets_healthy=1
               break
             fi
@@ -1508,7 +1840,14 @@ jobs:
     name: Converge changed control-plane host roles
     environment: ${{ inputs.deploy_environment }}
     runs-on: ${{ inputs.hosted_runner && 'ubuntu-latest' || fromJSON(inputs.deploy_environment == 'production-us' && '["self-hosted","linux","faas-fleet-us"]' || '["self-hosted","linux","faas-fleet"]') }}
-    if: github.repository == 'poyrazK/faas' && inputs.units_run_id != '' && inputs.units_lane == 'control-plane'
+    # Skipped when release-units found no control-plane host role changed
+    # since the base full release (host_config_changed: 'false'): the host
+    # then runs the roles that release converged, and the job could only
+    # plan "none" after downloading and verifying the release (about two
+    # minutes on the critical path, 2026-10-21). A rollback always runs.
+    if: >-
+      github.repository == 'poyrazK/faas' && inputs.units_run_id != '' && inputs.units_lane == 'control-plane'
+      && (inputs.host_config_changed != 'false' || inputs.host_config_rollback_to != '')
     permissions:
       contents: read
       actions: read
@@ -1522,9 +1861,21 @@ jobs:
       CP_HOST: ${{ secrets.CP_HOST || secrets.DO_HOST }}
       CP_SSH_KEY: ${{ secrets.CP_SSH_KEY || secrets.DO_SSH_KEY }}
       SLO_GATE: ${{ inputs.slo_gate }}
+      HOST_CONFIG_ROLLBACK_TO: ${{ inputs.host_config_rollback_to }}
       # The canary app the activation observer gates on. Unset, it defaults
       # to an always-deployed app in scripts/ci/observe_remote_rollout.sh.
       ROLLOUT_APP_PROBE_URL: ${{ vars.ROLLOUT_APP_PROBE_URL }}
+      # ADR-20261110210000 §2, as in the deploy job.
+      SEAL_DOMAIN_KEY_SOURCE: ${{ vars.SEAL_DOMAIN_KEY_SOURCE }}
+      # ADR-20261110210000 §3: true stages the runtime identity on the control
+      # plane too, for secretd (scripts/ci/seal_domain_vars.sh).
+      SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE: ${{ vars.SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE }}
+      # ADR-20261110210000 slice 3f: true stages the edge identity on the
+      # control plane too, for secretd's log drain headers.
+      SEAL_DOMAIN_EDGE_ON_CONTROL_PLANE: ${{ vars.SEAL_DOMAIN_EDGE_ON_CONTROL_PLANE }}
+      # ADR-20261110210000 slice 3j: true stages the build identity on the
+      # control plane too, for secretd's private-registry pulls.
+      SEAL_DOMAIN_BUILD_ON_CONTROL_PLANE: ${{ vars.SEAL_DOMAIN_BUILD_ON_CONTROL_PLANE }}
     steps:
       - name: Install pinned cosign verifier
         env:
@@ -1566,7 +1917,13 @@ jobs:
           echo "git_sha=$git_sha" >> "$GITHUB_OUTPUT"
           echo "UNITS_DIR=$RUNNER_TEMP/gregale-units/unpacked" >> "$GITHUB_ENV"
           echo "UNITS_SHA=$git_sha" >> "$GITHUB_ENV"
-          if jq -e '.host_config.version' "$RUNNER_TEMP/gregale-units/unpacked/units-manifest.json" >/dev/null; then
+          # Converging back after a watch breach (ADR-20261122170000) goes
+          # through the same steps, whatever this release carried.
+          if [[ -n "${HOST_CONFIG_ROLLBACK_TO:-}" ]]; then
+            [[ "$HOST_CONFIG_ROLLBACK_TO" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::host_config_rollback_to must be a 40-hex commit" >&2; exit 1; }
+            echo "carries=true" >> "$GITHUB_OUTPUT"
+            echo "Converging the control plane's host roles back to \`${HOST_CONFIG_ROLLBACK_TO:0:12}\` after a post-deploy watch breach." >> "$GITHUB_STEP_SUMMARY"
+          elif jq -e '.host_config.version' "$RUNNER_TEMP/gregale-units/unpacked/units-manifest.json" >/dev/null; then
             echo "carries=true" >> "$GITHUB_OUTPUT"
           else
             echo "carries=false" >> "$GITHUB_OUTPUT"
@@ -1642,13 +1999,22 @@ jobs:
           scripts/ci/unit_deploy.sh host-state > "$work/host-state.json"
           jq 'del(.record.roles)' "$work/host-state.json"
           # N±1, as for the units: the release CI checked these roles with.
-          previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$UNITS_SHA")"
-          previous="$(git rev-parse "${previous_tag}^{commit}")"
-          python3 scripts/ci/plan_host_config.py \
-            --units-manifest "$UNITS_DIR/units-manifest.json" \
-            --host-state "$work/host-state.json" \
-            --previous-release "$previous" \
-            --out "$work"
+          if [[ -n "$HOST_CONFIG_ROLLBACK_TO" ]]; then
+            # Back to the known-good configuration: only roles whose content
+            # differs, never a stateful one (ADR-20261122170000).
+            python3 scripts/ci/plan_host_config.py \
+              --rollback-to "$HOST_CONFIG_ROLLBACK_TO" \
+              --host-state "$work/host-state.json" \
+              --out "$work"
+          else
+            previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$UNITS_SHA")"
+            previous="$(git rev-parse "${previous_tag}^{commit}")"
+            python3 scripts/ci/plan_host_config.py \
+              --units-manifest "$UNITS_DIR/units-manifest.json" \
+              --host-state "$work/host-state.json" \
+              --previous-release "$previous" \
+              --out "$work"
+          fi
           plan="$work/plan.json"
           {
             echo "action=$(jq -r .action "$plan")"
@@ -1663,6 +2029,16 @@ jobs:
             guarded="$(jq -r '.guarded | join(", ")' "$plan")"
             [[ -z "$guarded" ]] || echo "Converged under the stateful-restart guard (a change that needs a PostgreSQL or pgbouncer restart fails the run): ${guarded}."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Before anything changes, the post-deploy watch record learns which
+      # configuration the control plane had (the plan's previous), so a
+      # breach converges the roles back (ADR-20261122170000, "Config
+      # rollback"). Not when this run is that rollback.
+      - name: Note the host configuration in the watch record
+        if: steps.plan.outputs.action == 'converge' && env.HOST_CONFIG_ROLLBACK_TO == ''
+        env:
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+        run: scripts/ci/unit_deploy.sh watch-host-config "$PREVIOUS" "$UNITS_SHA" > /dev/null
 
       - name: Converge the changed roles
         id: converge
@@ -1681,6 +2057,8 @@ jobs:
           SEAL_DOMAIN_EDGE_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_AGE_RECIPIENT }}
           SEAL_DOMAIN_EDGE_TLS_AGE_KEY: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_KEY }}
           SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT }}
+          SEAL_DOMAIN_NEON_AGE_KEY: ${{ secrets.SEAL_DOMAIN_NEON_AGE_KEY }}
+          SEAL_DOMAIN_NEON_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_NEON_AGE_RECIPIENT }}
           SEAL_DOMAIN_ALERTING_AGE_KEY: ${{ secrets.SEAL_DOMAIN_ALERTING_AGE_KEY }}
           SEAL_DOMAIN_ALERTING_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_ALERTING_AGE_RECIPIENT }}
           SEAL_DOMAIN_STORAGE_AGE_KEY: ${{ secrets.SEAL_DOMAIN_STORAGE_AGE_KEY }}
@@ -1694,9 +2072,17 @@ jobs:
           COMPUTE_SSH_KEY: ${{ secrets.COMPUTE_SSH_KEY }}
           COMPUTE_KNOWN_HOSTS: ${{ secrets.COMPUTE_KNOWN_HOSTS }}
           EDGEDNSD_CF_TOKEN: ${{ secrets.EDGEDNSD_CF_TOKEN }}
+          ALERTMANAGER_EMAIL_TO: ${{ vars.ALERTMANAGER_EMAIL_TO }}
+          ALERTMANAGER_EMAIL_FROM: ${{ vars.ALERTMANAGER_EMAIL_FROM }}
+          ALERTMANAGER_SMTP_SMARTHOST: ${{ vars.ALERTMANAGER_SMTP_SMARTHOST }}
+          ALERTMANAGER_SMTP_USERNAME: ${{ vars.ALERTMANAGER_SMTP_USERNAME }}
+          ALERTMANAGER_CHAT_WEBHOOK: ${{ vars.ALERTMANAGER_CHAT_WEBHOOK }}
           POSTGRES_RUNTIME_ROLES_ENABLED: ${{ vars.POSTGRES_RUNTIME_ROLES_ENABLED }}
           POSTGRES_OWNER_CONTRACT_ENABLED: ${{ vars.POSTGRES_OWNER_CONTRACT_ENABLED }}
+          POSTGRES_COMPUTE_DAEMON_ROLES_ENABLED: ${{ vars.POSTGRES_COMPUTE_DAEMON_ROLES_ENABLED }}
+          POSTGRES_COMPUTE_ROLE_KEY: ${{ secrets.POSTGRES_COMPUTE_ROLE_KEY }}
           DEPLOY_ENVIRONMENT: ${{ inputs.deploy_environment }}
+          FAAS_BILLING_MODE_SETTING: ${{ vars.FAAS_BILLING_MODE }}
           HOSTED_RUNNER: ${{ inputs.hosted_runner }}
           ROLES: ${{ steps.plan.outputs.roles }}
         run: |
@@ -1718,7 +2104,26 @@ jobs:
           printf '%s' "$CP_ANSIBLE_VARS_B64" | base64 --decode > "$work/vars.yml"
           # ADR 20261022111812: the seal_domains role stages the domain keys
           # held as SEAL_DOMAIN_* secrets; the write modes stay in the vars.
-          scripts/ci/seal_domain_vars.sh control-plane "$work/seal-domains" "$work/vars.yml"
+          # ADR-20261110210000 §2: with SEAL_DOMAIN_KEY_SOURCE=escrow the
+          # identities come from the control plane's key escrow, not secrets.
+          escrow_dir=""
+          if [[ "${SEAL_DOMAIN_KEY_SOURCE:-secrets}" == escrow ]]; then
+            [[ -f scripts/ci/key_escrow.sh ]] || {
+              echo "::error::${RELEASE_TAG:-this release} predates the key escrow (ADR-20261110210000)" >&2
+              exit 1
+            }
+            escrow_dir="$work/escrow"
+            mapfile -t escrow_names < <(scripts/ci/seal_domain_vars.sh --identities control-plane)
+            if [[ ${#escrow_names[@]} -gt 0 ]]; then
+              KEY_ESCROW_HOST="$CP_HOST" KEY_ESCROW_SSH_KEY="$HOME/.ssh/deploy_key" KEY_ESCROW_KNOWN_HOSTS="$HOME/.ssh/known_hosts" \
+                scripts/ci/key_escrow.sh fetch "$escrow_dir" "${escrow_names[@]}"
+            else
+              install -d -m 0700 "$escrow_dir"
+            fi
+          fi
+          SEAL_DOMAIN_ESCROW_DIR="$escrow_dir" \
+            scripts/ci/seal_domain_vars.sh control-plane "$work/seal-domains" "$work/vars.yml"
+          [[ -z "$escrow_dir" ]] || rm -rf -- "$escrow_dir"
           # ADR-20261102081618: edgednsd's DNS token, from the EDGEDNSD_CF_TOKEN
           # secret. A release cut before the script stages none.
           if [[ -f scripts/ci/edgednsd_vars.sh ]]; then
@@ -1729,12 +2134,29 @@ jobs:
           if [[ -f scripts/ci/faas_environment_vars.sh ]]; then
             bash scripts/ci/faas_environment_vars.sh "$work/vars.yml"
           fi
+          # Alert email through an SMTP relay when the environment sets
+          # ALERTMANAGER_EMAIL_TO; the relay password is a host file. A release
+          # cut before the script stages none.
+          if [[ -f scripts/ci/alertmanager_email_vars.sh ]]; then
+            bash scripts/ci/alertmanager_email_vars.sh "$work/vars.yml"
+          fi
+          # The environment's FAAS_BILLING_MODE, so Ansible renders the drop-in
+          # the bundle installs. A release cut before the script stages none.
+          if [[ -f scripts/ci/faas_billing_mode.sh ]]; then
+            bash scripts/ci/faas_billing_mode.sh vars "$work/vars.yml"
+          fi
           # ADR-20261023104734: daemons log in as their own runtime roles when
           # the environment variable POSTGRES_RUNTIME_ROLES_ENABLED is true
           # (step 1); POSTGRES_OWNER_CONTRACT_ENABLED then leaves the owner to
           # root alone (step 2). A release cut before the script stages nothing.
           if [[ -f scripts/ci/postgres_runtime_roles_vars.sh ]]; then
             bash scripts/ci/postgres_runtime_roles_vars.sh "$work/vars.yml"
+          fi
+          # ADR-20261023104734 step 3: one role per compute daemon; the roles'
+          # SCRAM verifiers derive from POSTGRES_COMPUTE_ROLE_KEY. Off unless
+          # POSTGRES_COMPUTE_DAEMON_ROLES_ENABLED is true.
+          if [[ -f scripts/ci/compute_db_roles.py ]]; then
+            python3 -I scripts/ci/compute_db_roles.py verifiers "$work/vars.yml"
           fi
           printf '%s\n' "$COMPUTE_SSH_KEY" > "$work/ssh-key"
           printf '%s\n' "$COMPUTE_KNOWN_HOSTS" > "$work/known_hosts"
@@ -1754,13 +2176,20 @@ jobs:
             echo "DEPLOYED_AT=$(scripts/ci/unit_deploy.sh now)"
             echo "HOST_CONFIG_STARTED=true"
           } >> "$GITHUB_ENV"
+          # The roles' content: the release commit, or the known-good commit
+          # when converging back (as the failure path below does).
+          repo_root="$GITHUB_WORKSPACE"
+          if [[ -n "$HOST_CONFIG_ROLLBACK_TO" ]]; then
+            git worktree add --detach "$work/known-good" "$HOST_CONFIG_ROLLBACK_TO"
+            repo_root="$work/known-good"
+          fi
           # The signed release's gregalectl, built at the release commit.
           "$UNITS_DIR/tools/gregalectl" deploy converge-control-plane \
             --manifest-file "$work/production-manifest.yaml" \
             --ssh-known-hosts-file "$work/known_hosts" \
             --ssh-key "$work/ssh-key" \
             --ansible-vars-file "$work/vars.yml" \
-            --repo-root "$GITHUB_WORKSPACE" \
+            --repo-root "$repo_root" \
             --roles "$ROLES" \
             --json > "$work/converge.json"
           jq . "$work/converge.json"
@@ -1792,12 +2221,14 @@ jobs:
           jq --arg env "$(jq -r .environment_sha256 "$work/converge.json")" '.environment = $env' \
             "$work/record.json" > "$work/record-final.json"
           scripts/ci/unit_deploy.sh host-record "$work/record-final.json" "$(jq -r .contract_sha256 "$work/converge.json")"
-          echo "Recorded host configuration \`${UNITS_SHA:0:12}\`." >> "$GITHUB_STEP_SUMMARY"
+          echo "Recorded host configuration \`$(jq -r ".commit[0:12]" "$work/record-final.json")\`." >> "$GITHUB_STEP_SUMMARY"
 
       # The record still names the content the host had before this run, so
       # converging the same roles at that commit puts them back.
       - name: Converge the roles back after a failure
-        if: failure() && env.HOST_CONFIG_STARTED == 'true'
+        # Not when this run converges back: its `previous` is the configuration
+        # the watch rolled back from.
+        if: failure() && env.HOST_CONFIG_STARTED == 'true' && env.HOST_CONFIG_ROLLBACK_TO == ''
         env:
           PREVIOUS: ${{ steps.plan.outputs.previous }}
           ROLES: ${{ steps.plan.outputs.roles }}
@@ -1868,6 +2299,7 @@ jobs:
     if: >-
       !cancelled() && github.repository == 'poyrazK/faas' && inputs.units_run_id != ''
       && (needs.converge-host-config.result == 'success' || needs.converge-host-config.result == 'skipped')
+      && inputs.host_config_rollback_to == ''
     permissions:
       contents: read
       # Download the unit release artifact from its release-units.yml run.
@@ -2050,9 +2482,51 @@ jobs:
           cat "$activation_script"
           # The SLO gate ignores alerts that were already firing before this.
           echo "DEPLOYED_AT=$(scripts/ci/unit_deploy.sh now)" >> "$GITHUB_ENV"
+          status=0
           ROLLOUT_BASELINE_SAMPLE_COUNT=3 \
             scripts/ci/observe_remote_rollout.sh \
-            "root@${{ env.CP_HOST }}" ~/.ssh/deploy_key "$activation_script"
+            "root@${{ env.CP_HOST }}" ~/.ssh/deploy_key "$activation_script" || status=$?
+          if (( status != 0 )); then
+            # A failed public-path gate after the release went live rolls it
+            # back here, as the smoke checks and the SLO gate do: 2026-11-23's
+            # first unit run failed this gate and left apid on the new
+            # release (ADR-20261122170000 §3a). A refused baseline or a
+            # failed activation script leaves the old release active, and
+            # then there is nothing to roll back.
+            release_id="$(jq -r .release_id "$UNIT_PLAN")"
+            if [[ "$(scripts/ci/unit_deploy.sh state | jq -r .current)" == "$release_id" ]]; then
+              scripts/ci/unit_deploy.sh rollback "$UNIT_PLAN" "$REMOTE_STAGE"
+              echo "::error::rolled $(jq -r '.units | join(", ")' "$UNIT_PLAN") back after the activation gate failed" >&2
+            fi
+            exit "$status"
+          fi
+
+      # Critical smoke checks (ADR-20261122170000): the business paths through
+      # the public API with the smoke account (account and plan, the smoke
+      # app, a configuration change served by a fresh boot, usage). The SLO
+      # gate sees errors and latency, not a wrong answer served with a 200. A
+      # failure rolls the units back at once, as the gate does.
+      - name: Run the critical smoke checks
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          UNIT_SMOKE_API_KEY: ${{ secrets.UNIT_SMOKE_API_KEY }}
+          UNIT_SMOKE_APP: ${{ vars.UNIT_SMOKE_APP }}
+          UNIT_SMOKE_API: ${{ vars.UNIT_SMOKE_API }}
+          UNIT_SMOKE_APPS_DOMAIN: ${{ vars.UNIT_SMOKE_APPS_DOMAIN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$UNIT_SMOKE_API_KEY" || -z "$UNIT_SMOKE_APP" ]]; then
+            echo "::warning::critical smoke checks are not configured (UNIT_SMOKE_API_KEY, UNIT_SMOKE_APP; tests/unit-smoke-app/README.md)" >&2
+            echo "**Critical smoke checks not configured**: turn on automatic deploys only after setting them up." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          status=0
+          python3 scripts/ci/unit_smoke.py --token "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || status=$?
+          if (( status != 0 )); then
+            scripts/ci/unit_deploy.sh rollback "$UNIT_PLAN" "$REMOTE_STAGE"
+            echo "::error::rolled $(jq -r '.units | join(", ")' "$UNIT_PLAN") back after the critical smoke checks failed" >&2
+            exit 1
+          fi
 
       - name: Hold the units on the SLO gate
         if: steps.plan.outputs.action == 'deploy' || steps.plan.outputs.action == 'converge'

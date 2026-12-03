@@ -14,9 +14,12 @@ package main_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,7 +30,7 @@ import (
 func TestDomainsVerify_HappyPath(t *testing.T) {
 	main.ResetJSONOut(t)
 	f := main.AuthedFakeAPI(t,
-		`{"domain":"app.example.com","app_id":"0123456789abcdef0123456789abcdef","verified":true,"cert_not_after":"2026-09-18T00:00:00Z","cert_sans":["app.example.com"]}`,
+		`{"domain":"app.example.com","app_id":"0123456789abcdef0123456789abcdef","verified":true,"cert_not_after":"2099-09-18T00:00:00Z","cert_sans":["app.example.com"]}`,
 		http.StatusOK,
 	)
 	if code := main.CmdDomainsVerify([]string{"app.example.com"}); code != 0 {
@@ -35,6 +38,34 @@ func TestDomainsVerify_HappyPath(t *testing.T) {
 	}
 	if (*f.SawMethod()) != "POST" || (*f.SawPath()) != "/v1/domains/app.example.com/verify" {
 		t.Errorf("route = %s %s, want POST /v1/domains/app.example.com/verify", (*f.SawMethod()), (*f.SawPath()))
+	}
+}
+
+func TestDomainsVerify_OwnershipVerifiedCertificatePending(t *testing.T) {
+	for _, jsonMode := range []bool{false, true} {
+		t.Run(fmt.Sprintf("json=%t", jsonMode), func(t *testing.T) {
+			main.ResetJSONOut(t)
+			previousOut := *main.OsStdout
+			var out bytes.Buffer
+			*main.OsStdout = &out
+			t.Cleanup(func() { *main.OsStdout = previousOut })
+			main.AuthedFakeAPI(t, `{"domain":"app.example.com","app_id":"app-1","verified":true,"cert_status":"pending"}`, http.StatusOK)
+			args := []string{"domains", "verify", "app.example.com"}
+			if jsonMode {
+				args = append([]string{"--json"}, args...)
+			}
+			if code := main.Run(args); code != 1 {
+				t.Fatalf("pending TLS exit = %d, want 1", code)
+			}
+			if jsonMode {
+				var got api.CustomDomainResponse
+				if err := json.Unmarshal(out.Bytes(), &got); err != nil || !got.Verified || got.CertStatus != "pending" {
+					t.Fatalf("pending JSON = %s, %v", out.String(), err)
+				}
+			} else if !strings.Contains(out.String(), "certificate is still pending") {
+				t.Fatalf("missing TLS warning: %s", out.String())
+			}
+		})
 	}
 }
 
@@ -192,7 +223,7 @@ func TestDomainsShow_MissingArgExitsOne(t *testing.T) {
 // through to the "unknown subcommand" branch.
 func TestDomainsDispatch_VerifyAndShowRegistered(t *testing.T) {
 	main.ResetJSONOut(t)
-	f := main.AuthedFakeAPI(t, `{"domain":"x","app_id":"y","verified":true}`, http.StatusOK)
+	f := main.AuthedFakeAPI(t, `{"domain":"x","app_id":"y","verified":true,"cert_status":"issued","cert_not_after":"2099-09-18T00:00:00Z"}`, http.StatusOK)
 	// Capture the dispatched handler by hitting the parent
 	// cmdDomains with "verify" as the first arg.
 	if code := main.CmdDomains([]string{"verify", "app.example.com"}); code != 0 {
@@ -325,6 +356,31 @@ func TestDomainsAdd_PositionalDomainWithTrailingFlags(t *testing.T) {
 	main.AuthedFakeAPI(t, "", http.StatusOK)
 	if code := main.CmdDomains([]string{"add", "a.example.com", "--domain", "b.example.com", "--app", "shop-api"}); code == 0 {
 		t.Fatal("conflicting positional and --domain accepted")
+	}
+}
+
+// Prod hunt r35: `domain add <domain>` in a linked checkout printed only the
+// usage line; it binds the domain to the linked app.
+func TestDomainsAdd_DefaultsToLinkedApp(t *testing.T) {
+	repo := t.TempDir()
+	for path, body := range map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".gregale/project.json": `{"version":1,"project":"shop","app":"shop-web","environment":"staging"}`} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, path), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(repo)
+	main.ResetJSONOut(t)
+	f := main.AuthedFakeAPI(t, `{"domain":"shop.example.com","app_id":"app-1","challenge_token":"challenge"}`, http.StatusAccepted)
+	if code := main.CmdDomains([]string{"add", "shop.example.com"}); code != 0 {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	var request api.CreateCustomDomainRequest
+	// Review of r35: the linked environment comes with the linked app.
+	if err := json.Unmarshal((*f.SawBody()), &request); err != nil || request.AppID != "shop-web" || request.Environment != "staging" {
+		t.Fatalf("request = %+v err=%v", request, err)
 	}
 }
 

@@ -16,19 +16,21 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		}
 	}
 	prev, existed := m.deployments[id]
+	if existed {
+		d.ProjectDeployGroupID = prev.ProjectDeployGroupID
+		d.projectDeployProjectID = prev.projectDeployProjectID
+	}
+	if existed && prev.Status != DeployLive && d.Status == DeployLive && IsServiceRollout(d) {
+		now := time.Now().UTC()
+		d.RolloutStartedAt = &now
+	}
+	d.StageState = preserveDeploymentRetryIntent(prev, d, existed)
 	if !existed {
 		m.capturePublicBuildURLsLocked(id, d)
 	}
 	m.consumeMCPReadinessOverrideLocked(prev, d)
 	d = m.preserveFailedRollbackTargetLocked(id, d)
 	m.recordAppliedLifecycleLocked(prev, d, existed)
-	m.deployments[id] = d
-	if !rolloutInFlight(d) || d.DeletedAt != nil {
-		delete(m.canaryEventLoss, id)
-	}
-	if IsProductionScope(d.Scope) && (prev.Status != d.Status || prev.TrafficPercent != d.TrafficPercent || prev.RolloutState != d.RolloutState) {
-		m.applyServingEventSubscriptionsLocked(d.AppID)
-	}
 	switch {
 	case deploymentServing(d):
 		delete(m.deploymentServingEndedAt, id)
@@ -43,6 +45,17 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		}
 		m.lastServingEndedAt = at
 		m.deploymentServingEndedAt[id] = at
+	}
+	d.ServingEndedAt = nil
+	if at, ok := m.deploymentServingEndedAt[id]; ok {
+		d.ServingEndedAt = &at
+	}
+	m.deployments[id] = d
+	if !rolloutInFlight(d) || d.DeletedAt != nil {
+		delete(m.canaryEventLoss, id)
+	}
+	if IsProductionScope(d.Scope) && (prev.Status != d.Status || prev.TrafficPercent != d.TrafficPercent || prev.RolloutState != d.RolloutState) {
+		m.applyServingEventSubscriptionsLocked(d.AppID)
 	}
 }
 

@@ -14,10 +14,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
 // Package-level types
@@ -38,36 +42,38 @@ type AppNetworkServiceDiscovery = appNetworkServiceDiscovery
 type AppNetworkSnapshot = appNetworkSnapshot
 type AppNetworkStaticEgress = appNetworkStaticEgress
 type AppNetworkUpstreams = appNetworkUpstreams
+type AppNetworkBlockedEgress = appNetworkBlockedEgress
+type AppNetworkCheck = appNetworkCheck
 type AuthCreateOptions = authCreateOptions
 type AuthKeyRow = authKeyRow
 type AuthPublicSettings = authPublicSettings
-type AutomationCheckReport = automationCheckReport
-type AutomationCheckedPublishReport = automationCheckedPublishReport
-type AutomationCoverageExclusion = automationCoverageExclusion
-type AutomationCoverageGate = automationCoverageGate
-type AutomationCoverageHint = automationCoverageHint
-type AutomationDefinitionChange = automationDefinitionChange
-type AutomationDefinitionDiff = automationDefinitionDiff
-type AutomationEventPlan = automationEventPlan
-type AutomationEventPlanItem = automationEventPlanItem
-type AutomationEventPlanOutcome = automationEventPlanOutcome
-type AutomationLiveGateReport = automationLiveGateReport
-type AutomationLiveSuiteCaseResult = automationLiveSuiteCaseResult
-type AutomationRecoveryJournalEntry = automationRecoveryJournalEntry
-type AutomationRecoveryPlan = automationRecoveryPlan
-type AutomationRecoveryPreview = automationRecoveryPreview
-type AutomationRecoveryReport = automationRecoveryReport
-type AutomationRecoveryRetryPreview = automationRecoveryRetryPreview
-type AutomationRecoveryRetryRow = automationRecoveryRetryRow
-type AutomationRecoverySelection = automationRecoverySelection
-type AutomationResponseAction = automationResponseAction
-type AutomationResponsePlan = automationResponsePlan
-type AutomationRunSummary = automationRunSummary
-type AutomationScenario = automationScenario
-type AutomationScenarioCoverage = automationScenarioCoverage
-type AutomationScenarioResult = automationScenarioResult
-type AutomationScenarioSuite = automationScenarioSuite
-type AutomationStepExpectation = automationStepExpectation
+type StoredWorkflowCheckReport = storedWorkflowCheckReport
+type StoredWorkflowCheckedPublishReport = storedWorkflowCheckedPublishReport
+type StoredWorkflowCoverageExclusion = storedWorkflowCoverageExclusion
+type StoredWorkflowCoverageGate = storedWorkflowCoverageGate
+type StoredWorkflowCoverageHint = storedWorkflowCoverageHint
+type StoredWorkflowDefinitionChange = storedWorkflowDefinitionChange
+type StoredWorkflowDefinitionDiff = storedWorkflowDefinitionDiff
+type StoredWorkflowEventPlan = storedWorkflowEventPlan
+type StoredWorkflowEventPlanItem = storedWorkflowEventPlanItem
+type StoredWorkflowEventPlanOutcome = storedWorkflowEventPlanOutcome
+type StoredWorkflowLiveGateReport = storedWorkflowLiveGateReport
+type StoredWorkflowLiveSuiteCaseResult = storedWorkflowLiveSuiteCaseResult
+type StoredWorkflowRecoveryJournalEntry = storedWorkflowRecoveryJournalEntry
+type StoredWorkflowRecoveryPlan = storedWorkflowRecoveryPlan
+type StoredWorkflowRecoveryPreview = storedWorkflowRecoveryPreview
+type StoredWorkflowRecoveryReport = storedWorkflowRecoveryReport
+type StoredWorkflowRecoveryRetryPreview = storedWorkflowRecoveryRetryPreview
+type StoredWorkflowRecoveryRetryRow = storedWorkflowRecoveryRetryRow
+type StoredWorkflowRecoverySelection = storedWorkflowRecoverySelection
+type StoredWorkflowResponseAction = storedWorkflowResponseAction
+type StoredWorkflowResponsePlan = storedWorkflowResponsePlan
+type StoredWorkflowRunSummary = storedWorkflowRunSummary
+type StoredWorkflowScenario = storedWorkflowScenario
+type StoredWorkflowScenarioCoverage = storedWorkflowScenarioCoverage
+type StoredWorkflowScenarioResult = storedWorkflowScenarioResult
+type StoredWorkflowScenarioSuite = storedWorkflowScenarioSuite
+type StoredWorkflowStepExpectation = storedWorkflowStepExpectation
 type BindingCreationFailureReport = bindingCreationFailureReport
 type BindingPolicyVerificationReport = bindingPolicyVerificationReport
 type BindingRecoverySummary = bindingRecoverySummary
@@ -167,8 +173,10 @@ type InspectAppSummary = inspectAppSummary
 type InspectHealthSummary = inspectHealthSummary
 type InspectReleaseSummary = inspectReleaseSummary
 type InspectRuntimeSummary = inspectRuntimeSummary
+type InspectRuntimeWarning = inspectRuntimeWarning
 type InspectSummary = inspectSummary
 type InspectSummaryInputs = inspectSummaryInputs
+type InspectRecommendation = inspectRecommendation
 type InspectWatchEvent = inspectWatchEvent
 type IssueTicketSyncResult = issueTicketSyncResult
 type LocalAppLog = localAppLog
@@ -284,6 +292,7 @@ type TestChaosEvidence = testChaosEvidence
 type TestChaosRule = testChaosRule
 type TestChaosRuleEvidence = testChaosRuleEvidence
 type TestChaosSpec = testChaosSpec
+type TestCircuitBreakerSpec = testCircuitBreakerSpec
 type TestCommandExecutionSpec = testCommandExecutionSpec
 type TestComparisonGate = testComparisonGate
 type TestComparisonGateCheck = testComparisonGateCheck
@@ -300,8 +309,10 @@ type TestFaultPercentOverride = testFaultPercentOverride
 type TestFaultReplayOverrides = testFaultReplayOverrides
 type TestFaultRuleRef = testFaultRuleRef
 type TestHTTPExpect = testHTTPExpect
+type TestAssertionProfile = testAssertionProfile
 type TestHTTPRequest = testHTTPRequest
 type TestHTTPRequestEvidence = testHTTPRequestEvidence
+type TestRequestDeadlineSpec = testRequestDeadlineSpec
 type TestInvocationOutput = testInvocationOutput
 type TestJUnitSuite = testJUnitSuite
 type TestLoadChaosPhase = testLoadChaosPhase
@@ -319,6 +330,7 @@ type TestLoadRecoverySample = testLoadRecoverySample
 type TestLoadRecoverySpec = testLoadRecoverySpec
 type TestLoadRecoveryStabilityEvidence = testLoadRecoveryStabilityEvidence
 type TestLoadSpec = testLoadSpec
+type TestLoadStreamSpec = testLoadStreamSpec
 type TestLoadStageSpec = testLoadStageSpec
 type TestLoadStepThresholdConfig = testLoadStepThresholdConfig
 type TestLoadStepThresholdSpec = testLoadStepThresholdSpec
@@ -345,6 +357,9 @@ type TestReportComparisonStats = testReportComparisonStats
 type TestResilienceEvidence = testResilienceEvidence
 type TestResilienceSpec = testResilienceSpec
 type TestRestartEvidence = testRestartEvidence
+type TestRestartSpec = testRestartSpec
+type TestRestartInFlightSpec = testRestartInFlightSpec
+type TestRestartCheckpointSpec = testRestartCheckpointSpec
 type TestRestartInFlightEvidence = testRestartInFlightEvidence
 type TestRetryAmplificationEvidence = testRetryAmplificationEvidence
 type TestRetryPolicy = testRetryPolicy
@@ -375,7 +390,7 @@ const AuthEventsKeyName = authEventsKeyName
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix
-const AutomationDefinitionYAML = automationDefinitionYAML
+const StoredWorkflowDefinitionYAML = storedWorkflowDefinitionYAML
 const BindingProbeTaskTimeoutSeconds = bindingProbeTaskTimeoutSeconds
 const BindingSmokeTaskTimeoutSeconds = bindingSmokeTaskTimeoutSeconds
 const BindingTypeObjectStorage = bindingTypeObjectStorage
@@ -510,6 +525,14 @@ const UploadSessionOffsetConflictCode = uploadSessionOffsetConflictCode
 
 // Package-level vars
 var TerminalSafe = terminalSafe
+var AppCopyFallbackDest = appCopyFallbackDest
+var PostgresDisplayState = postgresDisplayState
+var ParsePostgresSuspendTimeout = parsePostgresSuspendTimeout
+var RenderPostgresSuspendTimeout = renderPostgresSuspendTimeout
+var RenderPostgresActivity = renderPostgresActivity
+var RenderPostgresDatabaseUsage = renderPostgresDatabaseUsage
+var AgentKeyScopes = agentKeyScopes
+var TerminalSafeLines = terminalSafeLines
 var AuthAdminHTTPClient = &authAdminHTTPClient
 var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
@@ -519,10 +542,21 @@ var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
+var SandboxTemplatePoll = &sandboxTemplatePoll
+var SandboxSessionPoll = &sandboxSessionPoll
+
+// SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
+func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
+	f := &sandboxForward{client: api.NewClient(apiURL, token), id: id, port: port}
+	return f.serve(ctx, ln)
+}
+
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
 var DataAPIRotationActions = &dataAPIRotationActions
+var DataAPIDiagnosticCodes = &dataAPIDiagnosticCodes
+var DataAPIDiagnosticRoutes = &dataAPIDiagnosticRoutes
 var DocsPageSlugs = &docsPageSlugs
 var DocsURLPrefix = &docsURLPrefix
 var EdgeRuleKindVocab = &edgeRuleKindVocab
@@ -539,6 +573,12 @@ var LoopbackBindRegex = &loopbackBindRegex
 var McpNativeCheckWorkers = &mcpNativeCheckWorkers
 var NonInteractive = &nonInteractive
 var OsStderr = &osStderr
+var GitMetadataTimeout = &gitMetadataTimeout
+var GitSlowNoticeAfter = &gitSlowNoticeAfter
+var GitPipeWaitDelay = &gitPipeWaitDelay
+var WithProjectWaitProgress = withProjectWaitProgress
+var ProjectBuildStepInterval = &projectBuildStepInterval
+var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
 var OsStdin = &osStdin
 var OsStdout = &osStdout
 var ProfileOverride = &profileOverride
@@ -559,7 +599,7 @@ var PreviewEnvironmentReviewNote = previewEnvironmentReviewNote
 var AddRouteMonitorSourceOwners = addRouteMonitorSourceOwners
 var AddSafeReleasePreview = addSafeReleasePreview
 var AddValidateParamFlags = addValidateParamFlags
-var AdmitOrReadAutomationLiveSuiteCase = admitOrReadAutomationLiveSuiteCase
+var AdmitOrReadStoredWorkflowLiveSuiteCase = admitOrReadStoredWorkflowLiveSuiteCase
 var AdvancedCliCommands = advancedCliCommands
 var AiRouteCallPath = aiRouteCallPath
 var AlertRollbackWindowSeconds = alertRollbackWindowSeconds
@@ -569,11 +609,15 @@ var AppLabel = appLabel
 var AppNetworkProbeState = appNetworkProbeState
 var AppendDeployPreviewAnnotationIntent = appendDeployPreviewAnnotationIntent
 var ApplyAIGuardrailFlags = applyAIGuardrailFlags
-var ApplyAutomationCoverageGate = applyAutomationCoverageGate
+var ApplyStoredWorkflowCoverageGate = applyStoredWorkflowCoverageGate
 var ApplyDeployLifecycleToCreateRequest = applyDeployLifecycleToCreateRequest
 var ApplyDevManifestDefaults = applyDevManifestDefaults
 var ApplyJSONFlag = applyJSONFlag
 var ApplyMCPGatewayPolicy = applyMCPGatewayPolicy
+var SyncExternalOAuthGatewayPolicy = syncExternalOAuthGatewayPolicy
+
+type MCPAccessAuditOptions = mcpAccessAuditOptions
+
 var ApplyMCPTasksStatusChecks = applyMCPTasksStatusChecks
 var ApplyRolloutFlag = applyRolloutFlag
 var SafeFlagName = safeFlagName
@@ -603,14 +647,14 @@ var AuthUserRefValid = authUserRefValid
 var AuthedClient = authedClient
 var AuthedFakeAPI = authedFakeAPI
 var AutoPackSource = autoPackSource
-var AutomationCommandArgument = automationCommandArgument
-var AutomationEventJobRequest = automationEventJobRequest
-var AutomationLiveUUID = automationLiveUUID
-var AutomationPublicationEvidence = automationPublicationEvidence
-var AutomationRecoveryEventReason = automationRecoveryEventReason
-var AutomationRecoveryRetryPlan = automationRecoveryRetryPlan
-var AutomationRecoveryRunKey = automationRecoveryRunKey
-var AutomationRunJobRequest = automationRunJobRequest
+var StoredWorkflowCommandArgument = storedWorkflowCommandArgument
+var StoredWorkflowEventJobRequest = storedWorkflowEventJobRequest
+var StoredWorkflowLiveUUID = storedWorkflowLiveUUID
+var StoredWorkflowPublicationEvidence = storedWorkflowPublicationEvidence
+var StoredWorkflowRecoveryEventReason = storedWorkflowRecoveryEventReason
+var StoredWorkflowRecoveryRetryPlan = storedWorkflowRecoveryRetryPlan
+var StoredWorkflowRecoveryRunKey = storedWorkflowRecoveryRunKey
+var StoredWorkflowRunJobRequest = storedWorkflowRunJobRequest
 var AwakeDuration = awakeDuration
 var BindingCheckCLICodes = bindingCheckCLICodes
 var BindingCheckCLIInventory = bindingCheckCLIInventory
@@ -623,7 +667,11 @@ var BridgeLocalProxy = bridgeLocalProxy
 var BridgeLoopbackOnly = bridgeLoopbackOnly
 var BucketUploadCheckpointPath = bucketUploadCheckpointPath
 var BuildAppNetworkDoctorReport = buildAppNetworkDoctorReport
+var RenderAppBlockedEgress = renderAppBlockedEgress
 var BuildAppScalePlanChanges = buildAppScalePlanChanges
+
+// AppScalePlanWarnings returns the checks `app scale --plan` prints.
+var AppScalePlanWarnings = appScalePlanWarnings
 var BuildBaseline = buildBaseline
 var BuildCanarySpec = buildCanarySpec
 var BuildCreateRequest = buildCreateRequest
@@ -655,7 +703,7 @@ var CanUseResumableUpload = canUseResumableUpload
 var CancelSmokeTask = cancelSmokeTask
 var CanonicalServicePolicy = canonicalServicePolicy
 var CanonicalStartScope = canonicalStartScope
-var CaptureAutomationStdout = captureAutomationStdout
+var CaptureStoredWorkflowStdout = captureStoredWorkflowStdout
 var CaptureBindingCLI = captureBindingCLI
 var CapturePreviewRun = capturePreviewRun
 var CaptureStderr = captureStderr
@@ -669,6 +717,7 @@ var CheckMCPConditionalParking = checkMCPConditionalParking
 var CheckMCPNativeRetirement = checkMCPNativeRetirement
 var CheckProfileConnection = checkProfileConnection
 var CheckRetainedHostingPlan = checkRetainedHostingPlan
+var CheckTestConnectionsAfterDrain = checkTestConnectionsAfterDrain
 var CheckTestPoolAfterDrain = checkTestPoolAfterDrain
 var ChooseMenuAction = chooseMenuAction
 var ClassifyDevRuntimeLog = classifyDevRuntimeLog
@@ -700,6 +749,8 @@ var CliRevisionPinTTLSeconds = cliRevisionPinTTLSeconds
 var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
+var CmdRedis = cmdRedis
+var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount
@@ -711,7 +762,6 @@ var CmdAccountStatus = cmdAccountStatus
 var CmdAdd = cmdAdd
 var CmdAddBucket = cmdAddBucket
 var CmdAddPostgres = cmdAddPostgres
-var CmdAdmin = cmdAdmin
 var CmdAppCopy = cmdAppCopy
 var CmdAlertActions = cmdAlertActions
 var CmdAlertAdd = cmdAlertAdd
@@ -742,24 +792,24 @@ var CmdAppsTCP = cmdAppsTCP
 var CmdAppsUDP = cmdAppsUDP
 var CmdAuditEvents = cmdAuditEvents
 var CmdAuth = cmdAuth
-var CmdAutomations = cmdAutomations
-var CmdAutomationsCheck = cmdAutomationsCheck
-var CmdAutomationsFailurePolicy = cmdAutomationsFailurePolicy
-var CmdAutomationsFailureResume = cmdAutomationsFailureResume
-var CmdAutomationsHealth = cmdAutomationsHealth
-var CmdAutomationsHistory = cmdAutomationsHistory
-var CmdAutomationsInit = cmdAutomationsInit
-var CmdAutomationsPublish = cmdAutomationsPublish
-var CmdAutomationsRecover = cmdAutomationsRecover
-var CmdAutomationsRecoveryPolicy = cmdAutomationsRecoveryPolicy
-var CmdAutomationsRecoveryPolicyEvaluate = cmdAutomationsRecoveryPolicyEvaluate
-var CmdAutomationsRecoveryPolicyReviews = cmdAutomationsRecoveryPolicyReviews
-var CmdAutomationsRecoveryPreview = cmdAutomationsRecoveryPreview
-var CmdAutomationsRecoverySuppress = cmdAutomationsRecoverySuppress
-var CmdAutomationsReport = cmdAutomationsReport
-var CmdAutomationsResponseExecute = cmdAutomationsResponseExecute
-var CmdAutomationsResponsePlan = cmdAutomationsResponsePlan
-var CmdAutomationsSimulate = cmdAutomationsSimulate
+var CmdStoredWorkflows = cmdStoredWorkflows
+var CmdStoredWorkflowsCheck = cmdStoredWorkflowsCheck
+var CmdStoredWorkflowsFailurePolicy = cmdStoredWorkflowsFailurePolicy
+var CmdStoredWorkflowsFailureResume = cmdStoredWorkflowsFailureResume
+var CmdStoredWorkflowsHealth = cmdStoredWorkflowsHealth
+var CmdStoredWorkflowsHistory = cmdStoredWorkflowsHistory
+var CmdStoredWorkflowsInit = cmdStoredWorkflowsInit
+var CmdStoredWorkflowsPublish = cmdStoredWorkflowsPublish
+var CmdStoredWorkflowsRecover = cmdStoredWorkflowsRecover
+var CmdStoredWorkflowsRecoveryPolicy = cmdStoredWorkflowsRecoveryPolicy
+var CmdStoredWorkflowsRecoveryPolicyEvaluate = cmdStoredWorkflowsRecoveryPolicyEvaluate
+var CmdStoredWorkflowsRecoveryPolicyReviews = cmdStoredWorkflowsRecoveryPolicyReviews
+var CmdStoredWorkflowsRecoveryPreview = cmdStoredWorkflowsRecoveryPreview
+var CmdStoredWorkflowsRecoverySuppress = cmdStoredWorkflowsRecoverySuppress
+var CmdStoredWorkflowsReport = cmdStoredWorkflowsReport
+var CmdStoredWorkflowsResponseExecute = cmdStoredWorkflowsResponseExecute
+var CmdStoredWorkflowsResponsePlan = cmdStoredWorkflowsResponsePlan
+var CmdStoredWorkflowsSimulate = cmdStoredWorkflowsSimulate
 var CmdBilling = cmdBilling
 var CmdBillingBudgetPreview = cmdBillingBudgetPreview
 var CmdBillingBudgets = cmdBillingBudgets
@@ -768,7 +818,6 @@ var CmdBillingExport = cmdBillingExport
 var CmdBillingFinancial = cmdBillingFinancial
 var CmdBillingPaymentMethod = cmdBillingPaymentMethod
 var CmdBillingPortal = cmdBillingPortal
-var CmdBillingReconcilePaddleOverage = cmdBillingReconcilePaddleOverage
 var CmdBillingRefreshInvoice = cmdBillingRefreshInvoice
 var CmdBillingRetry = cmdBillingRetry
 var CmdBillingStatus = cmdBillingStatus
@@ -821,6 +870,7 @@ var CmdDashboard = cmdDashboard
 var CmdDashboards = cmdDashboards
 var CmdIncidents = cmdIncidents
 var CmdDataAPI = cmdDataAPI
+var DefaultDataAPIAuthApp = defaultDataAPIAuthApp
 var CmdDataAPIConfigure = cmdDataAPIConfigure
 var CmdDataAPICreate = cmdDataAPICreate
 var CmdDataAPIDev = cmdDataAPIDev
@@ -831,11 +881,23 @@ var CmdDataAPILive = cmdDataAPILive
 var CmdDataAPIStorage = cmdDataAPIStorage
 var CmdDataAPIHooks = cmdDataAPIHooks
 var DataAPIHooksSQL = dataAPIHooksSQL
+var DataAPIHooksUpgradeSQL = dataAPIHooksUpgradeSQL
+var DataAPIHooksBacklogFull = dataAPIHooksBacklogFull
 var EnableDataAPIHooks = enableDataAPIHooks
 var DisableDataAPIHooks = disableDataAPIHooks
 var DataAPIHooksStatus = dataAPIHooksStatus
+var DataAPIHooksDelivery = dataAPIHooksDelivery
+var ApplyDataAPIDrainSchedule = applyDataAPIDrainSchedule
+
+type DataAPIHooksReceipt = dataAPIHooksReceipt
+
+var DataAPIDrainSchedule = dataAPIDrainSchedule
+var DataAPIDrainEvery = dataAPIDrainEvery
+var CheckDataAPIReportSettings = checkDataAPIReportSettings
 var CmdDataAPIMigration = cmdDataAPIMigration
 var CmdDataAPIOnboard = cmdDataAPIOnboard
+var CmdDataAPIIntegrate = cmdDataAPIIntegrate
+var DataAPIIntegrationSteps = dataAPIIntegrationSteps
 var CmdDataAPIRefresh = cmdDataAPIRefresh
 var CmdDataAPITransaction = cmdDataAPITransaction
 var CmdDataAPIVerify = cmdDataAPIVerify
@@ -908,7 +970,6 @@ var CmdEventsSubscriptions = cmdEventsSubscriptions
 var CmdEventsWorkflowBackfill = cmdEventsWorkflowBackfill
 var CmdEventsWorkflowReplayPreview = cmdEventsWorkflowReplayPreview
 var CmdFlags = cmdFlags
-var CmdGithubWebhookSecret = cmdGithubWebhookSecret
 var CmdInit = cmdInit
 var CmdInspect = cmdInspect
 var CmdInvitations = cmdInvitations
@@ -936,6 +997,7 @@ var CmdMCPAccess = cmdMCPAccess
 var CmdMCPCatalogMonitor = cmdMCPCatalogMonitor
 var CmdMCPDeploy = cmdMCPDeploy
 var CmdMCPInit = cmdMCPInit
+var CmdMCPImportOpenAPI = cmdMCPImportOpenAPI
 var CmdMCPReadiness = cmdMCPReadiness
 var CmdMCPReadinessAttention = cmdMCPReadinessAttention
 var CmdMCPReadinessFallback = cmdMCPReadinessFallback
@@ -1002,15 +1064,12 @@ var CmdPostgresBindingsRotate = cmdPostgresBindingsRotate
 var CmdPostgresCreate = cmdPostgresCreate
 var CmdPostgresCutover = cmdPostgresCutover
 var CmdPostgresDelete = cmdPostgresDelete
-var CmdPostgresDiagnostics = cmdPostgresDiagnostics
 var CmdPostgresGet = cmdPostgresGet
 var CmdPostgresList = cmdPostgresList
 var CmdPostgresUndelete = cmdPostgresUndelete
-var CmdPostgresReconcile = cmdPostgresReconcile
 var CmdPostgresResize = cmdPostgresResize
 var CmdPostgresUsage = cmdPostgresUsage
 var CmdPostgresOverage = cmdPostgresOverage
-var CmdPostgresUsageImport = cmdPostgresUsageImport
 var CmdPreview = cmdPreview
 var CmdPreviewCustomers = cmdPreviewCustomers
 var CmdPreviewDestroy = cmdPreviewDestroy
@@ -1141,7 +1200,7 @@ var CmdWorkflowsStatus = cmdWorkflowsStatus
 var CmdWorkflowsSteps = cmdWorkflowsSteps
 var CollectEventDeliveryPages = collectEventDeliveryPages
 
-// ReleaseGateRequest builds a release gate create request from its flags.
+// ReleaseGateRequest builds a release gate add request from its flags.
 var ReleaseGateRequest = releaseGateRequest
 
 func CollectListPages[T any](p0 context.Context, p1 string, p2 bool, p3 func(context.Context, string) ([]T, string, error)) ([]T, string, error) {
@@ -1175,6 +1234,9 @@ var ComposeProjectName = composeProjectName
 var ConfigureDataAPI = configureDataAPI
 var ConfigureScenarioTCP = configureScenarioTCP
 var ConfigureTestWorkloadAccess = configureTestWorkloadAccess
+var ConfigureTestWorkloadVisibility = configureTestWorkloadVisibility
+var ScenarioInternalServices = scenarioInternalServices
+var TestTerminationSignals = testTerminationSignals
 var ConfiguredJSONPreference = configuredJSONPreference
 var ConsumeLogStream = consumeLogStream
 var ContainsString = containsString
@@ -1185,6 +1247,15 @@ var CoveragePolicy = coveragePolicy
 var CreateDevSetupManifest = createDevSetupManifest
 var CreateDurableProjectVerification = createDurableProjectVerification
 var CreateOrFetchApp = createOrFetchApp
+
+// DeployAppWithAlternatives runs the deploy's name resolution: slug, or the
+// caller's suffixed alternative when another owner holds slug.
+func DeployAppWithAlternatives(ctx context.Context, client *Client, slug, sourceDir string) (string, error) {
+	req := api.CreateAppRequest{Slug: slug}
+	got, _, err := createOrFetchAppWithAlternatives(ctx, client, req, req, sourceDir, nil, nil, nil, nil, nil)
+	return got, err
+}
+
 var CreateTestAsyncRoutes = createTestAsyncRoutes
 var CurrentUploadOffset = currentUploadOffset
 var CustomerCliCommands = customerCliCommands
@@ -1222,6 +1293,8 @@ var DefaultProjectSlug = defaultProjectSlug
 var DeployContextDirectory = deployContextDirectory
 var DeployDeveloperSource = deployDeveloperSource
 var DeployIdempotencyKey = deployIdempotencyKey
+
+var MissingRequiredSecretNames = missingRequiredSecretNames
 var DeployManifestObjectStorageBindings = deployManifestObjectStorageBindings
 var DeployManifestPostgresBindings = deployManifestPostgresBindings
 var DeployManifestQueueBindings = deployManifestQueueBindings
@@ -1262,7 +1335,7 @@ var DeveloperIDPath = developerIDPath
 var DiagnoseCommitSource = diagnoseCommitSource
 var DiagnosticProblem = diagnosticProblem
 var DialAppTaskAttach = dialAppTaskAttach
-var DiffAutomationDefinition = diffAutomationDefinition
+var DiffStoredWorkflowDefinition = diffStoredWorkflowDefinition
 var DiffDataAPISnapshots = diffDataAPISnapshots
 var DiffPreviewRoutePolicy = diffPreviewRoutePolicy
 var DiffRequestFromCLI = diffRequestFromCLI
@@ -1280,7 +1353,6 @@ var EdgePolicySummary = edgePolicySummary
 var EdgeRuleValidateFlagsVisited = edgeRuleValidateFlagsVisited
 var EditDistance = editDistance
 var EffectiveKeyring = effectiveKeyring
-var EgressAllowlistChangeNeedsRestart = egressAllowlistChangeNeedsRestart
 var EmitInspectWatchEvent = emitInspectWatchEvent
 var EmptyPilotTextSHA256 = emptyPilotTextSHA256
 var EncodeCustomerOperationReceipt = encodeCustomerOperationReceipt
@@ -1288,8 +1360,9 @@ var EnableDataAPILive = enableDataAPILive
 var EncodeCustomerOperationRecoveryReceipt = encodeCustomerOperationRecoveryReceipt
 var EndpointRecoveryReport = endpointRecoveryReport
 var EndpointRecoverySpec = endpointRecoverySpec
-var EnsurePostgresEgress = ensurePostgresEgress
+var AnnouncePostgresEgress = announcePostgresEgress
 var EnsureSourceRefApp = ensureSourceRefApp
+var DeployPreviewSource = deployPreviewSource
 var ErrAuth = errAuth
 var EnvCreate = envCreate
 var EnvPull = envPull
@@ -1300,16 +1373,17 @@ var EstimateCrawlerWakeCost = estimateCrawlerWakeCost
 var EstimateTestWorkloadMinutes = estimateTestWorkloadMinutes
 var EvaluateAllBindingCoverage = evaluateAllBindingCoverage
 var EvaluateAllBindingCoverageGate = evaluateAllBindingCoverageGate
-var EvaluateAutomationScenario = evaluateAutomationScenario
+var EvaluateStoredWorkflowScenario = evaluateStoredWorkflowScenario
 var EvaluateDataAPICoverage = evaluateDataAPICoverage
 var EvaluateTestCampaignCoverageRegression = evaluateTestCampaignCoverageRegression
 var EvaluateTestCampaignRecoveryRegression = evaluateTestCampaignRecoveryRegression
 var EvaluateTestConnectionWindow = evaluateTestConnectionWindow
 var EvaluateTestLoadRecovery = evaluateTestLoadRecovery
 var EvaluateTestPoolPhase = evaluateTestPoolPhase
+var ExecuteTestRunPlan = executeTestRunPlan
 var ExecutableHeaderMismatch = executableHeaderMismatch
-var ExecuteAutomationLiveSuite = executeAutomationLiveSuite
-var ExecuteAutomationRecoveryPlan = executeAutomationRecoveryPlan
+var ExecuteStoredWorkflowLiveSuite = executeStoredWorkflowLiveSuite
+var ExecuteStoredWorkflowRecoveryPlan = executeStoredWorkflowRecoveryPlan
 var ExecuteBindingPolicyVerification = executeBindingPolicyVerification
 var ExecuteDurableBindingVerification = executeDurableBindingVerification
 var ExecuteDurableProjectVerification = executeDurableProjectVerification
@@ -1338,6 +1412,15 @@ var FindProjectContext = findProjectContext
 var FindSecretStatus = findSecretStatus
 var FinishMCPDeploy = finishMCPDeploy
 var FinishMCPDeployWithSmoke = finishMCPDeployWithSmoke
+
+func CheckMCPPublicationBaselineForTest(ctx context.Context, c *Client, slug, candidate, appID string, serving *string) error {
+	return checkMCPPublicationBaseline(ctx, c, slug, candidate, &mcpCatalogPinReceipt{expectedAppID: appID, expectedServing: serving})
+}
+
+func ValidateMCPReviewedToolCatalogForTest(cfg mcphosting.Config, report mcphosting.Report) error {
+	return validateMCPReviewedToolCatalog(cfg, report)
+}
+
 var RunMCPVerificationJobs = runMCPVerificationJobs
 var FinishPreviewRequestComparison = finishPreviewRequestComparison
 var FinishPreviewSecurityComparison = finishPreviewSecurityComparison
@@ -1363,7 +1446,6 @@ var GeneratedTestCIVMRunCommand = generatedTestCIVMRunCommand
 var GitArchiveHEAD = gitArchiveHEAD
 var GithubSetupCheckWaitFor = githubSetupCheckWaitFor
 var GithubTarballURL = githubTarballURL
-var GithubWebhookSecretSet = githubWebhookSecretSet
 var GroupDigits = groupDigits
 var HostingLocalConfig = hostingLocalConfig
 var HostingLocalRead = hostingLocalRead
@@ -1380,6 +1462,12 @@ var InspectData = inspectData
 var InspectOpenAPI = inspectOpenAPI
 var InspectProductPilotHelp = inspectProductPilotHelp
 var InspectRecommendations = inspectRecommendations
+var AppParkedLabel = appParkedLabel
+var WriteParkedNotice = writeParkedNotice
+var StartupCrashCauseHint = startupCrashCauseHint
+var WaitAppReadiness = waitAppReadiness
+var PrintSecretDeliveryOverview = printSecretDeliveryOverview
+var SecretDeliveryRowLabel = secretDeliveryRowLabel
 var InspectRuntime = inspectRuntime
 var InspectResources = inspectResources
 var InspectUnavailable = inspectUnavailable
@@ -1399,7 +1487,7 @@ var LiveCLIView = liveCLIView
 var LiveServicePolicy = liveServicePolicy
 var LiveSuiteCaseKey = liveSuiteCaseKey
 var LiveSuiteHash = liveSuiteHash
-var LoadAutomationScenarios = loadAutomationScenarios
+var LoadStoredWorkflowScenarios = loadStoredWorkflowScenarios
 var LoadBucketUploadCheckpoint = loadBucketUploadCheckpoint
 var LoadDataAPIRotationCommand = loadDataAPIRotationCommand
 var LoadDevManifest = loadDevManifest
@@ -1412,7 +1500,7 @@ var LoadToken = loadToken
 var LoadWorkflowManifestForDeploy = loadWorkflowManifestForDeploy
 var LargestSourceTarballMB = largestSourceTarballMB
 var LocalTestConsumerEnv = localTestConsumerEnv
-var LockAutomationLiveSuite = lockAutomationLiveSuite
+var LockStoredWorkflowLiveSuite = lockStoredWorkflowLiveSuite
 var LockBucketUploadCheckpoint = lockBucketUploadCheckpoint
 var LockResumableUploadState = lockResumableUploadState
 var LogDrainAuthHeaderPair = logDrainAuthHeaderPair
@@ -1440,6 +1528,9 @@ var McpNativeFingerprint = mcpNativeFingerprint
 var McpNativeWorkerLogs = mcpNativeWorkerLogs
 var McpTasksObserverConfigEnvNames = mcpTasksObserverConfigEnvNames
 var McpTasksObserverCredential = mcpTasksObserverCredential
+var McpTasksRuntimeApp = mcpTasksRuntimeApp
+var McpTasksObserverProcessDetected = mcpTasksObserverProcessDetected
+var PrintReleaseTaskOutput = printReleaseTaskOutput
 var McpTasksObserverEntrypointDetected = mcpTasksObserverEntrypointDetected
 var McpTasksObserverHeartbeatIsFresh = mcpTasksObserverHeartbeatIsFresh
 var McpTasksObserverMetricsTargetMatches = mcpTasksObserverMetricsTargetMatches
@@ -1454,6 +1545,8 @@ var MinimizationTestOptions = minimizationTestOptions
 var MinimizationTestReceipt = minimizationTestReceipt
 var MinimizationTestScenario = minimizationTestScenario
 var MinimizedTestReplay = minimizedTestReplay
+var MonitorTestConnectionLeaks = monitorTestConnectionLeaks
+var MonitorTestPoolExhaustion = monitorTestPoolExhaustion
 var MonitorTokenEnv = monitorTokenEnv
 var MustGit = mustGit
 var NewAuthSigningKey = newAuthSigningKey
@@ -1505,11 +1598,14 @@ func NormalizeGitArchive(repoRoot, prefix, archivePath string) ([]string, error)
 var ParkedArchivePendingNote = parkedArchivePendingNote
 var ParkedLogsSelection = parkedLogsSelection
 var ParkedWindowInstances = parkedWindowInstances
+var RetainedLineLevelMatches = retainedLineLevelMatches
 var ParseAIPriceSpec = parseAIPriceSpec
+
+var FormatPriceTiers = formatPriceTiers
 var ParseAIRouteTargets = parseAIRouteTargets
-var ParseAutomationLiveBaseline = parseAutomationLiveBaseline
-var ParseAutomationLiveGate = parseAutomationLiveGate
-var ParseAutomationLiveSuite = parseAutomationLiveSuite
+var ParseStoredWorkflowLiveBaseline = parseStoredWorkflowLiveBaseline
+var ParseStoredWorkflowLiveGate = parseStoredWorkflowLiveGate
+var ParseStoredWorkflowLiveSuite = parseStoredWorkflowLiveSuite
 var ParseBillingStatusFlags = parseBillingStatusFlags
 var ParseCanaryStages = parseCanaryStages
 var ParseCustomerMilestoneCommand = parseCustomerMilestoneCommand
@@ -1522,6 +1618,15 @@ var ParseCustomerOperationSignal = parseCustomerOperationSignal
 // (ADR-20261017100853), whose fields are unexported.
 func NewTenantCustomerOperationSignalClient(client *api.Client, definition string) tenantCustomerOperationSignalClient {
 	return tenantCustomerOperationSignalClient{client: client, definition: definition}
+}
+
+// DialDevDebugTunnel dials one debugger tunnel (ADR-20261111150000).
+func DialDevDebugTunnel(ctx context.Context, tunnelURL, token string) error {
+	conn, err := newDevDebugDialer(tunnelURL, token)(ctx)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return err
 }
 
 // NewEnvironmentAppClient builds a stage app client whose revision pin starts unset.
@@ -1566,8 +1671,8 @@ var PortableDevFile = portableDevFile
 var PostgresBindingIsNew = postgresBindingIsNew
 var PostgresUsageObservedLabel = postgresUsageObservedLabel
 var PreAuthSummary = preAuthSummary
-var PrepareAutomationExpectation = prepareAutomationExpectation
-var PrepareAutomationLiveSuite = prepareAutomationLiveSuite
+var PrepareStoredWorkflowExpectation = prepareStoredWorkflowExpectation
+var PrepareStoredWorkflowLiveSuite = prepareStoredWorkflowLiveSuite
 var PrepareBindingPolicyVerification = prepareBindingPolicyVerification
 var PrepareDeployIssueSourceMaps = prepareDeployIssueSourceMaps
 var PrepareTestBehavior = prepareTestBehavior
@@ -1592,9 +1697,9 @@ var PreviewReportSpec = previewReportSpec
 var PreviewRequirementsHost = previewRequirementsHost
 var PrimaryDomainOrFallback = primaryDomainOrFallback
 var PrintAppSettingsReceipt = printAppSettingsReceipt
-var PrintAutomationCheckReport = printAutomationCheckReport
-var PrintAutomationDefinitionDiff = printAutomationDefinitionDiff
-var PrintAutomationRevisionDetails = printAutomationRevisionDetails
+var PrintStoredWorkflowCheckReport = printStoredWorkflowCheckReport
+var PrintStoredWorkflowDefinitionDiff = printStoredWorkflowDefinitionDiff
+var PrintStoredWorkflowRevisionDetails = printStoredWorkflowRevisionDetails
 var PrintBuildStatus = printBuildStatus
 var PrintDeployColdWakeSentence = printDeployColdWakeSentence
 var PrintDoctorReport = printDoctorReport
@@ -1632,7 +1737,7 @@ var ProjectEnvironmentPreflightExitCode = projectEnvironmentPreflightExitCode
 var ProjectInspectionTarget = projectInspectionTarget
 var PromptMCPInput = promptMCPInput
 var ProvisionTestConsumers = provisionTestConsumers
-var PublishAutomationWithScenarios = publishAutomationWithScenarios
+var PublishStoredWorkflowWithScenarios = publishStoredWorkflowWithScenarios
 var PublishDeployIssueSourceMaps = publishDeployIssueSourceMaps
 var PumpAppTaskAttach = pumpAppTaskAttach
 var QualifyProjectEnvironmentWithProfile = qualifyProjectEnvironmentWithProfile
@@ -1642,12 +1747,12 @@ var QueueStatusHealth = queueStatusHealth
 var RandomAuthSecret = randomAuthSecret
 var RankDataAPIQueryShapes = rankDataAPIQueryShapes
 var ReadAuthzFile = readAuthzFile
-var ReadAutomationDefinition = readAutomationDefinition
-var ReadAutomationEventPlan = readAutomationEventPlan
-var ReadAutomationItemMockAttempts = readAutomationItemMockAttempts
-var ReadAutomationLiveSuite = readAutomationLiveSuite
-var ReadAutomationRecoveryPlan = readAutomationRecoveryPlan
-var ReadAutomationResponsePlan = readAutomationResponsePlan
+var ReadStoredWorkflowDefinition = readStoredWorkflowDefinition
+var ReadStoredWorkflowEventPlan = readStoredWorkflowEventPlan
+var ReadStoredWorkflowItemMockAttempts = readStoredWorkflowItemMockAttempts
+var ReadStoredWorkflowLiveSuite = readStoredWorkflowLiveSuite
+var ReadStoredWorkflowRecoveryPlan = readStoredWorkflowRecoveryPlan
+var ReadStoredWorkflowResponsePlan = readStoredWorkflowResponsePlan
 var ReadCapturedDeployArchive = readCapturedDeployArchive
 var ReadCheckedReleaseFile = readCheckedReleaseFile
 var ReadCoverageEvidence = readCoverageEvidence
@@ -1677,8 +1782,12 @@ var ReadRouteMonitorRoutes = readRouteMonitorRoutes
 var ReadRoutePolicyPlan = readRoutePolicyPlan
 var ReadSavedToken = readSavedToken
 var ReadSecretsFile = readSecretsFile
+var ProjectDeployInitialSecrets = projectDeployInitialSecrets
+var ProjectSecretOwnersFor = projectSecretOwnersFor
 var ReadStandardReviewCLI = readStandardReviewCLI
 var ReadTestBaselineReport = readTestBaselineReport
+var ReadScaffoldOpenAPIDocument = readScaffoldOpenAPIDocument
+var ReadTestCircuitCounter = readTestCircuitCounter
 var ReadTestComparisonBudget = readTestComparisonBudget
 var ReadTestConnections = readTestConnections
 var ReadTestData = readTestData
@@ -1708,9 +1817,12 @@ var RemoveTestFaultRules = removeTestFaultRules
 var RenderAccountSLO = renderAccountSLO
 var RenderAppBindingInventory = renderAppBindingInventory
 var RenderAppMetrics = renderAppMetrics
+
+// RenderServiceMap exposes the service-map text output.
+var RenderServiceMap = renderServiceMap
 var RenderAppSLO = renderAppSLO
 var RenderApplyRescue = renderApplyRescue
-var RenderAutomationLiveGate = renderAutomationLiveGate
+var RenderStoredWorkflowLiveGate = renderStoredWorkflowLiveGate
 var RenderBashCommand = renderBashCommand
 var RenderBindingCreationFailure = renderBindingCreationFailure
 var RenderBuildListRow = renderBuildListRow
@@ -1732,6 +1844,7 @@ var RenderDeploymentProgress = renderDeploymentProgress
 var RenderDeploymentReleaseSummary = renderDeploymentReleaseSummary
 var RenderDeploymentRow = renderDeploymentRow
 var RenderDeploymentRowWide = renderDeploymentRowWide
+var RenderDeploymentHeader = renderDeploymentHeader
 var RenderDiffPreviewJSON = renderDiffPreviewJSON
 var RenderDoctorHuman = renderDoctorHuman
 var RenderDoctorImage = renderDoctorImage
@@ -1813,6 +1926,13 @@ var ResolveSimpleAppPlan = resolveSimpleAppPlan
 var ResolveTestLoadConfig = resolveTestLoadConfig
 var ResolveTestLoadRecovery = resolveTestLoadRecovery
 var ResolveWorkspaceContext = resolveWorkspaceContext
+
+// ResolveWorkspaceContextReason decides from the tree a deploy would ship:
+// the working tree with worktree, committed HEAD with head.
+func ResolveWorkspaceContextReason(repoRoot, sourceDir string, worktree, head bool) (string, string, bool, string, error) {
+	return resolveWorkspaceContextReason(repoRoot, sourceDir, deployContextTree(repoRoot, sourceDir, worktree, head))
+}
+
 var ResolvedTempDir = resolvedTempDir
 var ResponseActionID = responseActionID
 var RestartAuthApp = restartAuthApp
@@ -1826,13 +1946,14 @@ var RouteHealthTargetError = routeHealthTargetError
 var RouteMonitorCodeownersPatternMatches = routeMonitorCodeownersPatternMatches
 var RouteMonitorMatchCodeowners = routeMonitorMatchCodeowners
 var Run = run
-var RunAutomationLiveGate = runAutomationLiveGate
-var RunAutomationScenarios = runAutomationScenarios
+var RunStoredWorkflowLiveGate = runStoredWorkflowLiveGate
+var RunStoredWorkflowScenarios = runStoredWorkflowScenarios
 var RunBindingCheckCLI = runBindingCheckCLI
 var RunBindingVerificationJobs = runBindingVerificationJobs
 var RunBucketCapacity = runBucketCapacity
 var RunBucketCopySources = runBucketCopySources
 var RunBucketDefaultEncryption = runBucketDefaultEncryption
+var BucketStatusAlias = bucketStatusAlias
 var RunBucketDelete = runBucketDelete
 var RunBucketLifecycle = runBucketLifecycle
 var RunBucketList = runBucketList
@@ -1864,8 +1985,13 @@ var RunLocalTest = runLocalTest
 var RunLocalTestWithLoad = runLocalTestWithLoad
 var RunLogs = runLogs
 var RunMCPBrowserConnection = runMCPBrowserConnection
+
+var RunToolBrowserConnectionForTest = runToolBrowserConnection
+var ToolAuthorizationCallbackForTest = toolAuthorizationCallback
+var RunToolConnectionBrowserCommandForTest = runMCPToolConnectionBrowser
 var RunMCPCatalogMonitor = runMCPCatalogMonitor
 var RunMCPNativeRelease = runMCPNativeRelease
+var RunMCPNativeReleaseContext = runMCPNativeReleaseContext
 var RunMCPNativeRetirement = runMCPNativeRetirement
 var RunMCPResourceWatch = runMCPResourceWatch
 var RunMCPWatch = runMCPWatch
@@ -1882,6 +2008,7 @@ var RunTestHTTPRequests = runTestHTTPRequests
 var RunTestProfile = runTestProfile
 var RunTestRehearsal = runTestRehearsal
 var RunTestResilience = runTestResilience
+var RunTestRestart = runTestRestart
 var RunTestScenarioStepLoad = runTestScenarioStepLoad
 var RunTestScenarioSteps = runTestScenarioSteps
 var RunTestSuspendResume = runTestSuspendResume
@@ -1891,8 +2018,8 @@ var SafeMCPConnectionError = safeMCPConnectionError
 var SafeReleaseHealthGate = safeReleaseHealthGate
 var SameBindingDeployment = sameBindingDeployment
 var SameSunsetContracts = sameSunsetContracts
-var SaveAutomationLiveSuite = saveAutomationLiveSuite
-var SaveAutomationResponsePlan = saveAutomationResponsePlan
+var SaveStoredWorkflowLiveSuite = saveStoredWorkflowLiveSuite
+var SaveStoredWorkflowResponsePlan = saveStoredWorkflowResponsePlan
 var SaveBucketUploadCheckpoint = saveBucketUploadCheckpoint
 var SaveCLIConfig = saveCLIConfig
 var SaveDeployIssueSourceMapsRecovery = saveDeployIssueSourceMapsRecovery
@@ -1930,7 +2057,7 @@ var SetupConnectionProfiles = setupConnectionProfiles
 var SetupHermeticTokensEnv = setupHermeticTokensEnv
 var SetupQueueWorkload = setupQueueWorkload
 var SetupQueueWorkloadWithRetry = setupQueueWorkloadWithRetry
-var SharedAutomationLiveSuiteID = sharedAutomationLiveSuiteID
+var SharedStoredWorkflowLiveSuiteID = sharedStoredWorkflowLiveSuiteID
 var SimulateEdgeRuleRequest = simulateEdgeRuleRequest
 var SortedKeys = sortedKeys
 var SplitArgsForFlags = splitArgsForFlags
@@ -1969,6 +2096,7 @@ var TestDiagnosticRedactions = testDiagnosticRedactions
 var TestExecutionCompleteForEvidence = testExecutionCompleteForEvidence
 var TestFaultCampaignDraw = testFaultCampaignDraw
 var TestFaultReplayVersion = testFaultReplayVersion
+var TestHTTPConsumerKeys = testHTTPConsumerKeys
 var TestLatencySelection = testLatencySelection
 var TestManagedWorkDigest = testManagedWorkDigest
 var TestPhaseRecoveryEvidence = testPhaseRecoveryEvidence
@@ -1993,7 +2121,7 @@ var TriggerRecordLine = triggerRecordLine
 var Trunc = trunc
 var TruncateReason = truncateReason
 var UnconsumedQueueWarning = unconsumedQueueWarning
-var UnexcludedAutomationCoverageHints = unexcludedAutomationCoverageHints
+var UnexcludedStoredWorkflowCoverageHints = unexcludedStoredWorkflowCoverageHints
 var UpdateMCPWatchCapabilityNames = updateMCPWatchCapabilityNames
 var UploadHostingFile = uploadHostingFile
 var UploadStateDir = uploadStateDir
@@ -2002,7 +2130,7 @@ var UpstreamsNotOffered = upstreamsNotOffered
 var ValidAppWebhookEvent = validAppWebhookEvent
 var ValidBindingPolicyServiceTargets = validBindingPolicyServiceTargets
 var ValidBucketLifecycleArgs = validBucketLifecycleArgs
-var ValidDataAPIConnectionBudget = validDataAPIConnectionBudget
+var ValidDataAPIConnectionBudget = api.ValidManagedPostgresConnectionBudget
 var ValidDeploymentRef = validDeploymentRef
 var ValidDeveloperID = validDeveloperID
 var ValidGithubSetupBranch = validGithubSetupBranch
@@ -2010,10 +2138,10 @@ var ValidGithubSetupWorkflowName = validGithubSetupWorkflowName
 var ValidLiveSuiteHash = validLiveSuiteHash
 var ValidSecretClass = validSecretClass
 var ValidTestCIEnvironment = validTestCIEnvironment
-var ValidateAutomationCoverageExclusions = validateAutomationCoverageExclusions
-var ValidateAutomationEventPlan = validateAutomationEventPlan
-var ValidateAutomationRecoveryPlan = validateAutomationRecoveryPlan
-var ValidateAutomationResponsePlan = validateAutomationResponsePlan
+var ValidateStoredWorkflowCoverageExclusions = validateStoredWorkflowCoverageExclusions
+var ValidateStoredWorkflowEventPlan = validateStoredWorkflowEventPlan
+var ValidateStoredWorkflowRecoveryPlan = validateStoredWorkflowRecoveryPlan
+var ValidateStoredWorkflowResponsePlan = validateStoredWorkflowResponsePlan
 var ValidateCIUploadGrants = validateCIUploadGrants
 var ValidateCLIInvestigation = validateCLIInvestigation
 var ValidateCLILimit = validateCLILimit
@@ -2043,6 +2171,7 @@ var ValidateProductCustomerActivity = validateProductCustomerActivity
 var ValidateProductOnboardingPreview = validateProductOnboardingPreview
 var ValidateProjectEnvironmentFlag = validateProjectEnvironmentFlag
 var ValidateProjectManifestConfig = validateProjectManifestConfig
+var ProjectManifestDatabaseWarnings = projectManifestDatabaseWarnings
 var ValidateQueueRetryPolicy = validateQueueRetryPolicy
 var ValidateRepoDeployFlags = validateRepoDeployFlags
 var ValidateRollbackFlags = validateRollbackFlags
@@ -2057,6 +2186,10 @@ var ValidateTestCampaignCoverageBatch = validateTestCampaignCoverageBatch
 var ValidateTestCampaignGuidanceOptions = validateTestCampaignGuidanceOptions
 var ValidateTestCommandExecution = validateTestCommandExecution
 var ValidateTestHTTPRequests = validateTestHTTPRequests
+var ValidateTestAssertionProfiles = validateTestAssertionProfiles
+var PrepareTestRequestDeadline = prepareTestRequestDeadline
+var ExpandTestAssertionProfiles = expandTestAssertionProfiles
+var TestHTTPDataFields = testHTTPDataFields
 var ValidateTestLoadRecovery = validateTestLoadRecovery
 var ValidateTestLoadSpec = validateTestLoadSpec
 var ValidateTestManagedWork = validateTestManagedWork
@@ -2074,11 +2207,13 @@ var VerifyTestServiceHot = verifyTestServiceHot
 var VerifyTestServiceTCPHot = verifyTestServiceTCPHot
 var VerifyTestServiceWake = verifyTestServiceWake
 var VisibleCliCommands = visibleCliCommands
+var PublicReferenceCommands = publicReferenceCommands
 var WaitAlertRollback = waitAlertRollback
 var WaitCommitEvent = waitCommitEvent
 var WaitDataAPIRefresh = waitDataAPIRefresh
 var WaitDataAPIRestart = waitDataAPIRestart
 var WaitDataPipeline = waitDataPipeline
+var WaitPipelineConnectionCheck = waitConnectionCheck
 var WaitForAppWake = waitForAppWake
 var WaitForDeploymentReceiptUntil = waitForDeploymentReceiptUntil
 var WaitForDeploymentRollout = waitForDeploymentRollout
@@ -2095,9 +2230,11 @@ var WaitMCPAccessConvergence = waitMCPAccessConvergence
 var WakeRecommendationTier = wakeRecommendationTier
 var WarnClientScopedProtectiveRule = warnClientScopedProtectiveRule
 var WarnRootOnlyProtectiveRule = warnRootOnlyProtectiveRule
+var DefaultEdgeRuleMatchPath = defaultEdgeRuleMatchPath
 var WarnSingleHostProtectiveRule = warnSingleHostProtectiveRule
 var WarnTemplatedEdgeRulePaths = warnTemplatedEdgeRulePaths
 var WatchDevPatch = watchDevPatch
+var FinishDeferredDevSync = finishDeferredDevSync
 var WithBindingProgress = withBindingProgress
 var WithBindingVerificationBudget = withBindingVerificationBudget
 var WithBindingVerificationSlot = withBindingVerificationSlot
@@ -2110,11 +2247,11 @@ var WithResetJSONOutput = withResetJSONOutput
 var WithTTYForTest = withTTYForTest
 var WithoutConfirmationFlags = withoutConfirmationFlags
 var WorkerReplicaBounds = workerReplicaBounds
-var WriteAutomationFixture = writeAutomationFixture
-var WriteAutomationHealthRunHints = writeAutomationHealthRunHints
-var WriteAutomationRecoveryAttention = writeAutomationRecoveryAttention
-var WriteAutomationRecoveryPlanFile = writeAutomationRecoveryPlanFile
-var WriteAutomationSuggestions = writeAutomationSuggestions
+var WriteStoredWorkflowFixture = writeStoredWorkflowFixture
+var WriteStoredWorkflowHealthRunHints = writeStoredWorkflowHealthRunHints
+var WriteStoredWorkflowRecoveryAttention = writeStoredWorkflowRecoveryAttention
+var WriteStoredWorkflowRecoveryPlanFile = writeStoredWorkflowRecoveryPlanFile
+var WriteStoredWorkflowSuggestions = writeStoredWorkflowSuggestions
 var WriteCustomerOperationBindings = writeCustomerOperationBindings
 var WriteDataAPIApprovalFixture = writeDataAPIApprovalFixture
 var WriteDataAPIConnectionBudget = writeDataAPIConnectionBudget
@@ -2129,6 +2266,7 @@ var WriteGitOpsPlanMarkdown = writeGitOpsPlanMarkdown
 var WriteJSON = writeJSON
 var WriteJSONProblem = writeJSONProblem
 var WriteJSONTest = writeJSONTest
+var AuthLegacyDigestError = authLegacyDigestError
 var WriteJSONTestStatus = writeJSONTestStatus
 var WriteLegacyToken = writeLegacyToken
 var WriteMCPAdmissionExplanation = writeMCPAdmissionExplanation
@@ -2163,6 +2301,7 @@ var UploadedSourceFiles = uploadedSourceFiles
 var UploadedServerHas = uploadedServerHas
 var ReadDataAPIRuntimeArchive = readDataAPIRuntimeArchive
 var AttachDataAPIRuntime = attachDataAPIRuntime
+var CurrentDataAPIRuntimeVersion = currentDataAPIRuntimeVersion
 
 type DataAPIHealthProbe = dataAPIHealthProbe
 
@@ -2194,13 +2333,13 @@ func (r *authCreateOptions) EmailAPIKey() *string   { return &r.emailAPIKey }
 func (r *authCreateOptions) EmailFrom() *string     { return &r.emailFrom }
 func (r *authCreateOptions) EmailProvider() *string { return &r.emailProvider }
 
-// Members of automationLiveSuiteOptions
-func (r *automationLiveSuiteOptions) Interval() *time.Duration       { return &r.interval }
-func (r *automationLiveSuiteOptions) Path() *string                  { return &r.path }
-func (r *automationLiveSuiteOptions) Plan() *automationLiveSuitePlan { return &r.plan }
+// Members of storedWorkflowLiveSuiteOptions
+func (r *storedWorkflowLiveSuiteOptions) Interval() *time.Duration           { return &r.interval }
+func (r *storedWorkflowLiveSuiteOptions) Path() *string                      { return &r.path }
+func (r *storedWorkflowLiveSuiteOptions) Plan() *storedWorkflowLiveSuitePlan { return &r.plan }
 
-// Members of automationScenarioCoverage
-func (r automationScenarioCoverage) XHints(p0 api.WorkflowSpec) []automationCoverageHint {
+// Members of storedWorkflowScenarioCoverage
+func (r storedWorkflowScenarioCoverage) XHints(p0 api.WorkflowSpec) []storedWorkflowCoverageHint {
 	return r.hints(p0)
 }
 
@@ -2321,13 +2460,15 @@ func (r *fakeAPI) Srv() **httptest.Server  { return &r.srv }
 // Members of imageRunOptions
 func (r *imageRunOptions) Request() *api.CreateImageRunRequest { return &r.request }
 
-// Members of loadedAutomationScenario
-func (r *loadedAutomationScenario) CoverageExclusions() *[]automationCoverageExclusion {
+// Members of loadedStoredWorkflowScenario
+func (r *loadedStoredWorkflowScenario) CoverageExclusions() *[]storedWorkflowCoverageExclusion {
 	return &r.coverageExclusions
 }
-func (r *loadedAutomationScenario) Outputs() *map[string]json.RawMessage    { return &r.outputs }
-func (r *loadedAutomationScenario) Request() *api.SimulateAutomationRequest { return &r.request }
-func (r *loadedAutomationScenario) Scenario() *automationScenario           { return &r.scenario }
+func (r *loadedStoredWorkflowScenario) Outputs() *map[string]json.RawMessage { return &r.outputs }
+func (r *loadedStoredWorkflowScenario) Request() *api.SimulateStoredWorkflowRequest {
+	return &r.request
+}
+func (r *loadedStoredWorkflowScenario) Scenario() *storedWorkflowScenario { return &r.scenario }
 
 // Members of manifestCronTransaction
 func (r *manifestCronTransaction) Steps() *[]manifestCronRollbackStep { return &r.steps }
@@ -2339,10 +2480,11 @@ func (r *mcpReleaseAuthorization) InsufficientToken() *string { return &r.insuff
 func (r *mcpReleaseRole) Token() *string { return &r.token }
 
 // Members of mcpServeOptions
-func (r *mcpServeOptions) AllowWrites() *bool   { return &r.allowWrites }
-func (r *mcpServeOptions) Onboarding() *string  { return &r.onboarding }
-func (r *mcpServeOptions) Redirects() *[]string { return &r.redirects }
-func (r *mcpServeOptions) StateFile() *string   { return &r.stateFile }
+func (r *mcpServeOptions) AllowToolInvocation() *bool { return &r.allowToolInvocation }
+func (r *mcpServeOptions) AllowWrites() *bool         { return &r.allowWrites }
+func (r *mcpServeOptions) Onboarding() *string        { return &r.onboarding }
+func (r *mcpServeOptions) Redirects() *[]string       { return &r.redirects }
+func (r *mcpServeOptions) StateFile() *string         { return &r.stateFile }
 
 // Members of mcpTasksStatusResult
 func (r *mcpTasksStatusResult) Diagnose() { r.diagnose() }
@@ -2511,6 +2653,8 @@ const UsageSynopsisLimit = usageSynopsisLimit
 var InvokedCommandPath = &invokedCommandPath
 
 var AppArgumentEnabled = &appArgumentEnabled
+var AppArgumentAsFlag = appArgumentAsFlag
+var AppFlagAsArgument = appFlagAsArgument
 
 // AppArgumentPaths lists every visible command path whose leaf takes the
 // app as its first argument.
@@ -2518,7 +2662,7 @@ func AppArgumentPaths() [][]string {
 	var paths [][]string
 	var walk func(path []string, flags []cliFlag, positionals []string, children []cliSub)
 	walk = func(path []string, flags []cliFlag, positionals []string, children []cliSub) {
-		if takesAppArgument(flags, positionals, children) {
+		if takesAppArgument(flags, positionals, children, "app") {
 			paths = append(paths, append([]string{}, path...))
 		}
 		for _, child := range children {
@@ -2555,6 +2699,7 @@ var RoutesAppFlagAsPositional = routesAppFlagAsPositional
 
 var RenderProject = renderProject
 var InspectAttention = inspectAttention
+var SelectInspectDeployments = selectInspectDeployments
 var RemoveCLITestSandbox = removeCLITestSandbox
 var WorkerScalingMetrics = workerScalingMetrics
 var WorkerMetricLabel = workerMetricLabel
@@ -2634,6 +2779,8 @@ func DevGoCommandRequest(command string) api.UpsertDevSessionRequest {
 
 var NormalizeTreeFlags = normalizeTreeFlags
 
+var CronRunCommand = cronRunCommand
+
 // Bucket CORS CLI (ADR-20261025202805).
 var (
 	DecodeBucketCORSFile = decodeBucketCORSFile
@@ -2667,3 +2814,715 @@ var WithEntry = withEntry
 // GitHub connector commands (ADR-20261101160300).
 var CmdGithub = cmdGithub
 var CmdGithubSetup = cmdGithubSetup
+
+// Manifest cron staging stays with production deploys (ADR-20261104120000).
+var DeployStagesManifestCrons = deployStagesManifestCrons
+var CronStagingEnvironment = cronStagingEnvironment
+
+// DebugWatchPoll runs one debug requests watch poll against baseURL and
+// returns the request IDs it read and whether it reported a gap.
+func DebugWatchPoll(baseURL, slug string, limit int, seen map[string]string, follow bool) ([]string, bool, error) {
+	resp, missed, err := debugWatchPoll(context.Background(), api.NewClient(baseURL, "fp_test"), slug, api.DebugTelemetryListOptions{Limit: limit}, seen, follow)
+	ids := make([]string, 0, len(resp.Requests))
+	for _, request := range resp.Requests {
+		ids = append(ids, request.ID)
+	}
+	return ids, missed, err
+}
+
+const DebugWatchMaxPages = debugWatchMaxPages
+
+var McpNativeDrainBudget = mcpNativeDrainBudget
+var McpNativeDrainableWorkerIDs = mcpNativeDrainableWorkerIDs
+
+var McpNativeWorkerIDs = mcpNativeWorkerIDs
+
+// Rate comparison seams for boundary regression tests.
+type TestLoadMetrics = testLoadMetrics
+type TestLoadRelativeSpec = testLoadRelativeSpec
+
+var TestLoadThresholdEvidenceFor = testLoadThresholdEvidenceFor
+var CompareTestBaseline = compareTestBaseline
+var ResolveTestRegressionConfig = resolveTestRegressionConfig
+var CompareTestStagedLoadRelative = compareTestStagedLoadRelative
+var CompareTestGateErrorRate = compareTestGateErrorRate
+var CompareRepeatedTestGateErrorRate = compareRepeatedTestGateErrorRate
+
+// Profile warnings in doctor --strict and deploy --plan (#6640).
+var CmdDoctor = cmdDoctor
+var ResolveSimpleAppPlanWithWarnings = resolveSimpleAppPlanWithWarnings
+var RenderSimpleAppPlanWithWarnings = renderSimpleAppPlanWithWarnings
+
+// Deploy preflights (#6625, #6631).
+var PreflightDeploySessionStorage = preflightDeploySessionStorage
+var GregaleStateHome = gregaleStateHome
+var SourceCapLookupBudgets = &sourceCapLookupBudgets
+var SourceUploadLimitError = sourceUploadLimitError
+
+// ResolveSourceUploadCapForTest exposes resolveSourceUploadCap's result.
+func ResolveSourceUploadCapForTest(ctx context.Context, c *Client) (mb int, verified bool, warning string, explain func(error) error) {
+	got := resolveSourceUploadCap(ctx, c)
+	return got.mb, got.verified, got.warning(), got.explain
+}
+
+// ForwardAppTaskSession is the shared port-forward / postgres connect relay.
+var ForwardAppTaskSession = forwardAppTaskSession
+
+// AddBucketBindingUnavailable is add bucket's compute-binding precheck.
+var AddBucketBindingUnavailable = addBucketBindingUnavailable
+
+// AddPostgresUnsupported and PrintAddPostgresMigrationHint are add postgres's
+// region capability check and its migration-binding hint.
+var AddPostgresUnsupported = addPostgresUnsupported
+var PrintAddPostgresMigrationHint = printAddPostgresMigrationHint
+
+var DebugWatchNextWait = debugWatchNextWait
+
+var (
+	ProfileCapturesVerb     = profileCapturesVerb
+	RenderDebugCompareTable = renderDebugCompareTable
+)
+
+// ADR-20261107180000 `gregale config explain`.
+var (
+	ExplainConfigKey         = explainConfigKey
+	RenderSettingExplanation = renderSettingExplanation
+)
+
+// gregale mcp connect seams (ADR-20261109121411).
+var (
+	MCPConnectLookPath    = &mcpConnectLookPath
+	MCPConnectRun         = &mcpConnectRun
+	MCPConnectInteractive = &mcpConnectInteractive
+	MCPConnectHome        = &mcpConnectHome
+	MCPEndpointCheck      = &mcpEndpointCheck
+	MCPHeadlessToolCount  = &mcpHeadlessToolCount
+	MCPConnectRunStdin    = &mcpConnectRunStdin
+	UpsertCodexServer     = upsertCodexServer
+)
+
+// MCPConnectOptions builds the options a test passes to MCPHeadlessToolCount.
+type MCPConnectOptions = mcpConnectOptions
+
+var RefuseDevFunctionSet = refuseDevFunctionSet
+
+// MetricLabelFlags exposes the --metric-label parser.
+var MetricLabelFlags = metricLabelFlags
+
+// ValidateSubscriptionCapacityCommandBudget exposes the receipt budget check.
+var ValidateSubscriptionCapacityCommandBudget = validateSubscriptionCapacityCommandBudget
+
+// ActivityDisplayTime exposes the org activity / keys list time formatter.
+var ActivityDisplayTime = activityDisplayTime
+
+// RenderHTTPLogQueryEvent exposes the `logs --source http` row renderer.
+var RenderHTTPLogQueryEvent = renderHTTPLogQueryEvent
+
+// ManifestDeclaredBindings exposes the bindings check manifest reader (ADR-20261110213000).
+var ManifestDeclaredBindings = manifestDeclaredBindings
+
+// ApplyFunctionHookLifecycleForTest exposes applyFunctionHookLifecycle.
+func ApplyFunctionHookLifecycleForTest(ctx context.Context, client interface {
+	GetApp(ctx context.Context, slug string) (api.AppResponse, error)
+	UpdateApp(ctx context.Context, slug string, req api.UpdateAppRequest) (api.AppResponse, error)
+}, slug, sourceDir, handler string) error {
+	return applyFunctionHookLifecycle(ctx, client, slug, sourceDir, handler)
+}
+
+// InvalidAlertMetricError exposes the unknown --metric error (H32-18).
+var InvalidAlertMetricError = invalidAlertMetricError
+var RealtimeClientURL = realtimeClientURL
+var CmdEdgeRuleListsRm = cmdEdgeRuleListsRm
+var CmdAppScaling = cmdAppScaling
+var CmdEventsSchemaRollout = cmdEventsSchemaRollout
+var CmdOrgsSeatUsage = cmdOrgsSeatUsage
+
+type CustomerOperationTypesResult = customerOperationTypesResult
+
+var CustomerOperationTypesMessage = customerOperationTypesMessage
+
+// WorkerNoInstancesLine exposes the empty worker pool explanation.
+var WorkerNoInstancesLine = workerNoInstancesLine
+
+// PrintPublicURLs exposes the plan's public URL list (H32-30).
+var PrintPublicURLs = printPublicURLs
+
+var RenderRequestAnalytics = renderRequestAnalytics
+
+var InvocationSourceLabel = invocationSourceLabel
+var RenderDeploymentHostingReceiptFor = renderDeploymentHostingReceiptFor
+
+var ParseAppPortsFlag = parseAppPortsFlag
+
+var RenderThrottleSuggestions = renderThrottleSuggestions
+
+// Runtime OOM doctor check (2026-11-13).
+var DoctorRuntimeOOMFromSummary = doctorRuntimeOOMFromSummary
+var DoctorRuntimeOOMForApp = doctorRuntimeOOMForApp
+var ReplaceDoctorCheck = replaceDoctorCheck
+var DoctorCheckRuntimeOOM = doctorCheckRuntimeOOM
+
+// Readiness probe flag (2026-11-13).
+var ResolveDeployReadiness = resolveDeployReadiness
+var DeployProbeOverrides = deployProbeOverrides
+
+// UpdateAppCLISurface is one reviewed CLI surface of an API field.
+type UpdateAppCLISurface = updateAppCLISurface
+
+// DeployRequestCLISurfaces returns the deploy request's CLI surfaces.
+func DeployRequestCLISurfaces() map[string]UpdateAppCLISurface { return deployRequestCLISurfaces }
+
+// DeployOverridesCLISurfaces returns the deploy overrides' CLI surfaces.
+func DeployOverridesCLISurfaces() map[string]UpdateAppCLISurface { return deployOverridesCLISurfaces }
+
+func WaitPrivatePublicationVerificationForTest(ctx context.Context, c *Client, id string, in api.ToolPublicationVerificationRequest) (api.ToolPublicationVerification, error) {
+	return waitPrivatePublicationVerification(ctx, c, id, in)
+}
+
+// TaskQuarantineGateForTest exposes the fixed adapter to subprocess contract tests.
+func TaskQuarantineGateForTest() string { return mcpTaskQuarantineGate }
+
+// TaskRetirementGateForTest exposes the fixed read-only adapter.
+func TaskRetirementGateForTest() string { return mcpTaskRetirementGate }
+
+var RememberInitApp = rememberInitApp
+var LinkedDefaultAppName = linkedDefaultAppName
+
+// gregale dev findings (2026-11-15).
+var DevSourceFingerprint = devSourceFingerprint
+var DevLocalEnvExcludes = devLocalEnvExcludes
+var DeployCredentialExcludes = deployCredentialExcludes
+var WithoutExcludedFindings = withoutExcludedFindings
+var ShouldExcludeWithRules = func(srcDir, rel string, isDir, dockerfile bool) bool {
+	return loadPackRules(srcDir, dockerfile).exclude(rel, isDir)
+}
+var DevAuthProxyHandler = devAuthProxyHandler
+var DevNeedsAuthProxy = devNeedsAuthProxy
+var IsDevSourceRouteMissing = isDevSourceRouteMissing
+var OnDiskPathCase = onDiskPathCase
+var RenewDevSessionWhileWatching = renewDevSessionWhileWatching
+
+type DevSeedRunner = devSeedRunner
+type DevSeedOutcome = devSeedOutcome
+
+var NewDevSeedRunner = newDevSeedRunner
+
+const DevSeedOutcomeDone = devSeedOutcomeDone
+const DevSeedOutcomeFailed = devSeedOutcomeFailed
+
+func (r *devSeedRunner) Start() (bool, bool)                    { return r.start() }
+func (r *devSeedRunner) Finish(o devSeedOutcome) devSeedOutcome { return r.finish(o) }
+
+// DevLogFollowerRender renders events through one follower and returns
+// whether each ended the stream as parked.
+func DevLogFollowerRender(events []api.Event) (parked []bool) {
+	f := newDevLogFollower(nil)
+	for _, event := range events {
+		end, done, _ := f.render(event)
+		parked = append(parked, done && end == devStreamParked)
+	}
+	return parked
+}
+
+// SyncDevEnvPairs runs one env-file sync with in-memory pairs.
+func SyncDevEnvPairs(ctx context.Context, s *devEnvSyncState, client devSecretClient, app, path string, pairs map[string]string, fingerprint byte) (written int, err error) {
+	list := make([]secretsPair, 0, len(pairs))
+	for key, value := range pairs {
+		list = append(list, secretsPair{Key: key, Value: value})
+	}
+	var fp [32]byte
+	fp[0] = fingerprint
+	report, err := s.syncPairs(ctx, client, app, path, list, fp, "developer config")
+	return report.Written, err
+}
+
+// RenderAppProtection exposes renderAppProtection (ADR-20261116120000 §5).
+func RenderAppProtection(w io.Writer, slug string, resp api.AppProtectionResponse) {
+	renderAppProtection(w, slug, resp)
+}
+
+var ExplainPerInstanceConcurrencyRefusal = explainPerInstanceConcurrencyRefusal
+
+// UncommittedProjectFile exposes the HEAD-deploy project-file check.
+func UncommittedProjectFile(porcelain, repoRoot, sourceDir string) (string, bool) {
+	return uncommittedProjectFile(porcelain, repoRoot, sourceDir)
+}
+
+// BucketUploadContentType returns the content type an upload would store.
+func BucketUploadContentType(args []string) (string, error) {
+	o, err := parseBucketTransfer(args)
+	return o.contentType, err
+}
+
+// RenderInspectFailureDetails renders inspect's failure section for one
+// failed deployment of app slug.
+func RenderInspectFailureDetails(w io.Writer, slug string, failed api.DeploymentResponse) {
+	renderInspectFailureDetails(w, inspectSummary{App: inspectAppSummary{Slug: slug}, Failure: inspectPersistedFailure(&failed, nil)})
+}
+
+// FormatObserved renders a measured alert value.
+var FormatObserved = formatObserved
+
+// PrintAffectedText renders a project plan's affected apps.
+var PrintAffectedText = printAffectedText
+
+// AppGetURL is the url row of `app get`.
+var AppGetURL = appGetURL
+
+// LatestWakeID picks the wake shown by `app wake-timeline APP`.
+var LatestWakeID = latestWakeID
+
+// SplitTargetSlug and RenderRouteSplit expose the route split suggestion
+// (ADR-20261121170000 amendment 1).
+var (
+	SplitTargetSlug  = splitTargetSlug
+	RenderRouteSplit = renderRouteSplit
+)
+
+// WaitForDevPostgres exposes waitForDevPostgres.
+func WaitForDevPostgres(ctx context.Context, session api.DevSessionResponse, timeout, poll time.Duration, get func(context.Context) (api.DevSessionResponse, error), waiting func(string)) (api.DevSessionResponse, error) {
+	return waitForDevPostgres(ctx, session, timeout, poll, get, waiting)
+}
+
+// ADR-20261122194324: gateway-enforced MCP access modes.
+var AuditMCPGatewayRules = auditMCPGatewayRules
+
+// MCPAuthEnableConfig is mcpAuthEnableConfig with a Gregale Auth issuer
+// URL (empty for api-key).
+func MCPAuthEnableConfig(cfg *mcphosting.Config, mode, endpoint, issuer, scopes string) error {
+	return mcpAuthEnableConfig(cfg, mode, endpoint, mcpAuthIssuer{url: issuer}, scopes)
+}
+
+// RealtimePreviewInView is realtimePreviewInView for the tier defaults
+// (tier) or for an account view that hides hidden.
+func RealtimePreviewInView(tier bool, hidden ...string) bool {
+	if tier {
+		return realtimePreviewInView(capabilityView{tier: true})
+	}
+	return realtimePreviewInView(accountCapabilityView(hidden))
+}
+
+// MonetizationInView is monetizationInView for the tier defaults (tier) or
+// for an account view that hides hidden.
+func MonetizationInView(tier bool, hidden ...string) bool {
+	if tier {
+		return monetizationInView(capabilityView{tier: true})
+	}
+	return monetizationInView(accountCapabilityView(hidden))
+}
+
+// VerbsDiscoveredBy lists the verbs of command that discovery shows to an
+// account whose view hides hidden.
+func VerbsDiscoveredBy(command string, hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	var names []string
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+		if c.Name == command {
+			for _, sub := range c.Subcommands {
+				names = append(names, sub.Name)
+			}
+		}
+	}
+	return names
+}
+
+// RealtimeVerbsDiscoveredBy lists the realtime verbs discovery shows to an
+// account whose view hides hidden.
+func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	var names []string
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+		if command.Name == "realtime" {
+			for _, sub := range command.Subcommands {
+				names = append(names, sub.Name)
+			}
+		}
+	}
+	return names
+}
+
+// Built-in Task release gate (commands_mcp_native_gate.go).
+type (
+	MCPGateReport      = mcpGateReport
+	MCPGateDeployments = mcpGateDeployments
+)
+
+var (
+	MCPNativeWorkerRuntime     = mcpNativeWorkerRuntime
+	RequireMCPNativeNodeWorker = requireMCPNativeNodeWorker
+	RequireMCPWebTaskMigration = requireMCPWebTaskMigration
+	MCPReportReplacementsReady = mcpReportReplacementsReady
+	MCPReportPreviousGone      = mcpReportPreviousGone
+	ErrMCPGateOutsideWorkers   = errMCPGateOutsideWorkers
+)
+
+// RunMCPGate runs the built-in gate against a test compatibility report and
+// hooks.
+func RunMCPGate(ctx context.Context, report func(context.Context) (api.MCPTaskCompatibilityReportResponse, error), deployments func() (MCPGateDeployments, error),
+	namespace, releaseID, checkpointPath string, timeout time.Duration,
+	migrate func(context.Context) error, start func(context.Context, map[string]any) ([]string, error), drain func(context.Context, map[string]any) error) MCPGateReport {
+	g := &mcpGate{view: reportMCPGateView{report: report, deployments: deployments}, namespace: namespace, releaseID: releaseID, timeout: timeout, poll: time.Millisecond,
+		checkpointPath: checkpointPath, migrate: migrate, start: start, drain: drain}
+	return g.run(ctx)
+}
+
+var MCPNativeDeployOrder = mcpNativeDeployOrder
+
+// LeadingDeploymentID exposes the traffic verbs' positional-id fold (prod hunt r32).
+var LeadingDeploymentID = leadingDeploymentID
+
+// adr: 20261123110137
+var WithMCPReplayGate = withMCPReplayGate
+
+// RunMCPReplayGateForTest runs the deploy replay gate and returns its skip
+// reason and verdict.
+func RunMCPReplayGateForTest(ctx context.Context, endpoint, candidate, serving string, gate *mcpSmokeGate) (string, bool) {
+	report, ok := runMCPReplayGate(ctx, endpoint, candidate, serving, "", gate)
+	return report.Skipped, ok
+}
+
+// SaveAnonymousSession and LoadStoredToken expose the anonymous deploy key
+// file and the login store (ADR-20261124080000).
+var SaveAnonymousSession = saveAnonymousSession
+
+func LoadStoredToken() string { return loadStoredToken(io.Discard) }
+
+// UseAnonymousDeploySession makes this invocation's deploy run without an
+// account for accountID until the test ends.
+func UseAnonymousDeploySession(t interface{ Cleanup(func()) }, accountID string) {
+	anonymousDeploySession = &api.AnonymousSessionResponse{AccountID: accountID}
+	t.Cleanup(func() { anonymousDeploySession = nil })
+}
+
+// LoadAnonymousSessionToken exposes the saved anonymous deploy key.
+var LoadAnonymousSessionToken = loadAnonymousSessionToken
+
+// LoadAnonymousSessionURL returns the saved anonymous deploy's claim link.
+func LoadAnonymousSessionURL() string {
+	saved, _ := loadAnonymousSession()
+	return saved.ClaimURL
+}
+
+// AnonymousDeployByDefault exposes the no-credential deploy default (ADR-20261124080000).
+func AnonymousDeployByDefault(getenv func(string) string) bool {
+	return anonymousDeployByDefault(getenv)
+}
+
+// MCPDiscoverJWKS is mcpDiscoverJWKS.
+var MCPDiscoverJWKS = mcpDiscoverJWKS
+
+// MCPToolKeyScopes is mcpToolKeyScopes.
+var MCPToolKeyScopes = mcpToolKeyScopes
+
+// MCPAuthNext is mcpAuthNext.
+var MCPAuthNext = mcpAuthNext
+
+// SetMCPOIDCHTTPClient replaces the issuer-discovery client until the test ends.
+func SetMCPOIDCHTTPClient(t interface{ Cleanup(func()) }, c *http.Client) {
+	previous := mcpOIDCHTTPClient
+	mcpOIDCHTTPClient = c
+	t.Cleanup(func() { mcpOIDCHTTPClient = previous })
+}
+
+// MCPAuthEnableExternalIssuer is mcpAuthEnableConfig with an external issuer.
+func MCPAuthEnableExternalIssuer(cfg *mcphosting.Config, mode, endpoint, issuer, jwksURL, audience, scopes string) error {
+	return mcpAuthEnableConfig(cfg, mode, endpoint, mcpAuthIssuer{url: issuer, jwksURL: jwksURL, audience: audience}, scopes)
+}
+
+// ParseToolWeights is parseToolWeights.
+var ParseToolWeights = parseToolWeights
+
+// ApplyRouteLimitSpecs parses --route-limit and --tool-limit values and
+// applies them to current, as plan-update does.
+func ApplyRouteLimitSpecs(current map[string]api.APIConsumerPlanRouteLimit, routes, tools []string) (map[string]api.APIConsumerPlanRouteLimit, error) {
+	edits, err := parseRouteLimitEdits(routes, tools)
+	if err != nil {
+		return nil, err
+	}
+	return applyRouteLimitEdits(current, edits), nil
+}
+
+var CheckManifestAccessFlags = checkManifestAccessFlags
+
+// WithLinkedApp fills a missing leading <slug> from the linked app.
+var WithLinkedApp = withLinkedApp
+
+// InitDeployArgs is the deploy flag list init --deploy runs.
+var InitDeployArgs = initDeployArgs
+
+// TemplatesPublicOnPurpose lists the templates that deploy public.
+var TemplatesPublicOnPurpose = templatesPublicOnPurpose
+
+// DotenvValue reads one .env value (prod hunt r48).
+var DotenvValue = dotenvValue
+
+// NewIdleWatchdogReader wraps rc in the deploy log stream's idle watchdog.
+func NewIdleWatchdogReader(rc io.ReadCloser, idle time.Duration) io.ReadCloser {
+	return newIdleWatchdogReader(rc, idle)
+}
+
+var ErrDeployStreamIdle = errDeployStreamIdle
+
+// StreamDeployLogsWait follows a deployment's log stream with --wait
+// semantics and the given stream idle bound.
+func StreamDeployLogsWait(ctx context.Context, c *Client, dep api.DeploymentResponse, slug string, wait, idle time.Duration) int {
+	return streamDeployLogsContextWithOptions(ctx, c, dep, slug, streamDeployOptions{waitTimeout: wait, streamIdleTimeout: idle})
+}
+
+// LinkedAppAsArgument exposes linkedAppAsArgument.
+var LinkedAppAsArgument = linkedAppAsArgument
+
+// JobReplayCommandNote exposes jobReplayCommandNote.
+var JobReplayCommandNote = jobReplayCommandNote
+
+// PublicCommandPath exposes publicCommandPath (prod hunt r59).
+var PublicCommandPath = publicCommandPath
+
+var WarnShellLineCommand = warnShellLineCommand
+
+// MCPListingKeep exposes mcpListingKeep.
+var MCPListingKeep = mcpListingKeep
+
+// MCPListingContractCheckable exposes mcpListingContractCheckable.
+var MCPListingContractCheckable = mcpListingContractCheckable
+
+// SetDoctorBootTimings shortens `doctor --boot` waits for the test.
+func SetDoctorBootTimings(cleanup func(func()), startup, stayUp, poll time.Duration) {
+	oldStartup, oldStay, oldPoll := doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll
+	doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll = startup, stayUp, poll
+	cleanup(func() { doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll = oldStartup, oldStay, oldPoll })
+}
+
+// ProcNetListeners renders parseProcNetListeners' result as host:port strings.
+func ProcNetListeners(text string) []string {
+	var out []string
+	for _, l := range parseProcNetListeners(text) {
+		out = append(out, l.String())
+	}
+	return out
+}
+
+// RunDoctorImageChecksWithLocal runs the image checks with a stand-in for the
+// local Docker store: images maps a reference to its `docker image inspect`
+// JSON.
+func RunDoctorImageChecksWithLocal(ctx context.Context, ref string, inspector doctorImageInspector, images map[string]string) doctorReport {
+	return runDoctorImageChecksWithLocal(ctx, ref, nil, inspector, func(_ context.Context, ref string) (doctorLocalImage, bool) {
+		raw, ok := images[ref]
+		if !ok {
+			return doctorLocalImage{}, false
+		}
+		img, err := parseDockerImageInspect([]byte(raw))
+		return img, err == nil
+	})
+}
+
+// SetDoctorBootMemorySources stubs where `doctor --boot` reads the plan, and
+// the --app app's RAM and public host.
+func SetDoctorBootMemorySources(cleanup func(func()), plan func(context.Context) (api.Limits, bool), appInfo func(context.Context, string) (int, string, error)) {
+	oldPlan, oldApp := doctorImagePlanLimits, doctorBootAppInfo
+	doctorImagePlanLimits, doctorBootAppInfo = plan, nil
+	if appInfo != nil {
+		doctorBootAppInfo = func(ctx context.Context, slug string) (doctorBootAppFacts, error) {
+			ram, host, err := appInfo(ctx, slug)
+			return doctorBootAppFacts{ramMB: ram, host: host}, err
+		}
+	}
+	cleanup(func() { doctorImagePlanLimits, doctorBootAppInfo = oldPlan, oldApp })
+}
+
+// SetDoctorBootAppClass stubs the existing app `--boot` reads as one with
+// this workload class.
+func SetDoctorBootAppClass(cleanup func(func()), class string) {
+	old := doctorBootAppInfo
+	doctorBootAppInfo = func(context.Context, string) (doctorBootAppFacts, error) {
+		return doctorBootAppFacts{ramMB: 256, workloadClass: class}, nil
+	}
+	cleanup(func() { doctorBootAppInfo = old })
+}
+
+// RunDeployBootCheck runs `deploy --local-image IMAGE --boot`'s check alone.
+func RunDeployBootCheck(ctx context.Context, image string) int {
+	return runDeployBootCheck(ctx, deployBootFlags{image: image, app: "demo"})
+}
+
+// RetainedLineMatches applies `logs --grep` to an archived log frame.
+var RetainedLineMatches = retainedLineMatches
+
+var CmdAppTasks = cmdAppTasks
+
+// RedisCreatePoll is waitRedisCacheReady's poll interval, shortened by tests.
+var RedisCreatePoll = &redisCreatePoll
+
+// gregale auth init (ADR-1190 amendment "Quickstart").
+type AuthProject = authProject
+type AuthFile = authFile
+type AuthInitResult = authInitResult
+
+var (
+	DetectAuthProject     = detectAuthProject
+	AuthProjectFiles      = authProjectFiles
+	AddPackageDependency  = addPackageDependency
+	AuthDatabaseCost      = authDatabaseCost
+	WireAuthProject       = wireAuthProject
+	AuthNextSteps         = authNextSteps
+	DefaultAuthAppName    = defaultAuthAppName
+	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
+	}
+	AuthPathTaken         = authPathTaken
+	OverrideAuthProjectBy = func(project authProject, typescript, src bool, nextMajor int, fastapi, esm bool) authProject {
+		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
+	}
+)
+
+// Data API search status (ADR-20261129170000).
+type DataAPISearchStatusReceipt = dataAPISearchStatusReceipt
+
+func DataAPISearchStatus(ctx context.Context, client *api.Client, slug string) (DataAPISearchStatusReceipt, error) {
+	return dataAPISearchStatus(ctx, client, slug)
+}
+
+func DataAPISearchStatusText(r DataAPISearchStatusReceipt) string { return dataAPISearchStatusText(r) }
+
+// Data API search drain (ADR-20261129170000 amendment 1).
+type DataAPISearchDrainReceipt = dataAPISearchDrainReceipt
+
+func SetDataAPISearchDrain(ctx context.Context, client *api.Client, slug, every string) (DataAPISearchDrainReceipt, error) {
+	schedule, err := dataAPISearchDrainSchedule(every)
+	if err != nil {
+		return DataAPISearchDrainReceipt{}, err
+	}
+	return setDataAPISearchDrain(ctx, client, slug, schedule, every)
+}
+
+func DataAPISearchDrainText(r DataAPISearchDrainReceipt) string { return dataAPISearchDrainText(r) }
+
+type DataAPIHookActionsReceipt = dataAPIHookActionsReceipt
+
+var (
+	DataAPIHooksOn         = dataAPIHooksOn
+	DataAPIHooksOff        = dataAPIHooksOff
+	DataAPIHookActionsText = dataAPIHookActionsText
+)
+
+type DataAPIHookAction = dataAPIHookAction
+
+var (
+	DataAPIHookWhen       = dataAPIHookWhen
+	DataAPIHooksTest      = dataAPIHooksTest
+	DataAPISearchTest     = dataAPISearchTest
+	DataAPISearchTestText = dataAPISearchTestText
+	DataAPISearchCost     = dataAPISearchCost
+	DataAPISearchCostText = dataAPISearchCostText
+)
+
+// Data API scheduled jobs (ADR-20261130160000).
+type DataAPIJobSpec = dataAPIJobSpec
+
+var (
+	DataAPIJobSpecFromFlags = dataAPIJobSpecFromFlags
+	DataAPICronAdd          = dataAPICronAdd
+	DataAPICronAddText      = dataAPICronAddText
+	DataAPIJobs             = dataAPIJobs
+	DataAPICronListText     = dataAPICronListText
+	DataAPICronRun          = dataAPICronRun
+	DataAPICronRunText      = dataAPICronRunText
+	DataAPICronRuns         = dataAPICronRuns
+	DataAPICronRunsText     = dataAPICronRunsText
+	DataAPICronRemove       = dataAPICronRemove
+)
+
+// Data API row history (ADR-20261130180000).
+var (
+	DataAPIHistoryShow        = dataAPIHistoryShow
+	DataAPIHistoryText        = dataAPIHistoryText
+	DataAPIHistoryRestore     = dataAPIHistoryRestore
+	DataAPIHistoryRestoreText = dataAPIHistoryRestoreText
+	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
+)
+
+type (
+	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
+	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
+)
+
+// DataAPIHistoryMigration renders history add's migration from its flags.
+func DataAPIHistoryMigration(relation, exclude, keep string) (string, error) {
+	spec, err := parseDataAPIHistorySpec(relation, exclude, keep)
+	if err != nil {
+		return "", err
+	}
+	return renderDataAPIHistory(spec)
+}
+
+var EmptyBucket = emptyBucket
+var CommittedProjectName = committedProjectName
+
+// MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
+var MCPListingRunChecks = mcpListingRunChecks
+
+var DeclaredHealthPath = declaredHealthPath
+
+// MergeEdgeRuleWAFAction exposes mergeEdgeRuleWAFAction with only --waf-mode.
+func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
+	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
+}
+
+// gregale.yaml caches: (ADR-20261116192126 amendment 3).
+var DeployManifestRedisCaches = deployManifestRedisCaches
+var MergeManifestRedisEntry = mergeManifestRedisEntry
+var ManifestRedisDrift = manifestRedisDrift
+var ManifestRedisPlanLines = manifestRedisPlanLines
+
+// ComposeBootDatastoreURL is the URL a Compose project boot gives a consumer
+// of the datastore service of kind with its Compose env.
+func ComposeBootDatastoreURL(service, kind string, env map[string]string) string {
+	return composeBootDatastoreURL(composeBootDatastore{service: service, kind: kind, env: env})
+}
+
+// ReadDockerEnvFile reads a boot env file as a Compose project boot does.
+func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }
+
+// DevComposeApplies reports whether `dev --local` runs dir as a Compose
+// project (ADR-20261202123558).
+var DevComposeApplies = devComposeApplies
+
+// RunDevCompose runs `dev --local` in the Compose project dir without the
+// developer session until ctx ends; ready is called once everything started.
+func RunDevCompose(ctx context.Context, dir string, port int, reset bool, envPath string, out, errOut io.Writer, ready func()) error {
+	return cmdDevCompose(ctx, devComposeFlags{dir: dir, port: port, offline: true, noRemote: true, reset: reset, envPath: envPath, out: out, errOut: errOut, beforeServe: ready})
+}
+
+// DevComposeBase is the name prefix of a Compose dev run's network,
+// containers and volumes.
+var DevComposeBase = devComposeBase
+
+// DevComposeSessionEnv is the env a container service of the Compose project
+// in dir (resolved config cfgJSON) gets when the developer session has
+// sessionEnv, with its Postgres URL under postgresKey.
+func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]string, postgresKey, service string) (map[string]string, error) {
+	r := &devComposeRun{base: devComposeBase(dir), containers: map[string]*devComposeContainer{},
+		hostPorts: map[string]int{}, servePorts: map[string]int{}, hostAddrs: map[string]string{}, images: map[string]composeBootImage{}}
+	if err := json.Unmarshal(cfgJSON, &r.cfg); err != nil {
+		return nil, err
+	}
+	var err error
+	if r.scan, err = reposcan.Scan(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	if r.composeEnv, err = reposcan.ReadComposeEnv(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	r.plan = planComposeBoot(r.cfg, r.scan, nil, nil)
+	r.remote = &devLocalRemote{Env: sessionEnv, postgresKey: postgresKey}
+	r.splitDatastores()
+	for _, app := range r.plan.apps {
+		if strings.EqualFold(app.workload.Name, service) {
+			return r.devComposeEnv(app.workload, app.service, devComposeInContainer, nil), nil
+		}
+	}
+	return nil, fmt.Errorf("no container service %s", service)
+}
+
+// DataAPIPgvectorHint is the generated migration's pgvector hint.
+const DataAPIPgvectorHint = dataAPIPgvectorHint

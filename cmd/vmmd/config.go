@@ -12,12 +12,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/builderslots"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/role"
@@ -61,6 +63,11 @@ type Config struct {
 	// Amendment 1). Older vmmd binaries refuse such a journal: enable it only
 	// once every compute node and any rollback target can read version three.
 	NativeLaunchOwnerRecords bool `toml:"native_launch_owner_records"`
+	// NativeQualificationCapture opens GitOps qualification capture, restore
+	// and retirement on this host (ADR 20261023093000). It requires native
+	// process recovery and both private roots above, and stays off on a host
+	// whose native qualification acceptance has not passed.
+	NativeQualificationCapture bool `toml:"native_qualification_capture"`
 	// ResourceJournalDir persists lease intent and process incarnations before
 	// resource creation (ADR-473). Keep it outside jail tmpfs and /run.
 	ResourceJournalDir string `toml:"resource_journal_dir"`
@@ -93,6 +100,19 @@ type Config struct {
 	// this process (docs/adr/20261018-runtime-admission-rebind.md). Off,
 	// they are refused and re-admitted. Requires adopt_running_vms.
 	AdoptAdmittedRuntimes bool `toml:"adopt_admitted_runtimes"`
+	// AdoptionDriveBase writes each guest's drive layer key into its
+	// adoption block, so an adopted guest's park uploads a drive delta
+	// (ADR-20261115213230 amendment 1). Older vmmd binaries fail to open a
+	// journal holding the field, so turn it on only after every compute
+	// node, and any rollback target, runs a reader.
+	AdoptionDriveBase bool `toml:"adoption_drive_base"`
+	// FlatTenantCgroups launches every new tenant VM directly under
+	// faas-tenant.slice instead of its plan's sub-slice
+	// (ADR-20261109172421 step 6.5). This release adopts and tears down VMs
+	// in either place; an older vmmd only knows the sub-slices, so turn it
+	// off, and let flat VMs park, before rolling vmmd back past this
+	// release. Not with native_process_recovery.
+	FlatTenantCgroups bool `toml:"flat_tenant_cgroups"`
 	// FailureReportDir is persistent root-owned storage for liveness/OOM
 	// reports (ADR-471). Keep it outside /run and the Firecracker jail tmpfs.
 	FailureReportDir string `toml:"failure_report_dir"`
@@ -117,6 +137,20 @@ type Config struct {
 	// returns guest-freed pages to the host. It is on by default on
 	// Firecracker 1.14+; FAAS_FREE_PAGE_REPORTING=0 overrides TOML.
 	DisableFreePageReporting bool `toml:"disable_free_page_reporting"`
+	// DisableRestoreClockRealtime stops advancing a restored guest's
+	// kvm-clock by the time its capture spent parked (ADR-20261109120000).
+	// It is on by default on Firecracker 1.16+ hosts with the tsc
+	// clocksource; FAAS_RESTORE_CLOCK_REALTIME=0 overrides TOML.
+	DisableRestoreClockRealtime bool `toml:"disable_restore_clock_realtime"`
+	// SandboxDiffSnapshots captures restored persistent sandbox sessions as
+	// Diff snapshots merged over their parent image (ADR-20261122132055).
+	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
+	// TOML.
+	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
+	// DisableReleaseConnectionsOnDestroy stops asking an app guest to reset
+	// its TCP connections before teardown destroys it (ADR-20261109130000).
+	// It is on by default; FAAS_RELEASE_CONNECTIONS_ON_DESTROY=0 overrides TOML.
+	DisableReleaseConnectionsOnDestroy bool `toml:"disable_release_connections_on_destroy"`
 	// RestoreReseedThread boots app VMs whose Node processes answer the
 	// restore reseed barrier from a native thread instead of their event
 	// loop (ADR-20261024105607). Off by default; FAAS_RESTORE_RESEED_THREAD
@@ -139,6 +173,34 @@ type Config struct {
 	// quiet_pause wins when both are set. Off by default.
 	// FAAS_QUIET_PAUSE_OBSERVE overrides TOML.
 	QuietPauseObserve bool `toml:"quiet_pause_observe"`
+	// IdleLadder selects the idle ladder mode (ADR-20261107122928,
+	// proposed): "off" (the default), "observe" or "on". Observe measures,
+	// for every request-serving instance whatever its declared pause, the
+	// ladder level its idle time reaches, the RAM held at each level and the
+	// billed MB-seconds the unbilled levels would not bill
+	// (vmmd_idle_ladder_observed_*); it pauses nothing and runs beside quiet
+	// pause. On also applies levels L1 and L2 to the instances quiet pause
+	// pauses: it pauses them after 1 s, and reports those quiet for 10 s at
+	// L2 (InstanceStats.idle_ladder_level), whose memory measured admission
+	// charges with the frozen floor. On needs quiet_pause. FAAS_IDLE_LADDER
+	// overrides TOML.
+	IdleLadder string `toml:"idle_ladder"`
+	// IdleLadderApps lets the idle ladder quiet-pause apps that declared no
+	// pause (schedd marks them; ADR-20261107122928 §6), but only when its
+	// activity guard agrees they are idle: no request for 1 s and, over that
+	// second, VM CPU <= 10 ms and veth <= 512 bytes each way. Any inbound
+	// byte on a paused app's veth resumes it. Needs idle_ladder = "on". Off
+	// by default. FAAS_IDLE_LADDER_APPS overrides TOML.
+	IdleLadderApps bool `toml:"idle_ladder_apps"`
+	// IdleLadderCompress applies the idle ladder's L3 and L4
+	// (ADR-20261107122928): vmmd ages a quiet-paused VM's memory after the
+	// guest ran and, at 60 s and 180 s of quiet, compresses into memory-only
+	// zswap every multi-gen LRU generation but the youngest 3 and 2. A wake
+	// over its budget (100 ms, or the instance's restore time if shorter)
+	// makes the app keep one more generation. Needs idle_ladder = "on", and
+	// does nothing on a node without the zswap role or the multi-gen LRU.
+	// Off by default. FAAS_IDLE_LADDER_COMPRESS overrides TOML.
+	IdleLadderCompress bool `toml:"idle_ladder_compress"`
 	// AgentWaitPause enables the model-wait pause of agent runs
 	// (ADR-20261027090012): vmmd pauses a run VM while it waits on the
 	// outbound relay and nothing else, and resumes it on the relay's next
@@ -192,6 +254,21 @@ type Config struct {
 	// role sets it once `seal-domain migrate --check` passes for both.
 	// FAAS_SEAL_DOMAIN_RUNTIME_CONTRACTED overrides TOML.
 	RuntimeSealDomainContracted bool `toml:"runtime_seal_domain_contracted"`
+	// RuntimeSealDomainRetired (ADR-20261110210000 slice 3e): this node
+	// holds no runtime identity; it opens runtime secrets through secretd
+	// and seals crash-capture keys to the runtime recipient. It needs
+	// RuntimeSealDomainContracted and FAAS_RUNTIME_SECRET_OPENER=secretd,
+	// and refuses to start while a runtime identity is left on disk.
+	// FAAS_SEAL_DOMAIN_RUNTIME_RETIRED overrides TOML.
+	RuntimeSealDomainRetired bool `toml:"runtime_seal_domain_retired"`
+	// BuildSealDomainRetired (ADR-20261110210000 slice 3g-3): this node
+	// holds no build identity; builder VMs pull their app's private
+	// registries through the secretd-backed vsock mirror and vmmd opens no
+	// registry password. It needs RuntimeSealDomainContracted and
+	// FAAS_VMMD_BUILD_REGISTRY_MIRROR=secretd, and refuses to start while a
+	// build identity is left on disk.
+	// FAAS_SEAL_DOMAIN_BUILD_RETIRED overrides TOML.
+	BuildSealDomainRetired bool `toml:"build_seal_domain_retired"`
 	// PmemBaseDir enables per-account pmem bases (ADR-908): app VMs map a
 	// reflinked per-account copy of their base with DAX instead of reading
 	// it over virtio-blk. "auto" (the default) keeps each copy on the mount
@@ -236,6 +313,9 @@ type Config struct {
 	// for opt-in HTTPS calls to <service>.internal. Empty disables guest
 	// staging and the :443 netns admission rule.
 	ServiceProxyCAPath string `toml:"service_proxy_ca_path"`
+	// DataAPIInspectionCAPath names operator-owned public CA certificates for
+	// the native PostgreSQL inspection; empty leaves the probe unavailable.
+	DataAPIInspectionCAPath string `toml:"data_api_inspection_ca_path"`
 
 	// ScheddClientTLS is the client mTLS material vmmd uses to dial
 	// schedd for the capacity publisher (ADR-052 / issue #95 slice 2).
@@ -445,6 +525,16 @@ type ComputeNodeConfig struct {
 	// rebuilds. Both are supplied by the vmmd systemd egress drop-in.
 	PrivateIngressCIDRs    []string `toml:"private_ingress_cidrs"`
 	PrivateIngressTCPPorts []int    `toml:"private_ingress_tcp_ports"`
+	// PrivateControlIngressCIDRs, when set, replaces PrivateIngressCIDRs as
+	// the sources of the control-plane rule: the control plane's exact
+	// addresses (ADR-20261110120000). PrivateIngressCIDRs keeps the wider
+	// list for a vmmd that predates these fields.
+	PrivateControlIngressCIDRs []string `toml:"private_control_ingress_cidrs"`
+	// PrivatePeerIngressCIDRs and PrivatePeerIngressTCPPorts admit the other
+	// compute nodes to the ports they use on this one (vmmd forwards, schedd
+	// wakes), as the boot policy's compute-peer rule does.
+	PrivatePeerIngressCIDRs    []string `toml:"private_peer_ingress_cidrs"`
+	PrivatePeerIngressTCPPorts []int    `toml:"private_peer_ingress_tcp_ports"`
 	// PublicIngressCIDRs, when set, restricts the public 80/443 accept to
 	// these sources, as the nftables role does for
 	// faas_cloudflare_origin_only. The vmmd egress drop-in supplies
@@ -457,6 +547,14 @@ type ComputeNodeConfig struct {
 	// PublicIngressCIDRs, which the drop-in sends beside it for a vmmd that
 	// predates this field.
 	PublicEntryAddrs []string `toml:"public_entry_addrs"`
+	// PublicEntryNoHTTP closes port 80 on the entry addresses when the edge
+	// runs no HTTP redirect (FAAS_PUBLIC_ENTRY_HTTP=off).
+	PublicEntryNoHTTP bool `toml:"public_entry_no_http"`
+	// PeerEntryAddrs are the other compute edges' IPv4 entry addresses, as
+	// the nftables role renders for faas_peer_entry_addrs
+	// (ADR-20261123100000): a guest's 443 call to one is DNATed to this
+	// node's own entry address, so app-to-app calls stay on the node.
+	PeerEntryAddrs []string `toml:"peer_entry_addrs"`
 	// OverlayCIDR is the per-host overlay subnet the vmmd overlay
 	// detector prefers when multiple IPv4 candidates come back from
 	// `tailscale ip -4` (Mega-PR-B Commit 3). Defaults to
@@ -493,6 +591,18 @@ type ComputeNodeConfig struct {
 	// nftables role's faas_database_route_enabled and gatewayd-internal's
 	// database_route_listen.
 	DatabaseRouteEnabled bool `toml:"database_route_enabled"`
+	// InternalEgressCIDRs and InternalEgressHosts are public destinations
+	// that are still Gregale's own, so a guest's traffic to them is internal
+	// egress, not billed (ADR-20261114100000 amendment 2026-11-23): the
+	// nodes' entry addresses (app-to-app calls, object storage and telemetry
+	// by public hostname) and the managed PostgreSQL provider's regional
+	// endpoints, whose traffic the database's own egress allowance covers.
+	// Hosts are re-resolved every few minutes; addresses seen in the last day
+	// stay internal so DNS rotation does not bill a long session. A namespace
+	// takes the set current when it is prepared. FAAS_VMMD_INTERNAL_EGRESS_CIDRS
+	// and FAAS_VMMD_INTERNAL_EGRESS_HOSTS (comma-separated) win.
+	InternalEgressCIDRs []string `toml:"internal_egress_cidrs"`
+	InternalEgressHosts []string `toml:"internal_egress_hosts"`
 	// PrivateNetworkTransportInterface is the underlay NIC used for VXLAN
 	// packets. Empty falls back to OverlayInterface, which keeps the common
 	// Tailscale/WireGuard deployment concise.
@@ -617,6 +727,12 @@ func (c *Config) MetricsListener() (read, write, idle time.Duration, maxHeaderBy
 // defaults filled in. A missing file is not an error if defaults suffice;
 // in that case an empty config is returned.
 func LoadConfig(path string) (*Config, error) {
+	return loadConfig(path, os.ReadFile)
+}
+
+// Release checks parse the exact config bytes whose digest they verified.
+// The daemon keeps its existing file reader and all normalization/overrides.
+func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, error) {
 	// Size the node from the machine it is on, not from the single-box
 	// constants. The old defaults advertised 56,000 MB / 47,600 MB on every
 	// host regardless of hardware, so a 16 GiB compute node told schedd it
@@ -711,7 +827,7 @@ func LoadConfig(path string) (*Config, error) {
 		},
 	}
 	preparedNetworksSet := false
-	b, err := os.ReadFile(path)
+	b, err := readConfig(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("vmmd: read %q: %w", path, err)
@@ -742,6 +858,8 @@ func LoadConfig(path string) (*Config, error) {
 		{"FAAS_VMMD_ADOPTION_RECORD", &c.AdoptionRecord},
 		{"FAAS_VMMD_ADOPT_RUNNING_VMS", &c.AdoptRunningVMs},
 		{"FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES", &c.AdoptAdmittedRuntimes},
+		{"FAAS_VMMD_ADOPTION_DRIVE_BASE", &c.AdoptionDriveBase},
+		{"FAAS_VMMD_FLAT_TENANT_CGROUPS", &c.FlatTenantCgroups},
 	} {
 		if v := os.Getenv(sw.env); v != "" {
 			on, perr := strconv.ParseBool(v)
@@ -759,6 +877,9 @@ func LoadConfig(path string) (*Config, error) {
 	if c.AdoptAdmittedRuntimes && !c.AdoptRunningVMs {
 		return nil, errors.New("vmmd: adopt_admitted_runtimes requires adopt_running_vms = true")
 	}
+	if c.FlatTenantCgroups && c.NativeProcessRecovery {
+		return nil, errors.New("vmmd: flat_tenant_cgroups is not supported with native_process_recovery")
+	}
 	if err := validateAdoptionConfig(c.AdoptionRecord, c.AdoptRunningVMs, c.NativeProcessRecovery); err != nil {
 		return nil, err
 	}
@@ -769,6 +890,9 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := validateNativeRuntimeCaptureConfig(c); err != nil {
+		return nil, err
+	}
+	if err := validateNativeQualificationCaptureConfig(c); err != nil {
 		return nil, err
 	}
 	// Gate-B: resolve Role AFTER toml.Unmarshal so the post-decode
@@ -785,14 +909,18 @@ func LoadConfig(path string) (*Config, error) {
 	// reserve now that the role is known. Only fields still holding the
 	// single-box default are replaced: an explicit [compute_node] value in
 	// vmmd.toml, and the FAAS_COMPUTE_* overlay applied further down, both
-	// stay authoritative.
+	// stay authoritative. The reserve funds the node's provisioned reserved
+	// builder slots (FAAS_BUILDER_RESERVED_SLOTS, ADR-20261118154632
+	// amendment 1), as node_join's sizing does.
 	if c.Role == role.RoleComputeOnly {
-		computeSizing := api.DeriveNodeSizingForRole(hostMemTotalMB(), hostCPUs(), api.NodeShapeComputeOnly)
+		builderReserved := builderslots.ReservedFromEnv(os.Getenv)
+		computeSizing := api.DeriveNodeSizingForRoleWithBuilders(hostMemTotalMB(), hostCPUs(), api.NodeShapeComputeOnly, builderReserved)
 		if c.ComputeNode.AdmissionCeilingMB == sizing.AdmissionCeilingMB {
 			c.ComputeNode.AdmissionCeilingMB = computeSizing.AdmissionCeilingMB
 		}
 		slog.Default().Info("vmmd: compute node sizing re-derived for role",
 			"role", string(c.Role),
+			"builder_reserved_slots", builderReserved,
 			"non_tenant_reserve_mb", computeSizing.NonTenantReserveMB,
 			"tenant_slice_max_mb", computeSizing.TenantSliceMaxMB,
 			"tenant_budget_mb", computeSizing.TenantBudgetMB,
@@ -844,8 +972,27 @@ func LoadConfig(path string) (*Config, error) {
 	if v := os.Getenv("FAAS_PUBLIC_INGRESS_CIDRS"); v != "" {
 		c.ComputeNode.PublicIngressCIDRs = splitNonEmpty(v)
 	}
+	if v := os.Getenv("FAAS_PRIVATE_CONTROL_INGRESS_CIDRS"); v != "" {
+		c.ComputeNode.PrivateControlIngressCIDRs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_PRIVATE_PEER_INGRESS_CIDRS"); v != "" {
+		c.ComputeNode.PrivatePeerIngressCIDRs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_PRIVATE_PEER_INGRESS_TCP_PORTS"); v != "" {
+		ports, perr := parseTCPPorts(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_PRIVATE_PEER_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
+		}
+		c.ComputeNode.PrivatePeerIngressTCPPorts = ports
+	}
 	if v := os.Getenv("FAAS_PUBLIC_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PublicEntryAddrs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_PUBLIC_ENTRY_HTTP"); v != "" {
+		c.ComputeNode.PublicEntryNoHTTP = strings.EqualFold(strings.TrimSpace(v), "off")
+	}
+	if v := os.Getenv("FAAS_PEER_ENTRY_ADDRS"); v != "" {
+		c.ComputeNode.PeerEntryAddrs = splitNonEmpty(v)
 	}
 	if v := os.Getenv("FAAS_PRIVATE_INGRESS_TCP_PORTS"); v != "" {
 		ports, perr := parseTCPPorts(v)
@@ -888,6 +1035,15 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("vmmd: FAAS_VMMD_DATABASE_ROUTE_ENABLED %q invalid: %w", v, perr)
 		}
 		c.ComputeNode.DatabaseRouteEnabled = parsed
+	}
+	if v, ok := os.LookupEnv("FAAS_VMMD_INTERNAL_EGRESS_CIDRS"); ok {
+		c.ComputeNode.InternalEgressCIDRs = splitCommaList(v)
+	}
+	if v, ok := os.LookupEnv("FAAS_VMMD_INTERNAL_EGRESS_HOSTS"); ok {
+		c.ComputeNode.InternalEgressHosts = splitCommaList(v)
+	}
+	if _, err := parseInternalEgressCIDRs(c.ComputeNode.InternalEgressCIDRs); err != nil {
+		return nil, err
 	}
 	if v := os.Getenv("FAAS_PRIVATE_NETWORK_TRANSPORT_MTU"); v != "" {
 		mtu, err := strconv.Atoi(v)
@@ -963,6 +1119,37 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		c.QuietPauseObserve = enabled
 	}
+	if v := os.Getenv("FAAS_IDLE_LADDER"); v != "" {
+		c.IdleLadder = v
+	}
+	if v := os.Getenv("FAAS_IDLE_LADDER_APPS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_IDLE_LADDER_APPS must be a boolean (got %q)", v)
+		}
+		c.IdleLadderApps = enabled
+	}
+	if v := os.Getenv("FAAS_IDLE_LADDER_COMPRESS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_IDLE_LADDER_COMPRESS must be a boolean (got %q)", v)
+		}
+		c.IdleLadderCompress = enabled
+	}
+	idleLadder, ierr := parseIdleLadderMode(c.IdleLadder)
+	if ierr != nil {
+		return nil, ierr
+	}
+	c.IdleLadder = idleLadder
+	if c.IdleLadder == idleLadderOn && !c.QuietPause {
+		return nil, fmt.Errorf("vmmd: idle_ladder = on needs quiet_pause on (FAAS_IDLE_LADDER, FAAS_QUIET_PAUSE)")
+	}
+	if c.IdleLadderApps && c.IdleLadder != idleLadderOn {
+		return nil, fmt.Errorf("vmmd: idle_ladder_apps needs idle_ladder = on (FAAS_IDLE_LADDER_APPS, FAAS_IDLE_LADDER)")
+	}
+	if c.IdleLadderCompress && c.IdleLadder != idleLadderOn {
+		return nil, fmt.Errorf("vmmd: idle_ladder_compress needs idle_ladder = on (FAAS_IDLE_LADDER_COMPRESS, FAAS_IDLE_LADDER)")
+	}
 	if v := os.Getenv("FAAS_VMMD_AGENT_WAIT_PAUSE"); v != "" {
 		enabled, perr := strconv.ParseBool(v)
 		if perr != nil {
@@ -999,6 +1186,20 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("vmmd: FAAS_SEAL_DOMAIN_RUNTIME_CONTRACTED must be a boolean (got %q)", v)
 		}
 		c.RuntimeSealDomainContracted = contracted
+	}
+	if v := os.Getenv("FAAS_SEAL_DOMAIN_RUNTIME_RETIRED"); v != "" {
+		retired, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SEAL_DOMAIN_RUNTIME_RETIRED must be a boolean (got %q)", v)
+		}
+		c.RuntimeSealDomainRetired = retired
+	}
+	if v := os.Getenv("FAAS_SEAL_DOMAIN_BUILD_RETIRED"); v != "" {
+		retired, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SEAL_DOMAIN_BUILD_RETIRED must be a boolean (got %q)", v)
+		}
+		c.BuildSealDomainRetired = retired
 	}
 	if c.RequireRuntimeSecretSignatures && c.RuntimeSecretSignatureKeysFile == "" {
 		return nil, errors.New("vmmd: requiring runtime secret signatures needs runtime_secret_signature_keys_file (FAAS_RUNTIME_SECRET_SIGNATURE_KEYS_FILE)")
@@ -1058,6 +1259,27 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("vmmd: FAAS_FREE_PAGE_REPORTING must be a boolean (got %q)", v)
 		}
 		c.DisableFreePageReporting = !enabled
+	}
+	if v := os.Getenv("FAAS_RESTORE_CLOCK_REALTIME"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_RESTORE_CLOCK_REALTIME must be a boolean (got %q)", v)
+		}
+		c.DisableRestoreClockRealtime = !enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_DIFF_SNAPSHOTS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_DIFF_SNAPSHOTS must be a boolean (got %q)", v)
+		}
+		c.SandboxDiffSnapshots = enabled
+	}
+	if v := os.Getenv("FAAS_RELEASE_CONNECTIONS_ON_DESTROY"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_RELEASE_CONNECTIONS_ON_DESTROY must be a boolean (got %q)", v)
+		}
+		c.DisableReleaseConnectionsOnDestroy = !enabled
 	}
 	// A shared acceptance host runs several vmmd builds over time; each test
 	// run points its own vmmd at a private journal so a record written by a
@@ -1210,6 +1432,9 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("vmmd: private_ingress_tcp_ports contains invalid TCP port %d", port)
 		}
 	}
+	if err := validatePrivatePeerIngress(&c.ComputeNode); err != nil {
+		return nil, err
+	}
 	for i, raw := range c.ComputeNode.PublicIngressCIDRs {
 		prefix, perr := netip.ParsePrefix(strings.TrimSpace(raw))
 		if perr != nil {
@@ -1234,6 +1459,18 @@ func validatePublicEntryAddrs(cfg ComputeNodeConfig) error {
 		}
 		if addr.Zone() != "" || addr.Is4In6() || addr.String() != raw {
 			return fmt.Errorf("vmmd: public_entry_addrs[%d] %q must be a plain address in canonical form (%s)", i, raw, addr.Unmap().WithZone(""))
+		}
+	}
+	for i, raw := range cfg.PeerEntryAddrs {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil {
+			return fmt.Errorf("vmmd: peer_entry_addrs[%d] %q invalid: %w", i, raw, err)
+		}
+		if !addr.Is4() || addr.String() != raw {
+			return fmt.Errorf("vmmd: peer_entry_addrs[%d] %q must be a plain IPv4 address in canonical form", i, raw)
+		}
+		if slices.Contains(cfg.PublicEntryAddrs, raw) {
+			return fmt.Errorf("vmmd: peer_entry_addrs[%d] %q is this node's own entry address", i, raw)
 		}
 	}
 	return nil
@@ -1267,6 +1504,19 @@ func validateNativeRuntimeCaptureConfig(c *Config) error {
 	}
 	if !c.NativeProcessRecovery || c.NativeSnapshotPublicationRoot == "" || c.NativeImageStagingRoot == "" || c.NativeRuntimeSnapshotRoot == "" {
 		return errors.New("vmmd: native_runtime_capture requires native_process_recovery = true, native_snapshot_publication_root, native_image_staging_root and native_runtime_snapshot_root")
+	}
+	return nil
+}
+
+// Qualification capture publishes through the native producer and restores
+// through the journal-backed lifecycle; without them every attempt would be
+// refused after a candidate had already booted.
+func validateNativeQualificationCaptureConfig(c *Config) error {
+	if !c.NativeQualificationCapture {
+		return nil
+	}
+	if !c.NativeProcessRecovery || c.NativeSnapshotPublicationRoot == "" || c.NativeImageStagingRoot == "" {
+		return fmt.Errorf("vmmd: native_qualification_capture requires native_process_recovery = true, native_snapshot_publication_root and native_image_staging_root")
 	}
 	return nil
 }
@@ -1345,16 +1595,12 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.TenantEgressIface = strings.TrimSpace(cfg.TenantEgressIface)
 	policy.MasqueradeCIDR = bridge.Masked().String()
-	for _, raw := range cfg.PrivateIngressCIDRs {
-		prefix, err := netip.ParsePrefix(raw)
-		if err != nil {
-			continue // LoadConfig validates; retain a safe pure helper for tests.
-		}
-		policy.PrivateInputAllowRules = append(policy.PrivateInputAllowRules, netns.PrivateInputAllowRule{
-			Source: prefix.Masked(),
-			Ports:  append([]int(nil), cfg.PrivateIngressTCPPorts...),
-		})
+	controlSources := cfg.PrivateIngressCIDRs
+	if len(cfg.PrivateControlIngressCIDRs) > 0 {
+		controlSources = cfg.PrivateControlIngressCIDRs
 	}
+	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, controlSources, cfg.PrivateIngressTCPPorts)
+	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.PrivatePeerIngressCIDRs, cfg.PrivatePeerIngressTCPPorts)
 	for _, raw := range cfg.PublicIngressCIDRs {
 		if prefix, err := netip.ParsePrefix(raw); err == nil {
 			policy.PublicInputSourceCIDRs = append(policy.PublicInputSourceCIDRs, prefix.Masked())
@@ -1363,6 +1609,12 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	for _, raw := range cfg.PublicEntryAddrs {
 		if addr, err := netip.ParseAddr(raw); err == nil {
 			policy.PublicEntryAddrs = append(policy.PublicEntryAddrs, addr)
+		}
+	}
+	policy.PublicEntryNoHTTP = cfg.PublicEntryNoHTTP
+	for _, raw := range cfg.PeerEntryAddrs {
+		if addr, err := netip.ParseAddr(raw); err == nil {
+			policy.PeerEntryAddrs = append(policy.PeerEntryAddrs, addr)
 		}
 	}
 	if cfg.ServiceTCPEnabled {
@@ -1490,5 +1742,24 @@ func (c *Config) resourceJournal() fcvm.ResourceJournalConfig {
 		Dir:            c.ResourceJournalDir,
 		VolatileDir:    c.ResourceJournalVolatileDir,
 		VolatileWrites: c.ResourceJournalVolatileWrites,
+	}
+}
+
+// Idle ladder modes (ADR-20261107122928).
+const (
+	idleLadderOff     = "off"
+	idleLadderObserve = "observe"
+	idleLadderOn      = "on"
+)
+
+// parseIdleLadderMode normalizes idle_ladder / FAAS_IDLE_LADDER; empty is off.
+func parseIdleLadderMode(v string) (string, error) {
+	switch mode := strings.ToLower(strings.TrimSpace(v)); mode {
+	case "", idleLadderOff:
+		return idleLadderOff, nil
+	case idleLadderObserve, idleLadderOn:
+		return mode, nil
+	default:
+		return "", fmt.Errorf("vmmd: idle_ladder (FAAS_IDLE_LADDER) must be off, observe or on (got %q)", v)
 	}
 }

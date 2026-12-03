@@ -27,6 +27,7 @@ type dataAPISyncCommand struct {
 
 type dataAPISyncConfig struct {
 	Output         string                   `json:"output"`
+	NumericMode    string                   `json:"numeric_mode,omitempty"`
 	Migrate        dataAPISyncCommand       `json:"migrate"`
 	Check          dataAPISyncCommand       `json:"check"`
 	Permissions    *dataAPISyncCommand      `json:"permissions,omitempty"`
@@ -55,9 +56,21 @@ func cmdDataAPISync(args []string) int {
 	checkOnly := fs.Bool("check", false, "check coordinated setup without pausing, migrating or restarting")
 	resumeOnly := fs.Bool("resume-only", false, "reverify an owned paused refresh without rerunning migrations")
 	configPath := fs.String("config", "", "JSON workflow file with output, migrate, optional permissions and check commands")
+	initialize := fs.Bool("init", false, "generate a coordinated workflow without executing it")
+	role := fs.String("role", "", "serving binding login for --init")
+	runtimeDir := fs.String("runtime-directory", "data-api-runtime", "owner tooling directory for --init")
 	timeout := fs.Duration("timeout", 20*time.Minute, "deadline for the entire workflow (maximum 1h)")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
+	}
+	if *initialize {
+		if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *checkOnly || *resumeOnly {
+			return printErr("Invalid workflow generation", errors.New("use sync NAME --init --role LOGIN [--config FILE]"))
+		}
+		if *configPath == "" {
+			*configPath = "data-api.json"
+		}
+		return initDataAPISync(fs.Arg(0), *configPath, *role, *runtimeDir)
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *configPath == "" || *timeout <= 0 || *timeout > time.Hour {
 		PrintUsage(os.Stderr, "usage: gregale data-api sync NAME --config FILE [--timeout DURATION] [--resume-only] [--check]", "data-api")
@@ -129,6 +142,9 @@ func loadDataAPISyncConfig(path string) (dataAPISyncConfig, error) {
 	}
 	if config.Output == "" {
 		return config, errors.New("output is required")
+	}
+	if config.NumericMode != "" && !dataAPIDiagnosticAllowed(config.NumericMode, "number", "lossless", "exact") {
+		return config, errors.New("numeric_mode must be number, lossless or exact")
 	}
 	config.Output = dataAPISyncPath(base, config.Output)
 	parent, err := os.Stat(filepath.Dir(config.Output))
@@ -238,7 +254,7 @@ func runDataAPISync(ctx context.Context, client *api.Client, slug string, config
 		}
 	}
 	dataAPISyncProgress("Refreshing the Data API and waiting for readiness")
-	restart, err := client.RestartAppFresh(ctx, slug)
+	restart, err := refreshDataAPIFresh(ctx, client, slug)
 	receipt.WakeID = restart.WakeID
 	if err != nil {
 		return receipt, fmt.Errorf("request schema refresh: %w", err)
@@ -258,7 +274,7 @@ func runDataAPISync(ctx context.Context, client *api.Client, slug string, config
 		return receipt, fmt.Errorf("verify serving contract (existing types retained): %w", err)
 	}
 	receipt.ContractVerified = true
-	if err = writeDataAPITypes(config.Output, false, task.StdoutTail); err != nil {
+	if err = writeDataAPITypes(config.Output, false, dataAPITypesForMode(task, config.NumericMode)); err != nil {
 		return receipt, fmt.Errorf("write types: %w", err)
 	}
 	dataAPISyncProgress("Running client check")

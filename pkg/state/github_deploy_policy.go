@@ -57,6 +57,21 @@ const (
 	ProductionTriggerActions ProductionTrigger = "actions"
 )
 
+// PreviewMode chooses how a project's pull requests are previewed
+// (ADR-20261113121342): an app preview per workload, or an environment
+// branch of production per pull request.
+type PreviewMode string
+
+const (
+	PreviewModeApp    PreviewMode = "app"
+	PreviewModeBranch PreviewMode = "branch"
+)
+
+// Valid reports whether m is one of the wire-stable preview modes.
+func (m PreviewMode) Valid() bool {
+	return m == PreviewModeApp || m == PreviewModeBranch
+}
+
 // GitHubAppPolicyStore is the optional extension that stores the GitHub
 // policy of an app bound to GitHub without a project (ADR-20261101160300):
 // its production trigger and whether it gets pull-request previews. A
@@ -102,7 +117,9 @@ type GitHubDeployPolicy struct {
 	PreviewDraftPRs      bool
 	PreviewServicePolicy PreviewServicePolicy
 	ProductionTrigger    ProductionTrigger
-	UpdatedAt            time.Time
+	// PreviewMode is app (the default) or branch (ADR-20261113121342).
+	PreviewMode PreviewMode
+	UpdatedAt   time.Time
 }
 
 // DefaultGitHubDeployPolicy returns the safe policy for a project that has
@@ -116,7 +133,30 @@ func DefaultGitHubDeployPolicy(projectID, accountID string) GitHubDeployPolicy {
 		PreviewDraftPRs:      true,
 		PreviewServicePolicy: PreviewServicePolicyDeny,
 		ProductionTrigger:    ProductionTriggerWebhook,
+		PreviewMode:          PreviewModeApp,
 	}
+}
+
+// NewProjectPreviewMode is the preview mode a project made from now on reads
+// until it saves a policy (ADR-20261113121342 amendment 2026-12-03): pull
+// requests previewed as environment branches of production. It is kept on
+// the project (projects.default_preview_mode), not in a policy row, whose
+// insert would bump every service-binding app's revision in the account. A
+// project made before reads app: a branch preview runs the pull request
+// with production's secrets, which app previews never get, so only a new
+// project starts on it. Where the platform or account has no environment
+// branches, apid answers githubd with no branch and no reason and the pull
+// request gets an app preview.
+const NewProjectPreviewMode = PreviewModeBranch
+
+// defaultGitHubDeployPolicyFor is the policy of a project with no row: the
+// defaults with the project's own default preview mode.
+func defaultGitHubDeployPolicyFor(projectID, accountID string, mode PreviewMode) GitHubDeployPolicy {
+	policy := DefaultGitHubDeployPolicy(projectID, accountID)
+	if mode.Valid() {
+		policy.PreviewMode = mode
+	}
+	return policy
 }
 
 // GitHubDeployPolicyStore is deliberately optional on Store. Older embedders
@@ -175,6 +215,9 @@ func (p GitHubDeployPolicy) Validate() error {
 	if p.ProductionTrigger != "" && !p.ProductionTrigger.Valid() {
 		return fmt.Errorf("state: production_trigger must be %q or %q", ProductionTriggerWebhook, ProductionTriggerActions)
 	}
+	if p.PreviewMode != "" && !p.PreviewMode.Valid() {
+		return fmt.Errorf("state: preview_mode must be %q or %q", PreviewModeApp, PreviewModeBranch)
+	}
 	return nil
 }
 
@@ -219,7 +262,7 @@ func (m *MemStore) GetGitHubDeployPolicy(_ context.Context, projectID, accountID
 	}
 	policy, ok := m.githubDeployPolicies[projectID]
 	if !ok {
-		return DefaultGitHubDeployPolicy(projectID, accountID), nil
+		return defaultGitHubDeployPolicyFor(projectID, accountID, m.projectDefaultPreviewModes[projectID]), nil
 	}
 	policy.IgnoredPaths = append([]string(nil), policy.IgnoredPaths...)
 	return policy, nil
@@ -228,6 +271,9 @@ func (m *MemStore) GetGitHubDeployPolicy(_ context.Context, projectID, accountID
 func (m *MemStore) UpsertGitHubDeployPolicy(_ context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
 	if policy.ProductionTrigger == "" {
 		policy.ProductionTrigger = ProductionTriggerWebhook
+	}
+	if policy.PreviewMode == "" {
+		policy.PreviewMode = PreviewModeApp
 	}
 	if err := policy.Validate(); err != nil {
 		return GitHubDeployPolicy{}, err
@@ -253,15 +299,19 @@ func (s *PgStore) GetGitHubDeployPolicy(ctx context.Context, projectID, accountI
 	var updatedAt time.Time
 	err := s.pool.QueryRow(ctx, `
 		select project_id, account_id, root_dir, ignored_paths, preview_enabled,
-		       preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, updated_at
+		       preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, preview_mode, updated_at
 		  from github_deploy_policies
 		 where project_id = $1 and account_id = $2`, projectID, accountID).Scan(
 		&policy.ProjectID, &policy.AccountID, &policy.RootDir, &raw,
 		&policy.PreviewEnabled, &policy.PreviewTTLHours, &policy.PreviewBotPRs, &policy.PreviewDraftPRs,
-		&policy.PreviewServicePolicy, &policy.ProductionTrigger, &updatedAt)
+		&policy.PreviewServicePolicy, &policy.ProductionTrigger, &policy.PreviewMode, &updatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return DefaultGitHubDeployPolicy(projectID, accountID), nil
+			mode, modeErr := s.projectDefaultPreviewMode(ctx, projectID, accountID)
+			if modeErr != nil {
+				return GitHubDeployPolicy{}, modeErr
+			}
+			return defaultGitHubDeployPolicyFor(projectID, accountID, mode), nil
 		}
 		return GitHubDeployPolicy{}, err
 	}
@@ -279,6 +329,9 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 	if policy.ProductionTrigger == "" {
 		policy.ProductionTrigger = ProductionTriggerWebhook
 	}
+	if policy.PreviewMode == "" {
+		policy.PreviewMode = PreviewModeApp
+	}
 	if err := policy.Validate(); err != nil {
 		return GitHubDeployPolicy{}, err
 	}
@@ -291,8 +344,8 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 	err = s.pool.QueryRow(ctx, `
 		insert into github_deploy_policies
 		    (project_id, account_id, root_dir, ignored_paths, preview_enabled, preview_ttl_hours,
-		     preview_service_policy, production_trigger, preview_bot_prs, preview_draft_prs, updated_at)
-		values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, now())
+		     preview_service_policy, production_trigger, preview_bot_prs, preview_draft_prs, preview_mode, updated_at)
+		values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, now())
 		on conflict (project_id) do update set
 		    account_id = excluded.account_id,
 		    root_dir = excluded.root_dir,
@@ -303,15 +356,16 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 		    preview_draft_prs = excluded.preview_draft_prs,
 		    preview_service_policy = excluded.preview_service_policy,
 		    production_trigger = excluded.production_trigger,
+		    preview_mode = excluded.preview_mode,
 		    updated_at = now()
 		returning project_id, account_id, root_dir, ignored_paths, preview_enabled,
-		          preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, updated_at`,
+		          preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, preview_mode, updated_at`,
 		policy.ProjectID, policy.AccountID, policy.RootDir, raw,
 		policy.PreviewEnabled, policy.PreviewTTLHours, policy.PreviewServicePolicy, policy.ProductionTrigger,
-		policy.PreviewBotPRs, policy.PreviewDraftPRs).Scan(
+		policy.PreviewBotPRs, policy.PreviewDraftPRs, policy.PreviewMode).Scan(
 		&stored.ProjectID, &stored.AccountID, &stored.RootDir, &storedRaw,
 		&stored.PreviewEnabled, &stored.PreviewTTLHours, &stored.PreviewBotPRs, &stored.PreviewDraftPRs,
-		&stored.PreviewServicePolicy, &stored.ProductionTrigger, &stored.UpdatedAt)
+		&stored.PreviewServicePolicy, &stored.ProductionTrigger, &stored.PreviewMode, &stored.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return GitHubDeployPolicy{}, ErrNotFound
@@ -322,4 +376,20 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 		return GitHubDeployPolicy{}, fmt.Errorf("state: decode stored GitHub ignored_paths: %w", err)
 	}
 	return stored, nil
+}
+
+// projectDefaultPreviewMode reads the preview mode a project with no policy
+// row has; a missing project reads app, as before.
+func (s *PgStore) projectDefaultPreviewMode(ctx context.Context, projectID, accountID string) (PreviewMode, error) {
+	var mode PreviewMode
+	err := s.pool.QueryRow(ctx, `
+		select default_preview_mode from projects where id = $1 and account_id = $2`,
+		projectID, accountID).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PreviewModeApp, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("state: project default preview mode: %w", err)
+	}
+	return mode, nil
 }

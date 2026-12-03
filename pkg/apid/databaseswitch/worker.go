@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/dbmigration"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -38,6 +39,13 @@ type Cutovers interface {
 	Activate(ctx context.Context, a managedpostgres.CutoverActivation) (managedpostgres.ActivatedCutover, error)
 	Resume(ctx context.Context, account, id string) error
 	RevokeRetiredSources(ctx context.Context, account, id string) error
+}
+
+// MigrationTargets governs the fenced native subscriber during a live switch.
+type MigrationTargets interface {
+	SealMigrationTarget(context.Context, managedpostgres.Cutover, string) error
+	OpenMigrationTarget(context.Context, string, string, string, string) error
+	AbortMigrationTarget(context.Context, string, string, string, string) error
 }
 
 // Releases reads and moves the app's live release.
@@ -63,11 +71,12 @@ const (
 
 // Worker advances database switches.
 type Worker struct {
-	Store     state.DatabaseSwitchStore
-	Drain     state.DatabaseSwitchDrainStore
-	Databases Databases
-	Cutovers  Cutovers
-	Releases  Releases
+	Store            state.DatabaseSwitchStore
+	Drain            state.DatabaseSwitchDrainStore
+	Databases        Databases
+	Cutovers         Cutovers
+	Releases         Releases
+	MigrationTargets MigrationTargets
 	// InvalidateSnapshots marks every snapshot of the app stale, so the first
 	// wake after the switch cold-boots with the restored credentials.
 	InvalidateSnapshots func(ctx context.Context, appID string) error
@@ -98,6 +107,10 @@ type Worker struct {
 }
 
 func (w *Worker) promoteRelease(ctx context.Context, sw state.DatabaseSwitch, id string) error {
+	if _, err := w.currentLease(ctx, sw); err != nil {
+		return err
+	}
+	ctx = state.WithDatabaseSwitchLease(ctx, sw)
 	if w.PromoteRelease != nil {
 		return w.PromoteRelease(ctx, sw, id)
 	}
@@ -168,8 +181,16 @@ func (w *Worker) Tick(ctx context.Context) {
 
 // Advance runs one step of a leased switch and saves the result.
 func (w *Worker) Advance(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
+	leased, leaseErr := w.currentLease(ctx, sw)
+	if leaseErr != nil {
+		return sw
+	}
+	sw = leased
+	stepParent, cancel := context.WithTimeout(ctx, sw.LeaseUntil.Sub(w.now()))
+	defer cancel()
+	stepParent = state.WithDatabaseSwitchLease(stepParent, sw)
 	var next state.DatabaseSwitch
-	stepCtx, err := w.ownership(ctx, sw)
+	stepCtx, err := w.ownership(stepParent, sw)
 	if err != nil {
 		w.log().Warn("database switch: app ownership", "switch", sw.ID, "app", sw.AppID, "err", err)
 		next = w.retry(sw, errorCode(err))
@@ -227,6 +248,9 @@ func (w *Worker) step(ctx context.Context, sw state.DatabaseSwitch) state.Databa
 	if sw.CancelRequestedAt != nil && state.DatabaseSwitchCancellable(sw.Phase) {
 		return w.beginAbort(sw, codeCancelled, "Cancelled on request before the switch.")
 	}
+	if w.migrationActivationExpired(sw) && state.DatabaseSwitchCancellable(sw.Phase) {
+		return w.abortExpiredMigration(sw)
+	}
 	switch sw.Phase {
 	case state.DatabaseSwitchRestoring:
 		return w.restore(ctx, sw)
@@ -248,6 +272,16 @@ func (w *Worker) step(ctx context.Context, sw state.DatabaseSwitch) state.Databa
 		return w.abort(ctx, sw)
 	}
 	return w.wait(sw)
+}
+
+// The request was recorded after verification. This bounds retries when the
+// guest is unreachable; the guest checks the actual receipt timestamp.
+func (w *Worker) migrationActivationExpired(sw state.DatabaseSwitch) bool {
+	return sw.MigrationOperationID != "" && w.now().Sub(sw.CreatedAt) > dbmigration.ActivationReceiptMaxAge
+}
+
+func (w *Worker) abortExpiredMigration(sw state.DatabaseSwitch) state.DatabaseSwitch {
+	return w.beginAbort(sw, "migration_receipt_expired", "The verification receipt expired. Verify the migration again before activating it.")
 }
 
 // Failure codes a switch can end with.
@@ -345,4 +379,26 @@ func errorCode(err error) string {
 		return "invalid"
 	}
 	return "unavailable"
+}
+
+// Recheck at each code mutation as a lease can expire during a guard/provider read.
+func (w *Worker) currentLease(ctx context.Context, sw state.DatabaseSwitch) (state.DatabaseSwitch, error) {
+	if err := ctx.Err(); err != nil {
+		return state.DatabaseSwitch{}, err
+	}
+	current, err := w.Store.DatabaseSwitch(ctx, sw.AccountID, sw.ID)
+	if err != nil {
+		return current, err
+	}
+	if sw.LeaseToken == "" || current.LeaseToken != sw.LeaseToken || current.LeaseUntil == nil || !current.LeaseUntil.After(w.now()) || current.Phase != sw.Phase || state.DatabaseSwitchTerminal(current.Phase) {
+		return current, state.ErrDatabaseSwitchLeaseLost
+	}
+	return current, nil
+}
+func (w *Worker) prepareRelease(ctx context.Context, sw state.DatabaseSwitch, id, current string) (state.Deployment, error) {
+	if _, err := w.currentLease(ctx, sw); err != nil {
+		return state.Deployment{}, err
+	}
+	ctx = state.WithDatabaseSwitchLease(state.WithExpectedRollbackCurrent(ctx, current), sw)
+	return w.Releases.PrepareDeploymentRollback(ctx, sw.AppID, id)
 }

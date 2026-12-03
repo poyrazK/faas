@@ -88,6 +88,20 @@ func (q *Queries) ClearNodeConnectionsExcept(ctx context.Context, db DBTX, arg C
 	return err
 }
 
+const clearNodeEndpointConnectionsExcept = `-- name: ClearNodeEndpointConnectionsExcept :exec
+DELETE FROM realtime_node_endpoint_connections WHERE node_name=$1::text AND NOT (endpoint_id=ANY($2::uuid[]))
+`
+
+type ClearNodeEndpointConnectionsExceptParams struct {
+	NodeName    string
+	EndpointIds []pgtype.UUID
+}
+
+func (q *Queries) ClearNodeEndpointConnectionsExcept(ctx context.Context, db DBTX, arg ClearNodeEndpointConnectionsExceptParams) error {
+	_, err := db.Exec(ctx, clearNodeEndpointConnectionsExcept, arg.NodeName, arg.EndpointIds)
+	return err
+}
+
 const completeMeasuredMessage = `-- name: CompleteMeasuredMessage :one
 WITH removed AS (
  DELETE FROM managed_realtime_consumer_group_messages WHERE group_id=$1::text::uuid AND sequence=$2::bigint
@@ -1370,6 +1384,47 @@ func (q *Queries) ReadRemoteNodeConnections(ctx context.Context, db DBTX, arg Re
 	return items, nil
 }
 
+const readRemoteNodeEndpointConnections = `-- name: ReadRemoteNodeEndpointConnections :many
+SELECT c.endpoint_id::text AS endpoint_id,sum(c.connections)::bigint AS connections
+FROM realtime_node_endpoint_connections c JOIN realtime_node_connection_syncs s ON s.node_name=c.node_name
+WHERE c.node_name<>$1::text
+ AND c.endpoint_id=ANY($2::uuid[])
+ AND s.synced_at>clock_timestamp()-make_interval(secs=>$3::double precision)
+GROUP BY c.endpoint_id
+`
+
+type ReadRemoteNodeEndpointConnectionsParams struct {
+	NodeName     string
+	EndpointIds  []pgtype.UUID
+	StaleSeconds float64
+}
+
+type ReadRemoteNodeEndpointConnectionsRow struct {
+	EndpointID  string
+	Connections int64
+}
+
+// Other nodes' fresh counts for the endpoints this node reported.
+func (q *Queries) ReadRemoteNodeEndpointConnections(ctx context.Context, db DBTX, arg ReadRemoteNodeEndpointConnectionsParams) ([]ReadRemoteNodeEndpointConnectionsRow, error) {
+	rows, err := db.Query(ctx, readRemoteNodeEndpointConnections, arg.NodeName, arg.EndpointIds, arg.StaleSeconds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadRemoteNodeEndpointConnectionsRow{}
+	for rows.Next() {
+		var i ReadRemoteNodeEndpointConnectionsRow
+		if err := rows.Scan(&i.EndpointID, &i.Connections); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readReplayJob = `-- name: ReadReplayJob :one
 SELECT id, group_id, state, rate, selection, outcomes, error_count, last_error, position, created_at, next_at, updated_at, dry_run, reviewed_job_id, started_job_id FROM managed_realtime_replay_jobs WHERE group_id=$1::uuid AND id=$2::uuid FOR UPDATE
 `
@@ -1536,7 +1591,13 @@ INSERT INTO realtime_usage_hours AS t (endpoint_id,hour,node_name,incarnation,ac
 SELECT e.id,$1::timestamptz,$2::text,$3::uuid,e.account_id,e.app_id,
  $4::integer[],$5::bigint,$6::bigint,
  $7::bigint,$8::bigint,$9::bigint,clock_timestamp()
-FROM managed_realtime_endpoints e WHERE e.id=$10::uuid
+FROM (
+ (SELECT me.id,me.account_id,me.app_id FROM managed_realtime_endpoints me WHERE me.id=$10::uuid)
+ UNION ALL
+ (SELECT h.endpoint_id,h.account_id,h.app_id FROM realtime_usage_hours h WHERE h.endpoint_id=$10::uuid
+   AND NOT EXISTS (SELECT 1 FROM managed_realtime_endpoints live WHERE live.id=$10::uuid)
+   ORDER BY h.hour DESC LIMIT 1)
+) e
 ON CONFLICT (endpoint_id,hour,node_name,incarnation) DO UPDATE SET
  minute_peak_connections=ARRAY(SELECT greatest(t.minute_peak_connections[g.i],excluded.minute_peak_connections[g.i]) FROM generate_series(1,60) AS g(i) ORDER BY g.i),
  connection_seconds=greatest(t.connection_seconds,excluded.connection_seconds),
@@ -1561,7 +1622,10 @@ type RecordRealtimeUsageParams struct {
 }
 
 // Cumulative per-process values only grow, so taking the larger value makes
-// repeated and out-of-order reports harmless. Unknown endpoints record nothing.
+// repeated and out-of-order reports harmless. An endpoint deleted after its
+// node last reported keeps the owner its earlier usage rows recorded, so the
+// bytes it delivered before deletion are still metered (ADR-20261121231500).
+// Endpoints never seen record nothing.
 func (q *Queries) RecordRealtimeUsage(ctx context.Context, db DBTX, arg RecordRealtimeUsageParams) (int64, error) {
 	result, err := db.Exec(ctx, recordRealtimeUsage,
 		arg.Hour,
@@ -1627,23 +1691,41 @@ func (q *Queries) RegisterCircuitProbe(ctx context.Context, db DBTX, arg Registe
 }
 
 const releaseGroupMessage = `-- name: ReleaseGroupMessage :one
-UPDATE managed_realtime_consumer_group_messages SET status='ready',attempts=greatest(0,attempts-1),release_count=release_count+1,
- worker='',token_hash=NULL,lease_until=NULL,credential_id=NULL,failure_code='',available_at=clock_timestamp()
- WHERE group_id=$1::text::uuid AND sequence=$2::bigint AND status='leased'
- AND token_hash=$3::bytea AND lease_until>clock_timestamp() RETURNING available_at
+UPDATE managed_realtime_consumer_group_messages SET
+ status=CASE WHEN release_count+1>=$1::integer THEN 'dead' ELSE 'ready' END,
+ attempts=greatest(0,attempts-1),release_count=release_count+1,
+ worker='',token_hash=NULL,lease_until=NULL,credential_id=NULL,
+ failure_code=CASE WHEN release_count+1>=$1::integer THEN 'release_limit' ELSE '' END,
+ available_at=clock_timestamp()
+ WHERE group_id=$2::text::uuid AND sequence=$3::bigint AND status='leased'
+ AND token_hash=$4::bytea AND lease_until>clock_timestamp() RETURNING status, available_at
 `
 
 type ReleaseGroupMessageParams struct {
-	GroupID   string
-	Sequence  int64
-	TokenHash []byte
+	MaxReleases int32
+	GroupID     string
+	Sequence    int64
+	TokenHash   []byte
 }
 
-func (q *Queries) ReleaseGroupMessage(ctx context.Context, db DBTX, arg ReleaseGroupMessageParams) (pgtype.Timestamptz, error) {
-	row := db.QueryRow(ctx, releaseGroupMessage, arg.GroupID, arg.Sequence, arg.TokenHash)
-	var available_at pgtype.Timestamptz
-	err := row.Scan(&available_at)
-	return available_at, err
+type ReleaseGroupMessageRow struct {
+	Status      string
+	AvailableAt pgtype.Timestamptz
+}
+
+// A release hands the attempt back; at max_releases it dead-letters as
+// release_limit instead, so a worker that always releases cannot loop on
+// one message forever.
+func (q *Queries) ReleaseGroupMessage(ctx context.Context, db DBTX, arg ReleaseGroupMessageParams) (ReleaseGroupMessageRow, error) {
+	row := db.QueryRow(ctx, releaseGroupMessage,
+		arg.MaxReleases,
+		arg.GroupID,
+		arg.Sequence,
+		arg.TokenHash,
+	)
+	var i ReleaseGroupMessageRow
+	err := row.Scan(&i.Status, &i.AvailableAt)
+	return i, err
 }
 
 const rememberEventID = `-- name: RememberEventID :exec
@@ -1664,7 +1746,7 @@ func (q *Queries) RememberEventID(ctx context.Context, db DBTX, arg RememberEven
 }
 
 const replayDeadLetter = `-- name: ReplayDeadLetter :exec
-UPDATE managed_realtime_consumer_group_messages SET status='ready',attempts=0,worker='',token_hash=NULL,lease_until=NULL,
+UPDATE managed_realtime_consumer_group_messages SET status='ready',attempts=0,release_count=0,worker='',token_hash=NULL,lease_until=NULL,
  failure_code='',credential_id=NULL,available_at=clock_timestamp() WHERE group_id=$1::text::uuid AND sequence=$2::bigint AND status='dead'
 `
 
@@ -1864,6 +1946,26 @@ type UpsertNodeConnectionsParams struct {
 // Writes only the counts that changed since the node's previous sync.
 func (q *Queries) UpsertNodeConnections(ctx context.Context, db DBTX, arg UpsertNodeConnectionsParams) error {
 	_, err := db.Exec(ctx, upsertNodeConnections, arg.NodeName, arg.AccountIds, arg.Counts)
+	return err
+}
+
+const upsertNodeEndpointConnections = `-- name: UpsertNodeEndpointConnections :exec
+INSERT INTO realtime_node_endpoint_connections AS t (node_name,endpoint_id,connections)
+SELECT $1::text,($2::uuid[])[g.i],($3::integer[])[g.i]
+FROM generate_subscripts($2::uuid[],1) AS g(i)
+ON CONFLICT (node_name,endpoint_id) DO UPDATE SET connections=excluded.connections
+WHERE t.connections<>excluded.connections
+`
+
+type UpsertNodeEndpointConnectionsParams struct {
+	NodeName    string
+	EndpointIds []pgtype.UUID
+	Counts      []int32
+}
+
+// Writes only the counts that changed since the node's previous sync.
+func (q *Queries) UpsertNodeEndpointConnections(ctx context.Context, db DBTX, arg UpsertNodeEndpointConnectionsParams) error {
+	_, err := db.Exec(ctx, upsertNodeEndpointConnections, arg.NodeName, arg.EndpointIds, arg.Counts)
 	return err
 }
 

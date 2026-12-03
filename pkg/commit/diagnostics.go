@@ -2,14 +2,22 @@ package commit
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ObservationMaxAge bounds how long diagnostics and alerts trust a source scan.
+// ObservationGracePeriod is how long diagnostics and alerts allow a source to
+// be overdue. Sources without a configured poll interval use the grace period alone.
 // A stale or absent observation is unknown, never an empty backlog.
-const ObservationMaxAge = 5 * time.Minute
+const ObservationGracePeriod = 5 * time.Minute
+
+// ObservationFresh reports whether a source observation is within its poll window.
+func ObservationFresh(checked *time.Time, now time.Time, pollIntervalMS int32) bool {
+	maxAge := time.Duration(pollIntervalMS)*time.Millisecond + ObservationGracePeriod
+	return checked != nil && !checked.After(now.Add(time.Minute)) && now.Sub(*checked) <= maxAge
+}
 
 type DiagnosticCheck struct {
 	Name   string `json:"name"`
@@ -74,14 +82,19 @@ func CheckDatabasePoolVersion(ctx context.Context, pool *pgxpool.Pool, source st
 	}
 	checks = append(checks, binding)
 	permissions := DiagnosticCheck{Name: "relay_permissions", State: "pass", Code: "qualified"}
+	columns := relayUpdateColumns
+	if version == 3 {
+		columns = slices.Concat(columns, []string{"publication_acceptance_id"})
+	}
 	var granted bool
-	err := pool.QueryRow(ctx, `SELECT has_table_privilege(current_user,'public.gregale_outbox','SELECT')
- AND has_table_privilege(current_user,'public.gregale_outbox','INSERT')
- AND has_table_privilege(current_user,'public.gregale_outbox','UPDATE')
+	err := pool.QueryRow(ctx, `SELECT has_schema_privilege(current_user,'public','USAGE')
+ AND has_table_privilege(current_user,'public.gregale_outbox','SELECT')
  AND has_table_privilege(current_user,'public.gregale_outbox','DELETE')
- AND has_table_privilege(current_user,'public.gregale_commit_binding','SELECT')`).Scan(&granted)
+ AND has_table_privilege(current_user,'public.gregale_commit_binding','SELECT')
+ AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) AS required(column_name)
+ WHERE NOT has_column_privilege(current_user,'public.gregale_outbox',column_name,'UPDATE'))`, columns).Scan(&granted)
 	if err != nil || !granted {
-		permissions.State, permissions.Code, permissions.Action = "fail", "permissions_unqualified", "Grant the relay role SELECT/INSERT/UPDATE/DELETE on the outbox and SELECT on the binding."
+		permissions.State, permissions.Code, permissions.Action = "fail", "permissions_unqualified", "Grant the relay role schema USAGE, outbox SELECT and DELETE, UPDATE on the delivery metadata columns, and SELECT on the binding."
 	}
 	return append(checks, permissions)
 }

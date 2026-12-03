@@ -1,6 +1,6 @@
 package faas
 
-import "github.com/poyrazK/faas/sdk/go/internal/api"
+import "github.com/gregale-dev/gregale-go/internal/api"
 
 // Shared app binding metadata returned by Client.GetAppBindingInventory.
 type (
@@ -16,6 +16,7 @@ type (
 	ProjectReleaseSetMemberResponse   = api.ProjectReleaseSetMemberResponse
 
 	RollbackOperation              = api.RollbackOperation
+	RollbackCacheStatus            = api.RollbackCacheStatus
 	RollbackRequest                = api.RollbackRequest
 	ServiceRolloutHandoffResponse  = api.ServiceRolloutHandoffResponse
 	ServiceRolloutBindingGate      = api.ServiceRolloutBindingGate

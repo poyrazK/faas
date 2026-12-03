@@ -420,8 +420,8 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	if err != nil {
 		return BuildResult{}, err
 	}
-	if _, err := CheckCapForStaging(limits, stats); err != nil {
-		return BuildResult{}, err
+	if sizeMB, err := CheckCapForStaging(limits, stats); err != nil {
+		return BuildResult{}, withLayerBreakdown(err, limits, staging, sizeMB, stats.ContentBytes, true)
 	}
 	// Full-rootfs workloads use the image itself as their writable root.
 	// Give them the same total logical capacity promised by
@@ -436,7 +436,8 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	// the dispatch site can map it via api.SentinelToCode.
 	if maxBytes, ok := api.MaxFullRootfsLayerBytes[in.Plan]; ok && maxBytes > 0 {
 		if stats.ContentBytes > maxBytes {
-			return BuildResult{}, api.ErrAppLayerTooLarge(limits, stats.ContentBytes)
+			sizeMB, _ := CheckCapForStaging(limits, stats)
+			return BuildResult{}, withCeilingBreakdown(api.ErrAppLayerTooLarge(limits, stats.ContentBytes), limits, staging, sizeMB, stats.ContentBytes, maxBytes)
 		}
 	}
 
@@ -756,11 +757,8 @@ func (b *Builder) publishExt4FullRootfs(ctx context.Context, in BuildFullRootfsI
 	if err != nil {
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: publish full-rootfs %q: %w", in.StorageKey, err)
 	}
-	if b.signer != nil {
-		sigKey := "sigs/" + in.StorageKey + ".sig"
-		if err := b.signer.Sign(ctx, in.StorageKey, sigKey); err != nil {
-			return ArtifactIdentity{}, fmt.Errorf("rootfs: sign full-rootfs %q: %w", in.StorageKey, err)
-		}
+	if err := b.signPublished(ctx, in.StorageKey, identity); err != nil {
+		return ArtifactIdentity{}, fmt.Errorf("rootfs: sign full-rootfs %q: %w", in.StorageKey, err)
 	}
 	return identity, nil
 }
@@ -916,11 +914,8 @@ func (b *Builder) publishBaseFile(ctx context.Context, be storage.StorageBackend
 	// startup restages + signs the base on first run if no sig
 	// exists (see pkg/imaged/base_stage.go); app layers re-sign on
 	// the next deploy.
-	if b.signer != nil {
-		sigKey := "sigs/" + key + ".sig"
-		if err := b.signer.Sign(ctx, key, sigKey); err != nil {
-			return ArtifactIdentity{}, fmt.Errorf("rootfs: sign base %q: %w", key, err)
-		}
+	if err := b.signPublished(ctx, key, identity); err != nil {
+		return ArtifactIdentity{}, fmt.Errorf("rootfs: sign base %q: %w", key, err)
 	}
 	return identity, nil
 }

@@ -89,14 +89,19 @@ necessary.
 
 ## Install into an existing client
 
+To add local migrations, a typed client, generated types and two-user
+authorization verification together, use
+[`gregale data-api integrate`](data-api-onboarding.md#add-typed-data-to-an-existing-typescript-application).
+The lower-level installer below adds only the SDK to an existing client.
+
 With a trusted CLI already installed, use the verified SDK installer from any
 project containing a client package.json:
 
 ```sh
-gregale data-api install --bundle /approved/data-api-bundle.json \
+gregale data-api advanced install --bundle /approved/data-api-bundle.json \
   --directory /path/to/project --client-directory web
 # On a fresh checkout:
-gregale data-api install --restore --directory /path/to/project \
+gregale data-api advanced install --restore --directory /path/to/project \
   --client-directory web --from /approved
 ```
 

@@ -1,5 +1,11 @@
 # Schema-generated Data APIs
 
+Start with the [quickstart](data-api-onboarding.md), then use the focused guides
+for [queries](data-api/querying.md), [authorization](data-api/authorization.md),
+[schema deployment](data-api/migrations.md), [operations](data-api/operations.md),
+and [recovery/background workflows](data-api/workflows.md).
+This full reference preserves existing links and advanced workflows.
+
 Data APIs expose PostgreSQL relations as authenticated REST endpoints and
 generate TypeScript application types from the same schema. This is a managed
 PostgreSQL preview: your account and region must already be enabled for managed
@@ -14,8 +20,12 @@ dashboard) runs as a contract task: one fixed command inside a fresh VM from
 the app's live deployment, through `POST /v1/apps/{slug}/data-api/contract-tasks`
 with `{"kind": "types" | "validators" | "schema"}` and
 `GET /v1/apps/{slug}/data-api/contract-tasks/{id}`. These routes belong to the
-Data API, so they do not need the general app-task API released to the account;
-the receipt is an ordinary app task receipt with the output in `stdout_tail`.
+Data API, so they do not need the general app-task API released to the account. The current CLI requests
+`?output=artifact` on creation and reads the ordinary task receipt to track completion.
+It then downloads the artifact from the same task URL with `?output=artifact`,
+verifies its SHA-256 and matches the deployment ID in the response. Downloads are
+limited to 8 MiB and require the task's deployment to still be live. Older
+management APIs return the inline `stdout_tail` result with the 1 MiB limit.
 
 For a complete application starting point, run
 `gregale init --template data-api-starter --path notes`. The
@@ -60,17 +70,19 @@ stale node heartbeats, incomplete inventory and unverified pool versions remain
 explicit reasons. Counts and estimates are not live SQL sessions or available
 database capacity.
 
-Current adapters do not provide verified tenant-usable capacity after other
-reservations, so their reports remain `unknown`. A future qualified cached
-observation must match the database, backend placement and generation and be
-fresh before `within_budget` or `over_budget` can be reported. Compute class,
+An opt-in capacity observer can supply verified tenant-usable capacity after
+other reservations. Its cached observation must match the database, backend
+placement and generation and be fresh before `within_budget` or `over_budget`
+can be reported. Qualified placements may also report enforced admission;
+other reports remain planning observations. Compute class,
 `max_connections` alone and successful SQL readiness cannot supply that evidence.
 Reports expire within 30 seconds, cap database/binding inventory at 100/1,024,
 and omit credentials, provider identities, node addresses and consumer app names.
 
-Each Data API runtime admits at most two requests to authenticated endpoints
-at a time and queues at most eight more in arrival order. Coordinated refresh reserves one
-database connection for its control reader and admits one request at a time.
+Each Data API runtime admits requests up to its configured engine pool (two
+by default, configurable from one to eight) and queues at most eight more in
+arrival order. Coordinated refresh reserves one connection of that pool for
+its control reader and requires at least two configured connections.
 These bounds cover JWT verification, REST/RPC and authenticated schema/OpenAPI
 requests through response completion. Health checks and CORS preflight bypass
 the queue; a healthy engine does not imply spare request capacity.
@@ -109,8 +121,10 @@ has room can use more:
 gregale data-api configure shop-data --pool 6
 ```
 
-The pool takes 1 to 8 connections, and `--pool default` returns to two.
-Requests in flight per instance follow it, and so do per-user concurrency
+The pool takes 1 to 8 connections, and `--pool default` returns to two. A
+pool above two needs an app with at least 512 MB of RAM: the runtime peaks
+near 150 MB with the default pool, which fits a 256 MB app, and near 200 MB
+with eight connections, which does not. Requests in flight per instance follow it, and so do per-user concurrency
 limits and the pool metrics in `data-api health`. The queue stays at eight
 waiters. Data API bindings connect through the provider's connection pooler,
 so a larger pool adds pooled client sessions rather than PostgreSQL server
@@ -411,8 +425,8 @@ For a combined CLI report, save a trusted local command in `rotation-check.json`
 ```
 
 ```sh
-gregale --json data-api rotation preflight notes-data --binding YOUR_BINDING_UUID --owner-check rotation-check.json
-gregale --json data-api rotation status notes-data --binding YOUR_BINDING_UUID
+gregale --json data-api advanced rotation preflight notes-data --binding YOUR_BINDING_UUID --owner-check rotation-check.json
+gregale --json data-api advanced rotation status notes-data --binding YOUR_BINDING_UUID
 gregale --json data-api diagnostics notes-data --rotation-binding YOUR_BINDING_UUID
 ```
 
@@ -834,7 +848,7 @@ JSON events with fingerprints, change paths/reasons, and a breaking count.
 The session receipt includes the latest comparison. Offline comparisons use:
 
 ```sh
-gregale data-api diff --baseline schema.json --current candidate.json --check
+gregale data-api advanced diff --baseline schema.json --current candidate.json --check
 ```
 
 Both files use the versioned JSON format from `data-api types --snapshot` or the
@@ -961,7 +975,7 @@ the runtime route makes the CLI fall back to the runtime it carries, and it says
 so. Any other download failure stops the deploy.
 
 A running API reports the version it was built from as `runtime_version` on
-`/healthz`. `gregale data-api health NAME` compares it with the version the
+`/__gregale/ready`. `gregale data-api health NAME` compares it with the version the
 control plane serves. A different version, or a runtime old enough to report
 none, is listed as `runtime_not_current`. The finding leaves the health status
 unchanged, because the old runtime still serves requests. To upgrade the
@@ -980,11 +994,19 @@ runs your migrations against the upgraded runtime.
 gregale data-api delete notes-data --yes
 ```
 
-This revokes the app's managed PostgreSQL bindings, which closes their database
-credentials, and then deletes the app. `gregale app delete` refuses an app that
-still has a live database binding (`app_has_postgres_bindings`), because the
-credential would outlive the app. The database and its data are kept. Delete
-the database separately with `gregale postgres delete`.
+This revokes the app's managed PostgreSQL bindings, on every database the app
+is bound to, which closes their database credentials, and then deletes the
+app. `gregale app delete` refuses an app that still has a live database binding
+(`app_has_postgres_bindings`), because the credential would outlive the app.
+The database and its data are kept. Delete the database separately with
+`gregale postgres delete`.
+
+An API with [file storage](#file-storage) owns a bucket, and an app with
+buckets cannot be deleted, so `data-api delete` refuses it before revoking
+anything. Delete the bucket first with `gregale bucket delete notes-data
+BUCKET_ID`; a bucket that still holds files must be emptied first. A binding
+on a project environment's database copy is removed when that environment is
+torn down.
 
 ## Define your application schema and authorization
 
@@ -1035,9 +1057,47 @@ gregale data-api configure notes-data --no-allow-without-rls   # remove all exem
 Exemptions use the `--public-read` format (at most 64 `schema.relation`
 names). In local development, list them as `"allow_without_rls": [...]` in
 `data-api.dev.json`. The API reads its relations at startup: a table created
-later answers `404 not_found` until `gregale data-api refresh`. Server keys are
-trusted backends and are not checked; anonymous requests follow the
-[public read](#public-reads) rules.
+later answers `404 not_found` until `gregale data-api advanced refresh`. It rechecks
+their row-level security at most once a minute while it serves and after
+every wake, so a migration that disables RLS on a served table, or recreates
+it without RLS, closes it (`403 rls_required`) within a minute, without a
+refresh. A public relation or public function that stops passing the public
+checks answers anonymous callers `503 data_api_public_read_unsafe` or
+`data_api_public_rpc_unsafe` until you fix it. Server keys are trusted
+backends and are not checked; anonymous requests follow the
+[public read](#public-reads) rules. [Live reads](#live-reads) apply the same
+rule, with the same exemptions; a live read of an unprotected relation is
+refused with a `forbidden` error naming `rls_required`.
+
+### Starter policies
+
+`gregale data-api policy add` writes the next numbered migration under
+`migrations/sql/` that enables RLS on a table with a common policy. It only
+writes the file; review it and ship it with `data-api deploy`. Add `--print`
+to see the SQL instead.
+
+```sh
+gregale data-api policy add api.notes --owner-column subject
+gregale data-api policy add api.orders --tenant-column org_id
+gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin
+gregale data-api policy add api.countries --public-read
+```
+
+- `--owner-column` keeps each row to the user whose JWT `sub` it holds.
+- `--tenant-column` keeps each row to one organization. The column is compared
+  with the `org_id` claim by default, which a Gregale Auth app puts in tokens
+  once organizations are on (`gregale auth config AUTH --org-claims on`). Use
+  `--tenant-claim CLAIM` for another identity provider's claim.
+- `--write-roles` (with `--tenant-column`) lets every member of the
+  organization read, and only members whose `org_role` is listed insert,
+  update and delete. Without it, every member reads and writes.
+- `--owner-column` and `--tenant-column` combine. `--public-read` writes a
+  read-only policy; pair it with `data-api configure --public-read`.
+
+The claim is cast to the column's type, so `uuid` and integer columns work.
+A token without the claim matches no rows. Running the command again for the
+same table replaces its policies, including a switch to or from
+`--write-roles`.
 
 ## Generate types and use the client
 
@@ -1094,7 +1154,7 @@ import { createDataClient } from '@gregale/data'
 import type { Database } from './database.types.js'
 
 const db = createDataClient<Database>({
-  url: 'https://notes-data.gregale.dev',
+  url: 'https://notes-data.gregale.app',
   accessToken: async () => session.getAccessToken(),
 }).schema('api')
 
@@ -1242,20 +1302,20 @@ off the last of public reads and public RPCs.
 The rule covers the whole path, but only responses the runtime marks as
 `Cache-Control: public` are stored. Those are successful (`200`) anonymous
 reads of relations and public RPC calls in the default schema, using the default JSON
-representation: no `Range`, `Range-Unit`, `Prefer`, `Cookie` or other-schema
-`Accept-Profile` header, and an `Accept` of `application/json`, `text/plain` or
-`*/*`. Every other response stays `no-store`. Signed-in and server-key requests
-always bypass the edge cache, because they carry `Authorization`.
+representation. Requests with `Range`, `Range-Unit`, `Prefer`, `Cookie` or
+`Authorization` bypass the cache. An explicit `Accept` must be
+`application/json` or `*/*`. The runtime only marks JSON from the default
+schema as public.
 
 A cached response is shared across origins, so with caching on, anonymous
 responses send `Access-Control-Allow-Origin: *` instead of varying on `Origin`.
 Any website can then read your public rows, which anyone could already fetch
 directly. Rate limits apply only to requests that reach the API.
 
-The cache key is the method, host, path and query string. A client that sends a
-representation header for a URL that is already cached gets the cached JSON
-instead. Page with `limit` and `offset` query parameters, and keep exact counts,
-CSV and other schemas on signed-in requests.
+The cache key includes the method, host, path, query string, `Accept` and
+`Accept-Profile`. Requests for CSV, ranges or exact counts reach the Data API
+and follow its normal authorization and response rules, including when the
+same URL already has a cached JSON response.
 
 Changes appear once the max age passes. To show them sooner, purge by tag. Each
 cached response is tagged `data-api` plus `data-api:SCHEMA.RELATION` for every
@@ -1348,6 +1408,41 @@ all. `server-key list` marks restricted slots, and request logs show
 `server_key_restricted`. To change a key's permissions, create a new key with
 the new flags and revoke the old slot.
 
+## Agent access through MCP
+
+Agents connected to [Gregale's MCP server](mcp.md) can read and change an
+API's data with the same row-level security as your users. It is off until
+the API's owner turns it on:
+
+```sh
+gregale data-api configure shop-data --mcp on
+gregale data-api configure shop-data --mcp on --mcp-subject user_123
+gregale data-api configure shop-data --mcp on --mcp-read-only
+gregale data-api configure shop-data --mcp off
+```
+
+Turning it on creates a server key in its own slot, `m`, and gives it to
+Gregale's API, which sends the agent's requests to your Data API with it.
+Everything a server key gets applies: RLS for `server`, the slot's
+permissions, usage caps and request logs (`server_key_slot: m`).
+
+- `--mcp-subject SUB` sends `X-Gregale-Subject`, so the agent acts as that
+  user and owner-only policies work. Without it the agent has no subject and
+  such policies return no rows.
+- `--mcp-read-only` refuses write tools in Gregale's API, before any request
+  reaches the Data API. Reads use `GET`, which PostgREST runs in a read-only
+  transaction, so read functions and `data-api insights` index advice still
+  work.
+- `--mcp off` removes Gregale's copy of the key and then the key itself.
+- `--mcp` works on the API's default scope only.
+
+The tools are `gregale_get_data_schema`, `gregale_query_data` and
+`gregale_call_data_function` for reads, and `gregale_insert_data`,
+`gregale_update_data`, `gregale_delete_data` and
+`gregale_call_data_write_function` for writes. A person approves every write
+before it runs, and updates and deletes need a filter. Queries default to 100
+rows and return at most 1000 rows and 1 MiB. Bodies are at most 256 KiB.
+
 ## Usage and monthly caps
 
 Each Data API reports its usage to Gregale: requests from signed-in users,
@@ -1379,7 +1474,9 @@ gregale data-api configure shop-data --monthly-caps off
 ```
 
 `requests` counts every admitted request this UTC month; `anonymous` counts
-only requests without a token. Once a cap is reached, the API answers
+only requests without a token. A request is admitted once its credential, rate
+budget, row security and concurrency checks pass: an invalid token, or a
+visitor over their rate limit, counts as rejected and never toward a cap. Once a cap is reached, the API answers
 `429 data_api_monthly_cap_reached` with the cap, its limit and the observed
 count, and `Retry-After` set to the start of the next UTC month. A reached
 anonymous cap refuses only anonymous requests, so signed-in users and server
@@ -1387,9 +1484,26 @@ keys keep working. Caps turn usage reporting on.
 
 Caps are enforced from totals the runtime learns every 15 seconds while it
 serves traffic, so several instances can each go slightly past a cap before
-they hear about it. `data-api diagnostics` counts requests refused by caps.
+they hear about it. A cap reached before the API parked stays reached when it
+wakes. Only the production deployment reports and counts: stages and preview
+environments of the app neither report usage nor learn production's totals.
+Those totals come from usage reports, so on a Gregale
+installation that does not accept runtime reports yet `--monthly-caps` is
+refused: a cap there could never be reached. `data-api diagnostics` counts
+requests refused by caps.
 Cap values are stored as app secrets and are not shown again; set them again
 to change them.
+
+## Shared request budgets
+
+Use `gregale data-api configure NAME --shared-budget requests=1000,window=60s,claim=tenant_id`
+to share a verified tenant's request credit across runtime replicas. Omit `claim`
+to use the verified subject instead. This optional mode uses atomic PostgreSQL
+admission through a dedicated workload-authenticated control-plane endpoint and
+fails closed before customer SQL if admission cannot be confirmed. Local burst
+protection remains enabled. It covers signed-in HTTP requests; anonymous reads,
+server keys, live reads and approximate monthly caps retain separate policies.
+See [shared-budget configuration and bounds](data-api/operations.md#shared-request-budgets).
 
 ## Live reads
 
@@ -1429,8 +1543,11 @@ Each read brings its own credential, checked like a REST request:
 - **A server key** stays within its [permissions](#restrict-what-a-server-key-can-do)
   and is refused on connections opened from a browser.
 
-Open reads check their credential again every hour, so a revoked key or a
-narrowed allowlist reaches them within the hour. Live connections count
+Anonymous and server-key reads renew their authorization every 30 seconds.
+Access reports resynchronize existing endpoints; a changed access fingerprint
+closes affected subscriptions before the proxy delivers another result. A
+delayed endpoint update remains bounded by credential renewal and route
+propagation. Signed-in reads also remain bounded by their JWT expiration. Live connections count
 against your realtime connection limits. If live queries are not yet
 available to your account, `enable` says so and changes nothing.
 
@@ -1472,7 +1589,7 @@ and server keys apply as for REST.
    ```ts
    import { createStorageClient } from '@gregale/data'
 
-   const files = createStorageClient({ url: 'https://shop-data.gregale.dev', accessToken: () => session.accessToken }).from('uploads')
+   const files = createStorageClient({ url: 'https://shop-data.gregale.app', accessToken: () => session.accessToken }).from('uploads')
    await files.upload(`${userId}/avatar.png`, file)            // a Blob brings its type
    const image = await (await files.download(`${userId}/avatar.png`)).blob()
    const { url } = await files.signedUrl(`${userId}/avatar.png`) // 60 seconds, no token, for <img src>
@@ -1502,14 +1619,21 @@ Each route asks PostgreSQL first, as the caller:
   policies still decide which files. Visitors cannot upload or remove files.
 - **Sizes.** Uploads need `Content-Length` and are at most 25 MiB by default
   (`--max-object-bytes`, up to 100 MiB). Files stream through the Data API,
-  four transfers at a time per instance, each within two minutes.
+  four transfers at a time per instance, each within two minutes. One
+  signed-in user or visitor holds at most two of them; another transfer
+  answers `429 storage_client_busy` with `Retry-After`, and a busy instance
+  `503 storage_busy`. Server keys share the instance's four.
+- **Removals.** A removal deletes the row first, then the file's bytes, so a
+  removal that fails leaves the file whole.
 - **Safe serving.** Downloads are served with `Content-Security-Policy:
   sandbox` and `nosniff`, so an uploaded page cannot run as your API's
   origin.
 - **Versions.** Each upload stores its bytes under a new `object_key` and
   replaces the previous version only once its row commits, so two uploads
   racing for one name never mix their bytes; a refused upload leaves the
-  existing file untouched. A row you insert yourself without `object_key`
+  existing file untouched. The replaced version's bytes are deleted after the
+  commit, including a version another upload committed while this one
+  streamed. A row you insert yourself without `object_key`
   names its bytes by `name`.
 - **Before the migration.** Until `storage_objects` exists with RLS, its
   guard trigger and `object_key`, storage routes answer
@@ -1583,6 +1707,42 @@ An event's `data` holds the change:
   stable: deduplicate side effects by them. Changes are published promptly
   after writes through the API; changes made elsewhere publish while the
   Data API is running, within 30 seconds.
+- **While the API is parked.** A parked Data API publishes nothing, so changes
+  that other apps, migrations or SQL jobs record while it is parked wait for
+  the next request to wake it. To bound that wait, add a drain schedule: a
+  platform cron that wakes the API and publishes what is waiting.
+
+  ```sh
+  gregale data-api hooks enable shop-data --drain-every 5m
+  ```
+
+  Intervals are minutes that divide an hour, hours that divide a day, or
+  `24h`. The cron counts against your plan's cron limits (the Free plan has
+  none) and each run is app time. `--drain-every off` removes it. The
+  schedule is stored before hooks turn on, so a plan that refuses it leaves
+  hooks as they were.
+- **Status.** `gregale data-api hooks status shop-data` shows the drain
+  schedule and the delivery the Data API last reported, without waking it:
+  waiting changes and when the oldest was recorded, rejected changes and the
+  latest code, whether publications keep failing, and when changes last
+  published. The API reports while it is awake, at most once a minute.
+- **Production only.** Only the app's production deployment publishes.
+  Stages and preview environments copy the table and its triggers but never
+  publish: their API stops relaying, and `hooks enable --scope` refuses any
+  scope but production.
+- **Platform requirement.** Publishing uses the Data API's workload identity.
+  On a Gregale installation that does not accept runtime reports yet,
+  `hooks enable` refuses and changes nothing.
+- **Backlog bound.** While 100,000 changes wait to publish, because nothing
+  publishes them (a stage, an installation without runtime reports) or
+  publishing keeps failing, new changes are not recorded, so the table cannot
+  fill your database. Changes past the bound are lost; `hooks status` warns
+  from 90,000 waiting, and reports when changes were last left out. To drop
+  what waits, run `SELECT gregale_hooks.discard_waiting();` with the migration
+  binding. Rejected changes do not count. Installations made by an earlier CLI
+  get the bound, the left-out note and `discard_waiting()` when you apply
+  `gregale data-api hooks export --upgrade` in a migration; it can be applied
+  more than once.
 - **Backfills.** `SET LOCAL gregale_hooks.skip = 'on';` in a migration's
   transaction records nothing for it.
 - **Failures.** An event the platform refuses, such as one that does not match
@@ -1590,7 +1750,8 @@ An event's `data` holds the change:
   `failed_at` and `failure_code` and does not hold back later events. Fix the
   cause, then run `SELECT gregale_hooks.retry_failed();` or
   `SELECT gregale_hooks.discard_failed();` with the migration binding.
-  Retried events publish after newer changes of the same rows.
+  Retried events take new identifiers (`data.sequence`) and publish after
+  newer changes of the same rows; each keeps its event `id` and time.
 - **Isolation.** The change event table is the Data API's: the REST API
   answers 404 for it, generated types leave it out, and its row-level security
   admits only the Data API's own relay.
@@ -1599,11 +1760,508 @@ An event's `data` holds the change:
   runtime is refused and its recorded changes stay in the table; a cloned
   environment that copied the setting publishes nothing.
 - **Turning it off.** `gregale_hooks.disable('api.orders')` stops recording a
-  table. `gregale data-api hooks disable shop-data` stops publishing; recorded
-  changes wait in the table.
+  table. `gregale data-api hooks disable shop-data` stops publishing and
+  removes the drain schedule; recorded changes wait in the table, and hooked
+  tables keep recording until the backlog bound. Unhook the tables too to stop
+  recording.
 - **Cost.** Each hooked write adds one row insert in its transaction. Events
   count toward your account's event limits like any publication. See
   [ADR 20261022121642](adr/20261022121642-data-api-change-hooks.md).
+
+### Send changes to a webhook
+
+To call a URL when data changes, without writing an app, point a table's
+changes at a webhook. Hook the table and enable change hooks first (steps 1
+and 2 above), then:
+
+```sh
+gregale data-api hooks subscribe shop-data api.orders update --changed status \
+  --webhook https://example.com/hooks/orders
+```
+
+Name the operations after the table (`insert`, `update`, `delete`; none means
+all). `--changed` limits updates to those that changed one of the columns;
+inserts and deletes are not affected. The first time a URL is used, Gregale
+creates a webhook on the Data API app for row changes only and prints its
+signing secret once; later commands with the same URL add a rule to that
+webhook (a rule for the same table replaces the old one). A webhook holds up
+to 16 rules, at most 8 KiB of JSON in all; split larger filters across
+webhooks.
+
+To send only some rows, add `--where COL=VALUE` (repeatable, up to 8
+columns). A change matches when every named column equals the value: the new
+row for inserts and updates, the old row for deletes. A value that reads as
+JSON (`5`, `true`, `null`, `"7"`) keeps its type and anything else is a
+string; numbers match by value, so `5` matches `5.0`.
+
+```sh
+gregale data-api hooks subscribe shop-data api.orders update --changed status \
+  --where status=paid --where region=eu --webhook https://example.com/hooks/paid
+```
+
+Check the receiver before real data changes with a test delivery. It sends a
+sample change that matches the webhook's rule (the first, or `--table` and
+`--op`), signed and logged like a real one and marked `"test": true`:
+
+```sh
+gregale data-api hooks test shop-data --webhook https://example.com/hooks/paid
+```
+
+```sh
+gregale data-api hooks actions shop-data          # what goes where
+gregale data-api hooks unsubscribe shop-data api.orders   # stop sending a table
+```
+
+Each matching change is one delivery of the `data_api.change` event, signed
+([verify it](webhook-receiver-verification.md)), retried and logged like
+every app webhook: `gregale webhook deliveries` shows them. The body is the
+change event, so deduplicate by `id`:
+
+```json
+{"id": "6c1f…", "type": "api.orders.updated", "time": "2026-11-29T10:00:00Z",
+ "data": {"schema": "api", "table": "orders", "op": "update", "key": {"id": 7},
+          "new": {"id": 7, "status": "paid"}, "old": {"id": 7, "status": "new"},
+          "changed": ["status"], "sequence": 1042, "txid": 88123}}
+```
+
+- **Same filters over the API.** Any webhook of the Data API app can select
+  the event: `"event_filter": ["data_api.change"]` with
+  `"data_change": {"rules": [{"table": "api.orders", "ops": ["update"],
+  "changed": ["status"], "when": {"status": "paid"}}]}`. `POST
+  /v1/apps/{slug}/webhooks/{id}/data-change-test` queues a test delivery.
+  The event and the rules go together, and a
+  webhook with an empty event filter (every standard event) never receives
+  row changes.
+- **Order and retries.** Deliveries are queued in the order changes publish;
+  each is retried on its own under the webhook's retry policy, so a receiver
+  can see them out of order after a failure. Use `data.sequence` to order
+  one row's changes.
+- **Backpressure.** If your account's webhook outbox is full, the change is
+  not lost: the Data API retries it, and changes recorded after it wait,
+  until receivers drain the backlog. A webhook that keeps failing fills the
+  outbox, so disable or fix it.
+- **Quota.** These webhooks belong to the Data API app and count toward your
+  plan's webhooks. See
+  [ADR 20261129210000](adr/20261129210000-data-api-change-webhook-actions.md)
+  and, for `--where` and test deliveries,
+  [ADR 20261130140000](adr/20261130140000-data-api-change-filters-search-tools.md).
+
+## Vector search
+
+Store your own embeddings and find the nearest rows under RLS. Enable pgvector
+on the database once, then add search to a table:
+
+```sh
+gregale postgres extensions enable shop-db vector
+gregale data-api search add api.docs --dimensions 1536
+```
+
+`postgres extensions enable` works on native PostgreSQL. On other databases,
+put `CREATE EXTENSION IF NOT EXISTS vector;` in a migration that runs before
+the search migration.
+
+`search add` writes the next numbered migration. The migration:
+
+- adds an `embedding vector(1536)` column (`--embedding NAME`) and an HNSW
+  index for cosine distance (`--distance l2|inner` for the others);
+- creates `api.match_docs(query_embedding, match_count)` (`--function NAME`).
+  It returns rows of `api.docs`, nearest first, and skips rows without an
+  embedding.
+
+The function runs as the caller, so RLS decides which rows match.
+`match_count` defaults to 10 and is capped at 100. It is published as an
+[RPC](#atomic-function-calls-rpc), so the release grants it to the API and
+the typed client gets a method:
+
+```ts
+const { data } = await db.rpc('match_docs', {
+  query_embedding: embedding,
+  match_count: 5,
+})
+```
+
+Compute embeddings with your model of choice when you write rows (set the
+`embedding` column) and for each query. A query embedding with the wrong
+number of dimensions is an error. If the database has no pgvector, the
+migration fails and names the command that enables it.
+
+### Let the Data API embed
+
+Name a model and the text columns, and the Data API computes embeddings for
+you through the app's AI integration:
+
+```sh
+gregale add ai --app shop-data
+gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body
+```
+
+The migration also:
+
+- queues every existing row for embedding, and queues a row again when it is
+  inserted without an embedding or when a source column changes;
+- lets `match_docs` take query text: `match_docs(query, query_embedding,
+  match_count)`.
+
+The table needs a primary key. `--embed-with` has no default. Dimensions come
+from the model for `text-embedding-3-small` and `text-embedding-ada-002`
+(1536) and `text-embedding-004` (768); pass `--dimensions` for other models.
+
+Search with text, and the Data API embeds the query before it runs the
+function:
+
+```ts
+const { data } = await db.rpc('match_docs', { query: 'refund policy', match_count: 5 })
+```
+
+The source columns are joined with blank lines and embedded together. The
+runtime embeds while the API is awake, at most 600 rows a minute, and borrows
+only free database slots, so client requests come first.
+
+A parked API embeds nothing until something wakes it. To keep embedding rows
+that other writers add while it is parked, give it a drain schedule:
+
+```sh
+gregale data-api search drain shop-data --every 10m
+gregale data-api search drain shop-data --every off
+```
+
+(`search add ... --drain-every 10m --app shop-data` sets it when it writes the
+migration.) Each wake embeds for up to 45 seconds at the same rate. Wakes are
+billed run time and use one of the app's crons, so Free, which has none,
+embeds only while the API is awake. [Change hooks](#change-hooks) use the same
+schedule: one cron wakes the API for both. Embedding calls are
+AI usage on the app's AI integration (tagged `feature=data-api-index` and
+`feature=data-api-search`). Without an AI integration the API still serves,
+rows stay queued, and text queries answer 503.
+
+A row that fails 8 times is marked failed and kept. Fix the cause (usually the
+model name or the AI integration), then queue failed rows again in a
+migration:
+
+```sql
+SELECT gregale_embed.retry_failed();
+```
+
+See progress without waking the API (needs usage reporting,
+`gregale data-api configure shop-data --usage-reporting on`):
+
+```sh
+gregale data-api search status shop-data
+```
+
+It shows per table the rows waiting, the rows failed and the last failure
+code, as the API last reported them (at most once a minute). As the database
+owner you can also read the queue in SQL:
+
+```sql
+SELECT relation_name, count(*) FILTER (WHERE failed_at IS NULL) AS waiting,
+       count(*) FILTER (WHERE failed_at IS NOT NULL) AS failed
+FROM api.gregale_embed_jobs GROUP BY relation_name;
+```
+
+### Full-text search
+
+Keyword search needs no pgvector. Name the columns, most important first:
+
+```sh
+gregale data-api search add api.docs --text title,body
+```
+
+The migration adds a generated `search_text` column (`--text-column NAME`)
+that PostgreSQL keeps up to date on every write, a GIN index, and
+`api.search_docs(query, match_count)`. Matches in the first column rank above
+the second, and so on (weights A, B, C, then D). The function runs as the
+caller, so RLS decides which rows match, and returns at most 100 rows:
+
+```ts
+const { data } = await db.rpc('search_docs', { query: '"refund policy" -draft', match_count: 10 })
+```
+
+Queries use web-search syntax: words match in any order, `"quoted phrases"`
+match in order, `or` matches either side and `-word` excludes rows with that
+word. Words are stemmed in English, so `refund` finds `refunds`; pass
+`--language simple` for no stemming or another PostgreSQL configuration such
+as `german`. Adding the column rewrites the table once, so apply the migration
+to a large table in a quiet window. Running `search add --text` again with
+other columns replaces the generated column.
+
+### Hybrid search
+
+Keywords find exact names and codes; embeddings find the same meaning in other
+words. Hybrid search ranks by both. On a table the Data API embeds, add
+`--text` and `--hybrid`:
+
+```sh
+gregale data-api search add api.docs --embed-with text-embedding-3-small \
+  --source title,body --text title,body --hybrid
+```
+
+Besides `match_docs` and `search_docs`, the migration writes
+`api.hybrid_search_docs(query, match_count)`. The Data API embeds the query
+as it does for `match_docs`; each ranking offers its best candidates through
+its index, and rows that rank well in either, and best in both, come first
+(reciprocal rank fusion). Rerunning the command on a table that already has
+embeddings is safe.
+
+```ts
+const { data } = await db.rpc('hybrid_search_docs', { query: 'how long do refunds take', match_count: 5 })
+```
+
+Hybrid search answers only through the Data API, because the query vector
+comes from it.
+
+### Compare rankings and see what search costs
+
+To see which ranking answers a query best, run it through all three side by
+side:
+
+```sh
+gregale data-api search test shop-data api.docs "how long do refunds take"
+gregale data-api search test shop-data api.docs "refund" --show id,title --limit 10
+```
+
+It calls `search_docs`, `match_docs` and `hybrid_search_docs` through the
+[MCP data tools](#agent-access-through-mcp), so turn them on first
+(`gregale data-api configure shop-data --mcp on --mcp-read-only`). Results are
+what the MCP subject can see under RLS; add `--mcp-subject USER` to search as
+a user. A ranking the table does not have shows as not set up. Vectors and
+tsvectors are never printed. The vector and hybrid queries are embedded, so
+they count as AI usage.
+
+Every embedding call, indexing rows and embedding queries alike, is tagged
+with its table, so you can see where AI spend goes:
+
+```sh
+gregale data-api search costs shop-data            # last 7 days (UTC)
+gregale data-api search costs shop-data --days 30
+```
+
+It sums the usage of the app's AI integrations by the `data_api_table` tag:
+calls, input tokens and cost per table. Runtimes deployed before this release
+do not tag their calls; `gregale data-api deploy` upgrades it. See
+[ADR 20261130140000](adr/20261130140000-data-api-change-filters-search-tools.md).
+
+## Row history
+
+Keep a record of who changed which columns of a row, and when: for support
+("what was this order's address before?") and audits. Add it per table:
+
+```sh
+gregale data-api history add api.orders
+gregale data-api history add api.users --exclude password_hash --keep 365d
+gregale data-api deploy shop-data
+```
+
+From then on every insert, update and delete is recorded in the same
+transaction. Read a row's history, newest first:
+
+```ts
+const { data } = await db.rpc('history_orders', { row_key: { id: 42 }, max_entries: 20 })
+// [{ op: 'update', changed: ['status'], old_values: { status: 'paid' }, new_values: { status: 'shipped' },
+//    actor_access: 'user', actor_sub: 'user_123', request_id: '…', changed_at: '…' }, …]
+```
+
+```sh
+gregale data-api history show shop-data api.orders id=42
+```
+
+- **What is kept.** Inserts keep the new row, deletes the old row, updates
+  only the columns that changed (old and new values). Vector and tsvector
+  columns and `--exclude` columns are never recorded; an update that changes
+  only those writes nothing. An entry over 64 KiB keeps the changed column
+  names without values.
+- **Who.** Each entry names the actor: a user's `sub`, a server key
+  (`server`), a scheduled job (`cron` and the job's name), or `sql` with the
+  database user for changes made outside the API, plus the API request id to
+  find in the logs.
+- **Who can read it.** Whoever can read the row now, under its own
+  policies, can read its history; nobody else, through the API or SQL. A
+  deleted row's history is readable only by server keys and scheduled jobs.
+  `max_entries` (up to 200) and `before_id` page through long histories.
+- **Retention.** `--keep 90d` deletes entries older than 90 days as the table
+  is written (a batch now and then); without it entries are kept. Rerun
+  `history add` to change `--exclude` or `--keep`.
+- `history show` reads through the [MCP data tools](#agent-access-through-mcp)
+  as their subject, so turn them on first
+  (`gregale data-api configure shop-data --mcp on --mcp-read-only`).
+  The table needs a primary key.
+
+### Restore from history
+
+Undo a bad change from a row's history. Each entry in `history show` has a
+`#number`:
+
+```sh
+gregale data-api history restore shop-data 42            # dry run: shows the change
+gregale data-api history restore shop-data 42 --yes      # undo entry 42
+gregale data-api history restore shop-data 42 --as-of --yes   # the whole row as it was right after 42
+gregale data-api history restore shop-data --job cleanup --yes   # undo the job's latest run
+gregale data-api history restore shop-data --request 4f0c… --yes # undo one request
+```
+
+```ts
+await db.rpc('history_restore', { entry_id: 42, dry_run: true })
+await db.rpc('history_undo_request', { job: 'cleanup' })
+// { applied: true, refused: false, steps: [{ entry_id, table, row_key, action: 'insert', before, after, conflicts: [] }] }
+```
+
+- **What it puts back.** Undoing an update writes the old values of the
+  columns it changed; undoing a delete inserts the row again; undoing an
+  insert deletes the row. `--as-of` rebuilds the whole row from every later
+  entry, and fails when retention or a 64 KiB entry left a gap. Excluded and
+  generated columns are never written, so a re-inserted row has its
+  excluded columns empty (or their defaults).
+- **Conflicts.** When a later change touched the same columns (or a deleted
+  row exists again), the restore is refused and nothing changes; `--force`
+  overwrites. Undoing a request or job run applies its changes newest first
+  in one transaction: all of them or none.
+- **Who may restore.** It runs as the caller, so it needs the same rights
+  the change itself would: policies decide which rows it may update, insert
+  or delete, and the caller must be able to read the entry (a deleted row's
+  entries: server keys and jobs). The CLI runs through the MCP data tools as
+  their subject, with writes on (`--mcp on` without `--mcp-read-only`);
+  agents use `gregale_restore_data_history`, which a person approves. A dry
+  run applies the change and rolls it back, so it needs the same writes and
+  approval.
+- **It is a change too.** A restore is recorded like any other change, with
+  its actor and `restored_from` naming the entry it put back, so it can be
+  undone the same way.
+
+See [ADR 20261130180000](adr/20261130180000-data-api-row-history.md).
+
+## Query insights
+
+`gregale data-api insights NAME` ranks the API's query shapes by the time they
+spend in the database and says which ones lack an index:
+
+```sh
+gregale data-api insights shop-data                    # last 24h, by total database time
+gregale data-api insights shop-data --sort p95 --since 1h
+gregale data-api insights shop-data --compare-deploy   # change since the deployment before the live one
+gregale data-api insights shop-data --write-migration 3f2a9c1b04de
+```
+
+- **Shapes, not queries.** It reads the request log's
+  [query shapes](#observe-redacted-query-shapes): the operation, the filtered
+  and ordered columns and their operators, never values. They are on for new
+  Data APIs; older ones need `gregale data-api configure NAME --query-shapes on`,
+  which the command suggests when it sees unshaped requests. Records whose
+  shape does not hash to its id are dropped.
+- **Database time.** Each shape shows its requests, errors, the database
+  transaction's p95 (pool wait and SQL) beside the overall p95, and the total
+  database time in the window. The default order, total time, puts the shapes
+  that cost the most first: a 5 ms query run 100,000 times outranks a 900 ms
+  one run twice. `--sort p95` finds the slowest calls instead.
+- **Index advice from the live indexes.** For shapes whose p95 is at least
+  `--min-ms` (20 ms), the runtime lists its tables' real indexes (through the
+  API's MCP data tools, so they must be on: `--mcp on --mcp-read-only` is
+  enough) and the command advises a B-tree on the equality columns, then one
+  range column or the ORDER BY columns; containment filters (`cs`, `cd`, `ov`)
+  get a GIN index. A shape an existing non-partial index leads with is
+  reported as served by it. Tables under about 1,000 rows get no advice, and
+  `like`/full-text filters point to `gregale data-api search add --text`.
+- **Write it as a migration.** `--write-migration SHAPE` (an id prefix from the
+  list) writes `migrations/sql/NNNN_index_<schema>_<table>.sql` with
+  `CREATE INDEX IF NOT EXISTS`. It runs in the normal migration transaction,
+  so it is not `CONCURRENTLY`: building it blocks writes to the table (not
+  reads) until it finishes. Tables of 1 GiB or more carry a warning to ship it
+  in a quiet hour. Apply it with `gregale data-api deploy NAME`.
+- **Compare with the last deploy.** `--compare-deploy` reads the live
+  deployment's and the previous one's retained logs and shows each shape's
+  p95 change, or that it is new.
+- **Slow-query alert.** `--alert-over 500ms --alert-channel ops` makes the
+  runtime log a `data_api_slow_query` line for every request whose database
+  transaction takes at least 500 ms, and adds one log-search alert rule
+  (`data-api-slow-queries`) that notifies the channels when `--alert-count`
+  (5) of them land in `--alert-window` (15m). It counts slow requests; it is
+  not a p95 alert. `--alert-off` removes both. Both restart the Data API fresh
+  unless `--no-restart`.
+
+Agents use `gregale_get_data_insights`. These are bounded retained-log
+samples, like `diagnostics`, not complete traffic counts. See
+[ADR 20261130200000](adr/20261130200000-data-api-query-insights.md).
+
+## Scheduled jobs
+
+Run database work on a schedule, such as deleting expired sessions every
+night or rolling up yesterday's orders, without another app. A job calls one
+function your API exposes, with fixed arguments:
+
+1. Write the function in a migration, in an exposed schema, with a policy
+   that lets jobs do the work:
+
+   ```sql
+   create policy jobs_clean_sessions on api.sessions for all
+     using (current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access' = 'cron');
+
+   create function api.delete_expired_sessions(days int default 30)
+   returns int language sql as $$
+     with gone as (
+       delete from api.sessions where expires_at < now() - make_interval(days => days) returning 1
+     ) select count(*)::int from gone
+   $$;
+   comment on function api.delete_expired_sessions(int) is '@gregale:rpc';
+   ```
+
+2. Schedule it, try it, and check its runs:
+
+   ```sh
+   gregale data-api cron add shop-data cleanup --call api.delete_expired_sessions \
+     --schedule "0 3 * * *" --args '{"days":30}' --alert ops-email
+   gregale data-api cron run shop-data cleanup    # now, and wait for the outcome
+   gregale data-api cron runs shop-data cleanup   # outcome, duration, error
+   gregale data-api cron list shop-data
+   gregale data-api cron remove shop-data cleanup
+   ```
+
+- **Who the job is.** A job is not the owner. It runs as the API's login role
+  with the claims `gregale_access = 'cron'` and `gregale_cron_job = 'cleanup'`,
+  and with `sub` only when you add `--as USER`. Policies written for users
+  match nothing for a job without `--as`, so give jobs their own policy on
+  the claim, as above. The function must be an API RPC (`@gregale:rpc`, not
+  `security definer`), like any function the API calls.
+- **Schedules.** `--schedule` takes 5 cron fields; `--timezone` an IANA name
+  (default UTC). Each job is one cron on the Data API app, so it counts toward
+  your plan's crons (the Free plan has none), skips a run while the previous
+  one is still going, and wakes a parked API.
+- **One call, within the request deadline.** A job is one call of 15 seconds
+  at most. Batch long work (delete 10,000 rows per run) and run it more often.
+  The function's result is summarized in the API's log (`route: jobs`): an
+  array becomes its row count.
+- **Failures.** A run fails when the function raises or the API cannot run it
+  (no such job, or a function the API does not expose). `--alert CHANNEL`
+  (a notification channel's id or name, from `gregale alert channel create`) sends an
+  alert after `--alert-after N` failed runs in 24 hours (default 1); `--alert
+  off` removes it.
+- **Changing a job.** Rerun `cron add` with the same job name. The definition
+  is a sealed app secret (`DATA_API_JOB_<JOB>`), so the API restarts to read
+  it, or reads it on its next wake when parked. Jobs need a runtime from
+  this release; `gregale data-api deploy` upgrades it.
+
+See [ADR 20261130160000](adr/20261130160000-data-api-scheduled-jobs.md).
+
+## Counting rows
+
+Ask for the total with a read and the response's `Content-Range` carries it,
+for example `0-19/342` for the first 20 of 342 rows the caller can see:
+
+```ts
+const { data, count } = await db.from('orders').select('*', { count: 'exact' }).range(0, 19)
+```
+
+Over HTTP, send `Prefer: count=exact` (with `Range: 0-19` or `limit`).
+Browsers on allowed origins can read `Content-Range`.
+
+- `exact` counts every matching row under RLS. On large tables this scans
+  them all, and the [SQL deadline](#sql-deadlines-across-transaction-retries)
+  stops a count that runs too long.
+- `planned` uses PostgreSQL's estimate: instant, but approximate.
+- `estimated` counts exactly up to the server row cap (1,000) and estimates
+  beyond it. Use it for "page 3 of about 40".
+
+Counts and pages are separate reads, so concurrent writes can change the total
+between pages; use cursor pages (see the starter's `cursorPage`) for changing
+data.
 
 ## Aggregates
 
@@ -1630,16 +2288,22 @@ and leaves the SQL deadline in place.
 
 ## Single-app projects
 
-A Data API normally uses two apps: the API and a migration app whose release
-task applies your SQL. A single-app project runs both in one app, which fits
-plans with one deployed app:
+A new Data API is a single-app project: one app serves the API and its release
+task applies your SQL. Run `create` from the directory holding `migrations/`
+(or pass `--migrations DIR`):
 
 ```sh
 gregale data-api create shop-data --database shop-db \
   --issuer https://identity.example.com/ \
   --jwks-url https://identity.example.com/.well-known/jwks.json \
-  --audience shop --migrations migrations
+  --audience shop
 ```
+
+Without a `migrations/` directory, `create` still attaches the migration
+connection and deploys the runtime alone; ship migrations later with
+`data-api deploy`. `--separate-migrations` keeps the two-app layout, where a
+separate migration app applies the SQL; coordinated refresh needs it.
+`--read-only` APIs never get a migration connection.
 
 The app holds two bindings to the same database:
 
@@ -1757,17 +2421,17 @@ plain dictionaries.
 ## Refresh after a migration
 
 ```sh
-gregale data-api refresh notes-data --wait --timeout 5m
+gregale data-api advanced refresh notes-data --wait --timeout 5m
 gregale data-api types notes-data --output src/database.types.ts
 # Run your application's TypeScript checks before deploying the new client.
 ```
 
 Refresh requests the existing fresh app restart, which rebuilds the schema
 cache. It may interrupt in-flight requests. With `--wait`, success requires the
-accepted restart to complete and the Data API's public HTTPS `/healthz` to return
-`{"ready":true}`. The CLI uses the app's canonical URL, falling back to its
-platform URL, and sends no account credentials to the health endpoint. Your
-ingress settings must allow the CLI to reach it.
+accepted restart to complete and the Data API's public HTTPS
+`/__gregale/ready` to return `{"ready":true}`. The CLI uses the app's canonical
+URL when available and sends no account credentials to the readiness endpoint.
+Your ingress settings must allow the CLI to reach it.
 
 One deadline covers app lookup, restart admission, completion and readiness.
 It defaults to five minutes; `--timeout` accepts a positive duration up to one
@@ -2083,9 +2747,10 @@ problem responses and `X-Request-Id`. Database errors retain PostgREST's error
 format. RPC routes advertise POST only. Refresh the running app after migrations
 to update this contract, as with generated types and the serving fingerprint.
 
-Authenticated `/openapi.json` describes the generated API; `/healthz` reports
-engine readiness. Browser origins must be explicitly allowed. The service
-rejects missing, expired, wrong-audience and invalid tokens with HTTP 401.
+Authenticated `/openapi.json` describes the generated API.
+`/__gregale/ready` reports engine readiness. Browser origins must be explicitly
+allowed. The service rejects missing, expired, wrong-audience and invalid
+tokens with HTTP 401.
 
 V1 bounds each instance to two database connections, 1,000 returned rows,
 1 MiB request bodies, 16 MiB normal REST/RPC response bodies and a 15-second
@@ -2337,7 +3002,7 @@ RLS-filtered rows and exact count. Allowed origins can read `Content-Range` and
 `Preference-Applied`; an expired JWT returns a readable 401. A blocked origin
 produces status 0, which browsers also use for network failures. CORS governs
 browser access; JWT verification and database RLS enforce authorization.
-`/healthz` requires no application token and returns no application data.
+`/__gregale/ready` requires no application token and returns no application data.
 
 Run `make data-api-browser-acceptance` with `DATA_API_CHROMIUM_BIN` pointing to
 Chromium, plus the disposable PostgreSQL URL and pinned PostgREST executable
@@ -2888,8 +3553,8 @@ when grants are missing; use `--apply` to complete grant setup.
 The runtime's authenticated `GET /__gregale/schema` returns only
 `{"ready":true,"version":1,"fingerprint":"<64 lowercase hex characters>"}`.
 It uses the same application JWT verification as data requests and requires
-PostgREST readiness. Responses are not cached. `/healthz` remains an
-unauthenticated readiness probe and exposes no fingerprint or schema details.
+PostgREST readiness. Responses are not cached. The unauthenticated
+`/__gregale/ready` probe exposes no fingerprint or schema details.
 
 The fingerprint uses the same normalized catalog as type generation and is
 captured once at runtime startup, alongside the RPC allowlist. It is never
@@ -2959,7 +3624,7 @@ import { createDataClient } from '@gregale/data'
 import { schemaFingerprint, type Database } from './database.types.js'
 
 const db = createDataClient<Database>({
-  url: 'https://my-data.gregale.dev',
+  url: 'https://my-data.gregale.app',
   accessToken: () => session.getAccessToken(),
   expectedSchemaFingerprint: schemaFingerprint,
 }).schema('api')
@@ -3001,7 +3666,7 @@ Exact matching remains the default. To allow a selected older client contract,
 compare its saved snapshot against the intended serving snapshot:
 
 ```sh
-gregale data-api diff --baseline old-schema.json --current new-schema.json \
+gregale data-api advanced diff --baseline old-schema.json --current new-schema.json \
   --accept-contract accepted-contracts.json
 ```
 
@@ -3080,7 +3745,7 @@ capture IDs without replacing fetch:
 
 ```ts
 const db = createDataClient<Database>({
-  url: 'https://my-data.gregale.dev',
+  url: 'https://my-data.gregale.app',
   accessToken: () => session.getAccessToken(),
   onResponse: ({ requestId, status, durationMs }) => {
     console.info({ requestId, status, durationMs })
@@ -3126,8 +3791,8 @@ After applying migrations to a candidate database, compare its Data API app with
 that baseline before promoting the application change:
 
 ```sh
-gregale data-api diff notes-data --baseline schema.json
-gregale --json data-api diff notes-data --baseline schema.json --check
+gregale data-api advanced diff notes-data --baseline schema.json
+gregale --json data-api advanced diff notes-data --baseline schema.json --check
 ```
 
 Diff inspects the current database with a bounded, owner-authenticated private
@@ -3174,7 +3839,7 @@ intentional break. First obtain the candidate contract and JSON report:
 
 ```sh
 gregale data-api types notes-data --snapshot --output candidate.json
-gregale --json data-api diff --baseline schema.json --current candidate.json
+gregale --json data-api advanced diff --baseline schema.json --current candidate.json
 ```
 
 Create a reviewed `compatibility-approval.json` using the report's exact
@@ -3199,7 +3864,7 @@ to accept, with a rationale for each:
 Commit the approval alongside the baseline and migration, then check the candidate:
 
 ```sh
-gregale --json data-api diff --baseline schema.json --current candidate.json \
+gregale --json data-api advanced diff --baseline schema.json --current candidate.json \
   --check-compatible --approval compatibility-approval.json
 gregale data-api serve --once --baseline schema.json --check-breaking \
   --approval compatibility-approval.json
@@ -3436,7 +4101,7 @@ npm ci --prefix data-api-runtime
 node data-api-runtime/refresh.mjs install YOUR_BINDING_LOGIN_ROLE
 # Deploy the current runtime to every instance using this binding first.
 gregale env set --app notes-data DATA_API_COORDINATED_REFRESH=1
-gregale data-api refresh notes-data --wait
+gregale data-api advanced refresh notes-data --wait
 gregale data-api types notes-data --snapshot --output schema.before.json
 ```
 
@@ -3612,10 +4277,10 @@ data. JWT payload decoding checks distinct subjects locally; the hosted runtime
 verifies signatures, issuer, audience and token validity.
 
 ```sh
-gregale data-api replay notes-data \
+gregale data-api advanced replay notes-data \
   --collection data-api.requests.json \
   --identities data-api.identities.json --scenario notes-rls
-gregale --json data-api replay notes-data \
+gregale --json data-api advanced replay notes-data \
   --collection data-api.requests.json --identities data-api.identities.json
 ```
 
@@ -3693,7 +4358,7 @@ Use `data-api check` to compare a committed contract baseline and TypeScript
 file with the current database in one read-only check:
 
 ```sh
-gregale --json data-api check notes-data \
+gregale --json data-api advanced check notes-data \
   --baseline schema.json --types client/src/database.types.ts
 ```
 
@@ -3728,7 +4393,7 @@ For an offline check, export the candidate snapshot once and omit the app name:
 
 ```sh
 gregale data-api types notes-data --snapshot --output candidate.json
-gregale --json data-api check --current candidate.json \
+gregale --json data-api advanced check --current candidate.json \
   --baseline schema.json --types client/src/database.types.ts
 ```
 
@@ -3741,7 +4406,7 @@ its candidate from project migrations before running the offline check:
 ```sh
 gregale data-api serve --port 0 --once --output .gregale/ci-database.types.ts
 # dev writes disposable CI types and its current contract outside the baseline.
-gregale --json data-api check --current .gregale/data-api-contract.json \
+gregale --json data-api advanced check --current .gregale/data-api-contract.json \
   --baseline schema.json --types client/src/database.types.ts
 ```
 
@@ -3767,13 +4432,28 @@ JWT. The default recent window is 15 minutes; one 30-second deadline covers the
 report (`--timeout` accepts up to one hour). Individual public probes have a
 five-second deadline. Probing may wake a parked app through normal routing.
 
-`/livez` returns `200 {"version":1,"live":true}` when the gateway can handle the
-request. It performs no engine, JWT or database work. `/healthz` retains engine
-SQL readiness and returns HTTP 200 or 503 with `ready`, `live`, `version: 1`,
-safe `checks` and an `admission` snapshot. Both bypass request admission and use
-`Cache-Control: no-store`. Liveness does not prove startup completion or database
-availability; startup failures and engine exit still stop the production runtime.
-Keep deployment health checks on `/healthz`.
+`/livez` returns `200 {"version":1,"live":true}` when the runtime process can
+handle the request. It performs no engine, JWT or database work. The CLI reads
+engine and SQL readiness from `/__gregale/ready`, which returns HTTP 200 or 503
+with `ready`, `live`, `version: 1`, safe `checks` and an `admission` snapshot.
+These probes bypass request admission and use `Cache-Control: no-store`.
+Use `/healthz` for deployment health checks. On public ingress the edge can
+answer that path from instance state. The CLI tries `/healthz` when an older
+runtime returns 404 on `/__gregale/ready`. If the edge answers the fallback,
+run `gregale data-api deploy NAME` to add the runtime readiness endpoint.
+
+A ready runtime observation is reused for up to 5 seconds, so polling a healthy API
+reaches the database at most once per interval; concurrent checks share one run.
+An unready answer is never reused, and an engine restart, schema reload, snapshot
+or restore forgets the cached answer, so readiness never describes an engine that
+is gone. `gregale data-api serve` checks every time.
+
+`data-api deploy` and dashboard setup use `/healthz` for startup readiness and
+`/livez` as the platform's liveness probe (Hobby and above): `/healthz` reports
+SQL readiness, which a saturated pool or a short database outage fails while the
+runtime is healthy, and three failed liveness probes restart the instance. Existing
+deployments switch on their next deploy. See
+[ADR 20261109160000](adr/20261109160000-data-api-health-cache-and-liveness.md).
 
 The observations have deliberately separate meanings:
 
@@ -4198,7 +4878,7 @@ paths. Keep a customer-owned dependency manifest alongside your migrations:
 ```
 
 ```sh
-gregale --json data-api diff --baseline before.json --current after.json \
+gregale --json data-api advanced diff --baseline before.json --current after.json \
   --dependencies data-api.dependencies.json --check
 ```
 
@@ -4224,7 +4904,7 @@ validation, so a misspelled field cannot silently disappear from the impact repo
 Run a migration rehearsal from your project directory:
 
 ```sh
-gregale --json data-api migration preview --baseline schema.json \
+gregale --json data-api advanced migration preview --baseline schema.json \
   --dependencies data-api.dependencies.json --replay data-api.requests.json \
   > migration-preview.json
 ```
@@ -4278,7 +4958,7 @@ Add `--from-version N` to build the selected older schema before applying the
 pending migrations:
 
 ```sh
-gregale --json data-api migration preview --baseline schema-v10.json \
+gregale --json data-api advanced migration preview --baseline schema-v10.json \
   --from-version 10 --fixture testdata/pre-upgrade.sql \
   --data-check testdata/post-upgrade.json --replay data-api.requests.json \
   > upgrade-preview.json
@@ -4360,7 +5040,7 @@ allowlisted slice of a PostgreSQL database. Supply the connection through an
 environment variable, as you would other database bindings:
 
 ```sh
-gregale --json data-api fixture build --config fixture-policy.json \
+gregale --json data-api advanced fixture build --config fixture-policy.json \
   --database-url-env DATA_API_FIXTURE_DATABASE_URL \
   --api-role gregale_data_api --output fixtures/before-upgrade
 ```
@@ -4468,7 +5148,7 @@ review them before sharing. A failed build preserves existing output directories
 Use the package directly in an upgrade rehearsal:
 
 ```sh
-gregale --json data-api migration preview --from-version 10 \
+gregale --json data-api advanced migration preview --from-version 10 \
   --baseline fixtures/before-upgrade/contract.json \
   --fixture fixtures/before-upgrade/fixture.sql \
   --data-check fixtures/before-upgrade/data-checks.json \
@@ -4490,10 +5170,10 @@ data or a SQL fixture; writes, RPC calls and unresolved capture variables are
 skipped. A report passes only when at least one read is planned and none fail.
 
 ```sh
-gregale --json data-api explain --collection data-api.requests.json \
+gregale --json data-api advanced explain --collection data-api.requests.json \
   --fixture fixtures/before-upgrade/fixture.sql > plans-before.json
 # Add a reviewed index migration, then compare the same workload and fixture.
-gregale --json data-api explain --collection data-api.requests.json \
+gregale --json data-api advanced explain --collection data-api.requests.json \
   --fixture fixtures/before-upgrade/fixture.sql \
   --baseline plans-before.json > plans-after.json
 ```
@@ -4521,7 +5201,7 @@ Use the same deterministic fixture and saved collection for the approved baselin
 and candidate migrations. Checked runs require a baseline and an explicit budget:
 
 ```sh
-gregale --json data-api explain --collection data-api.requests.json \
+gregale --json data-api advanced explain --collection data-api.requests.json \
   --fixture fixtures/before-upgrade/fixture.sql --baseline plans-before.json \
   --check --budget budgets.json > plans-candidate.json
 ```
@@ -4572,7 +5252,7 @@ project's required authorization checks through the local API. No hosted databas
 or credentials are used, and types, contracts and input manifests stay unchanged.
 
 ```sh
-gregale --json data-api verify --checks data-checks.json \
+gregale --json data-api advanced verify --checks data-checks.json \
   --fixture fixtures/current.sql > verification.json
 ```
 
@@ -4644,7 +5324,7 @@ Use `data-api verify init` offline with a saved schema contract and development
 config. Choose a new output directory; existing files are never replaced:
 
 ```sh
-gregale data-api verify init --schema .gregale/data-api-contract.json \
+gregale data-api advanced verify init --schema .gregale/data-api-contract.json \
   --config data-api.dev.json --output verification --plans plans-before.json
 ```
 
@@ -4678,7 +5358,7 @@ application-specific assertions provide stronger migration coverage.
 offline. It does not run checks or infer what a named check proves:
 
 ```sh
-gregale --json data-api verify coverage --schema schema.json \
+gregale --json data-api advanced verify coverage --schema schema.json \
   --policy coverage-policy.json --verification verified.json \
   --plans checked-plans.json --baseline-schema previous-schema.json --check
 ```
@@ -4736,7 +5416,7 @@ is a review guide, not this policy or evidence of passing checks.
 query-budget enforcement and coverage validation in order, then emits one report:
 
 ```sh
-gregale --json data-api verify release --config data-api.release.json \
+gregale --json data-api advanced verify release --config data-api.release.json \
   > release-report.json
 ```
 
@@ -4792,7 +5472,7 @@ policy waivers and assertion semantics remain customer-controlled.
 reviewable client updates without editing application files:
 
 ```sh
-gregale --json data-api migration guide --baseline schema-before.json \
+gregale --json data-api advanced migration guide --baseline schema-before.json \
   --current schema-candidate.json --requests data-api.requests.json \
   --dependencies data-api.dependencies.json \
   --coverage-policy coverage-policy.json > migration-guide.json
@@ -4830,9 +5510,11 @@ Schema contracts and coverage policies retain their existing validation and boun
 
 ### Observe redacted query shapes
 
-Set runtime environment variable `DATA_API_QUERY_SHAPES=1` to opt in to structural
-query metadata in existing Data API request logs. Operation/query metadata is
-omitted unless enabled. It is attached only after authentication/contract checks for known
+`gregale data-api create` turns structural query metadata on for new Data APIs
+(`DATA_API_QUERY_SHAPES=1`); turn it on or off for an existing one with
+`gregale data-api configure NAME --query-shapes on|off`. Operation/query metadata is
+omitted unless enabled. [Query insights](#query-insights) ranks these shapes by
+database time and advises indexes. It is attached only after authentication/contract checks for known
 catalog relations or RPCs with simple identifiers and a serving schema fingerprint.
 Unknown paths, unsupported names, unauthenticated requests and oversized shapes
 retain their normal request log without operation/query metadata.
@@ -4884,7 +5566,7 @@ TypeScript arguments/results from the schema. Use the reusable transaction start
 for an editable tenant-scoped order/inventory example:
 
 ```sh
-gregale data-api transaction init --name place_order --output transactions/place-order
+gregale data-api advanced transaction init --name place_order --output transactions/place-order
 ```
 
 The parent directory must exist. Existing output directories are never replaced.
@@ -4932,7 +5614,7 @@ Use the opt-in v2 package for new operations that need bounded replay and
 read-only recovery:
 
 ```sh
-gregale data-api transaction init --name place_order --contract v2 --output transactions/place-order-v2
+gregale data-api advanced transaction init --name place_order --contract v2 --output transactions/place-order-v2
 ```
 
 It generates `api.place_order_v2`, `api.read_place_order_receipt_v2`, separate
@@ -5489,7 +6171,7 @@ excluding response data, fixture values and credentials.
 Run the same manifest in CI against a disposable migrated database:
 
 ```sh
-gregale data-api verify --directory . \
+gregale data-api advanced verify --directory . \
   --access-checks data-api.access.json --fixture fixture.sql --json
 ```
 
@@ -5541,7 +6223,7 @@ Set `status` to `reviewed`, seed the named synthetic rows in `fixture.sql`, then
 run:
 
 ```sh
-gregale data-api verify --directory . \
+gregale data-api advanced verify --directory . \
   --access-checks data-api.mutations.json --fixture fixture.sql --json
 ```
 
@@ -5614,7 +6296,7 @@ permissions until token expiry.
 Run the reviewed scaffold with your synthetic seed or an explicit SQL fixture:
 
 ```sh
-gregale data-api verify --directory . \
+gregale data-api advanced verify --directory . \
   --access-checks data-api.lifecycle.json --fixture fixture.sql --json
 ```
 

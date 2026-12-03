@@ -25,6 +25,9 @@ func Policy(err error, fallback *api.Problem) *api.Problem {
 	if errors.Is(err, state.ErrReleaseEventHandlerCheckRequired) {
 		return api.NewProblem(http.StatusConflict, api.CodeReleaseEventHandlerCheckRequired, "Event handler check required", err.Error())
 	}
+	if errors.Is(err, state.ErrProjectReleaseRollbackRequired) {
+		return api.ErrProjectReleaseRollbackRequired()
+	}
 	var binding *state.TrafficPolicyBindingError
 	if errors.As(err, &binding) {
 		return AppBinding(err, fallback)

@@ -148,7 +148,7 @@ func (s *PgStore) CreateEventReplayBackfill(ctx context.Context, accountID strin
 		earliest = earliestRow
 	}
 	cutoff := eventReplayBackfillCutoff(query.Until, now)
-	recipient, err := json.Marshal(PublishedEventRecipient{AcknowledgmentLeaseSeconds: sub.AcknowledgmentLeaseSeconds, SchemaVersions: append([]string(nil), sub.SchemaVersions...), ID: sub.ID, AccountID: sub.AccountID, AppID: sub.AppID, Source: sub.Source, Type: sub.Type, Filter: sub.Filter, DeliveryAgeOverride: query.AllowExpired, WorkSnapshotCaptured: true, RoutingRetryPolicy: cloneEventRoutingRetryPolicy(sub.RoutingRetryPolicy)})
+	recipient, err := json.Marshal(PublishedEventRecipient{AcknowledgmentLeaseSeconds: sub.AcknowledgmentLeaseSeconds, SchemaVersions: append([]string(nil), sub.SchemaVersions...), ID: sub.ID, AccountID: sub.AccountID, AppID: sub.AppID, Source: sub.Source, Type: sub.Type, Filter: sub.Filter, DeploymentScope: sub.DeploymentScope, EnvironmentID: sub.EnvironmentID, DeliveryAgeOverride: query.AllowExpired, WorkSnapshotCaptured: true, RoutingRetryPolicy: cloneEventRoutingRetryPolicy(sub.RoutingRetryPolicy)})
 	if err != nil {
 		return api.EventReplayBackfillJobResponse{}, err
 	}
@@ -301,7 +301,7 @@ func scanEventReplayBackfillPage(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 	}
 	rows, err := q.EventReplayBackfillCandidates(ctx, tx, sqlc.EventReplayBackfillCandidatesParams{
 		SubscriptionID: target.ID, AppID: target.AppID, AccountID: job.AccountID,
-		FromAt: job.FromAt, CutoffAt: job.CutoffAt, CursorAt: job.CursorAt,
+		EnvironmentID: target.EnvironmentID, FromAt: job.FromAt, CutoffAt: job.CutoffAt, CursorAt: job.CursorAt,
 		CursorOutboxID: job.CursorOutboxID, PageLimit: int32(limit),
 	})
 	if err != nil {

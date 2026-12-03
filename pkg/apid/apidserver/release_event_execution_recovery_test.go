@@ -27,9 +27,7 @@ func TestReleaseEventExecutionRecoveryPostgres(t *testing.T) {
 	}
 	create := func(traffic int, watched bool) string {
 		t.Helper()
-		intent := &state.DeploymentEventSubscriptionConfig{MaxApp: 20, MaxAccount: 50,
-			Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: "invoice.paid", Filter: json.RawMessage(`{"data":{"amount":{"$gt":100}}}`)}},
-		}
+		intent := &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: "invoice.paid", Filter: json.RawMessage(`{"data":{"amount":{"$gt":100}}}`)}}}
 		if watched {
 			zero := 0
 			intent.EventExecutionWatch = &api.ReleaseEventExecutionWatchPolicy{MinEvents: 2, MaxFailedEvents: 10, OnBreach: "rollback", MaxTerminalFailedEvents: &zero}

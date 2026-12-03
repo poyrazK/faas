@@ -90,6 +90,14 @@ func (e *Engine) freezeRefusal(ctx context.Context, ins state.Instance, early bo
 	if app.Status != state.AppActive || !e.frozenTierAllows(app, ins.Mode, e.privateNetworkProjection(ctx, app).NetworkID) {
 		return "ineligible", nil
 	}
+	// A frozen VM leaves by destroy (parkFrozenLocked), and the next wake
+	// restores the deployment's snapshot. A managed cache's memory is its
+	// data, so it parks instead, which captures it (keepsMemoryAtPark).
+	// Freezing one emptied it on prod: SET, freeze, FrozenTTL park, wake,
+	// every key gone (redis hunt 2026-11-28).
+	if e.keepsMemoryAtPark(ctx, app.ID) {
+		return "managed_cache", nil
+	}
 	// An early freeze (ADR-20261021215353) stops timers before the idle
 	// timeout, which only between_requests workloads have agreed to.
 	if early && api.EffectivePause(app.Manifest.Pause, app.Type == state.AppTypeFunction) != api.PauseBetweenRequests {
@@ -148,6 +156,7 @@ func (e *Engine) freezeRefusal(ctx context.Context, ins state.Instance, early bo
 // snapshot the capture then refused, on every idle period: low-traffic
 // functions never froze (Hunt 12 H12-52).
 func (e *Engine) warmCapturePending(ctx context.Context, app state.App, ins state.Instance, dep state.Deployment) bool {
+	app = withBuiltLifecycle(app, dep)
 	if !app.WarmSnapshotEnabled || !warmCaptureInstanceGatesOpen(app, ins, time.Now()) {
 		return false
 	}

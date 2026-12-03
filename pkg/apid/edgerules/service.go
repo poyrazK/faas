@@ -61,4 +61,26 @@ type Service struct {
 
 	// Metrics counts convergence skips and failures; nil records nothing.
 	Metrics *Metrics
+
+	// SealHeaderValue seals a secret request header value to the edge seal
+	// domain (ADR-20261108110000); nil refuses secret header values.
+	SealHeaderValue func(plaintext string) ([]byte, error)
+
+	// EnvironmentPolicyHost names the stable environment URL whose rules an
+	// environment edge policy changes, for the backfill's convergence; nil
+	// leaves environment policies to their next write.
+	EnvironmentPolicyHost func(ctx context.Context, policy state.ProjectEnvironmentEdgePolicy) (string, error)
+
+	// RouteSplitGuard refuses a rule change that would undo a live route
+	// split (ADR-20261121170000 amendment 5). before is nil for a new rule,
+	// after nil for a deleted one; nil allows every change.
+	RouteSplitGuard func(ctx context.Context, before, after *state.EdgeRule) *api.Problem
+}
+
+// RouteSplitProblem is RouteSplitGuard's verdict, or nil without a guard.
+func (s *Service) RouteSplitProblem(ctx context.Context, before, after *state.EdgeRule) *api.Problem {
+	if s.RouteSplitGuard == nil {
+		return nil
+	}
+	return s.RouteSplitGuard(ctx, before, after)
 }

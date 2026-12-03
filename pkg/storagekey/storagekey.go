@@ -38,11 +38,47 @@ const ParentBaseRuntime = "base-debian-parent"
 // arch), with the scan sidecar vmmd's admission gate reads (issue #299).
 const AgentRunBaseRuntime = "agent"
 
+// SandboxUbuntuBaseRuntime is the Ubuntu sandbox computer's name in the
+// runtime base key space: an agent-pool imaged stages
+// images/sandbox-ubuntu at BaseForArch(SandboxUbuntuBaseRuntime, arch), and
+// preset sessions with base "ubuntu" boot it as drive0
+// (ADR-20261128180407 amendment 2).
+const SandboxUbuntuBaseRuntime = "sandbox-ubuntu"
+
+// SandboxDesktopBaseRuntime is the sandbox desktop's name in the runtime
+// base key space: an agent-pool imaged stages images/sandbox-desktop at
+// BaseForArch(SandboxDesktopBaseRuntime, arch), and preset desktop sessions
+// boot it as drive0 (ADR-20261124075005 amendment 2).
+const SandboxDesktopBaseRuntime = "sandbox-desktop"
+
+// SandboxBaseRuntimes maps the platform bases a preset session may name to
+// their runtime in the base key space.
+var SandboxBaseRuntimes = map[string]string{"ubuntu": SandboxUbuntuBaseRuntime, "desktop": SandboxDesktopBaseRuntime}
+
+// IsSandboxDesktopBase reports whether key is the sandbox desktop's drive0
+// for some arch: the one base whose preset sessions run start and ready
+// commands of their own (ADR-20261124075005 amendment 2).
+func IsSandboxDesktopBase(key string) bool {
+	for _, arch := range []string{"amd64", "arm64"} {
+		if key == BaseForArch(SandboxDesktopBaseRuntime, arch) {
+			return true
+		}
+	}
+	return false
+}
+
 // AgentRunLayerForArch is where imaged publishes the platform agent layer,
 // drive1 holding only the agent marker (ADR-20261027090010 §2). The version
 // names the layer's content; a new layout takes a new key.
 func AgentRunLayerForArch(arch string) string {
 	return "base/agent-layer-v1-" + arch + ".ext4"
+}
+
+// SandboxLayerForArch is where imaged publishes the platform sandbox layer,
+// drive1 holding only the sandbox marker (ADR-20261027090013 §2). guest-init
+// takes exactly one mode marker, so sessions cannot share the agent layer.
+func SandboxLayerForArch(arch string) string {
+	return "base/sandbox-layer-v1-" + arch + ".ext4"
 }
 
 // AppLayer is the key of a per-app drive1 ext4 layer:
@@ -76,6 +112,68 @@ func JobLayer(jobID string) string {
 // preserve the OCI backend's jobs/<tag>.ext4 layout.
 func JobLayerAttempt(jobID, artifactID string) string {
 	return "jobs/" + jobID + "__" + artifactID + ".ext4"
+}
+
+// IsJobLayer reports whether key is a materialized job image's key,
+// JobLayer or JobLayerAttempt with UUID IDs: the only artifacts vmmd boots
+// as a seller-image sandbox session's drive1 (ADR-20261027090013).
+func IsJobLayer(key string) bool {
+	name, ok := strings.CutPrefix(key, "jobs/")
+	if !ok {
+		return false
+	}
+	if name, ok = strings.CutSuffix(name, ".ext4"); !ok {
+		return false
+	}
+	job, artifact, attempt := strings.Cut(name, "__")
+	return canonicalUUID(job) && (!attempt || canonicalUUID(artifact))
+}
+
+// JobLayerJobID returns the job a JobLayer or JobLayerAttempt key belongs
+// to.
+func JobLayerJobID(key string) (string, bool) {
+	if !IsJobLayer(key) {
+		return "", false
+	}
+	name := strings.TrimSuffix(strings.TrimPrefix(key, "jobs/"), ".ext4")
+	job, _, _ := strings.Cut(name, "__")
+	return job, true
+}
+
+// IsSandboxTemplateLayer reports whether key is a sandbox template build's
+// full-rootfs artifact, AppLayer of a template build app
+// (api.IsSandboxTemplateAppSlug) and a UUID deployment
+// (ADR-20261027090013).
+func IsSandboxTemplateLayer(key string) bool {
+	rest, ok := strings.CutPrefix(key, "apps/")
+	if !ok {
+		return false
+	}
+	slug, file, ok := strings.Cut(rest, "/")
+	if !ok || !api.IsSandboxTemplateAppSlug(slug) {
+		return false
+	}
+	dep, ok := strings.CutSuffix(file, ".ext4")
+	return ok && canonicalUUID(dep)
+}
+
+// canonicalUUID reports whether s is a lowercase hyphenated UUID.
+func canonicalUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, c := range s {
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return false
+			}
+		case '0' <= c && c <= '9', 'a' <= c && c <= 'f':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // SnapshotMem is the key of a deployment's snapshot memory blob (the RAM
@@ -193,4 +291,67 @@ func ParentBaseAliases() []string {
 		out = append(out, BaseForArch(ParentBaseRuntime, a))
 	}
 	return out
+}
+
+// Warm sandbox session snapshots (ADR-20261027090013 §12). A preset's
+// snapshot holds only platform drives, so every account's sessions share
+// it; a template's holds the account's own image, so its namespace names
+// the account and no other account's session restores it.
+const sandboxPresetSnapshotNamespace = "sandbox-preset"
+
+// SandboxSnapshotNamespace is the capture namespace of a session's warm
+// snapshot: accountID's own for an image session, the shared preset one
+// otherwise.
+func SandboxSnapshotNamespace(accountID string, image bool) string {
+	if image {
+		return "sandbox-template-" + accountID
+	}
+	return sandboxPresetSnapshotNamespace
+}
+
+// IsSandboxSnapshotKey reports whether key is a capture memory key a session
+// of accountID may restore (snap/<namespace>/captures/<id>/v2/mem).
+func IsSandboxSnapshotKey(key, accountID string, image bool) bool {
+	rest, ok := strings.CutPrefix(key, "snap/"+SandboxSnapshotNamespace(accountID, image)+"/captures/")
+	id, ok2 := strings.CutSuffix(rest, "/v2/mem")
+	return ok && ok2 && id != "" && !strings.ContainsAny(id, "/.")
+}
+
+// SandboxSessionSnapshotNamespace is the capture namespace of accountID's
+// paused persistent sessions (ADR-20261122132055 §2). A pause capture holds
+// what the session's guest held, so only that account's sessions restore it,
+// and the namespace never names another kind of capture.
+func SandboxSessionSnapshotNamespace(accountID string) string {
+	return "sandbox-session-" + accountID
+}
+
+// IsSandboxSessionSnapshotKey reports whether key is a pause capture's
+// memory key a session of accountID may restore
+// (snap/sandbox-session-<account>/captures/<id>/v2/mem).
+func IsSandboxSessionSnapshotKey(key, accountID string) bool {
+	if accountID == "" || strings.ContainsAny(accountID, "/.") {
+		return false
+	}
+	rest, ok := strings.CutPrefix(key, "snap/"+SandboxSessionSnapshotNamespace(accountID)+"/captures/")
+	id, ok2 := strings.CutSuffix(rest, "/v2/mem")
+	return ok && ok2 && id != "" && !strings.ContainsAny(id, "/.")
+}
+
+// SandboxImageIdentity is what a session image's warm snapshot is kept
+// under: a template's build app (every build of one template shares its
+// snapshot slot, so a rebuild replaces it), or the image key itself.
+func SandboxImageIdentity(imageKey string) string {
+	if IsSandboxTemplateLayer(imageKey) {
+		dir, _, _ := strings.Cut(strings.TrimPrefix(imageKey, "apps/"), "/")
+		return "apps/" + dir
+	}
+	return imageKey
+}
+
+// SandboxScreenshot is the artifact key of a gregale_browser action's
+// screenshot (ADR-20261117065818 §5). vmmd derives it from the session it
+// runs and the action's ID, so no key travels on the wire; every part is a
+// UUID.
+func SandboxScreenshot(accountID, sandboxID, actionID string) string {
+	return "sandbox-screenshots/" + accountID + "/" + sandboxID + "/" + actionID + ".jpg"
 }

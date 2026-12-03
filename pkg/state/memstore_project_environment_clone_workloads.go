@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 	if m.activeProjectReleaseSets[releaseKey(projectID, op.SourceEnvironment)] != op.SourceReleaseSetID {
 		return nil, ErrConflict
 	}
-	apps := m.projectCloneAppsLocked(projectID)
+	apps := m.projectCloneAppsLocked(projectID, op.SourceEnvironment)
 	if len(apps) == 0 {
 		return nil, ErrConflict
 	}
@@ -44,7 +45,11 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	projectConfig, err := normalizeCloneProjectConfig(projectCloneProjectConfig{Hash: config.ConfigHash, Values: config.Values, FeatureFlags: &flagSnapshot})
+	sharedSecrets, err := m.cloneSharedSecretsLocked(accountID, projectID, op.SourceEnvironment)
+	if err != nil {
+		return nil, err
+	}
+	projectConfig, err := normalizeCloneProjectConfig(projectCloneProjectConfig{Hash: config.ConfigHash, Values: config.Values, FeatureFlags: &flagSnapshot, SharedSecrets: &sharedSecrets})
 	if err != nil {
 		return nil, err
 	}
@@ -85,10 +90,8 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 		if _, pinned := m.releaseEnvironmentPins[source.ID]; pinned {
 			return nil, ErrReleaseConfigurationTransferUnsupported
 		}
-		if len(m.projectEnvironmentSecretsLocked(projectID, op.SourceEnvironment)) > 0 {
-			return nil, ErrProjectSecretCloneTransferUnsupported
-		}
 		snapshot := projectCloneWorkloadSnapshot{WorkloadSlug: app.Slug, Artifact: projectCloneArtifactFromDeployment(source), Settings: settings, SidecarSignals: map[string]string{}, ProjectConfig: &projectConfig}
+		snapshot.PublicBuildURLs = maps.Clone(m.publicBuildURLs[source.ID])
 		variables, secrets := m.projectCloneValuesLocked(map[string]string{appID: scopes[appID]})
 		snapshot.Values = &projectCloneWorkloadValues{Variables: variables, Secrets: secrets}
 		bindings, err := m.captureCloneBindingsLocked(accountID, appID, scopes[appID], *snapshot.Values)
@@ -98,6 +101,33 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 		snapshot.Bindings = &bindings
 		policies := m.capturedScopedPoliciesLocked(appID, op.SourceEnvironment, settings)
 		snapshot.Policies = &policies
+		crons, err := m.captureCloneCronsLocked(appID, op.SourceEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.Crons = &crons
+		subscriptions, err := m.captureCloneEventSubscriptionsLocked(appID, op.SourceEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.EventSubscriptions = &subscriptions
+		identityEnvironment, err := m.cloneEnvironmentIDLocked(projectID, op.SourceEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		consumers, err := m.captureCloneConsumersLocked(appID, identityEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.Consumers = &consumers
+		rules, err := m.captureCloneAlertRulesLocked(appID, identityEnvironment)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.AlertRules = &rules
+		if snapshot.StoredWorkflows, err = m.captureCloneStoredWorkflowsLocked(appID, identityEnvironment); err != nil {
+			return nil, err
+		}
 		for _, layer := range m.deploymentSidecarLayers {
 			if layer.DeploymentID == source.ID {
 				snapshot.Layers = append(snapshot.Layers, layer)
@@ -117,6 +147,36 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 			return nil, err
 		}
 		records[appID] = record
+	}
+	captured := make(map[string]bool, len(records))
+	for appID := range records {
+		captured[appID] = true
+	}
+	if err := m.requireCloneCronsCapturedLocked(projectID, op.SourceEnvironment, captured); err != nil {
+		return nil, err
+	}
+	if err := m.requireCloneEventSubscriptionsCapturedLocked(projectID, op.SourceEnvironment, captured); err != nil {
+		return nil, err
+	}
+	identityEnvironment, err := m.cloneEnvironmentIDLocked(projectID, op.SourceEnvironment)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.requireCloneConsumersCapturedLocked(projectID, identityEnvironment, captured); err != nil {
+		return nil, err
+	}
+	if err := m.requireCloneAlertRulesCapturedLocked(projectID, identityEnvironment, captured); err != nil {
+		return nil, err
+	}
+	if err := m.requireCloneStoredWorkflowsCapturedLocked(projectID, identityEnvironment, captured); err != nil {
+		return nil, err
+	}
+	notificationRecords := make([]projectCloneWorkloadRecord, 0, len(records))
+	for _, record := range records {
+		notificationRecords = append(notificationRecords, record)
+	}
+	if err := requireCloneNotificationDestinations(notificationRecords); err != nil {
+		return nil, err
 	}
 	var keys []string
 	for _, record := range records {
@@ -208,5 +268,11 @@ func (m *MemStore) attachCloneDeploymentLocked(input projectEnvironmentCloneDepl
 	}
 	for name, signal := range record.snapshot.SidecarSignals {
 		m.sidecarSecretReloadSignals[deployment.ID+"\x00"+name] = signal
+	}
+	if len(record.snapshot.PublicBuildURLs) > 0 {
+		if m.publicBuildURLs == nil {
+			m.publicBuildURLs = map[string]map[string]string{}
+		}
+		m.publicBuildURLs[deployment.ID] = maps.Clone(record.snapshot.PublicBuildURLs)
 	}
 }

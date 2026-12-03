@@ -2,9 +2,7 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"time"
 
@@ -115,7 +113,7 @@ func (h *Handler) serveStaleWhileWaking(w http.ResponseWriter, r *http.Request, 
 	}
 	key := snap.CacheKey
 	outcome, entry := h.responseCache.Get(key)
-	if outcome != "stale_if_error_eligible" {
+	if outcome != "stale_if_error_eligible" || entry == nil || responseForbidsSharedCaching(http.Header(entry.header)) {
 		return false, ""
 	}
 	for k, vs := range entry.header {
@@ -129,7 +127,7 @@ func (h *Handler) serveStaleWhileWaking(w http.ResponseWriter, r *http.Request, 
 			w.Header().Add(k, v)
 		}
 	}
-	w.Header().Set("x-faas-cache", "stale-while-waking")
+	w.Header().Set("X-Faas-Cache", "stale-while-waking")
 	recordTrafficCache(r.Context(), "stale_while_waking")
 	w.Header().Set("Age", strconv.FormatInt(h.responseCache.ageSeconds(entry), 10))
 	w.Header().Add("Warning", `110 - "Response is Stale"`)
@@ -140,6 +138,7 @@ func (h *Handler) serveStaleWhileWaking(w http.ResponseWriter, r *http.Request, 
 	_, _ = w.Write(entry.body)
 	rec.status = entry.statusCode
 	rec.Bytes = int64(len(entry.body))
+	h.recordEdgeEgress(r, app, len(entry.body))
 	if h.metrics != nil {
 		h.metrics.cacheStaleWhileWaking.WithLabelValues(app.ID).Inc()
 	}
@@ -173,7 +172,7 @@ func (h *Handler) startCacheRefresh(r *http.Request, app App, rule *EdgeRuleCach
 	if _, inFlight := h.cacheRefreshing.LoadOrStore(refreshKey, struct{}{}); inFlight {
 		return
 	}
-	detached := withoutTrafficDecision(context.WithoutCancel(r.Context()))
+	detached := withoutTrafficDecision(context.WithoutCancel(withResponseCacheFill(r.Context(), h.responseCache)))
 	request := r.Clone(detached)
 	request.Body = http.NoBody
 	go func(ctx context.Context) {
@@ -181,17 +180,14 @@ func (h *Handler) startCacheRefresh(r *http.Request, app App, rule *EdgeRuleCach
 		_, _, _ = h.cacheRefresh.Do(refreshKey, func() (any, error) {
 			ctx, cancel := context.WithTimeout(ctx, time.Duration(api.WakeQueueTTLSeconds)*time.Second)
 			defer cancel()
-			if routing, pinned := publicRoutingSnapshot(ctx); pinned {
-				if !pickPublicDeployment(h.backend, app.ID, routing.SelectedDeploymentID, "").OK {
-					maximum := h.publicRoutingWakeMaximum(app, routing)
-					if _, _, _, err := h.wakeDeployment(ctx, app, routing.SelectedDeploymentID, routing.admissionScope(), sched.TriggerGateway, maximum); err != nil {
-						return nil, err
-					}
-				}
-			} else if h.backend.HealthyCount(app.ID) == 0 {
-				limits, _ := api.LimitsFor(app.Plan)
-				if _, _, _, err := h.ensureCapacity(ctx, app.ID, app.AccountID, app.Scope, limits.MaxConcurrency, app.Plan, app.AutoscaleTargetRPS, sched.TriggerGateway, concurrencyConfigForApp(app)); err != nil {
+			if !rule.RefreshOnlyWhenAwake {
+				wakeID, err := h.wakeForCacheRefresh(ctx, app)
+				if err != nil {
 					return nil, err
+				}
+				if wakeID != "" {
+					h.observeCacheRefresh(app.ID, "wake")
+					h.metrics.observeCacheRuleRefresh(ctx, app.ID, rule.ID, cacheActivityRefreshWake)
 				}
 			}
 			h.refreshCacheFromWarmTarget(ctx, request, app, rule, key)
@@ -200,17 +196,57 @@ func (h *Handler) startCacheRefresh(r *http.Request, app App, rule *EdgeRuleCach
 	}(detached)
 }
 
+func (h *Handler) wakeForCacheRefresh(ctx context.Context, app App) (string, error) {
+	if routing, pinned := publicRoutingSnapshot(ctx); pinned {
+		if pickPublicDeployment(h.backend, app.ID, routing.SelectedDeploymentID, "").OK {
+			return "", nil
+		}
+		maximum := h.publicRoutingWakeMaximum(app, routing)
+		wakeID, _, _, err := h.wakeDeployment(ctx, app, routing.SelectedDeploymentID, routing.admissionScope(), sched.TriggerGateway, maximum)
+		return wakeID, err
+	}
+	if h.backend.HealthyCount(app.ID) > 0 {
+		return "", nil
+	}
+	limits, _ := api.LimitsFor(app.Plan)
+	_, wakeID, _, err := h.ensureCapacity(ctx, app.ID, app.AccountID, app.Scope, limits.MaxConcurrency, app.Plan, app.AutoscaleTargetRPS, sched.TriggerGateway, concurrencyConfigForApp(app))
+	return wakeID, err
+}
+
+func (h *Handler) observeCacheRefresh(appID, outcome string) {
+	if h.metrics != nil {
+		h.metrics.responseCacheRefresh.WithLabelValues(appID, outcome).Inc()
+	}
+}
+
 func (h *Handler) refreshCacheFromWarmTarget(ctx context.Context, r *http.Request, app App, rule *EdgeRuleCacheResolved, key CacheKey) {
 	if h == nil || h.backend == nil || h.responseCache == nil || rule == nil {
 		return
 	}
+	pick := h.cacheRefreshTarget(ctx, r, app, key)
+	if !pick.OK {
+		if rule.RefreshOnlyWhenAwake {
+			h.observeCacheRefresh(app.ID, "deferred")
+		}
+		return
+	}
+	if cw := h.captureCacheRefresh(ctx, r, app, rule, pick.Target, ResponseCachePerEntryMaxBytes); cw != nil {
+		cw.finishCacheCapture(h.responseCache, key, time.Now())
+		if h.metrics != nil {
+			h.metrics.responseCacheBytes.Set(float64(h.responseCache.Bytes()))
+			h.metrics.responseCacheEntries.Set(float64(h.responseCache.Len()))
+		}
+	}
+}
+
+func (h *Handler) cacheRefreshTarget(ctx context.Context, r *http.Request, app App, key CacheKey) PickResult {
 	var pick PickResult
 	if routing, pinned := publicRoutingSnapshot(ctx); pinned {
 		pick = pickPublicDeployment(h.backend, app.ID, routing.SelectedDeploymentID, "")
 	} else if key.DeploymentID != "" {
 		picker, ok := h.backend.(deploymentTargetPicker)
 		if !ok {
-			return
+			return PickResult{}
 		}
 		pick = picker.PickForDeployment(app.ID, key.DeploymentID)
 	} else if versionKey, outcome := versionAffinityKeyFromRequest(r); outcome == versionAffinityKeyValid {
@@ -222,57 +258,11 @@ func (h *Handler) refreshCacheFromWarmTarget(ctx context.Context, r *http.Reques
 	} else {
 		pick = h.backend.Pick(app.ID)
 	}
-	// Never cache a sibling deployment's fallback response under the selected
-	// cohort. The foreground path can wake the exact cold bucket; a detached
-	// stale refresh simply waits for a later attempt.
-	if pick.ColdBucket != "" {
-		return
+	// An exact bucket may be cold even while another deployment is warm.
+	if pick.ColdBucket != "" || key.DeploymentID != "" && key.DeploymentID != pick.Target.DeploymentID {
+		return PickResult{}
 	}
-	if !pick.OK {
-		return
-	}
-	if h.proxyByNode == nil && h.proxyFor == nil {
-		return
-	}
-	target := pick.Target
-	if key.DeploymentID != "" && key.DeploymentID != target.DeploymentID {
-		return
-	}
-	base := httptest.NewRecorder()
-	rec := &statusRecorder{ResponseWriter: base, status: http.StatusOK}
-	cw := newCacheWriter(rec, rec, rule, ResponseCachePerEntryMaxBytes)
-	cw.servedDeploymentID = target.DeploymentID
-	capped := h.setupBufferedCapWriter(cw, r.Method, app, app.Plan.MaxResponseBodyBytes())
-	request := r.Clone(ctx)
-	request.Body = http.NoBody
-	identity := target.PlatformIdentity(app.AccountID, requestIDFrom(request))
-	if identity.AppID == "" {
-		identity.AppID = app.ID
-	}
-	identity.ApplyGuestHeaders(request.Header)
-	request.Header.Set("x-faas-protocol", decideProtocol(app))
-	// Refresh runs outside net/http's handler goroutine. A transport abort
-	// must leave the stale entry intact instead of crashing the process.
-	defer func() {
-		if failure := recover(); failure != nil {
-			if err, ok := failure.(error); ok && errors.Is(err, http.ErrAbortHandler) {
-				return
-			}
-			panic(failure)
-		}
-	}()
-	if h.proxyByNode != nil {
-		h.proxyByNode(target).ServeHTTP(capped, request)
-	} else {
-		h.proxyFor(target.NodeID, app.Plan.MaxResponseBodyBytes()).ServeHTTP(capped, request)
-	}
-	if ctx.Err() == nil && cw.shouldStore() {
-		cw.finishCacheCapture(h.responseCache, key, time.Now())
-		if h.metrics != nil {
-			h.metrics.responseCacheBytes.Set(float64(h.responseCache.Bytes()))
-			h.metrics.responseCacheEntries.Set(float64(h.responseCache.Len()))
-		}
-	}
+	return pick
 }
 
 // tryServeStaleOnWakeError (ADR-122 §Decision, kind=cache
@@ -338,7 +328,7 @@ func (h *Handler) tryServeStaleOnWakeError(w http.ResponseWriter, r *http.Reques
 	}
 	key := snap.CacheKey
 	outcome, entry := h.responseCache.Get(key)
-	if outcome != "stale_if_error_eligible" {
+	if outcome != "stale_if_error_eligible" || entry == nil || responseForbidsSharedCaching(http.Header(entry.header)) {
 		return false, ""
 	}
 	// Stale-eligible → serve. The replay is structurally
@@ -356,6 +346,8 @@ func (h *Handler) tryServeStaleOnWakeError(w http.ResponseWriter, r *http.Reques
 			w.Header().Add(k, v)
 		}
 	}
+	recordTrafficCache(r.Context(), "stale_if_error_served")
+	w.Header().Set("Age", strconv.FormatInt(h.responseCache.ageSeconds(entry), 10))
 	w.Header().Add("Warning", `110 - "Response is Stale"`)
 	// X-From-Cache: stale is the platform-internal debug surface
 	// the docstring above promises. Operator dashboards grep
@@ -369,6 +361,7 @@ func (h *Handler) tryServeStaleOnWakeError(w http.ResponseWriter, r *http.Reques
 	_, _ = w.Write(entry.body)
 	rec.status = entry.statusCode
 	rec.Bytes = int64(len(entry.body))
+	h.recordEdgeEgress(r, app, len(entry.body))
 	// ADR-122 §Decision: stale_if_error_served is its own
 	// outcome label so the hit-rate numerator cannot be
 	// inflated by stale serves. The dashboard surfaces
@@ -376,7 +369,6 @@ func (h *Handler) tryServeStaleOnWakeError(w http.ResponseWriter, r *http.Reques
 	// when their cache is being relied on as a fallback
 	// rather than as a primary serve path.
 	h.metricsIncCacheOutcome(app.ID, "stale_if_error_served")
-	recordTrafficCache(r.Context(), "stale_if_error_served")
 	h.observe(r, entry.statusCode, app.ID, string(app.Plan), false, Target{})
 	return true, "stale_if_error_served"
 }

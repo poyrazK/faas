@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"time"
 )
@@ -27,6 +28,10 @@ const (
 	ReleaseEventLossRollbackFailed    = "failed"
 )
 
+// ReleaseEventRollbackMinWindowSeconds allows two watch polling intervals
+// for observing a breach before a checked rollback can expire.
+const ReleaseEventRollbackMinWindowSeconds = 2 * PostReleaseWatchCheckIntervalSeconds
+
 // ReleaseEventLossWatchPolicy is an opt-in production manifest policy.
 type ReleaseEventLossWatchPolicy struct {
 	WindowSeconds int    `json:"window_seconds,omitempty" yaml:"window_seconds,omitempty" toml:"window_seconds"`
@@ -41,6 +46,9 @@ func (p ReleaseEventLossWatchPolicy) Validate() error {
 	}
 	if p.WindowSeconds < 0 || p.WindowSeconds > int(ReleaseEventLossWatchWindowMax/time.Second) {
 		return errors.New("window_seconds must be between 1 and 1800 when set")
+	}
+	if err := validateReleaseEventWatchWindow(p.OnBreach, p.WindowSeconds); err != nil {
+		return err
 	}
 	if p.MinEvents < 1 || p.MinEvents > math.MaxInt32 {
 		return errors.New("min_events must be a positive 32-bit integer")
@@ -84,4 +92,11 @@ type ReleaseEventLossRollback struct {
 	Code        string     `json:"code,omitempty"`
 	RequestedAt *time.Time `json:"requested_at,omitempty"`
 	ResolvedAt  *time.Time `json:"resolved_at,omitempty"`
+}
+
+func validateReleaseEventWatchWindow(action string, seconds int) error {
+	if action == ReleaseEventLossOnBreachRollback && seconds > 0 && seconds < ReleaseEventRollbackMinWindowSeconds {
+		return fmt.Errorf("window_seconds must be at least %d when on_breach is rollback", ReleaseEventRollbackMinWindowSeconds)
+	}
+	return nil
 }

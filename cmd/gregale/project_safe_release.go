@@ -112,7 +112,7 @@ func waitForSafeProjectRelease(ctx context.Context, c *Client, s *savedDeploySes
 					}
 					last.Builds[i].BuildStatus = buildStatusSucceeded
 				}
-				return renderProjectDeployReceipt(api.PlanResponse{}, last, s, false, nil)
+				return finishProjectDeploy(ctx, c, api.PlanResponse{}, last, s, nil, deadline)
 			case "failed", "conflicted", "rolled_back", "rollback_failed":
 				return renderProjectDeployReceipt(api.PlanResponse{}, last, s, false, nil)
 			case "building", "verifying", "rolling_back":
@@ -127,7 +127,7 @@ func waitForSafeProjectRelease(ctx context.Context, c *Client, s *savedDeploySes
 			if errors.Is(waitCtx.Err(), context.Canceled) {
 				return projectSubmissionFailure(s, waitCtx.Err())
 			}
-			return renderProjectDeployReceipt(api.PlanResponse{}, last, s, true, nil)
+			return renderProjectDeployReceiptWithTimeouts(api.PlanResponse{}, last, s, true, nil, deadline, nil)
 		case <-timer.C:
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/chaos"
+	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
@@ -398,7 +399,11 @@ type CanaryAdvanceParams struct {
 	// Decision is the validated api.RolloutDecision behind this advance
 	// (ADR-1447). It is written to deployments.rollout_decision in the same
 	// UPDATE as the traffic change; nil clears the column.
-	Decision json.RawMessage
+	// An explicit manual advance may retry a failed final-step preparation.
+	RetryCachePreparation bool
+	CacheRecovery         *api.CanaryCacheRecovery
+	CacheCutover          *api.CanaryCachePreparation
+	Decision              json.RawMessage
 }
 
 // CanaryAdvancer is intentionally separate from Store so existing narrow test
@@ -499,6 +504,13 @@ var ErrDeploymentSuperseded = errors.New("state: deployment superseded by a newe
 // deployment_cancel_live_forbidden code (ADR-124).
 var ErrCancelLiveForbidden = errors.New("state: cancel of DeployLive deployment is forbidden; use deploys rollback")
 
+// ErrClearInFlightForbidden is returned by ClearDeployment for a row that is
+// still in flight (pending, building, imaging, snapshotting). Hiding it would
+// not stop the pipeline, and the row would vanish from every list while it
+// kept its build slot, admission and supersede chain (deploy review
+// 2026-11-10, D1). Cancel it first; a cancelled row can be hidden.
+var ErrClearInFlightForbidden = errors.New("state: deployment is still in flight; cancel it before hiding")
+
 // ErrReorderNotPending is returned by ReorderDeployment when the
 // caller attempts to reorder a deployment that has already left
 // DeployPending (typically because the build VM is running or the
@@ -556,6 +568,14 @@ const (
 	// inside the same critical section so a TOCTOU race can't slip
 	// past the cap.
 	QuotaErrorKindOpenAPIImports QuotaErrorKind = "openapi_imports"
+	// QuotaErrorKindSandboxTemplates trips when an account would hold more
+	// sandbox templates (their build apps) than Limits.SandboxTemplatesMax
+	// (ADR-20261027090013).
+	QuotaErrorKindSandboxTemplates QuotaErrorKind = "sandbox_templates"
+	// QuotaErrorKindRedisCaches trips when an account would hold more managed
+	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
+	// amendment 4).
+	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
 )
 
 type QuotaError struct {
@@ -563,7 +583,10 @@ type QuotaError struct {
 	Plan       api.Plan       // authoritative plan for organization app admission; empty for legacy errors
 	Limit      int            // caps at the time of the call
 	Observed   int            // count(*) observed inside the same critical section
-	NotAllowed bool           // true when the plan tier forbids the entity entirely (e.g. Free cron)
+	NotAllowed bool           // true when the plan tier forbids the entity entirely
+	// TooFrequent marks a crons error for a schedule that fires more often
+	// than Limits.CronMaxRunsPerHour; Limit and Observed are runs per hour.
+	TooFrequent bool
 }
 
 func (e *QuotaError) Error() string {
@@ -578,7 +601,12 @@ func (e *QuotaError) Error() string {
 		if e.NotAllowed {
 			return "state: crons not allowed on this plan"
 		}
+		if e.TooFrequent {
+			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
+		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindRedisCaches:
+		return fmt.Sprintf("state: Redis cache quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:
 		if e.NotAllowed {
 			return "state: openapi_imports not allowed on this plan"
@@ -615,6 +643,11 @@ var (
 	ErrOrgMemberCapExceeded = errors.New("state: org member cap exceeded")
 	ErrOrgInvitationInvalid = errors.New("state: org invitation invalid")
 	ErrOrgInvitationExpired = errors.New("state: org invitation expired")
+	// ErrOrgInvitationEmailMismatch is ErrOrgInvitationInvalid for a live
+	// invitation made for another email, so apid can tell the invitee
+	// which account to use (ADR-20261128120000). It wraps
+	// ErrOrgInvitationInvalid for callers that do not tell them apart.
+	ErrOrgInvitationEmailMismatch = fmt.Errorf("%w: accepting account email differs", ErrOrgInvitationInvalid)
 )
 
 // ConsumeAccountCreditParams is the FIFO consumption request (issue
@@ -667,7 +700,54 @@ const (
 	CronQuotaScopeApp CronQuotaScope = "app"
 	// CronQuotaScopeAccount is set when limits.CronLimitPerAccount was reached.
 	CronQuotaScopeAccount CronQuotaScope = "account"
+	// CronQuotaScopeFrequency is set when a schedule fires more often than
+	// limits.CronMaxRunsPerHour allows; Limit and Observed are runs per hour.
+	CronQuotaScopeFrequency CronQuotaScope = api.CronQuotaScopeFrequency
 )
+
+// CheckCronFrequency returns a *CronQuotaError (Scope frequency) when
+// schedule may fire more often in an hour than limits allow. An unparseable
+// schedule passes: schedule validation reports it with its own error.
+func CheckCronFrequency(limits api.Limits, schedule string) error {
+	if limits.CronMaxRunsPerHour <= 0 {
+		return nil
+	}
+	if runs, err := cronexpr.RunsPerHour(schedule); err == nil && runs > limits.CronMaxRunsPerHour {
+		return &CronQuotaError{Scope: CronQuotaScopeFrequency, Limit: limits.CronMaxRunsPerHour, Observed: runs}
+	}
+	return nil
+}
+
+// CronFrequencyProblem is CheckCronFrequency as the 402 the API returns, or
+// nil when the schedule is within the plan.
+func CronFrequencyProblem(plan api.Plan, limits api.Limits, schedule string) *api.Problem {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return api.ErrPlanCronTooFrequent(plan, quota.Limit, quota.Observed)
+	}
+	return nil
+}
+
+// checkProjectCronFrequency refuses a project cron that fires more often than
+// the plan allows, as a QuotaError so project apply maps it like its counts.
+func checkProjectCronFrequency(limits api.Limits, schedule string) error {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return &QuotaError{Kind: QuotaErrorKindCrons, Limit: quota.Limit, Observed: quota.Observed, TooFrequent: true}
+	}
+	return nil
+}
+
+// checkDeploymentCronFrequency applies CheckCronFrequency to every cron a
+// deployment would stage.
+func checkDeploymentCronFrequency(limits api.Limits, crons []api.DeploymentCronConfig) error {
+	for _, c := range crons {
+		if err := CheckCronFrequency(limits, c.Schedule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // CronQuotaError is returned by CreateCronIfUnderQuota when either
 // cap (per-app or per-account) is reached. Distinct from QuotaError
@@ -751,6 +831,15 @@ var ErrAPIKeyExpired = errors.New("state: api key expired")
 //
 // Issue #189 / IAM-5.
 var ErrAPIKeyRevoked = errors.New("state: api key revoked")
+
+// refusedKey is the key AuthenticateKey and AuthenticateDeployToken return
+// with ErrAPIKeyRevoked or ErrAPIKeyExpired: only the key id and the owning
+// account, so the auth middleware can audit the key and attribute the
+// refusal to the account (ADR-20261114190002). It carries no scopes and
+// grants nothing; callers must still treat the error as a refusal.
+func refusedKey(id, accountID string) APIKey {
+	return APIKey{ID: id, AccountID: accountID}
+}
 
 // ErrInvalidCursor is returned by List*ForOrgPage and friends when
 // the `before` cursor doesn't parse as a valid compound key. The
@@ -2186,6 +2275,10 @@ type Store interface {
 	// ownership-scoped query can otherwise miss a still-running VM on the
 	// node being drained.
 	ListInstancesOnNodeID(ctx context.Context, nodeID string) ([]Instance, error)
+	// ListResidentInstancesOnNodeID is ListInstancesOnNodeID limited to the
+	// instances that hold a VM on the node (ResidentStates), without the
+	// node's parked and terminal history. The operator node detail reads it.
+	ListResidentInstancesOnNodeID(ctx context.Context, nodeID string) ([]Instance, error)
 	// ListInstancesForLifecycleReconciliation returns live instances whose
 	// parent app or account is in a deletion state. It is the durable fallback
 	// for pg_notify: schedd uses it to destroy VMs after a missed notification
@@ -2478,6 +2571,13 @@ type Store interface {
 	// tombstone before the grace sweeper deletes external artifacts. Repeated
 	// claims are idempotent so failed artifact deletion remains retryable.
 	ClaimAppDeletion(ctx context.Context, id string) error
+	// EndAppDeleteGrace closes a deleted app's restore window now, so its
+	// owner can purge it and reuse the slug (gregale app purge). It refuses
+	// with ErrConflict while the app keeps a live object bucket, which would
+	// block the purge, so the window never closes on a purge that cannot run.
+	// A row that is not deleted, or has no deadline, returns ErrNotFound; an
+	// already expired window is left as it is.
+	EndAppDeleteGrace(ctx context.Context, id string) (App, error)
 	// ListAppDeletionArtifacts returns storage keys referenced by this app and
 	// no other app. The grace sweeper deletes these before removing database
 	// state so a failed storage operation remains durably retryable.
@@ -2735,6 +2835,9 @@ type Store interface {
 	// the deployment so the secret-status surface can determine which active
 	// authorized runtimes can participate in an application reload barrier.
 	SetDeploymentSecretReloadSignal(ctx context.Context, id, signal string) error
+	// SetDeploymentBeforeCheckpointHook records whether the deployment's built
+	// guest manifest carries a before_checkpoint hook (H32-49).
+	SetDeploymentBeforeCheckpointHook(ctx context.Context, id string, hook bool) error
 	LatestDeployment(ctx context.Context, appID string) (Deployment, error)
 	// DeploymentOrdinal (issue #976 / ADR-122 / SAFE-RELEASES-C.2)
 	// returns the per-app 1-based ordinal of the deployment row,
@@ -3929,7 +4032,7 @@ type Store interface {
 	// pinned by the createAlertRuleIfUnderQuota path at
 	// handlers_alert_presets.go:255. We match by joining
 	// alert_presets on (name) and selecting the rule whose name LIKE
-	// (display_name || ' (%'); the alert_rules_app_name_uniq index
+	// (display_name || ' (%'); the alert_rules_app_environment_name_uniq index
 	// covers the LIKE prefix scan as a range scan on (app_id, name)
 	// (ADR-20261029203000).
 	//
@@ -3977,12 +4080,14 @@ type Store interface {
 	// observed envelope — the INSERT writes '{}' so the dashboard's
 	// `payload ->> 'metric'` query is safe.
 	//
-	// On won=true the returned deliveryID is the inserted row's UUID;
-	// callers pass that to UpdateAlertDeliveryStatus after the
-	// dispatch. On won=false the deliveryID is empty (the caller
-	// stays silent and lets the cool-down carry on). On a missing
-	// rule row, returns ("", false, ErrNotFound).
-	ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, err error)
+	// The claim also opens the live episode and persists any destinations
+	// waiting for an earlier terminal notification.
+	// A winning claim returns the delivery ID, the bound channels and any
+	// recipients held until the previous episode settles. Callers pass
+	// the ID to UpdateAlertDeliveryStatus after dispatch. A losing claim
+	// returns an empty ID. A missing rule returns ErrNotFound.
+	// A payload whose environment differs from the current rule gets ErrConflict.
+	ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, recipients AlertFireRecipients, err error)
 	// SetAlertRuleState transitions a rule's cool-down state. Called by
 	// the evaluator on healthy ticks (firing→ok) and after a successful
 	// delivery (ok→firing). returns (true, nil) on a real transition,
@@ -4477,6 +4582,10 @@ type Store interface {
 	// each count stops at limit and the oldest pending message comes from
 	// the lease indexes (ADR-20261018101500 amendment 2026-10-27).
 	QueueBindingTelemetry(ctx context.Context, appID, bindingID string, limit int) (QueueStats, error)
+	// QueueAppTelemetry is QueueState with each count stopping at limit, for
+	// status reads a customer can poll (ADR-20261018101500 amendment
+	// 2026-10-31).
+	QueueAppTelemetry(ctx context.Context, appID string, limit int) (QueueStats, error)
 	WorkerPoolHistory(ctx context.Context, appID, deploymentID string) (WorkerPoolHistory, error)
 	// QueuePeek lists the oldest pending queue messages for an app
 	// without acquiring a lease or incrementing attempts. Paginated by
@@ -5763,7 +5872,7 @@ type Store interface {
 	// CurrentMonthOverageCents returns the account's derived compute overage
 	// in integer cents for the current UTC month. The account plan's
 	// included calendar-month allowance is subtracted before the
-	// $0.01/GB-h conversion (CLAUDE.md: integer cents only, never float).
+	// OverageMillicentsPerGBHour conversion (CLAUDE.md: integer cents only, never float).
 	// meterd consults this on every quota tick to decide whether the
 	// overage row should be capped. The PgStore implementation sums
 	// usage_minutes.mb_seconds since the UTC month start and converts
@@ -6684,6 +6793,11 @@ type Store interface {
 	// ListRequestTelemetryByApp.
 	RequestTelemetryByDeployment(ctx context.Context, arg sqlc.RequestTelemetryByDeploymentParams) ([]sqlc.RequestTelemetryByDeploymentRow, error)
 
+	// RequestTelemetryLatencyWeightsByRoute backs the regression detector's
+	// affected-request count: per route and latency bucket, the requests the
+	// deployment served in the window (regression view), with no row cap.
+	RequestTelemetryLatencyWeightsByRoute(ctx context.Context, arg sqlc.RequestTelemetryLatencyWeightsByRouteParams) ([]sqlc.RequestTelemetryLatencyWeightsByRouteRow, error)
+
 	// RequestTelemetryBaselineP95ByRoute backs the regression
 	// detector's per-route p95 baseline lookup. PR-B's cron calls
 	// this per-deployment, then composes the result with
@@ -6729,6 +6843,9 @@ type Store interface {
 	ListActiveRegressionsByApp(ctx context.Context, arg sqlc.ListActiveRegressionsByAppParams) ([]sqlc.ListActiveRegressionsByAppRow, error)
 	ApplyRegressionAction(ctx context.Context, arg sqlc.ApplyRegressionActionParams) (sqlc.DebugRegressionObservation, error)
 	ResolveStaleRegressionObservations(ctx context.Context, arg pgtype.Interval) ([]sqlc.DebugRegressionObservation, error)
+	// ResolveRegressionObservationsNotSeenSince resolves an app's
+	// observations its complete detector pass did not reconfirm.
+	ResolveRegressionObservationsNotSeenSince(ctx context.Context, arg sqlc.ResolveRegressionObservationsNotSeenSinceParams) ([]sqlc.DebugRegressionObservation, error)
 
 	// ListDeploymentsForCompare backs the dashboard compare panel's
 	// two <select> dropdowns. Returns distinct deployment_ids that
@@ -7045,7 +7162,14 @@ type CustomerEventFilter struct {
 	KindPrefix       string
 	AppID            string
 	Since            time.Time
-	Limit            int
+	// Until, when set, is the exclusive upper bound on event time, so a
+	// past window is not crowded out by newer events.
+	Until time.Time
+	Limit int
+	// AppScopedOnly keeps events that carry data.app_id and are not
+	// sign-in (auth.*) events, inside the query so the limit counts only
+	// them (prod hunt r90: a caller without admin reads app events only).
+	AppScopedOnly bool
 }
 
 const (

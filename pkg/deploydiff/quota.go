@@ -2,6 +2,7 @@ package deploydiff
 
 import (
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/cronexpr"
 )
 
 // QuotaConfig carries the plan-tier limits the gate enforces.
@@ -135,7 +136,7 @@ func Quota(p api.Plan, baseline Baseline, pending Pending, cfg QuotaConfig) []Br
 		if prob := api.ValidateAppCPURAMPair(limits, ramMB, *pending.AppConfig.VCPU); prob != nil {
 			out = append(out, Break{
 				Code: prob.Code, Severity: SeverityError, Reason: prob.Detail,
-				Field: "vcpu", Observed: AsAny(*pending.AppConfig.VCPU), Limit: AsAny(limits.VCPU),
+				Field: "vcpu", Observed: AsAny(*pending.AppConfig.VCPU), Limit: AsAny(api.SizeVCPUs(ramMB)),
 			})
 		}
 	}
@@ -396,8 +397,8 @@ func Quota(p api.Plan, baseline Baseline, pending Pending, cfg QuotaConfig) []Br
 		// net add/remove to compare against the cap. Count add -
 		// remove vs baseline count.
 		wanted := len(pending.Crons)
-		// Free plan = crons disabled entirely (MaxQueueDepth 0,
-		// cron limits 0/0). Gate fires before per-app count.
+		// A plan without crons (cron limits 0/0) is refused before the
+		// per-app count. Free has one hourly cron (ADR-20261130160000).
 		if limits.CronLimitPerApp == 0 {
 			out = append(out, Break{
 				Code:     api.CodePlanCronsNotAllowed,
@@ -415,6 +416,21 @@ func Quota(p api.Plan, baseline Baseline, pending Pending, cfg QuotaConfig) []Br
 					Observed: AsAny(wanted),
 					Limit:    AsAny(limits.CronLimitPerApp),
 				})
+			}
+		}
+		// Frequency cap (Free: at most hourly, ADR-20261130160000).
+		if limits.CronMaxRunsPerHour > 0 {
+			for _, c := range pending.Crons {
+				if runs, err := cronexpr.RunsPerHour(c.Schedule); err == nil && runs > limits.CronMaxRunsPerHour {
+					out = append(out, Break{
+						Code:     api.CodePlanCronTooFrequent,
+						Severity: SeverityError,
+						Reason:   "cron " + c.Schedule + " runs more often than this plan allows",
+						Field:    "crons",
+						Observed: AsAny(runs),
+						Limit:    AsAny(limits.CronMaxRunsPerHour),
+					})
+				}
 			}
 		}
 		// Per-account cron cap. cfg.AccountCronCount + (wanted -

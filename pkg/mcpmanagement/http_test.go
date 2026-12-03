@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +42,9 @@ type remoteFixture struct {
 	keyScopes map[string][]string
 	apiHook   func(http.ResponseWriter, *http.Request, string) bool
 	mints     []api.CliAuthCodeRequest
+	// refuseConnect answers a code request carrying the Connect grant as an
+	// apid that predates it does (ADR-20261127160000 §2).
+	refuseConnect bool
 	// agentClients and disconnects record what the bridge told apid about
 	// its keys (ADR-20261030133644), by key.
 	agentClients map[string]api.AgentClientRequest
@@ -64,12 +68,17 @@ func newRemoteFixtureWithOptions(t *testing.T, writes bool, options HTTPOptions)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/v1/cli-auth/code" {
 			var input api.CliAuthCodeRequest
-			if json.NewDecoder(req.Body).Decode(&input) != nil || (input.Purpose != api.CliAuthPurposeMCPRead && input.Purpose != api.CliAuthPurposeMCP) {
+			if json.NewDecoder(req.Body).Decode(&input) != nil || (input.Purpose != api.CliAuthPurposeMCPRead && input.Purpose != api.CliAuthPurposeMCPWrite && input.Purpose != api.CliAuthPurposeMCP) {
 				t.Error("unexpected native purpose")
 			}
 			f.mu.Lock()
 			f.mints = append(f.mints, input)
+			refuse := f.refuseConnect && slices.Contains(input.Scopes, api.ScopeConnectApproval)
 			f.mu.Unlock()
+			if refuse {
+				api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid request", "unknown scope"))
+				return
+			}
 			_ = json.NewEncoder(w).Encode(api.CliAuthCodeResponse{Code: "MCPR-fixture", URL: "https://console.example/cli-auth?code=MCPR-fixture", ExpiresAt: time.Now().Add(time.Minute).Format(time.RFC3339)})
 			return
 		}
@@ -253,6 +262,7 @@ type browserFlow struct {
 	client    *http.Client
 	requestID string
 	csrf      string
+	cookie    *http.Cookie
 }
 
 var hiddenInput = regexp.MustCompile(`name="(request_id|csrf)" value="([^"]+)"`)
@@ -286,6 +296,11 @@ func (f *remoteFixture) beginAt(ctx context.Context, authorizationURL string) br
 		f.t.Fatalf("authorize=%d error=%v", response.StatusCode, err)
 	}
 	flow := browserFlow{client: &client}
+	for _, cookie := range response.Cookies() {
+		if cookie.Name == flowCookieName {
+			flow.cookie = cookie
+		}
+	}
 	for _, match := range hiddenInput.FindAllStringSubmatch(string(data), -1) {
 		if match[1] == "request_id" {
 			flow.requestID = match[2]
@@ -407,14 +422,12 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 			aliceSession, ctx := f.connect(alice, version)
 			bobSession, _ := f.connect(bob, version)
 			aliceCatalog, err := aliceSession.ListTools(ctx, nil)
-			// A remote grant lists the secret request pair only with consented
-			// secrets:request (ADR-20261026195952).
-			if err != nil || len(aliceCatalog.Tools) < 58 {
-				t.Fatalf("alice tools=%+v error=%v", aliceCatalog, err)
+			if err != nil || len(aliceCatalog.Tools) != 190 {
+				t.Fatalf("alice tools=%d error=%v", len(aliceCatalog.Tools), err)
 			}
 			bobCatalog, err := bobSession.ListTools(ctx, nil)
-			if err != nil || len(bobCatalog.Tools) < 49 {
-				t.Fatalf("bob tools=%+v error=%v", bobCatalog, err)
+			if err != nil || len(bobCatalog.Tools) != 147 {
+				t.Fatalf("bob count=%d tools=%+v error=%v", len(bobCatalog.Tools), bobCatalog, err)
 			}
 			aliceContext := callTool(t, ctx, aliceSession, "gregale_context", map[string]any{}, false)
 			bobContext := callTool(t, ctx, bobSession, "gregale_context", map[string]any{}, false)

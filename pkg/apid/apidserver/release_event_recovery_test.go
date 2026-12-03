@@ -28,7 +28,7 @@ func TestReleaseEventRecoveryInvoicePostgresHTTP(t *testing.T) {
 	createRelease := func(threshold, traffic int) state.Deployment {
 		t.Helper()
 		config := &state.DeploymentEventSubscriptionConfig{
-			MaxApp: 20, MaxAccount: 50,
+
 			Subscriptions: []api.EventSubscriptionSpec{{
 				Source: "billing.*", Type: "invoice.paid",
 				Filter: fmt.Appendf(nil, `{"data":{"amount":{"$gt":%d}}}`, threshold),

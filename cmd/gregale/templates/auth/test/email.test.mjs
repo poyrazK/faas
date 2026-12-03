@@ -144,3 +144,18 @@ test('the hook sends the owner template, and the default when templates cannot b
   }
   assert.deepEqual(sent.map(m => m.subject), ['Hi from Shop', 'Your sign-in link'])
 })
+
+test('mail only to test addresses needs no email provider', async t => {
+  const secret = newHookSecret()
+  const server = createHookServer({ secret, mailer: null, api, app: 'shop.example.com', dropRecipient: to => to.endsWith('.test') })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const url = `http://127.0.0.1:${server.address().port}/send-email`
+  for (const [email, expect] of [['ci@shop.test', {}], ['ann@shop.com', { error: { http_code: 503, message: 'email_provider_unconfigured' } }]]) {
+    const body = JSON.stringify({ user: { email }, email_data: { email_action_type: 'magiclink', token_hash: 'h', token: '1' } })
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const response = await fetch(url, { method: 'POST', body, headers: { 'webhook-id': 'msg_1', 'webhook-timestamp': timestamp, 'webhook-signature': sign(secret, 'msg_1', timestamp, body) } })
+    assert.deepEqual(await response.json(), expect, email)
+  }
+})

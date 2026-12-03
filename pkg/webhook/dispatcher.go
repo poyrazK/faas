@@ -24,7 +24,9 @@
 //     another claim immediately, so a backlog drains at delivery speed
 //     within the slot limit rather than at one DefaultCap batch per tick
 //     (spec Appendix D V12 measured that ceiling at 6.2 deliveries/s).
-//     An empty claim hands pacing back to the ticker.
+//     An empty claim hands pacing back to the ticker once none of this
+//     dispatcher's deliveries is still running; until then the in-flight
+//     caps may be what held due rows back (see settleBacklog).
 //
 //   - A process-wide slot limit bounds claimed and in-flight deliveries
 //     across ticks. In-flight goroutines track through d.inflight (sync.WaitGroup).
@@ -483,8 +485,9 @@ func (d *Dispatcher) cycle(ctx context.Context) {
 }
 
 // claim reserves dispatch capacity, claims due deliveries and starts them.
-// Finding any due rows marks a backlog (see Dispatcher.backlog); an empty or
-// failed claim clears it, so the Tick drives the next attempt. When no
+// Finding any due rows marks a backlog (see Dispatcher.backlog). A failed
+// claim clears it, and so does an empty one with no delivery running (see
+// settleBacklog), so the Tick drives the next attempt. When no
 // capacity is free the backlog flag is left as is: a finishing delivery
 // frees a slot and wakes the next claim.
 func (d *Dispatcher) claim(ctx context.Context) {
@@ -508,7 +511,7 @@ func (d *Dispatcher) claim(ctx context.Context) {
 	}
 	d.inflight.Add(len(claimed))
 	d.finishClaim(limit, len(claimed))
-	d.setBacklog(len(claimed) > 0)
+	d.settleBacklog(len(claimed))
 	for _, row := range claimed {
 		// Capture the loop variable — Go 1.22+ per-loop semantics
 		// make this explicit; we do it the explicit way for
@@ -555,6 +558,22 @@ func (d *Dispatcher) finishDelivery() {
 	}
 }
 
+// settleBacklog records what a successful claim found. Rows mean a backlog.
+// An empty claim during a backlog does not always mean the backlog is gone:
+// the account and subscription in-flight caps (ADR-20261101093517) hold due
+// rows back while this dispatcher's own deliveries fill them. Clearing the
+// flag then left those rows to the next Tick, five seconds per cap's worth,
+// and one account's backlog drained at 18 deliveries/s instead of 120. So
+// the flag stays while deliveries are in flight, whose completions free the
+// caps and claim again, and clears once an empty claim finds none running.
+// That costs at most one empty claim per running delivery, and wakes
+// coalesce.
+func (d *Dispatcher) settleBacklog(claimed int) {
+	d.loadMu.Lock()
+	defer d.loadMu.Unlock()
+	d.backlog = claimed > 0 || (d.backlog && d.active > 0)
+}
+
 func (d *Dispatcher) setBacklog(backlog bool) {
 	d.loadMu.Lock()
 	defer d.loadMu.Unlock()
@@ -593,6 +612,15 @@ func (d *Dispatcher) deliverOne(ctx context.Context, row state.AppWebhookDeliver
 		// was in flight. Park the row in dead with a "disabled"
 		// reason so the operator can grep for it.
 		d.markDead(ctx, row, "webhook: subscription disabled")
+		return
+	}
+	receiver, receiverErr := d.sandboxReceiver(ctx, hook, row)
+	if receiverErr != nil {
+		if errors.Is(receiverErr, state.ErrNotFound) {
+			d.markDead(ctx, row, "webhook: sandbox receiver no longer owns this delivery")
+		} else {
+			d.log.WarnContext(ctx, "webhook: sandbox receiver authority unavailable", "delivery_id", row.ID)
+		}
 		return
 	}
 	if row.Event == state.AppWebhookEventRecoveryReviewReady {
@@ -739,6 +767,21 @@ func (d *Dispatcher) deliverOne(ctx context.Context, row state.AppWebhookDeliver
 	// fast-forward 7.5h of backoff in <1s). It is cheap: with a nil
 	// HTTPClient it sends through the process-wide shared client, so
 	// constructing one per delivery opens no transport of its own.
+	signer := webhookout.NewSigner(secret)
+	client, target := d.HTTPClient, hook.TargetURL
+	if receiver != nil {
+		if receiver.partnerTarget != "" {
+			target = receiver.partnerTarget
+			if client == nil {
+				guarded := *webhookout.GuardedHTTPClient()
+				guarded.Timeout = d.PerAttempt
+				client = &guarded
+			}
+		} else {
+			receiver.signer = signer
+			client = &http.Client{Transport: receiver}
+		}
+	}
 	disp := webhookout.NewDispatcher(webhookout.DispatcherOptions{
 		MaxAttempts: 1, // the dispatcher owns the retry ladder
 		// The ledger attempt numbers the request: X-Faas-Webhook-Attempt
@@ -746,7 +789,7 @@ func (d *Dispatcher) deliverOne(ctx context.Context, row state.AppWebhookDeliver
 		FirstAttempt: row.Attempt + 1,
 		BaseBackoff:  0,
 		PerAttempt:   d.PerAttempt,
-		HTTPClient:   d.HTTPClient,
+		HTTPClient:   client,
 		Sleeper:      d.Sleeper,
 		Logger:       d.log,
 		HeaderSet:    webhookout.HeaderSetWebhook,
@@ -754,10 +797,15 @@ func (d *Dispatcher) deliverOne(ctx context.Context, row state.AppWebhookDeliver
 	})
 	startedAt := d.Now()
 	res := disp.Dispatch(ctx, webhookout.Target{
-		URL:            hook.TargetURL,
-		Signer:         webhookout.NewSigner(secret),
+		URL:            target,
+		Signer:         signer,
 		PreviousSigner: d.previousSigner(ctx, hook, openIdents, startedAt),
 	}, evt)
+	if receiver != nil && receiver.partnerTarget != "" && row.Attempt == 0 && res.Err == nil {
+		// Preserve the real HTTP response in the ledger and let the ordinary
+		// retry policy redeliver this same delivery ID.
+		res.Err = errors.New(api.APISandboxLostAcknowledgement)
+	}
 
 	now := d.Now()
 	meta := attemptMetadata(ctx, hook, res, startedAt, now)
@@ -928,7 +976,7 @@ func (d *Dispatcher) emitAudit(ctx context.Context, kind string, row state.AppWe
 		"app_id":       row.AppID,
 		"account_id":   row.AccountID,
 		"event":        string(row.Event),
-		"target_url":   hook.TargetURL,
+		"target_url":   api.RedactURLUserinfo(hook.TargetURL),
 		"attempt":      row.Attempt,
 		"status_code":  statusCode,
 		"retry_policy": string(hook.RetryPolicy),

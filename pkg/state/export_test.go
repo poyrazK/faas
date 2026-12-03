@@ -31,7 +31,7 @@ import (
 type AlertRollbackDeployment = alertRollbackDeployment
 type AlertRollbackFacts = alertRollbackFacts
 type ApplicationStandardAssignmentRecord = applicationStandardAssignmentRecord
-type AutomationPublishReceipt = automationPublishReceipt
+type StoredWorkflowPublishReceipt = storedWorkflowPublishReceipt
 type ContractTestStore = contractTestStore
 type DeploymentRuntimeArtifactIdentity = deploymentRuntimeArtifactIdentity
 type EffectFixture = effectFixture
@@ -160,8 +160,8 @@ var AutomaticObservationNewRevision = automaticObservationNewRevision
 var AutomaticObservationReviewPrecedence = automaticObservationReviewPrecedence
 var AutomaticPollingFailureCode = automaticPollingFailureCode
 var AutomaticRepair = automaticRepair
-var AutomationDraft = automationDraft
-var AutomationReceiptHash = automationReceiptHash
+var StoredWorkflowDraft = storedWorkflowDraft
+var StoredWorkflowReceiptHash = storedWorkflowReceiptHash
 var BaseProducerFixture = baseProducerFixture
 var BaseProducerLifecycle = baseProducerLifecycle
 var BaseProducerRefusals = baseProducerRefusals
@@ -229,6 +229,8 @@ var CreateRuntimeArtifactCapture = createRuntimeArtifactCapture
 var CronAppTaskRetryAt = cronAppTaskRetryAt
 var CrossedUsageAlertThresholds = crossedUsageAlertThresholds
 var DecidePlanAdmission = decidePlanAdmission
+
+var DecideRouteAdmission = decideRouteAdmission
 var DecideProfileCanaryGate = decideProfileCanaryGate
 var DecideRouteMonitorRollback = decideRouteMonitorRollback
 var DecodeInitialReview = decodeInitialReview
@@ -257,7 +259,7 @@ var EnvironmentGraphSupportsProductionServing = environmentGraphSupportsProducti
 var EnvironmentWorkloadHeldFlag = environmentWorkloadHeldFlag
 var EnvironmentWorkloadServingReceiptAcknowledged = environmentWorkloadServingReceiptAcknowledged
 var EqualWorkflowJSON = equalWorkflowJSON
-var EvaluateAutomationTestCase = evaluateAutomationTestCase
+var EvaluateStoredWorkflowTestCase = evaluateStoredWorkflowTestCase
 var EvaluateRuntimeUpgradeGatewayMembership = evaluateRuntimeUpgradeGatewayMembership
 var EvaluateRuntimeUpgradeVerification = evaluateRuntimeUpgradeVerification
 var EvaluateWorkflowSchedule = evaluateWorkflowSchedule
@@ -440,6 +442,7 @@ var PublishRuntimeCaptureTestReceipt = publishRuntimeCaptureTestReceipt
 var PublishWorkflowEvent = publishWorkflowEvent
 var QualificationSmokeReceiptMatchesRequest = qualificationSmokeReceiptMatchesRequest
 var QualifyHistoricalAlertEvidence = qualifyHistoricalAlertEvidence
+var QualifyBootFailureEvidence = qualifyBootFailureEvidence
 var QueueCanaryStatus = queueCanaryStatus
 var QueueHealthFixtureLease = queueHealthFixtureLease
 var QueueHealthRun = queueHealthRun
@@ -537,7 +540,7 @@ var SeedResumeRun = seedResumeRun
 var SeedWorkflowSchedule = seedWorkflowSchedule
 var SettleProductOperationTx = settleProductOperationTx
 var SimpleResumeSpec = simpleResumeSpec
-var SimulateAutomationTestSuite = simulateAutomationTestSuite
+var SimulateStoredWorkflowTestSuite = simulateStoredWorkflowTestSuite
 var SimulateTest = simulateTest
 var SimulationLoopSpec = simulationLoopSpec
 var SimulationStep = simulationStep
@@ -669,7 +672,7 @@ var ValidStandardRuntimeRefresh = validStandardRuntimeRefresh
 var ValidStoredFinancialPrice = validStoredFinancialPrice
 var ValidateAPIConsumerPlanAlerts = validateAPIConsumerPlanAlerts
 var ValidateAPIConsumerUsageStatementHandoffInput = validateAPIConsumerUsageStatementHandoffInput
-var ValidateAutomationTestSuite = validateAutomationTestSuite
+var ValidateStoredWorkflowTestSuite = validateStoredWorkflowTestSuite
 var ValidateCheckpointCaptureRetirementObservation = validateCheckpointCaptureRetirementObservation
 var ValidateCheckpointCaptureRetirementPlan = validateCheckpointCaptureRetirementPlan
 var ValidateCheckpointObjectCopyObservation = validateCheckpointObjectCopyObservation
@@ -1145,6 +1148,16 @@ func (r *workflowOperationWindow) Lease() *time.Time    { return &r.lease }
 
 var LiveServiceProxyIdentities = liveServiceProxyIdentities
 
+// XFreezeDeploymentRuntime stores a reviewed candidate's frozen runtime on an
+// existing deployment, as GitOps candidate preparation does.
+func (m *MemStore) XFreezeDeploymentRuntime(id, raw string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.deployments[id]
+	d.EnvironmentWorkloadRuntime = raw
+	m.deployments[id] = d
+}
+
 // OperatorIntents exposes the MemStore's operator intents to tests.
 func (r *MemStore) OperatorIntents() map[string]OperatorIntent { return r.operatorIntents }
 
@@ -1155,6 +1168,11 @@ var (
 	AcknowledgmentDigest     = acknowledgmentDigest
 	ObjectUploadGrantLookups = objectUploadGrantLookups
 )
+
+// EvaluateRouteMonitorAtForTest drives the worker at a settled replay timestamp.
+func (s *PgStore) EvaluateRouteMonitorAtForTest(ctx context.Context, accountID, appID string, now time.Time) (bool, error) {
+	return s.evaluateRouteMonitor(ctx, accountID, appID, now)
+}
 
 // BeginTrafficBindingForTest opens the app binding transaction a deploy uses,
 // so a test can time its analysis bound (Hunt 31 H31-11).
@@ -1174,3 +1192,57 @@ func (m *MemStore) SeedLegacyWorkflowEvent(event WorkflowEvent) {
 	m.workflowEvents[event.RunID] = append(m.workflowEvents[event.RunID], event)
 	m.workflowEventApps[event.RunID] = m.workflowRuns[event.RunID].AppID
 }
+
+// CandidatePostgresDeadlineForAccess runs candidatePostgresEvidenceDeadline
+// for one settled binding of the access mode whose receipt was recorded at
+// recorded and whose delivery the candidate was captured and restored with
+// (ADR-20261110120000).
+func CandidatePostgresDeadlineForAccess(access string, recorded time.Time, age time.Duration) (time.Time, error) {
+	request := EnvironmentWorkloadQualificationRequest{ID: "request", Attempt: 1}
+	request.FrozenInputs.Scope = "production"
+	delivery := candidatePostgresDelivery{BindingID: "binding", EnvironmentKey: "DATABASE_URL", Access: access, CredentialGeneration: 1, DeliveryVersion: 3, Settled: true}
+	receipts := map[string]time.Time{qualificationPostgresReceiptKey(request.ID, request.Attempt, delivery.BindingID, 1, 3): recorded}
+	inputs := RuntimeConfigInputs{SecretVersions: map[string]int64{"production/DATABASE_URL": 3}}
+	return candidatePostgresEvidenceDeadline(request, []candidatePostgresDelivery{delivery}, receipts, inputs, inputs, age, recorded.Add(time.Second))
+}
+
+// AgeObjectBucketActivityForTest moves a bucket's activity stamps back by d,
+// as the PG tests do with an UPDATE (ADR-20261110151628).
+func (m *MemStore) AgeObjectBucketActivityForTest(bucket string, d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a, ok := m.objectBucketActivity[bucket]; ok {
+		a.mutatedAt, a.activeSince = a.mutatedAt.Add(-d), a.activeSince.Add(-d)
+		m.objectBucketActivity[bucket] = a
+	}
+}
+
+// AgeObjectUsageForTest moves a bucket's observation and attempt back by d,
+// as the PG tests do with an UPDATE (ADR-20261110151628).
+func (m *MemStore) AgeObjectUsageForTest(bucket string, d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u := m.objectUsage[bucket]
+	u.ObservedAt, u.AttemptAt = u.ObservedAt.Add(-d), u.AttemptAt.Add(-d)
+	m.objectUsage[bucket] = u
+}
+
+// LapseTriggerRecordClaimForTest moves a claimed trigger record's claim into
+// the past, as the PG tests do with an UPDATE: its dispatcher was lost.
+func (m *MemStore) LapseTriggerRecordClaimForTest(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r, ok := m.records[id]; ok {
+		r.ClaimExpiresAt = pgtypeFromTime(time.Now().Add(-time.Second))
+		m.records[id] = r
+	}
+}
+
+// FinalUsageBeforeForTest reads accountID's final usage in [monthStart, at)
+// through the per-process cache the spend cap uses.
+func (s *PgStore) FinalUsageBeforeForTest(ctx context.Context, accountID string, monthStart, at time.Time) (int64, error) {
+	return s.finalUsageBefore(ctx, accountID, monthStart, at)
+}
+
+// UsageFinalBefore reports whether usage before at is final as of now.
+func UsageFinalBefore(at, now time.Time) bool { return usageFinalBefore(at, now) }

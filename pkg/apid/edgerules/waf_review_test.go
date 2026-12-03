@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,7 +79,8 @@ func TestWAFReviewGroupsAndAssesses(t *testing.T) {
 	}
 
 	search := byKey["942360 /search"]
-	if search.Assessment != api.EdgeWAFReviewLikelyFalsePositive || search.Clients != 4 || search.Events != 5 ||
+	// Spread across clients alone stays for review (amendment 21).
+	if search.Assessment != api.EdgeWAFReviewUndecided || search.Clients != 4 || search.Events != 5 ||
 		search.Blocked != 4 || search.Warned != 1 || search.TopClientPercent != 40 || search.Category != "sqli" || search.RuleMode != "block" {
 		t.Errorf("search group = %+v", search)
 	}
@@ -88,8 +90,9 @@ func TestWAFReviewGroupsAndAssesses(t *testing.T) {
 	if probe := byKey["930120 /probe-a"]; probe.Assessment != api.EdgeWAFReviewLikelyAttack || probe.ScannerPercent != 100 || probe.Events != 1 {
 		t.Errorf("probe group = %+v, want a likely attack counted once per event", probe)
 	}
-	if gql := byKey["942190 /graphql"]; gql.Assessment != api.EdgeWAFReviewLikelyFalsePositive || gql.KnownFalsePositive == "" {
-		t.Errorf("graphql group = %+v, want the documented false positive", gql)
+	// One client is not evidence the catalog entry fits (amendment 25).
+	if gql := byKey["942190 /graphql"]; gql.Assessment != api.EdgeWAFReviewUndecided || gql.KnownFalsePositive == "" {
+		t.Errorf("graphql group = %+v, want a documented false positive left for review", gql)
 	}
 	if up := byKey["920350 /upload"]; up.Assessment != api.EdgeWAFReviewExcluded || !up.Excluded {
 		t.Errorf("upload group = %+v, want excluded", up)
@@ -99,6 +102,39 @@ func TestWAFReviewGroupsAndAssesses(t *testing.T) {
 	}
 	if resp.Groups[0].CRSRuleID != 942360 {
 		t.Errorf("first group = %d, want the largest (942360)", resp.Groups[0].CRSRuleID)
+	}
+}
+
+// adr: 831 — amendment 21: a few addresses probing one endpoint are not
+// called a false positive just because no one of them sent most of the
+// detections, and oversized detections (no CRS rule) never make a client a
+// scanner.
+func TestWAFReviewSpreadIsNotAFalsePositive(t *testing.T) {
+	t0 := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	var events []state.EdgeRuleEvent
+	id := int64(0)
+	add := func(path, ip string, crs ...int) {
+		id++
+		events = append(events, wafEvent(id, t0.Add(time.Duration(id)*time.Minute), state.EdgeRuleEventBlocked, path, ip, crs...))
+	}
+	for _, ip := range []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"} {
+		add("/login", ip, 942260)
+	}
+	// An office address sending long report queries, then a GraphQL query.
+	for _, p := range []string{"/reports/a", "/reports/b", "/reports/c", "/reports/d", "/reports/e"} {
+		add(p, "192.0.2.50")
+	}
+	add("/graphql", "192.0.2.50", 942190)
+	slices.Reverse(events)
+	byKey := map[string]api.EdgeWAFReviewGroup{}
+	for _, g := range WAFReview(t0.Add(-time.Hour), events, nil, false).Groups {
+		byKey[fmt.Sprintf("%d %s", g.CRSRuleID, g.Path)] = g
+	}
+	if g := byKey["942260 /login"]; g.Assessment != api.EdgeWAFReviewUndecided || g.Clients != 3 {
+		t.Errorf("login group = %s (%d clients), want review", g.Assessment, g.Clients)
+	}
+	if g := byKey["942190 /graphql"]; g.Assessment != api.EdgeWAFReviewUndecided || g.ScannerPercent != 0 {
+		t.Errorf("graphql group = %s (scanner %d%%), want review: one client is not a likely false positive", g.Assessment, g.ScannerPercent)
 	}
 }
 
@@ -112,6 +148,11 @@ func TestWAFReviewCapsGroups(t *testing.T) {
 	}
 	if got := len(WAFReview(t0, events, nil, false).Groups); got != api.EdgeWAFReviewMaxGroups {
 		t.Fatalf("groups = %d, want %d", got, api.EdgeWAFReviewMaxGroups)
+	}
+	// adr: 20261020105000 — amendment 2: the block offer reads every group,
+	// so a group past the cap still holds the rule back.
+	if got := len(wafReviewAllGroups(t0, events, nil, false).Groups); got != api.EdgeWAFReviewMaxGroups+5 {
+		t.Fatalf("uncapped groups = %d, want %d", got, api.EdgeWAFReviewMaxGroups+5)
 	}
 }
 
@@ -211,5 +252,76 @@ func TestWAFReviewEventsTruncates(t *testing.T) {
 	events, truncated, err = wafReviewEvents(context.Background(), wafReviewEventStore{perOutcome: api.EdgeWAFReviewMaxEvents + 50}, q)
 	if err != nil || !truncated || len(events) != 3*api.EdgeWAFReviewMaxEvents {
 		t.Fatalf("over the bound: %d events truncated=%v err=%v", len(events), truncated, err)
+	}
+}
+
+// adr: 831 — amendment 25: a documented false positive is called likely,
+// with an exclusion offered, only when its traffic looks like real users:
+// at least three clients on three networks, none dominant, spread over two
+// hours, most tripping nothing outside the catalog. An attacker probing one
+// endpoint with a catalog signature (942100 is libinjection SQLi) stays
+// review.
+func TestWAFReviewFalsePositiveNeedsEvidence(t *testing.T) {
+	t0 := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	spread := []string{"198.51.100.1", "203.0.113.2", "192.0.2.3"}
+	type hit struct {
+		ip  string
+		at  time.Duration
+		crs []int
+	}
+	each := func(ips []string, step time.Duration, crs ...int) []hit {
+		var out []hit
+		for i, ip := range ips {
+			out = append(out, hit{ip, time.Duration(i) * step, crs})
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		hits       []hit
+		want       string
+		wantReason string
+	}{
+		"real users over hours": {hits: each(spread, 90*time.Minute, 942100), want: api.EdgeWAFReviewLikelyFalsePositive,
+			wantReason: "from 3 clients on 3 networks over 3h0m0s"},
+		"IPv6 users on three /48s": {hits: each([]string{"2001:db8:1::1", "2001:db8:2::1", "2001:db8:3::1"}, 90*time.Minute, 942100),
+			want: api.EdgeWAFReviewLikelyFalsePositive},
+		"one attacker": {hits: append(each([]string{"198.51.100.1"}, 0, 942100), hit{"198.51.100.1", 3 * time.Hour, []int{942100}}),
+			want: api.EdgeWAFReviewUndecided, wantReason: "only 1 client(s) sent it"},
+		"three addresses in one /24": {hits: each([]string{"198.51.100.1", "198.51.100.2", "198.51.100.3"}, 90*time.Minute, 942100),
+			want: api.EdgeWAFReviewUndecided, wantReason: "on only 1 network(s)"},
+		"three /64s of one IPv6 /48": {hits: each([]string{"2001:db8:1:1::1", "2001:db8:1:2::1", "2001:db8:1:3::1"}, 90*time.Minute, 942100),
+			want: api.EdgeWAFReviewUndecided, wantReason: "on only 1 network(s)"},
+		"one burst": {hits: each(spread, time.Minute, 942100), want: api.EdgeWAFReviewUndecided, wantReason: "within 2m0s"},
+		"one client sends most": {hits: append(each(spread, 90*time.Minute, 942100),
+			hit{"198.51.100.1", time.Minute, []int{942100}}, hit{"198.51.100.1", 2 * time.Minute, []int{942100}}),
+			want: api.EdgeWAFReviewUndecided, wantReason: "one client sent 60%"},
+		"clients also trip other signatures": {hits: append(each(spread, 90*time.Minute, 942100),
+			hit{"198.51.100.1", time.Minute, []int{942100, 942260}}, hit{"203.0.113.2", 91 * time.Minute, []int{941100}}),
+			want: api.EdgeWAFReviewUndecided, wantReason: "2 of its 3 clients also tripped signatures outside the catalog"},
+		// Bots mixing SQL injection and XSS trip only catalog rules, but of
+		// two kinds; real users send one kind of content.
+		"bots mixing SQLi and XSS": {hits: append(each(spread, 90*time.Minute, 942100), each(spread, 90*time.Minute+time.Minute, 941160)...),
+			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients also tripped signatures outside the catalog or of another kind"},
+		"GraphQL in URLs and bodies is one kind": {hits: append(each(spread, 90*time.Minute, 942190), each(spread, 90*time.Minute+time.Minute, 932235, 942290)...),
+			want: api.EdgeWAFReviewLikelyFalsePositive},
+		"GraphQL trips two catalog rules at once": {hits: each(spread, 90*time.Minute, 932235, 942290),
+			want: api.EdgeWAFReviewLikelyFalsePositive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var events []state.EdgeRuleEvent
+			for i, h := range tc.hits {
+				events = append(events, wafEvent(int64(i+1), t0.Add(h.at), state.EdgeRuleEventDetected, "/api/search", h.ip, h.crs...))
+			}
+			resp := WAFReview(t0.Add(-time.Hour), events, nil, false)
+			var g api.EdgeWAFReviewGroup
+			for _, c := range resp.Groups {
+				if c.CRSRuleID == tc.hits[0].crs[0] {
+					g = c
+				}
+			}
+			if g.Assessment != tc.want || !strings.Contains(g.Reason, tc.wantReason) {
+				t.Fatalf("assessment = %s (%q), want %s containing %q", g.Assessment, g.Reason, tc.want, tc.wantReason)
+			}
+		})
 	}
 }

@@ -82,7 +82,10 @@ func TestPropertyEnvironmentLedgerCountsMatchConcurrentAdmissions(t *testing.T) 
 		go func(i int) {
 			id := fmt.Sprintf("instance-%d", i)
 			environment := fmt.Sprintf("environment:%d", i%3)
-			err := ledger.Admit(sched.Request{Instance: id, AppID: "app", EnvironmentKey: environment, Plan: api.PlanScale, RAMMB: 128})
+			// environment:0 is production: stages alone stop one short of
+			// the plan cap (ADR-590 amendment 2026-11-10), production
+			// takes the reserved slot.
+			err := ledger.Admit(sched.Request{Instance: id, AppID: "app", EnvironmentKey: environment, ProductionEnvironment: i%3 == 0, Plan: api.PlanScale, RAMMB: 128})
 			results <- admitted{id, environment, err}
 		}(i)
 	}
@@ -213,6 +216,7 @@ func TestSeedLedgerRebuildsPinnedEnvironmentAndDeploymentCounters(t *testing.T) 
 	}
 	// The raw production projection cannot replace a deployed CPU policy or
 	// cause recovery to omit already-resident capacity after a cap reduction.
+	// Each instance books its size's CPU (ADR-20261109172421): 250 m at 256 MB.
 	sharedCPU, sharedCap := 2000, 1
 	if _, err := (*f.Store()).UpdateApp(ctx, (*f.App()).ID, state.UpdateAppParams{CPUMillicores: &sharedCPU, MaxConcurrency: &sharedCap}); err != nil {
 		t.Fatal(err)
@@ -229,7 +233,7 @@ func TestSeedLedgerRebuildsPinnedEnvironmentAndDeploymentCounters(t *testing.T) 
 		t.Fatal(err)
 	}
 	ledger := (*engine.XLedger())
-	if ledger.Concurrency((*f.App()).ID) != 3 || ledger.ConcurrencyForEnvironment((*f.App()).ID, sched.RuntimeEnvironmentAdmissionKey(prodOwner.Scope, prodOwner.EnvironmentID)) != 1 || ledger.ConcurrencyForEnvironment((*f.App()).ID, sched.RuntimeEnvironmentAdmissionKey(stageOwner.Scope, stageOwner.EnvironmentID)) != 2 || ledger.ConcurrencyForDeployment((*f.App()).ID, stage.ID) != 1 || ledger.ConcurrencyForDeployment((*f.App()).ID, newStage.ID) != 1 || ledger.ResidentRAM() != 5*(256+api.PerVMOverheadMB) || ledger.UsedCPUMillicoresForNode((*engine.DefaultLocalNodeID())) != 4500 {
+	if ledger.Concurrency((*f.App()).ID) != 3 || ledger.ConcurrencyForEnvironment((*f.App()).ID, sched.RuntimeEnvironmentAdmissionKey(prodOwner.Scope, prodOwner.EnvironmentID)) != 1 || ledger.ConcurrencyForEnvironment((*f.App()).ID, sched.RuntimeEnvironmentAdmissionKey(stageOwner.Scope, stageOwner.EnvironmentID)) != 2 || ledger.ConcurrencyForDeployment((*f.App()).ID, stage.ID) != 1 || ledger.ConcurrencyForDeployment((*f.App()).ID, newStage.ID) != 1 || ledger.ResidentRAM() != 5*(256+api.PerVMOverheadMB) || ledger.UsedCPUMillicoresForNode((*engine.DefaultLocalNodeID())) != 5*sched.AppCPUBookingMillicores(state.App{RAMMB: 256}) {
 		t.Fatalf("recovery lost original policy/counts: all=%d stage=%d new=%d ram=%d cpu=%d", ledger.Concurrency((*f.App()).ID), ledger.ConcurrencyForDeployment((*f.App()).ID, stage.ID), ledger.ConcurrencyForDeployment((*f.App()).ID, newStage.ID), ledger.ResidentRAM(), ledger.UsedCPUMillicoresForNode((*engine.DefaultLocalNodeID())))
 	}
 }
@@ -262,6 +266,37 @@ func TestSeedLedgerDoesNotDowngradeTransientOwnershipFailure(t *testing.T) {
 	engine := sched.XNewEngine(t, statetest.NewMem(invalidScalingStateStore{MemStore: (*f.Store())}), &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
 	if err := engine.SeedLedger(t.Context()); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("transient ownership failure adopted a fallback: %v", err)
+	}
+}
+
+func TestDeletedEnvironmentParkRetainsCapacityUntilDestroyConfirmed(t *testing.T) {
+	f := sched.SeedStageSnapshotPolicy(t, 0, false)
+	ins, err := (*f.Store()).CreateInstance(t.Context(), (*f.App()).ID, (*f.Stage()).ID, string(state.StateRunning), 256, state.DefaultLocalNodeName, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	destroyErr := errors.New("vmmd retirement unconfirmed")
+	vmm := &sched.FakeVMM{}
+	*vmm.DestroyErr() = destroyErr
+	engine := sched.XNewEngine(t, (*f.Store()), vmm, &sched.FakeNotifier{}, "1.10.0")
+	if err := engine.SeedLedger(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.RecreateStage(t.Context(), t)
+	if err := engine.Park(t.Context(), ins.ID); !errors.Is(err, destroyErr) {
+		t.Fatalf("park hid uncertain retirement: %v", err)
+	}
+	current, err := (*f.Store()).InstanceByID(t.Context(), ins.ID)
+	if err != nil || !state.IsLive(current.State) || (*engine.XLedger()).ResidentRAM() != 256+api.PerVMOverheadMB {
+		t.Fatalf("uncertain retirement released live capacity: %+v %v", current, err)
+	}
+	*vmm.DestroyErr() = nil
+	if err := engine.Park(t.Context(), ins.ID); err != nil {
+		t.Fatal(err)
+	}
+	current, err = (*f.Store()).InstanceByID(t.Context(), ins.ID)
+	if err != nil || state.IsLive(current.State) || (*engine.XLedger()).ResidentRAM() != 0 {
+		t.Fatalf("confirmed retirement retained capacity: %+v %v", current, err)
 	}
 }
 
@@ -314,5 +349,27 @@ func TestStageAdmissionRejectsScalingHistoryFromDifferentLifetime(t *testing.T) 
 	result, err := engine.AdmitInstance(t.Context(), (*f.App()).ID, (*f.Stage()).ID, "stage", "")
 	if !errors.Is(err, state.ErrConflict) || result.InstanceID != "" || (*engine.XLedger()).ResidentRAM() != 0 {
 		t.Fatalf("different lifetime's clock authorized admission: %+v %v", result, err)
+	}
+}
+
+// A warm stage instance must not hold production's only configured slot.
+// Production admits with the empty environment key; its shared ceiling used
+// to collapse to the app's configured max_concurrency while the shared count
+// included every stage, so with max_concurrency 1 a warm staging instance
+// refused production (prod 2026-11-19: 429 app_concurrency_reached on every
+// production request for 12 min after a promotion, 8.6 min after a rollback).
+func TestStageInstanceDoesNotHoldProductionsConfiguredSlot(t *testing.T) {
+	ledger := sched.NewNodeLedger()
+	stage := sched.Request{Instance: "stage-1", AppID: "app", EnvironmentKey: "environment:stage", Plan: api.PlanScale, RAMMB: 128, MaxConcurrency: 1}
+	if err := ledger.Admit(stage); err != nil {
+		t.Fatalf("stage admission: %v", err)
+	}
+	production := sched.Request{Instance: "prod-1", AppID: "app", ProductionEnvironment: true, Plan: api.PlanScale, RAMMB: 128, MaxConcurrency: 1}
+	if err := ledger.Admit(production); err != nil {
+		t.Fatalf("a warm stage instance held production's only configured slot: %v", err)
+	}
+	production.Instance = "prod-2"
+	if err := ledger.Admit(production); err == nil {
+		t.Fatal("production exceeded its own max_concurrency 1")
 	}
 }

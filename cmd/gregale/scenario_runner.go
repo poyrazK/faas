@@ -44,36 +44,39 @@ type testManifest struct {
 }
 
 type testScenario struct {
-	SuspendResume    *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
-	ManagedWork      *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
-	ObjectsFixture   *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
-	PostgresFixture  *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
-	CommandExecution *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
-	Actions          *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
-	Behavior         *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
-	Resilience       *testResilienceSpec       `yaml:"resilience,omitempty"`
-	Project          string                    `yaml:"project"`
-	Source           string                    `yaml:"source"`
-	Secrets          map[string]string         `yaml:"secrets"`
-	Consumers        []testConsumer            `yaml:"consumers"`
-	ConsumerAuthMode string                    `yaml:"consumer_auth_mode"`
-	Simulation       []string                  `yaml:"simulation"`
-	Services         map[string]testService    `yaml:"services"`
-	Trigger          []string                  `yaml:"trigger"`
-	Command          []string                  `yaml:"command"`
-	Requests         []testHTTPRequest         `yaml:"requests"`
-	Checks           []testHTTPRequest         `yaml:"checks"`
-	Steps            []testScenarioStep        `yaml:"steps,omitempty"`
-	Setup            [][]string                `yaml:"setup"`
-	Cleanup          [][]string                `yaml:"cleanup"`
-	Postgres         bool                      `yaml:"postgres"`
-	Buckets          []testBucket              `yaml:"buckets"`
-	WaitFor          testWaitFor               `yaml:"wait_for"`
-	Timeout          string                    `yaml:"timeout"`
-	Load             *testLoadSpec             `yaml:"load"`
-	Local            *testLocalAppSpec         `yaml:"local"`
-	TCPPorts         []int                     `yaml:"tcp_ports,omitempty"`
-	Chaos            *testChaosSpec            `yaml:"chaos,omitempty"`
+	efficiencyIdleGap time.Duration
+	SuspendResume     *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
+	ManagedWork       *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
+	ObjectsFixture    *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
+	PostgresFixture   *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
+	CommandExecution  *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
+	Actions           *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
+	Behavior          *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
+	Resilience        *testResilienceSpec       `yaml:"resilience,omitempty"`
+	Project           string                    `yaml:"project"`
+	Source            string                    `yaml:"source"`
+	FromBranch        *testBranchSource         `yaml:"from_branch,omitempty" json:"from_branch,omitempty"`
+	Secrets           map[string]string         `yaml:"secrets"`
+	Consumers         []testConsumer            `yaml:"consumers"`
+	ConsumerAuthMode  string                    `yaml:"consumer_auth_mode"`
+	Simulation        []string                  `yaml:"simulation"`
+	Services          map[string]testService    `yaml:"services"`
+	Trigger           []string                  `yaml:"trigger"`
+	Command           []string                  `yaml:"command"`
+	GRPC              *testGRPCConfig           `yaml:"grpc,omitempty" json:"grpc,omitempty"`
+	Requests          []testHTTPRequest         `yaml:"requests"`
+	Checks            []testHTTPRequest         `yaml:"checks"`
+	Steps             []testScenarioStep        `yaml:"steps,omitempty"`
+	Setup             [][]string                `yaml:"setup"`
+	Cleanup           [][]string                `yaml:"cleanup"`
+	Postgres          bool                      `yaml:"postgres"`
+	Buckets           []testBucket              `yaml:"buckets"`
+	WaitFor           testWaitFor               `yaml:"wait_for"`
+	Timeout           string                    `yaml:"timeout"`
+	Load              *testLoadSpec             `yaml:"load"`
+	Local             *testLocalAppSpec         `yaml:"local"`
+	TCPPorts          []int                     `yaml:"tcp_ports,omitempty"`
+	Chaos             *testChaosSpec            `yaml:"chaos,omitempty"`
 }
 
 type testScenarioStep struct {
@@ -92,6 +95,7 @@ type testService struct {
 	Upstream        string            `yaml:"upstream,omitempty"`
 	EgressAllowlist []string          `yaml:"egress_allowlist,omitempty"`
 	Source          string            `yaml:"source"`
+	FromBranch      *testBranchSource `yaml:"from_branch,omitempty"`
 	Fixture         string            `yaml:"fixture"`
 	FailFirst       int               `yaml:"fail_first"`
 	Postgres        bool              `yaml:"postgres"`
@@ -172,6 +176,8 @@ type testBucket struct {
 }
 
 type testBucketRef struct {
+	// ID addresses the bucket in the API; Name is what the workload sees.
+	ID      string
 	Name    string
 	AppSlug string
 }
@@ -205,6 +211,7 @@ type testServiceHotEvidence struct {
 }
 
 type testRunReceipt struct {
+	Efficiency             []testEfficiencySample             `json:"efficiency,omitempty"`
 	SuspendResume          *rehearsalresume.Evidence          `json:"suspend_resume,omitempty"`
 	ColdWake               map[string]testServiceWakeEvidence `json:"cold_wake,omitempty"`
 	Commands               []testContainedCommandReceipt      `json:"commands,omitempty"`
@@ -397,7 +404,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 	validateOnly := fs.Bool("validate", false, "validate scenario sources without platform access")
 	preflightOnly := fs.Bool("preflight", false, "check account capacity before provisioning")
 	engine := fs.String("engine", "real-vm", "real-vm, local, or simulated")
-	baseURL := fs.String("base-url", "", "HTTP loopback origin (optional with local.command)")
+	baseURL := fs.String("base-url", "", "loopback origin or https://<app>.gregale.dev (optional with local.command)")
 	dataPath := fs.String("data", "", "JSON or CSV case data for the local engine")
 	load := fs.Bool("load", false, "run native HTTP journeys concurrently with the local engine")
 	vus := fs.Int("vus", 0, "concurrent users or arrival-rate concurrency cap (1..50, default 1)")
@@ -422,7 +429,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
 	}
-	if err := validateDistinctTestReportPaths(*reportPath, *junitPath, *htmlPath); err != nil {
+	if err := validateTestReportInputs([]string{*manifestPath, *dataPath, *baselinePath, *recoveryBaselinePath, *sweepBaselinePath}, *reportPath, *junitPath, *htmlPath); err != nil {
 		return printErr("Invalid test report paths", err)
 	}
 	loadOverrides := testLoadOverrides{VUs: *vus, Iterations: *iterations, Rate: *rate, Duration: *duration, Pacing: *pacing}
@@ -536,14 +543,23 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 		if *scenarioName != "" && name != *scenarioName {
 			continue
 		}
-		selected := profiles
-		if *engine != "real-vm" {
-			selected = []string{*engine}
+		if err := validateTestReportInputs(testScenarioInputPaths(scenario, sourceDir), *reportPath, *junitPath, *htmlPath); err != nil {
+			return printErr("Invalid test report paths", err)
 		}
-		for _, p := range selected {
-			if err := validateTestCommandExecution(scenario, *engine, p); err != nil {
-				return printErr("Invalid contained command recipe", err)
+		if err := validateTestGRPCDefinitions(context.Background(), sourceDir, scenario); err != nil {
+			return printErr("Invalid scenario manifest", fmt.Errorf("scenario %q: %w", name, err))
+		}
+		if !*load {
+			httpScenario := scenario
+			httpScenario.Load = nil
+			if err := validateTestHTTPRequestsWithData(httpScenario, dataFields); err != nil {
+				return printErr("Invalid scenario execution", fmt.Errorf("scenario %q: %w", name, err))
 			}
+		} else if err := validateTestGRPCLoad(scenario, true); err != nil {
+			return printErr("Invalid scenario execution", fmt.Errorf("scenario %q: %w", name, err))
+		}
+		if err := validateTestScenarioExecution(scenario, *engine, profiles...); err != nil {
+			return printErr("Invalid scenario execution", err)
 		}
 		if scenario.CommandExecution != nil && *load {
 			return printErr("Invalid contained command recipe", errors.New("contained commands do not support load overrides"))
@@ -566,7 +582,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 		}
 	}
 	if *validateOnly {
-		return validateTestManifestForEngine(scenarios, sourceDir, *scenarioName, *engine)
+		return validateTestManifestForEngine(scenarios, sourceDir, *scenarioName, *engine, profiles...)
 	}
 	if *preflightOnly {
 		if *engine != "real-vm" {
@@ -627,7 +643,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 			return printErr("Not logged in", err)
 		}
 	} else if *engine == "simulated" && len(scenario.Simulation) == 0 {
-		return printErr("No simulation", fmt.Errorf("scenario %q has no simulation command", *scenarioName))
+		return printErr("No simulation", errNoSimulationCommand(*scenarioName))
 	} else if *engine == "local" {
 		if err := validateLocalTestScenario(scenario); err != nil {
 			return printErr("Invalid local scenario", err)
@@ -777,6 +793,9 @@ func decodeTestManifestDocument(data []byte, absolute string, fieldsForScenario 
 		}
 		if err := validateTestScenarioSteps(scenario, fields); err != nil {
 			return testManifest{}, "", fmt.Errorf("scenario %q steps: %w", name, err)
+		}
+		if err := validateTestGRPCLoad(scenario, false); err != nil {
+			return testManifest{}, "", fmt.Errorf("scenario %q: %w", name, err)
 		}
 		if scenario.Load != nil && scenario.Load.Relative != nil {
 			return testManifest{}, "", fmt.Errorf("scenario %q: load.relative is only valid on a staged step", name)
@@ -1094,12 +1113,8 @@ func runSimulatedTest(parent context.Context, name string, scenario testScenario
 		receipt.FinishedAt = time.Now().UTC()
 		receipt.DurationMS = receipt.FinishedAt.Sub(receipt.StartedAt).Milliseconds()
 	}()
-	if err := validateTestCommandExecution(scenario, "simulated", "simulated"); err != nil {
+	if err := validateTestScenarioExecution(scenario, "simulated"); err != nil {
 		receipt.Error = err.Error()
-		return receipt
-	}
-	if scenario.Actions != nil {
-		receipt.Error = "webhook action capture requires the real-vm engine"
 		return receipt
 	}
 	if len(scenario.Simulation) == 0 || scenario.Simulation[0] == "" {
@@ -1112,6 +1127,7 @@ func runSimulatedTest(parent context.Context, name string, scenario testScenario
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
+	ctx = withTestGRPCScenario(ctx, scenario.GRPC, manifestDir)
 	source := scenario.Source
 	if source == "" {
 		source = "."
@@ -1186,6 +1202,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
+	ctx = withTestGRPCScenario(ctx, scenario.GRPC, manifestDir)
 	source := scenario.Source
 	if source == "" {
 		source = "."
@@ -1246,8 +1263,11 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		name, project, sourceDir string
 		config                   devSourceConfig
 		session                  api.DevSessionResponse
+		// branch seeds the workload from a simulated environment branch
+		// instead of deploying sourceDir (ADR-20261031193635 slice 6b).
+		branch *testBranchSource
 	}
-	workloads := []deployedTestService{{name: scenario.Project, project: scenario.Project, sourceDir: sourceDir, config: config, session: session}}
+	workloads := []deployedTestService{{name: scenario.Project, project: scenario.Project, sourceDir: sourceDir, config: config, session: session, branch: scenario.FromBranch}}
 	registered := false
 	destroyed := false
 	destroyWorkloads := func() {
@@ -1308,6 +1328,18 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	for _, serviceName := range serviceNames {
 		spec := scenario.Services[serviceName]
 		serviceDir := ""
+		if spec.FromBranch != nil {
+			projectName := scenario.Project + "-" + serviceName
+			serviceSession, err := client.UpsertDevSession(ctx, projectName, devSourceConfig{shape: shapeApp}.sessionRequest(receipt.RunID, false, "", 0, nil))
+			if err != nil {
+				receipt.Error = fmt.Sprintf("create test workload %s: %v", serviceName, err)
+				releaseUnconfirmedTestSession(ctx, client, projectName, receipt.RunID, err)
+				return
+			}
+			workloads = append(workloads, deployedTestService{name: serviceName, project: projectName, config: devSourceConfig{shape: shapeApp}, session: serviceSession, branch: spec.FromBranch})
+			receipt.WorkloadAppIDs[serviceName] = serviceSession.App.ID
+			continue
+		}
 		if spec.Fixture != "" {
 			var cleanup func()
 			serviceDir, cleanup, err = materializeScenarioFixture(spec.Fixture)
@@ -1382,6 +1414,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		captureActions = newTestActionCollector(ctx, client, &receipt, names)
 		defer captureActions()
 	}
+	internalServices := scenarioInternalServices(manifestDir, scenario)
 	for _, workload := range workloads {
 		tcpSpec := scenario.Services[workload.name]
 		if workload.name == scenario.Project {
@@ -1397,6 +1430,10 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		}
 		if err := configureTestWorkloadAccess(ctx, client, workload.session.App.Slug, mode); err != nil {
 			receipt.Error = fmt.Sprintf("configure test workload %s access: %v", workload.name, err)
+			return
+		}
+		if err := configureTestWorkloadVisibility(ctx, client, workload.session.App.Slug, workload.name != scenario.Project && internalServices[workload.name]); err != nil {
+			receipt.Error = fmt.Sprintf("configure test workload %s visibility: %v", workload.name, err)
 			return
 		}
 	}
@@ -1432,12 +1469,16 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 			return
 		}
 		receipt.Buckets = append(receipt.Buckets, bucket.Name)
-		bucketByName[spec.Name] = testBucketRef{Name: bucket.Name, AppSlug: owner.session.App.Slug}
+		if bucket, err = waitForTestBucketReady(ctx, client, owner.session.App.Slug, bucket); err != nil {
+			receipt.Error = fmt.Sprintf("create test bucket %s: %v", spec.Name, err)
+			return
+		}
+		bucketByName[spec.Name] = testBucketRef{ID: bucket.ID, Name: bucket.Name, AppSlug: owner.session.App.Slug}
 		permission := spec.Permission
 		if permission == "" {
 			permission = "read_write"
 		}
-		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.Name, api.CreateObjectStorageComputeBindingRequest{
+		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.ID, api.CreateObjectStorageComputeBindingRequest{
 			Permission: permission, Prefix: spec.Prefix,
 		})
 		if err != nil {
@@ -1542,9 +1583,20 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	for _, workload := range workloads {
 		var deploymentID string
 		var sourceSHA256 string
-		deployResult := cmdDeployTarballToExisting(ctx, workload.config.deployArgs(workload.session.App.Slug, workload.sourceDir), true, deployExecution{
-			onQueued: func(dep api.DeploymentResponse) { deploymentID, sourceSHA256 = dep.ID, dep.SourceSHA256 },
-		})
+		deployResult := 0
+		if workload.branch != nil {
+			var seedErr error
+			deploymentID, seedErr = seedTestWorkloadFromBranch(ctx, client, workload.project, receipt.RunID, *workload.branch)
+			if seedErr != nil {
+				osStdout = previousStdout
+				receipt.Error = fmt.Sprintf("branch deployment for %s: %v", workload.name, seedErr)
+				return
+			}
+		} else {
+			deployResult = cmdDeployTarballToExisting(ctx, workload.config.deployArgs(workload.session.App.Slug, workload.sourceDir), true, deployExecution{
+				onQueued: func(dep api.DeploymentResponse) { deploymentID, sourceSHA256 = dep.ID, dep.SourceSHA256 },
+			})
+		}
 		if deployResult != 0 || deploymentID == "" {
 			osStdout = previousStdout
 			receipt.Error = fmt.Sprintf("source deployment for %s failed (exit %d)", workload.name, deployResult)
@@ -1588,6 +1640,8 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	}
 	proxy, recorder := newTestProxy(target)
 	defer proxy.Close()
+	// gRPC steps dial the app itself: the evidence proxy speaks HTTP/1.
+	ctx = withTestGRPCDialTarget(ctx, proxy.URL, target.String())
 	env := append(testCommandBaseEnv(),
 		"GREGALE_TEST_URL="+proxy.URL,
 		"GREGALE_TEST_APP_SLUG="+session.App.Slug,
@@ -1900,6 +1954,10 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	}
 	if receipt.Error == "" && receipt.CleanupError == "" {
 		receipt.Status = "passed"
+	}
+	if scenario.efficiencyIdleGap > 0 && receipt.Status == "passed" {
+		advancePhase("efficiency")
+		receipt.Efficiency = runTestEfficiency(ctx, client, scenario, receipt, proxy.URL)
 	}
 	advancePhase("cleanup")
 	return
@@ -2314,7 +2372,7 @@ func prepareTestProfile(ctx context.Context, client *Client, slug, profile strin
 		if response.WakeID == "" {
 			return errors.New("wake response omitted wake_id")
 		}
-		_, err = waitForAppWake(ctx, client, slug, response.WakeID, 2*time.Minute, 250*time.Millisecond)
+		_, err = waitForAppWakeOrInstance(ctx, client, slug, response.WakeID, response.InstanceID, 2*time.Minute, 250*time.Millisecond)
 		return err
 	case "cold":
 		return client.ParkPreviewFresh(ctx, slug)
@@ -2546,7 +2604,7 @@ func testCommandBaseEnv() []string {
 	clean := make([]string, 0, len(base))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		if key != "FAAS_TOKEN" && !strings.HasPrefix(key, "GREGALE_TEST_") {
+		if key != tokenEnvVar && key != legacyTokenEnvVar && !strings.HasPrefix(key, "GREGALE_TEST_") {
 			clean = append(clean, entry)
 		}
 	}
@@ -2556,6 +2614,40 @@ func testCommandBaseEnv() []string {
 type testOutputClient interface {
 	QueueState(context.Context, string) (api.QueueStateResponse, error)
 	ListBucketObjects(context.Context, string, string, string, string, int) (api.BucketObjectPage, error)
+}
+
+// testBucketLister reads an app's buckets.
+type testBucketLister interface {
+	ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error)
+}
+
+// waitForTestBucketReady waits for a bucket whose create answered while
+// provisioning was still being retried (202): bindings need a ready bucket.
+func waitForTestBucketReady(ctx context.Context, client testBucketLister, slug string, bucket api.ObjectBucket) (api.ObjectBucket, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for bucket.State != "ready" {
+		select {
+		case <-ctx.Done():
+			return bucket, fmt.Errorf("bucket %s is still %s", bucket.Name, bucket.State)
+		case <-time.After(2 * time.Second):
+		}
+		list, err := client.ListObjectBuckets(ctx, slug)
+		if err != nil {
+			return bucket, err
+		}
+		found := false
+		for _, item := range list.Items {
+			if item.ID == bucket.ID {
+				bucket, found = item, true
+				break
+			}
+		}
+		if !found {
+			return bucket, fmt.Errorf("bucket %s disappeared while provisioning", bucket.Name)
+		}
+	}
+	return bucket, nil
 }
 
 func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []string, conditions testWaitFor, buckets map[string]testBucketRef, runID string) ([]testOutputEvidence, error) {
@@ -2592,7 +2684,7 @@ func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []st
 			output := testOutputEvidence{Bucket: bucket.Name, Prefix: prefix}
 			cursor := ""
 			for pages := 0; pages < 100; pages++ {
-				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.Name, prefix, cursor, 100)
+				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.ID, prefix, cursor, 100)
 				if err != nil {
 					return observed, fmt.Errorf("list bucket %s: %w", bucket.Name, err)
 				}
@@ -2766,4 +2858,14 @@ func writeTestReport(path string, receipts []testRunReceipt) error {
 		return err
 	}
 	return nil
+}
+
+// errNoSimulationCommand says what --engine simulated needs and what to run
+// instead: the bare "has no simulation command" left users guessing which key
+// to add (microservices-demo feedback 2026-11-16).
+func errNoSimulationCommand(scenario string) error {
+	return fmt.Errorf("scenario %q has no simulation command; --engine simulated runs the scenario's `simulation:` command "+
+		"(for example `simulation: [node, --test, test/checkout.simulated.test.mjs]` in gregale-test.yaml), "+
+		"or run it against a real deployment with --engine real-vm or a local server with --engine local --base-url URL; "+
+		"see "+docsSiteURL+"/scenario-tests", scenario)
 }

@@ -15,19 +15,20 @@ import (
 // (ADR-747): the SLO's error-budget position.
 func cmdSLOsStatus(args []string) int {
 	fs := newFlagSet("slos status", flag.ContinueOnError)
-	slug := fs.String("app", "", "app slug (required)")
+	slug := fs.String("app", "", "app slug (defaults to the linked app)")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale alert slo status --app <slug> <slo-id>", "slos")
+	sloID, ok := syntheticCheckArgs(slug, fs.Args())
+	if !ok {
+		PrintUsage(os.Stderr, "usage: gregale alert slo status [<slug>|--app <slug>] <slo-id>", "slos")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	slo, err := client.GetSLO(context.Background(), *slug, fs.Arg(0))
+	slo, err := client.GetSLO(context.Background(), *slug, sloID)
 	if err != nil {
 		return printErr("Could not fetch SLO", err)
 	}

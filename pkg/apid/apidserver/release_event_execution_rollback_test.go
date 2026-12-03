@@ -32,7 +32,7 @@ func TestReleaseEventExecutionAutomaticRollbackPostgres(t *testing.T) {
 			create := func(traffic, threshold int, watched bool) state.Deployment {
 				t.Helper()
 				intent := &state.DeploymentEventSubscriptionConfig{
-					MaxApp: 20, MaxAccount: 50,
+
 					Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: "invoice.paid",
 						Filter: fmt.Appendf(nil, `{"data":{"amount":{"$gt":%d}}}`, threshold)}},
 				}

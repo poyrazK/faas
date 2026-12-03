@@ -53,6 +53,13 @@ type VMMDriver struct {
 	cli  vmmdpb.VmmdClient
 	conn *grpc.ClientConn
 
+	// borrowed caches vmmd's supports_borrowed_builders
+	// (ADR-20261118154632).
+	borrowed pingCapability
+	// cacheExportStaging caches vmmd's supports_cache_export_staging
+	// (ADR-20261029171525 amendment 2).
+	cacheExportStaging pingCapability
+
 	// builderBase is drive0: the read-only shared base that holds
 	// buildkit/Railpack/etc. Default is the canonical per-architecture
 	// runner-builder path.
@@ -78,6 +85,10 @@ type VMMDriver struct {
 	// so source staging and mke2fs do not serialize the two builder slots.
 	dependencyCacheMu sync.Mutex
 
+	// seeds is the node's BuildKit seed store (ADR-20261030122204); nil while
+	// BuildKitSeedEnv is off.
+	seeds *buildkitSeedStore
+
 	// dockerHubMirrors go into every build manifest; the builder's BuildKit
 	// daemon tries them before Docker Hub (ADR-20261025114554).
 	dockerHubMirrors []string
@@ -97,6 +108,18 @@ func (d *VMMDriver) WithSharedPlatformBlobs(on bool) *VMMDriver {
 	d.platformLayers = nil
 	if on {
 		d.platformLayers = platformLayers
+	}
+	return d
+}
+
+// WithBuildKitSeed turns on the node's BuildKit seed (BuildKitSeedEnv,
+// ADR-20261030122204): Spawn gives an eligible build a reflink copy of the
+// ready seed as drive2, and CreateBuildKitSeed makes the seed. Call before
+// serving.
+func (d *VMMDriver) WithBuildKitSeed(on bool) *VMMDriver {
+	d.seeds = nil
+	if on {
+		d.seeds = &buildkitSeedStore{dir: buildkitSeedDir(d.driveDir)}
 	}
 	return d
 }
@@ -233,6 +256,12 @@ func buildManifestForRequest(req VMRequest, timeoutSec int) (api.BuildManifest, 
 		SourceSHA256:          req.SourceSHA256,
 		Function:              req.Function,
 		SharedRuntime:         req.SharedRuntime,
+		NextStandalone:        req.NextStandalone,
+		AppLayerMaxMB:         planAppLayerMaxMB(req.Plan),
+		NodeTrace:             req.NodeTrace,
+		NodeTraceScript:       nodeTraceScript(req.NodeTrace),
+		StartCommand:          req.StartCommand,
+		ReleaseCommand:        req.ReleaseCommand,
 		DevWatchCommand:       req.DevWatchCommand,
 		DevWatchHost:          req.DevWatchHost,
 		DependencyCache:       req.DependencyCacheKey != "",
@@ -313,7 +342,26 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 		os.Remove(drive1Path)
 		return BuildHandle{}, err
 	}
+	// The cache export run's inputs reach the drive only through vmmd's
+	// guest disk sandbox (ADR-20261029171525 amendment 2), so a build defers
+	// its export only on a vmmd that stages them.
+	if bManifest.DeferCacheExport && !d.SupportsCacheExportStaging(ctx) {
+		bManifest.DeferCacheExport = false
+	}
 	bManifest.DockerHubMirrors = d.dockerHubMirrors
+	seedDrive, err := d.prepareBuildKitSeedDrive(ctx, req, &bManifest, instance)
+	if err != nil {
+		_ = os.Remove(drive1Path)
+		return BuildHandle{}, err
+	}
+	// A failed Spawn leaves no seed drive behind; a booted build's drive goes
+	// with WaitForCompletion or the seed run's caller.
+	spawned := false
+	defer func() {
+		if !spawned && seedDrive != "" {
+			_ = os.Remove(seedDrive)
+		}
+	}()
 	cachePath := ""
 	if req.DependencyCacheKey != "" {
 		var cachePathErr error
@@ -329,7 +377,12 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 	if cachePath == "" {
 		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, "", nil)
 	} else {
-		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, cachePath,
+		// A new app with no cache of its own starts from its account's
+		// family cache (retail-store feedback A4); it publishes to its own.
+		d.dependencyCacheMu.Lock()
+		stagePath := dependencyCacheStagePath(d.driveDir, cachePath, req.DependencyCacheSeedKey, req.DependencyCacheKey)
+		d.dependencyCacheMu.Unlock()
+		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, stagePath,
 			func(src, dst string, maxBytes int64) error {
 				d.dependencyCacheMu.Lock()
 				defer d.dependencyCacheMu.Unlock()
@@ -353,10 +406,15 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 		TimeoutSec:                  timeoutSec,
 		StartedAt:                   time.Now(),
 		DependencyCacheKey:          req.DependencyCacheKey,
+		DependencyCacheSeedKey:      req.DependencyCacheSeedKey,
 		DependencyCacheRestored:     cacheRestored,
 		WarmScopeKey:                req.WarmScopeKey,
 		BuilderSliceOOMKillsAtStart: oomKillsAtStart,
-		BuilderSliceOOMCounterValid: oomCounterErr == nil,
+		BuilderSliceOOMCounterValid: oomCounterErr == nil && !req.Borrowed,
+		SliceShared:                 req.SliceShared,
+		Borrowed:                    req.Borrowed,
+		HostSeedDrive:               seedDrive,
+		SeedOnly:                    req.BuildKitSeedOnly,
 	}
 	if bManifest.DeferCacheExport {
 		handle.DeferredCache = &DeferredCacheSpec{Manifest: bManifest, Plan: req.Plan}
@@ -383,6 +441,17 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 			// Docker config for its base-image pulls. A build that has
 			// them never uses a warm builder.
 			RegistryCredentials: registryCredentialsToProto(req.RegistryCredentials),
+			// ADR-20261110210000 slice 3j-3: a vmmd with a build registry
+			// mirror pulls those registries through secretd by this id and
+			// opens no password; an older vmmd ignores it.
+			BuildId: req.BuildID,
+			// ADR-20261030122204: the build's copy of the BuildKit seed, or a
+			// seed run's empty drive. An older vmmd ignores it and the guest
+			// keeps BuildKit on drive1.
+			BuildkitSeedDrive: seedDrive,
+			// ADR-20261118154632: only sent after Ping reported
+			// supports_borrowed_builders.
+			Borrowed: req.Borrowed,
 		},
 		// Issue #301 / ADR-043: vmmd validates Plan on every cold
 		// boot and routes the VM into the per-plan cgroup slice.
@@ -412,6 +481,7 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 		return BuildHandle{}, errors.Join(errors.New("builderd: vmmd boot did not acknowledge secret alias support"), cleanupErr)
 	}
 
+	spawned = true
 	return handle, nil
 }
 
@@ -460,10 +530,12 @@ func (d *VMMDriver) RestoreWarmBuilder(ctx context.Context, req VMRequest, snaps
 		TimeoutSec:                  timeoutSec,
 		StartedAt:                   time.Now(),
 		DependencyCacheKey:          req.DependencyCacheKey,
+		DependencyCacheSeedKey:      req.DependencyCacheSeedKey,
 		DependencyCacheRestored:     true,
 		WarmScopeKey:                req.WarmScopeKey,
 		BuilderSliceOOMKillsAtStart: oomKillsAtStart,
 		BuilderSliceOOMCounterValid: oomCounterErr == nil,
+		SliceShared:                 req.SliceShared,
 	}
 	resp, err := d.cli.CreateFromSnapshot(ctx, &vmmdpb.CreateFromSnapshotRequest{
 		Instance: instance,
@@ -696,11 +768,16 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 	if d == nil || d.cli == nil {
 		return BuildOutcome{}, fmt.Errorf("builderd: VMMDriver not wired")
 	}
-	// A deferred cache export keeps the drive for ExportDeferredCache.
-	deferred := false
+	// A deferred cache export keeps the drive for ExportDeferredCache, and
+	// the seed copy when BuildKit's state is on it. A seed run's caller
+	// keeps or removes its drive.
+	deferred, seeded := false, false
 	defer func() {
 		if h.HostDrive1 != "" && !retainDrive && !deferred {
 			_ = os.Remove(h.HostDrive1)
+		}
+		if h.HostSeedDrive != "" && !h.SeedOnly && (!deferred || !seeded) {
+			_ = os.Remove(h.HostSeedDrive)
 		}
 	}()
 
@@ -732,11 +809,12 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 	exitCode := int(resp.GetExitCode())
 	ociImage := filepath.Join(h.ExportDir, "build", "out", "image.tar")
 	res := BuildOutcome{
-		BuildID:    h.BuildID,
-		ExitCode:   exitCode,
-		OCIImage:   ociImage,
-		ExportDir:  h.ExportDir,
-		InstanceID: h.Instance,
+		BuildID:             h.BuildID,
+		ExitCode:            exitCode,
+		OCIImage:            ociImage,
+		ExportDir:           h.ExportDir,
+		InstanceID:          h.Instance,
+		PreemptedForTenants: resp.GetPreemptedForTenants(),
 	}
 	// The guest's build-done manifest is authoritative for builder results.
 	// Firecracker may be SIGKILLed after the guest has reached "System
@@ -767,6 +845,8 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 		res.SharedRuntime = done.SharedRuntime
 		res.DependencyCacheUnchanged = done.DependencyCacheUnchanged
 		res.Timings = done.Timings
+		res.BuildKitSeeded = done.BuildKitSeeded
+		seeded = done.BuildKitSeeded
 		// Only a build whose manifest asked for it may leave the cache owed.
 		deferred = done.DependencyCacheDeferred && h.DeferredCache != nil && !retainDrive && exitCode == 0
 		res.DependencyCacheDeferred = deferred
@@ -794,6 +874,11 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 				touchErr := os.Chtimes(cachePath, now, now)
 				d.dependencyCacheMu.Unlock()
 				_ = os.RemoveAll(cacheSource)
+				if os.IsNotExist(touchErr) {
+					// It ran on a family cache it did not change; the
+					// next build seeds from the family again.
+					touchErr = nil
+				}
 				if touchErr != nil {
 					res.DependencyCacheStoreError = touchErr.Error()
 				}
@@ -802,6 +887,7 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 				shared, cacheErr := publishDependencyCache(cacheSource, cachePath, dependencyCacheMaxBytes, d.platformLayers)
 				res.DependencyCacheSharedBytes = shared
 				if cacheErr == nil {
+					recordDependencyCacheFamily(d.driveDir, h.DependencyCacheSeedKey, h.DependencyCacheKey)
 					cacheErr = sweepDependencyCaches(d.driveDir, time.Now())
 				}
 				d.dependencyCacheMu.Unlock()
@@ -842,13 +928,30 @@ func (d *VMMDriver) ExportDeferredCache(ctx context.Context, h BuildHandle) (Bui
 	manifest := h.DeferredCache.Manifest
 	manifest.DeferCacheExport = false
 	manifest.CacheExportOnly = true
+	// The build's BuildKit state is on its seed copy when it ran seeded;
+	// WaitForCompletion kept that copy only then (ADR-20261030122204).
+	seedDrive := ""
+	if manifest.BuildKitSeed && h.HostSeedDrive != "" {
+		if info, err := os.Stat(h.HostSeedDrive); err == nil && info.Mode().IsRegular() {
+			seedDrive = h.HostSeedDrive
+		}
+	}
+	manifest.BuildKitSeed = seedDrive != ""
 	manifest.DependencyCacheImport = h.DependencyCacheRestored
 	manifest.TimeoutSec = api.BuildCacheExportTimeoutSeconds
 	exportDir := filepath.Join(d.exportDir, h.BuildID+DeferredCacheInstanceSuffix)
 	defer func() { _ = os.RemoveAll(exportDir) }()
-	if err := prepareCacheExportDrive(ctx, h.HostDrive1, manifest); err != nil {
+	// The drive is guest-written, so builderd never edits it: vmmd stages
+	// this manifest, a fresh entropy seed and the removal of the build's
+	// result in its guest disk sandbox (ADR-20261029171525 amendment 2).
+	manifestData, err := json.Marshal(manifest)
+	if err != nil {
 		d.DiscardDeferredCache(h)
-		return BuildOutcome{}, fmt.Errorf("builderd: prepare cache export drive: %w", err)
+		return BuildOutcome{}, fmt.Errorf("builderd: marshal cache export manifest: %w", err)
+	}
+	if !d.SupportsCacheExportStaging(ctx) {
+		d.DiscardDeferredCache(h)
+		return BuildOutcome{}, errors.New("builderd: vmmd no longer stages a cache export run's inputs")
 	}
 	oomKillsAtStart, oomCounterErr := readCgroupOOMKills(builderSliceMemoryEventsPath)
 	cacheHandle := BuildHandle{
@@ -859,8 +962,11 @@ func (d *VMMDriver) ExportDeferredCache(ctx context.Context, h BuildHandle) (Bui
 		TimeoutSec:                  manifest.TimeoutSec,
 		StartedAt:                   time.Now(),
 		DependencyCacheKey:          h.DependencyCacheKey,
+		DependencyCacheSeedKey:      h.DependencyCacheSeedKey,
 		BuilderSliceOOMKillsAtStart: oomKillsAtStart,
 		BuilderSliceOOMCounterValid: oomCounterErr == nil,
+		SliceShared:                 h.SliceShared,
+		HostSeedDrive:               seedDrive,
 	}
 	// The second VM gets no build secrets or registry credentials: builderd
 	// defers only builds that have neither.
@@ -873,8 +979,10 @@ func (d *VMMDriver) ExportDeferredCache(ctx context.Context, h BuildHandle) (Bui
 			MemSizeMib: int32(api.BuildVMRAMMB),
 		},
 		Build: &vmmdpb.BuildSpec{
-			ExportDir:  exportDir,
-			TimeoutSec: int32(manifest.TimeoutSec),
+			ExportDir:           exportDir,
+			TimeoutSec:          int32(manifest.TimeoutSec),
+			BuildkitSeedDrive:   seedDrive,
+			CacheExportManifest: manifestData,
 		},
 		Plan:      h.DeferredCache.Plan,
 		AccountId: manifest.TenantID,
@@ -905,78 +1013,9 @@ func (d *VMMDriver) DiscardDeferredCache(h BuildHandle) {
 	if h.HostDrive1 != "" {
 		_ = os.Remove(h.HostDrive1)
 	}
-}
-
-// prepareCacheExportDrive turns a deferred build's offline drive into a cache
-// export run's: the CacheExportOnly manifest and a fresh one-shot entropy
-// seed. It also drops the build's result. A second VM that dies before
-// writing its own result still publishes nothing, because only that run
-// writes /build/out/cache. The edits use debugfs, as refreshWarmBuilderDrive's
-// do, after the build's journal is replayed.
-func prepareCacheExportDrive(ctx context.Context, drivePath string, manifest api.BuildManifest) error {
-	if err := replayDriveJournal(ctx, drivePath); err != nil {
-		return err
+	if h.HostSeedDrive != "" {
+		_ = os.Remove(h.HostSeedDrive)
 	}
-	manifestData, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal manifest: %w", err)
-	}
-	if err := replaceDriveFileData(ctx, drivePath, manifestData, "/upper/etc/faas/build.json", true); err != nil {
-		return fmt.Errorf("replace build manifest: %w", err)
-	}
-	seed := make([]byte, 256)
-	if _, err := rand.Read(seed); err != nil {
-		return fmt.Errorf("generate entropy seed: %w", err)
-	}
-	if err := replaceDriveFileData(ctx, drivePath, seed, "/upper/etc/faas/entropy.seed", false); err != nil {
-		return fmt.Errorf("replace entropy seed: %w", err)
-	}
-	_ = runDebugfs(ctx, drivePath, "rm /upper/etc/faas/build-done.json")
-	return nil
-}
-
-// replayDriveJournal replays an offline drive's ext4 journal. A builder VM
-// powers off without unmounting drive1, so its last transactions can still be
-// in the journal. debugfs ignores the journal and writes the blocks in place;
-// the next guest kernel replays the journal at mount and overwrites those
-// edits with the build's own blocks. In production (2026-11-01) that removed
-// a deferred cache export's entropy seed and brought back the build's own
-// manifest, and the export VM failed with "read build entropy seed: no such
-// file or directory".
-func replayDriveJournal(ctx context.Context, drivePath string) error {
-	output, err := exec.CommandContext(ctx, "e2fsck", "-E", "journal_only", "-y", drivePath).CombinedOutput()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-		// 1 = file system changed, which a replay may report.
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("replay drive journal: %w (%s)", err, strings.TrimSpace(string(output)))
-	}
-	return nil
-}
-
-// replaceDriveFileData stages data in a private temporary file and writes it
-// to guestPath in an offline drive image.
-func replaceDriveFileData(ctx context.Context, image string, data []byte, guestPath string, requireRemove bool) error {
-	f, err := os.CreateTemp("", "faas-drive-file-")
-	if err != nil {
-		return fmt.Errorf("create staging file: %w", err)
-	}
-	path := f.Name()
-	defer func() { _ = os.Remove(path) }()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("stage file: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("sync staging file: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close staging file: %w", err)
-	}
-	return replaceWarmFile(ctx, image, path, guestPath, requireRemove)
 }
 
 // refreshWarmBuilderDrive updates the manifest, source archive, and one-shot

@@ -27,6 +27,8 @@ class BindingPromotionRequest:
     event_loss_policy: EventLossPromotionPolicy | Unset = UNSET
     """Opt-in retained-event check at the production traffic write. The proposed subscription set comes from the
     target deployment."""
+    use_regular_cache_refresh: bool | Unset = UNSET
+    """Discard an unused cache preparation for this deployment during promotion and let the saved refresh plan run."""
     expected_serving_deployment_id: UUID | Unset = UNSET
     max_verification_age: str | Unset = "10m"
     """Positive Go duration; maximum age of passed verification evidence."""
@@ -43,6 +45,8 @@ class BindingPromotionRequest:
         if not isinstance(self.event_loss_policy, Unset):
             event_loss_policy = self.event_loss_policy.to_dict()
 
+        use_regular_cache_refresh = self.use_regular_cache_refresh
+
         expected_serving_deployment_id: str | Unset = UNSET
         if not isinstance(self.expected_serving_deployment_id, Unset):
             expected_serving_deployment_id = str(self.expected_serving_deployment_id)
@@ -58,6 +62,8 @@ class BindingPromotionRequest:
         field_dict.update({})
         if event_loss_policy is not UNSET:
             field_dict["event_loss_policy"] = event_loss_policy
+        if use_regular_cache_refresh is not UNSET:
+            field_dict["use_regular_cache_refresh"] = use_regular_cache_refresh
         if expected_serving_deployment_id is not UNSET:
             field_dict["expected_serving_deployment_id"] = expected_serving_deployment_id
         if max_verification_age is not UNSET:
@@ -81,6 +87,8 @@ class BindingPromotionRequest:
         else:
             event_loss_policy = EventLossPromotionPolicy.from_dict(_event_loss_policy)
 
+        use_regular_cache_refresh = d.pop("use_regular_cache_refresh", UNSET)
+
         _expected_serving_deployment_id = d.pop("expected_serving_deployment_id", UNSET)
         expected_serving_deployment_id: UUID | Unset
         if isinstance(_expected_serving_deployment_id, Unset):
@@ -96,6 +104,7 @@ class BindingPromotionRequest:
 
         binding_promotion_request = cls(
             event_loss_policy=event_loss_policy,
+            use_regular_cache_refresh=use_regular_cache_refresh,
             expected_serving_deployment_id=expected_serving_deployment_id,
             max_verification_age=max_verification_age,
             allow_unsupported=allow_unsupported,

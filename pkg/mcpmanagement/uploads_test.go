@@ -7,6 +7,8 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type tarEntry struct {
@@ -24,6 +28,40 @@ type tarEntry struct {
 	mode     int64
 	body     string
 	link     string
+}
+
+func newUploadStore(root, resourceURL string) (*uploadStore, error) {
+	return openUploadStore(root, resourceURL, nil)
+}
+
+func TestUploadStoreSecuresPrecreatedDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openUploadStore(root, "https://api.gregale.test/mcp", nil); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(root); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("pre-created upload directory was not made private: %v, %v", info, err)
+	}
+}
+
+func TestPrepareUploadDirectoryRefusesSymlink(t *testing.T) {
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "uploads")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareUploadDirectory(path); err == nil {
+		t.Fatal("accepted a symlink as the upload directory")
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("symlink target was changed: %v, %v", info, err)
+	}
 }
 
 func tarball(t *testing.T, entries ...tarEntry) []byte {
@@ -93,7 +131,6 @@ func TestExtractUploadKeepsOnlyFilesAndDirectoriesInside(t *testing.T) {
 		"symlink":        tarball(t, tarEntry{name: "link", typeflag: tar.TypeSymlink, link: "/etc"}),
 		"hard link":      tarball(t, tarEntry{name: "link", typeflag: tar.TypeLink, link: "/etc/passwd"}),
 		"device":         tarball(t, tarEntry{name: "dev", typeflag: tar.TypeChar}),
-		"linked project": tarball(t, tarEntry{name: ".gregale/project.json", typeflag: tar.TypeReg, body: "{}"}),
 		"duplicate":      tarball(t, tarEntry{name: "a", typeflag: tar.TypeReg, body: "1"}, tarEntry{name: "a", typeflag: tar.TypeReg, body: "2"}),
 		"too large":      tarball(t, tarEntry{name: "big", typeflag: tar.TypeReg, body: strings.Repeat("x", 2048)}),
 		"not gzip":       []byte("plain text"),
@@ -195,7 +232,18 @@ func TestUploadDeployRunsTheCLIOnASanitizedCopy(t *testing.T) {
 		t.Fatalf("a one-time URL accepted a second upload: %d", again.Code)
 	}
 
-	plan := callTool(t, ctx, cs, "gregale_plan_upload_deploy", map[string]any{"app": "alpha", "reason": "first deploy", "upload_id": received.UploadID}, false)
+	planArgs := map[string]any{"app": "alpha", "reason": "first deploy", "upload_id": received.UploadID}
+	f.mu.Lock()
+	f.account.Plan, f.account.AppCount, f.account.Limits.DeployedApps = "free", 1, 1
+	f.mu.Unlock()
+	blocked := callTool(t, ctx, cs, "gregale_plan_upload_deploy", planArgs, true)
+	if toolCode(t, blocked) != api.CodePlanLimitApps {
+		t.Fatalf("expected quota blocker before consuming the archive: %v", blocked)
+	}
+	f.mu.Lock()
+	f.account.AppCount = 0
+	f.mu.Unlock()
+	plan := callTool(t, ctx, cs, "gregale_plan_upload_deploy", planArgs, false)
 	mu.Lock()
 	slices.Sort(planned)
 	got := slices.Clone(planned)
@@ -258,5 +306,94 @@ func TestUploadsBelongToTheirGrantAndAccount(t *testing.T) {
 	store.receive(rec, httptest.NewRequest(http.MethodPut, strings.TrimPrefix(url, "https://api.gregale.test"), strings.NewReader("more than eight bytes")))
 	if rec.Code != http.StatusRequestEntityTooLarge || big.received {
 		t.Fatalf("oversized upload = %d", rec.Code)
+	}
+}
+
+// The free-space floor is tested with an explicit stub; other tests must not
+// fail because the machine running them is short of disk.
+func init() {
+	defaultFreeBytes = func(string) (int64, error) { return 1 << 50, nil }
+}
+
+// Uploads and plan directories share one per-account budget of items and
+// bytes, the bridge has a total, and nothing is staged below the free-space
+// floor; the bridge-wide refusal names itself (bug hunt H92).
+func TestUploadStagingIsBoundedPerAccountAndOnDisk(t *testing.T) {
+	store, err := newUploadStore(filepath.Join(t.TempDir(), "uploads"), "https://api.gregale.test/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.freeBytes = func(string) (int64, error) { return 1 << 50, nil }
+	code := func(err error) string {
+		var ie *inputError
+		if errors.As(err, &ie) {
+			return ie.code
+		}
+		return fmt.Sprint(err)
+	}
+
+	// A create, upload and plan loop: plan directories count too.
+	for i := range maxStagedPerAccount {
+		if _, err := store.newDir("account-1", 1<<20); err != nil {
+			t.Fatalf("plan %d: %v", i, err)
+		}
+	}
+	if _, _, err := store.create("grant-a", "account-1", "alpha", 1<<20); code(err) != "upload_capacity" {
+		t.Fatalf("upload past the account's staged items = %v, want upload_capacity", err)
+	}
+	if _, err := store.newDir("account-2", maxStagedBytesPerAccount+1); code(err) != "upload_capacity" {
+		t.Fatalf("plan past the account's bytes = %v, want upload_capacity", err)
+	}
+	// The bridge total: many accounts, each within its own share.
+	held := int64(4 << 20)
+	for i := 0; ; i++ {
+		_, err := store.newDir(fmt.Sprintf("acct-%d", i), maxStagedBytesPerAccount)
+		if err == nil {
+			held += maxStagedBytesPerAccount
+			continue
+		}
+		if code(err) != "upload_service_busy" || held+maxStagedBytesPerAccount <= maxStagedBytes {
+			t.Fatalf("plan %d = %v with %d bytes held, want upload_service_busy past %d", i, err, held, maxStagedBytes)
+		}
+		break
+	}
+
+	floor, err := newUploadStore(filepath.Join(t.TempDir(), "floor"), "https://api.gregale.test/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor.freeBytes = func(string) (int64, error) { return uploadFreeFloor + 1<<20, nil }
+	if _, _, err := floor.create("grant-a", "account-1", "alpha", 2<<20); code(err) != "upload_service_busy" {
+		t.Fatalf("upload below the free-space floor = %v, want upload_service_busy", err)
+	}
+	if _, _, err := floor.create("grant-a", "account-1", "alpha", 1<<10); err != nil {
+		t.Fatalf("small upload above the floor: %v", err)
+	}
+}
+
+// A directory deployed before carries the CLI's .gregale link; its upload
+// used to fail. The local context is skipped, never written.
+func TestUploadSkipsLocalContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upload.tar.gz")
+	archive := tarball(t, tarEntry{name: ".gregale/project.json", typeflag: tar.TypeReg, body: `{"version":2,"app":"alpha"}`}, tarEntry{name: "index.js", typeflag: tar.TypeReg, body: "ok"})
+	if err := os.WriteFile(path, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := extractUpload(path, target, 1024); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(target, ".gregale")); err == nil {
+		t.Fatal("wrote the local context")
+	}
+	if _, err := os.Stat(filepath.Join(target, "index.js")); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := writeInlineFiles(dir, []inlineFile{{Path: ".gregale/project.json", Content: "{}"}, {Path: "index.js", Content: "ok"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".gregale")); err == nil {
+		t.Fatal("inline files wrote the local context")
 	}
 }

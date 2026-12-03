@@ -783,7 +783,7 @@ webhook endpoint (ADR-212), then bind it to an operation and the customer that
 owns the resulting work:
 
 ```sh
-curl -X PUT "$GREGALE_API/v1/apps/billing/inbound-webhooks/$ENDPOINT/operation-binding" \
+curl -X PUT "$GREGALE_API_URL/v1/apps/billing/inbound-webhooks/$ENDPOINT/operation-binding" \
   -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
   -d '{"expected_version":0,"operation":"invoice-paid","platform_tenant_id":"'$TENANT'",
        "event_types":["invoice.paid"],"take_over_delivery":true}'
@@ -812,7 +812,7 @@ Closed preview admission, a missing definition or capacity limits return 503
 with `Retry-After`, so the provider keeps the event and retries. Deleting the
 binding with its `expected_version` returns the endpoint to ordinary delivery;
 admitted operations and their receipts are retained. An endpoint has one
-delivery mode: remove an automation or exclusive operation binding first. See
+delivery mode: remove a stored workflow or exclusive operation binding first. See
 [ADR-1193](adr/1193-webhook-submitted-customer-operations.md).
 
 ### Resume waiting Operations from a webhook
@@ -821,7 +821,7 @@ A binding with `"mode":"signal"` starts nothing. It delivers provider events as
 signals to Operations already waiting on a `wait_for_event` step:
 
 ```sh
-curl -X PUT "$GREGALE_API/v1/apps/shop/inbound-webhooks/$ENDPOINT/operation-binding" \
+curl -X PUT "$GREGALE_API_URL/v1/apps/shop/inbound-webhooks/$ENDPOINT/operation-binding" \
   -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
   -d '{"expected_version":0,"operation":"fulfil","platform_tenant_id":"'$TENANT'",
        "take_over_delivery":true,"mode":"signal",

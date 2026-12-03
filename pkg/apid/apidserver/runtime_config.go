@@ -12,23 +12,40 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/builderslots"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/httpsec"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const (
-	runtimeConfigTenantSurfaces                     = "tenant_surfaces_enabled"
-	runtimeConfigDomainDoctor                       = "domain_doctor_enabled"
-	runtimeConfigDomainDoctorTTL                    = "domain_doctor_ttl_seconds"
+	runtimeConfigTenantSurfaces  = "tenant_surfaces_enabled"
+	runtimeConfigDomainDoctor    = "domain_doctor_enabled"
+	runtimeConfigDomainDoctorTTL = "domain_doctor_ttl_seconds"
+	// runtimeConfigStatusExcludedAccounts lists the internal accounts (test,
+	// probe, release-acceptance) whose deployments the public status page's
+	// deployment-success indicator leaves out (prod 2026-11-22: two internal
+	// accounts alone met the two-tenant breach rule).
+	runtimeConfigStatusExcludedAccounts = "status_excluded_account_ids"
+	// runtimeConfigAppNameBlocklist lists app names (and * patterns) no
+	// account may newly take: brand and phishing names under the apps
+	// domain. A create answers it like a taken name, so deploys fall back
+	// to a suffixed name; existing apps keep theirs.
+	runtimeConfigAppNameBlocklist                   = "app_name_blocklist"
 	runtimeConfigDataPlacement                      = "data_placement_enabled"
 	runtimeConfigAppErrors                          = "app_errors_enabled"
 	runtimeConfigRekey                              = "rekey_enabled"
+	runtimeConfigMixedCaseSecretKeys                = "mixed_case_secret_keys_enabled"
 	runtimeConfigHSTS                               = "hsts_enabled"
 	runtimeConfigS3                                 = "s3_enabled"
+	runtimeConfigPrivateServiceTCP                  = "private_service_tcp_enabled"
+	runtimeConfigObjectStorageOverCeiling           = "object_storage_over_ceiling_deletion"
 	runtimeConfigFrontendHosting                    = "frontend_hosting_enabled"
 	runtimeConfigFrontendHostingDurable             = "frontend_hosting_durable_routing_enabled"
 	runtimeConfigFrontendHostingConfig              = "frontend_hosting_config_enabled"
@@ -50,6 +67,12 @@ const (
 	runtimeConfigPlatformReleasePause               = runtimeconfig.KeyPlatformReleasePause
 	runtimeConfigFullEnvironmentClones              = runtimeconfig.KeyFullEnvironmentClones
 	runtimeConfigFullEnvironmentCloneAdmission      = "full_environment_clone_admission_enabled"
+	runtimeConfigStageAPIConsumers                  = "stage_api_consumers_enabled"
+	runtimeConfigStageAlertRules                    = "stage_alert_rules_enabled"
+	runtimeConfigStageStoredWorkflows               = "stage_stored_workflows_enabled"
+	runtimeConfigStageWorkflowNameReuse             = state.StageWorkflowNameReuseRuntimeKey
+	runtimeConfigEnvironmentBranches                = "environment_branches_enabled"
+	runtimeConfigEnvironmentBranchPRPreviews        = "environment_branch_pr_previews_enabled"
 
 	// Platform flags (ADR-1700) are catalogued from pkg/platformflags; their
 	// values are a flag definition or the shared account groups.
@@ -57,6 +80,33 @@ const (
 	runtimeConfigKindPlatformFlagGroups = "platform_flag_groups"
 	runtimeConfigKindPlatformFlagOptIns = "platform_flag_opt_ins"
 	runtimeConfigCategoryPlatformFlags  = "Platform flags"
+
+	// runtimeConfigKindBuilderSlots is `builder_slots`' per-node object
+	// (ADR-20261118154632); pkg/builderslots validates it.
+	runtimeConfigKindBuilderSlots = "builder_slots"
+
+	// runtimeConfigManagedPostgresPolicy is the managed PostgreSQL operator
+	// policy apid applies without a restart (managedpostgres.LivePolicy):
+	// provisioning switch, per-account limit, fleet, usage ceilings and
+	// rates, production approval. Its kind has the same name.
+	runtimeConfigManagedPostgresPolicy     = "managed_postgres_policy"
+	runtimeConfigKindManagedPostgresPolicy = "managed_postgres_policy"
+
+	// runtimeConfigAppTaskConcurrency caps each account's app tasks running
+	// at once, per plan (pkg/api/app_task_concurrency.go). Its kind has the
+	// same name.
+	runtimeConfigAppTaskConcurrency     = "app_task_concurrency"
+	runtimeConfigKindAppTaskConcurrency = "app_task_concurrency"
+	// runtimeConfigAppTaskQueueDepth is how many more batch commands may
+	// wait queued past the cap, per plan. Same object shape as the cap.
+	runtimeConfigAppTaskQueueDepth     = "app_task_queue_depth"
+	runtimeConfigKindAppTaskQueueDepth = "app_task_queue_depth"
+
+	// runtimeConfigSandboxEphemeralShape raises ephemeral sandbox sessions'
+	// RAM and vCPU caps per plan (ADR-20261128180407 §3,
+	// api.SandboxEphemeralShapePolicy). Its kind has the same name.
+	runtimeConfigSandboxEphemeralShape     = "sandbox_ephemeral_shape"
+	runtimeConfigKindSandboxEphemeralShape = "sandbox_ephemeral_shape"
 
 	// pg_notify is deliberately only a wake-up signal. This repair interval
 	// bounds convergence when a notification is lost during a database or
@@ -79,6 +129,9 @@ type runtimeConfigDefinition struct {
 	ControllerEnabled bool
 	Mutable           bool
 	Sensitive         bool
+	// Validate, when set, checks the value after its kind's check: the
+	// key's own bounds (ADR-20261101215228).
+	Validate func(json.RawMessage) error
 }
 
 var runtimeConfigCatalog = []runtimeConfigDefinition{
@@ -101,15 +154,54 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: runtimeConfigProductControlPlanPricing, Label: "Product Control plan pricing", Description: "Allow Product Control catalogs with plan fees or included starts (ADR-20261021154511). Enable only after every apid replica runs the release that prices them; disabling refuses new such catalogs and keeps published ones.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigProductControlSignup, Label: "Product Control self-serve signup", Description: "Let visitors sign up and create their own workspace in Product Control products whose catalog offers signup, and keep a card on file through the product's Stripe (ADR-20261022100735). Disabling hides every signup offer and refuses new signups; existing workspaces keep working.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigFullEnvironmentClones, Label: "Full environment clone machinery", Description: "Run what only full environment clones use (ADR-590): schedd's wake and migration ownership recorders, gateway clone readiness reads for stage URLs, and apid's clone coordinator. Full clones are not admitted yet. Turn this on and wait for every daemon's apply receipt before admitting them; it cannot be turned off while admission is open or a clone is unfinished. Partial environment clones never need it.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigStageAPIConsumers, Label: "Stage API consumers", Description: "Let owners create API consumers in a stage (ADR-20261104120000). Turn on only after every gatewayd-internal runs the release that keeps stage keys off production hosts.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigStageAlertRules, Label: "Stage alert rules", Description: "Let owners create and enable alert rules in a stage (ADR-20261104120000). Turn on only after every meterd and gatewayd-internal runs the release that evaluates a stage rule over the stage's own requests and invocations.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigStageWorkflowNameReuse, Label: "Stage workflow name reuse", Description: "Let a stage's stored workflow take a name production or another stage of the app already uses, and let full environment clones copy the source's stored workflows into the stage disabled (ADR-20261104120000 amendment 2026-11-29). Turn on only after every apid and schedd runs the release that keys stored workflows by app, name and environment.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigStageStoredWorkflows, Label: "Stage stored workflows", Description: "Let owners create, edit, publish and enable stored workflows in a stage (ADR-20261104120000); a stage runs its manual and schedule workflows on its own deployment. Turn on only after every apid and schedd runs the release that keeps a stage's workflows out of production's lists and schedules them on the stage.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigFullEnvironmentCloneAdmission, Label: "Full environment clone admission", Description: "Admit env create --full for sources without managed data (ADR-20261024123122). Turn on only after full_environment_clones_enabled has an apply receipt from every daemon; admission also needs that switch on.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeconfig.KeyGuestVCPUFromCPUApps, Label: "Apps whose CPU follows plan RAM (retired)", Description: "Retired (ADR-20261109172421): every app instance's CPU follows its size, so no daemon reads this; the entry stays read-only for the value already stored. Was: Comma-separated app IDs, or * for every app, that book their plan's CPU baseline and boot one guest vCPU per guest_vcpu_millicores of CPU ceiling (ADR-20261101160231). Empty keeps every app on its plan. A listed app cold-boots once: its snapshots were taken at the other vCPU count. List Scale apps only once every node runs a release that accepts a two-core ceiling.", Category: "Retired", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: false, Mutable: false, Validate: validateGuestVCPUApps},
+	{Key: runtimeconfig.KeyAppCPUBaselineMillicoresPerGB, Label: "CPU baseline per GB of plan RAM (retired)", Description: "Retired (ADR-20261109172421): every app instance's CPU follows its size, so no daemon reads this; the entry stays read-only for the value already stored. Was: Millicores a listed app's instance books per GB of plan RAM, and its share on a busy node (ADR-20261101215228). 1000 gives 250 m Free, 500 m Hobby, 1,000 m Pro, 2,000 m Scale.", Category: "Retired", Kind: "integer", Default: json.RawMessage("1000"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: false, Mutable: false, Validate: validateIntSetting(api.AppCPUBaselineMillicoresPerGBMin, api.AppCPUBaselineMillicoresPerGBMax, api.ValidAppCPUBaselineMillicoresPerGB)},
+	{Key: runtimeconfig.KeyAppCPUCeilingFloorMillicores, Label: "Lowest CPU ceiling (retired)", Description: "Retired (ADR-20261109172421): every app instance's CPU follows its size, so no daemon reads this; the entry stays read-only for the value already stored. Was: The lowest burst ceiling (cpu.max) a listed app's plan gets: 250, 500, or whole cores up to 2000 (ADR-20261101215228). A ceiling is never above what this release's vmmd accepts for the plan.", Category: "Retired", Kind: "integer", Default: json.RawMessage("1000"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: false, Mutable: false, Validate: validateIntSetting(api.AppCPUCeilingFloorMillicoresMin, api.AppCPUCeilingFloorMillicoresMax, api.ValidAppCPUCeilingFloorMillicores)},
+	{Key: runtimeconfig.KeyGuestVCPUMillicores, Label: "Millicores per guest vCPU (retired)", Description: "Retired (ADR-20261109172421): every app instance's CPU follows its size, so no daemon reads this; the entry stays read-only for the value already stored. Was: A listed app boots one guest vCPU per this many millicores of CPU ceiling, never more than its plan's count (ADR-20261101215228). Changing it makes listed apps cold-boot once.", Category: "Retired", Kind: "integer", Default: json.RawMessage("1000"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: false, Mutable: false, Validate: validateIntSetting(api.GuestVCPUMillicoresMin, api.GuestVCPUMillicoresMax, api.ValidGuestVCPUMillicores)},
+	{Key: runtimeconfig.KeyAppRequestConcurrencyDefault, Label: "Requests per instance (default)", Description: "Requests one instance of an app that declares no per_instance_concurrency takes at once, on every plan (ADR-20261101215228). 0 keeps each plan's concurrency_per_vm (Free 4, Hobby 5, Pro 25, Scale 80). Gateways, schedd and apid apply it; it is capped at app_request_concurrency_max when that is set, else at the plan's bound.", Category: "Plan requests", Kind: "integer", Default: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateRequestConcurrencySetting},
+	{Key: runtimeconfig.KeyAppRequestConcurrencyMax, Label: "Requests per instance (maximum)", Description: "The largest per_instance_concurrency an app may declare, on every plan, and what vmmd admits to an instance of an app without one (ADR-20261101215228). 0 keeps each plan's concurrency_per_vm. Set it only once every vmmd runs a release that takes the limit from the wake; an older vmmd keeps the plan bound and answers App busy above it.", Category: "Plan requests", Kind: "integer", Default: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateRequestConcurrencySetting},
+	{Key: runtimeconfig.KeyGatewayAwaitingResponseMax, Label: "Gateway request backlog", Description: "App requests one gatewayd-internal holds before their response head is written, waiting for a wake, a concurrency slot or the guest's first byte. Past it the gateway answers 503 gateway_overloaded with Retry-After at once instead of holding more, so a node saturated on CPU sheds load instead of running gatewayd-internal out of memory. A waiting request holds about 100 KB; raise the unit's MemoryMax and GOMEMLIMIT before raising this far. gateway_requests_awaiting_response shows how close a gateway is.", Category: "Plan requests", Kind: "integer", Default: json.RawMessage(strconv.Itoa(api.GatewayAwaitingResponseMax)), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(api.GatewayAwaitingResponseMaxMin, api.GatewayAwaitingResponseMaxMax, api.ValidGatewayAwaitingResponseMax)},
+	{Key: runtimeconfig.KeyCPUAdmission, Label: "CPU admission (retired)", Description: "Retired (ADR-20261109172421): CPU never refuses work, so no daemon reads this; the entry stays read-only for the value already stored. Was: Whether schedd refuses work for the per-node vCPU and CPU budgets (ADR-20261109172421). enforce refuses as before; observe admits on memory alone, prefers nodes with CPU room, and counts what the CPU gates would have refused in schedd_cpu_admission_would_refuse_total.", Category: "Retired", Kind: "enum", Default: json.RawMessage(`"enforce"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: false, Mutable: false, Validate: validateCPUAdmission},
+	{Key: runtimeconfig.KeyCPUSizeApps, Label: "Apps whose CPU follows instance size (retired)", Description: "Retired (ADR-20261109172421): every app instance's CPU follows its size, so no daemon reads this; the entry stays read-only for the value already stored. Was: Comma-separated app IDs, or * for every app, whose CPU follows instance size instead of plan (ADR-20261109172421): one guest vCPU per GB of instance RAM, a cpu.weight of one per 16 MB, no CPU quota unless the app chose 250 or 500 millicores, and a booking of its RAM's CPU baseline. Empty keeps every app on its plan; it takes precedence over guest_vcpu_from_cpu_apps. A listed app whose vCPU count changes cold-boots once. Before listing apps: every node runs a vmmd that accepts cpu_weight and cpu_uncapped, and cpu_admission is observe (the durable guard still books the plan's vCPUs); turn snapshot_refresh on before listing many.", Category: "Retired", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: false, Mutable: false, Validate: validateGuestVCPUApps},
+	{Key: runtimeconfig.KeySnapshotRefresh, Label: "Snapshot refresh after a release", Description: "After a node takes a release, find the snapshots of recently active apps that the release made stale (ADR-20261106214916). off does nothing; shadow logs and counts them without booting anything; on boots each one on its node, captures a fresh snapshot and parks it, unbilled.", Category: "Snapshots", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSnapshotRefresh},
+	{Key: runtimeconfig.KeySnapshotCleanRecapture, Label: "Clean init snapshot recapture", Description: "When an instance parks and its deployment has no usable init snapshot on that node (ADR-20261115113000). on destroys the used instance instead of snapshotting its memory and boots, primes, snapshots and parks a fresh instance on the node in the background, unbilled, while the node keeps its headroom; wakes cold-boot until it lands. off snapshots the used instance at park, including the state its requests left in memory.", Category: "Snapshots", Kind: "enum", Default: json.RawMessage(`"on"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSnapshotCleanRecapture},
+	{Key: runtimeconfig.KeyBuilderElasticSlots, Label: "Elastic builder slots", Description: "Per-node builder slots that follow builder_slots without a restart (ADR-20261118154632). on lets each node run its reserved builds plus borrowed ones that use only memory its tenant slice is not using, and give it back: builderd cancels and requeues the newest borrowed build above 85% of the tenant slice and vmmd destroys one above 92%, so a build never OOM-kills, refuses or evicts a tenant. off keeps the fixed two-slot builder and the static build slices.", Category: "Builds", Kind: "enum", Default: json.RawMessage(`"` + api.DefaultBuilderElasticSlots + `"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateBuilderElasticSlots},
+	{Key: runtimeConfigAppTaskConcurrency, Label: "App task concurrency", Description: "How many app tasks (`app exec`, interactive sessions, `app cp`, `app port-forward`) one account may have running at once, by plan: {\"free\": 2, \"hobby\": 4, \"pro\": 10, \"scale\": 25}. Past it, batch commands wait queued up to app_task_queue_depth and sessions are refused. A plan left out keeps its default; 0 refuses every new task on that plan. Release commands, command crons and platform probes (binding verification, Data API inspection) are not counted. Lowering a cap never cancels a running task.", Category: "Operational policies", Kind: runtimeConfigKindAppTaskConcurrency, Default: api.AppTaskConcurrencyDefaultsJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigAppTaskQueueDepth, Label: "App task queue depth", Description: "How many more batch `app exec` commands one account may have waiting queued once it has its app_task_concurrency cap running, by plan: {\"free\": 10, \"hobby\": 25, \"pro\": 100, \"scale\": 250}. schedd starts each as a slot frees; a queued task holds no VM. A plan left out keeps its default; 0 refuses at the cap. Interactive sessions, `app cp` and `app port-forward` never wait. Applies to new tasks: tasks already queued keep the cap they were admitted under.", Category: "Operational policies", Kind: runtimeConfigKindAppTaskQueueDepth, Default: api.AppTaskQueueDepthDefaultsJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigSandboxEphemeralShape, Label: "Sandbox ephemeral session shape", Description: "Raise ephemeral sandbox sessions' RAM and vCPU caps by plan: {\"enabled\": true, \"plans\": {\"pro\": {\"ram_mb\": 8192, \"vcpu\": 4}}}. Disabled, sessions keep the agent-run caps and may not name vcpu. A plan left out keeps those caps. Sessions above 4096 MB or 2 vCPU start only on FAAS_SCHEDD_SANDBOX_LARGE_NODES. Release agentd and schedd before enabling it (ADR-20261128180407).", Category: "Operational policies", Kind: runtimeConfigKindSandboxEphemeralShape, Default: api.SandboxEphemeralShapeDefaultJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigManagedPostgresPolicy, Label: "Managed PostgreSQL policy", Description: "Managed PostgreSQL operator policy, applied without a restart; a field left out keeps the provider registry file's value (FAAS_MANAGED_POSTGRES_CONFIG) or, for the approval, FAAS_MANAGED_POSTGRES_PRODUCTION_*: {\"provisioning_enabled\": true, \"max_databases_per_account\": 10, \"fleet\": {\"max_databases\": 80, \"max_monthly_cost_millicents\": 50000000}, \"usage\": {usage ceilings and provider rates}, \"production_approval\": {\"backend_id\", \"backend_fingerprint\", \"approved_at\", \"until\"} (at most 90 days), \"suspend_timeout_seconds\": 120 (scale-to-zero idle timeout, 60..604800, default 120; new databases take it at once, existing ones the next time their compute is suspended)}. A value this platform's registry would refuse (an unknown backend, an invalid merged usage policy) is not stored. Backends, usage metering on/off and its collection timing stay in the file.", Category: "Managed PostgreSQL", Kind: runtimeConfigKindManagedPostgresPolicy, Default: json.RawMessage(`{}`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeconfig.KeyBuilderSlots, Label: "Builder slots per node", Description: "Each node's builder slots while builder_elastic_slots is on (ADR-20261118154632): {\"default\": {\"reserved\": 1, \"max\": 2}, \"nodes\": {\"<node>\": {\"reserved\": 1, \"max\": 8}}}. reserved slots are funded out of tenant capacity and never give a build back; each node runs the reserved slots it is provisioned with (the deploy manifest's builder_reserved_slots, ADR-20261118154632 amendment 1), so reserved (1 to 4) cannot change that count. max includes them; the slots above reserved borrow idle tenant memory. A node runs at most its online CPUs / 2 builds and reports what it applied. Lowering max never cancels a running build.", Category: "Builds", Kind: runtimeConfigKindBuilderSlots, Default: builderslots.DefaultJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateBuilderSlots},
+	{Key: runtimeconfig.KeyObjectInventoryQuiet, Label: "Quiet bucket inventory", Description: "How long a bucket's inventory stays fresh when nothing was written to it since its last listing, under gateway-safety accounting (ADR-20261110151628). off holds every bucket to 900 s; shadow still does, but classifies quiet buckets and counts drift when one's listing changes (faas_object_storage_inventory_drift_total); on keeps a quiet bucket's inventory for 24 h and lists it once a day. Move to on only after a shadow week with no drift.", Category: "Object storage", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateObjectInventoryQuiet},
+	{Key: runtimeconfig.KeySnapshotRefreshWindowHours, Label: "Snapshot refresh window (hours)", Description: "An app that parked on a node within this many hours is a snapshot refresh candidate on that node (ADR-20261106214916).", Category: "Snapshots", Kind: "integer", Default: json.RawMessage("168"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(api.SnapshotRefreshWindowHoursMin, api.SnapshotRefreshWindowHoursMax, api.ValidSnapshotRefreshWindowHours)},
+	{Key: runtimeconfig.KeyDevPrimeServes, Label: "Developer environments serve from their prime", Description: "A gregale dev deployment goes live from its healthy prime instance instead of capturing, uploading and parking a snapshot first (ADR-20261122200000), which took about 25 to 45 s of every first sync and rebuild on prod. Its first snapshot is captured at its first idle park; until then a second instance, a restart or a wake after a failed park cold boots. Production, PR previews, environment branches and rehearsal runs keep the snapshot prime. Turn on only after every imaged accepts the developer_prime activation.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeconfig.KeyIdleLadderIdleOut, Label: "Idle ladder idle-out", Description: "schedd leaves an instance vmmd holds quiet-paused (idle ladder level 1 or deeper) running past its idle timeout and parks it at the ladder's snapshot level instead of freezing it (ADR-20261107122928 §3, amendment 6). Applies only to accounts the quiet_pause_unbilled platform flag releases, and only on schedds with the quiet pause ledger on. With no row each schedd runs its unit's FAAS_IDLE_LADDER_IDLE_OUT, whatever the default shown here. Deleting a row does not restore that value until schedd restarts: set false (or true) explicitly instead. A schedd without the ledger reports true as a failed apply.", Category: "Operational policies", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeconfig.KeyCronPrewake, Label: "Cron pre-wake", Description: "One minute before an app's next HTTP cron fire, schedd files a prewarm intent for an app with no resident instance, so the run finds it awake instead of restoring a snapshot (ADR-20261107122928 amendment 3, amendment 6). Applies only to accounts the quiet_pause_unbilled platform flag releases, and only on schedds running the prewarm drain. With no row each schedd runs its unit's FAAS_CRON_PREWAKE, whatever the default shown here. Deleting a row does not restore that value until schedd restarts: set false (or true) explicitly instead. Turning it off stops new intents only: intents already filed still wake their apps and hold them until 120 s after the cron fire. A schedd without the prewarm drain reports true as a failed apply.", Category: "Operational policies", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeconfig.KeyIdleInboundFlowsOnly, Label: "Idle parking ignores outbound connections", Description: "schedd's open-connection rule counts only the connections a peer opened toward an instance, so connections the app holds open itself (an agent dialing out, an idle database pool, a tunnel) no longer count as activity: it parks after its idle timeout and can be frozen early, scaled in, pressure-parked or evicted like an idle instance (ADR-20261107122928 amendment 10). Requests in flight, waitUntil tasks and inbound connections still keep it running. Applies to every plan. Nodes whose vmmd does not report the direction keep counting every connection. With no row each schedd runs its unit's FAAS_IDLE_INBOUND_FLOWS_ONLY, whatever the default shown here. Deleting a row does not restore that value until schedd restarts: set false (or true) explicitly instead.", Category: "Operational policies", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeconfig.KeyQuietPauseAfterMillis, Label: "Quiet pause delay (ms)", Description: "How long a function or between_requests app has nothing in flight before vmmd pauses it (ADR-1151, ADR-20261107122928 amendment 6). Paused time is unbilled where quiet_pause_unbilled releases the account, so a shorter delay bills less of each gap between requests; a resume adds about 1 ms. vmmd pauses within one 250 ms pass of the delay, and with its idle ladder on never waits longer than 1000 ms. A running instance keeps the delay it woke with until its next wake. Apps paused behind the activity guard keep the ladder's 1000 ms. 2000 is the built-in default; set it back to restore that, since deleting a row keeps the last value until schedd restarts. With vmmd's idle ladder in observe mode, below 1000 ms its level metrics still count instances paused for under 1 s as running.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("2000"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(api.QuietPauseAfterMillisMin, api.QuietPauseAfterMillis, api.ValidQuietPauseAfterMillis)},
+	{Key: runtimeConfigEnvironmentBranches, Label: "Environment branches", Description: "Admit environment branches: lazy copies of a project environment whose workloads activate on first request (ADR-20261031193635). Managed PostgreSQL is copied as of the branch point and object storage is overlaid on the parent's buckets.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigEnvironmentBranchPRPreviews, Label: "Branch PR previews", Description: "Let projects choose branch-backed PR previews: each pull request gets environment branch pr-N of production and its head deploys into it (ADR-20261113121342). Needs environment branches; a project that chose them falls back to app previews while this is off.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigObjectStorageOverCeiling, Label: "Object storage over-ceiling deletion", Description: "Rollout of deleting object storage held above an account's ceiling after 30 days' notice (ADR-20261111123000). off: nothing. shadow: record each account's clock and log it, with no customer effect. notify: also show the deletion date in the usage API. on: reserved for deletion. Run notify for at least 30 days before on.", Category: "Feature flags", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateObjectStorageOverCeiling},
+	{Key: runtimeConfigPrivateServiceTCP, Label: "Private service TCP", Description: "Kill switch for private TCP between services (ADR-576, the deploy manifest's service_tcp: node, listener and dns). Managed Redis is reached only that way, so while this is off redis create, Compose Redis provisioning and the managed-redis capability are refused instead of creating caches nothing can connect to. Turn it off when a compute node loses the service TCP listener, and back on once service_tcp is converged on every node. Existing caches keep running either way.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigS3, Label: "S3 object storage", Description: "Allow bucket provisioning and new signed URLs. Disabling preserves metadata and cleanup; existing URLs expire normally. Provider configuration is still required.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigTenantSurfaces, Label: "Tenant surfaces", Description: "Expose the tenant surface and certificate lifecycle API.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigDomainDoctor, Label: "Domain doctor", Description: "Run DNS and certificate readiness probes for customer domains.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigStatusExcludedAccounts, Label: "Status page: excluded accounts", Description: "Comma-separated account IDs (internal test, probe and release-acceptance accounts) whose deployments the public status page's deployment-success indicator leaves out of both its successes and its failures. Empty counts every account.", Category: "Operational policies", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateAccountIDList},
+	{Key: runtimeConfigUnclaimedTTLHours, Label: "Anonymous deploy claim window (hours)", Description: "How long an account created by an anonymous agent deploy lives before it must be claimed; unclaimed accounts past it are scheduled for deletion. Applies to new anonymous deploys.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("72"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(1, api.UnclaimedDeployTTLHoursMax, func(v int) bool { return v >= 1 && v <= api.UnclaimedDeployTTLHoursMax })},
+	{Key: runtimeConfigUnclaimedLiveMax, Label: "Anonymous deploys alive at once", Description: "Platform-wide cap on unclaimed anonymous-deploy accounts alive at once; 0 refuses every new anonymous deploy.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("500"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.UnclaimedAccountsLiveMaxBound, func(v int) bool { return v >= 0 && v <= api.UnclaimedAccountsLiveMaxBound })},
+	{Key: runtimeConfigUnclaimedPerAddress, Label: "Anonymous deploys per address a day", Description: "Anonymous-deploy accounts one IP address may create in 24 hours, counted across apids apart from sign-ups; 0 refuses every new anonymous deploy.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("3"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.UnclaimedAccountsPerDayBound, func(v int) bool { return v >= 0 && v <= api.UnclaimedAccountsPerDayBound })},
+	{Key: runtimeConfigUnclaimedPerNetwork, Label: "Anonymous deploys per network a day", Description: "Anonymous-deploy accounts one /24 (IPv6 /48) may create in 24 hours, counted across apids apart from sign-ups; 0 refuses every new anonymous deploy.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("10"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.UnclaimedAccountsPerDayBound, func(v int) bool { return v >= 0 && v <= api.UnclaimedAccountsPerDayBound })},
+	{Key: runtimeConfigAppNameBlocklist, Label: "App name blocklist", Description: "App names no account may newly take under the apps domain (brand and phishing names), separated by commas, spaces or newlines. An entry is an exact name (paypal) or a pattern where * matches any characters (*-login, *paypal*). A deploy asking for a blocked name gets a suffixed name instead (the CLI treats it like a taken name); rename, the dashboard and new project workloads refuse it. Existing apps keep their names: gregalectl accounts app-name-report lists the ones a list would match. Empty blocks nothing.", Category: "Security", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateAppNameBlocklist},
 	{Key: runtimeConfigDomainDoctorTTL, Label: "Domain doctor TTL", Description: "Maximum age in seconds before a domain doctor result is stale.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("300"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigDataPlacement, Label: "Data placement", Description: "Enable customer data-upstream placement and affinity behavior.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigAppErrors, Label: "Automatic app errors", Description: "Accept and aggregate gateway error reports; enabling the socket is a graceful daemon change.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
 	{Key: runtimeConfigPlatformReleasePause, Label: "Break glass: pause releases", Description: "Refuse every new deployment and scheduled release start on the platform, and stop builders claiming queued builds (ADR 20261022140000). Running apps keep serving and rollbacks still work. For incident containment; set with gregalectl break-glass pause.", Category: "Security", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigRekey, Label: "Background secret rekey", Description: "Run the background app-secret re-seal worker when host identities are ready; worker lifecycle is rolling.", Category: "Security", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyRolling, ControllerEnabled: false, Mutable: true},
+	{Key: runtimeConfigMixedCaseSecretKeys, Label: "Lower-case sealed keys", Description: "Accept lower-case letters in new sealed keys (ADR-20261128195037). Turn on only once every compute node runs a release whose vmmd and schedd accept them; older runtime units refuse to open such an envelope and the app fails to wake.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigHSTS, Label: "Strict transport security", Description: "Emit the HSTS response header on the customer-facing API.", Category: "Security", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: "request_read_timeout", Label: "Request read timeout", Description: "HTTP request body read timeout.", Category: "HTTP listener", Kind: "duration", Default: json.RawMessage(`"60s"`), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
 	{Key: "request_write_timeout", Label: "Request write timeout", Description: "HTTP response write timeout.", Category: "HTTP listener", Kind: "duration", Default: json.RawMessage(`"300s"`), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
@@ -131,12 +223,48 @@ type runtimeConfigManager struct {
 	// flags is the compiled platform-flag view (ADR-1700). applyVersion
 	// updates it under mu so flag decisions follow version order.
 	flags *platformflags.Set
+	// repairFingerprint is the global rows' fingerprint as of the last
+	// periodic repair that reconciled cleanly; "" until one has.
+	repairFingerprint string
 	// receiptDaemon, when set, makes this manager record apply receipts
 	// (ADR-1700) as that daemon on receiptInstance. failedReceipts holds
 	// the last version whose failure was recorded.
 	receiptDaemon   string
 	receiptInstance string
 	failedReceipts  map[string]int64
+	// requestConcurrency applies the request keys (ADR-20261101215228).
+	requestConcurrency runtimeconfig.RequestConcurrency
+	// managedPostgres receives managed_postgres_policy (nil while managed
+	// PostgreSQL is not configured; the value is then only stored).
+	managedPostgres *managedpostgres.Registry
+}
+
+// bindManagedPostgresPolicy hands managed_postgres_policy to the provider
+// registry and applies the current value, before the durable reconcile so a
+// restart serves the stored policy from the first request.
+func (m *runtimeConfigManager) bindManagedPostgresPolicy(registry *managedpostgres.Registry) error {
+	if m == nil || registry == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.managedPostgres = registry
+	return registry.ApplyLivePolicyJSON(m.values[runtimeConfigManagedPostgresPolicy])
+}
+
+// checkManagedPostgresPolicy is the write-time check: would this apid's
+// registry accept value? Without managed PostgreSQL only the shape counts.
+func (m *runtimeConfigManager) checkManagedPostgresPolicy(value json.RawMessage) error {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	registry := m.managedPostgres
+	m.mu.RUnlock()
+	if registry == nil {
+		return nil
+	}
+	return registry.CheckLivePolicyJSON(value)
 }
 
 // enableReceipts makes the manager report what it applies, as daemon on
@@ -411,6 +539,14 @@ func (m *runtimeConfigManager) applyVersion(key string, value json.RawMessage, v
 		m.mu.Unlock()
 		return false, nil
 	}
+	if key == runtimeConfigManagedPostgresPolicy && m.managedPostgres != nil {
+		// Applied first, like the flag snapshot below: a value the registry
+		// refuses never becomes the effective value, and the receipt says why.
+		if err := m.managedPostgres.ApplyLivePolicyJSON(value); err != nil {
+			m.mu.Unlock()
+			return false, err
+		}
+	}
 	if platformflags.IsConfigKey(key) {
 		// Recompile the flag snapshot first so a value the set rejects never
 		// becomes this manager's effective value.
@@ -432,8 +568,42 @@ func (m *runtimeConfigManager) applyVersion(key string, value json.RawMessage, v
 			httpsec.SetHSTSEnabled(enabled)
 		}
 	}
+	// ADR-20261101215228: apid resolves per-instance request limits for
+	// validation and effective_limits through the process-wide value.
+	if _, err := m.requestConcurrency.Apply(key, value); err != nil {
+		m.mu.Unlock()
+		return false, err
+	}
 	m.mu.Unlock()
 	return true, nil
+}
+
+// repair is the periodic reconcile. When the store fingerprints its rows it
+// skips the full read while nothing changed since a clean reconcile; the
+// fingerprint is taken before the rows are read, so a write between the two
+// only costs one more read (pkg/runtimeconfig Watcher.Repair).
+func (m *runtimeConfigManager) repair(ctx context.Context, store state.Store) error {
+	fingerprinter, ok := store.(state.RuntimeConfigFingerprinter)
+	if !ok {
+		return m.reconcile(ctx, store)
+	}
+	fingerprint, err := fingerprinter.RuntimeConfigFingerprint(ctx, state.RuntimeConfigScopeGlobal)
+	if err != nil {
+		return m.reconcile(ctx, store)
+	}
+	m.mu.RLock()
+	unchanged := fingerprint == m.repairFingerprint
+	m.mu.RUnlock()
+	if unchanged {
+		return nil
+	}
+	if err := m.reconcile(ctx, store); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.repairFingerprint = fingerprint
+	m.mu.Unlock()
+	return nil
 }
 
 func (m *runtimeConfigManager) reconcile(ctx context.Context, store state.Store) error {
@@ -496,7 +666,11 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 		}
 	case "integer":
 		var v int
-		if err := json.Unmarshal(value, &v); err != nil || v < 1 || v > 86400 {
+		if err := json.Unmarshal(value, &v); err != nil {
+			return fmt.Errorf("%s must be an integer", def.Key)
+		}
+		// A key with its own bounds checks them in Validate below.
+		if def.Validate == nil && (v < 1 || v > 86400) {
 			return fmt.Errorf("%s must be an integer between 1 and 86400", def.Key)
 		}
 	case "duration":
@@ -520,6 +694,24 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 		if _, err := platformflags.ParseOptIns(value); err != nil {
 			return fmt.Errorf("%s: %w", def.Key, err)
 		}
+	case runtimeConfigKindBuilderSlots:
+		// Validate below checks the object.
+	case runtimeConfigKindAppTaskConcurrency:
+		if _, err := api.ParseAppTaskConcurrency(value); err != nil {
+			return fmt.Errorf("%s: %w", def.Key, err)
+		}
+	case runtimeConfigKindAppTaskQueueDepth:
+		if _, err := api.ParseAppTaskQueueDepth(value); err != nil {
+			return fmt.Errorf("%s: %w", def.Key, err)
+		}
+	case runtimeConfigKindSandboxEphemeralShape:
+		if _, err := api.ParseSandboxEphemeralShapePolicy(value); err != nil {
+			return fmt.Errorf("%s: %w", def.Key, err)
+		}
+	case runtimeConfigKindManagedPostgresPolicy:
+		if _, err := managedpostgres.ParseLivePolicy(value); err != nil {
+			return fmt.Errorf("%s: %w", def.Key, err)
+		}
 	case "string", "enum", "secret_reference":
 		var v string
 		if err := json.Unmarshal(value, &v); err != nil {
@@ -531,7 +723,175 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 	default:
 		return fmt.Errorf("%s has unsupported kind %q", def.Key, def.Kind)
 	}
+	if def.Validate != nil {
+		if err := def.Validate(value); err != nil {
+			return fmt.Errorf("%s: %w", def.Key, err)
+		}
+	}
 	return nil
+}
+
+// validateIntSetting checks an integer setting against its bounds and shape.
+func validateIntSetting(lo, hi int, valid func(int) bool) func(json.RawMessage) error {
+	return func(value json.RawMessage) error {
+		v, err := runtimeconfig.Int(value)
+		if err != nil || !valid(v) {
+			return fmt.Errorf("must be between %d and %d (see pkg/api/limits.go)", lo, hi)
+		}
+		return nil
+	}
+}
+
+// validateRequestConcurrencySetting checks a request key: 0 (unset) or 1 to
+// api.AppRequestConcurrencyBound.
+func validateRequestConcurrencySetting(value json.RawMessage) error {
+	v, err := runtimeconfig.Int(value)
+	if err != nil || !runtimeconfig.ValidRequestConcurrency(v) {
+		return fmt.Errorf("must be 0 (unset) or between 1 and %d", api.AppRequestConcurrencyBound)
+	}
+	return nil
+}
+
+// validateSnapshotRefresh checks a `snapshot_refresh` mode (ADR-20261106214916).
+func validateObjectInventoryQuiet(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.ValidObjectInventoryQuiet(mode) {
+		return fmt.Errorf("%q is not off, shadow or on", mode)
+	}
+	return nil
+}
+
+func validateSnapshotRefresh(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.ValidSnapshotRefresh(mode) {
+		return fmt.Errorf("%q is not off, shadow or on", mode)
+	}
+	return nil
+}
+
+func validateBuilderElasticSlots(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.ValidBuilderElasticSlots(mode) {
+		return fmt.Errorf("%q is not off or on", mode)
+	}
+	return nil
+}
+
+func validateBuilderSlots(value json.RawMessage) error {
+	_, err := builderslots.Parse(value)
+	return err
+}
+
+func validateSnapshotCleanRecapture(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.ValidSnapshotCleanRecapture(mode) {
+		return fmt.Errorf("%q is not off or on", mode)
+	}
+	return nil
+}
+
+func validateCPUAdmission(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.ValidCPUAdmission(mode) {
+		return fmt.Errorf("%q is not enforce or observe", mode)
+	}
+	return nil
+}
+
+// validateGuestVCPUApps checks a comma-separated list of app IDs or "*".
+func validateGuestVCPUApps(value json.RawMessage) error {
+	list, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(list, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" || entry == "*" {
+			continue
+		}
+		if _, err := uuid.Parse(entry); err != nil {
+			return fmt.Errorf("%q is not an app ID or *", entry)
+		}
+	}
+	return nil
+}
+
+// validateAccountIDList accepts a comma-separated list of account IDs.
+func validateAccountIDList(value json.RawMessage) error {
+	list, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(list, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if _, err := uuid.Parse(entry); err != nil {
+			return fmt.Errorf("%q is not an account ID", entry)
+		}
+	}
+	return nil
+}
+
+// validateAppNameBlocklist checks app_name_blocklist (api.ParseAppNameBlocklist).
+func validateAppNameBlocklist(value json.RawMessage) error {
+	list, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	_, err = api.ParseAppNameBlocklist(list)
+	return err
+}
+
+// appNameBlocklist is app_name_blocklist's entries; nil when unset or
+// unreadable.
+func (m *runtimeConfigManager) appNameBlocklist() []string {
+	if m == nil {
+		return nil
+	}
+	list, err := runtimeconfig.String(m.Value(runtimeConfigAppNameBlocklist))
+	if err != nil {
+		return nil
+	}
+	entries, err := api.ParseAppNameBlocklist(list)
+	if err != nil {
+		return nil
+	}
+	return entries
+}
+
+// statusExcludedAccounts is status_excluded_account_ids as canonical IDs.
+func (m *runtimeConfigManager) statusExcludedAccounts() []string {
+	if m == nil {
+		return nil
+	}
+	list, err := runtimeconfig.String(m.Value(runtimeConfigStatusExcludedAccounts))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range strings.Split(list, ",") {
+		if id, err := uuid.Parse(strings.TrimSpace(entry)); err == nil {
+			out = append(out, id.String())
+		}
+	}
+	return out
 }
 
 func runRuntimeConfigSubscriber(ctx context.Context, pool *pgxpool.Pool, srv *server, log *slog.Logger) error {
@@ -589,7 +949,7 @@ func runRuntimeConfigSubscriber(ctx context.Context, pool *pgxpool.Pool, srv *se
 			// Notifications reduce propagation latency; this periodic repair
 			// guarantees eventual convergence across LISTEN reconnects and
 			// transient delivery gaps.
-			if err := srv.runtimeConfig.reconcile(ctx, srv.store); err != nil && log != nil {
+			if err := srv.runtimeConfig.repair(ctx, srv.store); err != nil && log != nil {
 				log.Error("runtime_config.reconcile_failed", "err", err)
 			}
 		case _, ok := <-ch:
@@ -601,4 +961,15 @@ func runRuntimeConfigSubscriber(ctx context.Context, pool *pgxpool.Pool, srv *se
 			}
 		}
 	}
+}
+
+func validateObjectStorageOverCeiling(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.ValidObjectStorageOverCeilingMode(mode) {
+		return fmt.Errorf("%q is not off, shadow, notify or on", mode)
+	}
+	return nil
 }

@@ -558,7 +558,7 @@ func nativeMetalCaptureVMRestoreBackings(t *testing.T, ctx context.Context, m *M
 	if err := errors.Join(flagErr, fenceProbe.Require(ctx), fenceProbe.Close()); err != nil || flags&unix.O_ACCMODE != unix.O_RDONLY {
 		t.Fatal("real restore fence acquired write authority or lost original target:", err)
 	}
-	loaded, err := v.loadNativeQualificationRestore(ctx, lease, version)
+	loaded, err := v.loadNativeQualificationRestore(ctx, lease, version, qualificationRestoreReceiptControl{})
 	if err != nil {
 		t.Fatal("real dedicated native load/resume/hook:", err)
 	}
@@ -605,10 +605,10 @@ func nativeMetalCaptureVMRestoreBackings(t *testing.T, ctx context.Context, m *M
 	if lease.UID == incoming.NativeLease.UID || lease.HostIP == incoming.NativeLease.HostIP || lease.Netns == incoming.NativeLease.Netns || lease.Slot == incoming.NativeLease.Slot {
 		t.Fatal("native restore borrowed source allocation or network")
 	}
-	if limit := nativeCaptureVMMemoryLimit(t, filepath.Join(cgroupRoot, ParentCgroupFor(lease.Plan), PerInstanceScope(lease.Instance))); limit != uint64(api.BillableRAMMB(frame.RAMMB))<<20 {
+	if limit := nativeCaptureVMMemoryLimit(t, filepath.Join(cgroupRoot, vmCgroupParent(lease), PerInstanceScope(lease.Instance))); limit != uint64(api.BillableRAMMB(frame.RAMMB))<<20 {
 		t.Fatal("native restore changed billable target memory fence", limit)
 	}
-	if _, err := v.loadNativeQualificationRestore(ctx, lease, version); err == nil {
+	if _, err := v.loadNativeQualificationRestore(ctx, lease, version, qualificationRestoreReceiptControl{}); err == nil {
 		t.Fatal("completed real restore was replayed")
 	}
 	nativeMetalRestoreMetadataCancellationProbe(t, ctx, lease, channels, blocked)

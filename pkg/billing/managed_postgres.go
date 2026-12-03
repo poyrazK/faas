@@ -52,6 +52,9 @@ type ManagedPostgresChargePolicy struct {
 	Provider      string
 	Live          bool
 	EffectiveFrom time.Time
+	// HistoryFrom is the first UTC month whose restore history is charged
+	// (ADR-20261123062111); zero charges none.
+	HistoryFrom time.Time
 }
 
 // ManagedPostgresChargeStep raises one usage subject's month charge from
@@ -70,6 +73,25 @@ type ManagedPostgresChargeStep struct {
 	UsedStorageByteSeconds   int64
 	StoragePoolBytes         int64
 	BilledStorageByteSeconds int64
+
+	// Database egress past each egress scope's own allowance: a database and
+	// its restore copies share one (ADR-20261110160000 slice 3, amendments
+	// 2026-11-11 and 2026-11-13). AppEgressBytes is always zero since apps
+	// stopped sharing the databases' allowance; it is kept for the stored
+	// step's column and not sent to the provider. Fields mirror
+	// managedpostgres.OverageChargeStep, which converts to this type.
+	UsedEgressBytes      int64
+	AppEgressBytes       int64
+	EgressAllowanceBytes int64
+	BilledEgressBytes    int64
+
+	// Restore history and snapshot storage past the plan's included history
+	// (ADR-20261123062111).
+	UsedHistoryByteSeconds    int64
+	UsedSnapshotByteSeconds   int64
+	IncludedHistoryBytes      int64
+	BilledHistoryByteSeconds  int64
+	BilledSnapshotByteSeconds int64
 }
 
 // ManagedPostgresChargeSink is the provider seam for managed PostgreSQL

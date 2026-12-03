@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -44,7 +46,12 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
-		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
+		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);
+		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
+			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
+		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
+			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range agentMigrations {
@@ -54,6 +61,28 @@ func open(t *testing.T) *pgxpool.Pool {
 		}
 		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
 		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
+	// so each runs statement by statement as goose runs it.
+	for _, name := range []string{"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
+		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
+		"20261201173507100_sandbox_tcp_public_ports.sql",
+		// ADR-20261128180713: browser profiles, then the HTTP actions API.
+		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
+		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
+		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
+		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
+		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql",
+		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql",
+		"20261202085353100_sandbox_sessions_desktop.sql",
+		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pgtest.ExecMigration(ctx, t, pool, string(raw), true); err != nil {
 			t.Fatalf("apply %s: %v", name, err)
 		}
 	}
@@ -72,7 +101,16 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql", "20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
 	"20261030205907043_agent_version_pause_during_model_calls.sql",
 	"20261031122245453_agent_run_usage.sql", "20261031215544747_agent_callback_revocations.sql",
-	"20261102075456168_agent_run_callbacks.sql"}
+	"20261102075456168_agent_run_callbacks.sql", "20261110153935524_sandbox_sessions.sql",
+	"20261110153935557_sandbox_workspace_snapshots.sql", "20261110153935586_sandbox_ports.sql",
+	"20261110153935627_sandbox_session_images.sql", "20261110153935666_sandbox_templates.sql",
+	"20261110153935695_sandbox_session_templates.sql", "20261110153935721_sandbox_session_usage.sql",
+	"20261112074016981_agent_github_subscriptions.sql", "20261117075028100_sandbox_sessions_browser.sql",
+	"20261117075028200_sandbox_tasks.sql", "20261117075028300_sandbox_actions.sql",
+	"20261117084816832_sandbox_action_screenshots.sql",
+	"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
+	"20261119101645200_sandbox_sessions_placed_node.sql", "20261119124526531_agent_capability_policy.sql",
+	"20261119171603970_agent_run_approvals.sql", "20261120021243382_agent_run_approval_deadline_credit.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
@@ -125,14 +163,25 @@ func TestAgentsAndVersions(t *testing.T) {
 		t.Fatalf("agent limit: %v", err)
 	}
 
+	policy := &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow}},
+		Budgets: &api.AgentCapabilityBudgets{ToolCalls: 40}}
 	image := agents.VersionSpec{Harness: agents.Harness{Image: "ghcr.io/acme/agent:1.4", Run: []string{"agent", "{prompt}"},
-		Models: map[string]string{"openai": "OPENAI_BASE_URL"}}, PromptTemplate: "Go", RAMMB: 2048, TimeoutSec: 600}
+		Models: map[string]string{"openai": "OPENAI_BASE_URL"}}, PromptTemplate: "Go", RAMMB: 2048, TimeoutSec: 600,
+		CapabilityPolicy: policy}
 	agent, v2, err := s.AddVersion(ctx, account, "triage", image, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if agent.LatestVersion != 2 || v2.Version != 2 || v2.Harness.Image == "" || v2.Harness.Models["openai"] != "OPENAI_BASE_URL" || v2.RAMMB != 2048 {
 		t.Fatalf("version 2: %+v %+v", agent, v2)
+	}
+	// ADR-20261027090016 amendment 1: the policy round-trips; a version
+	// without one reads back none.
+	if got, err := s.Version(ctx, account, "triage", 2); err != nil || !reflect.DeepEqual(got.CapabilityPolicy, policy) {
+		t.Fatalf("version 2 policy: %+v %v", got.CapabilityPolicy, err)
+	}
+	if v1.CapabilityPolicy != nil {
+		t.Fatalf("version 1 has a policy: %+v", v1.CapabilityPolicy)
 	}
 	if _, _, err := s.AddVersion(ctx, account, "triage", spec(), 2); !errors.As(err, &limit) || limit.Limit != "AgentVersionsPerAgent" {
 		t.Fatalf("version limit: %v", err)
@@ -143,6 +192,12 @@ func TestAgentsAndVersions(t *testing.T) {
 	}
 	if _, err := s.Version(ctx, other, "triage", 2); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("another account's version: %v", err)
+	}
+	// Versions are int4: a number past it used to wrap, so 1<<32+1 read version 1.
+	for _, n := range []int{1<<32 + 1, 1 << 31, 0, -1} {
+		if got, err := s.Version(ctx, account, "triage", n); !errors.Is(err, agents.ErrNotFound) {
+			t.Fatalf("version %d: got %+v, %v; want not found", n, got, err)
+		}
 	}
 	list, err := s.Agents(ctx, account, "", 10)
 	if err != nil || len(list) != 2 || list[0].Name != "review" || list[1].Name != "triage" {

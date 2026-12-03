@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -105,22 +106,48 @@ func renderDebugStatus(w io.Writer, slug string, resp api.DebugStatusResponse) {
 	if more := resp.OOMKillsTotal - len(resp.OOMKills); more > 0 {
 		_, _ = fmt.Fprintf(tw, "\t... and %d more\n", more)
 	}
+	if m := resp.MemoryPressure; m != nil {
+		_, _ = fmt.Fprintf(tw, "Memory pressure\t%s\n", debugMemoryPressure(*m))
+	}
+	if m := resp.MemorySize; m != nil {
+		_, _ = fmt.Fprintf(tw, "Memory size\tpeak %d MB of %d MB over %dh; %d MB would bill %d%% less\n",
+			m.PeakMB, m.CurrentMB, m.WindowHours, m.SuggestedMB, m.SavingPercent)
+	}
+	if a := resp.Awake; a != nil {
+		_, _ = fmt.Fprintf(tw, "Awake\t%s\n", debugAwake(*a))
+	}
 	label = "Recent failures"
 	for _, req := range resp.RecentFailures {
 		_, _ = fmt.Fprintf(tw, "%s\t%s  %s  %d  %s\n", label, debugClock(req.ReceivedAt), requestLine(req.Method, req.Route), req.Status, debugRequestRef(req))
 		label = ""
 	}
-	tracing := "on"
+	// Platform spans and request logs are always recorded (gregale debug
+	// trace shows them); tracing.enabled adds the app's own OTel spans. "off"
+	// read as if traces were unavailable (microservices-demo, 2026-11-16).
+	tracing := "platform spans and request logs on; your app's OTel spans on"
 	if !resp.TracingEnabled {
-		tracing = "off (set tracing.enabled: true for spans and request logs)"
+		tracing = "platform spans and request logs on; your app's OTel spans off (set tracing.enabled: true to collect them)"
 	}
 	_, _ = fmt.Fprintf(tw, "Tracing\t%s\n", tracing)
 	_ = tw.Flush()
+	var memory []string
 	if resp.OOMFix != "" {
+		memory = strings.Split(resp.OOMFix, "\n")
+	}
+	if m := resp.MemoryPressure; m != nil && m.Advice != "" {
+		memory = append(memory, m.Advice)
+	}
+	if m := resp.MemorySize; m != nil && m.Advice != "" {
+		memory = append(memory, m.Advice)
+	}
+	if len(memory) > 0 {
 		_, _ = fmt.Fprintln(w, "\nMemory:")
-		for _, line := range strings.Split(resp.OOMFix, "\n") {
+		for _, line := range memory {
 			_, _ = fmt.Fprintf(w, "  %s\n", line)
 		}
+	}
+	if a := resp.Awake; a != nil && a.Advice != "" {
+		_, _ = fmt.Fprintf(w, "\nSleep:\n  %s\n", a.Advice)
 	}
 	next := debugStatusNext(slug, resp)
 	if len(next) > 0 {
@@ -129,6 +156,43 @@ func renderDebugStatus(w io.Writer, slug string, resp api.DebugStatusResponse) {
 			_, _ = fmt.Fprintf(w, "  %s\n", cmd)
 		}
 	}
+}
+
+// debugAwake is the Awake line: the share of the window the app had an
+// instance awake and, when one reason other than pausing dominated, that
+// reason (ADR-20261107122928 amendment 9).
+func debugAwake(a api.DebugStatusAwake) string {
+	line := fmt.Sprintf("%d%% of the last %dh", a.Percent, a.WindowHours)
+	switch a.Reason {
+	case api.AwakeReasonRequests:
+		line += "; kept awake by requests"
+	case api.AwakeReasonCPU:
+		line += "; kept awake by its own CPU use"
+	case api.AwakeReasonNet:
+		line += "; kept awake by its own network traffic"
+	case api.AwakeReasonNotPaused:
+		line += "; kept running by its pause setting"
+	}
+	return line
+}
+
+// debugMemoryPressure is the status line for the app's memory-pressure
+// rollup (ADR-20261102124306 step 3).
+func debugMemoryPressure(m api.DebugStatusMemory) string {
+	percent := 0
+	if m.TotalMB > 0 {
+		percent = m.LowestAvailableMB * 100 / m.TotalMB
+	}
+	episodes := "1 episode"
+	if m.Episodes != 1 {
+		episodes = fmt.Sprintf("%d episodes", m.Episodes)
+	}
+	newest := m.LastAt
+	if at, err := time.Parse(time.RFC3339, m.LastAt); err == nil {
+		newest = at.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return fmt.Sprintf("available fell to %d of %d MB (%d%%), %s in the last day, newest %s",
+		m.LowestAvailableMB, m.TotalMB, percent, episodes, newest)
 }
 
 // debugStatusNext suggests the commands that drill into what the status

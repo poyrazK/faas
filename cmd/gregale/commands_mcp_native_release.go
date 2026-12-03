@@ -40,6 +40,10 @@ type mcpNativeReleasePlan struct {
 	TimeoutSeconds     int                    `json:"timeout_seconds"`
 }
 type mcpNativeReleaseState struct {
+	executorSettled         *bool
+	TaskIntentID            string `json:"task_intent_id,omitempty"`
+	TaskOperationID         string `json:"task_operation_id,omitempty"`
+	quiet                   bool
 	AccessPolicyExpectation *api.MCPAccessPolicyExpectation `json:"-"`
 	Revision                uint64                          `json:"revision,omitempty"`
 	journalExists           bool
@@ -97,6 +101,15 @@ func readMCPNativePlan(path string) (mcpNativeReleasePlan, error) {
 		if *value != "" && !filepath.IsAbs(*value) {
 			*value = filepath.Join(base, *value)
 		}
+	}
+	// Canonical roots keep journal containment and source fingerprints consistent
+	// when the plan is reached through a symlinked parent directory.
+	for _, value := range []*string{&p.WebPath, &p.WorkerPath} {
+		resolved, err := filepath.EvalSymlinks(*value)
+		if err != nil {
+			return p, fmt.Errorf("resolve release source: %w", err)
+		}
+		*value = resolved
 	}
 	// Source paths are relative to the plan, never to an adapter's working directory.
 	return p, nil
@@ -172,13 +185,6 @@ func mcpNativeFingerprint(p mcpNativeReleasePlan) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func requireMCPNativeNodeWorker(workerPath string) error {
-	info, err := os.Lstat(filepath.Join(workerPath, "tasks-release.js"))
-	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("native MCP Task releases require a Node worker project with tasks-release.js; use a manual rollout for Go/Python workers as described in docs/mcp.md")
-	}
-	return nil
-}
 func loadMCPNativeState(path, fingerprint string) (mcpNativeReleaseState, error) {
 	s := mcpNativeReleaseState{Version: 1, Fingerprint: fingerprint, Stage: "prepared", PreviousDeployments: map[string]string{}, Parked: map[string]bool{}}
 	b, err := os.ReadFile(path)
@@ -210,15 +216,31 @@ func cmdMCPTaskRelease(args []string) int {
 	if err := flags.Parse(args); err != nil {
 		return 1
 	}
+	if action == "plan" {
+		if flags.NArg() != 0 || *planPath == "" || *statePath != "" || *resume {
+			return printErr("MCP release plan", errors.New("use release plan --plan PATH without --state or --resume"))
+		}
+		review, err := reviewMCPTaskRelease(*planPath)
+		if err != nil {
+			return printErr("MCP release plan", err)
+		}
+		return jsonOut(writeJSON(review))
+	}
 	if flags.NArg() != 0 || *planPath == "" || *statePath == "" || (action != "run" && action != "start" && action != "drain" && action != "restore-hook" && action != "status" && action != "recover" && action != "restore" && action != "quarantine" && action != "retire" && action != "retire-check" && action != "retire-hook") {
-		return printErr("MCP release", errors.New("use release [run|status|recover|restore|quarantine|retire] --plan PATH --state PATH"))
+		return printErr("MCP release", errors.New("use release plan --plan PATH, or release [run|status|recover|restore|quarantine|retire] --plan PATH --state PATH"))
 	}
 	p, err := readMCPNativePlan(*planPath)
 	if err != nil {
 		return printErr("MCP release plan", err)
 	}
 	if action != "status" && (action != "recover" || *resume) {
-		if err := requireMCPNativeNodeWorker(p.WorkerPath); err != nil {
+		// run and the start/drain adapters it drives work for every Tasks
+		// starter; recovery and retirement still need the Node gate.
+		check := requireMCPNativeNodeWorker
+		if action == "run" || action == "start" || action == "drain" {
+			check = func(path string) error { _, err := mcpNativeWorkerRuntime(path); return err }
+		}
+		if err := check(p.WorkerPath); err != nil {
 			return printErr("MCP release runtime", err)
 		}
 	}
@@ -302,16 +324,28 @@ func cmdMCPTaskRelease(args []string) int {
 	return jsonOut(writeJSON(map[string]any{"workerIDs": s.WorkerIDs, "stage": s.Stage}))
 }
 func runMCPNativeRelease(p mcpNativeReleasePlan, s mcpNativeReleaseState, state, plan string) int {
+	return runMCPNativeReleaseContext(context.Background(), p, s, state, plan)
+}
+
+func runMCPNativeReleaseContext(ctx context.Context, p mcpNativeReleasePlan, s mcpNativeReleaseState, state, plan string) int {
+	quiet := s.quiet
 	if s.Stage == "restore_pending" || s.Stage == "web_restored" || s.Stage == "quarantined" || s.Stage == "retirement_pending" || s.Stage == "worker_retired" {
 		return printErr("MCP release", errors.New("recovery or retirement started; resume that operation or create a new release instead"))
 	}
 	if s.Stage == "complete" {
+		if quiet {
+			return 0
+		}
 		return jsonOut(writeJSON(s))
 	}
-	if err := requireMCPNativeNodeWorker(p.WorkerPath); err != nil {
+	runtime, err := mcpNativeWorkerRuntime(p.WorkerPath)
+	if err != nil {
 		return printErr("MCP release runtime", err)
 	}
-	if err := preflightMCPControlPlane(); err != nil {
+	if runtime != mcpWorkerRuntimeNode && s.TaskIntentID != "" {
+		return printErr("MCP release runtime", errors.New("hosted Task execution releases need a Node worker (mcp-node-tasks)"))
+	}
+	if err := preflightMCPControlPlaneContext(ctx); err != nil {
 		return printErr("MCP control-plane compatibility", err)
 	}
 	if s.PendingSubmission != "" {
@@ -319,7 +353,7 @@ func runMCPNativeRelease(p mcpNativeReleasePlan, s mcpNativeReleaseState, state,
 		if err != nil {
 			return printErr("MCP release recovery", err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.TimeoutSeconds)*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, time.Duration(p.TimeoutSeconds)*time.Second)
 		err = reconcileMCPNativeSubmission(ctx, c, p, &s, state)
 		cancel()
 		if err != nil {
@@ -327,7 +361,7 @@ func runMCPNativeRelease(p mcpNativeReleasePlan, s mcpNativeReleaseState, state,
 		}
 	}
 	if !s.journalExists {
-		if err := saveMCPNativeState(state, &s); err != nil {
+		if err := saveMCPNativeStateContext(ctx, state, &s); err != nil {
 			return printErr("MCP release journal", err)
 		}
 	}
@@ -339,7 +373,10 @@ func runMCPNativeRelease(p mcpNativeReleasePlan, s mcpNativeReleaseState, state,
 	if err != nil {
 		return printErr("MCP release", err)
 	}
-	gatePlan := map[string]any{"timeoutMs": p.TimeoutSeconds * 1000, "checkpointPath": state + ".gate", "start": []string{binary, "--json", "mcp", "tasks", "release", "start", "--plan", plan, "--state", state}, "drain": []string{binary, "--json", "mcp", "tasks", "release", "drain", "--plan", plan, "--state", state}}
+	gatePlan := map[string]any{"timeoutMs": p.TimeoutSeconds * 1000, "releaseId": s.Fingerprint, "checkpointPath": state + ".gate", "start": []string{binary, "--json", "mcp", "tasks", "release", "start", "--plan", plan, "--state", state}, "drain": []string{binary, "--json", "mcp", "tasks", "release", "drain", "--plan", plan, "--state", state}}
+	if s.TaskIntentID != "" {
+		gatePlan["authorize"] = []string{binary, "--json", "mcp", "tasks", "execution", "guard", "--id", s.TaskIntentID, "--operation-id", s.TaskOperationID}
+	}
 	b, _ := json.Marshal(gatePlan)
 	f, err := os.CreateTemp("", "gregale-native-release-*.json")
 	if err != nil {
@@ -354,33 +391,78 @@ func runMCPNativeRelease(p mcpNativeReleasePlan, s mcpNativeReleaseState, state,
 		return printErr("MCP release plan", err)
 	}
 	// Each adapter and each wait has its own deadline; bound the entire invocation too.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.TimeoutSeconds*5+120)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(p.TimeoutSeconds*5+120)*time.Second)
 	defer cancel()
+	if runtime != mcpWorkerRuntimeNode {
+		return finishMCPNativeRelease(ctx, s, state, quiet, runMCPBuiltinTaskGate(ctx, runtime, p, state, s.Fingerprint,
+			gatePlan["start"].([]string), gatePlan["drain"].([]string)), nil)
+	}
 	command := exec.CommandContext(ctx, "node", "tasks-release.js", f.Name())
 	command.Dir = p.WorkerPath
+	if s.TaskIntentID != "" {
+		c, err := authedClient()
+		if err != nil {
+			return printErr("Task execution", err)
+		}
+		record, err := c.GetTaskToolReleaseIntent(ctx, s.TaskIntentID)
+		if err != nil {
+			return printErr("Task execution", err)
+		}
+		profile, _, err := loadMCPTaskExecutionProfile(record)
+		if err != nil {
+			return printErr("Task execution", err)
+		}
+		var token string
+		_, dir, profileErr := loadMCPTaskExecutionProfile(record)
+		if profileErr != nil || readMCPTaskPrivate(filepath.Join(dir, "claim.json"), &token) != nil {
+			return printErr("Task execution", errors.New("private executor claim unavailable"))
+		}
+		command.Env = append(environWithout(mcpTaskExecutionChildEnv(profile, true), "FAAS_TOKEN", "FAAS_API", mcpTaskFenceEnv, mcpTaskFenceAPIEnv), "FAAS_TOKEN="+c.Token(), "FAAS_API="+profile.APIBase, mcpTaskFenceEnv+"="+record.ID+":"+record.Execution.OperationID+":"+token, mcpTaskFenceAPIEnv+"="+profile.APIBase)
+	}
 	output, runErr := command.Output()
+	// Only a normal gate exit proves its awaited children and SQL pools finished.
+	// Signals, timeouts, malformed output and launch errors remain unsettled.
+	if s.executorSettled != nil && ctx.Err() == nil && command.ProcessState != nil && command.ProcessState.Exited() {
+		var exit struct {
+			Settled bool `json:"executorSettled"`
+		}
+		if json.Unmarshal(output, &exit) == nil && exit.Settled {
+			*s.executorSettled = true
+		}
+	}
+	return finishMCPNativeRelease(ctx, s, state, quiet, output, runErr)
+}
+
+// finishMCPNativeRelease records a gate's report, Node's or the built-in one.
+func finishMCPNativeRelease(ctx context.Context, s mcpNativeReleaseState, state string, quiet bool, output []byte, runErr error) int {
 	var report struct {
 		OK     bool   `json:"ok"`
 		Stage  string `json:"stage"`
 		Detail string `json:"detail,omitempty"`
 	}
 	if json.Unmarshal(output, &report) != nil {
-		return printErr("MCP Task release", errors.New("gate failed; check Node dependencies and deployment bindings"))
+		return printErr("MCP Task release", errors.New("gate failed; check the worker's dependencies and deployment bindings"))
 	}
 	if !report.OK {
 		report.Detail = "Inspect the release journal and recorded deployments, then rerun with unchanged sources and plan"
 	}
 	if report.OK {
+		var err error
 		s, err = loadMCPNativeState(state, s.Fingerprint)
 		if err != nil {
 			return printErr("MCP release journal", err)
 		}
 		s.Stage = "complete"
-		if err = saveMCPNativeState(state, &s); err != nil {
+		if err := saveMCPNativeStateContext(ctx, state, &s); err != nil {
 			return printErr("MCP release journal", err)
 		}
 	}
-	if code := jsonOut(writeJSON(report)); code != 0 {
+	if code := func() int {
+		if quiet {
+			return 0
+		}
+		return jsonOut(writeJSON(report))
+	}(); code != 0 {
 		return code
 	}
 	if runErr != nil || !report.OK {
@@ -394,9 +476,8 @@ func mcpNativeObserverHealthy(ctx context.Context, c *Client, p mcpNativeRelease
 	if err != nil {
 		return err
 	}
-	expectedNamespace := strings.TrimSpace(os.Getenv(mcpTasksObserverNamespaceEnv))
-	_, sealedNamespace := app.Manifest.EnvSecrets[mcpTasksObserverNamespaceEnv]
-	if expectedNamespace == "" || sealedNamespace || strings.TrimSpace(app.Manifest.Env[mcpTasksObserverNamespaceEnv]) != expectedNamespace {
+	app = mcpTasksRuntimeApp(ctx, c, app)
+	if !mcpNativeTaskNamespaceMatches(app) {
 		return errors.New("observer must use the release's explicit MCP_TASK_NAMESPACE as a non-secret setting")
 	}
 	if !mcpTasksObserverMetricsTargetMatches(app, p.ObserverMetricApp) {
@@ -507,10 +588,13 @@ func reconcileMCPNativeSubmission(ctx context.Context, c *Client, p mcpNativeRel
 		s.WorkerDeployment = id
 	}
 	s.PendingSubmission = ""
-	return saveMCPNativeState(state, s)
+	return saveMCPNativeStateContext(ctx, state, s)
 }
 
 func mcpNativeDeploy(ctx context.Context, c *Client, path, app string, web bool, s *mcpNativeReleaseState, state string) error {
+	if err := guardMCPNativeTaskExecution(ctx, c, s); err != nil {
+		return err
+	}
 	id := s.WorkerDeployment
 	kind := "worker"
 	if web {
@@ -531,7 +615,7 @@ func mcpNativeDeploy(ctx context.Context, c *Client, path, app string, web bool,
 		s.ReleaseID = hex.EncodeToString(entropy[:])
 	}
 	s.PendingSubmission = kind
-	if err := saveMCPNativeState(state, s); err != nil {
+	if err := saveMCPNativeStateContext(ctx, state, s); err != nil {
 		return err
 	}
 	args := []string{"--path", path, "--source=worktree", "--name", app, "--app", "--wait", "--timeout", "600", "--reason", "mcp-release-" + s.ReleaseID + "-" + kind, "--idempotency-key", "mcp-release-" + s.ReleaseID + "-" + kind}
@@ -546,7 +630,7 @@ func mcpNativeDeploy(ctx context.Context, c *Client, path, app string, web bool,
 			s.WorkerDeployment = dep.ID
 		}
 		s.PendingSubmission = ""
-		journalErr = saveMCPNativeState(state, s)
+		journalErr = saveMCPNativeStateContext(ctx, state, s)
 	}})
 	if journalErr != nil {
 		return journalErr
@@ -587,7 +671,7 @@ func mcpNativeWorkerLogs(reader io.Reader, instances []api.InstanceResponse, dep
 			ClaimFence bool   `json:"claimFence"`
 		}
 		if json.Unmarshal([]byte(envelope.Line), &event) == nil && event.Event == "mcp_task_worker_started" && mcpWorkerUUID.MatchString(event.WorkerID) && (len(requireFence) == 0 || !requireFence[0] || event.ClaimFence) {
-			if len(requireFence) > 0 && requireFence[0] && found[envelope.Instance] != "" && found[envelope.Instance] != event.WorkerID {
+			if found[envelope.Instance] != "" && found[envelope.Instance] != event.WorkerID {
 				return nil, errors.New("candidate instance has multiple startup worker IDs; refusing quarantine")
 			}
 			found[envelope.Instance] = event.WorkerID
@@ -597,7 +681,7 @@ func mcpNativeWorkerLogs(reader io.Reader, instances []api.InstanceResponse, dep
 		return nil, err
 	}
 	if len(wanted) == 0 || len(found) != len(wanted) {
-		return nil, errors.New("current candidate instances lack worker startup IDs")
+		return nil, errMCPNativeWorkerReceiptsMissing
 	}
 	ids := []string{}
 	for _, id := range found {
@@ -611,14 +695,13 @@ func mcpNativeWorkerIDs(ctx context.Context, c *Client, app, dep string, require
 	if err != nil {
 		return nil, err
 	}
-	body, err := c.StreamAppLogs(ctx, app, dep, false, api.LogFilter{Grep: "mcp_task_worker_started"})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = body.Close() }()
-	return mcpNativeWorkerLogs(body, instances, dep, requireFence...)
+	ids, _, err := mcpNativeWorkerReceipts(ctx, c, app, dep, instances, len(requireFence) > 0 && requireFence[0], false)
+	return ids, err
 }
 func mcpNativeVerifyEndpoint(ctx context.Context, c *Client, p mcpNativeReleasePlan, s *mcpNativeReleaseState) error {
+	if err := mcpNativeWebTaskBindings(ctx, c, p); err != nil {
+		return err
+	}
 	cfg, err := mcphosting.Load(p.WebPath)
 	if err != nil {
 		return err
@@ -662,7 +745,7 @@ func mcpNativeVerifyEndpoint(ctx context.Context, c *Client, p mcpNativeReleaseP
 		if e != nil {
 			return e
 		}
-		if cfg.Auth.Mode == "external-oauth" && cfg.Auth.Resource != canonical {
+		if cfg.Auth.Mode != mcphosting.AuthOpen && cfg.Auth.Resource != canonical {
 			return errors.New("promoted OAuth resource differs from canonical endpoint")
 		}
 		preview, e := c.GetDeploymentURL(ctx, s.WebDeployment)
@@ -762,6 +845,9 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 	if !api.Plan(account.Plan).StreamingEnabled() {
 		return errors.New("MCP release requires a streaming-enabled plan")
 	}
+	if err := mcpNativeWebTaskBindings(ctx, c, p); err != nil {
+		return err
+	}
 	if err := mcpNativeObserverHealthy(ctx, c, p); err != nil {
 		return err
 	}
@@ -770,7 +856,9 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 		return err
 	}
 	if !isWorkerApp(candidate) || candidate.Manifest.WorkerReplicas == nil || candidate.Manifest.WorkerReplicas.Min < 1 {
-		return errors.New("candidate must be a worker app with at least one replica")
+		// A candidate created with `deploy --create-only` has no replica
+		// setting until its first deploy; the operator sets it explicitly.
+		return fmt.Errorf("candidate must be a worker app with at least one replica; run `gregale worker scale %s --min 1` before the release", p.WorkerApp)
 	}
 	if !s.ServingCaptured {
 		instances, err := c.ListInstances(ctx, p.WorkerApp)
@@ -808,10 +896,6 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 		if cfg.Tasks == nil || cfg.Tasks.Enabled == nil || !*cfg.Tasks.Enabled {
 			return errors.New("candidate requires enabled Tasks")
 		}
-		shutdownDeadline := time.Duration(cfg.Tasks.ShutdownTimeoutMS) * time.Millisecond
-		if shutdownDeadline == 0 {
-			shutdownDeadline = 30 * time.Second
-		}
 		for _, slug := range p.PreviousWorkerApps {
 			app, err := c.GetApp(ctx, slug)
 			if err != nil {
@@ -820,9 +904,6 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 			if !isWorkerApp(app) || app.ID == candidate.ID {
 				return errors.New("previous workers must be distinct worker apps")
 			}
-			if app.Manifest.StopGracePeriod <= shutdownDeadline {
-				return errors.New("previous worker stop grace must exceed the Task shutdown deadline")
-			}
 			dep, err := c.GetLatestAppDeployment(ctx, slug)
 			if err != nil {
 				return err
@@ -830,7 +911,7 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 			if dep.AppID != app.ID {
 				return errors.New("previous deployment ownership mismatch")
 			}
-			ids, err := mcpNativeWorkerIDs(ctx, c, slug, dep.ID)
+			ids, err := mcpNativeDrainableWorkerIDs(ctx, c, app, slug, dep.ID, true)
 			if err != nil {
 				return err
 			}
@@ -845,23 +926,35 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 			}
 		}
 		s.ServingCaptured = true
-		if err := saveMCPNativeState(state, s); err != nil {
+		if err := saveMCPNativeStateContext(ctx, state, s); err != nil {
 			return err
 		}
 	}
-	s.Stage = "deploying_worker"
-	if err := saveMCPNativeState(state, s); err != nil {
-		return err
+	// The gate already required a starter worker; an unknown one keeps the
+	// Node order.
+	runtime, _ := mcpNativeWorkerRuntime(p.WorkerPath)
+	worker := func() error {
+		s.Stage = "deploying_worker"
+		if err := saveMCPNativeStateContext(ctx, state, s); err != nil {
+			return err
+		}
+		return mcpNativeDeploy(ctx, c, p.WorkerPath, p.WorkerApp, false, s, state)
 	}
-	if err := mcpNativeDeploy(ctx, c, p.WorkerPath, p.WorkerApp, false, s, state); err != nil {
-		return err
+	web := func() error {
+		s.Stage = "deploying_web"
+		if err := saveMCPNativeStateContext(ctx, state, s); err != nil {
+			return err
+		}
+		return mcpNativeDeploy(ctx, c, p.WebPath, p.WebApp, true, s, state)
 	}
-	s.Stage = "deploying_web"
-	if err := saveMCPNativeState(state, s); err != nil {
-		return err
-	}
-	if err := mcpNativeDeploy(ctx, c, p.WebPath, p.WebApp, true, s, state); err != nil {
-		return err
+	for _, role := range mcpNativeDeployOrder(runtime) {
+		step := worker
+		if role == "web" {
+			step = web
+		}
+		if err := step(); err != nil {
+			return err
+		}
 	}
 	if err := mcpNativeVerifyEndpoint(ctx, c, p, s); err != nil {
 		return err
@@ -874,7 +967,7 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 		if err == nil {
 			s.WorkerIDs = ids
 			s.Stage = "replacements_started"
-			return saveMCPNativeState(state, s)
+			return saveMCPNativeStateContext(ctx, state, s)
 		}
 		select {
 		case <-ctx.Done():
@@ -882,6 +975,18 @@ func startMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// mcpNativeDeployOrder names the roles a release deploys, in order. The Node
+// gate migrates before it starts replacements. A Go or Python release migrates
+// in the web release command (ADR-20261123160000 amendment 1), so the staged
+// web deployment goes first and the candidate worker starts against the
+// migrated schema.
+func mcpNativeDeployOrder(runtime string) []string {
+	if runtime == mcpWorkerRuntimeGo || runtime == mcpWorkerRuntimePython {
+		return []string{"web", "worker"}
+	}
+	return []string{"worker", "web"}
 }
 
 var mcpNativeCheckWorkers = checkMCPNativeWorkers
@@ -905,6 +1010,11 @@ func checkMCPNativeWorkers(ctx context.Context, c *Client, p mcpNativeReleasePla
 	input, _ := json.Marshal(map[string]any{"replacementWorkerIDs": s.WorkerIDs})
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if runtime, err := mcpNativeWorkerRuntime(p.WorkerPath); err != nil {
+		return err
+	} else if runtime != mcpWorkerRuntimeNode {
+		return mcpBuiltinReplacementsReady(probeCtx, c, p, s)
+	}
 	command := exec.CommandContext(probeCtx, "node", "tasks-release-readiness.js")
 	command.Dir = p.WorkerPath
 	env := []string{}
@@ -949,11 +1059,24 @@ func drainMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 		if dep.ID != s.PreviousDeployments[slug] {
 			return errors.New("previous worker deployment changed; refusing app-wide drain")
 		}
+		app, err := c.GetApp(ctx, slug)
+		if err != nil {
+			return err
+		}
+		if _, err := mcpNativeDrainableWorkerIDs(ctx, c, app, slug, dep.ID, true); err != nil {
+			return err
+		}
 	}
 	if err := mcpNativeCheckWorkers(ctx, c, p, s); err != nil {
 		return err
 	}
 	if !s.Promoted {
+		if err := mcpNativeWebTaskBindings(ctx, c, p); err != nil {
+			return err
+		}
+		if err := guardMCPNativeTaskExecution(ctx, c, s); err != nil {
+			return err
+		}
 		_, err := c.PatchDeploymentTrafficIfServingWithMCPAccess(ctx, s.WebDeployment, 100, s.ServingDeployment, s.AccessPolicyExpectation)
 		if err != nil {
 			var apiErr *api.APIError
@@ -968,7 +1091,7 @@ func drainMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 		}
 		s.Promoted = true
 		s.Stage = "web_promoted"
-		if err := saveMCPNativeState(state, s); err != nil {
+		if err := saveMCPNativeStateContext(ctx, state, s); err != nil {
 			return err
 		}
 	}
@@ -994,15 +1117,28 @@ func drainMCPNativeRelease(ctx context.Context, c *Client, p mcpNativeReleasePla
 		if err := mcpNativeCheckWorkers(ctx, c, p, s); err != nil {
 			return err
 		}
+		if err := mcpNativeWebTaskBindings(ctx, c, p); err != nil {
+			return err
+		}
+		app, err := c.GetApp(ctx, slug)
+		if err != nil {
+			return err
+		}
+		if _, err := mcpNativeDrainableWorkerIDs(ctx, c, app, slug, dep.ID, true); err != nil {
+			return err
+		}
+		if err := guardMCPNativeTaskExecution(ctx, c, s); err != nil {
+			return err
+		}
 		if err := c.ParkIfDeployment(ctx, slug, s.PreviousDeployments[slug]); err != nil {
 			return err
 		}
 		s.Parked[slug] = true
 		s.Stage = "draining_previous"
-		if err := saveMCPNativeState(state, s); err != nil {
+		if err := saveMCPNativeStateContext(ctx, state, s); err != nil {
 			return err
 		}
 	}
 	s.Stage = "previous_parked"
-	return saveMCPNativeState(state, s)
+	return saveMCPNativeStateContext(ctx, state, s)
 }

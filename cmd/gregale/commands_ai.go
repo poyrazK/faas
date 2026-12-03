@@ -60,6 +60,8 @@ func cmdAI(args []string) int {
 		return cmdAIGuardrails(args[1:])
 	case "keys":
 		return cmdAIKeys(args[1:])
+	case "integrations":
+		return cmdAIIntegrations(args[1:])
 	case "alerts":
 		return cmdAIAlerts(args[1:])
 	case "logs":
@@ -68,6 +70,8 @@ func cmdAI(args []string) int {
 		return cmdAIReplay(args[1:])
 	case "evaluate":
 		return cmdAIEvaluate(args[1:])
+	case "prompts":
+		return cmdAIPrompts(args[1:])
 	case "tokens":
 		return cmdAITokens(args[1:])
 	}
@@ -148,7 +152,9 @@ const aiPolicyUsage = "usage: gregale ai policy <integration-id> [--provider ope
 	"[--request-log-content on|off] [--user-daily-tokens N|none] [--user-daily-cost USD|none] [--log-export on|off] " +
 	"[--allow-unmetered on|off] [--prompt-cache on|off] [--trace-max-calls N|none] [--trace-max-cost USD|none] " +
 	"[--trace-max-repeated-tool-calls N|none] [--online-eval-percent N|none] [--online-eval-judge INTEGRATION-ID] " +
-	"[--online-eval-model MODEL] [--online-eval-rubric TEXT|none] [--quality-alerts on|off]"
+	"[--online-eval-model MODEL] [--online-eval-rubric TEXT|none] [--quality-alerts on|off] [--semantic-cache on|off] " +
+	"[--semantic-threshold 0.85..0.99] [--semantic-embedding-integration INTEGRATION-ID] [--semantic-embedding-model MODEL] " +
+	"[--semantic-share-users on|off]"
 
 func cmdAIPolicy(args []string) int {
 	fs := newFlagSet("ai policy", flag.ContinueOnError)
@@ -171,6 +177,7 @@ func cmdAIPolicy(args []string) int {
 	evalModel := fs.String("online-eval-model", "", "the judge model")
 	evalRubric := fs.String("online-eval-rubric", "", "what a good answer does for this app, or none")
 	qualityAlerts := fs.String("quality-alerts", "", "alert when a model's quality drifts from its previous 7 days: on or off")
+	semantic := addSemanticCacheFlags(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 {
 		return printErr("Invalid ai policy arguments", errors.New(aiPolicyUsage))
 	}
@@ -189,7 +196,7 @@ func cmdAIPolicy(args []string) int {
 		LogExport: current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
 		TraceMaxCalls: current.AITraceMaxCalls, TraceMaxCostMillicents: current.AITraceMaxCostMillicents,
 		TraceMaxRepeatedToolCalls: current.AITraceMaxRepeatedToolCalls, OnlineEvaluation: current.AIOnlineEvaluation,
-		QualityAlerts: current.AIQualityAlerts}
+		QualityAlerts: current.AIQualityAlerts, SemanticCache: current.AISemanticCache}
 	switch *provider {
 	case "":
 	case "off":
@@ -258,8 +265,11 @@ func cmdAIPolicy(args []string) int {
 	if err == nil {
 		err = applyQualityPolicy(&req, *evalPercent, *evalJudge, *evalModel, *evalRubric, *qualityAlerts)
 	}
+	if err == nil {
+		err = semantic.apply(&req)
+	}
 	if err != nil || !req.Valid() {
-		return printErr("Invalid AI policy", errors.Join(err, errors.New("limits, log export, allow-unmetered and prompt-cache need a provider; tokens 1..1e11, costs up to USD 10,000,000; trace calls 1..1,000,000 and repeated tool calls 1..1,000; content capture needs the request log; online evaluations need content capture, a judge integration and model")))
+		return printErr("Invalid AI policy", errors.Join(err, errors.New("limits, log export, allow-unmetered and prompt-cache need a provider; tokens 1..1e11, costs up to USD 10,000,000; trace calls 1..1,000,000 and repeated tool calls 1..1,000; content capture needs the request log; online evaluations need content capture, a judge integration and model; the semantic cache needs an embedding integration and model")))
 	}
 	if err := client.SetOutboundIntegrationAIPolicy(context.Background(), fs.Arg(0), req); err != nil {
 		return printErr("Could not update AI policy", err)
@@ -372,13 +382,15 @@ func cmdAIUsage(args []string) int {
 		usage.DailyTokenCount, formatOptionalCount(usage.DailyTokenLimit))
 	_, _ = fmt.Fprintf(osStdout, "Cost today: %s / %s   %s month to date: %s / %s\n", financialMoney(usage.DailyCostMillicents),
 		formatOptionalMoney(usage.DailyCostLimitMillicents), usage.Month, financialMoney(usage.MonthlyCostMillicents), formatOptionalMoney(usage.MonthlyCostLimitMillicents))
+	// Callers are app IDs or "runs"; print slugs (prod hunt 2026-11-28).
+	slugs := appSlugsByID(client)
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "CALLER\tMODEL\tREQUESTS\tCACHE HITS\tERRORS\tINPUT\tCACHED\tOUTPUT\tMEDIA\tCOST\tSAVED\tQUALITY\tSCORE")
 	var saved int64
 	for _, item := range usage.Items {
 		itemSaved := item.CacheSavedMillicents + item.PromptCacheSavedMillicents
 		saved += itemSaved
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", item.Caller, item.Model, item.Requests,
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", aiCallerLabel(slugs, item.Caller), item.Model, item.Requests,
 			item.CachedRequests, item.ErrorRequests, item.InputTokens, item.CachedInputTokens, item.OutputTokens, formatMediaUsage(item),
 			financialMoney(item.CostMillicents), formatSaved(itemSaved), formatQuality(item), formatScore(item))
 	}
@@ -387,4 +399,12 @@ func cmdAIUsage(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "Saved today by the response cache and prompt caching: %s\n", formatSaved(saved))
 	}
 	return 0
+}
+
+// aiCallerLabel prints an app caller by slug; "runs" stays as is.
+func aiCallerLabel(slugs map[string]string, caller string) string {
+	if caller == "runs" {
+		return caller
+	}
+	return appLabel(slugs, caller)
 }

@@ -26,8 +26,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -53,7 +55,7 @@ var orgSlugRe = regexp.MustCompile(api.OrgSlugPattern)
 func cmdOrgs(args []string) int {
 	parent, _ := lookupCliCommand("orgs")
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|transfer-ownership|seat-usage> [args]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|support-access|transfer-ownership|owner-add|owner-remove|leave|seat-usage> [args]", "orgs")
 		return 1
 	}
 	switch args[0] {
@@ -84,8 +86,16 @@ func cmdOrgs(args []string) int {
 		return cmdOrgsKeys(args[1:])
 	case "agent-policy":
 		return cmdOrgsAgentPolicy(args[1:])
+	case "support-access":
+		return cmdOrgsSupportAccess(args[1:])
 	case "transfer-ownership":
 		return cmdOrgsTransferOwnership(args[1:])
+	case "owner-add":
+		return cmdOrgsOwnerAdd(args[1:])
+	case "owner-remove":
+		return cmdOrgsOwnerRemove(args[1:])
+	case "leave":
+		return cmdOrgsLeave(args[1:])
 	case "seat-usage":
 		return cmdOrgsSeatUsage(args[1:])
 	case "me":
@@ -119,8 +129,9 @@ func cmdOrgsMembers(args []string) int {
 	case subRm:
 		return cmdOrgsMembersRm(args[1:])
 	default:
-		printCommandValidation(os.Stderr, "gregale org members: unknown subcommand %q\n", args[0])
-		return 1
+		// `org members audit-1001-org` named no verb (prod hunt r73); the
+		// shared renderer lists them in the help tree's words.
+		return printUnknownSubcommand(os.Stderr, "orgs members", nestedCliCommand("orgs", "members"), args[0])
 	}
 }
 
@@ -187,18 +198,23 @@ var orgRoleForPatchVocab = api.AllowedOrgDirectPatchRoles
 
 func cmdOrgsLs(args []string) int {
 	fs := newFlagSet("orgs ls", flag.ContinueOnError)
+	all := fs.Bool("all", false, "include deleted organizations")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale orgs ls", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale orgs ls [--all]", "orgs")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	resp, err := client.ListOrgs(context.Background())
+	list := client.ListOrgs
+	if *all {
+		list = client.ListOrgsIncludingDeleted
+	}
+	resp, err := list(context.Background())
 	if err != nil {
 		return printErr("Could not list orgs", err)
 	}
@@ -214,7 +230,7 @@ func cmdOrgsLs(args []string) int {
 		if o.Personal {
 			flag = " (personal)"
 		}
-		fmt.Printf("%-32s %-12s %-10s %s%s\n", o.Slug, o.Plan, o.Status, o.Name, flag)
+		_, _ = fmt.Fprintf(osStdout, "%-32s %-12s %-10s %s%s\n", o.Slug, o.Plan, o.Status, o.Name, flag)
 	}
 	return 0
 }
@@ -223,14 +239,19 @@ func cmdOrgsCreate(args []string) int {
 	fs := newFlagSet("orgs create", flag.ContinueOnError)
 	slug := fs.String("slug", "", "org slug (required; lowercase alphanumeric + dashes)")
 	name := fs.String("name", "", "display name (required)")
-	if err := fs.Parse(args); err != nil {
+	// `org create acme --name "Acme"` names the slug positionally, as
+	// `org get <slug>` does; it stopped parsing at the slug and reported
+	// the flags as positional arguments (Hunt 32 H32-6).
+	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) {
+	if *slug == "" && fs.NArg() == 1 {
+		*slug = fs.Arg(0)
+	} else if rejectUnexpectedFlagArgs(fs) {
 		return 1
 	}
 	if *slug == "" || *name == "" {
-		PrintUsage(os.Stderr, "usage: gregale org create --slug <slug> --name <display>", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org create [--slug] <slug> --name <display>", "orgs")
 		return 1
 	}
 	client, err := authedClient()
@@ -346,12 +367,15 @@ func validOrgActivityActor(actor string) bool {
 	}
 }
 
+// activityDisplayTime prints a server timestamp in UTC with its zone, like
+// `audit list` and `org get`. It used the Mac's local zone with no label
+// (Hunt 32 H32-5), so one activity row and its audit row disagreed.
 func activityDisplayTime(raw string) string {
 	at, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
 		return raw
 	}
-	return at.Local().Format("2006-01-02 15:04")
+	return at.UTC().Format("2006-01-02 15:04 UTC")
 }
 
 // cmdOrgsRm takes its flags before or after the slug: `org delete acme -q`
@@ -359,34 +383,44 @@ func activityDisplayTime(raw string) string {
 // audit 2026-10-31). --yes and --quiet are the shared spellings of -q.
 func cmdOrgsRm(args []string) int {
 	fs := newFlagSet("orgs rm", flag.ContinueOnError)
-	quiet := fs.Bool("yes", false, "delete without the confirmation prompt")
+	// --yes and its aliases stay accepted: the confirmation now happens on the
+	// browser page, which asks for the slug (ADR-20261128150000).
+	quiet := fs.Bool("yes", false, "accepted for compatibility; confirm on the browser page")
 	fs.BoolVar(quiet, "q", false, "alias of --yes")
 	fs.BoolVar(quiet, "quiet", false, "alias of --yes")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale org delete <slug> [--yes]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org delete <slug>", "orgs")
 		return 1
 	}
 	slug := fs.Arg(0)
-	if !*quiet {
-		question := fmt.Sprintf("This will soft-delete the org %q (apps + members retained; restore via dashboard). Continue?", slug)
-		if code := confirmYesNo(question, "--yes", "org delete"); code != 0 {
-			return code
+	return handOrgOwnerActionToBrowser(slug, "/delete",
+		"Deleting an organization needs your signed-in browser. Confirm it on this page (delete the organization's apps first)")
+}
+
+// handOrgOwnerActionToBrowser opens the dashboard page that performs an
+// owner-only action the API takes only from a signed-in browser: an API key,
+// which is what the CLI holds, cannot transfer ownership or delete an
+// organization (ADR-20261128150000).
+func handOrgOwnerActionToBrowser(slug, page, message string) int {
+	if reason := api.ValidateOrgSlug(slug); reason != "" {
+		return printErr("Invalid organization", errors.New(reason))
+	}
+	target := dashboardBaseURL(apiBase()) + "/dashboard/orgs/" + url.PathEscape(slug) + page
+	if jsonOutput {
+		return jsonOut(writeJSON(struct {
+			URL             string `json:"url"`
+			RequiresBrowser bool   `json:"requires_browser"`
+		}{target, true}))
+	}
+	PrintProgress(osStdout, "%s: %s", message, target)
+	if !nonInteractive {
+		if err := openBrowser(target); err != nil {
+			PrintProgress(osStderr, "Open the URL above in your browser: %v", err)
 		}
 	}
-	client, err := authedClient()
-	if err != nil {
-		return printErr("Not logged in", err)
-	}
-	if err := client.DeleteOrg(context.Background(), slug); err != nil {
-		return printErr("Could not delete org", err)
-	}
-	if jsonOutput {
-		return jsonOut(writeJSON(map[string]any{"slug": slug, "deleted": true}))
-	}
-	PrintOK(osStdout, "Org %s scheduled for deletion", slug)
 	return 0
 }
 
@@ -394,14 +428,19 @@ func cmdOrgsRm(args []string) int {
 
 func cmdOrgsMembersLs(args []string) int {
 	fs := newFlagSet("orgs members ls", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	// --org matches the other member commands; the positional slug stays.
+	orgFlag := fs.String("org", "", "org slug")
+	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale org members list <slug>", "orgs")
+	slug := *orgFlag
+	if slug == "" && fs.NArg() == 1 {
+		slug = fs.Arg(0)
+	}
+	if slug == "" || fs.NArg() > 1 || (*orgFlag != "" && fs.NArg() != 0) {
+		PrintUsage(os.Stderr, "usage: gregale org members list --org <slug>", "orgs")
 		return 1
 	}
-	slug := fs.Arg(0)
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -414,7 +453,11 @@ func cmdOrgsMembersLs(args []string) int {
 		return jsonOut(writeNDJSON(resp.Members))
 	}
 	for _, m := range resp.Members {
-		fmt.Printf("%-36s %-32s %-12s %s\n", m.AccountID, m.Email, m.Role, m.JoinedAt)
+		name := m.DisplayName
+		if name == "" {
+			name = "-"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-36s %-32s %-24s %-12s %s\n", m.AccountID, m.Email, name, m.Role, m.JoinedAt)
 	}
 	return 0
 }
@@ -424,6 +467,7 @@ func cmdOrgsMembersInvite(args []string) int {
 	slug := fs.String("org", "", "org slug (required)")
 	email := fs.String("email", "", "invitee email (required)")
 	role := fs.String("role", "developer", "role: admin|developer|viewer|billing (owner is rejected)")
+	noEmail := fs.Bool("no-email", false, "do not email the invitee; send them the printed token yourself")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -431,7 +475,7 @@ func cmdOrgsMembersInvite(args []string) int {
 		return 1
 	}
 	if *slug == "" || *email == "" {
-		PrintUsage(os.Stderr, "usage: gregale org members invite --org <slug> --email <addr> [--role admin|developer|viewer|billing]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org members invite --org <slug> --email <addr> [--role admin|developer|viewer|billing] [--no-email]", "orgs")
 		return 1
 	}
 	if !strInSlice(*role, orgRoleForInviteVocab) {
@@ -441,7 +485,11 @@ func cmdOrgsMembersInvite(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	resp, err := client.InviteOrgMember(context.Background(), *slug, api.InviteMemberRequest{Email: *email, Role: *role})
+	req := api.InviteMemberRequest{Email: *email, Role: *role}
+	if *noEmail {
+		req.SendEmail = new(false)
+	}
+	resp, err := client.InviteOrgMember(context.Background(), *slug, req)
 	if err != nil {
 		return printErr("Could not create invitation", err)
 	}
@@ -453,7 +501,11 @@ func cmdOrgsMembersInvite(args []string) int {
 	PrintOK(osStdout, "Invitation created for %s (role=%s)", *email, *role)
 	PrintProgress(osStdout, "token: %s", resp.Token)
 	PrintProgress(osStdout, "expires_at: %s", resp.ExpiresAt)
-	PrintProgress(osStdout, "Send the token to the invitee; it is single-use and will NOT be shown again.")
+	if resp.Emailed {
+		PrintProgress(osStdout, "Emailed %s the invitation link. The token above also works with: gregale org invitation accept <token>", *email)
+	} else {
+		PrintProgress(osStdout, "Send the token to the invitee; it is single-use and will NOT be shown again.")
+	}
 	return 0
 }
 
@@ -591,15 +643,38 @@ func cmdOrgsTransferOwnership(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale org owner set --org <slug> --to <user-id>", "orgs")
 		return 1
 	}
-	client, err := authedClient()
-	if err != nil {
-		return printErr("Not logged in", err)
+	return handOrgOwnerActionToBrowser(*slug, "/transfer?to="+url.QueryEscape(*to),
+		"Transferring ownership needs your signed-in browser. Confirm it on this page; you become an admin")
+}
+
+// cmdOrgsOwnerAdd and cmdOrgsOwnerRemove open the confirm page that adds
+// an owner or makes one an admin (ADR-20261201201442): like a transfer,
+// both need a signed-in browser.
+func cmdOrgsOwnerAdd(args []string) int {
+	return orgOwnerChange(args, "add", "/owners/add",
+		"Adding an owner needs your signed-in browser. Confirm it on this page; owners can do everything you can")
+}
+
+func cmdOrgsOwnerRemove(args []string) int {
+	return orgOwnerChange(args, "remove", "/owners/remove",
+		"Removing an owner needs your signed-in browser. Confirm it on this page; they become an admin")
+}
+
+func orgOwnerChange(args []string, verb, page, message string) int {
+	fs := newFlagSet("orgs owner "+verb, flag.ContinueOnError)
+	slug := fs.String("org", "", "org slug (required)")
+	member := fs.String("member", "", "user-id of the member (required)")
+	if err := fs.Parse(args); err != nil {
+		return 1
 	}
-	if _, err := client.TransferOrgOwnership(context.Background(), *slug, api.TransferOwnershipRequest{NewOwnerAccountID: *to}); err != nil {
-		return printErr("Could not transfer ownership", err)
+	if rejectUnexpectedFlagArgs(fs) {
+		return 1
 	}
-	PrintOK(osStdout, "Ownership of %s transferred to %s. The previous owner is now admin.", *slug, *to)
-	return 0
+	if *slug == "" || *member == "" {
+		PrintUsage(os.Stderr, "usage: gregale org owner "+verb+" --org <slug> --member <user-id>", "orgs")
+		return 1
+	}
+	return handOrgOwnerActionToBrowser(*slug, page+"?member="+url.QueryEscape(*member), message)
 }
 
 func cmdOrgsSeatUsage(args []string) int {
@@ -626,9 +701,16 @@ func cmdOrgsSeatUsage(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(resp))
 	}
-	fmt.Printf("plan:  %s\n", resp.Plan)
-	fmt.Printf("used:  %d\n", resp.Used)
-	fmt.Printf("limit: %d\n", resp.Limit)
+	// "used: 1 limit: 200" named no unit (Hunt 32 H32-54): these are seats.
+	_, _ = fmt.Fprintf(osStdout, "plan:  %s\n", resp.Plan)
+	if resp.Limit <= 0 {
+		// The owner holds a seat the Free plan does not count; "1 used of
+		// 0" read as over the limit (ADR-20261128120000).
+		_, _ = fmt.Fprintf(osStdout, "seats: owner only; the %s plan has no seats for other members\n", resp.Plan)
+		PrintProgress(osStdout, "Upgrade to invite members: gregale --org %s billing plan hobby", *slug)
+		return 0
+	}
+	_, _ = fmt.Fprintf(osStdout, "seats: %d used of %d\n", resp.Used, resp.Limit)
 	return 0
 }
 
@@ -673,18 +755,19 @@ func cmdInvitationsAccept(args []string) int {
 		return 1
 	}
 	token := fs.Arg(0)
-	client, err := authedClient()
-	if err != nil {
-		return printErr("Not logged in", err)
-	}
-	m, err := client.AcceptInvitation(context.Background(), token)
-	if err != nil {
-		return printErr("Could not accept invitation", err)
-	}
+	target := dashboardBaseURL(apiBase()) + "/dashboard/invitations/" + url.PathEscape(token)
 	if jsonOutput {
-		return jsonOut(writeJSON(m))
+		return jsonOut(writeJSON(struct {
+			URL             string `json:"url"`
+			RequiresBrowser bool   `json:"requires_browser"`
+		}{target, true}))
 	}
-	PrintOK(osStdout, "Joined %s as %s", m.AccountID, m.Role)
+	PrintProgress(osStdout, "Review and accept this invitation in your signed-in browser: %s", target)
+	if !nonInteractive {
+		if err := openBrowser(target); err != nil {
+			PrintProgress(osStderr, "Open the URL above in your browser: %v", err)
+		}
+	}
 	return 0
 }
 
@@ -741,7 +824,7 @@ func cmdOrgsMe(args []string) int {
 // contractor key in another org via the personal-scope route.
 func cmdOrgsKeys(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale org keys <list|add|info|rm|rotate> --org <slug> [args]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org key <list|create|get|delete|rotate> --org <slug> [args]", "orgs")
 		return 1
 	}
 	switch args[0] {
@@ -756,7 +839,7 @@ func cmdOrgsKeys(args []string) int {
 	case "rotate":
 		return cmdOrgsKeysRotate(args[1:])
 	default:
-		printCommandValidation(os.Stderr, "gregale org keys: unknown subcommand %q\n", args[0])
+		printCommandValidation(os.Stderr, "gregale org key: unknown subcommand %q\n", args[0])
 		return 1
 	}
 }
@@ -775,7 +858,7 @@ func cmdOrgsKeysList(args []string) int {
 		return 1
 	}
 	if *slug == "" {
-		PrintUsage(os.Stderr, "usage: gregale org keys list --org <slug>", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org key list --org <slug>", "orgs")
 		return 1
 	}
 	client, err := authedClient()
@@ -794,7 +877,11 @@ func cmdOrgsKeysList(args []string) int {
 		return 0
 	}
 	for _, k := range resp.Keys {
-		fmt.Printf("%-32s %-20s %s\n", k.ID, k.Prefix, k.Label)
+		role := k.Role
+		if role == "" {
+			role = "-"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-36s %-20s %-10s %s\n", k.ID, k.Prefix, role, k.Label)
 	}
 	return 0
 }
@@ -805,21 +892,34 @@ func cmdOrgsKeysList(args []string) int {
 // returned ONCE on the create call — the CLI prints it to stdout
 // immediately and never persists it (consistent with the
 // cmdKeysAdd contract).
+const orgKeyCreateUsage = "usage: gregale org key create <label> --org <slug> [--scopes admin,apps:read,...] [--role admin|developer|viewer|billing] [--projects slug,...] [--approvals category,...|none]"
+
 func cmdOrgsKeysAdd(args []string) int {
 	fs := newFlagSet("orgs keys add", flag.ContinueOnError)
 	slug := fs.String("org", "", "org slug (required)")
 	label := fs.String("label", "", "key label (required)")
 	scopesCSV := fs.String("scopes", "", "comma-separated scopes (default: [admin])")
+	role := fs.String("role", "", "cap on the organization role the key acts with: admin|developer|viewer|billing (default: follows your role)")
 	projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
-	if err := fs.Parse(args); err != nil {
+	approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
+	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) {
+	// The label is positional, as in `gregale key create <label>`; --label
+	// remains for existing scripts. Naming it both ways must agree.
+	if fs.NArg() == 1 {
+		if *label != "" && *label != fs.Arg(0) {
+			PrintUsage(os.Stderr, orgKeyCreateUsage, "orgs")
+			return 1
+		}
+		*label = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		PrintUsage(os.Stderr, orgKeyCreateUsage, "orgs")
 		return 1
 	}
 	projects := splitList(*projectsCSV)
 	if *slug == "" || *label == "" || flagWasSet(fs, "projects") && len(projects) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale org keys add --org <slug> --label <text> [--scopes admin,apps:read,...] [--projects slug,...]", "orgs")
+		PrintUsage(os.Stderr, orgKeyCreateUsage, "orgs")
 		return 1
 	}
 	var scopes []string
@@ -835,7 +935,11 @@ func cmdOrgsKeysAdd(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	k, err := client.CreateOrgAPIKey(context.Background(), *slug, *label, scopes, projects...)
+	approvals, err := approvalsFlag(fs, *approvalsCSV)
+	if err != nil {
+		return printErr("Invalid approvals", err)
+	}
+	k, err := client.CreateOrgAPIKeyWith(context.Background(), *slug, api.CreateOrgAPIKeyRequest{Label: *label, Scopes: scopes, Role: *role, Projects: projects, ApprovalCategories: approvals})
 	if err != nil {
 		return printErr("Could not create org API key", err)
 	}
@@ -846,6 +950,9 @@ func cmdOrgsKeysAdd(args []string) int {
 	PrintProgress(osStdout, "  id:     %s", k.ID)
 	PrintProgress(osStdout, "  prefix: %s", k.Prefix)
 	PrintProgress(osStdout, "  label:  %s", k.Label)
+	if k.Role != "" {
+		PrintProgress(osStdout, "  role:   %s (belongs to the organization; keeps working if you leave)", k.Role)
+	}
 	return 0
 }
 
@@ -860,7 +967,7 @@ func cmdOrgsKeysInfo(args []string) int {
 		return 1
 	}
 	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale org keys info --org <slug> <key-id>", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org key get --org <slug> <key-id>", "orgs")
 		return 1
 	}
 	id := fs.Arg(0)
@@ -901,7 +1008,7 @@ func cmdOrgsKeysRm(args []string) int {
 		return 1
 	}
 	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale org keys rm --org <slug> <key-id>", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org key delete --org <slug> <key-id>", "orgs")
 		return 1
 	}
 	id := fs.Arg(0)
@@ -933,7 +1040,7 @@ func cmdOrgsKeysRotate(args []string) int {
 		return 1
 	}
 	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale org keys rotate --org <slug> [--label <text>] <key-id>", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org key rotate --org <slug> [--label <text>] <key-id>", "orgs")
 		return 1
 	}
 	id := fs.Arg(0)

@@ -32,6 +32,23 @@ func (h projectSecretsHost) DisplayValueHash(ownerID, stored string) string {
 	return displayValueHash(ownerID, stored)
 }
 
+// ProtectedConfigProblem refuses a shared-secret value written into a
+// protected environment other than production (ADR-20261019071733
+// amendment 11).
+func (h projectSecretsHost) ProtectedConfigProblem(ctx context.Context, accountID, projectID, environment string) *api.Problem {
+	return protectedEnvironmentConfigProblem(ctx, h.s.store, accountID, projectID, environment)
+}
+
+var _ projectsecrets.ProtectedConfigGuard = projectSecretsHost{}
+
+// SealedKeyProblem refuses a new lower-case sealed key until the runtime
+// rollout flag is on (ADR-20261128195037).
+func (h projectSecretsHost) SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem {
+	return h.s.sealedKeyCaseProblem(ctx, exists, key)
+}
+
+var _ projectsecrets.SealedKeyGate = projectSecretsHost{}
+
 func (s *server) projectSecrets() projectsecrets.Service {
 	return projectsecrets.Service{Host: projectSecretsHost{s}}
 }

@@ -37,6 +37,12 @@ import (
 // sources. A host policy-routing rule uses it to bypass the shared gateway.
 const StaticEgressRoutingMark = uint32(0x40000000)
 
+// AgentEgressRoutingMark is set on bridged traffic from live agent VMs
+// (ADR-20261117185346). vmmd routes it to the agent tunnel's table and drops
+// it when that table has no route, so agent traffic never takes the tenant
+// gateway or the node's own address.
+const AgentEgressRoutingMark = uint32(0x20000000)
+
 // HostPolicy is the parameter set for rendering the host nftables ruleset.
 // Fields map 1:1 to spec §11 + §7 concepts. The export is on this type (not a
 // package-level constructor) so tests can vary individual fields and assert
@@ -118,6 +124,22 @@ type HostPolicy struct {
 	// PublicInputSourceCIDRs, which the vmmd drop-in sends beside it so that
 	// a vmmd without this field stays Cloudflare-only rather than open.
 	PublicEntryAddrs []netip.Addr
+
+	// PublicEntryNoHTTP closes port 80 on PublicEntryAddrs, for a node whose
+	// edge runs no redirect listener (faas_edge_http_redirect off). The zero
+	// value keeps 80 open for the redirect to HTTPS (ADR-20261127170000).
+	PublicEntryNoHTTP bool
+
+	// PeerEntryAddrs are the other compute edges' IPv4 entry addresses
+	// (ADR-20261123100000). A guest's call to one on 443 is DNATed to this
+	// node's own IPv4 entry address, so app-to-app calls over a public
+	// gregale.app URL stay on the node: the edge serves every app, it sees
+	// the guest's own bridge address (per-tenant client limits instead of
+	// one masqueraded node address shared by every tenant), and the call
+	// does not depend on the provider delivering replies between the
+	// servers' primary addresses. Rendered only when PublicEntryAddrs has an
+	// IPv4 address.
+	PeerEntryAddrs []netip.Addr
 
 	// MasqueradeCIDR is the source-address set the postrouting nat chain
 	// MASQUERADEs to the host's public IP on its way out PublicIface. Must be
@@ -206,6 +228,14 @@ type HostPolicy struct {
 	// is the byte-identical pre-ADR-119 output for hosts that
 	// have no static-egress-pinned apps.
 	StaticEgressRules []StaticEgressRule
+
+	// AgentEgressIface is the agent tunnel's interface (wg-agent,
+	// ADR-20261117185346); empty keeps agent VMs on the tenant path.
+	// AgentEgressRules are its live agent VMs: each one's bridged traffic
+	// is marked, accepted only out of AgentEgressIface, dropped anywhere
+	// else, and source-NATed to the VM's own agent tunnel address.
+	AgentEgressIface string
+	AgentEgressRules []AgentEgressRule
 
 	// SMTPAllowlistRules is the host-layer exception list for outbound
 	// submission traffic. Each rule is scoped to one VM host-side source
@@ -340,6 +370,15 @@ func (p *ServiceTCPHostPolicy) validate(masquerade netip.Prefix, overlays []stri
 // trailing comment so `nft list ruleset` is self-documenting
 // for operators and the future nagios/metric panels. The
 // renderer does not branch on them.
+// AgentEgressRule is one live agent VM on the agent tunnel: its host-side
+// lease address and its own address in this node's slice.
+type AgentEgressRule struct {
+	PerVMHostIP netip.Addr
+	AgentIP     netip.Addr
+	AccountID   string
+	SandboxID   string
+}
+
 type StaticEgressRule struct {
 	PerVMHostIP netip.Addr
 	CustomerIP  netip.Addr
@@ -610,6 +649,14 @@ func (h HostPolicy) Render() string {
 			panic(fmt.Sprintf("netns: HostPolicy.Render: StaticEgressRules has invalid PerVMHostIP for app=%s account=%s", r.AppID, r.AccountID))
 		}
 	}
+	if len(h.AgentEgressRules) > 0 && h.AgentEgressIface == "" {
+		panic("netns: HostPolicy.Render: AgentEgressRules without AgentEgressIface")
+	}
+	for _, r := range h.AgentEgressRules {
+		if !r.PerVMHostIP.Is4() || !r.AgentIP.Is4() {
+			panic(fmt.Sprintf("netns: HostPolicy.Render: AgentEgressRules has an invalid address for sandbox=%s account=%s", r.SandboxID, r.AccountID))
+		}
+	}
 	for _, r := range h.SMTPAllowlistRules {
 		if !r.SourceIP.IsValid() || !r.SourceIP.Is4() {
 			panic(fmt.Sprintf("netns: HostPolicy.Render: SMTPAllowlistRules has invalid IPv4 SourceIP for app=%s account=%s", r.AppID, r.AccountID))
@@ -628,6 +675,11 @@ func (h HostPolicy) Render() string {
 	for _, a := range h.PublicEntryAddrs {
 		if !a.IsValid() || a.Zone() != "" || a.Is4In6() {
 			panic("netns: HostPolicy.Render: PublicEntryAddrs has an invalid, zoned or IPv4-mapped address")
+		}
+	}
+	for _, a := range h.PeerEntryAddrs {
+		if !a.IsValid() || !a.Is4() || slices.Contains(h.PublicEntryAddrs, a) {
+			panic("netns: HostPolicy.Render: PeerEntryAddrs must be IPv4 addresses other than this node's entry addresses")
 		}
 	}
 	for _, r := range h.PrivateInputAllowRules {
@@ -687,6 +739,14 @@ func (h HostPolicy) Render() string {
 		}
 		b.WriteString("  }\n")
 	}
+	if len(h.AgentEgressRules) > 0 {
+		b.WriteString("  chain agent_egress_route {\n")
+		b.WriteString("    type filter hook prerouting priority mangle; policy accept;\n")
+		for _, r := range h.AgentEgressRules {
+			fmt.Fprintf(&b, "    iifname %q ip saddr %s meta mark set meta mark | %#x\n", h.BridgeName, r.PerVMHostIP, AgentEgressRoutingMark)
+		}
+		b.WriteString("  }\n")
+	}
 	if len(h.PrivateNetworkBridges) > 0 {
 		// br_netfilter can pass bridged IPv4 through the root conntrack
 		// domain. Keep overlapping account tuples out of that shared domain;
@@ -721,12 +781,16 @@ func (h HostPolicy) Render() string {
 	switch {
 	case len(h.PublicEntryAddrs) > 0:
 		// The drops come before sshd's accept, so the entry addresses carry
-		// 443 and nothing else.
+		// 443, and 80 for the redirect to HTTPS, and nothing else.
 		for _, a := range h.PublicEntryAddrs {
-			writePublicEntryAccept(&b, a, len(publicEntryProxies(h.PublicInputSourceCIDRs, addrFamily(a))) > 0)
+			writePublicEntryAccept(&b, a, len(publicEntryProxies(h.PublicInputSourceCIDRs, addrFamily(a))) > 0, !h.PublicEntryNoHTTP)
+		}
+		carries := "public entry carries 80 and 443 only"
+		if h.PublicEntryNoHTTP {
+			carries = "public entry carries 443 only"
 		}
 		for _, a := range h.PublicEntryAddrs {
-			fmt.Fprintf(&b, "    %s daddr %s drop comment %q\n", addrFamily(a), a, "public entry carries 443 only")
+			fmt.Fprintf(&b, "    %s daddr %s drop comment %q\n", addrFamily(a), a, carries)
 		}
 		b.WriteString("    tcp dport 22 accept                # sshd; provider firewall/IAP applies the source boundary\n")
 	case len(h.PublicInputSourceCIDRs) > 0:
@@ -830,6 +894,16 @@ func (h HostPolicy) Render() string {
 			h.BridgeName, r.SourceIP.String(), strings.Join(v4, ","), comment)
 	}
 	fmt.Fprintf(&b, "    tcp dport { %s } drop\n", denyPorts)
+	// ADR-20261117185346: an agent VM leaves only through the agent tunnel.
+	// After the deny block, so every deny still applies to it, and before
+	// the overlay and tenant accepts, so none of them can carry it.
+	if len(h.AgentEgressRules) > 0 {
+		fmt.Fprintf(&b, "    iifname %q oifname %q tcp flags syn tcp option maxseg size set rt mtu\n", h.BridgeName, h.AgentEgressIface)
+	}
+	for _, r := range h.AgentEgressRules {
+		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept\n", h.BridgeName, r.PerVMHostIP, h.AgentEgressIface)
+		fmt.Fprintf(&b, "    iifname %q ip saddr %s drop comment %q\n", h.BridgeName, r.PerVMHostIP, "faas agent egress only via the agent tunnel")
+	}
 	// Mega-PR-B Commit 2: per-overlay accept rules emitted AFTER the
 	// per-CIDR deny block and BEFORE the broad bridged-tenant allow.
 	// The deny-set stays identical (lateral-movement contract intact);
@@ -859,7 +933,8 @@ func (h HostPolicy) Render() string {
 	b.WriteString("    type filter hook output priority 0; policy accept;\n")
 	b.WriteString("  }\n")
 	b.WriteString("\n")
-	if h.ServiceTCP != nil || h.DatabaseRoute != nil {
+	peerEntry, hairpinTo := h.peerEntryHairpin()
+	if h.ServiceTCP != nil || h.DatabaseRoute != nil || len(peerEntry) > 0 {
 		b.WriteString("  chain prerouting {\n")
 		b.WriteString("    type nat hook prerouting priority dstnat; policy accept;\n")
 		if p := h.ServiceTCP; p != nil {
@@ -873,6 +948,10 @@ func (h HostPolicy) Render() string {
 		if p := h.DatabaseRoute; p != nil {
 			fmt.Fprintf(&b, "    iifname %q ip daddr %s tcp dport %d dnat ip to %s:%d\n",
 				h.BridgeName, p.Address, DatabaseRoutePort, p.BridgeIP, p.ProxyPort)
+		}
+		if len(peerEntry) > 0 {
+			fmt.Fprintf(&b, "    iifname %q ip daddr { %s } tcp dport 443 dnat ip to %s\n",
+				h.BridgeName, joinAddrs(peerEntry), hairpinTo)
 		}
 		b.WriteString("  }\n")
 		b.WriteString("\n")
@@ -898,6 +977,12 @@ func (h HostPolicy) Render() string {
 		}
 		fmt.Fprintf(&b, "    ip saddr %s oifname %q snat to %s%s\n",
 			r.PerVMHostIP.String(), h.PublicIface, r.CustomerIP.String(), comment)
+	}
+	// Each agent VM keeps its own agent tunnel address, so the agent gateway
+	// can tell VMs apart (ADR-20261117185346 §2).
+	for _, r := range h.AgentEgressRules {
+		fmt.Fprintf(&b, "    ip saddr %s oifname %q snat to %s     # account=%s sandbox=%s\n",
+			r.PerVMHostIP, h.AgentEgressIface, r.AgentIP, r.AccountID, r.SandboxID)
 	}
 	tenantOut := h.PublicIface
 	if h.TenantEgressIface != "" {
@@ -951,6 +1036,29 @@ func publicEntryFamilies(addrs []netip.Addr) []string {
 	return out
 }
 
+// peerEntryHairpin returns the peer entry addresses a guest's 443 calls are
+// DNATed from and this node's IPv4 entry address they go to, or nothing
+// when the node has no IPv4 entry address (ADR-20261123100000).
+func (h HostPolicy) peerEntryHairpin() ([]netip.Addr, netip.Addr) {
+	if len(h.PeerEntryAddrs) == 0 {
+		return nil, netip.Addr{}
+	}
+	for _, a := range h.PublicEntryAddrs {
+		if a.Is4() {
+			return h.PeerEntryAddrs, a
+		}
+	}
+	return nil, netip.Addr{}
+}
+
+func joinAddrs(addrs []netip.Addr) string {
+	out := make([]string, len(addrs))
+	for i, a := range addrs {
+		out[i] = a.String()
+	}
+	return strings.Join(out, ", ")
+}
+
 // publicEntrySetSuffix names a family's public-entry sets.
 func publicEntrySetSuffix(family string) string {
 	if family == "ip" {
@@ -999,22 +1107,47 @@ func writePublicEntrySets(b *strings.Builder, family string, proxies []netip.Pre
 		suffix, keyType, strings.Join(elements, ", "))
 }
 
-// writePublicEntryAccept admits 443 on a public entry address, after dropping
+// writePublicEntryAccept admits 443, and with http 80 for gatewayd-public's
+// redirect to HTTPS (ADR-20261127170000), on a public entry address, after dropping
 // a source's new connections past the kernel backstop: the edge's own
 // per-address limits act only on connections the kernel already accepted.
-// With exempt, Cloudflare's ranges skip the backstop.
-func writePublicEntryAccept(b *strings.Builder, a netip.Addr, exempt bool) {
+// With exempt, Cloudflare's ranges get a higher backstop rather than none:
+// those ranges also carry every other Cloudflare customer's zone, so an
+// address in them is not proof of a proxy we trust (ADR-20261104221012).
+func writePublicEntryAccept(b *strings.Builder, a netip.Addr, exempt, http bool) {
 	family := addrFamily(a)
 	suffix := publicEntrySetSuffix(family)
-	match := fmt.Sprintf("%s daddr %s tcp dport 443", family, a)
+	source := publicEntrySourceKey(family)
+	ports := "443"
+	if http {
+		ports = "{ 80, 443 }"
+	}
+	match := fmt.Sprintf("%s daddr %s tcp dport %s", family, a, ports)
 	if exempt {
+		proxy := match + fmt.Sprintf(" %s saddr @public_entry_proxy_%s", family, suffix)
+		fmt.Fprintf(b, "    %s ct state new add @public_entry_rate_%s { %s limit rate over %d/second burst %d packets } counter drop comment %q\n",
+			proxy, suffix, source, api.PublicEntryProxyNewConnsPerSecondPerSource, api.PublicEntryProxyNewConnsBurstPerSource, "public entry new connections per proxy source")
+		fmt.Fprintf(b, "    %s ct state new add @public_entry_conns_%s { %s ct count over %d } counter drop comment %q\n",
+			proxy, suffix, source, api.PublicEntryProxyConnsPerSourceMax, "public entry connections per proxy source")
 		match += fmt.Sprintf(" %s saddr != @public_entry_proxy_%s", family, suffix)
 	}
-	fmt.Fprintf(b, "    %s ct state new add @public_entry_rate_%s { %s saddr limit rate over %d/second burst %d packets } counter drop comment %q\n",
-		match, suffix, family, api.PublicEntryNewConnsPerSecondPerSource, api.PublicEntryNewConnsBurstPerSource, "public entry new connections per source")
-	fmt.Fprintf(b, "    %s ct state new add @public_entry_conns_%s { %s saddr ct count over %d } counter drop comment %q\n",
-		match, suffix, family, api.PublicEntryConnsPerSourceMax, "public entry connections per source")
-	fmt.Fprintf(b, "    %s daddr %s tcp dport 443 accept comment %q\n", family, a, "public entry")
+	fmt.Fprintf(b, "    %s ct state new add @public_entry_rate_%s { %s limit rate over %d/second burst %d packets } counter drop comment %q\n",
+		match, suffix, source, api.PublicEntryNewConnsPerSecondPerSource, api.PublicEntryNewConnsBurstPerSource, "public entry new connections per source")
+	fmt.Fprintf(b, "    %s ct state new add @public_entry_conns_%s { %s ct count over %d } counter drop comment %q\n",
+		match, suffix, source, api.PublicEntryConnsPerSourceMax, "public entry connections per source")
+	fmt.Fprintf(b, "    %s daddr %s tcp dport %s accept comment %q\n", family, a, ports, "public entry")
+}
+
+// publicEntrySourceKey is what the entry sets count a source by: an IPv4
+// address, or the /64 an IPv6 address sits in, as the edge's own limits do
+// (clientlimit.Key). Counted per IPv6 address, one client holding a /64
+// would never meet the backstop and would fill the sets, past which no new
+// source is limited by the kernel (ADR-20261107180000).
+func publicEntrySourceKey(family string) string {
+	if family == "ip6" {
+		return "ip6 saddr and ffff:ffff:ffff:ffff::"
+	}
+	return "ip saddr"
 }
 
 func addrFamily(a netip.Addr) string {

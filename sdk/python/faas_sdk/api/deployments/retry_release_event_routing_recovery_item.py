@@ -106,9 +106,10 @@ def sync_detailed(
 ) -> Response[EventReplayBackfillRetryResponse | Problem]:
     """Retry routing for one approved recovery item.
 
-     Requeues the observed failed attempt in its original backfill. Gregale rechecks the original
-    acceptance, the failed routing generation, and the current tested route before requeuing. Requires
-    deploy access to the publisher and tested subscriber.
+     Requeues the observed failed attempt in its original backfill. With defer_on_capacity, Gregale saves
+    eligible attempts that hit the active backfill limit for processing when capacity opens. Gregale
+    rechecks the original acceptance, failed routing generation, and current tested route before
+    requeuing. Requires deploy access to the publisher and tested subscriber.
 
     Args:
         id (str):
@@ -145,9 +146,10 @@ def sync(
 ) -> EventReplayBackfillRetryResponse | Problem | None:
     """Retry routing for one approved recovery item.
 
-     Requeues the observed failed attempt in its original backfill. Gregale rechecks the original
-    acceptance, the failed routing generation, and the current tested route before requeuing. Requires
-    deploy access to the publisher and tested subscriber.
+     Requeues the observed failed attempt in its original backfill. With defer_on_capacity, Gregale saves
+    eligible attempts that hit the active backfill limit for processing when capacity opens. Gregale
+    rechecks the original acceptance, failed routing generation, and current tested route before
+    requeuing. Requires deploy access to the publisher and tested subscriber.
 
     Args:
         id (str):
@@ -179,9 +181,10 @@ async def asyncio_detailed(
 ) -> Response[EventReplayBackfillRetryResponse | Problem]:
     """Retry routing for one approved recovery item.
 
-     Requeues the observed failed attempt in its original backfill. Gregale rechecks the original
-    acceptance, the failed routing generation, and the current tested route before requeuing. Requires
-    deploy access to the publisher and tested subscriber.
+     Requeues the observed failed attempt in its original backfill. With defer_on_capacity, Gregale saves
+    eligible attempts that hit the active backfill limit for processing when capacity opens. Gregale
+    rechecks the original acceptance, failed routing generation, and current tested route before
+    requeuing. Requires deploy access to the publisher and tested subscriber.
 
     Args:
         id (str):
@@ -216,9 +219,10 @@ async def asyncio(
 ) -> EventReplayBackfillRetryResponse | Problem | None:
     """Retry routing for one approved recovery item.
 
-     Requeues the observed failed attempt in its original backfill. Gregale rechecks the original
-    acceptance, the failed routing generation, and the current tested route before requeuing. Requires
-    deploy access to the publisher and tested subscriber.
+     Requeues the observed failed attempt in its original backfill. With defer_on_capacity, Gregale saves
+    eligible attempts that hit the active backfill limit for processing when capacity opens. Gregale
+    rechecks the original acceptance, failed routing generation, and current tested route before
+    requeuing. Requires deploy access to the publisher and tested subscriber.
 
     Args:
         id (str):

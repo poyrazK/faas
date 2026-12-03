@@ -151,6 +151,22 @@ func TestLintTripwire_NoBareOsOpenInCLI(t *testing.T) {
 				if strings.HasSuffix(fileName, "git_local.go") && enclosingFuncName(call, file) == "tarballSHA256" {
 					return true
 				}
+				// Documented exception: thinArchive in
+				// cmd/gregale/deploy_local_image_reuse.go
+				// (ADR-20261127120000 amendment 1) reads the image
+				// archive the CLI itself just wrote with `docker
+				// save`, never a customer-supplied path; scoped to
+				// that one function like tarballSHA256.
+				if strings.HasSuffix(fileName, "deploy_local_image_reuse.go") && enclosingFuncName(call, file) == "thinArchive" {
+					return true
+				}
+				// Documented exception: stageComposeLocalImage in
+				// cmd/gregale/deploy_compose_local_images.go reads the
+				// layer archive the CLI itself just wrote (or the thin
+				// archive from thinArchive), never a customer path.
+				if strings.HasSuffix(fileName, "deploy_compose_local_images.go") && enclosingFuncName(call, file) == "stageComposeLocalImage" {
+					return true
+				}
 				pos := fset.Position(call.Pos())
 				violations = append(violations, pos.String())
 				return true
@@ -874,6 +890,7 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeDepInstallFailed,
 		api.CodeAppStartupTimeout,
 		api.CodeAppStartupCrash,
+		api.CodeFunctionInitFailed,
 		api.CodeExecutionModeConflict,
 		api.CodeStatelessOnlyViolation,
 		// ADR-117 §Production-ready follow-on: per-stage failure
@@ -886,11 +903,22 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeStageImageBuildTimeout,
 		api.CodeBuildFailed,
 		api.CodeBuildInfrastructure,
+		api.CodeReleaseInfrastructure,
 		api.CodeAppLayerTooBig,
 		api.CodeStageSecurityScanFindings,
 		api.CodeStageSnapshotPrepareTimeout,
 		api.CodeBeforeCheckpointFailed,
 		api.CodeStageReadinessFailed,
+		// Deploy-path failure copy (#7825).
+		api.CodeImageNotFound,
+		api.CodeApplicationStandardsPending,
+		api.CodeDeploymentSmokeFailed,
+		api.CodeDeploymentVerificationUnavailable,
+		api.CodeReleaseCommandFailed,
+		// Verification contracts (#7906, ADR-20261122220000).
+		api.CodeDeploymentVerificationContractFailed,
+		// A release that breaks a published MCP tool contract.
+		api.CodeMCPContractBreaking,
 	}
 
 	// Forward direction: every cluster-owned Code must have a
@@ -979,6 +1007,14 @@ func TestEveryPresetHasPresetwhyEntry(t *testing.T) {
 		"edge_validation_failures",
 		"edge_rejection_pressure",
 		"edge_waf_detections",
+		// Seeded by later migrations: 20261127180000100 (boot_failing,
+		// job_failures), 20261129201920100 (cron_missed),
+		// 20261130200900200 (cache_memory_high, cache_reset).
+		"boot_failing",
+		"job_failures",
+		"cron_missed",
+		"cache_memory_high",
+		"cache_reset",
 	}
 
 	// Forward direction: every seed preset name must have a

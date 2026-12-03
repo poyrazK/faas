@@ -82,8 +82,14 @@ func cmdRealtime(args []string) int {
 
 func cmdRealtimeList(args []string) int {
 	fs := newFlagSet("realtime list", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
-		PrintUsage(os.Stderr, "usage: gregale realtime list APP_SLUG", "realtime")
+	err := fs.Parse(args)
+	if err == nil && fs.NArg() == 0 {
+		if app := linkedAppForMissingSlug(); app != "" {
+			err = fs.Parse([]string{app})
+		}
+	}
+	if err != nil || fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		PrintUsage(os.Stderr, "usage: gregale realtime list [APP_SLUG]", "realtime")
 		return 1
 	}
 	client, err := authedClient()
@@ -140,6 +146,7 @@ func cmdRealtimeEndpointRead(command, usage string, args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	app := realtimeEndpointApp(client, fs.Arg(0))
 	endpoint, err := client.GetManagedRealtimeEndpoint(context.Background(), fs.Arg(0), fs.Arg(1))
 	if err != nil {
 		return printErr("Could not load realtime endpoint", err)
@@ -148,6 +155,7 @@ func cmdRealtimeEndpointRead(command, usage string, args []string) int {
 		return jsonOut(writeJSON(endpoint))
 	}
 	renderRealtimeEndpoint(osStdout, endpoint)
+	printRealtimeClientURL(osStdout, app, endpoint.ID)
 	return 0
 }
 

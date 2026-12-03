@@ -66,7 +66,7 @@ const (
 // line "1.26" to 1.26.9, one patch behind. The go.mod go line still sets the
 // module's language version and GODEBUG defaults. Keep it equal to go.mod's
 // toolchain directive (TestGoToolchainVersionMatchesRepositoryToolchain).
-const GoBuildToolchain = "1.26.10"
+const GoBuildToolchain = "1.26.11"
 
 var goCommandNameRE = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
@@ -128,6 +128,28 @@ type BuildManifest struct {
 	// RuntimeBaseRef name that base, and the guest leaves system packages to
 	// it instead of running Railpack's default apt step.
 	SharedRuntime bool `json:"shared_runtime,omitempty"`
+	// NextStandalone builds a Next.js app started with `next start` with
+	// output "standalone" (ADR-20261124160000); imaged then ships only the
+	// standalone tree. builderd sets it on a shared-runtime build unless
+	// FAAS_NEXT_STANDALONE=0. An older guest ignores it.
+	NextStandalone bool `json:"next_standalone,omitempty"`
+	// AppLayerMaxMB is the plan's app layer cap. The Next.js standalone
+	// build keeps its standalone tree only when the full /app would not fit
+	// it; zero turns the standalone build off.
+	AppLayerMaxMB int `json:"app_layer_max_mb,omitempty"`
+	// NodeTrace ends a Node app's build by listing the node_modules files
+	// its start and release commands load (ADR-20261130205742); imaged then
+	// ships only those. builderd sets it on a shared-runtime build unless
+	// FAAS_NODE_TRACE=0. StartCommand is the app's own start command ("" for
+	// the one Railpack plans) and ReleaseCommand the deployment's, as
+	// sharedruntime.CommandLine writes them. NodeTraceScript is the trace
+	// itself (nodetrace.Script, about 870 KiB), sent here so guest-init,
+	// which every app layer holds, does not carry it. An older guest ignores
+	// all four.
+	NodeTrace       bool   `json:"node_trace,omitempty"`
+	StartCommand    string `json:"start_command,omitempty"`
+	ReleaseCommand  string `json:"release_command,omitempty"`
+	NodeTraceScript string `json:"node_trace_script,omitempty"`
 	// DependencyCache enables the app-scoped BuildKit cache exporter. Import is
 	// set only when builderd successfully staged a prior cache into this
 	// otherwise-ephemeral builder VM.
@@ -154,6 +176,18 @@ type BuildManifest struct {
 	// only the dependency cache. It skips the source unpack and the image
 	// output, and it reuses the deferred run's plan and BuildKit state.
 	CacheExportOnly bool `json:"cache_export_only,omitempty"`
+	// BuildKitSeed puts BuildKit's root on the builder VM's drive2, a copy of
+	// the node's BuildKit seed holding the platform images Railpack builds
+	// start from, so the build does not pull and unpack them
+	// (ADR-20261030122204). Without a usable drive2 the guest keeps BuildKit
+	// on drive1 as before and does not report BuildDone.BuildKitSeeded. An
+	// older guest ignores the field.
+	BuildKitSeed bool `json:"buildkit_seed,omitempty"`
+	// BuildKitSeedOnly marks the run that creates a seed: a build of a
+	// platform-owned app with BuildKit's root on an empty drive2. drive2 is
+	// required; the guest stops BuildKit and unmounts drive2 cleanly before it
+	// powers off, and builderd keeps drive2 as the seed.
+	BuildKitSeedOnly bool `json:"buildkit_seed_only,omitempty"`
 	// KeepWarm leaves a successful builder guest alive in a host-controlled
 	// wait state so vmmd can capture a paused snapshot. Failed builds still
 	// power off immediately; the warm path is only a successful-build handoff.
@@ -227,6 +261,9 @@ type BuildDone struct {
 	// only its image and still owes its dependency cache. builderd keeps the
 	// drive for the CacheExportOnly run. Older guests omit it.
 	DependencyCacheDeferred bool `json:"dependency_cache_deferred,omitempty"`
+	// BuildKitSeeded reports that BuildKit ran on the seeded drive2
+	// (BuildManifest.BuildKitSeed or BuildKitSeedOnly). Older guests omit it.
+	BuildKitSeeded bool `json:"buildkit_seeded,omitempty"`
 	// SharedRuntime records, for a successful Node or Python source build of an app,
 	// whether its runtime artifact could run on the shared runner base
 	// (docs/adr/1500-shared-runtime-source-apps.md). It is informational

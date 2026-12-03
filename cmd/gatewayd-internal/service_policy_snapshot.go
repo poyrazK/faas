@@ -98,6 +98,8 @@ type servicePolicyEvidenceReader struct {
 	loaded                    map[string]state.App
 	Members                   map[string]state.ScenarioTestMember
 	Projects                  map[string]state.PreviewServicePolicy
+	Peers                     map[string][]string
+	CacheGrants               map[string]bool
 }
 
 func (s *servicePolicyEvidenceReader) MarshalJSON() ([]byte, error) {
@@ -105,7 +107,41 @@ func (s *servicePolicyEvidenceReader) MarshalJSON() ([]byte, error) {
 		Apps     map[string]servicePolicyAppInput
 		Members  map[string]state.ScenarioTestMember
 		Projects map[string]state.PreviewServicePolicy
-	}{s.apps, s.Members, s.Projects})
+		Peers    map[string][]string `json:",omitempty"`
+		Grants   map[string]bool     `json:",omitempty"`
+	}{s.apps, s.Members, s.Projects, s.Peers, s.CacheGrants})
+}
+
+var _ state.ManagedValkeyCacheGrantReader = (*servicePolicyEvidenceReader)(nil)
+
+// ManagedValkeyCacheGranted records the cache grant a call was authorized
+// against (ADR-20261124174500). A pinned view without grants grants nothing.
+func (s *servicePolicyEvidenceReader) ManagedValkeyCacheGranted(ctx context.Context, cacheAppID, appID string) (bool, error) {
+	grants, ok := s.ServicePolicyReader.(state.ManagedValkeyCacheGrantReader)
+	if !ok {
+		return false, nil
+	}
+	granted, err := grants.ManagedValkeyCacheGranted(ctx, cacheAppID, appID)
+	if err == nil {
+		if s.CacheGrants == nil {
+			s.CacheGrants = make(map[string]bool)
+		}
+		s.CacheGrants[cacheAppID+"/"+appID] = granted
+	}
+	return granted, err
+}
+
+// PRPreviewSetPeerIDs records the preview set a standalone PR preview's call
+// was resolved and authorized against (ADR-20261105090226).
+func (s *servicePolicyEvidenceReader) PRPreviewSetPeerIDs(ctx context.Context, appID string) ([]string, error) {
+	ids, err := s.ServicePolicyReader.PRPreviewSetPeerIDs(ctx, appID)
+	if err == nil {
+		if s.Peers == nil {
+			s.Peers = make(map[string][]string)
+		}
+		s.Peers[appID] = append([]string(nil), ids...)
+	}
+	return ids, err
 }
 
 func (s *servicePolicyEvidenceReader) recordApp(app state.App, err error) (state.App, error) {

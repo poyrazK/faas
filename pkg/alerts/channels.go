@@ -2,12 +2,14 @@ package alerts
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
 	"filippo.io/age"
 
 	"github.com/onebox-faas/faas/pkg/alertchannels"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -32,34 +34,117 @@ const (
 // SetChannels wires ADR-749 channel delivery after construction, for
 // callers (cmd/meterd) that build the mail transport separately. Call it
 // before the first RunOnce; outcome must be safe for concurrent use.
+// SetDashboardBaseURL sets the dashboard origin ("https://gregale.dev") that
+// channel notifications and stand-downs link to. meterd never passed
+// EvaluatorOptions.DashboardBaseURL, so every Slack, PagerDuty and email alert
+// went out without its dashboard and log-search links.
+func (e *Evaluator) SetDashboardBaseURL(base string) {
+	if e == nil {
+		return
+	}
+	e.dashboardBaseURL = strings.TrimRight(base, "/")
+}
+
 func (e *Evaluator) SetChannels(sender ChannelSender, outcome func(kind, outcome string)) {
 	if e == nil {
 		return
 	}
-	e.channels, e.channelOutcome = sender, outcome
+	e.channels, e.channelOutcome = e.verifiedEmail(sender), outcome
 }
 
 // notifyChannels sends event to every channel bound to rule (ADR-749),
 // concurrently and best effort: one failing channel never blocks another,
 // the webhook, or the rule's action. Each outcome is recorded on its
 // channel. It returns how many channels were attempted and delivered.
-func (e *Evaluator) notifyChannels(ctx context.Context, rule state.AlertRule, event string, observed float64, now time.Time) (attempted, delivered int) {
+func (e *Evaluator) notifyChannels(ctx context.Context, rule state.AlertRule, event string, observed float64, now time.Time, held map[string]bool, chans []state.NotificationChannel, skipPagerDuty bool) (attempted, delivered int) {
 	if e.channels == nil || channelsOff(ctx) {
 		return 0, 0
 	}
-	bindings, ok := e.store.(state.AlertRuleChannelStore)
-	if !ok {
-		return 0, 0
-	}
-	chans, err := bindings.ListAlertRuleChannels(ctx, rule.ID)
-	if err != nil {
-		e.log.Warn("alerts: list rule channels", "rule", rule.ID, "err", err)
-		return 0, 0
+	if event != alertchannels.EventFire {
+		bindings, ok := e.store.(state.AlertRuleChannelStore)
+		if !ok {
+			return 0, 0
+		}
+		var err error
+		chans, err = bindings.ListAlertRuleChannels(ctx, rule.ID)
+		if err != nil {
+			e.log.Warn("alerts: list rule channels", "rule", rule.ID, "err", err)
+			return 0, 0
+		}
 	}
 	if len(chans) == 0 {
 		return 0, 0
 	}
-	msg := e.channelMessage(ctx, rule, event, observed, now)
+	if event == alertchannels.EventFire {
+		// A new incident supersedes a recovery notice a channel never took;
+		// sent now, it would resolve the incident this fire opens.
+		e.clearChannelResolves(ctx, rule.ID, now, api.IsAnomalyAlertComparison(string(rule.Comparison)))
+	}
+	// Any new notice supersedes a fire still waiting for a retry: a newer
+	// fire repeats it, and a late fire after a recovery would reopen the
+	// incident (ADR-20261109153000).
+	e.clearChannelFires(rule.ID)
+	fire := event == alertchannels.EventFire
+	ready := chans[:0]
+	for _, ch := range chans {
+		if held[ch.ID] || skipPagerDuty && ch.Kind == alertchannels.KindPagerDuty ||
+			e.channelStandDownPending(ctx, rule.ID, ch.ID, fire) {
+			continue
+		}
+		ready = append(ready, ch)
+	}
+	return e.sendToChannels(ctx, ready, e.channelMessage(ctx, rule, event, observed, now), now, func(ch state.NotificationChannel, errMsg string) {
+		switch event {
+		case alertchannels.EventResolve:
+			e.trackChannelResolve(ctx, rule, ch, observed, now, errMsg)
+		case alertchannels.EventFire:
+			e.trackChannelFire(rule, ch, observed, now, errMsg)
+		}
+		if errMsg != "" {
+			e.auditChannelFailure(ctx, rule, ch, event, errMsg)
+		}
+	})
+}
+
+// SendToChannels delivers msg to each channel, concurrently and best
+// effort, opening destinations with the evaluator's identities and recording
+// each outcome on its channel. Agent approval notifications
+// (ADR-20261107140000 §3) use it, so their channel secrets stay in the
+// alerting seal domain. It returns how many channels were attempted and
+// delivered.
+func (e *Evaluator) SendToChannels(ctx context.Context, chans []state.NotificationChannel, msg alertchannels.Message, now time.Time) (attempted, delivered int) {
+	return e.sendToChannels(ctx, chans, msg, now, nil)
+}
+
+// SendToChannelsFailed sends msg like SendToChannels and returns the IDs of
+// the channels that did not accept it, so a caller can retry only those
+// (ADR-20261125085913). With channels off every channel is returned.
+func (e *Evaluator) SendToChannelsFailed(ctx context.Context, chans []state.NotificationChannel, msg alertchannels.Message, now time.Time) []string {
+	var mu sync.Mutex
+	accepted := map[string]bool{}
+	e.sendToChannels(ctx, chans, msg, now, func(ch state.NotificationChannel, errMsg string) {
+		if errMsg == "" {
+			mu.Lock()
+			accepted[ch.ID] = true
+			mu.Unlock()
+		}
+	})
+	var failed []string
+	for _, ch := range chans {
+		if !accepted[ch.ID] {
+			failed = append(failed, ch.ID)
+		}
+	}
+	return failed
+}
+
+// sendToChannels is SendToChannels with an optional hook run after each
+// channel's outcome is recorded; rule notifications use it to track resolve
+// retries and audit failures (ADR-20261104142830).
+func (e *Evaluator) sendToChannels(ctx context.Context, chans []state.NotificationChannel, msg alertchannels.Message, now time.Time, after func(ch state.NotificationChannel, errMsg string)) (attempted, delivered int) {
+	if e == nil || e.channels == nil || channelsOff(ctx) || len(chans) == 0 {
+		return 0, 0
+	}
 	ids := e.unsealIdentities()
 	sctx, cancel := context.WithTimeout(ctx, channelSendBudget)
 	defer cancel()
@@ -77,6 +162,9 @@ func (e *Evaluator) notifyChannels(ctx context.Context, rule state.AlertRule, ev
 				outcome, errMsg = ChannelOutcomeFailed, err.Error()
 			}
 			e.recordChannel(ctx, ch, now, errMsg, outcome)
+			if after != nil {
+				after(ch, errMsg)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if outcome == ChannelOutcomeDelivered {
@@ -106,6 +194,12 @@ func (e *Evaluator) channelMessage(ctx context.Context, rule state.AlertRule, ev
 	msg := alertchannels.Message{
 		Event: event, RuleName: rule.Name, Metric: string(rule.Metric), Comparison: string(rule.Comparison),
 		Threshold: rule.Threshold, Observed: observed, Window: string(rule.WindowSpec), OccurredAt: now, DedupKey: rule.ID,
+		EnvironmentScope: rule.EnvironmentScope,
+	}
+	if event == alertchannels.EventFire {
+		// job_failures may be account-wide, so its details come before the
+		// app-only notes (ADR-045 amendment 1).
+		msg.Notes = e.failureNotes(ctx, rule)
 	}
 	if rule.AppID == "" {
 		return msg
@@ -116,8 +210,22 @@ func (e *Evaluator) channelMessage(ctx context.Context, rule state.AlertRule, ev
 	if (rule.Metric == state.AlertMetricRouteMonitorIncidents || rule.Metric == state.AlertMetricRouteHealthHolds) && event == alertchannels.EventFire {
 		msg.Notes = e.routeAlertNotes(ctx, rule)
 	}
+	if rule.Metric == state.AlertMetricAIBudgetAlerts && event == alertchannels.EventFire {
+		msg.Notes = e.aiBudgetAlertNotes(ctx, rule)
+	}
 	if msg.AppSlug = e.appSlug(ctx, rule.AppID); msg.AppSlug != "" && e.dashboardBaseURL != "" {
 		msg.DashboardURL = e.dashboardBaseURL + "/dashboard/apps/" + msg.AppSlug
+		if rule.Metric == state.AlertMetricRouteMonitorIncidents {
+			firedAt := now
+			if event == alertchannels.EventResolve {
+				firedAt = rule.LastFiredAt
+			}
+			if !firedAt.After(now) {
+				if path := e.routeMonitorAlertPath(ctx, rule, msg.AppSlug, firedAt); path != "" {
+					msg.DashboardURL = e.dashboardBaseURL + path
+				}
+			}
+		}
 	}
 	if event == alertchannels.EventFire {
 		if lc, ok := e.readLogContext(ctx, rule, msg.AppSlug, now); ok {
@@ -162,7 +270,7 @@ func (e *Evaluator) unsealIdentities() []*age.X25519Identity {
 }
 
 func openTarget(ids []*age.X25519Identity, ch state.NotificationChannel) (alertchannels.Target, bool) {
-	t := alertchannels.Target{Kind: ch.Kind, Region: ch.PagerDutyRegion, Email: ch.Email}
+	t := alertchannels.Target{Kind: ch.Kind, Region: ch.PagerDutyRegion, Email: ch.Email, AccountID: ch.AccountID}
 	if ch.Kind == alertchannels.KindEmail {
 		return t, true
 	}

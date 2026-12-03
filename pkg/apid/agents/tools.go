@@ -7,7 +7,8 @@ package agents
 // must be a callback URL apid issued for the invocation's own thread
 // (callbacks.go), so a tool can only answer the thread that called it. An
 // invocation may also carry the app's credential, which must then own the
-// callback's endpoint; gregale_run requires it (run_tool.go).
+// callback's endpoint; gregale_run (run_tool.go) and gregale_github_subscribe
+// (github_subscribe_tool.go) require it.
 //
 // gregale_sleep wakes the thread later. The wake-up is the call's tool result,
 // held as a realtime schedule on the endpoint's agent inbox until it is due,
@@ -78,6 +79,9 @@ type rapToolResultMessage struct {
 	ID      string  `json:"id"`
 	CallID  *string `json:"call_id,omitempty"`
 	Text    string  `json:"text"`
+	// Subscription marks the result of a call that subscribed the thread to
+	// later subscription events (gregale_github_subscribe).
+	Subscription *bool `json:"subscription,omitempty"`
 }
 
 // rapToolset is RAP's toolset manifest (RAP spec, "Toolsets").
@@ -102,7 +106,7 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 		api.WriteProblem(w, api.ErrCapacity("agent tools are unavailable on this control-plane host"))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, rapToolset{
+	manifest := rapToolset{
 		Name:        "gregale",
 		Description: "Gregale platform tools for stateless agents. Each result arrives at the call's callback URL.",
 		Endpoint:    h.CallbackBaseURL + ToolsetPath + "/invoke",
@@ -120,8 +124,20 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 				"additionalProperties": false,
 			},
 			DisplayScript: `if args.until != () { "Sleeping until " + args.until } else { "Sleeping " + args.seconds + "s" }`,
-		}, runTool()},
-	})
+		}, runTool(), githubSubscribeTool(), browseTool(), browserTool()},
+	}
+	// gregale_desktop is listed once desktops are on (ADR-20261124075005
+	// amendment 4).
+	if h.DesktopOpen != nil {
+		manifest.Tools = append(manifest.Tools, desktopTool())
+	}
+	if h.PipelineToolEnabled {
+		manifest.Tools = append(manifest.Tools, pipelineTool())
+	}
+	if h.TaskToolEnabled {
+		manifest.Tools = append(manifest.Tools, taskTool())
+	}
+	httpkit.WriteJSON(w, http.StatusOK, manifest)
 }
 
 // InvokeTool handles POST /v1/agent-tools/invoke. As RAP asks, it
@@ -197,10 +213,27 @@ func (h *Handler) runTool(ctx context.Context, grant CallbackToken, inv rapInvoc
 	switch inv.Operation {
 	case toolSleep:
 		return h.sleep(ctx, grant, inv)
+	case toolPipeline:
+		return h.startPipeline(ctx, grant, inv, caller)
+	case toolTask:
+		return h.startTask(ctx, grant, inv, caller)
 	case toolRun:
 		return h.startRun(ctx, grant, inv, caller)
+	case toolGitHubSubscribe:
+		return h.subscribeGitHub(ctx, grant, inv, caller)
+	case toolBrowse:
+		return h.startBrowse(ctx, grant, inv, caller)
+	case toolBrowser:
+		return h.startBrowser(ctx, grant, inv, caller)
+	case toolDesktop:
+		return h.startDesktop(ctx, grant, inv, caller)
 	}
-	return h.answerTool(ctx, grant, inv, fmt.Sprintf("unknown operation %q; the gregale toolset has %s and %s", inv.Operation, toolSleep, toolRun))
+	tools := []string{toolSleep, toolRun, toolGitHubSubscribe, toolBrowse, toolBrowser}
+	if h.DesktopOpen != nil {
+		tools = append(tools, toolDesktop)
+	}
+	return h.answerTool(ctx, grant, inv, fmt.Sprintf("unknown operation %q; the gregale toolset has %s and %s", inv.Operation,
+		strings.Join(tools[:len(tools)-1], ", "), tools[len(tools)-1]))
 }
 
 // answerTool publishes the call's tool result now.

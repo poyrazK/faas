@@ -1,8 +1,10 @@
 package mcpmanagement
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"sync"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -16,7 +18,11 @@ var consentCapabilities = []struct{ scope, description string }{
 	{api.ScopeSecretsRequest, "ask you to enter secrets on a Gregale page; it never sees their values"},
 	{api.ScopeStorageManage, "create object storage buckets and bind them to apps"},
 	{api.ScopeManagedPostgresManage, "create managed PostgreSQL databases and bind them to apps (billed)"},
+	{api.ScopeDataRead, "read your app data: rows of managed PostgreSQL databases (read-only SQL), queued and dead-lettered message bodies, workflow inputs and outputs, object contents, and client IPs and user agents in edge events"},
 }
+
+// readCapabilities may accompany a read-only connection.
+var readCapabilities = []string{api.ScopeUsageRead, api.ScopeDataRead}
 
 // chosenCapabilities validates the capability checkboxes: known scopes,
 // once each; usage reads may also accompany a read-only connection.
@@ -28,7 +34,7 @@ func chosenCapabilities(values []string, writes bool) ([]string, error) {
 			return nil, errors.New("unknown or repeated capability")
 		}
 		chosen = append(chosen, value)
-		if !writes && value != api.ScopeUsageRead {
+		if !writes && !slices.Contains(readCapabilities, value) {
 			return nil, errors.New("this capability needs write access")
 		}
 	}
@@ -45,10 +51,65 @@ func describeCapabilities(scopes []string) []string {
 	return out
 }
 
+// connectGrantPermission is how the consent page names the Connect grant
+// (ADR-20261127160000 §6).
+const connectGrantPermission = "Deploy, promote, roll back, restart and undo its changes in production without Gregale asking you again each time. Each one is recorded in your audit log; your organization's approval rules still apply."
+
+// consentPermissions are the additional permissions the consent page lists:
+// the capabilities, and the Connect grant when the sign-in code carried one.
+func consentPermissions(capabilities []string, connectGrant bool) []string {
+	out := describeCapabilities(capabilities)
+	if connectGrant {
+		out = append(out, connectGrantPermission)
+	}
+	return out
+}
+
 // grantCLI is the hosted bridge's CLI runner for one grant's credential.
-func (r *remoteServer) grantCLI(token string) LocalCLI {
+func (r *remoteServer) grantCLI(accountID, token string) LocalCLI {
 	if r.opts.CLIRunner == nil {
 		return nil
 	}
-	return r.opts.CLIRunner(token)
+	run := r.opts.CLIRunner(token)
+	if run == nil || !r.opts.Hosted {
+		return run
+	}
+	// The bridge's few CLI slots are shared: one account's agents running
+	// several commands made every other account's CLI tools wait (bug hunt
+	// H101), so an account holds at most hostedCLIPerAccount of them.
+	return func(ctx context.Context, args []string, stdin []byte) (LocalCLIResult, error) {
+		if !r.cliAccounts.acquire(accountID) {
+			return LocalCLIResult{}, invalid("cli_busy",
+				"another Gregale CLI command of this account is still running on the hosted bridge; wait for it to finish, then retry")
+		}
+		defer r.cliAccounts.release(accountID)
+		return run(ctx, args, stdin)
+	}
+}
+
+// accountSlots counts CLI commands running per account.
+type accountSlots struct {
+	mu      sync.Mutex
+	running map[string]int
+}
+
+func (s *accountSlots) acquire(accountID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running[accountID] >= hostedCLIPerAccount {
+		return false
+	}
+	if s.running == nil {
+		s.running = make(map[string]int)
+	}
+	s.running[accountID]++
+	return true
+}
+
+func (s *accountSlots) release(accountID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running[accountID]--; s.running[accountID] <= 0 {
+		delete(s.running, accountID)
+	}
 }

@@ -2,30 +2,18 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { AdvanceAutomationLiveSuiteRequest } from '../models/AdvanceAutomationLiveSuiteRequest.js';
-import type { AutomationFailurePolicyResponse } from '../models/AutomationFailurePolicyResponse.js';
-import type { AutomationHealthResponse } from '../models/AutomationHealthResponse.js';
-import type { AutomationLiveBaseline } from '../models/AutomationLiveBaseline.js';
-import type { AutomationLiveBaselineHistory } from '../models/AutomationLiveBaselineHistory.js';
-import type { AutomationLiveBaselineRetirement } from '../models/AutomationLiveBaselineRetirement.js';
-import type { AutomationLiveSuite } from '../models/AutomationLiveSuite.js';
-import type { AutomationLiveSuiteComparison } from '../models/AutomationLiveSuiteComparison.js';
-import type { AutomationLiveVerification } from '../models/AutomationLiveVerification.js';
-import type { AutomationPublishPolicy } from '../models/AutomationPublishPolicy.js';
-import type { AutomationResponse } from '../models/AutomationResponse.js';
-import type { AutomationRevisionResponse } from '../models/AutomationRevisionResponse.js';
-import type { AutomationTestReport } from '../models/AutomationTestReport.js';
-import type { CheckAutomationPublicationRequest } from '../models/CheckAutomationPublicationRequest.js';
-import type { CheckAutomationPublicationResponse } from '../models/CheckAutomationPublicationResponse.js';
+import type { AdvanceStoredWorkflowLiveSuiteRequest } from '../models/AdvanceStoredWorkflowLiveSuiteRequest.js';
+import type { CheckStoredWorkflowPublicationRequest } from '../models/CheckStoredWorkflowPublicationRequest.js';
+import type { CheckStoredWorkflowPublicationResponse } from '../models/CheckStoredWorkflowPublicationResponse.js';
 import type { CompleteWorkflowCallbackResponse } from '../models/CompleteWorkflowCallbackResponse.js';
 import type { CreateWorkflowCallbackWebhookBindingRequest } from '../models/CreateWorkflowCallbackWebhookBindingRequest.js';
 import type { InjectWorkflowEventRequest } from '../models/InjectWorkflowEventRequest.js';
 import type { InjectWorkflowEventResponse } from '../models/InjectWorkflowEventResponse.js';
-import type { ListAutomationLiveBaselinesResponse } from '../models/ListAutomationLiveBaselinesResponse.js';
-import type { ListAutomationLiveSuitesResponse } from '../models/ListAutomationLiveSuitesResponse.js';
-import type { ListAutomationLiveVerificationsResponse } from '../models/ListAutomationLiveVerificationsResponse.js';
-import type { ListAutomationRevisionsResponse } from '../models/ListAutomationRevisionsResponse.js';
-import type { ListAutomationsResponse } from '../models/ListAutomationsResponse.js';
+import type { ListStoredWorkflowLiveBaselinesResponse } from '../models/ListStoredWorkflowLiveBaselinesResponse.js';
+import type { ListStoredWorkflowLiveSuitesResponse } from '../models/ListStoredWorkflowLiveSuitesResponse.js';
+import type { ListStoredWorkflowLiveVerificationsResponse } from '../models/ListStoredWorkflowLiveVerificationsResponse.js';
+import type { ListStoredWorkflowRevisionsResponse } from '../models/ListStoredWorkflowRevisionsResponse.js';
+import type { ListStoredWorkflowsResponse } from '../models/ListStoredWorkflowsResponse.js';
 import type { ListTenantWorkflowSchedulesResponse } from '../models/ListTenantWorkflowSchedulesResponse.js';
 import type { ListWorkflowCallbacksResponse } from '../models/ListWorkflowCallbacksResponse.js';
 import type { ListWorkflowResumesResponse } from '../models/ListWorkflowResumesResponse.js';
@@ -34,32 +22,45 @@ import type { ListWorkflowScheduleOccurrencesResponse } from '../models/ListWork
 import type { ListWorkflowSchedulesResponse } from '../models/ListWorkflowSchedulesResponse.js';
 import type { ListWorkflowStepAttemptsResponse } from '../models/ListWorkflowStepAttemptsResponse.js';
 import type { ListWorkflowStepsResponse } from '../models/ListWorkflowStepsResponse.js';
-import type { PromoteAutomationLiveBaselineRequest } from '../models/PromoteAutomationLiveBaselineRequest.js';
-import type { PublishAutomationRequest } from '../models/PublishAutomationRequest.js';
-import type { RestoreAutomationRevisionRequest } from '../models/RestoreAutomationRevisionRequest.js';
-import type { ResumeAutomationFailurePauseRequest } from '../models/ResumeAutomationFailurePauseRequest.js';
+import type { PromoteStoredWorkflowLiveBaselineRequest } from '../models/PromoteStoredWorkflowLiveBaselineRequest.js';
+import type { PublishStoredWorkflowRequest } from '../models/PublishStoredWorkflowRequest.js';
+import type { RestoreStoredWorkflowRevisionRequest } from '../models/RestoreStoredWorkflowRevisionRequest.js';
+import type { ResumeStoredWorkflowFailurePauseRequest } from '../models/ResumeStoredWorkflowFailurePauseRequest.js';
 import type { ResumeWorkflowRunRequest } from '../models/ResumeWorkflowRunRequest.js';
-import type { RetireAutomationLiveBaselineRequest } from '../models/RetireAutomationLiveBaselineRequest.js';
-import type { RunAutomationTestsRequest } from '../models/RunAutomationTestsRequest.js';
-import type { SaveAutomationDraftRequest } from '../models/SaveAutomationDraftRequest.js';
-import type { SaveAutomationLiveSuiteRequest } from '../models/SaveAutomationLiveSuiteRequest.js';
-import type { SaveAutomationTestSuiteRequest } from '../models/SaveAutomationTestSuiteRequest.js';
-import type { SetAutomationEnabledRequest } from '../models/SetAutomationEnabledRequest.js';
-import type { SetAutomationFailurePolicyRequest } from '../models/SetAutomationFailurePolicyRequest.js';
-import type { SetAutomationPublishPolicyRequest } from '../models/SetAutomationPublishPolicyRequest.js';
-import type { SimulateAutomationRequest } from '../models/SimulateAutomationRequest.js';
-import type { SimulateAutomationResponse } from '../models/SimulateAutomationResponse.js';
-import type { StartAutomationLiveSuiteRequest } from '../models/StartAutomationLiveSuiteRequest.js';
-import type { StartAutomationLiveVerificationRequest } from '../models/StartAutomationLiveVerificationRequest.js';
+import type { RetireStoredWorkflowLiveBaselineRequest } from '../models/RetireStoredWorkflowLiveBaselineRequest.js';
+import type { RunStoredWorkflowTestsRequest } from '../models/RunStoredWorkflowTestsRequest.js';
+import type { SaveStoredWorkflowDraftRequest } from '../models/SaveStoredWorkflowDraftRequest.js';
+import type { SaveStoredWorkflowLiveSuiteRequest } from '../models/SaveStoredWorkflowLiveSuiteRequest.js';
+import type { SaveStoredWorkflowTestSuiteRequest } from '../models/SaveStoredWorkflowTestSuiteRequest.js';
+import type { SetStoredWorkflowEnabledRequest } from '../models/SetStoredWorkflowEnabledRequest.js';
+import type { SetStoredWorkflowFailurePolicyRequest } from '../models/SetStoredWorkflowFailurePolicyRequest.js';
+import type { SetStoredWorkflowPublishPolicyRequest } from '../models/SetStoredWorkflowPublishPolicyRequest.js';
+import type { SimulateStoredWorkflowRequest } from '../models/SimulateStoredWorkflowRequest.js';
+import type { SimulateStoredWorkflowResponse } from '../models/SimulateStoredWorkflowResponse.js';
+import type { StartStoredWorkflowLiveSuiteRequest } from '../models/StartStoredWorkflowLiveSuiteRequest.js';
+import type { StartStoredWorkflowLiveVerificationRequest } from '../models/StartStoredWorkflowLiveVerificationRequest.js';
+import type { StoredWorkflowFailurePolicyResponse } from '../models/StoredWorkflowFailurePolicyResponse.js';
+import type { StoredWorkflowHealthResponse } from '../models/StoredWorkflowHealthResponse.js';
+import type { StoredWorkflowLiveBaseline } from '../models/StoredWorkflowLiveBaseline.js';
+import type { StoredWorkflowLiveBaselineHistory } from '../models/StoredWorkflowLiveBaselineHistory.js';
+import type { StoredWorkflowLiveBaselineRetirement } from '../models/StoredWorkflowLiveBaselineRetirement.js';
+import type { StoredWorkflowLiveSuite } from '../models/StoredWorkflowLiveSuite.js';
+import type { StoredWorkflowLiveSuiteComparison } from '../models/StoredWorkflowLiveSuiteComparison.js';
+import type { StoredWorkflowLiveVerification } from '../models/StoredWorkflowLiveVerification.js';
+import type { StoredWorkflowPublishPolicy } from '../models/StoredWorkflowPublishPolicy.js';
+import type { StoredWorkflowResponse } from '../models/StoredWorkflowResponse.js';
+import type { StoredWorkflowRevisionResponse } from '../models/StoredWorkflowRevisionResponse.js';
+import type { StoredWorkflowTestReport } from '../models/StoredWorkflowTestReport.js';
 import type { TenantWorkflowScheduleResponse } from '../models/TenantWorkflowScheduleResponse.js';
 import type { UpdateTenantWorkflowScheduleRequest } from '../models/UpdateTenantWorkflowScheduleRequest.js';
-import type { ValidateAutomationRequest } from '../models/ValidateAutomationRequest.js';
-import type { ValidateAutomationResponse } from '../models/ValidateAutomationResponse.js';
+import type { ValidateStoredWorkflowRequest } from '../models/ValidateStoredWorkflowRequest.js';
+import type { ValidateStoredWorkflowResponse } from '../models/ValidateStoredWorkflowResponse.js';
 import type { WorkflowCallbackWebhookBindingResponse } from '../models/WorkflowCallbackWebhookBindingResponse.js';
 import type { WorkflowQueuedRunCancelRequest } from '../models/WorkflowQueuedRunCancelRequest.js';
 import type { WorkflowQueuedRunCancelResponse } from '../models/WorkflowQueuedRunCancelResponse.js';
 import type { WorkflowRunDiagnosticsResponse } from '../models/WorkflowRunDiagnosticsResponse.js';
 import type { WorkflowRunResponse } from '../models/WorkflowRunResponse.js';
+import type { WorkflowRunStartLookupResponse } from '../models/WorkflowRunStartLookupResponse.js';
 import type { WorkflowSchedulePreviewResponse } from '../models/WorkflowSchedulePreviewResponse.js';
 import type { WorkflowScheduleReplayRequest } from '../models/WorkflowScheduleReplayRequest.js';
 import type { WorkflowScheduleReplayResponse } from '../models/WorkflowScheduleReplayResponse.js';
@@ -67,9 +68,10 @@ import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class WorkflowsService {
+  protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * List schedules this tenant may customize for a linked app.
-   * Requires platform_tenant:automations:read. Results include only live published schedule triggers that the app owner marked tenant_configurable. Version zero means the tenant still uses the published defaults.
+   * Requires platform_tenant:stored_workflows:read. Results include only live published schedule triggers that the app owner marked tenant_configurable. Version zero means the tenant still uses the published defaults.
    * @returns ListTenantWorkflowSchedulesResponse Tenant-visible schedules and their current versions.
    * @throws ApiError
    */
@@ -81,7 +83,7 @@ export class WorkflowsService {
      */
     slug: string,
   }): CancelablePromise<ListTenantWorkflowSchedulesResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/platform-tenant-self/apps/{slug}/workflows/schedules',
       path: {
@@ -94,7 +96,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -134,7 +138,7 @@ export class WorkflowsService {
      */
     count?: number,
   }): CancelablePromise<WorkflowSchedulePreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/platform-tenant-self/apps/{slug}/workflows/schedules/{name}/preview',
       path: {
@@ -154,7 +158,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -162,7 +168,7 @@ export class WorkflowsService {
   }
   /**
    * Set this tenant's cadence for an opted-in workflow.
-   * Requires platform_tenant:automations:manage. expected_version is zero
+   * Requires platform_tenant:stored_workflows:manage. expected_version is zero
    * to create a tenant override and otherwise must match the current version.
    * A stale version returns 409. Omitting timezone or overlap keeps the
    * published defaults; enabled defaults to true. The tenant controls only
@@ -191,7 +197,7 @@ export class WorkflowsService {
      */
     requestBody: UpdateTenantWorkflowScheduleRequest,
   }): CancelablePromise<TenantWorkflowScheduleResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/platform-tenant-self/apps/{slug}/workflows/schedules/{name}',
       path: {
@@ -210,30 +216,40 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
-   * List drafts and published automations, including YAML definitions.
-   * @returns ListAutomationsResponse listAutomations result.
+   * List drafts and published stored workflows, including YAML definitions.
+   * @returns ListStoredWorkflowsResponse listStoredWorkflows result.
    * @throws ApiError
    */
-  public static listAutomations({
+  public static listStoredWorkflows({
     slug,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-  }): CancelablePromise<ListAutomationsResponse> {
-    return __request(OpenAPI, {
+    /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
+  }): CancelablePromise<ListStoredWorkflowsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations',
+      url: '/v1/apps/{slug}/workflows/stored',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -241,20 +257,22 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
-   * Simulate automation data flow with sample input and successful action mocks.
+   * Simulate stored workflow data flow with sample input and successful action mocks.
    * Returns a deterministic hypothetical trace without saving a definition,
    * creating runs, invoking handlers, publishing events or calling integrations.
    * Requires ownership, MFA and read scope. Works without a live deployment
@@ -270,10 +288,10 @@ export class WorkflowsService {
    * 1024 trace entries and 4 MiB response, plus existing loop bounds.
    * Invalid definitions return 200 with definition_valid=false and no trace.
    *
-   * @returns SimulateAutomationResponse Definition validation and the bounded hypothetical execution trace.
+   * @returns SimulateStoredWorkflowResponse Definition validation and the bounded hypothetical execution trace.
    * @throws ApiError
    */
-  public static simulateAutomation({
+  public static simulateStoredWorkflow({
     slug,
     requestBody,
   }: {
@@ -284,11 +302,11 @@ export class WorkflowsService {
     /**
      * Candidate definition, workflow input and hypothetical successful action results.
      */
-    requestBody: SimulateAutomationRequest,
-  }): CancelablePromise<SimulateAutomationResponse> {
-    return __request(OpenAPI, {
+    requestBody: SimulateStoredWorkflowRequest,
+  }): CancelablePromise<SimulateStoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations:simulate',
+      url: '/v1/apps/{slug}/workflows/stored:simulate',
       path: {
         'slug': slug,
       },
@@ -303,7 +321,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -311,10 +331,10 @@ export class WorkflowsService {
   }
   /**
    * Validate a definition without saving it or executing any steps.
-   * @returns ValidateAutomationResponse validateAutomation result.
+   * @returns ValidateStoredWorkflowResponse validateStoredWorkflow result.
    * @throws ApiError
    */
-  public static validateAutomation({
+  public static validateStoredWorkflow({
     slug,
     requestBody,
   }: {
@@ -322,11 +342,11 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-    requestBody: ValidateAutomationRequest,
-  }): CancelablePromise<ValidateAutomationResponse> {
-    return __request(OpenAPI, {
+    requestBody: ValidateStoredWorkflowRequest,
+  }): CancelablePromise<ValidateStoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations:validate',
+      url: '/v1/apps/{slug}/workflows/stored:validate',
       path: {
         'slug': slug,
       },
@@ -338,42 +358,52 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
-   * Read an automation draft and its published definition.
-   * @returns AutomationResponse getAutomation result.
+   * Read a stored workflow draft and its published definition.
+   * @returns StoredWorkflowResponse getStoredWorkflow result.
    * @throws ApiError
    */
-  public static getAutomation({
+  public static getStoredWorkflow({
     slug,
     name,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     /**
-     * Automation name, shared with workflow run endpoints.
+     * Stored workflow name, shared with workflow run endpoints.
      */
     name: string,
-  }): CancelablePromise<AutomationResponse> {
-    return __request(OpenAPI, {
+    /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
+  }): CancelablePromise<StoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}',
       path: {
         'slug': slug,
         'name': name,
+      },
+      query: {
+        'environment': environment,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -381,13 +411,15 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -395,30 +427,38 @@ export class WorkflowsService {
   }
   /**
    * Save a draft with optimistic version checking; running definitions stay unchanged.
-   * @returns AutomationResponse saveAutomationDraft result.
+   * @returns StoredWorkflowResponse saveStoredWorkflowDraft result.
    * @throws ApiError
    */
-  public static saveAutomationDraft({
+  public static saveStoredWorkflowDraft({
     slug,
     name,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     /**
-     * Automation name, shared with workflow run endpoints.
+     * Stored workflow name, shared with workflow run endpoints.
      */
     name: string,
-    requestBody: SaveAutomationDraftRequest,
-  }): CancelablePromise<AutomationResponse> {
-    return __request(OpenAPI, {
+    requestBody: SaveStoredWorkflowDraftRequest,
+    /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
+  }): CancelablePromise<StoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations/{name}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}',
       path: {
         'slug': slug,
         'name': name,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -428,14 +468,17 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
@@ -445,10 +488,11 @@ export class WorkflowsService {
    * @returns void
    * @throws ApiError
    */
-  public static deleteAutomation({
+  public static deleteStoredWorkflow({
     slug,
     name,
     expectedVersion,
+    environment,
     restoreManifest = false,
   }: {
     /**
@@ -456,7 +500,7 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation name, shared with workflow run endpoints.
+     * Stored workflow name, shared with workflow run endpoints.
      */
     name: string,
     /**
@@ -464,18 +508,23 @@ export class WorkflowsService {
      */
     expectedVersion: number,
     /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
+    /**
      * Explicitly return ownership to the current YAML definition after deletion.
      */
     restoreManifest?: boolean,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
-      url: '/v1/apps/{slug}/automations/{name}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}',
       path: {
         'slug': slug,
         'name': name,
       },
       query: {
+        'environment': environment,
         'expected_version': expectedVersion,
         'restore_manifest': restoreManifest,
       },
@@ -485,14 +534,17 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
@@ -500,10 +552,10 @@ export class WorkflowsService {
   /**
    * Inspect failure pause policy and resume preview.
    * Returns aggregate terminal outcomes since monitoring began or resumed, current pause generation, active run counts, retained event count and the latest 100 pause/resume transitions. Counts are advisory; no run payloads or error messages are included.
-   * @returns AutomationFailurePolicyResponse Current monitoring policy, failure pause, retained work preview and recent transitions.
+   * @returns StoredWorkflowFailurePolicyResponse Current monitoring policy, failure pause, retained work preview and recent transitions.
    * @throws ApiError
    */
-  public static getAutomationFailurePolicy({
+  public static getStoredWorkflowFailurePolicy({
     slug,
     name,
   }: {
@@ -512,13 +564,13 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Published automation whose failure admission guard is inspected or changed.
+     * Published stored workflow whose failure admission guard is inspected or changed.
      */
     name: string,
-  }): CancelablePromise<AutomationFailurePolicyResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowFailurePolicyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/failure-policy',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/failure-policy',
       path: {
         'slug': slug,
         'name': name,
@@ -528,18 +580,18 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code automation_failure_policy_conflict; reload failure guard state before a conflicting operation.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        409: `code stored_workflow_failure_policy_conflict; reload failure guard state before a conflicting operation.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
       },
     });
   }
   /**
    * Configure automatic pausing after repeated failures.
-   * Opt-in policy for a published YAML or dashboard automation; requires deploy write scope. Compare-and-set expected_version starts at zero. Scheduler ticks latch a runtime pause when both failure count and minimum completed-run count are met. Policy edits, disabling monitoring, publishing, and ordinary enabled changes do not clear an existing failure pause.
-   * @returns AutomationFailurePolicyResponse Updated failure monitoring configuration with the current independent admission guard.
+   * Opt-in policy for a published YAML or dashboard stored workflow; requires deploy write scope. Compare-and-set expected_version starts at zero. Scheduler ticks latch a runtime pause when both failure count and minimum completed-run count are met. Policy edits, disabling monitoring, publishing, and ordinary enabled changes do not clear an existing failure pause.
+   * @returns StoredWorkflowFailurePolicyResponse Updated failure monitoring configuration with the current independent admission guard.
    * @throws ApiError
    */
-  public static setAutomationFailurePolicy({
+  public static setStoredWorkflowFailurePolicy({
     slug,
     name,
     requestBody,
@@ -549,14 +601,14 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Published automation whose failure admission guard is inspected or changed.
+     * Published stored workflow whose failure admission guard is inspected or changed.
      */
     name: string,
-    requestBody: SetAutomationFailurePolicyRequest,
-  }): CancelablePromise<AutomationFailurePolicyResponse> {
-    return __request(OpenAPI, {
+    requestBody: SetStoredWorkflowFailurePolicyRequest,
+  }): CancelablePromise<StoredWorkflowFailurePolicyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations/{name}/failure-policy',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/failure-policy',
       path: {
         'slug': slug,
         'name': name,
@@ -568,18 +620,18 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code automation_failure_policy_conflict; the expected failure policy version changed.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        409: `code stored_workflow_failure_policy_conflict; the expected failure policy version changed.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
       },
     });
   }
   /**
    * Explicitly clear a failure pause after inspecting retained work.
    * Requires deploy write scope and the current positive pause generation. Starts a fresh monitoring epoch and re-arms schedules without catch-up for the paused interval. Existing runs continue and captured events remain subject to their routing retention; events received without an eligible recipient are not replayed. This action does not change manual pause intent.
-   * @returns AutomationFailurePolicyResponse Explicitly resumed guard state with fresh monitoring counts and transition history.
+   * @returns StoredWorkflowFailurePolicyResponse Explicitly resumed guard state with fresh monitoring counts and transition history.
    * @throws ApiError
    */
-  public static resumeAutomationFailurePause({
+  public static resumeStoredWorkflowFailurePause({
     slug,
     name,
     requestBody,
@@ -589,14 +641,14 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Published automation whose current failure pause is explicitly resumed.
+     * Published stored workflow whose current failure pause is explicitly resumed.
      */
     name: string,
-    requestBody: ResumeAutomationFailurePauseRequest,
-  }): CancelablePromise<AutomationFailurePolicyResponse> {
-    return __request(OpenAPI, {
+    requestBody: ResumeStoredWorkflowFailurePauseRequest,
+  }): CancelablePromise<StoredWorkflowFailurePolicyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/failure-policy/resume',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/failure-policy/resume',
       path: {
         'slug': slug,
         'name': name,
@@ -608,13 +660,13 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code automation_failure_policy_conflict; the reviewed pause generation is stale or no pause remains.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        409: `code stored_workflow_failure_policy_conflict; the reviewed pause generation is stale or no pause remains.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
       },
     });
   }
   /**
-   * Get bounded execution health for one automation.
+   * Get bounded execution health for one stored workflow.
    * Returns run counts by status, the completed-run success rate, median
    * and p95 duration, recent run identities and the most common failed
    * steps. Inputs, outputs, and error text are never included. The default
@@ -623,10 +675,10 @@ export class WorkflowsService {
    * created_before may not be in the future. Failed loop items are grouped
    * under their parent step; at most ten failed steps are returned.
    *
-   * @returns AutomationHealthResponse Safe operational summary for the selected automation and time window.
+   * @returns StoredWorkflowHealthResponse Safe operational summary for the selected stored workflow and time window.
    * @throws ApiError
    */
-  public static getAutomationHealth({
+  public static getStoredWorkflowHealth({
     slug,
     name,
     createdAfter,
@@ -637,7 +689,7 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose recent execution health is summarized.
+     * Stored workflow whose recent execution health is summarized.
      */
     name: string,
     /**
@@ -648,10 +700,10 @@ export class WorkflowsService {
      * Inclusive end of the summary window; defaults to now.
      */
     createdBefore?: string,
-  }): CancelablePromise<AutomationHealthResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowHealthResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/health',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/health',
       path: {
         'slug': slug,
         'name': name,
@@ -668,20 +720,23 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
-   * List published automation revisions, newest first.
-   * @returns ListAutomationRevisionsResponse Immutable published definitions and pagination metadata.
+   * List published stored workflow revisions, newest first.
+   * @returns ListStoredWorkflowRevisionsResponse Immutable published definitions and pagination metadata.
    * @throws ApiError
    */
-  public static listAutomationRevisions({
+  public static listStoredWorkflowRevisions({
     slug,
     name,
+    environment,
     limit = 50,
     offset,
   }: {
@@ -690,9 +745,13 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose immutable published revisions are listed.
+     * Stored workflow whose immutable published revisions are listed.
      */
     name: string,
+    /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
     /**
      * Maximum number of revisions to return (1–100; defaults to 50).
      */
@@ -701,15 +760,16 @@ export class WorkflowsService {
      * Number of newest revisions to skip before returning results (maximum 2147483647).
      */
     offset?: number,
-  }): CancelablePromise<ListAutomationRevisionsResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<ListStoredWorkflowRevisionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/revisions',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/revisions',
       path: {
         'slug': slug,
         'name': name,
       },
       query: {
+        'environment': environment,
         'limit': limit,
         'offset': offset,
       },
@@ -721,42 +781,52 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
-   * Read one immutable published automation revision.
-   * @returns AutomationRevisionResponse The selected published definition and its canonical hash.
+   * Read one immutable published stored workflow revision.
+   * @returns StoredWorkflowRevisionResponse The selected published definition and its canonical hash.
    * @throws ApiError
    */
-  public static getAutomationRevision({
+  public static getStoredWorkflowRevision({
     slug,
     name,
     version,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     /**
-     * Automation that owns the requested published revision.
+     * Stored workflow that owns the requested published revision.
      */
     name: string,
     /**
      * Published revision identifier returned by the revision list.
      */
     version: number,
-  }): CancelablePromise<AutomationRevisionResponse> {
-    return __request(OpenAPI, {
+    /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
+  }): CancelablePromise<StoredWorkflowRevisionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/revisions/{version}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/revisions/{version}',
       path: {
         'slug': slug,
         'name': name,
         'version': version,
+      },
+      query: {
+        'environment': environment,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -766,7 +836,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -774,16 +846,16 @@ export class WorkflowsService {
   }
   /**
    * Restore a published revision as a new draft using optimistic version checking.
-   * Copies the selected immutable revision into the automation's draft. It
+   * Copies the selected immutable revision into the stored workflow's draft. It
    * does not publish the copy or change running and accepted workflows.
-   * Send expected_version from the latest automation read; use zero when
-   * creating a draft after the automation was deleted. YAML ownership still
+   * Send expected_version from the latest stored workflow read; use zero when
+   * creating a draft after the stored workflow was deleted. YAML ownership still
    * requires explicit takeover when the restored draft is later published.
    *
-   * @returns AutomationResponse The updated automation draft; publishing remains a separate operation.
+   * @returns StoredWorkflowResponse The updated stored workflow draft; publishing remains a separate operation.
    * @throws ApiError
    */
-  public static restoreAutomationRevision({
+  public static restoreStoredWorkflowRevision({
     slug,
     name,
     version,
@@ -795,24 +867,24 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation that receives the restored draft.
+     * Stored workflow that receives the restored draft.
      */
     name: string,
     /**
      * Published revision to copy into the current draft.
      */
     version: number,
-    requestBody: RestoreAutomationRevisionRequest,
+    requestBody: RestoreStoredWorkflowRevisionRequest,
     /**
      * Idempotency key for the POST. Stored for 24h. On replay the server
      * returns the original response with `Idempotent-Replayed: true`.
      *
      */
     idempotencyKey?: string,
-  }): CancelablePromise<AutomationResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/revisions/{version}/restore',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/revisions/{version}/restore',
       path: {
         'slug': slug,
         'name': name,
@@ -829,13 +901,15 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -843,20 +917,20 @@ export class WorkflowsService {
   }
   /**
    * Inspect required publishing checks.
-   * @returns AutomationPublishPolicy Publishing policy currently configured for this app.
+   * @returns StoredWorkflowPublishPolicy Publishing policy currently configured for this app.
    * @throws ApiError
    */
-  public static getAutomationPublishPolicy({
+  public static getStoredWorkflowPublishPolicy({
     slug,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-  }): CancelablePromise<AutomationPublishPolicy> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowPublishPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations:publish-policy',
+      url: '/v1/apps/{slug}/workflows/stored:publish-policy',
       path: {
         'slug': slug,
       },
@@ -865,13 +939,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -879,10 +955,10 @@ export class WorkflowsService {
   }
   /**
    * Set required publishing checks using admin scope and the current policy version.
-   * @returns AutomationPublishPolicy Publishing policy after the requested versioned update.
+   * @returns StoredWorkflowPublishPolicy Publishing policy after the requested versioned update.
    * @throws ApiError
    */
-  public static setAutomationPublishPolicy({
+  public static setStoredWorkflowPublishPolicy({
     slug,
     requestBody,
   }: {
@@ -890,11 +966,11 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-    requestBody: SetAutomationPublishPolicyRequest,
-  }): CancelablePromise<AutomationPublishPolicy> {
-    return __request(OpenAPI, {
+    requestBody: SetStoredWorkflowPublishPolicyRequest,
+  }): CancelablePromise<StoredWorkflowPublishPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations:publish-policy',
+      url: '/v1/apps/{slug}/workflows/stored:publish-policy',
       path: {
         'slug': slug,
       },
@@ -905,13 +981,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -919,10 +997,10 @@ export class WorkflowsService {
   }
   /**
    * Save or clear reusable test data using the current draft version.
-   * @returns AutomationResponse Versioned saved test data.
+   * @returns StoredWorkflowResponse Versioned saved test data.
    * @throws ApiError
    */
-  public static saveAutomationTestSuite({
+  public static saveStoredWorkflowTestSuite({
     slug,
     name,
     requestBody,
@@ -932,14 +1010,14 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose reusable test suite is replaced or cleared.
+     * Stored workflow whose reusable test suite is replaced or cleared.
      */
     name: string,
-    requestBody: SaveAutomationTestSuiteRequest,
-  }): CancelablePromise<AutomationResponse> {
-    return __request(OpenAPI, {
+    requestBody: SaveStoredWorkflowTestSuiteRequest,
+  }): CancelablePromise<StoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations/{name}/tests',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/tests',
       path: {
         'slug': slug,
         'name': name,
@@ -951,13 +1029,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -965,10 +1045,10 @@ export class WorkflowsService {
   }
   /**
    * Simulate all saved cases against the saved draft and retain safe results.
-   * @returns AutomationTestReport Case and assertion summaries without payloads or publishing authority.
+   * @returns StoredWorkflowTestReport Case and assertion summaries without payloads or publishing authority.
    * @throws ApiError
    */
-  public static runAutomationTests({
+  public static runStoredWorkflowTests({
     slug,
     name,
     requestBody,
@@ -978,14 +1058,14 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose saved test cases are simulated.
+     * Stored workflow whose saved test cases are simulated.
      */
     name: string,
-    requestBody: RunAutomationTestsRequest,
-  }): CancelablePromise<AutomationTestReport> {
-    return __request(OpenAPI, {
+    requestBody: RunStoredWorkflowTestsRequest,
+  }): CancelablePromise<StoredWorkflowTestReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/tests/run',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/tests/run',
       path: {
         'slug': slug,
         'name': name,
@@ -997,13 +1077,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1011,10 +1093,10 @@ export class WorkflowsService {
   }
   /**
    * Evaluate scenario assertions and coverage on the server and issue a bound receipt.
-   * @returns CheckAutomationPublicationResponse Server-issued publishing receipt and verified check metadata.
+   * @returns CheckStoredWorkflowPublicationResponse Server-issued publishing receipt and verified check metadata.
    * @throws ApiError
    */
-  public static checkAutomationPublication({
+  public static checkStoredWorkflowPublication({
     slug,
     name,
     requestBody,
@@ -1024,14 +1106,14 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Saved automation draft to check.
+     * Saved stored workflow draft to check.
      */
     name: string,
-    requestBody: CheckAutomationPublicationRequest,
-  }): CancelablePromise<CheckAutomationPublicationResponse> {
-    return __request(OpenAPI, {
+    requestBody: CheckStoredWorkflowPublicationRequest,
+  }): CancelablePromise<CheckStoredWorkflowPublicationResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/publish-check',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/publish-check',
       path: {
         'slug': slug,
         'name': name,
@@ -1043,13 +1125,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1058,13 +1142,14 @@ export class WorkflowsService {
   /**
    * Validate and publish the saved draft; taking over a YAML name requires explicit confirmation.
    * Published definitions survive future YAML deployments. A live default deployment is required. Runtime execution also requires workflows to be enabled on the platform. Events accepted before publication retain their captured definition.
-   * @returns AutomationResponse publishAutomation result.
+   * @returns StoredWorkflowResponse publishStoredWorkflow result.
    * @throws ApiError
    */
-  public static publishAutomation({
+  public static publishStoredWorkflow({
     slug,
     name,
     requestBody,
+    environment,
     idempotencyKey,
   }: {
     /**
@@ -1072,20 +1157,24 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose saved draft will be published.
+     * Stored workflow whose saved draft will be published.
      */
     name: string,
-    requestBody: PublishAutomationRequest,
+    requestBody: PublishStoredWorkflowRequest,
+    /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
     /**
      * Idempotency key for the POST. Stored for 24h. On replay the server
      * returns the original response with `Idempotent-Replayed: true`.
      *
      */
     idempotencyKey?: string,
-  }): CancelablePromise<AutomationResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/publish',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/publish',
       path: {
         'slug': slug,
         'name': name,
@@ -1093,6 +1182,9 @@ export class WorkflowsService {
       headers: {
         'Idempotency-Key': idempotencyKey,
       },
+      query: {
+        'environment': environment,
+      },
       body: requestBody,
       mediaType: 'application/json',
       errors: {
@@ -1101,44 +1193,55 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
    * Pause or resume automatic starts without cancelling existing runs.
-   * @returns AutomationResponse setAutomationEnabled result.
+   * @returns StoredWorkflowResponse setStoredWorkflowEnabled result.
    * @throws ApiError
    */
-  public static setAutomationEnabled({
+  public static setStoredWorkflowEnabled({
     slug,
     name,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     /**
-     * Automation whose automatic starts will be paused or resumed.
+     * Stored workflow whose automatic starts will be paused or resumed.
      */
     name: string,
-    requestBody: SetAutomationEnabledRequest,
-  }): CancelablePromise<AutomationResponse> {
-    return __request(OpenAPI, {
+    requestBody: SetStoredWorkflowEnabledRequest,
+    /**
+     * Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+     */
+    environment?: string,
+  }): CancelablePromise<StoredWorkflowResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations/{name}/enabled',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/enabled',
       path: {
         'slug': slug,
         'name': name,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -1148,14 +1251,17 @@ export class WorkflowsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
@@ -1189,7 +1295,7 @@ export class WorkflowsService {
      */
     limit?: number,
   }): CancelablePromise<ListWorkflowScheduleOccurrencesResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/workflows/schedules/occurrences',
       path: {
@@ -1224,7 +1330,7 @@ export class WorkflowsService {
     slug: string,
     requestBody: WorkflowScheduleReplayRequest,
   }): CancelablePromise<WorkflowScheduleReplayResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/workflows/schedules/occurrences:replay-preview',
       path: {
@@ -1256,7 +1362,7 @@ export class WorkflowsService {
     slug: string,
     requestBody: WorkflowScheduleReplayRequest,
   }): CancelablePromise<WorkflowScheduleReplayResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/workflows/schedules/occurrences:replay',
       path: {
@@ -1293,7 +1399,7 @@ export class WorkflowsService {
      */
     slug: string,
   }): CancelablePromise<ListWorkflowSchedulesResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/workflows/schedules',
       path: {
@@ -1306,7 +1412,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1346,7 +1454,7 @@ export class WorkflowsService {
      */
     count?: number,
   }): CancelablePromise<WorkflowSchedulePreviewResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/workflows/schedules/{name}/preview',
       path: {
@@ -1363,11 +1471,13 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1389,6 +1499,7 @@ export class WorkflowsService {
   public static createWorkflowRun({
     slug,
     name,
+    environment,
     idempotencyKey,
     requestBody,
   }: {
@@ -1401,12 +1512,16 @@ export class WorkflowsService {
      */
     name: string,
     /**
+     * Project environment slug. Starts the run on that stage's live deployment with the stage's own stored workflows; omitted or production is production.
+     */
+    environment?: string,
+    /**
      * Stable caller key for retrying this run creation. Reuse only with the same workflow input.
      */
     idempotencyKey?: string,
     requestBody?: any,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/workflows/{name}/runs',
       path: {
@@ -1415,6 +1530,9 @@ export class WorkflowsService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -1428,7 +1546,62 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * Find a retained workflow run by its original pipeline-tool start key.
+   * Reads the existing workflow admission binding for this app and workflow.
+   * A successful response contains only the native run ID. This operation
+   * applies to non-tenant pipeline-tool starts while the run is retained.
+   *
+   * @returns WorkflowRunStartLookupResponse An accepted run for this key.
+   * @throws ApiError
+   */
+  public static lookupWorkflowRunStart({
+    slug,
+    name,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Workflow name used for the original start.
+     */
+    name: string,
+    /**
+     * The pipeline tool start receipt's original native idempotency key.
+     */
+    idempotencyKey: string,
+  }): CancelablePromise<WorkflowRunStartLookupResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/workflows/run-starts/{name}',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: workflow_run_not_found | app_not_found — no retained scoped start matches this key.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1472,7 +1645,7 @@ export class WorkflowsService {
     name: string,
     requestBody?: any,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/account/platform-tenants/{tenant_id}/apps/{slug}/workflows/{name}/runs',
       path: {
@@ -1492,7 +1665,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1532,7 +1707,7 @@ export class WorkflowsService {
     name: string,
     requestBody?: any,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/platform-tenant-self/apps/{slug}/workflows/{name}/runs',
       path: {
@@ -1550,7 +1725,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1605,7 +1782,7 @@ export class WorkflowsService {
      */
     offset?: number,
   }): CancelablePromise<ListWorkflowRunsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/platform-tenant-self/apps/{slug}/workflows/runs',
       path: {
@@ -1627,7 +1804,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1647,7 +1826,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/platform-tenant-self/workflows/runs/{id}',
       path: {
@@ -1660,7 +1839,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1680,7 +1861,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<ListWorkflowCallbacksResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/platform-tenant-self/workflows/runs/{id}/callbacks',
       path: {
@@ -1693,7 +1874,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1727,7 +1910,7 @@ export class WorkflowsService {
     callbackId: string,
     requestBody?: any,
   }): CancelablePromise<CompleteWorkflowCallbackResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/platform-tenant-self/workflows/runs/{id}/callbacks/{callback_id}',
       path: {
@@ -1746,7 +1929,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1773,7 +1958,7 @@ export class WorkflowsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<InjectWorkflowEventResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/platform-tenant-self/workflows/runs/{id}/events',
       path: {
@@ -1793,7 +1978,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1813,7 +2000,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/platform-tenant-self/workflows/runs/{id}/cancel',
       path: {
@@ -1826,7 +2013,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1853,7 +2042,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<WorkflowRunDiagnosticsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/platform-tenant-self/workflows/runs/{id}/diagnostics',
       path: {
@@ -1866,7 +2055,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1892,7 +2083,7 @@ export class WorkflowsService {
     id: string,
     requestBody: ResumeWorkflowRunRequest,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/platform-tenant-self/workflows/runs/{id}/resume',
       path: {
@@ -1911,7 +2102,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -1960,7 +2153,7 @@ export class WorkflowsService {
      */
     offset?: number,
   }): CancelablePromise<ListWorkflowRunsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/workflows/runs',
       path: {
@@ -1981,7 +2174,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2008,7 +2203,7 @@ export class WorkflowsService {
     slug: string,
     requestBody: WorkflowQueuedRunCancelRequest,
   }): CancelablePromise<WorkflowQueuedRunCancelResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/workflows/runs:cancel-preview',
       path: {
@@ -2024,7 +2219,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2052,7 +2249,7 @@ export class WorkflowsService {
     slug: string,
     requestBody: WorkflowQueuedRunCancelRequest,
   }): CancelablePromise<WorkflowQueuedRunCancelResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/workflows/runs:cancel-queued',
       path: {
@@ -2068,7 +2265,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2087,7 +2286,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/workflows/runs/{id}',
       path: {
@@ -2099,7 +2298,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2118,7 +2319,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<ListWorkflowStepsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/workflows/runs/{id}/steps',
       path: {
@@ -2130,7 +2331,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2154,7 +2357,7 @@ export class WorkflowsService {
      */
     step: string,
   }): CancelablePromise<ListWorkflowStepAttemptsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/workflows/runs/{id}/steps/{step}/attempts',
       path: {
@@ -2167,7 +2370,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2199,7 +2404,7 @@ export class WorkflowsService {
      */
     step: string,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/workflows/runs/{id}/steps/{step}/retry',
       path: {
@@ -2215,7 +2420,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2235,7 +2442,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<ListWorkflowCallbacksResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/workflows/runs/{id}/callbacks',
       path: {
@@ -2247,7 +2454,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2278,7 +2487,7 @@ export class WorkflowsService {
     callbackId: string,
     requestBody?: any,
   }): CancelablePromise<CompleteWorkflowCallbackResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/workflows/runs/{id}/callbacks/{callback_id}',
       path: {
@@ -2296,7 +2505,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2328,7 +2539,7 @@ export class WorkflowsService {
     callbackId: string,
     requestBody: CreateWorkflowCallbackWebhookBindingRequest,
   }): CancelablePromise<WorkflowCallbackWebhookBindingResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/workflows/runs/{id}/callbacks/{callback_id}/webhook-binding',
       path: {
@@ -2345,7 +2556,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2369,7 +2582,7 @@ export class WorkflowsService {
      */
     callbackId: string,
   }): CancelablePromise<WorkflowCallbackWebhookBindingResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/workflows/runs/{id}/callbacks/{callback_id}/webhook-binding',
       path: {
@@ -2382,7 +2595,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2407,7 +2622,7 @@ export class WorkflowsService {
      */
     callbackId: string,
   }): CancelablePromise<void> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/workflows/runs/{id}/callbacks/{callback_id}/webhook-binding',
       path: {
@@ -2420,7 +2635,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2447,7 +2664,7 @@ export class WorkflowsService {
      */
     idempotencyKey?: string,
   }): CancelablePromise<InjectWorkflowEventResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/workflows/runs/{id}/events',
       path: {
@@ -2466,7 +2683,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2492,7 +2711,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<WorkflowRunDiagnosticsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/workflows/runs/{id}/diagnostics',
       path: {
@@ -2505,7 +2724,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2535,7 +2756,7 @@ export class WorkflowsService {
     id: string,
     requestBody: ResumeWorkflowRunRequest,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/workflows/runs/{id}/resume',
       path: {
@@ -2554,7 +2775,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2573,7 +2796,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<ListWorkflowResumesResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/workflows/runs/{id}/resumes',
       path: {
@@ -2585,7 +2808,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2608,7 +2833,7 @@ export class WorkflowsService {
      */
     id: string,
   }): CancelablePromise<WorkflowRunResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/workflows/runs/{id}/cancel',
       path: {
@@ -2620,7 +2845,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2629,10 +2856,10 @@ export class WorkflowsService {
   /**
    * Discover named baseline heads and current retained evidence health.
    * Read-only coherent snapshot, sorted by baseline name and bounded by the 20-name quota. Requires app read scope. Never runs workflows, checks assertions, repairs evidence or promotes. Evidence availability and renewal readiness are separate observations, not CI gate verdicts: historical baseline targets and baseline age remain allowed by CI. Renewal evaluates original run age and the current target against each promoted policy.
-   * @returns ListAutomationLiveBaselinesResponse Current heads and current retained evidence observations; historical audit receipts remain immutable.
+   * @returns ListStoredWorkflowLiveBaselinesResponse Current heads and current retained evidence observations; historical audit receipts remain immutable.
    * @throws ApiError
    */
-  public static listAutomationLiveBaselines({
+  public static listStoredWorkflowLiveBaselines({
     slug,
     name,
   }: {
@@ -2641,13 +2868,13 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose baseline catalog is being listed.
+     * Stored workflow whose baseline catalog is being listed.
      */
     name: string,
-  }): CancelablePromise<ListAutomationLiveBaselinesResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<ListStoredWorkflowLiveBaselinesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-baselines',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-baselines',
       path: {
         'slug': slug,
         'name': name,
@@ -2657,24 +2884,26 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
-   * Read the current named automation baseline promotion receipt.
+   * Read the current named stored workflow baseline promotion receipt.
    * Read-only; requires app read scope. Records the exact suite, revision, actor, promotion time and reviewed coverage/age policy.
-   * @returns AutomationLiveBaseline Current immutable promotion receipt; inspect retained evidence separately for current validity.
+   * @returns StoredWorkflowLiveBaseline Current immutable promotion receipt; inspect retained evidence separately for current validity.
    * @throws ApiError
    */
-  public static getAutomationLiveBaseline({
+  public static getStoredWorkflowLiveBaseline({
     slug,
     name,
     baseline,
@@ -2684,17 +2913,17 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose current baseline receipt is being read.
+     * Stored workflow whose current baseline receipt is being read.
      */
     name: string,
     /**
      * Baseline name whose current promotion receipt is requested.
      */
     baseline: string,
-  }): CancelablePromise<AutomationLiveBaseline> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowLiveBaseline> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-baselines/{baseline}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}',
       path: {
         'slug': slug,
         'name': name,
@@ -2705,25 +2934,27 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         410: `This baseline name is permanently retired; its retirement audit remains available from history.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
     });
   }
   /**
-   * Read the last 100 promotions for a named automation baseline.
-   * Newest revision first. History is immutable until bounded retention or automation deletion. Requires app read scope.
-   * @returns AutomationLiveBaselineHistory Bounded immutable promotion history, including the permanent retirement receipt when present.
+   * Read the last 100 promotions for a named stored workflow baseline.
+   * Newest revision first. History is immutable until bounded retention or stored workflow deletion. Requires app read scope.
+   * @returns StoredWorkflowLiveBaselineHistory Bounded immutable promotion history, including the permanent retirement receipt when present.
    * @throws ApiError
    */
-  public static getAutomationLiveBaselineHistory({
+  public static getStoredWorkflowLiveBaselineHistory({
     slug,
     name,
     baseline,
@@ -2733,17 +2964,17 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose baseline audit history is being read.
+     * Stored workflow whose baseline audit history is being read.
      */
     name: string,
     /**
      * Baseline name whose immutable promotion and retirement history is requested.
      */
     baseline: string,
-  }): CancelablePromise<AutomationLiveBaselineHistory> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowLiveBaselineHistory> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-baselines/{baseline}/history',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}/history',
       path: {
         'slug': slug,
         'name': name,
@@ -2754,12 +2985,14 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2767,11 +3000,11 @@ export class WorkflowsService {
   }
   /**
    * Deliberately promote passing retained evidence to a named baseline.
-   * Requires deploy write scope. Atomically checks the explicit current target and version 2 required-case/evidence-age policy, compares expected_revision, appends an attributed receipt and changes the head. expected_revision 0 creates. An identical retained promotion ID replays its original receipt without moving the head or rechecking. Never executes or checks assertions. At most 20 active and 100 lifetime names per automation, with 100 receipts per name; active current suite groups are pinned within the existing suite limit, while linked run retention still applies. Retired names cannot be reused; original promotion retries return historical receipts without reactivation.
-   * @returns AutomationLiveBaseline Attributed promotion receipt for this request, replayed unchanged on an identical retained retry.
+   * Requires deploy write scope. Atomically checks the explicit current target and version 2 required-case/evidence-age policy, compares expected_revision, appends an attributed receipt and changes the head. expected_revision 0 creates. An identical retained promotion ID replays its original receipt without moving the head or rechecking. Never executes or checks assertions. At most 20 active and 100 lifetime names per stored workflow, with 100 receipts per name; active current suite groups are pinned within the existing suite limit, while linked run retention still applies. Retired names cannot be reused; original promotion retries return historical receipts without reactivation.
+   * @returns StoredWorkflowLiveBaseline Attributed promotion receipt for this request, replayed unchanged on an identical retained retry.
    * @throws ApiError
    */
-  public static promoteAutomationLiveBaseline({
+  public static promoteStoredWorkflowLiveBaseline({
     slug,
     name,
     baseline,
@@ -2783,22 +3016,22 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose passing suite is being promoted.
+     * Stored workflow whose passing suite is being promoted.
      */
     name: string,
     /**
-     * Release track to promote within this automation; execution routing is unchanged.
+     * Release track to promote within this stored workflow; execution routing is unchanged.
      */
     baseline: string,
     /**
      * Stable caller-selected UUID. Retry uncertain requests only with the original ID and identical semantic request.
      */
     promotionId: string,
-    requestBody: PromoteAutomationLiveBaselineRequest,
-  }): CancelablePromise<AutomationLiveBaseline> {
-    return __request(OpenAPI, {
+    requestBody: PromoteStoredWorkflowLiveBaselineRequest,
+  }): CancelablePromise<StoredWorkflowLiveBaseline> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations/{name}/live-baselines/{baseline}/promotions/{promotion_id}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}/promotions/{promotion_id}',
       path: {
         'slug': slug,
         'name': name,
@@ -2812,13 +3045,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         410: `Promotion cannot reuse a retired baseline name. Choose a different active name explicitly.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2826,11 +3061,11 @@ export class WorkflowsService {
   }
   /**
    * Permanently retire a named baseline and release its evidence pin.
-   * Requires deploy write scope and verified email. Atomically compares the positive expected revision and records the authenticated actor. Retirement permanently reserves the name, frees an active-name slot and releases its suite pin for normal retention; no evidence is immediately deleted. Promotion history remains available. Exact retries return the original retirement receipt. Old promotion retries never reactivate the name. At most 20 active and 100 lifetime names per automation.
-   * @returns AutomationLiveBaselineRetirement Attributed immutable retirement receipt.
+   * Requires deploy write scope and verified email. Atomically compares the positive expected revision and records the authenticated actor. Retirement permanently reserves the name, frees an active-name slot and releases its suite pin for normal retention; no evidence is immediately deleted. Promotion history remains available. Exact retries return the original retirement receipt. Old promotion retries never reactivate the name. At most 20 active and 100 lifetime names per stored workflow.
+   * @returns StoredWorkflowLiveBaselineRetirement Attributed immutable retirement receipt.
    * @throws ApiError
    */
-  public static retireAutomationLiveBaseline({
+  public static retireStoredWorkflowLiveBaseline({
     slug,
     name,
     baseline,
@@ -2842,22 +3077,22 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose named baseline is being retired.
+     * Stored workflow whose named baseline is being retired.
      */
     name: string,
     /**
-     * Baseline name to retire permanently within this automation.
+     * Baseline name to retire permanently within this stored workflow.
      */
     baseline: string,
     /**
      * Stable caller-selected retirement UUID; preserve this ID and expected revision for uncertain retries.
      */
     retirementId: string,
-    requestBody: RetireAutomationLiveBaselineRequest,
-  }): CancelablePromise<AutomationLiveBaselineRetirement> {
-    return __request(OpenAPI, {
+    requestBody: RetireStoredWorkflowLiveBaselineRequest,
+  }): CancelablePromise<StoredWorkflowLiveBaselineRetirement> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations/{name}/live-baselines/{baseline}/retirements/{retirement_id}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-baselines/{baseline}/retirements/{retirement_id}',
       path: {
         'slug': slug,
         'name': name,
@@ -2871,13 +3106,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         410: `The requested baseline was previously retired by another retirement request. Read its audit history.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2886,10 +3123,10 @@ export class WorkflowsService {
   /**
    * Start a durable live suite with explicit real-action confirmation.
    * Creates an immutable ordered selection and admits its first case atomically with the saved run link. Retry this same suite ID and body after a lost response. A retained start replay only reads progress; it never advances later cases. New IDs must be UUIDv7 generated within the last ten minutes. Existing metadata-only suites cannot be taken over.
-   * @returns AutomationLiveSuite startAutomationLiveSuite returns the original suite identities and current server-derived observations.
+   * @returns StoredWorkflowLiveSuite startStoredWorkflowLiveSuite returns the original suite identities and current server-derived observations.
    * @throws ApiError
    */
-  public static startAutomationLiveSuite({
+  public static startStoredWorkflowLiveSuite({
     slug,
     name,
     suiteId,
@@ -2900,7 +3137,7 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Saved automation whose managed suite is being started.
+     * Saved stored workflow whose managed suite is being started.
      */
     name: string,
     /**
@@ -2910,11 +3147,11 @@ export class WorkflowsService {
     /**
      * Frozen target, saved-case names and real-action confirmation.
      */
-    requestBody: StartAutomationLiveSuiteRequest,
-  }): CancelablePromise<AutomationLiveSuite> {
-    return __request(OpenAPI, {
+    requestBody: StartStoredWorkflowLiveSuiteRequest,
+  }): CancelablePromise<StoredWorkflowLiveSuite> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/live-suites/{suite_id}/start',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}/start',
       path: {
         'slug': slug,
         'name': name,
@@ -2927,12 +3164,14 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2941,10 +3180,10 @@ export class WorkflowsService {
   /**
    * Check retained results and admit at most one next case of a managed suite.
    * Requires explicit real-action confirmation on every call. Checks earlier original run IDs and stops on failed, unavailable, outdated or nonterminal results. The next admission and its immutable link commit together. Never recreates missing suites, replaces runs, resumes workflows or cancels them. Repeat while pending to observe execution; reopening history is read-only.
-   * @returns AutomationLiveSuite advanceAutomationLiveSuite returns the original suite identities and current server-derived observations.
+   * @returns StoredWorkflowLiveSuite advanceStoredWorkflowLiveSuite returns the original suite identities and current server-derived observations.
    * @throws ApiError
    */
-  public static advanceAutomationLiveSuite({
+  public static advanceStoredWorkflowLiveSuite({
     slug,
     name,
     suiteId,
@@ -2955,7 +3194,7 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Saved automation whose managed suite is being continued.
+     * Saved stored workflow whose managed suite is being continued.
      */
     name: string,
     /**
@@ -2965,11 +3204,11 @@ export class WorkflowsService {
     /**
      * Explicit authorization to check and continue the original suite.
      */
-    requestBody: AdvanceAutomationLiveSuiteRequest,
-  }): CancelablePromise<AutomationLiveSuite> {
-    return __request(OpenAPI, {
+    requestBody: AdvanceStoredWorkflowLiveSuiteRequest,
+  }): CancelablePromise<StoredWorkflowLiveSuite> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/live-suites/{suite_id}/advance',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}/advance',
       path: {
         'slug': slug,
         'name': name,
@@ -2982,12 +3221,14 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -2995,10 +3236,10 @@ export class WorkflowsService {
   }
   /**
    * List recent shared suite identities without executing or checking workflows.
-   * @returns ListAutomationLiveSuitesResponse listAutomationLiveSuites returns safe retained suite metadata and server-derived observations.
+   * @returns ListStoredWorkflowLiveSuitesResponse listStoredWorkflowLiveSuites returns safe retained suite metadata and server-derived observations.
    * @throws ApiError
    */
-  public static listAutomationLiveSuites({
+  public static listStoredWorkflowLiveSuites({
     slug,
     name,
   }: {
@@ -3007,13 +3248,13 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Saved automation whose shared verification suites are accessed.
+     * Saved stored workflow whose shared verification suites are accessed.
      */
     name: string,
-  }): CancelablePromise<ListAutomationLiveSuitesResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<ListStoredWorkflowLiveSuitesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-suites',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-suites',
       path: {
         'slug': slug,
         'name': name,
@@ -3023,12 +3264,14 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -3037,10 +3280,10 @@ export class WorkflowsService {
   /**
    * Compare recorded results in one read-only snapshot without executing or checking runs.
    * Cases match by name and require equal frozen definition/input/assertion hashes for regression or recovery classification. Historical target drift alone does not invalidate a report. Pending, missing, unchecked and stale reports are unknown. Added and removed refer to the suite selection. No release approval or CI gate is implied.
-   * @returns AutomationLiveSuiteComparison Safe comparison of retained evidence, ordered by candidate cases followed by removed baseline cases.
+   * @returns StoredWorkflowLiveSuiteComparison Safe comparison of retained evidence, ordered by candidate cases followed by removed baseline cases.
    * @throws ApiError
    */
-  public static compareAutomationLiveSuites({
+  public static compareStoredWorkflowLiveSuites({
     slug,
     name,
     suiteId,
@@ -3051,7 +3294,7 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation owning both retained suites.
+     * Stored workflow owning both retained suites.
      */
     name: string,
     /**
@@ -3059,13 +3302,13 @@ export class WorkflowsService {
      */
     suiteId: string,
     /**
-     * Baseline suite UUID within the same app and automation.
+     * Baseline suite UUID within the same app and stored workflow.
      */
     baselineId: string,
-  }): CancelablePromise<AutomationLiveSuiteComparison> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowLiveSuiteComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-suites/{suite_id}/compare/{baseline_id}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}/compare/{baseline_id}',
       path: {
         'slug': slug,
         'name': name,
@@ -3079,7 +3322,9 @@ export class WorkflowsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -3087,10 +3332,10 @@ export class WorkflowsService {
   }
   /**
    * Read current retained suite results in a consistent database snapshot.
-   * @returns AutomationLiveSuite getAutomationLiveSuite returns safe retained suite metadata and server-derived observations.
+   * @returns StoredWorkflowLiveSuite getStoredWorkflowLiveSuite returns safe retained suite metadata and server-derived observations.
    * @throws ApiError
    */
-  public static getAutomationLiveSuite({
+  public static getStoredWorkflowLiveSuite({
     slug,
     name,
     suiteId,
@@ -3100,17 +3345,17 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation owning the retained shared suite record.
+     * Stored workflow owning the retained shared suite record.
      */
     name: string,
     /**
      * Stable caller-selected suite UUID. Retry the same immutable selection and ID to attach progress.
      */
     suiteId: string,
-  }): CancelablePromise<AutomationLiveSuite> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowLiveSuite> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-suites/{suite_id}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}',
       path: {
         'slug': slug,
         'name': name,
@@ -3121,12 +3366,14 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -3134,10 +3381,10 @@ export class WorkflowsService {
   }
   /**
    * Save a frozen suite selection and monotonically attach existing run IDs; never execute workflows.
-   * @returns AutomationLiveSuite saveAutomationLiveSuite returns safe retained suite metadata and server-derived observations.
+   * @returns StoredWorkflowLiveSuite saveStoredWorkflowLiveSuite returns safe retained suite metadata and server-derived observations.
    * @throws ApiError
    */
-  public static saveAutomationLiveSuite({
+  public static saveStoredWorkflowLiveSuite({
     slug,
     name,
     suiteId,
@@ -3148,7 +3395,7 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation owning the retained shared suite record.
+     * Stored workflow owning the retained shared suite record.
      */
     name: string,
     /**
@@ -3158,11 +3405,11 @@ export class WorkflowsService {
     /**
      * The frozen selection and existing run links to retain. No execution or verdict fields are accepted. Managed execution records cannot be modified here.
      */
-    requestBody: SaveAutomationLiveSuiteRequest,
-  }): CancelablePromise<AutomationLiveSuite> {
-    return __request(OpenAPI, {
+    requestBody: SaveStoredWorkflowLiveSuiteRequest,
+  }): CancelablePromise<StoredWorkflowLiveSuite> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
-      url: '/v1/apps/{slug}/automations/{name}/live-suites/{suite_id}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-suites/{suite_id}',
       path: {
         'slug': slug,
         'name': name,
@@ -3175,12 +3422,14 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -3188,10 +3437,10 @@ export class WorkflowsService {
   }
   /**
    * List recent live verifications and the current published deployment target.
-   * @returns ListAutomationLiveVerificationsResponse listAutomationLiveVerifications returns safe verification identities and observations.
+   * @returns ListStoredWorkflowLiveVerificationsResponse listStoredWorkflowLiveVerifications returns safe verification identities and observations.
    * @throws ApiError
    */
-  public static listAutomationLiveVerifications({
+  public static listStoredWorkflowLiveVerifications({
     slug,
     name,
   }: {
@@ -3200,13 +3449,13 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose recent live verification history is requested.
+     * Stored workflow whose recent live verification history is requested.
      */
     name: string,
-  }): CancelablePromise<ListAutomationLiveVerificationsResponse> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<ListStoredWorkflowLiveVerificationsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-verifications',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-verifications',
       path: {
         'slug': slug,
         'name': name,
@@ -3216,13 +3465,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -3230,10 +3481,10 @@ export class WorkflowsService {
   }
   /**
    * Explicitly execute one saved case input with atomic target fences and idempotency.
-   * @returns AutomationLiveVerification startAutomationLiveVerification returns safe verification identities and observations.
+   * @returns StoredWorkflowLiveVerification startStoredWorkflowLiveVerification returns safe verification identities and observations.
    * @throws ApiError
    */
-  public static startAutomationLiveVerification({
+  public static startStoredWorkflowLiveVerification({
     slug,
     name,
     idempotencyKey,
@@ -3244,18 +3495,18 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose recent live verification history is requested.
+     * Stored workflow whose recent live verification history is requested.
      */
     name: string,
     /**
      * Stable request key; retry the same key and body to recover the original run.
      */
     idempotencyKey: string,
-    requestBody: StartAutomationLiveVerificationRequest,
-  }): CancelablePromise<AutomationLiveVerification> {
-    return __request(OpenAPI, {
+    requestBody: StartStoredWorkflowLiveVerificationRequest,
+  }): CancelablePromise<StoredWorkflowLiveVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/live-verifications',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-verifications',
       path: {
         'slug': slug,
         'name': name,
@@ -3270,13 +3521,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -3284,10 +3537,10 @@ export class WorkflowsService {
   }
   /**
    * Read one verification without starting a run or evaluating live assertions.
-   * @returns AutomationLiveVerification getAutomationLiveVerification returns safe verification identities and observations.
+   * @returns StoredWorkflowLiveVerification getStoredWorkflowLiveVerification returns safe verification identities and observations.
    * @throws ApiError
    */
-  public static getAutomationLiveVerification({
+  public static getStoredWorkflowLiveVerification({
     slug,
     name,
     runId,
@@ -3297,17 +3550,17 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation containing the retained live verification to read.
+     * Stored workflow containing the retained live verification to read.
      */
     name: string,
     /**
      * Specific workflow run whose live provenance is requested.
      */
     runId: string,
-  }): CancelablePromise<AutomationLiveVerification> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowLiveVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/automations/{name}/live-verifications/{run_id}',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-verifications/{run_id}',
       path: {
         'slug': slug,
         'name': name,
@@ -3318,13 +3571,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },
@@ -3332,10 +3587,10 @@ export class WorkflowsService {
   }
   /**
    * Check terminal run outcomes against frozen live assertions and retain a safe summary.
-   * @returns AutomationLiveVerification checkAutomationLiveVerification returns safe verification identities and observations.
+   * @returns StoredWorkflowLiveVerification checkStoredWorkflowLiveVerification returns safe verification identities and observations.
    * @throws ApiError
    */
-  public static checkAutomationLiveVerification({
+  public static checkStoredWorkflowLiveVerification({
     slug,
     name,
     runId,
@@ -3345,17 +3600,17 @@ export class WorkflowsService {
      */
     slug: string,
     /**
-     * Automation whose frozen live assertions will be checked.
+     * Stored workflow whose frozen live assertions will be checked.
      */
     name: string,
     /**
      * Retained live run whose terminal outcomes will be evaluated.
      */
     runId: string,
-  }): CancelablePromise<AutomationLiveVerification> {
-    return __request(OpenAPI, {
+  }): CancelablePromise<StoredWorkflowLiveVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
-      url: '/v1/apps/{slug}/automations/{name}/live-verifications/{run_id}/check',
+      url: '/v1/apps/{slug}/workflows/stored/{name}/live-verifications/{run_id}/check',
       path: {
         'slug': slug,
         'name': name,
@@ -3366,13 +3621,15 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: automation_version_conflict | automation_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
+        409: `code: stored_workflow_version_conflict | stored_workflow_ownership_conflict — reload a stale revision or explicitly confirm transfer of YAML ownership.`,
         413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
-        422: `code: automation_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
+        422: `code: stored_workflow_invalid | validation_failed — the definition, revision, or request fields are invalid.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
       },

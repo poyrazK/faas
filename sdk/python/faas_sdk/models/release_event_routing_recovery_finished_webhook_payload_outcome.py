@@ -1,13 +1,7 @@
 from typing import Literal
 
 ReleaseEventRoutingRecoveryFinishedWebhookPayloadOutcome = Literal[
-    "cancelled",
-    "dead_lettered",
-    "expired",
-    "failed",
-    "filtered",
-    "succeeded",
-    "superseded",
+    "cancelled", "dead_lettered", "expired", "failed", "filtered", "succeeded", "superseded"
 ]
 
 RELEASE_EVENT_ROUTING_RECOVERY_FINISHED_WEBHOOK_PAYLOAD_OUTCOME_VALUES: set[

@@ -4,17 +4,22 @@
 package neon
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/onebox-faas/faas/pkg/dependencytrace"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/neond"
 )
 
 const (
@@ -40,16 +45,27 @@ type classProfile struct {
 	maximumCU float64
 }
 
+// profiles are the ranges the adapter provisions.
 var profiles = map[managedpostgres.ServiceClass]classProfile{
 	managedpostgres.ClassDevelopment: {minimumCU: 0.25, maximumCU: 1},
 	managedpostgres.ClassBurstable:   {minimumCU: 0.25, maximumCU: 2},
-	managedpostgres.ClassProduction:  {minimumCU: 1, maximumCU: 4},
+	managedpostgres.ClassProduction:  {minimumCU: 0.5, maximumCU: 4},
+}
+
+// acceptedProfiles are further ranges that read as their class without
+// being provisioned. Production moved from 1–4 to 0.5–4 CU in two releases
+// (ADR-20261124221402); 1–4 stays here for the endpoints created before, which
+// nothing resizes until their database changes class.
+var acceptedProfiles = map[managedpostgres.ServiceClass]classProfile{
+	managedpostgres.ClassProduction: {minimumCU: 1, maximumCU: 4},
 }
 
 // Provider is a Neon-backed implementation of managedpostgres.Provider.
 // Project IDs and endpoint hosts are treated as opaque/sensitive outside the
 // adapter and are never included in returned errors.
 type Provider struct {
+	// idleTailPageSize overrides operationsPageSize in tests.
+	idleTailPageSize       int
 	baseURL                *url.URL
 	httpClient             *http.Client
 	apiKey                 string
@@ -61,6 +77,7 @@ type Provider struct {
 	maxRestoreWindow       int64
 	dataAPIEnabled         bool
 	authEnabled            bool
+	sessionEnabled         bool
 	credentialPollInterval time.Duration
 	roles                  credentialRoleManager
 	liveLogins             liveLoginManager
@@ -69,6 +86,12 @@ type Provider struct {
 	cooldown               requestCooldown
 	pacer                  requestPacer
 	backgroundInterval     time.Duration
+	// broker, when set, forwards every Neon call to neond, which holds the
+	// key (ADR-20261112160000); apiKey is then empty.
+	broker brokerForwarder
+	// suspendTimeout is the registry's scale-to-zero suspend timeout
+	// (managedpostgres.SuspendTimeoutSetter); 0 is the default.
+	suspendTimeout atomic.Int64
 }
 
 // New constructs the production Neon driver from a provider-neutral backend
@@ -78,12 +101,22 @@ func New(config managedpostgres.BackendConfig, getenv func(string) string) (mana
 	if getenv == nil || !validOrganizationID.MatchString(config.Namespace) {
 		return nil, errors.New("neon: invalid organization configuration")
 	}
-	if len(config.SecretEnv) != 1 || config.SecretEnv[apiKeySecret] == "" {
-		return nil, errors.New("neon: api-key secret mapping is required")
+	// With neond configured the backend holds no Neon key: neond does
+	// (ADR-20261112160000). A key left beside the broker is refused, so a
+	// cut-over that forgot to remove it fails loudly instead of leaving the
+	// key in apid's environment.
+	brokerTarget := os.Getenv(neond.BrokerEnv)
+	apiKey := ""
+	if name := config.SecretEnv[apiKeySecret]; brokerTarget != "" && name != "" && getenv(name) != "" {
+		return nil, fmt.Errorf("neon: %s holds a Neon key while %s sends Neon calls through neond; remove the key from apid's environment (docs/runbooks/FaasNeond.md)", name, neond.BrokerEnv)
 	}
-	apiKey := getenv(config.SecretEnv[apiKeySecret])
-	if apiKey == "" {
-		return nil, errors.New("neon: configured API credential is unavailable")
+	if brokerTarget == "" {
+		if len(config.SecretEnv) != 1 || config.SecretEnv[apiKeySecret] == "" {
+			return nil, errors.New("neon: api-key secret mapping is required")
+		}
+		if apiKey = getenv(config.SecretEnv[apiKeySecret]); apiKey == "" {
+			return nil, errors.New("neon: configured API credential is unavailable")
+		}
 	}
 	parsed, err := parseSettings(config.Settings)
 	if err != nil {
@@ -100,8 +133,16 @@ func New(config managedpostgres.BackendConfig, getenv func(string) string) (mana
 		},
 	}
 	p := newProvider(config.Region, config.Namespace, apiKey, baseURL, client, parsed)
+	if brokerTarget != "" {
+		broker, err := neond.Dial(context.Background(), brokerTarget)
+		if err != nil {
+			return nil, fmt.Errorf("neon: %w", err)
+		}
+		p.broker = broker
+	}
 	p.dataAPIEnabled = config.DataAPIEnabled
 	p.authEnabled = config.AuthEnabled
+	p.sessionEnabled = config.SessionEnabled
 	return p, nil
 }
 

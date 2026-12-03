@@ -134,13 +134,13 @@ func TestReleasedByDefaultIgnoresAccountRules(t *testing.T) {
 	if d.ReleasedByDefault("queues") || !d.ReleasedByDefault("github-deploys") || d.ReleasedByDefault(id) {
 		t.Fatal("released by default means kill switch and default on, for the capability and its ancestors")
 	}
-	if !load(t, nil).ReleasedByDefault("crons") || load(t, nil).ReleasedByDefault("realtime") {
+	if !load(t, nil).ReleasedByDefault("crons") || load(t, nil).ReleasedByDefault("queues") {
 		t.Fatal("without a snapshot, tier defaults decide")
 	}
 }
 
 func TestEveryAccountRequiresAllAncestorsWithoutNarrowingRules(t *testing.T) {
-	if !load(t, nil).EveryAccount("workflows") || load(t, nil).EveryAccount("automations") {
+	if !load(t, nil).EveryAccount("workflows") || load(t, nil).EveryAccount("gregale-commit") {
 		t.Fatal("tier defaults should decide when no flag is configured")
 	}
 	id, parent := child(t)
@@ -202,5 +202,24 @@ func TestEnabledByRuleCountsOnlyARuleOrOptIn(t *testing.T) {
 	var nilDecider *capflags.Decider
 	if nilDecider.EnabledByRule("managed-postgres", platformflags.Subject{AccountID: "acct-1"}) {
 		t.Error("a nil decider names no account")
+	}
+}
+
+// interactive-app-sessions inherits app-tasks' flag: an account the app_tasks
+// rule admits gets it with no rule of its own, and nobody else does.
+func TestInheritingSubFeatureHasNoFlagAndFollowsItsParent(t *testing.T) {
+	if _, ok := platformflags.CapabilityFlag("interactive-app-sessions"); ok {
+		t.Fatal("interactive-app-sessions must not have a flag of its own")
+	}
+	on := true
+	set := platformflags.NewSet(map[string]platformflags.Definition{
+		flagKey(t, "app-tasks"): {Enabled: true, Rules: []platformflags.Rule{{ID: "beta", Accounts: []string{"acct-1"}, Value: &on}}},
+	})
+	d := load(t, set)
+	if !d.Enabled("interactive-app-sessions", platformflags.Subject{AccountID: "acct-1"}) {
+		t.Error("an account app_tasks admits must get interactive-app-sessions")
+	}
+	if d.Enabled("interactive-app-sessions", platformflags.Subject{AccountID: "acct-2"}) {
+		t.Error("an account app_tasks does not admit must not get interactive-app-sessions")
 	}
 }

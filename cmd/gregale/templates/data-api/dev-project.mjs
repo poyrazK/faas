@@ -1,6 +1,6 @@
-import { open, stat, realpath } from 'node:fs/promises'
+import { open, stat, lstat, readdir, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { resolve, relative, isAbsolute, sep } from 'node:path'
+import { resolve, relative, isAbsolute, sep, dirname, basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { requestStore } from './dev-requests.mjs'
 import { collectionScenarios, replayRequest } from './request-replay.mjs'
@@ -9,6 +9,30 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 const fields = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key))
 const identifier = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 const reserved = new Set(['sub', 'iss', 'aud', 'exp', 'iat', 'nbf', 'jti', 'role', 'gregale_read_only', '__proto__', 'constructor', 'prototype'])
+
+export async function protectMigrationOutput(migrations, output) {
+  const within = (root, path) => { const part = relative(root, path); return part === '' || part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part) }
+  const canonical = async path => {
+    try { return await realpath(path) }
+    catch (error) { if (error.code !== 'ENOENT') throw error; return join(await canonical(dirname(path)), basename(path)) }
+  }
+  const root = await realpath(migrations), destination = await canonical(resolve(output))
+  if (within(resolve(migrations), resolve(output)) || within(root, destination)) throw new Error('Types output must not replace a migration.')
+  const info = await lstat(output).catch(error => { if (error.code !== 'ENOENT') throw error; return null })
+  if (!info) return
+  if (!info.isFile()) throw new Error('Types output must be a regular file.')
+  const visit = async directory => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) await visit(path)
+      else {
+        const source = await stat(path)
+        if (source.dev === info.dev && source.ino === info.ino) throw new Error('Types output must not alias a migration.')
+      }
+    }
+  }
+  await visit(root)
+}
 
 export async function readLocalFile(path, limit = 65536) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -46,7 +70,7 @@ export async function loadDevProject(options) {
     legacy = true
     config = { version: 1, identities: { alice: { subject: 'alice' }, bob: { subject: 'bob' } } }
   }
-  if (!fields(config, ['version', 'migrations', 'output', 'identities', 'verify', 'seed', 'check', 'public_read', 'public_rpc', 'allow_without_rls']) || config.version !== 1) throw new Error('Use a version 1 development config with known fields.')
+  if (!fields(config, ['version', 'migrations', 'output', 'numeric_mode', 'identities', 'verify', 'seed', 'check', 'public_read', 'public_rpc', 'allow_without_rls']) || config.version !== 1) throw new Error('Use a version 1 development config with known fields.')
   if (!object(config.identities) || Object.keys(config.identities).length < 2 || Object.keys(config.identities).length > 100) throw new Error('Configure two to 100 local test identities.')
   const identities = Object.fromEntries(Object.entries(config.identities).map(([name, value]) => {
     if (!identifier.test(name) || reserved.has(name) || !fields(value, ['subject', 'claims', 'read_only']) || (value.read_only !== undefined && typeof value.read_only !== 'boolean') || typeof value.subject !== 'string' || !value.subject || value.subject.length > 256 || (value.claims !== undefined && (!object(value.claims) || Object.keys(value.claims).some(key => reserved.has(key))))) throw new Error('Use named identities with subjects and non-reserved custom claims.')
@@ -60,14 +84,20 @@ export async function loadDevProject(options) {
     if (!fields(config.verify, ['collection', 'scenarios']) || !Array.isArray(config.verify.scenarios) || !config.verify.scenarios.length || new Set(config.verify.scenarios).size !== config.verify.scenarios.length || config.verify.scenarios.some(name => typeof name !== 'string' || !identifier.test(name))) throw new Error('Configure required verification scenarios.')
     verification = { collection: await projectPath(base, config.verify.collection), scenarios: config.verify.scenarios }
   }
+  const modes = ['number', 'lossless', 'exact']
+  if (config.numeric_mode !== undefined && !modes.includes(config.numeric_mode)) throw new Error('Use number, lossless or exact for numeric_mode.')
+  const numericMode = options.numeric_mode ?? config.numeric_mode ?? 'number'
+  if (!modes.includes(numericMode)) throw new Error('Use number, lossless or exact for numeric_mode.')
+  if (options.validators && numericMode !== 'number') throw new Error('Non-default numeric modes require types without validators.')
   const output = options.output_set || !config.output ? options.output : resolve(base, config.output)
+  await protectMigrationOutput(migrations, output)
   if (config.output !== undefined && (typeof config.output !== 'string' || !config.output || isAbsolute(config.output) || (relative(base, resolve(base, config.output)) === '..' || relative(base, resolve(base, config.output)).startsWith('..' + sep)))) throw new Error('Use a project-relative types output.')
   const seed = config.seed === undefined ? null : await projectPath(base, config.seed)
   const seedSQL = seed ? await readLocalFile(seed, 1048576) : null
   const check = config.check ?? { directory: 'client', commands: [['npm', 'run', 'typecheck'], ['npm', 'test']] }
   if (!fields(check, ['directory', 'commands']) || typeof check.directory !== 'string' || !check.directory || !Array.isArray(check.commands) || !check.commands.length || check.commands.length > 10 || check.commands.some(command => !Array.isArray(command) || !command.length || command.length > 100 || command.some(arg => typeof arg !== 'string' || !arg || arg.includes('\0')))) throw new Error('Use explicit argument arrays for client checks.')
   const checkDirectory = options.check ? await projectPath(base, check.directory, true) : resolve(base, check.directory)
-  const protectedPaths = [configPath, verification.collection, seed, options.baseline || resolve(base, '.gregale/data-api-contract.json'), options.replay, options.fixture, options.data_check].filter(Boolean)
+  const protectedPaths = [configPath, verification.collection, seed, options.baseline || resolve(base, '.gregale/data-api-contract.json'), options.replay, options.fixture, options.data_check, options.behavior_baseline, options.behavior_output, options.behavior_replays].filter(Boolean)
   let outputInfo
   try { outputInfo = await stat(output) } catch (error) { if (error.code !== 'ENOENT') throw error }
   for (const path of protectedPaths) {
@@ -75,11 +105,21 @@ export async function loadDevProject(options) {
     try { info = await stat(path) } catch (error) { if (error.code !== 'ENOENT') throw error }
     if (resolve(output) === resolve(path) || (outputInfo && info && outputInfo.dev === info.dev && outputInfo.ino === info.ino)) throw new Error('Types output must not replace configuration, seeds, requests or the baseline.')
   }
+  if (options.behavior_output) {
+    await protectMigrationOutput(migrations, options.behavior_output)
+    const destination = resolve(options.behavior_output), within = relative(migrations, destination)
+    if (within === '' || (within !== '..' && !within.startsWith('..' + sep) && !isAbsolute(within))) throw new Error('Behavior output must not replace a migration.')
+    const destinationInfo = await stat(destination).catch(error => { if (error.code !== 'ENOENT') throw error; return null })
+    for (const path of [...protectedPaths.filter(path => path !== options.behavior_output), output]) {
+      const info = await stat(path).catch(error => { if (error.code !== 'ENOENT') throw error; return null })
+      if (destination === resolve(path) || (destinationInfo && info && destinationInfo.dev === info.dev && destinationInfo.ino === info.ino)) throw new Error('Behavior output must differ from project inputs and types.')
+    }
+  }
   // Anonymous reads use the hosted allowlist format; runtimeConfig validates entries.
   if (config.public_read !== undefined && (!Array.isArray(config.public_read) || !config.public_read.length || config.public_read.some(name => typeof name !== 'string'))) throw new Error('Use public_read as a list of schema.relation names.')
   if (config.public_rpc !== undefined && (!Array.isArray(config.public_rpc) || !config.public_rpc.length || config.public_rpc.some(name => typeof name !== 'string'))) throw new Error('Use public_rpc as a list of schema.function names.')
   if (config.allow_without_rls !== undefined && (!Array.isArray(config.allow_without_rls) || !config.allow_without_rls.length || config.allow_without_rls.some(name => typeof name !== 'string'))) throw new Error('Use allow_without_rls as a list of schema.relation names.')
-  const project = { base, migrations, output, identities, verification, seedSQL, check: { directory: checkDirectory, commands: check.commands }, legacy, ...(config.public_read ? { publicRead: config.public_read.join(',') } : {}), ...(config.public_rpc ? { publicRpc: config.public_rpc.join(',') } : {}), ...(config.allow_without_rls ? { allowWithoutRls: config.allow_without_rls.join(',') } : {}) }
+  const project = { base, migrations, output, numericMode, identities, verification, seedSQL, check: { directory: checkDirectory, commands: check.commands }, legacy, ...(config.public_read ? { publicRead: config.public_read.join(',') } : {}), ...(config.public_rpc ? { publicRpc: config.public_rpc.join(',') } : {}), ...(config.allow_without_rls ? { allowWithoutRls: config.allow_without_rls.join(',') } : {}) }
   await verificationScenarios(project)
   return project
 }

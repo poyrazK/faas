@@ -3,6 +3,7 @@ package githubd
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"google.golang.org/grpc/codes"
@@ -40,6 +41,17 @@ func (s *RecoveryService) GetCIChangedFiles(ctx context.Context, account string,
 	return service.GetCIChangedFiles(ctx, account, installation, repository, base, head)
 }
 
+// StreamPublicSourceRef forwards the public-repository stream
+// (ADR-20261126164847). The gRPC server finds optional services by type
+// assertion, so the decorator must forward each one it should expose.
+func (s *RecoveryService) StreamPublicSourceRef(ctx context.Context, repoFullName, ref string, maxArchiveBytes int64) (io.ReadCloser, string, error) {
+	service, ok := s.Service.(githubdgrpc.PublicSourceRefService)
+	if !ok {
+		return nil, "", status.Error(codes.Unimplemented, "githubd: public source-ref streaming is not configured")
+	}
+	return service.StreamPublicSourceRef(ctx, repoFullName, ref, maxArchiveBytes)
+}
+
 // CheckRecoveryStore is the operator-facing subset of the Check Run outbox.
 type CheckRecoveryStore interface {
 	ListCheckUpdates(context.Context, string, int) ([]CheckUpdateRecord, error)
@@ -60,6 +72,13 @@ func NewRecoveryService(base githubdgrpc.Service, deliveries WebhookRecoveryStor
 		base = githubdgrpc.UnimplementedService{}
 	}
 	return &RecoveryService{Service: base, deliveries: deliveries, checks: checks}
+}
+
+func (s *RecoveryService) ListInstallableReposContext(ctx context.Context, accountID string, installationID int64) ([]githubdgrpc.Repo, error) {
+	if catalog, ok := s.Service.(githubdgrpc.RepositoryCatalogService); ok {
+		return catalog.ListInstallableReposContext(ctx, accountID, installationID)
+	}
+	return s.ListInstallableRepos(accountID, installationID)
 }
 
 func (s *RecoveryService) ListRecoveryQueueItems(ctx context.Context, status string, limit int) (githubdgrpc.RecoveryQueueItems, error) {
@@ -160,4 +179,14 @@ func (s *RecoveryService) GetAppActivity(ctx context.Context, accountID, appID s
 		})
 	}
 	return out, nil
+}
+
+func (s *RecoveryService) GetInstallationAccess(ctx context.Context, accountID string, installID int64) (githubdgrpc.InstallationAccess, error) {
+	service, ok := s.Service.(interface {
+		GetInstallationAccess(context.Context, string, int64) (githubdgrpc.InstallationAccess, error)
+	})
+	if !ok {
+		return githubdgrpc.InstallationAccess{}, status.Error(codes.Unimplemented, "GitHub verification unavailable")
+	}
+	return service.GetInstallationAccess(ctx, accountID, installID)
 }

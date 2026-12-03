@@ -111,7 +111,7 @@ func (m *MemStore) prepareCronActivationLocked(appID string, p DeploymentCronSta
 				}
 			}
 			accountCount := m.quotaSubjectCronsLocked(m.appBillingSubjectLocked(app.AccountID, appID))
-			if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), len(r.Desired), p); err != nil {
+			if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), r.Desired, p); err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
 		}
@@ -210,7 +210,7 @@ func (s *PgStore) prepareCronActivation(ctx context.Context, appID string, p Dep
 			if err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
-			if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), len(current), len(r.Desired), p); err != nil {
+			if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), len(current), r.Desired, p); err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
 		}
@@ -350,7 +350,7 @@ func (m *MemStore) ReconcileDeploymentCrons(_ context.Context) ([]CronActivation
 		m.recordCronOutcomeLocked(appID, a, a.Status, reason)
 		m.deploymentCronActivations[appID] = a
 	}
-	return changes, nil
+	return append(changes, m.reconcileEnvironmentCronsLocked()...), nil
 }
 func (s *PgStore) ReconcileDeploymentCrons(ctx context.Context) ([]CronActivationChange, error) {
 	ids, err := sqlc.New().ListReadyCronActivations(ctx, s.pool)
@@ -359,7 +359,12 @@ func (s *PgStore) ReconcileDeploymentCrons(ctx context.Context) ([]CronActivatio
 	}
 	changes := []CronActivationChange{}
 	for _, id := range ids {
-		change, err := s.reconcileDeploymentCron(ctx, id)
+		var change *CronActivationChange
+		err := s.retryAfterDetachingCronHistory(ctx, func() error {
+			var err error
+			change, err = s.reconcileDeploymentCron(ctx, id)
+			return err
+		})
 		if err != nil {
 			return changes, err
 		}
@@ -367,7 +372,8 @@ func (s *PgStore) ReconcileDeploymentCrons(ctx context.Context) ([]CronActivatio
 			changes = append(changes, *change)
 		}
 	}
-	return changes, nil
+	environments, err := s.reconcileEnvironmentDeploymentCrons(ctx)
+	return append(changes, environments...), err
 }
 func (s *PgStore) reconcileDeploymentCron(ctx context.Context, appID string) (*CronActivationChange, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -517,7 +523,7 @@ func (m *MemStore) activateDeploymentCronSetLocked(appID string, p DeploymentCro
 		}
 	}
 	accountCount := m.quotaSubjectCronsLocked(m.appBillingSubjectLocked(p.AccountID, appID))
-	if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), len(p.Request.Desired), p); err != nil {
+	if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), p.Request.Desired, p); err != nil {
 		return err
 	}
 	_, err := m.applyDeploymentCronStagingLocked(appID, p)

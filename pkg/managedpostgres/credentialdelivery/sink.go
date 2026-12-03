@@ -65,7 +65,7 @@ func (s *Sink) Put(ctx context.Context, binding managedpostgres.Binding, materia
 	if err := s.store.PutManagedPostgresSecret(ctx, state.AppSecret{
 		AccountID: binding.AccountID, AppID: binding.AppID, Scope: binding.Scope, Key: binding.EnvironmentKey,
 		Ciphertext: sealed.Ciphertext, Kid: sealed.Kid, ValueHash: sealed.ValueHash,
-		ManagedPostgresBindingID: binding.ID, ManagedPostgresAccess: string(binding.Access),
+		ManagedPostgresBindingID: binding.ID, ManagedPostgresDatabaseID: binding.DatabaseID, ManagedPostgresAccess: string(binding.Access),
 		ManagedCredentialRef: sealed.Ref, ManagedCredentialGeneration: binding.CredentialGeneration,
 	}); err != nil {
 		return "", normalizeCredentialSinkError(err)
@@ -82,7 +82,7 @@ func (s *Sink) PublishSealed(ctx context.Context, binding managedpostgres.Bindin
 	return normalizeCredentialSinkError(s.store.PutManagedPostgresSecret(ctx, state.AppSecret{
 		AccountID: binding.AccountID, AppID: binding.AppID, Scope: binding.Scope, Key: binding.EnvironmentKey,
 		Ciphertext: sealed.Ciphertext, Kid: sealed.Kid, ValueHash: sealed.ValueHash,
-		ManagedPostgresBindingID: binding.ID, ManagedPostgresAccess: string(binding.Access),
+		ManagedPostgresBindingID: binding.ID, ManagedPostgresDatabaseID: binding.DatabaseID, ManagedPostgresAccess: string(binding.Access),
 		ManagedCredentialRef: sealed.Ref, ManagedCredentialGeneration: binding.CredentialGeneration,
 	}))
 }
@@ -215,6 +215,14 @@ func ConnectionURL(access managedpostgres.CredentialAccess, material managedpost
 }
 
 func selectManagedPostgresEndpoint(access managedpostgres.CredentialAccess, endpoints []managedpostgres.Endpoint) (managedpostgres.Endpoint, bool) {
+	if access == managedpostgres.CredentialReplicaOnly {
+		for _, endpoint := range endpoints {
+			if endpoint.Role == managedpostgres.EndpointReplicaOnly {
+				return endpoint, true
+			}
+		}
+		return managedpostgres.Endpoint{}, false
+	}
 	if access == managedpostgres.CredentialReadOnly {
 		for _, endpoint := range endpoints {
 			if endpoint.Role == managedpostgres.EndpointReadOnly {
@@ -227,7 +235,8 @@ func selectManagedPostgresEndpoint(access managedpostgres.CredentialAccess, endp
 	}
 	// Auth logins depend on role session defaults and run GoTrue migrations,
 	// so like migration logins they must bypass the transaction pooler.
-	if access == managedpostgres.CredentialMigration || access == managedpostgres.CredentialAuth {
+	// Session logins exist to keep session features (ADR-20261109180000).
+	if access.DirectOnly() {
 		for _, endpoint := range endpoints {
 			if endpoint.Role == managedpostgres.EndpointDirect {
 				return endpoint, true

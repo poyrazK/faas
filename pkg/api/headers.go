@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/textproto"
 	"strings"
 	"unicode/utf8"
 )
@@ -23,6 +24,36 @@ const (
 	FlagSDKCapabilitiesHeader = "X-Faas-Flags-Capabilities"
 	// FlagSDKSubjectTargetingCapability advertises safe per-subject evaluation.
 	FlagSDKSubjectTargetingCapability = "subject-targeting-v1"
+	// FlagSDKAttributeTargetingCapability advertises rule attribute
+	// conditions (ADR 20261114150000 §2).
+	FlagSDKAttributeTargetingCapability = "attribute-targeting-v1"
+	// ClientCountryHeader and ClientUAFamilyHeader carry the gateway-verified
+	// request attributes Flags rules can target: the client's ISO 3166-1
+	// alpha-2 country and its request-analytics browser family. Omitted when
+	// unknown; clients cannot author them.
+	ClientCountryHeader  = "X-Faas-Client-Country"
+	ClientUAFamilyHeader = "X-Faas-Client-Ua-Family"
+	// FlagKillsHeader lists, comma-separated and sorted, the flags killed in
+	// the environment of the request's deployment. SDKs serve the
+	// application fallback for them before consulting their cached bundle
+	// (ADR 20261114150000 §3). Clients cannot author it.
+	FlagKillsHeader = "X-Faas-Flag-Kills"
+	// FlagCohortsHeader lists, comma-separated and sorted, the analytics
+	// cohorts of the request's deployment environment that contain the
+	// verified customer, or "-" for none. SDKs read it as the gregale.cohort
+	// attribute (ADR 20261119102741 §4). Clients cannot author it.
+	FlagCohortsHeader = "X-Faas-Flag-Cohorts"
+	// FlagSDKCohortCapability advertises an SDK that reads gregale.cohort.
+	FlagSDKCohortCapability = "cohort-targeting-v1"
+	// FlagSDKKillCapability advertises an SDK that understands killed flags;
+	// older SDKs get bundles without them, so they fall back as flag_missing.
+	FlagSDKKillCapability = "kill-v1"
+	// FlagSDKExperimentLayersCapability advertises an SDK that applies a
+	// rule experiment's layer slice and the environment holdout;
+	// FlagSDKSubjectExposuresCapability one that reports subject exposures
+	// (ADR 20261119173702).
+	FlagSDKExperimentLayersCapability = "experiment-layers-v1"
+	FlagSDKSubjectExposuresCapability = "subject-exposures-v1"
 	// TraceIDHeader carries the canonical W3C trace id for a request. Unlike
 	// RequestIDHeader, this value is always the 32-character lowercase OTel
 	// trace id when tracing is active.
@@ -38,6 +69,12 @@ const (
 	// from TenantIDHeader (the app's owning account). Empty for anonymous or
 	// unlinked requests; clients cannot author this claim.
 	PlatformTenantIDHeader = "X-Faas-Platform-Tenant-Id"
+	// EdgeJWTSubjectHeader and EdgeJWTIssuerHeader carry the caller a
+	// kind=jwt edge rule verified, on direct requests and on the async route
+	// invocations they enqueue (ADR-091 amendment 2026-11-04, round 11). Only
+	// the gateway authors them; a client's copies never reach the guest.
+	EdgeJWTSubjectHeader = "X-Faas-Edge-Jwt-Subject"
+	EdgeJWTIssuerHeader  = "X-Faas-Edge-Jwt-Issuer"
 	// InstanceIDHeader identifies the VM that handled the request.
 	InstanceIDHeader = "X-Faas-Instance-Id"
 	// NodeIDHeader identifies the compute node hosting the VM.
@@ -59,6 +96,11 @@ const (
 	// InvocationSourceHeader identifies the platform-authored source of a
 	// synthetic invocation; it must not be forwarded from customer requests.
 	InvocationSourceHeader = "X-Faas-Invocation-Source"
+	// InvocationCompletionHeader marks a send() completion delivery and names
+	// the invocation it reports on (ADR-20261112160000). Only the platform
+	// sets it: the public gateway drops a caller's copy, so a handler can
+	// trust it.
+	InvocationCompletionHeader = "X-Gregale-Invocation-Completion"
 	// Invocation attempt metadata is scheduler-authored and transient.
 	InvocationAttemptHeader          = "X-Faas-Invocation-Attempt"
 	InvocationReplayGenerationHeader = "X-Faas-Invocation-Replay-Generation"
@@ -105,7 +147,8 @@ const (
 	// RevisionHeader is an app-scoped, exact deployment pin for public API
 	// clients. It is only honored on apps with a revision pin window enabled.
 	// The edge also returns the selected immutable deployment ID under this
-	// name so clients can store and replay it across deploys.
+	// name so clients can store and replay it across deploys. API sandbox
+	// responses use it as evidence of which deployment served the request.
 	RevisionHeader = "X-Gregale-Revision"
 	// ReleaseHeader identifies an immutable project deployment graph.
 	ReleaseHeader = "X-Gregale-Release"
@@ -137,6 +180,17 @@ type PlatformIdentity struct {
 	DeploymentTag       string
 	DeploymentCreatedAt string
 	ImageDigest         string
+	// ClientCountry and ClientUAFamily are gateway-verified request
+	// attributes for Flags targeting (ADR 20261114150000 §2). They describe
+	// the public caller, so only public-ingress paths set them.
+	ClientCountry  string
+	ClientUAFamily string
+	// FlagKills is the sorted, comma-separated kill list of the target
+	// deployment's environment (ADR 20261114150000 §3).
+	FlagKills string
+	// FlagCohorts is the cohorts of the verified customer in the target
+	// deployment's environment (ADR 20261119102741 §4).
+	FlagCohorts string
 }
 
 // ApplyGuestHeaders clears any inbound platform claims and stamps the
@@ -148,26 +202,46 @@ func (i PlatformIdentity) ApplyGuestHeaders(h http.Header) {
 		return
 	}
 	ClearGuestIdentityHeaders(h)
-	set := func(name, value string) {
-		if value != "" {
-			h.Set(name, value)
+	stamps := [...]struct{ name, value string }{
+		{RequestIDHeader, i.RequestID},
+		{AppIDHeader, i.AppID},
+		{DeploymentIDHeader, i.DeploymentID},
+		{TenantIDHeader, i.TenantID},
+		{PlatformTenantIDHeader, i.PlatformTenantID},
+		{InstanceIDHeader, i.InstanceID},
+		{NodeIDHeader, i.NodeID},
+		{RegionHeader, i.Region},
+		{CommitSHAHeader, i.CommitSHA},
+		{DeploymentTagHeader, i.DeploymentTag},
+		{DeploymentCreatedAtHeader, i.DeploymentCreatedAt},
+		{ImageDigestHeader, i.ImageDigest},
+		{ClientCountryHeader, i.ClientCountry},
+		{ClientUAFamilyHeader, i.ClientUAFamily},
+		{FlagKillsHeader, i.FlagKills},
+		{FlagCohortsHeader, i.FlagCohorts},
+		{"X-Faas-App", i.AppID},
+		{"X-Faas-Instance", i.InstanceID},
+		{"X-Faas-Node", i.NodeID},
+	}
+	n := 0
+	for _, s := range stamps {
+		if s.value != "" {
+			n++
 		}
 	}
-	set(RequestIDHeader, i.RequestID)
-	set(AppIDHeader, i.AppID)
-	set(DeploymentIDHeader, i.DeploymentID)
-	set(TenantIDHeader, i.TenantID)
-	set(PlatformTenantIDHeader, i.PlatformTenantID)
-	set(InstanceIDHeader, i.InstanceID)
-	set(NodeIDHeader, i.NodeID)
-	set(RegionHeader, i.Region)
-	set(CommitSHAHeader, i.CommitSHA)
-	set(DeploymentTagHeader, i.DeploymentTag)
-	set(DeploymentCreatedAtHeader, i.DeploymentCreatedAt)
-	set(ImageDigestHeader, i.ImageDigest)
-	set("X-Faas-App", i.AppID)
-	set("X-Faas-Instance", i.InstanceID)
-	set("X-Faas-Node", i.NodeID)
+	// h.Set allocates a one-element slice per header; every request is
+	// stamped with most of these. One backing array serves them all, and each
+	// header gets its own capacity-1 window of it, so a later Add copies
+	// instead of writing into a neighbour (net/textproto's reader does the
+	// same). The result is exactly what h.Set would leave.
+	vals := make([]string, 0, n)
+	for _, s := range stamps {
+		if s.value == "" {
+			continue
+		}
+		vals = append(vals, s.value)
+		h[textproto.CanonicalMIMEHeaderKey(s.name)] = vals[len(vals)-1 : len(vals) : len(vals)]
+	}
 }
 
 // ClearGuestIdentityHeaders removes every reserved identity header before a
@@ -179,15 +253,23 @@ func ClearGuestIdentityHeaders(h http.Header) {
 		return
 	}
 	for name := range h {
-		if IsGuestIdentityHeader(name) {
-			h.Del(name)
+		// The exact-service selector is guest-authored on a managed service
+		// call, never inherited from a public client that an app might
+		// blindly forward, so it goes too.
+		if IsGuestIdentityHeader(name) || isServiceSelectorHeader(name) {
+			// Delete the key as stored. h.Del canonicalizes its argument, so
+			// a key stored in another case (a direct map write) would survive
+			// it and sit beside the canonical value stamped later.
+			delete(h, name)
 		}
 	}
-	// The exact-service selector is guest-authored on a managed service call,
-	// never inherited from a public client that an app might blindly forward.
-	for _, name := range []string{"X-Faas-App", "X-Faas-Instance", "X-Faas-Node", TargetDeploymentHeader} {
-		h.Del(name)
-	}
+}
+
+// isServiceSelectorHeader reports one of the exact-service selector headers,
+// in any case.
+func isServiceSelectorHeader(name string) bool {
+	return strings.EqualFold(name, "X-Faas-App") || strings.EqualFold(name, "X-Faas-Instance") ||
+		strings.EqualFold(name, "X-Faas-Node") || strings.EqualFold(name, TargetDeploymentHeader)
 }
 
 // IsGuestIdentityHeader reports whether a platform-authored identity header
@@ -246,21 +328,50 @@ func IsGuestIdentityHeader(name string) bool {
 	if IsReservedOperationHeader(name) {
 		return true
 	}
-	// Every name below starts x-; the gate spares other headers ToLower's copy.
+	// Every name in the set starts x-; the gate spares other headers the lookup.
 	if !HasLowerPrefix(name, "x-") {
 		return false
 	}
-	switch strings.ToLower(name) {
-	case "x-faas-request-id", "x-faas-app-id", "x-faas-deployment-id",
-		"x-faas-tenant-id", "x-faas-platform-tenant-id", "x-faas-instance-id", "x-faas-node-id",
-		"x-faas-region", "x-faas-commit-sha", "x-faas-deployment-tag",
-		"x-faas-deployment-created-at", "x-faas-image-digest", "x-faas-flag-context",
-		"x-gregale-operation-id", "x-gregale-operation-generation", "x-gregale-operation-result-version",
-		"x-gregale-customer-operation-id", "x-gregale-operation-attempt", "x-gregale-operation-capability":
-		return true
-	default:
-		return false
+	return hasLowerKey(guestIdentityHeaderNames, name)
+}
+
+// guestIdentityHeaderNames is IsGuestIdentityHeader's set, in lowercase.
+var guestIdentityHeaderNames = map[string]struct{}{
+	"x-faas-request-id": {}, "x-faas-app-id": {}, "x-faas-deployment-id": {},
+	"x-faas-tenant-id": {}, "x-faas-platform-tenant-id": {}, "x-faas-instance-id": {}, "x-faas-node-id": {},
+	"x-faas-region": {}, "x-faas-commit-sha": {}, "x-faas-deployment-tag": {},
+	"x-faas-deployment-created-at": {}, "x-faas-image-digest": {}, "x-faas-flag-context": {},
+	"x-faas-client-country": {}, "x-faas-client-ua-family": {}, "x-faas-flag-kills": {}, "x-faas-flag-cohorts": {},
+	"x-gregale-operation-id": {}, "x-gregale-operation-generation": {}, "x-gregale-operation-result-version": {},
+	"x-gregale-customer-operation-id": {}, "x-gregale-operation-attempt": {}, "x-gregale-operation-capability": {},
+}
+
+// hasLowerKey reports whether strings.ToLower(name) is in set. The gateway
+// classifies every header of a request several times, and ToLower copies any
+// name with capitals, which every canonical header name has: about 1% of
+// gatewayd-internal CPU (2026-11-06 profile). An ASCII name of up to 64 bytes
+// is lowered on the stack, where a map lookup of string(bytes) does not copy
+// it; any other name falls back to strings.ToLower, so the answer is always
+// the same.
+func hasLowerKey(set map[string]struct{}, name string) bool {
+	var lowered [64]byte
+	if len(name) > len(lowered) {
+		_, ok := set[strings.ToLower(name)]
+		return ok
 	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= utf8.RuneSelf {
+			_, ok := set[strings.ToLower(name)]
+			return ok
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		lowered[i] = c
+	}
+	_, ok := set[string(lowered[:len(name)])]
+	return ok
 }
 
 // outboundWebhookHeaders are the headers Gregale's own signed webhooks carry
@@ -287,8 +398,7 @@ var outboundWebhookHeaders = map[string]struct{}{
 // IsOutboundWebhookHeader reports a header of a Gregale-signed outbound
 // webhook, which may reach a guest unchanged.
 func IsOutboundWebhookHeader(name string) bool {
-	_, ok := outboundWebhookHeaders[strings.ToLower(name)]
-	return ok
+	return hasLowerKey(outboundWebhookHeaders, name)
 }
 
 // Platform identity variables are injected by schedd into the workload's
@@ -305,7 +415,17 @@ const (
 	PlatformDeploymentTagEnv     = "FAAS_DEPLOYMENT_TAG"
 	PlatformDeploymentCreatedEnv = "FAAS_DEPLOYMENT_CREATED_AT"
 	PlatformImageDigestEnv       = "FAAS_IMAGE_DIGEST"
+	// PlatformDeveloperEnvironmentEnv is "1" in a `gregale dev` environment
+	// and empty everywhere else. guest-init starts the developer debugger
+	// (DevDebugEnv, ADR-741) only under it, so the switch set on a
+	// production app through env, secrets or the manifest is inert.
+	PlatformDeveloperEnvironmentEnv = "FAAS_DEVELOPER_ENVIRONMENT"
 )
+
+// PublicAPIURLEnv names the installation's public API URL in a workload's
+// environment. The SDK queue consumers read it; an app may set its own
+// (ADR-20261018101500 amendment 2026-10-31).
+const PublicAPIURLEnv = "GREGALE_API_URL"
 
 // IsPlatformIdentityEnvKey identifies keys that are owned by Gregale rather
 // than by the customer app. It is shared by the scheduler and guest-init so
@@ -315,11 +435,20 @@ func IsPlatformIdentityEnvKey(key string) bool {
 	case PlatformAppIDEnv, PlatformDeploymentIDEnv, PlatformTenantIDEnv,
 		PlatformInstanceIDEnv, PlatformNodeIDEnv, PlatformRegionEnv,
 		PlatformCommitSHAEnv, PlatformDeploymentTagEnv,
-		PlatformDeploymentCreatedEnv, PlatformImageDigestEnv:
+		PlatformDeploymentCreatedEnv, PlatformImageDigestEnv,
+		PlatformDeveloperEnvironmentEnv:
 		return true
 	default:
 		return false
 	}
+}
+
+// PlatformProvidedEnvKey reports keys Gregale sets itself: the listener
+// port, platform settings, service URLs and identity. A managed binding may
+// not claim one (ADR-20261110120000): guest-init drops identity keys and the
+// others would shadow platform settings.
+func PlatformProvidedEnvKey(key string) bool {
+	return key == "PORT" || strings.HasPrefix(key, "GREGALE_") || strings.HasPrefix(key, "FAAS_") || IsPlatformIdentityEnvKey(key)
 }
 
 // IsInvocationAttemptHeader identifies volatile dispatch metadata, never guest identity or deduplication keys.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -17,6 +18,18 @@ import (
 // (images/agent-base.Dockerfile) an agent-pool imaged stages (ADR-20261027090010 §2).
 const AgentBaseRefEnv = "FAAS_AGENT_BASE_REF"
 
+// SandboxUbuntuBaseRefEnv names the digest-pinned linux/amd64 Ubuntu sandbox
+// image (images/sandbox-ubuntu.Dockerfile) an agent-pool imaged stages as a
+// second drive0 beside the agent base, for preset ubuntu sessions
+// (ADR-20261128180407 amendment 2). Unset stages nothing.
+const SandboxUbuntuBaseRefEnv = "FAAS_SANDBOX_UBUNTU_BASE_REF"
+
+// SandboxDesktopBaseRefEnv names the digest-pinned linux/amd64 sandbox
+// desktop image (images/sandbox-desktop.Dockerfile) an agent-pool imaged
+// stages as a drive0 beside the agent base, for preset desktop sessions
+// (ADR-20261124075005 amendment 2). Unset stages nothing.
+const SandboxDesktopBaseRefEnv = "FAAS_SANDBOX_DESKTOP_BASE_REF"
+
 const (
 	agentLayerLabel = "agent-layer"
 	// agentLayerMB sizes drive1. The marker is its only file; the rest is the
@@ -25,7 +38,26 @@ const (
 	agentLayerMB = 512
 	// agentManifestJSON selects guest-init's agent mode (guest/init/agent_run.go).
 	agentManifestJSON = `{"kind":"agent","version":1}`
+	// sandboxLayerLabel and sandboxManifestJSON are the sandbox session
+	// layer's (guest/init/sandbox.go, ADR-20261027090013 §2). Its workspace
+	// lives on drive1 until sessions get a scratch drive.
+	sandboxLayerLabel   = "sandbox-layer"
+	sandboxManifestJSON = `{"kind":"sandbox","version":1}`
 )
+
+// platformLayer is one platform drive1: a single mode marker under
+// upper/etc/faas.
+type platformLayer struct {
+	key, label, marker, content string
+}
+
+func agentRunLayer(arch string) platformLayer {
+	return platformLayer{key: storagekey.AgentRunLayerForArch(arch), label: agentLayerLabel, marker: "agent.json", content: agentManifestJSON}
+}
+
+func sandboxLayer(arch string) platformLayer {
+	return platformLayer{key: storagekey.SandboxLayerForArch(arch), label: sandboxLayerLabel, marker: "sandbox.json", content: sandboxManifestJSON}
+}
 
 // stagedLayerPublisher is implemented by *rootfs.Builder.
 type stagedLayerPublisher interface {
@@ -37,7 +69,7 @@ var _ stagedLayerPublisher = (*rootfs.Builder)(nil)
 // EnsureAgentRunDrives stages the agent run drives when AgentBaseRefEnv is
 // set: drive0 through the digest-verified base path, which installs this
 // release's guest-init and writes the Grype scan sidecar vmmd's admission
-// gate reads (issue #299), then the platform agent layer. Unset stages
+// gate reads (issue #299), then the platform agent and sandbox layers. Unset stages
 // nothing, so nodes outside the agent pool carry no agent residency.
 func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLookup func(string) string) ([]EnsureBasesResult, error) {
 	if envLookup == nil {
@@ -50,27 +82,114 @@ func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLook
 	if arch != "amd64" {
 		return nil, errors.New("imaged: the agent base image requires amd64")
 	}
-	bases, err := h.EnsureBases(ctx, arch, []RuntimeBaseRef{{Runtime: storagekey.AgentRunBaseRuntime, Ref: ref, EnvOverride: AgentBaseRefEnv}}, envLookup)
+	refs := []RuntimeBaseRef{{Runtime: storagekey.AgentRunBaseRuntime, Ref: ref, EnvOverride: AgentBaseRefEnv}}
+	bases, err := h.EnsureBases(ctx, arch, refs, envLookup)
 	if err != nil {
 		return nil, err
 	}
-	if err := h.ensureAgentLayer(ctx, storagekey.AgentRunLayerForArch(arch)); err != nil {
-		return nil, err
+	for _, layer := range []platformLayer{agentRunLayer(arch), sandboxLayer(arch)} {
+		if err := h.ensurePlatformLayer(ctx, layer); err != nil {
+			return nil, err
+		}
+	}
+	for _, base := range optionalSandboxBases {
+		if got := h.ensureSandboxBase(ctx, arch, base, envLookup); got != nil {
+			bases = append(bases, *got)
+		}
 	}
 	return bases, nil
 }
 
-// ensureAgentLayer publishes the platform agent layer at key unless it is
-// already there. Its content is fixed by the key's version, so an existing
-// publication is current.
-func (h *Handler) ensureAgentLayer(ctx context.Context, key string) error {
+// Retry backoff of a failed optional sandbox base staging: it doubles from
+// the first wait to the last.
+const (
+	sandboxBaseRetryFirst = 30 * time.Second
+	sandboxBaseRetryMax   = 10 * time.Minute
+)
+
+// optionalSandboxBase is a platform drive0 beside the agent base that only
+// its own preset sessions boot.
+type optionalSandboxBase struct {
+	name, runtime, env string
+}
+
+// optionalSandboxBases are staged in this order: the Ubuntu computer
+// (ADR-20261128180407 amendment 2) and the desktop (ADR-20261124075005
+// amendment 2).
+var optionalSandboxBases = []optionalSandboxBase{
+	{name: "Ubuntu", runtime: storagekey.SandboxUbuntuBaseRuntime, env: SandboxUbuntuBaseRefEnv},
+	{name: "desktop", runtime: storagekey.SandboxDesktopBaseRuntime, env: SandboxDesktopBaseRefEnv},
+}
+
+// ensureSandboxBase stages an optional sandbox base when its env is set,
+// through the same digest-verified path: guest-init as PID 1 and the scan
+// sidecar vmmd's admission gate reads. A failure is logged and leaves agent
+// runs and every other session their drives, since only its preset sessions
+// boot it, and staging is retried in the background with backoff until it
+// succeeds or ctx ends.
+func (h *Handler) ensureSandboxBase(ctx context.Context, arch string, base optionalSandboxBase, envLookup func(string) string) *EnsureBasesResult {
+	if strings.TrimSpace(envLookup(base.env)) == "" {
+		return nil
+	}
+	got, err := h.stageSandboxBase(ctx, arch, base, envLookup)
+	if err == nil {
+		return got
+	}
+	h.log.Error("imaged: a sandbox base was not staged; its preset sessions cannot boot on this node until a retry stages it",
+		"base", base.name, "env", base.env, "err", err)
+	go h.retrySandboxBase(ctx, arch, base, envLookup)
+	return nil
+}
+
+func (h *Handler) stageSandboxBase(ctx context.Context, arch string, base optionalSandboxBase, envLookup func(string) string) (*EnsureBasesResult, error) {
+	ref := strings.TrimSpace(envLookup(base.env))
+	got, err := h.EnsureBases(ctx, arch, []RuntimeBaseRef{{Runtime: base.runtime, Ref: ref, EnvOverride: base.env}}, envLookup)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(got) != 1:
+		return nil, fmt.Errorf("imaged: %s sandbox base staging returned %d results", base.name, len(got))
+	}
+	return &got[0], nil
+}
+
+// retrySandboxBase stages an optional base again with backoff until it
+// succeeds or ctx ends.
+func (h *Handler) retrySandboxBase(ctx context.Context, arch string, base optionalSandboxBase, envLookup func(string) string) {
+	wait := h.sandboxBaseRetryFirst
+	if wait <= 0 {
+		wait = sandboxBaseRetryFirst
+	}
+	for attempt := 1; ; attempt++ {
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		got, err := h.stageSandboxBase(ctx, arch, base, envLookup)
+		if err == nil {
+			h.log.Info("imaged: a sandbox base is staged", "base", base.name, "attempt", attempt, "digest", got.ConfigDigest)
+			return
+		}
+		h.log.Warn("imaged: sandbox base staging failed again", "base", base.name, "attempt", attempt, "err", err)
+		wait = min(2*wait, sandboxBaseRetryMax)
+	}
+}
+
+// ensurePlatformLayer publishes a platform layer unless it is already there.
+// Its content is fixed by the key's version, so an existing publication is
+// current.
+func (h *Handler) ensurePlatformLayer(ctx context.Context, layer platformLayer) error {
+	key := layer.key
 	be, err := h.storageFor()
 	if err != nil {
 		return err
 	}
 	exists, supported, err := storage.Exists(ctx, be, key)
 	if err != nil {
-		return fmt.Errorf("imaged: check agent layer %s: %w", key, err)
+		return fmt.Errorf("imaged: check %s %s: %w", layer.label, key, err)
 	}
 	if !supported {
 		if rc, getErr := be.Get(ctx, key); getErr == nil {
@@ -83,52 +202,52 @@ func (h *Handler) ensureAgentLayer(ctx context.Context, key string) error {
 	}
 	publisher, ok := h.builder.(stagedLayerPublisher)
 	if !ok {
-		return errors.New("imaged: the layer builder cannot publish the agent layer")
+		return errors.New("imaged: the layer builder cannot publish platform layers")
 	}
 	staging, err := rootfs.MkdirBaseStaging()
 	if err != nil {
-		return fmt.Errorf("imaged: agent layer staging: %w", err)
+		return fmt.Errorf("imaged: %s staging: %w", layer.label, err)
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	lchown := h.lchown
 	if lchown == nil {
 		lchown = os.Lchown
 	}
-	if err := writeAgentLayerTree(staging, lchown); err != nil {
+	if err := writePlatformLayerTree(staging, layer, lchown); err != nil {
 		return err
 	}
-	identity, err := publisher.PublishStagedLayer(ctx, be, key, staging, agentLayerLabel, agentLayerMB)
+	identity, err := publisher.PublishStagedLayer(ctx, be, key, staging, layer.label, agentLayerMB)
 	if err != nil {
-		return fmt.Errorf("imaged: publish agent layer %s: %w", key, err)
+		return fmt.Errorf("imaged: publish %s %s: %w", layer.label, key, err)
 	}
-	h.log.Info("imaged agent layer published", "key", key, "digest", identity.Digest, "bytes", identity.Bytes)
+	h.log.Info("imaged platform layer published", "label", layer.label, "key", key, "digest", identity.Digest, "bytes", identity.Bytes)
 	return nil
 }
 
-// writeAgentLayerTree lays out drive1 as guest-init's overlay expects:
-// upper/etc/faas/agent.json, root-owned like the base's /etc it overlays.
+// writePlatformLayerTree lays out drive1 as guest-init's overlay expects:
+// upper/etc/faas/<marker>, root-owned like the base's /etc it overlays.
 // imaged runs unprivileged with CAP_CHOWN, as tar ownership already needs.
-func writeAgentLayerTree(staging string, lchown func(string, int, int) error) error {
+func writePlatformLayerTree(staging string, layer platformLayer, lchown func(string, int, int) error) error {
 	upper := filepath.Join(staging, "upper")
 	dirs := []string{upper, filepath.Join(upper, "etc"), filepath.Join(upper, "etc", "faas")}
 	for _, dir := range dirs {
 		if err := os.Mkdir(dir, 0o755); err != nil {
-			return fmt.Errorf("imaged: agent layer %s: %w", dir, err)
+			return fmt.Errorf("imaged: %s %s: %w", layer.label, dir, err)
 		}
 		if err := os.Chmod(dir, 0o755); err != nil {
-			return fmt.Errorf("imaged: agent layer mode %s: %w", dir, err)
+			return fmt.Errorf("imaged: %s mode %s: %w", layer.label, dir, err)
 		}
 	}
-	marker := filepath.Join(dirs[2], "agent.json")
-	if err := os.WriteFile(marker, []byte(agentManifestJSON), 0o644); err != nil {
-		return fmt.Errorf("imaged: agent layer marker: %w", err)
+	marker := filepath.Join(dirs[2], layer.marker)
+	if err := os.WriteFile(marker, []byte(layer.content), 0o644); err != nil {
+		return fmt.Errorf("imaged: %s marker: %w", layer.label, err)
 	}
 	if err := os.Chmod(marker, 0o644); err != nil {
-		return fmt.Errorf("imaged: agent layer marker mode: %w", err)
+		return fmt.Errorf("imaged: %s marker mode: %w", layer.label, err)
 	}
 	for _, path := range append(dirs, marker) {
 		if err := lchown(path, 0, 0); err != nil {
-			return fmt.Errorf("imaged: agent layer ownership %s: %w", path, err)
+			return fmt.Errorf("imaged: %s ownership %s: %w", layer.label, path, err)
 		}
 	}
 	return nil

@@ -4,14 +4,21 @@ A cron sends an HTTP `POST` to a path on your app on a schedule. The app does
 not have to be running: Gregale wakes it for the request, exactly as it does
 for visitor traffic, and lets it scale back to zero afterwards.
 
-Crons are available on Hobby, Pro and Scale. Free accounts get
-`402 plan_crons_not_allowed`.
+Every plan includes crons. On Free you get one cron per account, and it runs
+at most once an hour.
 
-| Plan | Crons per app | Crons per account |
-|---|---|---|
-| Hobby | 5 | 10 |
-| Pro | 20 | 50 |
-| Scale | 100 | 500 |
+| Plan | Crons per app | Crons per account | Most frequent schedule |
+|---|---|---|---|
+| Free | 1 | 1 | Hourly (`0 * * * *`) |
+| Hobby | 5 | 10 | Every minute |
+| Pro | 20 | 50 | Every minute |
+| Scale | 100 | 500 | Every minute |
+
+On Free, a schedule whose minute field selects more than one minute, such as
+`*/5 * * * *` or `0,30 * * * *`, is refused with `402 plan_cron_too_frequent`.
+It names the limit and how often the schedule would run. If you move to Free
+from a paid plan, a cron that runs more often than hourly pauses until you
+change its schedule or upgrade.
 
 Disabled crons count toward both limits. A request over a limit gets
 `403 plan_cron_quota` with the limit and your current count.
@@ -105,7 +112,7 @@ done.
 
 The handler has 30 seconds to answer, or the app's request timeout when it is
 longer and your plan allows it. A run that takes longer is recorded as a
-timeout. Work that needs more time belongs in a [job](jobs).
+timeout. Work that needs more time belongs in a [job](jobs.md).
 
 ## Delivery
 
@@ -143,11 +150,13 @@ that moment. The cron next runs at the first scheduled time after the change.
 It never runs immediately because of the change, and it does not catch up on
 the times it passed while it was off.
 
-Disabling a cron stops future runs. It does not cancel a run that is already
-queued or in progress. Removing a cron, whether you delete it, a deploy's
+Disabling a cron stops it: its runs that have not started, including runs
+waiting to retry and manual runs still queued, are cancelled when they come
+due, and a run already in progress finishes. A suspended cron's queued runs
+are cancelled the same way. Removing a cron, whether you delete it, a deploy's
 `gregale.yaml` drops it or its app is deleted, also cancels its runs that have
-not started, including runs waiting to retry; a run already in progress
-finishes.
+not started. A run queued before you change the cron's path goes to the new
+path.
 
 ### Suspension
 
@@ -156,6 +165,20 @@ with `suspended_reason: no_live_deployment` instead of failing on every
 schedule. The next successful deploy lifts the suspension; a cron you disabled
 yourself stays disabled. Deleting an app suspends its crons with
 `app_deleted`, and restoring the app brings them back.
+
+### Automatic pause after repeated failures
+
+Gregale stops an HTTP schedule that keeps failing, so it stops running billed
+failures, and sets `suspended_reason: failing`. That happens once it has
+failed at least 10 times in a row (every run since its last success) and the
+first of those failures is more than a day old. One success in that time
+starts the count again. Your account gets an email, and `gregale cron get
+CRON_ID` shows the reason.
+
+While paused it does not run or bill. To resume, fix the cause and then edit
+it (its schedule, path or `gregale cron update CRON_ID --enable`) or deploy
+the app. Only failures after it resumed count toward the next pause. Command
+schedules are not paused this way yet.
 
 ## Run a cron now
 
@@ -195,7 +218,7 @@ gregale cron runs CRON_ID --cursor CURSOR # older runs
 
 Each run shows when it started, how long it took, its outcome (`success`,
 `failed`, `timeout`) and the error. Runs are kept for the
-[invocation history retention](event-driven#invocation-history-retention)
+[invocation history retention](event-driven.md#invocation-history-retention)
 period.
 
 Schedule decisions (`gregale cron occurrences CRON_ID`) and manual-run
@@ -214,6 +237,21 @@ To be told when runs fail, add an alert rule on failed cron invocations:
 ```bash
 gregale alert create --app my-api --name "cron failures" --metric failed_invocations \
   --failure-source cron --comparison gte --threshold 1 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+## Example repository
+
+[gregale-dev/python-cron-postgres](https://github.com/gregale-dev/python-cron-postgres)
+is a FastAPI starter that declares two schedules in its `gregale.yaml`: a
+rollup of page views and a prune of old rows. Its job routes check the
+invocation headers above, keep a table of invocation ids so no run is done
+twice, and recompute recent data each time, so a failed run is filled in by
+the next one. One command deploys the app, its database and its schedules:
+
+```bash
+git clone https://github.com/gregale-dev/python-cron-postgres
+cd python-cron-postgres
+gregale deploy --name python-cron-postgres
 ```
 
 ## Billing
@@ -245,10 +283,34 @@ need more control:
 `clear_failure_rules` in the API). In Terraform, removing `schedule_policy` or
 `failure_rules_json` from a `gregale_cron` removes them from the cron.
 
+## Environments
+
+A cron belongs to one environment of its app. Without `--environment` it runs
+in production, which is where every existing cron runs. For an app in a
+project, `--environment` names one of the project's environments:
+
+```bash
+gregale cron create --app APP_ID --environment staging \
+  --schedule "0 2 * * *" --command bin/rebuild-index
+```
+
+A staging cron, HTTP or command, runs against the staging deployment and
+never against production; its requests are staging work, deleted with the
+environment. It can repeat a production cron's schedule and command. When the
+environment has no live deployment, only that environment's crons are
+suspended; the app's other environments keep firing. Deleting the
+environment deletes its crons. A cron's environment cannot be changed: create
+it again in the other environment.
+
+Manifest crons follow the deploy: `gregale deploy --env staging`
+stages the `gregale.yaml` crons into staging. They take effect when the
+staging deployment is live with all of staging's traffic, and they replace
+only staging's manifest crons; production's are untouched.
+
 ## Command crons (preview)
 
 A command cron runs a command from the app's live deployment instead of
-sending an HTTP request. Command crons are built on [app tasks](apps), which
+sending an HTTP request. Command crons are built on [app tasks](apps.md), which
 are in preview and not enabled on every host; where they are off, creating
 one returns `501 not_implemented`.
 

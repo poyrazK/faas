@@ -158,7 +158,12 @@ func (m *Manager) cleanup(ctx context.Context, lease Lease, nc netns.Config, wor
 	delete(m.processGenerations, lease.Instance)
 	delete(m.processStartedAt, lease.Instance)
 	delete(m.waking, lease.Instance)
+	delete(m.bootingEgress, lease.Instance)
 	delete(m.live, lease.Instance)
+	if m.agentEgress.cfg != nil {
+		delete(m.agentEgress.starting, lease.Instance)
+		m.agentEgress.releaseLocked(lease.Instance)
+	}
 	delete(m.functionStarting, lease.Instance)
 	if m.functionActivity != nil {
 		m.functionActivity.Forget(lease.Instance)
@@ -197,10 +202,7 @@ func (m *Manager) cleanupOwned(ctx context.Context, retained *instanceCleanup, f
 		}
 	}
 	if len(retained.workloadNames) > 0 {
-		parent := ParentCgroupFor(lease.Plan)
-		if lease.IsBuilder {
-			parent = BuilderCgroupParent
-		}
+		parent := vmCgroupParent(lease)
 		removeWorkloadCgroups(filepath.Join(cgroupRoot, parent, PerInstanceScope(lease.Instance)), retained.workloadNames)
 	}
 	if !lease.Networkless {

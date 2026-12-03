@@ -38,6 +38,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/audit"
+	"github.com/onebox-faas/faas/pkg/builderslots"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/daemonunit"
@@ -57,6 +59,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/mcpprotocol"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/nodereport"
+	"github.com/onebox-faas/faas/pkg/objectgc"
 	"github.com/onebox-faas/faas/pkg/role"
 	"github.com/onebox-faas/faas/pkg/sched/flowcount"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -64,6 +67,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/snapshothipd"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
@@ -105,6 +109,16 @@ func configuredRuntimeBaseGenerations(envLookup func(string) string) (map[string
 type signalAdapter struct {
 	*fcvm.Manager
 }
+
+// vmmdgrpc reports an instance its bridges cannot reach through this method
+// (reportTrafficUnreachable); the adapter must keep exposing it.
+var _ interface {
+	ReportLivenessFailed(ctx context.Context, instanceID, reason string)
+} = signalAdapter{}
+
+// vmmd checks snapshot keys against the instance's deployment through this
+// lookup; a wrapper that hid it would turn the check off (bug hunt H95).
+var _ vmmdgrpc.InstanceDeploymentLookup = signalAdapter{}
 
 func (a signalAdapter) SignalAndKill(ctx context.Context, instance string, signal int32, graceSeconds int32) (bool, int32, error) {
 	return a.Manager.SignalAndKill(ctx, instance, syscall.Signal(signal), time.Duration(graceSeconds)*time.Second)
@@ -290,6 +304,9 @@ type runDeps struct {
 	detectFC    func(context.Context) (string, error)                                                                 // defaults to fcvm.DetectFirecrackerVersion
 	readHostCPU func() (fcvm.HostCPU, error)                                                                          // defaults to fcvm.ReadHostCPU (ADR-20261024225612)
 	listen      func(ctx context.Context, target string, tlsCfg *tls.Config, daemonUser string) (net.Listener, error) // defaults to wire.ListenAs (issue #95 / ADR-025)
+	// readPhysBits is the host's physical address width, which gates pmem
+	// (ADR-908). nil reads /proc/cpuinfo.
+	readPhysBits func() (int, error)
 	// databaseLeases overrides the jail uid allocator of a database node;
 	// nil uses the whole range (tests share a host with a compute vmmd).
 	databaseLeases dbvm.Leaser
@@ -413,7 +430,13 @@ func defaultDeps() runDeps {
 		scheddTarget:        envOr("FAAS_VMMD_SCHEDD_TARGET", "unix:///run/faas/schedd.sock"),
 		capacityInterval:    durationPtr(CapacityInterval),
 		prepareJailHelper: func(jailer *fcvm.JailerVMM) error {
-			return jailer.PrepareJailHelper()
+			if err := jailer.PrepareJailHelper(); err != nil {
+				return err
+			}
+			// Best effort: a launch stages on demand and falls back to the
+			// installed jailer and firecracker (ADR-20261105100000).
+			jailer.PrepareResidentBinaries()
+			return nil
 		},
 		// residentFn left nil; runWithDeps fills it with
 		// leakcheck.ResidentBytes once the resolver runs.
@@ -542,6 +565,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if caErr != nil {
 		return caErr
 	}
+	dataAPIInspectionCAPEM, caErr := loadDataAPIInspectionCA(cfg.DataAPIInspectionCAPath)
+	if caErr != nil {
+		return caErr
+	}
 	// Keep the :443 admission rule coupled to trust delivery. Both remain
 	// disabled unless the operator explicitly configures the private CA.
 	netns.SetDefaultServiceProxyHTTPS(len(serviceProxyCAPEM) > 0)
@@ -557,6 +584,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		netns.SetDefaultDatabaseRouteAddress(api.DatabaseRouteAddress())
 	} else {
 		netns.SetDefaultDatabaseRouteAddress(netip.Addr{})
+	}
+	// ADR-20261114100000 amendment 2026-11-23: public destinations that are
+	// Gregale's own count as internal egress in every namespace from here on.
+	if err := seedInternalEgressDestinations(ctx, cfg.ComputeNode, log); err != nil {
+		return err
 	}
 	// Runtime policy rebuilds happen after every VM cache mutation. Seed the
 	// mutable policy from this host's deployment-owned network values before
@@ -749,11 +781,44 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err != nil {
 		return fmt.Errorf("vmmd: load build seal domain: %w", err)
 	}
-	hostIdentities, registryIdentities, err := unsealIdentities(runtimeIdentities, buildIdentities, legacyIdentities, cfg.RuntimeSealDomainContracted)
+	// ADR-20261110210000 slice 3g-3: a node whose build identity is
+	// retired pulls builder registries through secretd and holds none.
+	if cfg.BuildSealDomainRetired {
+		if err := checkBuildRetired(filepath.Dir(keyPath), cfg.RuntimeSealDomainContracted,
+			os.Getenv("FAAS_VMMD_BUILD_REGISTRY_MIRROR")); err != nil {
+			return err
+		}
+		log.Info("vmmd: build identity retired; builder registry passwords open on the control plane only")
+	}
+	hostIdentities, registryIdentities, err := unsealIdentities(runtimeIdentities, buildIdentities, legacyIdentities,
+		cfg.RuntimeSealDomainContracted, cfg.RuntimeSealDomainRetired, cfg.BuildSealDomainRetired)
 	if err != nil {
 		return err
 	}
-	sealdomain.RegisterLoadedDomains(ops.Registry(), map[sealdomain.Domain]bool{sealdomain.Runtime: len(runtimeIdentities) > 0, sealdomain.Build: len(buildIdentities) > 0})
+	// ADR-20261110210000 slice 3e: a retired node holds no runtime
+	// identity and seals capture keys to the runtime recipient.
+	var captureRecipient *age.X25519Recipient
+	// A retired domain is not reported at all, so
+	// FaasSealDomainIdentityMissing does not read the node as one that lost
+	// its identity.
+	loadedDomains := map[sealdomain.Domain]bool{}
+	if !cfg.BuildSealDomainRetired {
+		loadedDomains[sealdomain.Build] = len(buildIdentities) > 0
+	}
+	if cfg.RuntimeSealDomainRetired {
+		captureRecipient, err = runtimeRetiredRecipient(filepath.Dir(keyPath), cfg.RuntimeSealDomainContracted,
+			os.Getenv("FAAS_RUNTIME_SECRET_OPENER"))
+		if err != nil {
+			return err
+		}
+		log.Info("vmmd: runtime identity retired; runtime secrets open on the control plane only")
+	} else {
+		// A retired node reports no runtime domain at all, so
+		// FaasSealDomainIdentityMissing does not read it as a node that
+		// lost its identity.
+		loadedDomains[sealdomain.Runtime] = len(runtimeIdentities) > 0
+	}
+	sealdomain.RegisterLoadedDomains(ops.Registry(), loadedDomains)
 	sealdomain.RegisterLegacyIdentities(ops.Registry(), len(legacyIdentities))
 	log.Info("vmmd: unseal identities loaded", "runtime_domain", len(runtimeIdentities) > 0, "identities", len(hostIdentities),
 		"contracted", cfg.RuntimeSealDomainContracted, "legacy_identities", len(legacyIdentities))
@@ -864,8 +929,30 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	case "gcs":
 		log.Info("vmmd: storage backend = gcs", "bucket", envOr("FAAS_GCS_BUCKET", ""),
 			"fallback", envOr("FAAS_STORAGE_FALLBACK_BACKEND", ""))
+	case "s3":
+		log.Info("vmmd: storage backend = s3", "bucket", envOr("FAAS_S3_BUCKET", ""),
+			"endpoint", envOr("FAAS_S3_ENDPOINT", ""),
+			"fallback", envOr("FAAS_STORAGE_FALLBACK_BACKEND", ""))
 	default:
 		log.Info("vmmd: storage backend = local", "fc_root", envOr("FAAS_STORAGE_ROOT", "/srv/fc"))
+	}
+	// ADR-20261115180000: in defer mode the shared store's deletes become
+	// requests the control plane's object GC decides.
+	var deleteRequests state.StorageObjectDeletionRequester
+	if r, ok := store.(state.StorageObjectDeletionRequester); ok && store != nil {
+		deleteRequests = r
+	}
+	if deferred, err := objectgc.DeferFromEnv(os.Getenv, storageBackend, deleteRequests, "vmmd"); err != nil {
+		return fmt.Errorf("vmmd: %w", err)
+	} else if deferred {
+		log.Info("vmmd: shared-store deletes deferred to the control plane")
+	}
+	// ADR-20261117190000: with FAAS_STORAGE_ACCESS=secretd the node holds no
+	// store credential; each object is reached through a secretd grant.
+	if _, closeGrants, err := secretdgrant.FromEnv(ctx, os.Getenv, storageBackend, "vmmd", log); err != nil {
+		return err
+	} else {
+		defer closeGrants()
 	}
 	// issue #517 / PR-C / ADR-064 — Ops constructed ABOVE the
 	// Manager wiring so the wake-timeline fan-out (vmmd's canonical
@@ -924,6 +1011,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			// files): both on unless an operator switches them off.
 			WithMemoryPeerSharing(os.Getenv("FAAS_SNAPSHOT_MEMORY_PEER_SHARING") != "off").
 			WithMemorySharing(os.Getenv("FAAS_SNAPSHOT_MEMORY_SHARING") != "off")
+		// ADR-20261114182830: remove cached captures and runtime release
+		// bases nothing references, and order eviction by what is live.
+		// FAAS_NODE_CACHE_SWEEP=off leaves the cache to oldest-first eviction.
+		if os.Getenv("FAAS_NODE_CACHE_SWEEP") != "off" {
+			if reader, ok := store.(state.NodeCacheRetentionReader); ok {
+				fanout.WithCacheRetention(reader)
+			} else {
+				log.Warn("vmmd: node cache sweep disabled: the store cannot list what rows reference")
+			}
+		}
 		if raw := os.Getenv("FAAS_SNAPSHOT_FANOUT_INTERVAL"); raw != "" {
 			interval, parseErr := time.ParseDuration(raw)
 			if parseErr != nil || interval <= 0 {
@@ -947,6 +1044,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			}
 		}()
 		log.Info("vmmd: snapshot fan-out enabled", "node_id", nodeID, "interval", fanout.Interval())
+		// ADR-20261114182830 amendment: vmmd alone evicts the shared node
+		// cache, by the tiers its fan-out sets; schedd, imaged and builderd
+		// then leave snapshot captures and app layers to it.
+		if release, ownErr := storage.ClaimCacheEvictionOwnership(storageBackend); ownErr != nil {
+			log.Warn("vmmd: node cache eviction not claimed; other daemons keep evicting oldest-first", "err", ownErr)
+		} else {
+			defer release()
+		}
 	}
 	// Issue #667 / ADR-078: single storeStamper adapter satisfies
 	// BOTH the FrameworkReadyStamper interface (PR #470-FU-B) and
@@ -965,17 +1070,23 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-907: Firecracker before 1.14 rejects the balloon field, so an
 	// older or undetected binary boots without it.
 	freePageReporting := !cfg.DisableFreePageReporting && fcvm.FreePageReportingSupported(fcVersion)
-	// ADR-908: pmem needs Firecracker 1.16+, and native recovery stages
-	// images through its own journal, which has no pmem slot yet.
-	pmemBaseDir := ""
-	if cfg.PmemBaseDir != "" && fcvm.PmemBaseSupported(fcVersion) && !cfg.NativeProcessRecovery {
-		pmemBaseDir = cfg.PmemBaseDir
+	// ADR-20261109120000: advance a restored guest's monotonic clock by the
+	// parked time. Firecracker 1.16+ only, and only where KVM records the
+	// realtime clock flag in captures (a tsc host clocksource).
+	restoreClockRealtime := !cfg.DisableRestoreClockRealtime && fcvm.ClockRealtimeSupported(fcVersion) && fcvm.HostClocksourceTSC()
+	// ADR-908: pmem needs Firecracker 1.16+, a host with at least 40 physical
+	// address bits, and no native recovery, whose image journal has no pmem
+	// slot yet.
+	pmemBaseDir, pmemOffReason := resolvePmemBaseDir(cfg.PmemBaseDir, fcVersion, cfg.NativeProcessRecovery, deps.readPhysBits, log)
+	if pmemOffReason != "" {
+		log.Warn("vmmd: pmem base disabled; app bases boot from virtio-blk", "reason", pmemOffReason)
 	}
 	protocolMetrics := mcpprotocol.New(ops.Registry())
 	protocolCoverage := mcpprotocol.NewCoverage(ops.Registry())
 	jailer := fcvm.NewJailerVMM(fcvm.JailChrootBase, 30*time.Second).
 		WithRuntimeSourceRoot(vmmdRuntimeSourceRoot(storageBackend)).
 		WithServiceProxyCA(serviceProxyCAPEM).
+		WithDataAPIInspectionCA(dataAPIInspectionCAPEM).
 		WithLogCommitCallback(func(appID string, line logbuf.Line) { protocolMetrics.Observe(appID, line.Line, line.WrittenAt) }).
 		WithInstanceLogObserver(protocolCoverage.Start).
 		WithInstancePauseObserver(protocolCoverage.Pause).
@@ -986,6 +1097,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithRestoreConcurrency(cfg.RestoreConcurrency).
 		WithRestorePrefetch(!cfg.DisableRestorePrefetch).
 		WithFreePageReporting(freePageReporting).
+		WithRestoreClockRealtime(restoreClockRealtime).
+		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithCPUTemplate(cfg.CPUTemplate).
 		WithPmemBase(pmemBaseDir).
 		WithRestoreReseedThread(cfg.RestoreReseedThread).
@@ -1007,7 +1120,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			ops.IncLogDropped("slow_subscriber")
 		})
 	log.Info("vmmd: snapshot restore concurrency configured", "limit", cfg.RestoreConcurrency,
-		"working_set_prefetch", !cfg.DisableRestorePrefetch, "free_page_reporting", freePageReporting, "pmem_base_dir", pmemBaseDir,
+		"working_set_prefetch", !cfg.DisableRestorePrefetch, "free_page_reporting", freePageReporting, "restore_clock_realtime", restoreClockRealtime, "pmem_base_dir", pmemBaseDir,
 		"cpu_template", cfg.CPUTemplate)
 	if deps.prepareJailHelper != nil {
 		if err := deps.prepareJailHelper(jailer); err != nil {
@@ -1052,6 +1165,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if cfg.NativeRuntimeCapture {
 		jailer.WithNativeRuntimeCapture()
 	}
+	if cfg.NativeQualificationCapture {
+		// ADR 20261023093000: LoadConfig already required native recovery
+		// and both private roots.
+		jailer.WithEnvironmentQualificationCapture()
+	}
 	// Adoption ADR §2: only guests whose console is a file survive a vmmd
 	// restart in an adoptable state (V-A3). Records imply file consoles.
 	if cfg.AdoptionRecord && !cfg.NativeProcessRecovery {
@@ -1081,6 +1199,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// Wake RPC contexts are canceled when the request returns and
 	// must not own either background activity.
 	mgr.WithLifecycleContext(ctx)
+	mgr.WithFlatTenantCgroups(cfg.FlatTenantCgroups)
 	mgr.WithPrivateNetworkMembers(privateNetworkMemberSource(store, identityNodeID), privateNetworkMemberRelease(store, identityNodeID))
 	mgr.WithPrivateNetworkTransportIdentitySource(func(ctx context.Context, account, network, region string) (uint32, error) {
 		source, ok := store.(state.PrivateNetworkTransportStore)
@@ -1105,6 +1224,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return err
 	}
 	mgr.WithEgressCircuitBreaker(egressCircuitEnabled)
+	// ADR-20261109130000: reset an app guest's TCP connections before
+	// destroying it, so its databases free the sessions at once.
+	mgr.WithReleaseConnectionsOnDestroy(!cfg.DisableReleaseConnectionsOnDestroy)
 	if egressCircuitEnabled {
 		if store == nil {
 			return fmt.Errorf("vmmd: FAAS_EGRESS_CIRCUIT_BREAKER requires a compute-node database configuration for durable policy")
@@ -1113,26 +1235,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if store != nil {
 		mgr.WithStaticEgressPolicySource(func(policyCtx context.Context, accountID, appID string) (*netip.Addr, error) {
-			app, err := store.AppByID(policyCtx, appID)
-			if errors.Is(err, state.ErrNotFound) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			if app.AccountID != accountID {
-				return nil, errors.New("static egress app account mismatch")
-			}
-			if app.StaticEgressIP != nil {
-				provisioned, err := store.ProvisionedStaticEgressIPExists(policyCtx, accountID, *app.StaticEgressIP)
-				if err != nil {
-					return nil, err
-				}
-				if !provisioned {
-					return app.StaticEgressIP, fcvm.ErrStaticEgressUnprovisioned
-				}
-			}
-			return app.StaticEgressIP, nil
+			return staticEgressIntent(policyCtx, store, accountID, appID)
 		})
 
 		if rehearsalContainmentEnabled(os.Getenv) {
@@ -1142,6 +1245,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			}
 			mgr.WithRehearsalNetworkPolicies(policies)
 		}
+		// Contained environment branches (ADR-20261031193635): every app
+		// wake reads its deployment's branch egress, so a contained branch
+		// never boots with live egress on this node.
+		branches, ok := store.(state.EnvironmentBranchEgressStore)
+		if !ok {
+			return errors.New("vmmd: environment branch egress storage is unavailable")
+		}
+		mgr.WithEnvironmentBranchEgress(branches)
 		// Revoke unconditionally: identities left by an earlier enabled
 		// incarnation must not survive a restart with containment disabled.
 		if fencer, ok := store.(interface {
@@ -1268,6 +1379,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				jailer.WithListenerStore(fdStore)
 				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes)
 			}
+			mgr.WithAdoptionDriveBase(cfg.AdoptionDriveBase)
 			adoptionReport, err = startAdoption(ctx, mgr, cfg.AdoptionRecord, cfg.AdoptRunningVMs, claimEpoch, newAdoptionMetrics(ops.Registry()), log)
 			if err != nil {
 				return err
@@ -1282,6 +1394,28 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("FAAS_EGRESS_DNS_GATING")), "off") {
 		log.Warn("vmmd: DNS-gated egress disabled by FAAS_EGRESS_DNS_GATING=off")
 		mgr.WithDNSGatedEgress(false)
+	}
+	// ADR-20261112121456 §3: web-mode sandbox sessions need the tenant egress
+	// gateway; a development or test fleet may let them use the node's own
+	// address instead.
+	if strings.TrimSpace(os.Getenv("FAAS_SANDBOX_WEB_NODE_EGRESS")) == "1" {
+		log.Warn("vmmd: web-mode sandbox sessions may leave from this node's own address (FAAS_SANDBOX_WEB_NODE_EGRESS=1)")
+		mgr.WithSandboxWebNodeEgress(true)
+	}
+	// ADR-20261117185346 §3: sandbox sessions with egress leave through the
+	// agent tunnel. The switch with an incomplete tunnel refuses to start
+	// rather than leave sessions on the tenant path.
+	if strings.TrimSpace(os.Getenv("FAAS_AGENT_EGRESS_GATEWAY")) == "1" {
+		cfg, err := agentEgressConfigFromEnv(os.Getenv)
+		if err != nil {
+			return err
+		}
+		if err := mgr.SetAgentEgress(cfg); err != nil {
+			return fmt.Errorf("vmmd: %w", err)
+		}
+		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
+			"proxy", cfg.Proxy != nil)
+		go mgr.RunAgentEgressRenewal(ctx)
 	}
 	// ADR-477: journal survivors remain quarantined. The legacy name reaper
 	// is only available to portable wiring without a journal.
@@ -1341,11 +1475,39 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			jailer.VsockUDSSocketPath(instance), func() (bool, uint64) { return mgr.QuietGate(instance) })
 	})
 	mgr.SetHostIdentities(hostIdentities)
+	mgr.SetCaptureRecipient(captureRecipient)
+	sealedSnapshots, err := sealedSnapshotConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := sealedSnapshots.apply(mgr, jailer); err != nil {
+		return err
+	}
+	log.Info("vmmd: sealed snapshots", "chunked_format", sealedSnapshots.chunked,
+		"plaintext_cache", sealedSnapshots.cacheDir != "", "plaintext_cache_mb", sealedSnapshots.cacheBytes>>20)
 	mgr.SetRegistryIdentities(registryIdentities)
 	mgr.RequireSecretBinding(cfg.RequireSecretBinding)
 	sealdomain.RegisterBindingRequired(ops.Registry(), cfg.RequireSecretBinding)
 	if cfg.RequireSecretBinding {
 		log.Info("vmmd: runtime secrets must be bound to their account (ADR-20261023173624)")
+	}
+	opener, closeOpener, err := runtimeSecretOpenerFromEnv(ctx, os.Getenv, cfg.RequireSecretBinding, log)
+	if err != nil {
+		return err
+	}
+	defer closeOpener()
+	if opener != nil {
+		mgr.SetRuntimeSecretOpener(opener)
+	}
+	// ADR-20261110210000 slice 3j-3: builders pull private registries
+	// through secretd, and no registry password opens here.
+	buildMirror, closeBuildMirror, err := buildRegistryMirrorFromEnv(ctx, os.Getenv, log)
+	if err != nil {
+		return err
+	}
+	defer closeBuildMirror()
+	if buildMirror != nil {
+		mgr.SetBuildRegistryMirror(buildMirror)
 	}
 	var signatureStore any
 	if store != nil {
@@ -1363,6 +1525,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// cpustats.NewWithDefaults() and skip the sample loop
 	// entirely via runCPUSampleInterval=0.
 	cpuCache := cpustats.NewWithDefaults()
+	// Netstats cache: per-instance byte-counter over root-side
+	// vethHost rx/tx_bytes, fed by runNetworkEgressPoll below and
+	// consumed by vmmdgrpc.Server.Stats as the net_tx_bytes wire field
+	// (ADR-046 step 7) and by the idle ladder's activity guard
+	// (ADR-20261107122928). nil-safe so tests can pass nil to
+	// vmmdgrpc.NewWithCPUAndNet and skip the sample loop entirely.
+	netCache := netstats.NewWithDefaults()
 	// ADR-20261027090012: pause an eligible agent run VM while it waits on
 	// the model. It shares ADR-1151's pause pass below.
 	if cfg.AgentWaitPause {
@@ -1395,6 +1564,44 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if cfg.QuietPause || cfg.QuietPauseObserve || cfg.AgentWaitPause {
 		go mgr.RunQuietPause(ctx)
 	}
+	// ADR-20261107122928 idle ladder. Observe measures the level each
+	// request-serving instance's idle time reaches and pauses nothing; on
+	// also quiet-pauses at the ladder's 1 s and reports instances quiet for
+	// 10 s at L2, whose memory measured admission charges with the frozen
+	// floor. LoadConfig
+	// refuses on without quiet pause.
+	if cfg.IdleLadder != idleLadderOff {
+		on := cfg.IdleLadder == idleLadderOn
+		// A paused app resumes on IPv4 packets addressed to its namespace,
+		// not on the bridge's broadcasts and floods (amendment 4).
+		var addressed *fcvm.NetnsIngressReader
+		if on && cfg.IdleLadderApps {
+			addressed = fcvm.NewNetnsIngressReader("/proc")
+			go runNetnsIngressPoll(ctx, mgr.SnapshotLive, addressed, 0)
+		}
+		mgr.WithIdleLadder(fcvm.IdleLadderConfig{
+			Activity: activityTracker,
+			Metrics:  fcvm.NewIdleLadderMetrics(ops.Registry()),
+			On:       on,
+			Apps:     cfg.IdleLadderApps,
+			// The activity guard (ADR §6) watches apps quiet pause does not
+			// pause: their VM CPU, veth bytes and addressed packets.
+			CPU: agentWaitCPU{cache: cpuCache},
+			Net: idleLadderNet{cache: netCache, addressed: addressed},
+			// L3/L4: compress quiet-paused VMs' cold pages (LoadConfig
+			// refuses it without on).
+			Compress:        cfg.IdleLadderCompress,
+			CompressMetrics: fcvm.NewIdleCompressMetrics(ops.Registry()),
+		})
+		go mgr.RunIdleLadderObserve(ctx)
+		go mgr.RunIdleLadderCompress(ctx)
+		if on {
+			log.Info("idle ladder on (ADR-20261107122928): quiet pause at 1 s, L2 reported at 10 s quiet",
+				"guarded_app_pause", cfg.IdleLadderApps, "cold_compression", cfg.IdleLadderCompress)
+		} else {
+			log.Info("idle ladder observe mode enabled (ADR-20261107122928): measuring ladder levels, pausing nothing")
+		}
+	}
 	// ADR-1151 frozen tier: nothing is frozen until schedd calls
 	// FreezeInstance. The activity tracker lets a freeze refuse an instance
 	// that is serving a request.
@@ -1424,10 +1631,20 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("vmmd: %w", err)
 	}
 	log.Info("vmmd: runtime bases routed to their generation keys", "bases", routedBases)
+	// ADR-20261116190000: this vmmd is the only one on the node now, so the
+	// base generations it does not boot need no eviction pin. The cache
+	// reclaims them under pressure; running guests keep their own links.
+	if unpinned, err := imaged.UnpinOtherBaseGenerations(storageBackend, baseGenerations, routedBases); err != nil {
+		log.Warn("vmmd: unpin other runtime base generations", "err", err)
+	} else if unpinned > 0 {
+		log.Info("vmmd: unpinned runtime base generations this release does not boot", "entries", unpinned)
+	}
 	mgr.WithBaseGenerations(baseGenerations)
 	// ADR-510: identify the kernel and cached bases in the background so the
-	// first restore after this start does not hash a base in its wake path.
-	go mgr.PrimeBackingDigests(ctx)
+	// first restore after this start does not hash a base in its wake path,
+	// and keep following them: a release pre-stage replaces bases while this
+	// process still serves wakes (amendment 2).
+	go mgr.RunBackingDigestPrimer(ctx, fcvm.BackingDigestPrimeInterval)
 	// issue #517 / PR-C / ADR-064 — wire the wake-timeline fan-out
 	// (pkg/events.Platform) on the VMM. vmmd is the canonical emit
 	// site for wake.readiness_200 (the first 2xx probe) and a
@@ -1565,7 +1782,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 
 	// Wave 0 PR-C / ADR-047: vmmd becomes a gRPC client for the
 	// first time. The AdvisoryClient dials /run/faas/apid.sock to
-	// forward guest-init fanotify batches. Empty FAAS_APID_ADVISORY_SOCK
+	// forward guest-init stateless advisory batches. Empty FAAS_APID_ADVISORY_SOCK
 	// disables (matches apid's explicit-empty pattern); nil client
 	// short-circuits Manager.ForwardStatelessAdvisory to a no-op.
 	//
@@ -1574,9 +1791,23 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// Forward outcome. The accessor is nil-receiver safe, so a
 	// nil ops is also a clean no-op (kept for symmetry / unit
 	// tests that don't wire metrics).
+	//
+	// ADR-047 amendment 2026-11-12: a database-backed vmmd writes the audit
+	// row through its own store instead. apid runs on the control plane, so
+	// a compute node has no apid.sock and the gRPC hop never delivered.
 	advisoryTarget := envOr("FAAS_APID_ADVISORY_SOCK", "unix:///run/faas/apid.sock")
 	var advisoryCli *vmmdgrpc.AdvisoryClient
-	if advisoryTarget != "" {
+	switch {
+	case store != nil:
+		advisoryAuditor := &statelessAdvisoryAuditor{audit: audit.New(store, log, ops, "vmmd"), apps: store}
+		if pool != nil {
+			advisoryAuditor.notify = func(ctx context.Context, payload string) error {
+				return db.Notify(ctx, pool, db.NotifyStatelessAdvisory, payload)
+			}
+		}
+		mgr.SetAdvisoryClient(advisoryAuditor)
+		log.Info("vmmd: stateless advisory writes audit rows through the store")
+	case advisoryTarget != "":
 		advisoryCli = vmmdgrpc.NewAdvisoryClient(advisoryTarget, log, ops)
 		mgr.SetAdvisoryClient(advisoryCli)
 		log.Info("vmmd: stateless advisory client wired", "target", advisoryTarget)
@@ -1618,12 +1849,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		recv = nil
 	}
 	if recv != nil {
+		startResourceMinutes(ctx, log, mgr, recv)
 		if readinessStore, ok := store.(state.EnvironmentQualificationFrameworkReadyReceiptStore); ok {
-			recv.WithQualificationFrameworkReadyRecorder(func(recordCtx context.Context, frame state.EnvironmentQualificationExecution,
+			record := func(recordCtx context.Context, frame state.EnvironmentQualificationExecution,
 				runtimeName string, warmupMS int64) error {
 				_, err := readinessStore.RecordEnvironmentQualificationFrameworkReadyReceipt(recordCtx, frame, runtimeName, warmupMS)
 				return err
-			})
+			}
+			recv.WithQualificationFrameworkReadyRecorder(record)
+			// A native qualification restore reads the restored runner's
+			// stored framework-ready state itself (ADR 20261023093000).
+			mgr.WithQualificationFrameworkReadyRecorder(record)
 		}
 		// Workstream B: the guest metadata event proxy sends only the
 		// caller-authored JSON over the instance-bound vsock stream. Resolve
@@ -1652,6 +1888,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			}
 			envelope, err := normalizeGuestEvent(publishCtx, store, appID, accountID, body, time.Now().UTC())
 			if err != nil {
+				return err
+			}
+			// A stage's events stay in its stage (ADR-20261104120000).
+			deploymentID, deploymentApp, deploymentAccount, identityErr := mgr.InstanceRuntimeSecretIdentity(instance)
+			if identityErr != nil || deploymentApp != appID || deploymentAccount != accountID {
+				return errors.New("in-guest event publish: instance identity changed")
+			}
+			if envelope.EnvironmentID, err = guestEventEnvironment(publishCtx, store, accountID, appID, deploymentID, body); err != nil {
 				return err
 			}
 			// Fanout keeps the app's company boundary (ADR-20261025211616).
@@ -1753,7 +1997,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// closed instead of failing VM hosting; plaintext TCP is never used.
 	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv)
 	if relayTargetErr != nil {
-		log.Error("vmmd: outbound relay disabled", "err", relayTargetErr)
+		log.Log(ctx, outboundRelayDisabledLevel(relayTargetErr), "vmmd: outbound relay disabled", "err", relayTargetErr)
 		relayDial = nil
 	}
 	relayRecv, relayRecvErr := StartOutboundRelayReceiver(ctx, log, mgr, identitySigner, relayDial, jailer)
@@ -1797,6 +2041,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Warn("vmmd: crash capture receiver unavailable", "err", crashRecvErr, "goos", runtime.GOOS)
 	} else {
 		defer crashRecv.Close()
+	}
+	// ADR-047 (amended 2026-11-12): guest-init ships stateless advisory
+	// batches over a guest-initiated stream; the listener names the app.
+	if err := StartStatelessAdvisoryReceiver(log, mgr, jailer); err != nil {
+		log.Warn("vmmd: stateless advisory receiver unavailable", "err", err, "goos", runtime.GOOS)
 	}
 	log.Info("vmmd ready", "fc_version", fcVersion, "max_slots", fcvm.MaxSlots,
 		"uid_lo", fcvm.JailUIDBase, "uid_hi", fcvm.JailUIDMax,
@@ -1940,13 +2189,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// Finding 5).
 	// cpuCache (created before quiet pause below) feeds
 	// vmmdgrpc.Server.Stats.
-	// Netstats cache: per-instance byte-counter over root-side
-	// vethHost.rx_bytes, fed by runNetworkEgressPoll below and
-	// consumed by vmmdgrpc.Server.Stats as the net_tx_bytes
-	// wire field. ADR-046 (step 7). nil-safe so tests can pass
-	// nil to vmmdgrpc.NewWithCPUAndNet and skip the sample
-	// loop entirely.
-	netCache := netstats.NewWithDefaults()
+	// netCache (created with cpuCache above) feeds
+	// vmmdgrpc.Server.Stats as the net_tx_bytes wire field.
 	gsrv := grpc.NewServer(append(append(
 		wire.ServerCredsOrEmpty(serverTLS),
 		wire.TraceServerOptions()...),
@@ -1968,11 +2212,42 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithBridgeStreamHeadroom(cfg.BridgeStreamHeadroom).
 		WithStreamBridgeGoRuntime(cfg.StreamBridgeGOMAXPROCS, cfg.StreamBridgeGOGC).
 		// ADR-20261027090010 §1: agent runs stay off unless this node opts in.
-		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1")
+		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
+		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
+		// sessions start from, this node's artifact store.
+		WithExecutionFileStorage(storageBackend).
+		WithSandboxWorkspaces(storageBackend).
+		// ADR-20261122132055 §4: persistent sessions' workspace volumes.
+		WithSandboxVolumes(fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot))
+	// ADR-20261122132055 §2, §4: pause captures and volume backups a restart
+	// left on this node alone reach the shared store.
+	go impl.PublishPendingSandboxCaptures(ctx)
+	go impl.PublishPendingSandboxVolumeBackups(ctx)
+	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
+	// give-back of their memory to tenants.
+	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
+	impl.WithBorrowedBuilders(borrowedBuilders)
+	go borrowedBuilders.Run(ctx, func(killCtx context.Context, instance string) error {
+		_, _, err := signalAdapter{mgr}.SignalAndKill(killCtx, instance, 9, 0)
+		return err
+	})
+	if store != nil && pool != nil {
+		startBorrowedBuilderWatcher(ctx, store, pool, borrowedBuilders, log)
+	}
 	// ADR-20261022184531: Ping tells schedd whether this vmmd can adopt each
 	// configured base generation, so a node that cannot is marked degraded.
 	impl.WithBaseGenerationReadiness(vmmdgrpc.NewCachedBaseGenerationReadiness(
 		baseGenerationReadinessCheck(storageBackend, baseGenerations)))
+	// ADR-20261110210000 slice 3i: sealed edge-rule request headers open
+	// here, for this node's instances, through the control plane's secretd.
+	edgeHeaderSecrets, closeEdgeHeaderSecrets, err := edgeHeaderSecretOpenerFromEnv(ctx, os.Getenv, mgr.InstanceAppID, log)
+	if err != nil {
+		return err
+	}
+	defer closeEdgeHeaderSecrets()
+	if edgeHeaderSecrets != nil {
+		impl.WithEdgeHeaderSecrets(edgeHeaderSecrets)
+	}
 	if err := vmmdgrpc.FenceStaleStreamBridges(ctx); err != nil {
 		return fmt.Errorf("vmmd: fence previous HTTP forwarding owner: %w", err)
 	}
@@ -1984,6 +2259,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// whose successor adopts the guests.
 	impl.WithInstanceBridgeHandoff(cfg.AdoptRunningVMs && cfg.AdoptionRecord)
 	impl.ReconcileInstanceBridgeUnits(ctx)
+	// Bridge activity counters in shadow (connection-survival ADR P1d):
+	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1.
+	go impl.RunInstanceBridgeActivityShadow(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err
 	}
@@ -2022,6 +2300,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// control-plane Prometheus without exposing node_exporter on a new port.
 		hostMetrics := newHostJournalMetrics(ops.Registry(), nil, nil)
 		go hostMetrics.runSampler(ctx, log)
+		registerJailTmpfsMetrics(ops.Registry(), fcvm.JailChrootBase, nil)
 		mux := newMetricsMux(ops, cbm, frm, wpm, dsm)
 		if identitySigner != nil {
 			mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -2121,7 +2400,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-371: persist each instance's new egress destinations so an
 	// abuse report about this node's address can be traced to a tenant.
 	if flowStore, ok := store.(state.EgressFlowLogStore); ok && store != nil {
-		go runEgressFlowLog(ctx, mgr, flowStore, cfg.ComputeNode.NodeName, nil, ops, interval, log)
+		go runEgressFlowLog(ctx, mgr, flowStore, cfg.ComputeNode.NodeName, nil, nil, ops, interval, log)
 	}
 
 	// CPU sample loop (issue #279 / PR-B): drives the cpustats
@@ -2279,7 +2558,21 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	//
 	// `st` is the same state.Store the rest of the daemon
 	// consumes (the apid uses it for the gate read).
-	go watchStaticEgressIPBundleReload(ctx, mgr, store, cfg.StaticEgressIPBundlePath, log, staticHupCh, nodeID)
+	// ADR-20261128090000: the bundle and this node's operator inventory rows
+	// feed one grant set, so each replaces only its own part of the aliases.
+	staticGrants := newStaticEgressGrantSet(mgr)
+	go watchStaticEgressIPBundleReload(ctx, staticGrants, store, cfg.StaticEgressIPBundlePath, log, staticHupCh, nodeID)
+	if inventory, ok := store.(staticEgressInventorySource); ok && store != nil {
+		var inventoryWake <-chan struct{}
+		if pool != nil {
+			if notes, listenErr := db.SubscribeWithResync(ctx, pool, []string{db.NotifyStaticEgressAddresses}, log); listenErr != nil {
+				log.Warn("vmmd: static egress inventory LISTEN failed; polling only", "err", listenErr)
+			} else {
+				inventoryWake = coalesceWakes(notes)
+			}
+		}
+		go watchStaticEgressInventory(ctx, staticGrants, inventory, nodeID, inventoryWake, log)
+	}
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -2289,7 +2582,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				return
 			case <-ticker.C:
 				if cfg.StaticEgressIPBundlePath == "" {
-					mgr.SetStaticEgressIPAliases(nil) //nolint:contextcheck // The context-free bundle API bounds its kernel repair.
+					staticGrants.SetStaticEgressIPAliases(nil) //nolint:contextcheck // The context-free bundle API bounds its kernel repair.
 				}
 				repairCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 				if err := mgr.ReconcilePrivateNetworkServices(repairCtx); err != nil {
@@ -2313,7 +2606,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 						slog.Warn("vmmd: reconcile static egress intent", "err", err)
 					}
 					if cfg.StaticEgressIPBundlePath == "" {
-						mgr.SetStaticEgressIPAliases(nil) //nolint:contextcheck // Context-free bundle API bounds each kernel repair.
+						staticGrants.SetStaticEgressIPAliases(nil) //nolint:contextcheck // Context-free bundle API bounds each kernel repair.
 						_ = writeProvisionedStaticEgressIPs(repairCtx, store, nil, log, nodeID)
 					}
 					cancel()
@@ -2369,10 +2662,27 @@ heartbeat:
 	// we don't want to drop before its replacement lease is acquired.
 	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// ADR-20261122132055 §7: sandbox sessions are not adopted; their owners
+	// pause persistent ones (kept on this node) and end the others while
+	// vmmd still serves their streams.
+	// The planned-restart notice goes out before the wait, so wakes during
+	// it are retried, and again after it, since the wait can outlast the
+	// notice.
 	if cfg.AdoptRunningVMs && adoptionReport != nil {
 		// The caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
+	evacuateStarted := time.Now()
+	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
+	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
+	if cfg.AdoptRunningVMs && adoptionReport != nil && time.Since(evacuateStarted) > time.Second {
+		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
+		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
+	}
+	// Streams the stop cuts from here on end their VMs: the successor
+	// adopts no session, so none is kept for a reattach.
+	//nolint:contextcheck // the caller ctx is already done; this is shutdown work.
+	impl.StopDetachingSandboxes(context.WithoutCancel(ctx))
 	localDataStopped := localData.stop(cfg.AdoptRunningVMs, log)
 	stopGRPC(gsrv, cfg.AdoptRunningVMs, log)
 	<-localDataStopped

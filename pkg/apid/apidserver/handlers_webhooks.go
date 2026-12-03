@@ -28,21 +28,23 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/dataapievents"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // appWebhookSecretSealLabel is the secretbox namespace for outbound
 // webhook secrets. Must match the dispatcher's namespace check
-// (pkg/webhook/dispatcher.go:376). Single uppercase form mirrors
+// (pkg/webhook/dispatcher.go:376). The key shape mirrors
 // the SecretKeyPattern contract (api.SecretKeyPattern =
-// `^[A-Z][A-Z0-9_]*$`).
+// `^[A-Za-z][A-Za-z0-9_]*$`).
 const appWebhookSecretSealLabel = api.AppWebhookSecretNamespace
 
 // sealAppWebhookSecret seals a webhook signing secret for schedd's
@@ -193,6 +195,9 @@ func validateUpdatedDatadogAppWebhook(existing state.AppWebhook, params state.Up
 // SSRF guard (resolveAndCheckEgress) runs after this. Mirrors
 // the alert handler's two-stage check.
 func validateWebhookURL(rawURL string) *api.Problem {
+	if strings.HasPrefix(rawURL, api.APISandboxWebhookReceiverPrefix) {
+		return api.ErrAppWebhookInvalid("this receiver is reserved for sandbox scenario runs")
+	}
 	if rawURL == "" {
 		return api.ErrAppWebhookInvalid("target_url is required")
 	}
@@ -210,7 +215,33 @@ func validateWebhookURL(rawURL string) *api.Problem {
 		// (migrations/00140_app_webhooks.sql:42-46).
 		return api.ErrAppWebhookInvalid(fmt.Sprintf("target_url length %d out of bounds [8, 2048]", len(rawURL)))
 	}
+	// Credentials in the URL were stored, listed and audited in plain text
+	// (prod hunt r81). Log drains already refuse them.
+	if u, err := url.Parse(rawURL); err == nil && u.User != nil {
+		return api.ErrAppWebhookInvalid("target_url must not contain credentials (user:password@); " +
+			"verify deliveries with the webhook signing secret, or check a token in the URL path")
+	}
+	// Gregale app hosts serve only HTTPS to the delivery worker, so an
+	// http:// target there failed every delivery on a port-80 timeout
+	// (prod hunt r88).
+	if u, err := url.Parse(rawURL); err == nil && u.Scheme == "http" {
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if apex := strings.ToLower(strings.TrimSuffix(appsDomainFunc(), ".")); apex != "" && (host == apex || strings.HasSuffix(host, "."+apex)) {
+			return api.ErrAppWebhookInvalid("target_url on " + apex + " must use https://; Gregale apps are not reachable over plain HTTP from webhook delivery")
+		}
+	}
 	return nil
+}
+
+// webhookTargetProblem re-codes the shared target URL check's malformed-URL
+// refusal, which is an alert-rule problem (alert_rule_invalid with the alerts
+// docs link), as a webhook problem. The egress denial keeps its stable
+// image_egress_denied code.
+func webhookTargetProblem(p *api.Problem) *api.Problem {
+	if p != nil && p.Code == api.CodeAlertRuleInvalid {
+		return api.ErrAppWebhookInvalid(p.Detail)
+	}
+	return p
 }
 
 // validateWebhookSecret caps the plaintext secret length. Mirrors
@@ -298,6 +329,10 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := dataapievents.DataChangeProblem(req.EventFilter, req.DataChange); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := validateWebhookRetryPolicy(req.RetryPolicy); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -320,7 +355,7 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		// "Every event" would include events Datadog does not model.
 		req.EventFilter = append([]string(nil), api.DatadogWebhookEvents...)
 	}
-	if prob := resolveAndCheckEgress(r.Context(), req.TargetURL); prob != nil {
+	if prob := webhookTargetProblem(resolveAndCheckEgress(r.Context(), req.TargetURL)); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -355,6 +390,7 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		RetryPolicy:        state.AppWebhookRetryPolicy(retryPolicy),
 		DeliveryFormat:     state.AppWebhookDeliveryFormat(deliveryFormat),
 		Enabled:            enabled,
+		DataChange:         req.DataChange,
 	}, limits)
 	if err != nil {
 		var quotaErr *state.AppWebhookQuotaError
@@ -373,7 +409,7 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 	s.audit.Emit(r.Context(), "app.webhook_created", &acct.ID, map[string]any{
 		"webhook_id":      row.ID,
 		"app_id":          app.ID,
-		"target_url":      row.TargetURL,
+		"target_url":      api.RedactURLUserinfo(row.TargetURL),
 		"retry_policy":    string(row.RetryPolicy),
 		"delivery_format": string(row.DeliveryFormat),
 		"enabled":         row.Enabled,
@@ -419,6 +455,10 @@ func (s *server) deliverAppEvent(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrAppWebhookInvalid("type is required, must be at most 256 characters, and must not contain control characters"))
 		return
 	}
+	if api.ReservedAppWebhookEvent(req.Type) {
+		api.WriteProblem(w, api.ErrAppWebhookInvalid(fmt.Sprintf("type %q is a Gregale platform event; choose your own event type (for example order.paid)", req.Type)))
+		return
+	}
 	if len(req.Data) == 0 || !json.Valid(req.Data) {
 		api.WriteProblem(w, api.ErrAppWebhookInvalid("data must be valid JSON"))
 		return
@@ -430,11 +470,23 @@ func (s *server) deliverAppEvent(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	var destination *state.AppWebhook
+	var redacted []*state.AppWebhook
 	for i := range hooks {
-		if hooks[i].AccountID == acct.ID && (hooks[i].ID == req.Destination || hooks[i].TargetURL == req.Destination) {
+		if hooks[i].AccountID != acct.ID {
+			continue
+		}
+		if hooks[i].ID == req.Destination || hooks[i].TargetURL == req.Destination {
 			destination = &hooks[i]
 			break
 		}
+		// Lists show legacy credentialed targets as redacted@; accept that
+		// spelling when it names exactly one webhook.
+		if api.RedactURLUserinfo(hooks[i].TargetURL) == req.Destination {
+			redacted = append(redacted, &hooks[i])
+		}
+	}
+	if destination == nil && len(redacted) == 1 {
+		destination = redacted[0]
 	}
 	if destination == nil {
 		// production-us hunt #4: a URL that was never registered answered
@@ -480,7 +532,7 @@ func (s *server) deliverAppEvent(w http.ResponseWriter, r *http.Request, acct st
 	writeJSON(w, http.StatusAccepted, api.DeliverAppEventResponse{
 		ID:          delivery.ID,
 		WebhookID:   destination.ID,
-		Destination: destination.TargetURL,
+		Destination: api.RedactURLUserinfo(destination.TargetURL),
 		Event:       string(delivery.Event),
 		Status:      string(delivery.Status),
 		StatusURL:   "/v1/apps/" + app.Slug + "/webhooks/" + destination.ID + "/deliveries",
@@ -550,7 +602,7 @@ func (s *server) updateAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 			api.WriteProblem(w, prob)
 			return
 		}
-		if prob := resolveAndCheckEgress(r.Context(), *req.TargetURL); prob != nil {
+		if prob := webhookTargetProblem(resolveAndCheckEgress(r.Context(), *req.TargetURL)); prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
@@ -579,6 +631,10 @@ func (s *server) updateAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 	}
 	if req.Enabled != nil {
 		params.Enabled = req.Enabled
+	}
+	if prob := dataapievents.UpdatedDataChange(existing, req, &params); prob != nil {
+		api.WriteProblem(w, prob)
+		return
 	}
 	switching := params.DeliveryFormat != nil && string(*params.DeliveryFormat) == api.AppWebhookDeliveryFormatDatadog &&
 		string(existing.DeliveryFormat) != api.AppWebhookDeliveryFormatDatadog
@@ -616,7 +672,7 @@ func (s *server) updateAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 	s.audit.Emit(r.Context(), "app.webhook_updated", &acct.ID, map[string]any{
 		"webhook_id":      row.ID,
 		"app_id":          app.ID,
-		"target_url":      row.TargetURL,
+		"target_url":      api.RedactURLUserinfo(row.TargetURL),
 		"enabled":         row.Enabled,
 		"retry_policy":    string(row.RetryPolicy),
 		"delivery_format": string(row.DeliveryFormat),
@@ -655,7 +711,7 @@ func (s *server) deleteAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 	s.audit.Emit(r.Context(), "app.webhook_deleted", &acct.ID, map[string]any{
 		"webhook_id": id,
 		"app_id":     app.ID,
-		"target_url": existing.TargetURL,
+		"target_url": api.RedactURLUserinfo(existing.TargetURL),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -972,6 +1028,7 @@ func appWebhookResponse(r state.AppWebhook) api.AppWebhookResponse {
 		Enabled:        r.Enabled,
 		CreatedAt:      r.CreatedAt,
 		UpdatedAt:      r.UpdatedAt,
+		DataChange:     r.DataChange,
 	})
 }
 

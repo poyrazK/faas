@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -24,9 +25,19 @@ type BindingServiceOptions struct {
 	// accounts. It is intended for staging canaries; deletion remains
 	// available regardless of this gate.
 	ProvisioningAllowed func(context.Context, string) bool
-	Now                 func() time.Time
-	NewID               func() string
-	NewLeaseToken       func() string
+	// MaxBindingsPerApp returns the live bindings one app of the account may
+	// hold (ADR-20261110120000). Nil, or zero, leaves the count unbounded.
+	MaxBindingsPerApp func(context.Context, string) (int, error)
+	// ReleaseSecretsPinned reports whether the app's secrets in the scope are
+	// pinned to an active project release (accountID, appID, scope). Nil
+	// treats every app as unpinned.
+	ReleaseSecretsPinned func(context.Context, string, string, string) (bool, error)
+	Now                  func() time.Time
+	NewID                func() string
+	NewLeaseToken        func() string
+	// Logger, when set, gets one line per provisioned binding with the time
+	// each step took. Nil logs nothing.
+	Logger *slog.Logger
 }
 
 // BindingService owns the recoverable saga between a provider credential and
@@ -35,18 +46,21 @@ type BindingServiceOptions struct {
 // idempotent sink references, and the persisted lease make every boundary safe
 // to retry after a process crash.
 type BindingService struct {
-	registry            *Registry
-	databases           Store
-	bindings            BindingStore
-	sink                CredentialSink
-	leaseDuration       time.Duration
-	providerTimeout     time.Duration
-	retryInterval       time.Duration
-	provisioningEnabled func() bool
-	provisioningAllowed func(context.Context, string) bool
-	now                 func() time.Time
-	newID               func() string
-	newLeaseToken       func() string
+	registry             *Registry
+	databases            Store
+	bindings             BindingStore
+	sink                 CredentialSink
+	leaseDuration        time.Duration
+	providerTimeout      time.Duration
+	retryInterval        time.Duration
+	provisioningEnabled  func() bool
+	provisioningAllowed  func(context.Context, string) bool
+	maxBindingsPerApp    func(context.Context, string) (int, error)
+	releaseSecretsPinned func(context.Context, string, string, string) (bool, error)
+	now                  func() time.Time
+	newID                func() string
+	newLeaseToken        func() string
+	log                  *slog.Logger
 }
 
 type CreateBindingRequest struct {
@@ -57,6 +71,9 @@ type CreateBindingRequest struct {
 	Scope             string
 	EnvironmentKey    string
 	Access            CredentialAccess
+	// PreviewSetup marks apid's PR preview setup, the only caller that may
+	// bind a PR preview environment's database (ADR-20261102123523).
+	PreviewSetup bool
 }
 
 func NewBindingService(registry *Registry, databases Store, bindings BindingStore, sink CredentialSink, options BindingServiceOptions) (*BindingService, error) {
@@ -91,18 +108,21 @@ func NewBindingService(registry *Registry, databases Store, bindings BindingStor
 		options.NewLeaseToken = uuid.NewString
 	}
 	return &BindingService{
-		registry:            registry,
-		databases:           databases,
-		bindings:            bindings,
-		sink:                sink,
-		leaseDuration:       options.LeaseDuration,
-		providerTimeout:     options.ProviderTimeout,
-		retryInterval:       options.RetryInterval,
-		provisioningEnabled: options.ProvisioningEnabled,
-		provisioningAllowed: options.ProvisioningAllowed,
-		now:                 options.Now,
-		newID:               options.NewID,
-		newLeaseToken:       options.NewLeaseToken,
+		registry:             registry,
+		databases:            databases,
+		bindings:             bindings,
+		sink:                 sink,
+		leaseDuration:        options.LeaseDuration,
+		providerTimeout:      options.ProviderTimeout,
+		retryInterval:        options.RetryInterval,
+		provisioningEnabled:  options.ProvisioningEnabled,
+		provisioningAllowed:  options.ProvisioningAllowed,
+		maxBindingsPerApp:    options.MaxBindingsPerApp,
+		releaseSecretsPinned: options.ReleaseSecretsPinned,
+		now:                  options.Now,
+		newID:                options.NewID,
+		newLeaseToken:        options.NewLeaseToken,
+		log:                  options.Logger,
 	}, nil
 }
 
@@ -125,6 +145,9 @@ func (s *BindingService) CreateWithResult(ctx context.Context, request CreateBin
 		!request.Access.Known() {
 		return Binding{}, false, ErrInvalid
 	}
+	if err := customerBindingEnvironmentKeyError(request.EnvironmentKey); err != nil {
+		return Binding{}, false, err
+	}
 	if !s.provisioningAllowed(ctx, request.AccountID) {
 		return Binding{}, false, ErrProvisioningClosed
 	}
@@ -132,15 +155,34 @@ func (s *BindingService) CreateWithResult(ctx context.Context, request CreateBin
 	if err != nil {
 		return Binding{}, false, err
 	}
+	if !database.Preview.IsZero() && !request.PreviewSetup {
+		return Binding{}, false, ErrPreviewDatabase
+	}
 	backend, err := s.registry.Resolve(database.BackendID, database.BackendFingerprint)
 	if err != nil {
 		return Binding{}, false, err
 	}
-	if err := backend.Capabilities.SupportsCredentialAccess(request.Access); err != nil {
+	if err := backend.SupportsBindingAccess(database.Spec, request.Access); err != nil {
 		return Binding{}, false, err
+	}
+	if s.releaseSecretsPinned != nil {
+		pinned, err := s.releaseSecretsPinned(ctx, request.AccountID, request.AppID, request.Scope)
+		if err != nil {
+			return Binding{}, false, err
+		}
+		if pinned {
+			return Binding{}, false, ErrReleaseSecretsPinned
+		}
+	}
+	appBindingLimit := 0
+	if s.maxBindingsPerApp != nil {
+		if appBindingLimit, err = s.maxBindingsPerApp(ctx, request.AccountID); err != nil {
+			return Binding{}, false, err
+		}
 	}
 	now := s.now()
 	binding, created, err := s.bindings.ReserveBinding(ctx, Binding{
+		appBindingLimit:      appBindingLimit,
 		ID:                   s.newID(),
 		AccountID:            request.AccountID,
 		DatabaseAccountID:    database.AccountID,
@@ -195,6 +237,11 @@ func (s *BindingService) Rotate(ctx context.Context, accountID, bindingID string
 	if err != nil {
 		return Binding{}, err
 	}
+	if binding.Access != CredentialMigration {
+		if _, ok := s.bindings.(BindingRotationRefreshStore); !ok {
+			return Binding{}, ErrUnsupported
+		}
+	}
 	if binding.RotationPreviousGeneration == 0 {
 		if binding.State != BindingStateReady {
 			return Binding{}, ErrConflict
@@ -211,7 +258,7 @@ func (s *BindingService) Rotate(ctx context.Context, accountID, bindingID string
 	case BindingStateProvisioning, BindingStateFailed:
 		return s.Reconcile(ctx, accountID, bindingID)
 	case BindingStateReady, BindingStateRetiring:
-		return binding, nil
+		return s.reconcileRotationRefresh(ctx, binding)
 	default:
 		return Binding{}, ErrConflict
 	}
@@ -260,14 +307,23 @@ func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID str
 	if err != nil {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "backend_unavailable", ErrUnavailable, time.Hour)
 	}
-	if err := backend.Capabilities.SupportsCredentialAccess(binding.Access); err != nil {
+	if err := backend.SupportsBindingAccess(database.Spec, binding.Access); err != nil {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "credential_access_unsupported", err, time.Hour)
 	}
 
 	credentialRequest := bindingCredentialRequest(binding, databaseDataResource(database))
-	providerContext, cancel := context.WithTimeout(ctx, s.providerTimeout)
+	if err := s.attachBindingTimeouts(ctx, backend.Provider, &credentialRequest); err != nil {
+		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "timeout_policy_unavailable", ErrUnavailable, s.retryInterval)
+	}
+	if credentialRequest.CustomRoles, credentialRequest.CustomRoleDefault, err = customRoleGrants(ctx, s.databases, database, binding.Access); err != nil {
+		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "custom_roles_unavailable", ErrUnavailable, s.retryInterval)
+	}
+	timedContext, times := WithStageTimes(ctx)
+	started := time.Now()
+	providerContext, cancel := context.WithTimeout(timedContext, s.providerTimeout)
 	material, err := issueAdmittedCredentials(providerContext, backend.Provider, credentialRequest)
 	cancel()
+	TimeStage(timedContext, "credential_issue", started)
 	if err != nil {
 		return Binding{}, s.releaseProviderError(ctx, binding, BindingStateFailed, "credential_issue", err)
 	}
@@ -277,7 +333,9 @@ func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID str
 	}
 	defer clearCredentialMaterial(&material)
 
+	sealStarted := time.Now()
 	credentialRef, err := s.putCredential(ctx, binding, material)
+	TimeStage(timedContext, "secret_write", sealStarted)
 	if err != nil {
 		normalized := normalizeProviderError(err)
 		delay := retryDelay(normalized, binding.AttemptCount)
@@ -289,7 +347,15 @@ func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID str
 	if !validOpaqueID(credentialRef) {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "secret_ref_invalid", ErrUnavailable, time.Hour)
 	}
-	return s.finishProvision(ctx, binding, material.ProviderIdentityID, credentialRef)
+	finishStarted := time.Now()
+	ready, err := s.finishProvision(ctx, binding, material.ProviderIdentityID, credentialRef)
+	TimeStage(timedContext, "finish", finishStarted)
+	if err == nil && s.log != nil {
+		attrs := append([]any{"binding_id", binding.ID, "database_id", binding.DatabaseID, "access", string(binding.Access),
+			"total_ms", time.Since(started).Milliseconds()}, times.LogAttrs()...)
+		s.log.Info("managed postgres binding provisioned", attrs...)
+	}
+	return ready, err
 }
 
 func (s *BindingService) Delete(ctx context.Context, accountID, bindingID string) (Binding, error) {
@@ -571,4 +637,23 @@ func bindingRequestNamespace(r CreateBindingRequest) string {
 		return r.DatabaseAccountID
 	}
 	return r.AccountID
+}
+
+// CutoverVerifier is implemented by a credential sink that can report whether
+// it can verify a credential staged for a database switch.
+type CutoverVerifier interface {
+	CanVerifyCutoverCredentials() bool
+}
+
+// CanVerifyCutoverCredentials reports whether a database switch staged now
+// could pass its verification phase. A sink that does not say is trusted, as
+// before.
+func (s *BindingService) CanVerifyCutoverCredentials() bool {
+	if s == nil {
+		return false
+	}
+	if v, ok := s.sink.(CutoverVerifier); ok {
+		return v.CanVerifyCutoverCredentials()
+	}
+	return true
 }

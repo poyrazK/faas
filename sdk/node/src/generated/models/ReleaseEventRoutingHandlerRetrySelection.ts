@@ -22,7 +22,7 @@ export type ReleaseEventRoutingHandlerRetrySelection = {
   receipt_protection_until?: string;
   items: Array<ReleaseEventRoutingHandlerRetrySelectionItem>;
   /**
-   * Final counts
+   * Final counts, present after the selection and its linked replays settle.
    */
   counts?: ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts;
   /**

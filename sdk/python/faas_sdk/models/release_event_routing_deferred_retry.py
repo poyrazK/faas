@@ -25,7 +25,7 @@ class ReleaseEventRoutingDeferredRetry:
 
     state: ReleaseEventRoutingDeferredRetryState
     reason: ReleaseEventRoutingDeferredRetryReason | Unset = UNSET
-    """ Reason a deferred retry stopped. """
+    """Reason a deferred retry stopped."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
