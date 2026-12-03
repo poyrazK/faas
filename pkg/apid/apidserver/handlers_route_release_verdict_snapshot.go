@@ -55,7 +55,7 @@ func routeVerdictSaveWindow(query url.Values, now time.Time) (requestAnalyticsWi
 	if fromErr != nil || untilErr != nil || !from.Before(until) {
 		return requestAnalyticsWindow{}, api.ErrValidation("saving route evidence requires its exact RFC3339 start and end")
 	}
-	if until.After(now.Add(-api.RequestAnalyticsSettleLag)) {
+	if until.After(now.Add(-api.RouteReleaseEvidenceSettleLag)) {
 		return requestAnalyticsWindow{}, staleRouteVerdict()
 	}
 	return requestAnalyticsWindow{From: from.UTC(), Until: until.UTC(), AsOf: now}, nil

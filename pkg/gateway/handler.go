@@ -9204,6 +9204,9 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				LongLived:                            decision.longLived(requestOutlivedBudget(r.Context())),
 				exactSample:                          status >= http.StatusInternalServerError || exactRequestTelemetryFrom(r.Context()),
 			}
+			if started, ok := StartTimeFromContext(r.Context()); ok {
+				row.AdmittedMinute = started.UTC().Truncate(time.Minute)
+			}
 			unbillable := usageUnbillable(r, status)
 			if commit := usageCommitFrom(r.Context()); commit != nil {
 				// ADR-1505: the response's completion already waited for (or

@@ -66,7 +66,7 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	defer cancel()
 	// Missing telemetry at either edge must not look like an idle minute
 	// that can be trimmed out of the comparison.
-	gaps, err := reader.RequestTelemetryCompleteness(ctx, target.app.ID, start, end)
+	_, gaps, err := readRouteReleaseCoverage(ctx, reader, target.app.ID, requestAnalyticsWindow{From: start, Until: end, AsOf: now})
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "canary telemetry coverage")
 	}
@@ -78,7 +78,7 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		return out, nil
 	}
 	from, until := wholeRouteMinutes(start, end)
-	rows, err := readRouteReviewServingOverlap(ctx, reader, acct, target, from, until)
+	rows, err := readRouteReviewServingOverlap(ctx, reader, acct, target, from, until, now)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "canary traffic history")
 	}
@@ -90,6 +90,27 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		if row.SharedMinutes < api.RouteHealthWindows {
 			out.Status = api.RouteReleaseWindowInsufficientOverlap
 			return out, nil
+		}
+		policy, problem := s.readRouteReleaseBudget(ctx, acct.ID, target.app.ID, target.scope, target.env.ID)
+		if problem != nil {
+			return out, problem
+		}
+		if routes := budgetedRouteSelections(policy.Config); len(routes) != 0 {
+			matched := requestAnalyticsWindow{From: row.WindowFrom.Time, Until: row.WindowUntil.Time, AsOf: now}
+			byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, row.BaselineID, d.ID, matched, routes, new(true))
+			if problem != nil {
+				return out, problem
+			}
+			for _, samples := range byRoute {
+				if len(samples) != 2 || samples[0].SharedMinutes < api.RouteHealthWindows {
+					out.Status = api.RouteReleaseWindowInsufficientOverlap
+					return out, nil
+				}
+				if samples[0].AdmissionUnknown || samples[0].Unattributed {
+					out.Status = api.RouteReleaseWindowUnavailable
+					return out, nil
+				}
+			}
 		}
 		out.BaselineDeployment = row.BaselineID
 		out.From, out.Until = new(row.WindowFrom.Time.UTC()), new(row.WindowUntil.Time.UTC())
@@ -127,11 +148,16 @@ func (s *server) verifyRouteReviewCandidate(ctx context.Context, acct state.Acco
 	return nil
 }
 
-func readRouteReviewServingOverlap(ctx context.Context, reader routeReleaseWindowReader, acct state.Account, target routeReleaseReviewTarget, from, until time.Time) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+func readRouteReviewServingOverlap(ctx context.Context, reader routeReleaseWindowReader, acct state.Account, target routeReleaseReviewTarget, from, until, asOf time.Time) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+	completionUntil := until.Add(api.CustomerRequestEnvelopeTimeout)
+	if settled := asOf.Add(-api.RequestAnalyticsSettleLag); settled.Before(completionUntil) {
+		completionUntil = settled
+	}
 	return reader.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
 		AccountID: stringToPgUUID(acct.ID), AppID: stringToPgUUID(target.app.ID),
 		CandidateID: stringToPgUUID(target.candidate.ID), Scope: target.scope, EnvironmentID: target.env.ID,
 		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+		CompletionUntil: pgtype.Timestamptz{Time: completionUntil, Valid: true},
 	})
 }
 
@@ -150,7 +176,7 @@ func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.D
 	if end == nil && d.Status.IsTerminal() {
 		return zero, zero, api.RouteReleaseWindowUnavailable
 	}
-	if end == nil || end.After(now.Add(-api.RequestAnalyticsSettleLag)) {
+	if end == nil || end.After(now.Add(-api.RouteReleaseEvidenceSettleLag)) {
 		return zero, zero, api.RouteReleaseWindowOpen
 	}
 	start, endTime := d.RolloutStartedAt.UTC(), end.UTC()

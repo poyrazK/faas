@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// RouteReleaseEvidenceSettleLag allows the public request envelope to drain
+// and its completion telemetry to arrive before a release verdict can gate.
+const RouteReleaseEvidenceSettleLag = CustomerRequestEnvelopeTimeout + RequestAnalyticsSettleLag
+
 type RouteReleaseReviewOptions struct {
 	Environment, Scope, Since, Until, BaselineDeployment string
 }

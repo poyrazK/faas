@@ -78,7 +78,7 @@ func TestRouteReleaseQuery(t *testing.T) {
 
 func TestRouteReleaseComparisonHonorsWindowScopeAndSample(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-30 * time.Minute), AsOf: now}
 	store := &routeReleaseTestStore{environmentID: testRouteEnvID, markers: []sqlc.ListRouteTrafficReleasesRow{
 		{ID: testRouteBaseline, Scope: "staging", Revision: 42, Status: "live", TrafficPercent: 90,
 			MarkerAt: pgtype.Timestamptz{Time: window.From, Valid: true}},

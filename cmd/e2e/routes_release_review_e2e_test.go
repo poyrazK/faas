@@ -74,6 +74,25 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 	}
 
 	time.Sleep(time.Until(until.Add(api.RequestAnalyticsSettleLag)))
+	// Replay the actual gateway rows at a settled historic window. This exercises
+	// the full request envelope without waiting for it in the live capture test.
+	const shift = time.Hour
+	shiftedFrom, shiftedUntil := from.Add(-shift), until.Add(-shift)
+	if _, err := f.h.Pool.Exec(t.Context(), `UPDATE request_telemetry
+		SET received_at=received_at - $4::bigint * interval '1 second', admitted_minute=admitted_minute - $4::bigint * interval '1 second'
+		WHERE app_id=$1 AND admitted_minute>=$2 AND admitted_minute<$3`, f.app.ID, from, until, int64(shift/time.Second)); err != nil {
+		t.Fatalf("replay captured request admissions: %v", err)
+	}
+	if _, err := f.h.Pool.Exec(t.Context(), `UPDATE deployments SET created_at=least(created_at,$3) WHERE id IN ($1,$2)`,
+		canary.stable.ID, canary.candidate.ID, shiftedFrom); err != nil {
+		t.Fatalf("place both live releases before replayed admissions: %v", err)
+	}
+	if _, err := f.h.Pool.Exec(t.Context(), `INSERT INTO request_analytics_coverage_intervals(node_name,source_kind,covered_since,covered_until)
+		SELECT name,'raw',$1::timestamptz,$2::timestamptz FROM compute_nodes WHERE active AND created_at < $2
+		UNION ALL SELECT 'routes-replay-fixture','raw',$1,$2`, shiftedFrom, shiftedUntil.Add(api.CustomerRequestEnvelopeTimeout)); err != nil {
+		t.Fatalf("seed the replayed completion coverage: %v", err)
+	}
+	from, until = shiftedFrom, shiftedUntil
 	since, end := from.Format(time.RFC3339), until.Format(time.RFC3339)
 	options := api.RouteReleaseReviewOptions{Scope: "default", Since: since, Until: end, BaselineDeployment: canary.stable.ID}
 	review := settledRouteReleaseReview(t, client, canary, options)

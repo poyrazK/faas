@@ -74,7 +74,7 @@ func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, problem)
 		return
 	}
-	if len(out.Routes) > 0 && !out.Until.After(window.AsOf.Add(-api.RequestAnalyticsSettleLag)) {
+	if len(out.Routes) > 0 && !out.Until.After(window.AsOf.Add(-api.RouteReleaseEvidenceSettleLag)) {
 		out.EvidenceSHA256, err = routeReviewEvidenceDigest(out.Evidence())
 		if err != nil {
 			api.WriteProblem(w, api.ErrCapacity("could not prepare route review evidence"))
@@ -176,7 +176,7 @@ func (s *server) routeReviewTrafficBaseline(ctx context.Context, acct state.Acco
 	if !ok {
 		return "", api.ErrCapacity("canary traffic history is unavailable")
 	}
-	rows, err := readRouteReviewServingOverlap(ctx, reader, acct, target, whole.From, whole.Until)
+	rows, err := readRouteReviewServingOverlap(ctx, reader, acct, target, whole.From, whole.Until, window.AsOf)
 	if err != nil {
 		return "", routeAnalyticsProblem(err, "canary traffic history")
 	}
@@ -191,19 +191,12 @@ func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleas
 	if problem != nil {
 		return out, problem
 	}
-	var routes []api.RouteMonitorRoute
-	if policy.Config.Enabled {
-		for _, route := range policy.Config.Routes {
-			if routeReleaseBudgetHasSignal(route) {
-				routes = append(routes, route)
-			}
-		}
-	}
+	routes := budgetedRouteSelections(policy.Config)
 	if len(routes) == 0 {
 		out.Reason = "budgets_unconfigured"
 		return out, nil
 	}
-	complete, gaps, err := readRequestAnalyticsCompleteness(ctx, reader, out.AppID, window)
+	complete, gaps, err := readRouteReleaseCoverage(ctx, reader, out.AppID, window)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "route review telemetry coverage")
 	}
@@ -227,6 +220,18 @@ func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleas
 		return a.Path < b.Path
 	})
 	return out, nil
+}
+
+func budgetedRouteSelections(config api.RouteMonitorConfig) []api.RouteMonitorRoute {
+	var routes []api.RouteMonitorRoute
+	if config.Enabled {
+		for _, route := range config.Routes {
+			if routeReleaseBudgetHasSignal(route) {
+				routes = append(routes, route)
+			}
+		}
+	}
+	return routes
 }
 
 func routeReleaseReviewRow(route api.RouteMonitorRoute, verdict api.RouteReleaseVerdict, rows []sqlc.ReadRouteReleaseOverlapRow, baselineID string) api.RouteReleaseReviewRow {

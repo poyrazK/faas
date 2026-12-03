@@ -24,19 +24,20 @@ type Operation struct {
 // Inputs are the independently fetched reads. A nil input is unavailable;
 // Unavailable explains why, keyed by section.
 type Inputs struct {
-	App                 string
-	ServingDeploymentID string
-	CandidateDeployment string
-	Since               string
-	Contract            []Operation
-	ContractCaptured    bool
-	Usage               *api.RouteCustomerUsageResponse
-	HealthGate          *api.RouteHealthGate
-	HealthReport        *api.RouteHealthReport
-	Monitor             *api.RouteMonitorConfig
-	MonitorReport       *api.RouteMonitorReport
-	LatestIncident      *api.RouteMonitorIncident
-	Requirements        *api.SavedRouteRequirements
+	App                  string
+	ServingDeploymentID  string
+	SelectedDeploymentID string
+	CandidateDeployment  string
+	Since                string
+	Contract             []Operation
+	ContractCaptured     bool
+	Usage                *api.RouteCustomerUsageResponse
+	HealthGate           *api.RouteHealthGate
+	HealthReport         *api.RouteHealthReport
+	Monitor              *api.RouteMonitorConfig
+	MonitorReport        *api.RouteMonitorReport
+	LatestIncident       *api.RouteMonitorIncident
+	Requirements         *api.SavedRouteRequirements
 	// Advice is the route advisor's current suggestions (ADR-1152).
 	Advice      *api.RouteAdviceResponse
 	Unavailable map[string]string
@@ -100,18 +101,19 @@ type Advice struct {
 }
 
 type Status struct {
-	Version             int               `json:"version"`
-	App                 string            `json:"app"`
-	ServingDeploymentID string            `json:"serving_deployment_id,omitempty"`
-	CandidateDeployment string            `json:"candidate_deployment_id,omitempty"`
-	Since               string            `json:"since"`
-	Coverage            string            `json:"coverage"`
-	Traffic             *TrafficEvidence  `json:"traffic,omitempty"`
-	Summary             Summary           `json:"summary"`
-	Routes              []Route           `json:"routes"`
-	LatestIncident      *Incident         `json:"latest_incident,omitempty"`
-	Advice              []Advice          `json:"advice,omitempty"`
-	Unavailable         map[string]string `json:"unavailable,omitempty"`
+	Version              int               `json:"version"`
+	App                  string            `json:"app"`
+	ServingDeploymentID  string            `json:"serving_deployment_id,omitempty"`
+	SelectedDeploymentID string            `json:"selected_deployment_id,omitempty"`
+	CandidateDeployment  string            `json:"candidate_deployment_id,omitempty"`
+	Since                string            `json:"since"`
+	Coverage             string            `json:"coverage"`
+	Traffic              *TrafficEvidence  `json:"traffic,omitempty"`
+	Summary              Summary           `json:"summary"`
+	Routes               []Route           `json:"routes"`
+	LatestIncident       *Incident         `json:"latest_incident,omitempty"`
+	Advice               []Advice          `json:"advice,omitempty"`
+	Unavailable          map[string]string `json:"unavailable,omitempty"`
 }
 
 // TrafficEvidence describes the window and route bounds of the traffic read.
@@ -178,7 +180,8 @@ func shape(path string) string {
 // path; a contract operation joins an observed row by exact path first, then
 // by parameter shape only when that shape is unique on both sides.
 func Build(in Inputs) Status {
-	s := Status{Version: Version, App: in.App, ServingDeploymentID: in.ServingDeploymentID, CandidateDeployment: in.CandidateDeployment, Since: in.Since, Coverage: "observed_only", Routes: []Route{}, Unavailable: in.Unavailable}
+	s := Status{Version: Version, App: in.App, ServingDeploymentID: in.ServingDeploymentID, SelectedDeploymentID: in.SelectedDeploymentID,
+		CandidateDeployment: in.CandidateDeployment, Since: in.Since, Coverage: "observed_only", Routes: []Route{}, Unavailable: in.Unavailable}
 	rows := map[string]*Route{}
 	order := []string{}
 	row := func(method, path string) *Route {

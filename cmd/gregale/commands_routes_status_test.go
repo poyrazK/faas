@@ -14,12 +14,21 @@ import (
 	"github.com/onebox-faas/faas/pkg/routestatus"
 )
 
-func routeStatusTestServer(t *testing.T, telemetryErr bool, graphDeploymentID string) *httptest.Server {
+type routeStatusTestOptions struct {
+	telemetryErr                  bool
+	graphDeploymentID, selectedID string
+	changedMonitorRevision        bool
+}
+
+func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.Server {
 	t.Helper()
 	budget := int64(100)
 	serving := "11111111-1111-4111-8111-111111111111"
-	if graphDeploymentID != "" {
-		serving = graphDeploymentID
+	if opts.graphDeploymentID != "" {
+		serving = opts.graphDeploymentID
+	}
+	if opts.selectedID != "" {
+		serving = opts.selectedID
 	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -27,10 +36,10 @@ func routeStatusTestServer(t *testing.T, telemetryErr bool, graphDeploymentID st
 		}
 		switch r.URL.Path {
 		case "/v1/apps/demo/deployments":
-			if r.URL.Query().Get("include_production_graph") != "true" {
-				t.Errorf("deployment list did not request the Production graph: %s", r.URL.RawQuery)
+			if (r.URL.Query().Get("include_production_graph") == "true") != (opts.selectedID == "") {
+				t.Errorf("deployment list requested the wrong Production graph mode: %s", r.URL.RawQuery)
 			}
-			main.WriteJSONTest(w, api.DeploymentListResponse{ProductionGraphDeploymentID: graphDeploymentID, Items: []api.DeploymentResponse{
+			main.WriteJSONTest(w, api.DeploymentListResponse{ProductionGraphDeploymentID: opts.graphDeploymentID, Items: []api.DeploymentResponse{
 				{ID: "11111111-1111-4111-8111-111111111111", Status: "live", Scope: "production", TrafficPercent: 90},
 				{ID: "22222222-2222-4222-8222-222222222222", Status: "live", Scope: "production", TrafficPercent: 10, CanaryStep: 1, CanaryTotalSteps: 4},
 				{ID: "33333333-3333-4333-8333-333333333333", Status: "superseded"},
@@ -42,7 +51,7 @@ func routeStatusTestServer(t *testing.T, telemetryErr bool, graphDeploymentID st
 			if r.URL.Query().Get("deployment_id") != serving {
 				t.Errorf("usage read the wrong deployment: %s", r.URL.RawQuery)
 			}
-			if telemetryErr {
+			if opts.telemetryErr {
 				w.Header().Set("Content-Type", "application/problem+json")
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(api.Problem{Status: 403, Code: "plan_feature_gated", Title: "Plan", Detail: "analytics is not included in this plan"})
@@ -55,11 +64,18 @@ func routeStatusTestServer(t *testing.T, telemetryErr bool, graphDeploymentID st
 		case "/v1/apps/demo/deployments/" + serving + "/openapi":
 			main.WriteJSONTest(w, api.OpenAPIDocResponse{Doc: map[string]any{"paths": map[string]any{"/checkout": map[string]any{"post": map[string]any{"operationId": "checkout"}}}}})
 		case "/v1/apps/demo/route-health/gate":
+			if opts.selectedID != "" {
+				t.Error("historical deployment borrowed the current canary gate")
+			}
 			main.WriteJSONTest(w, api.RouteHealthGate{Mode: "report", Revision: 1, Routes: []api.RouteHealthRoute{}})
 		case "/v1/apps/demo/route-monitor":
 			main.WriteJSONTest(w, api.RouteMonitorConfig{Enabled: true, OnViolation: "rollback", Revision: 2, Routes: []api.RouteMonitorRoute{{Method: "POST", Path: "/checkout", Max5xxRateBPS: &budget}}})
 		case "/v1/apps/demo/route-monitor/report":
-			main.WriteJSONTest(w, api.RouteMonitorReport{DeploymentID: "11111111-1111-4111-8111-111111111111", Routes: []api.RouteMonitorFinding{{Route: api.RouteMonitorRoute{Method: "POST", Path: "/checkout"}, Status: "healthy"}}})
+			revision := int64(2)
+			if opts.changedMonitorRevision {
+				revision++
+			}
+			main.WriteJSONTest(w, api.RouteMonitorReport{Revision: revision, DeploymentID: "11111111-1111-4111-8111-111111111111", Routes: []api.RouteMonitorFinding{{Route: api.RouteMonitorRoute{Method: "POST", Path: "/checkout"}, Status: "healthy"}}})
 		case "/v1/apps/demo/route-monitor/incidents":
 			main.WriteJSONTest(w, api.RouteMonitorIncidentPage{Incidents: []api.RouteMonitorIncident{{ID: "previous-incident", DeploymentID: "11111111-1111-4111-8111-111111111111"}}})
 		case "/v1/apps/demo/routes/advice":
@@ -91,7 +107,7 @@ func runRouteStatusCLI(t *testing.T, server *httptest.Server, args ...string) (i
 }
 
 func TestRoutesStatusCLIJoinsReadOnlySources(t *testing.T) {
-	server := routeStatusTestServer(t, false, "")
+	server := routeStatusTestServer(t, routeStatusTestOptions{})
 	defer server.Close()
 	code, out := runRouteStatusCLI(t, server, "--json")
 	if code != 0 {
@@ -116,7 +132,7 @@ func TestRoutesStatusCLIJoinsReadOnlySources(t *testing.T) {
 }
 
 func TestRoutesStatusCLIReportsUnavailableSections(t *testing.T) {
-	server := routeStatusTestServer(t, true, "")
+	server := routeStatusTestServer(t, routeStatusTestOptions{telemetryErr: true})
 	defer server.Close()
 	code, out := runRouteStatusCLI(t, server)
 	if code != 0 {
@@ -132,7 +148,7 @@ func TestRoutesStatusCLIReportsUnavailableSections(t *testing.T) {
 
 func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
 	const graphDeploymentID = "66666666-6666-4666-8666-666666666666"
-	server := routeStatusTestServer(t, false, graphDeploymentID)
+	server := routeStatusTestServer(t, routeStatusTestOptions{graphDeploymentID: graphDeploymentID})
 	defer server.Close()
 	code, out := runRouteStatusCLI(t, server, "--json")
 	var status routestatus.Status
@@ -148,5 +164,34 @@ func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
 	if status.Summary.Unprotected != 0 || status.Summary.Protected != 0 || status.Routes[0].Protection != "unknown" ||
 		!slices.Contains(status.Routes[0].Gaps, routestatus.GapProtectionUnknown) {
 		t.Fatalf("unavailable monitor evidence was classified as absent protection: %+v", status)
+	}
+}
+
+func TestRoutesStatusCLISelectsHistoricalDeploymentWithoutCanary(t *testing.T) {
+	const historical = "33333333-3333-4333-8333-333333333333"
+	server := routeStatusTestServer(t, routeStatusTestOptions{selectedID: historical})
+	defer server.Close()
+	code, out := runRouteStatusCLI(t, server, "--deployment", historical, "--json")
+	var status routestatus.Status
+	if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil {
+		t.Fatalf("exit %d, decode error %v: %s", code, err, out)
+	}
+	if status.SelectedDeploymentID != historical || status.ServingDeploymentID != "" || status.CandidateDeployment != "" ||
+		len(status.Routes) == 0 || status.Routes[0].Canary != nil || status.Routes[0].Requests != 900 {
+		t.Fatalf("historical traffic did not stay scoped to the selected release: %+v", status)
+	}
+}
+
+func TestRoutesStatusCLIRejectsDifferentMonitorRevision(t *testing.T) {
+	server := routeStatusTestServer(t, routeStatusTestOptions{changedMonitorRevision: true})
+	defer server.Close()
+	code, out := runRouteStatusCLI(t, server, "--json")
+	var status routestatus.Status
+	if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil {
+		t.Fatalf("exit %d, decode error %v: %s", code, err, out)
+	}
+	if status.Summary.Rollback != 0 || status.Unavailable["production_report"] == "" ||
+		len(status.Routes) == 0 || status.Routes[0].Production != nil || status.Routes[0].Protection != "unknown" {
+		t.Fatalf("status combined a budget and report from different revisions: %+v", status)
 	}
 }

@@ -35,7 +35,7 @@ func (s *routeReviewTestStore) ReadRouteReleaseOverlap(_ context.Context, arg sq
 
 func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-30 * time.Minute), AsOf: now}
 	completeFrom := pgtype.Timestamptz{Time: window.From, Valid: true}
 	completeUntil := pgtype.Timestamptz{Time: window.From.Add(2 * time.Minute), Valid: true}
 	threshold := int64(500)
@@ -139,7 +139,7 @@ func TestRouteReleaseReviewDefaultBaselineRequiresUniqueTrafficOverlap(t *testin
 
 func TestRouteReleaseReviewPreservesTelemetryGaps(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-30 * time.Minute), AsOf: now}
 	input := api.RouteReleaseReview{AppID: testRouteEnvID, Scope: "staging", EnvironmentID: testRouteEnvID,
 		BaselineDeployment: testRouteBaseline, CandidateDeployment: testRouteCandidate}
 	for _, gaps := range [][]string{

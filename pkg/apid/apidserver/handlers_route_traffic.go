@@ -190,6 +190,11 @@ func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, p
 		out.TelemetryGaps = []string{"telemetry_scope_unknown"}
 		return nil, nil
 	}
+	if row.AdmissionUnknown {
+		out.TelemetryComplete = nil
+		out.TelemetryGaps = []string{"telemetry_admission_unknown"}
+		return nil, nil
+	}
 	out.Requests = &row.Requests
 	if row.Requests > 0 {
 		rate := requestErrorRatePct(row.Requests, row.ErrorRequests)

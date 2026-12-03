@@ -24,6 +24,14 @@ type routeReleaseOverlapReader interface {
 	ReadRouteReleaseOverlap(context.Context, sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error)
 }
 
+func readRouteReleaseCoverage(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, window requestAnalyticsWindow) (*bool, []string, error) {
+	if window.Until.After(window.AsOf.Add(-api.RouteReleaseEvidenceSettleLag)) {
+		return new(false), []string{"telemetry_ingestion_pending"}, nil
+	}
+	window.Until = window.Until.Add(api.CustomerRequestEnvelopeTimeout)
+	return readRequestAnalyticsCompleteness(ctx, reader, appID, window)
+}
+
 func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool, gaps []string) (*api.RouteReleaseVerdict, *api.Problem) {
 	policy, problem := s.readRouteReleaseBudget(ctx, accountID, report.AppID, report.Scope, report.EnvironmentID)
 	if problem != nil {
@@ -78,6 +86,7 @@ func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, 
 		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID),
 		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate), Methods: methods, Paths: paths,
 		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+		CompletionUntil: pgtype.Timestamptz{Time: until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true},
 	})
 	if err != nil {
 		return nil, "", routeAnalyticsProblem(err, "route release evidence")
@@ -154,6 +163,10 @@ func evaluateRouteReleaseVerdict(out *api.RouteReleaseVerdict, rows []sqlc.ReadR
 		return
 	}
 	out.SharedMinutes, out.From, out.Until = left.SharedMinutes, &left.SharedFrom.Time, &left.SharedUntil.Time
+	if left.AdmissionUnknown || right.AdmissionUnknown {
+		out.Reason = "telemetry_admission_unknown"
+		return
+	}
 	if left.Unattributed || right.Unattributed {
 		out.Reason = "telemetry_unattributed"
 		return

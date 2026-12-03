@@ -13,10 +13,10 @@ import (
 
 func TestRouteReviewCanaryBounds(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	started := now.Add(-11*time.Minute + time.Second)
-	completed := now.Add(-5*time.Minute - time.Second)
-	stopped := now.Add(-6*time.Minute - time.Second)
-	pendingEnd := now.Add(-time.Minute)
+	started := now.Add(-api.RouteReleaseEvidenceSettleLag - 11*time.Minute + time.Second)
+	completed := now.Add(-api.RouteReleaseEvidenceSettleLag - 5*time.Minute - time.Second)
+	stopped := now.Add(-api.RouteReleaseEvidenceSettleLag - 6*time.Minute - time.Second)
+	pendingEnd := now.Add(-api.RequestAnalyticsSettleLag - time.Minute)
 	shortEnd := started.Add(30 * time.Second)
 	expiredStart := now.Add(-25 * time.Hour)
 	for _, tt := range []struct {
@@ -53,7 +53,8 @@ func (s *routeReleaseTestStore) ReadRouteReleaseWindow(_ context.Context, arg sq
 
 func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	started, completed := now.Add(-10*time.Minute), now.Add(-5*time.Minute)
+	started := now.Add(-api.RouteReleaseEvidenceSettleLag - 10*time.Minute).Truncate(time.Minute)
+	completed := started.Add(5 * time.Minute)
 	target := routeReleaseReviewTarget{
 		app: state.App{ID: testRouteBaseline}, scope: api.DefaultEnvScope,
 		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, RolloutStartedAt: &started, RolloutCompletedAt: &completed},
@@ -84,5 +85,30 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		if out.Status == api.RouteReleaseWindowInsufficientOverlap && (out.BaselineDeployment != "" || out.From != nil || out.Until != nil) {
 			t.Fatalf("short overlap advertised a ready review: %+v", out)
 		}
+	}
+}
+
+func TestRouteReviewWindowRequiresOverlapOnBudgetedRoutes(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	started := now.Add(-time.Hour)
+	completed := started.Add(2 * time.Minute)
+	target := routeReleaseReviewTarget{
+		app: state.App{ID: testRouteEnvID}, scope: api.DefaultEnvScope,
+		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, RolloutStartedAt: &started, RolloutCompletedAt: &completed},
+	}
+	store := &routeReviewTestStore{
+		routeReleaseTestStore: routeReleaseTestStore{windowRows: []sqlc.ReadRouteReleaseWindowRow{{
+			BaselineID: testRouteBaseline, SharedMinutes: 2,
+			WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: completed, Valid: true},
+		}}},
+		policy: api.EnvironmentRouteBudgets{AppID: target.app.ID, Scope: target.scope, Config: api.RouteMonitorConfig{
+			AppID: target.app.ID, Enabled: true, Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", MaxP95MS: 150}},
+		}},
+	}
+	s := &server{store: store}
+	out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
+	if problem != nil || out.Status != api.RouteReleaseWindowInsufficientOverlap || out.From != nil || len(store.args) != 1 ||
+		len(store.args[0].Paths) != 1 || store.args[0].Paths[0] != "/checkout" {
+		t.Fatalf("app-level overlap was treated as route evidence: %+v (%v), overlap reads %+v", out, problem, store.args)
 	}
 }

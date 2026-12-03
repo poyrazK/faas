@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -21,13 +22,13 @@ import (
 func cmdRoutesStatus(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("routes status", flag.ContinueOnError)
-	deployment := fs.String("deployment", "", "serving deployment UUID or vN (default: the app's serving deployment)")
+	deployment := fs.String("deployment", "", "deployment UUID or vN (default: the app's serving deployment)")
 	since := fs.String("since", "168h", "observed usage window (default 168h; also accepts 7d or RFC3339)")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
 	if len(positional) != 1 || !validCLISlug(positional[0]) {
-		return printErr("Invalid route status command", errors.New("usage: gregale api route status APP [--release ID] [--since 168h]"))
+		return printErr("Invalid route status command", errors.New("usage: gregale api route status APP [--deployment ID] [--since 168h]"))
 	}
 	if !validRouteHealthSuggestionSince(*since) {
 		return printErr("Invalid route status command", fmt.Errorf("--since must be a duration such as 168h or 7d, or an RFC3339 time; got %q", *since))
@@ -100,38 +101,45 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 		if err != nil {
 			return in, err
 		}
-		in.ServingDeploymentID = id
+		in.SelectedDeploymentID = id
+		in.ServingDeploymentID = ""
+		if in.CandidateDeployment != id {
+			in.CandidateDeployment = ""
+		}
 	}
 	unavailable := func(section string, err error) {
 		in.Unavailable[section] = routeStatusReason(err)
 	}
-	if in.ServingDeploymentID == "" {
+	target := cmp.Or(in.SelectedDeploymentID, in.ServingDeploymentID)
+	if target == "" {
 		in.Unavailable["traffic"], in.Unavailable["contract"] = "no live deployment serves traffic", "no live deployment serves traffic"
 	} else {
-		if usage, err := client.GetAppRouteCustomerUsage(ctx, slug, api.RouteCustomerUsageOptions{DeploymentID: in.ServingDeploymentID, Since: since}); err != nil {
+		if usage, err := client.GetAppRouteCustomerUsage(ctx, slug, api.RouteCustomerUsageOptions{DeploymentID: target, Since: since}); err != nil {
 			unavailable("traffic", err)
 		} else {
 			in.Usage = &usage
 		}
-		if doc, err := client.GetAppsDeploymentOpenAPIDoc(ctx, slug, in.ServingDeploymentID); err != nil {
+		if doc, err := client.GetAppsDeploymentOpenAPIDoc(ctx, slug, target); err != nil {
 			unavailable("contract", err)
 		} else {
 			in.Contract, in.ContractCaptured = routestatus.OperationsFromDoc(doc.Doc), true
 		}
 	}
-	if gate, err := client.GetRouteHealthGate(ctx, slug); err != nil {
-		unavailable("canary", err)
-	} else {
-		in.HealthGate = &gate
-		if in.CandidateDeployment != "" && len(gate.Routes) > 0 {
-			if report, err := client.GetRouteHealthReport(ctx, slug, in.CandidateDeployment); err != nil {
-				unavailable("canary_report", err)
-			} else {
-				in.HealthReport = &report
+	if in.SelectedDeploymentID == "" || in.CandidateDeployment == in.SelectedDeploymentID {
+		if gate, err := client.GetRouteHealthGate(ctx, slug); err != nil {
+			unavailable("canary", err)
+		} else {
+			in.HealthGate = &gate
+			if in.CandidateDeployment != "" && len(gate.Routes) > 0 {
+				if report, err := client.GetRouteHealthReport(ctx, slug, in.CandidateDeployment); err != nil {
+					unavailable("canary_report", err)
+				} else {
+					in.HealthReport = &report
+				}
 			}
 		}
 	}
-	fetchRouteStatusProduction(ctx, client, slug, &in, graphDeploymentID != "" || deploymentRef != "", unavailable)
+	fetchRouteStatusProduction(ctx, client, slug, target, &in, graphDeploymentID != "" || deploymentRef != "", unavailable)
 	if advice, err := client.GetRouteAdvice(ctx, slug, api.RouteAdviceOptions{Since: since}); err != nil {
 		unavailable("advice", err)
 	} else {
@@ -150,7 +158,7 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 	return in, nil
 }
 
-func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug string, in *routestatus.Inputs, requireDeploymentMatch bool, unavailable func(string, error)) {
+func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug, target string, in *routestatus.Inputs, requireDeploymentMatch bool, unavailable func(string, error)) {
 	monitor, err := client.GetRouteMonitor(ctx, slug)
 	if err != nil {
 		unavailable("production", err)
@@ -161,8 +169,14 @@ func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug st
 		return
 	}
 	report, err := client.GetRouteMonitorReport(ctx, slug)
-	if err == nil && (report.DeploymentID == "" || report.DeploymentID != in.ServingDeploymentID) {
-		err = errors.New("the production monitor report does not cover the selected deployment")
+	if err == nil {
+		switch {
+		case report.Revision != monitor.Revision:
+			in.Monitor = nil
+			err = errors.New("the production monitor configuration changed while reading its report")
+		case target == "" || report.DeploymentID != target:
+			err = errors.New("the production monitor report does not cover the selected deployment")
+		}
 	}
 	if err != nil {
 		unavailable("production_report", err)
@@ -174,7 +188,7 @@ func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug st
 	}
 	if page, err := client.ListRouteMonitorIncidents(ctx, slug, 1, ""); err != nil {
 		unavailable("incidents", err)
-	} else if len(page.Incidents) > 0 && in.ServingDeploymentID != "" && page.Incidents[0].DeploymentID == in.ServingDeploymentID {
+	} else if len(page.Incidents) > 0 && target != "" && page.Incidents[0].DeploymentID == target {
 		in.LatestIncident = &page.Incidents[0]
 	}
 }
@@ -189,7 +203,9 @@ func routeStatusReason(err error) string {
 
 func renderRouteStatus(w io.Writer, s routestatus.Status) {
 	_, _ = fmt.Fprintf(w, "Routes for %s", s.App)
-	if s.ServingDeploymentID != "" {
+	if s.SelectedDeploymentID != "" {
+		_, _ = fmt.Fprintf(w, " — selected %s", s.SelectedDeploymentID)
+	} else if s.ServingDeploymentID != "" {
 		_, _ = fmt.Fprintf(w, " — serving %s", s.ServingDeploymentID)
 	}
 	if s.CandidateDeployment != "" {
@@ -198,7 +214,9 @@ func renderRouteStatus(w io.Writer, s routestatus.Status) {
 	// REQUESTS counts the serving deployment only. Unlabelled, mcp-canary's
 	// 61 read as the app's week while `api route activity` said 193 (prod
 	// hunt r61).
-	if s.ServingDeploymentID != "" {
+	if s.SelectedDeploymentID != "" {
+		_, _ = fmt.Fprintf(w, "\nTraffic to the selected deployment over %s (observed telemetry only)\n", s.Since)
+	} else if s.ServingDeploymentID != "" {
 		_, _ = fmt.Fprintf(w, "\nTraffic to the serving deployment over %s (observed telemetry only; `api route activity` counts every deployment)\n", s.Since)
 	} else {
 		_, _ = fmt.Fprintf(w, "\nTraffic observed over %s (observed telemetry only)\n", s.Since)

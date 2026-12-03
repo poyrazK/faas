@@ -16472,6 +16472,7 @@ type RequestTelemetry struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202612 struct {
@@ -16517,6 +16518,7 @@ type RequestTelemetry202612 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202701 struct {
@@ -16562,6 +16564,7 @@ type RequestTelemetry202701 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202702 struct {
@@ -16607,6 +16610,7 @@ type RequestTelemetry202702 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetryAppGap struct {
@@ -16679,6 +16683,7 @@ type RequestTelemetryDefault struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type ReservedIpInventory struct {

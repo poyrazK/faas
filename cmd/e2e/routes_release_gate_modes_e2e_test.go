@@ -119,7 +119,7 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 		t.Fatalf("set staging budgets: %v", err)
 	}
 	duration := api.RouteHealthWindows * time.Minute
-	secondUntil := time.Now().UTC().Truncate(time.Minute).Add(-api.RequestAnalyticsSettleLag - 2*time.Minute)
+	secondUntil := time.Now().UTC().Add(-api.RouteReleaseEvidenceSettleLag - 2*time.Minute).Truncate(time.Minute)
 	firstFrom := secondUntil.Add(-2 * duration)
 	firstUntil := firstFrom.Add(duration)
 	rolloutFrom := firstFrom.Add(-time.Minute)
@@ -154,12 +154,12 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 
 	exec(`INSERT INTO request_analytics_coverage_intervals(node_name,source_kind,covered_since,covered_until)
 		SELECT name,'raw',$1::timestamptz,$2::timestamptz FROM compute_nodes WHERE active AND created_at < $2
-		UNION ALL SELECT 'staging-gateway-fixture','raw',$1,$2`, rolloutFrom, secondUntil)
+		UNION ALL SELECT 'staging-gateway-fixture','raw',$1,$2`, rolloutFrom, secondUntil.Add(api.CustomerRequestEnvelopeTimeout))
 	checkWindow(api.RouteReleaseWindowMissingBaseline)
-	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at)
+	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at,admitted_minute)
 		SELECT $1,$2,d.id,'GET',r.path,
 		       CASE WHEN d.id=$4 AND r.path='/checkout' AND at<$6 THEN 500 ELSE 200 END,
-		       10,CASE WHEN r.path='/sparse' THEN 1 ELSE $8 END,at
+		       10,CASE WHEN r.path='/sparse' THEN 1 ELSE $8 END,at,date_bin('1 minute',at,'epoch'::timestamptz)
 		FROM (VALUES ($3::uuid),($4::uuid)) d(id)
 		CROSS JOIN (VALUES ('/checkout'),('/health'),('/sparse')) r(path)
 		CROSS JOIN generate_series($5::timestamptz+interval '5 seconds',$7::timestamptz,interval '1 minute') AS buckets(at)`,
@@ -181,7 +181,8 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	exec(`UPDATE deployments SET rollout_completed_at=$2 WHERE id=$1`, candidate.ID, rolloutUntil)
 	checkWindow(api.RouteReleaseWindowUnavailable)
 	exec(`UPDATE request_analytics_coverage_intervals SET covered_until=$3
-		WHERE source_kind='raw' AND covered_since=$1 AND covered_until=$2`, rolloutFrom, secondUntil, rolloutUntil)
+		WHERE source_kind='raw' AND covered_since=$1 AND covered_until=$2`, rolloutFrom,
+		secondUntil.Add(api.CustomerRequestEnvelopeTimeout), rolloutUntil.Add(api.CustomerRequestEnvelopeTimeout))
 
 	// Rollback can move the baseline's rollout timestamps past the closed
 	// canary. Rows recorded when it served must still support the review.

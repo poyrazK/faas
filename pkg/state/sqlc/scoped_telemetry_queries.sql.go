@@ -561,28 +561,31 @@ WITH routes AS (
   FROM unnest($1::text[]) WITH ORDINALITY AS m(method,route_ordinal)
   JOIN unnest($2::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
 ), exact AS (
-  SELECT r.route_ordinal, t.deployment_id, t.latency_ms, t.status, t.count,
-         date_bin('1 minute', t.received_at, '2000-01-01 00:00:00+00'::timestamptz) AS bucket
+  SELECT r.route_ordinal, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute,
+         coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM routes r
   JOIN request_telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
   WHERE t.account_id=$3::uuid AND t.app_id=$4::uuid
     AND (t.deployment_id IN ($5::uuid, $6::uuid) OR t.deployment_id IS NULL)
     AND t.received_at>=$7::timestamptz
     AND t.received_at<$8::timestamptz AND t.count>0
+    AND (t.admitted_minute IS NULL OR (t.admitted_minute>=$7::timestamptz
+      AND t.admitted_minute<$9::timestamptz))
     AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 ), attributed AS (
-  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
+  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.admitted_minute, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
   -- Overlap is historical. Rolling back to a deployment rewrites its
   -- rollout and serving timestamps. Use attributed ordinary traffic from
   -- the requested window, bounded only by the deployment's creation.
   WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+    AND e.bucket<$9::timestamptz
 ), shared AS (
   SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests
   FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
 ), weighted AS (
   -- Give both releases the same combined traffic mix across shared minutes.
   -- Keep the original counts for minimum sample checks.
-  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.bucket, s.minute_requests
+  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.admitted_minute, a.bucket, s.minute_requests
     / sum(a.count) OVER (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id) AS request_weight
   FROM attributed a JOIN shared s USING (route_ordinal,bucket)
 ), latencies AS (
@@ -599,7 +602,9 @@ WITH routes AS (
   SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
          (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
          EXISTS (SELECT 1 FROM exact e JOIN shared m USING (route_ordinal,bucket)
-                 WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed
+                 WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed,
+         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
+                 AND e.deployment_id IS NOT NULL AND e.admitted_minute IS NULL) AS admission_unknown
   FROM shared s GROUP BY s.route_ordinal
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
@@ -608,20 +613,21 @@ SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS dep
        floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
        round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
        min(latency_ms) FILTER (WHERE round(cumulative / total,12) >= 0.95)::int AS p95_ms,
-       shared_minutes,shared_from,shared_until,unattributed
+       shared_minutes,shared_from,shared_until,unattributed,admission_unknown
 FROM ranked JOIN coverage USING (route_ordinal)
-GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed,admission_unknown
 `
 
 type ReadRouteReleaseOverlapParams struct {
-	Methods     []string
-	Paths       []string
-	AccountID   pgtype.UUID
-	AppID       pgtype.UUID
-	BaselineID  pgtype.UUID
-	CandidateID pgtype.UUID
-	WindowFrom  pgtype.Timestamptz
-	WindowUntil pgtype.Timestamptz
+	Methods         []string
+	Paths           []string
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	BaselineID      pgtype.UUID
+	CandidateID     pgtype.UUID
+	WindowFrom      pgtype.Timestamptz
+	CompletionUntil pgtype.Timestamptz
+	WindowUntil     pgtype.Timestamptz
 }
 
 type ReadRouteReleaseOverlapRow struct {
@@ -635,6 +641,7 @@ type ReadRouteReleaseOverlapRow struct {
 	SharedFrom             pgtype.Timestamptz
 	SharedUntil            pgtype.Timestamptz
 	Unattributed           bool
+	AdmissionUnknown       bool
 }
 
 // Each requested route has its own shared UTC minutes. Keep route identity
@@ -649,6 +656,7 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 		arg.BaselineID,
 		arg.CandidateID,
 		arg.WindowFrom,
+		arg.CompletionUntil,
 		arg.WindowUntil,
 	)
 	if err != nil {
@@ -669,6 +677,7 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 			&i.SharedFrom,
 			&i.SharedUntil,
 			&i.Unattributed,
+			&i.AdmissionUnknown,
 		); err != nil {
 			return nil, err
 		}
@@ -730,19 +739,20 @@ func (q *Queries) ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, 
 
 const readRouteReleaseWindow = `-- name: ReadRouteReleaseWindow :many
 WITH candidate_minutes AS MATERIALIZED (
-  SELECT DISTINCT date_bin('1 minute', t.received_at, 'epoch'::timestamptz) AS bucket
+  SELECT DISTINCT coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM request_telemetry t JOIN deployments c ON c.id=t.deployment_id AND c.app_id=t.app_id
   WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
     AND t.deployment_id=$5::uuid
     AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
-    AND t.received_at>=date_bin('1 minute',c.created_at,'epoch'::timestamptz)
+    AND coalesce(t.admitted_minute,t.received_at)>=greatest($3::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
+    AND coalesce(t.admitted_minute,t.received_at)<$8::timestamptz
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
        count(DISTINCT m.bucket)::bigint AS shared_minutes
 FROM request_telemetry t
-JOIN candidate_minutes m ON m.bucket=date_bin('1 minute', t.received_at, 'epoch'::timestamptz)
+JOIN candidate_minutes m ON m.bucket=coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz))
 JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
@@ -763,13 +773,14 @@ LIMIT 2
 `
 
 type ReadRouteReleaseWindowParams struct {
-	AppID         pgtype.UUID
-	AccountID     pgtype.UUID
-	WindowFrom    pgtype.Timestamptz
-	WindowUntil   pgtype.Timestamptz
-	CandidateID   pgtype.UUID
-	Scope         string
-	EnvironmentID string
+	AppID           pgtype.UUID
+	AccountID       pgtype.UUID
+	WindowFrom      pgtype.Timestamptz
+	CompletionUntil pgtype.Timestamptz
+	CandidateID     pgtype.UUID
+	Scope           string
+	EnvironmentID   string
+	WindowUntil     pgtype.Timestamptz
 }
 
 type ReadRouteReleaseWindowRow struct {
@@ -786,10 +797,11 @@ func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadR
 		arg.AppID,
 		arg.AccountID,
 		arg.WindowFrom,
-		arg.WindowUntil,
+		arg.CompletionUntil,
 		arg.CandidateID,
 		arg.Scope,
 		arg.EnvironmentID,
+		arg.WindowUntil,
 	)
 	if err != nil {
 		return nil, err
@@ -817,39 +829,44 @@ func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadR
 const readRouteTraffic = `-- name: ReadRouteTraffic :one
 WITH route_rows AS (
   SELECT t.latency_ms, t.count, t.status, t.received_at,
-         CASE WHEN $1::text='' THEN true
+         ($1::timestamptz IS NOT NULL AND t.admitted_minute IS NULL) AS missing_admission,
+         CASE WHEN $2::text='' THEN true
               WHEN d.id IS NULL THEN NULL
               -- Production used the legacy default scope before named cutover.
               -- Use deployment creation as the lower bound. Promotion to
               -- 100% can happen after a release has already served traffic.
-              WHEN $1::text='production' AND d.scope='default'
-                   AND $2::uuid IS NULL THEN
+              WHEN $2::text='production' AND d.scope='default'
+                   AND $3::uuid IS NULL THEN
                 t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
                 AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
-              WHEN d.scope<>$1::text THEN false
+              WHEN d.scope<>$2::text THEN false
               WHEN d.scope='default' THEN true
               WHEN EXISTS (
                 SELECT 1 FROM project_environment_workload_deployment_specs ds
                 JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
                 WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-                AND spec.environment_id=nullif($3::text,'')::uuid
+                AND spec.environment_id=nullif($4::text,'')::uuid
               ) THEN true
               ELSE NULL END AS in_scope
   FROM request_telemetry t
-  LEFT JOIN deployments d ON $1::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
-  WHERE t.account_id=$4 AND t.app_id=$5
-  AND ($2::uuid IS NULL OR t.deployment_id=$2::uuid OR t.deployment_id IS NULL)
-  AND t.method=$6::text
-  AND t.route IN ($7::text, t.method || ' ' || $7::text)
-  AND t.received_at>=$8 AND t.received_at<$9
+  LEFT JOIN deployments d ON $2::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
+  WHERE t.account_id=$5 AND t.app_id=$6
+  AND ($3::uuid IS NULL OR t.deployment_id=$3::uuid OR t.deployment_id IS NULL)
+  AND t.method=$7::text
+  AND t.route IN ($8::text, t.method || ' ' || $8::text)
+  AND t.received_at>=$9
+  AND t.received_at<coalesce($1::timestamptz,$10::timestamptz)
+  AND ($1::timestamptz IS NULL OR t.admitted_minute IS NULL
+       OR (t.admitted_minute>=$9 AND t.admitted_minute<$10))
 ), latencies AS (
   SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope),0)::bigint AS requests,
          sum(count) FILTER (WHERE in_scope AND status >= 400)::bigint AS errors,
          max(received_at) FILTER (WHERE in_scope) AS last_received,
-         bool_or(in_scope IS NULL) AS ambiguous_scope
+         bool_or(in_scope IS NULL) AS ambiguous_scope,
+         bool_or(in_scope AND missing_admission) AS admission_unknown
   FROM route_rows GROUP BY latency_ms
 ), ranked AS (
-  SELECT latency_ms, requests, errors, last_received, ambiguous_scope, sum(requests) OVER (ORDER BY latency_ms) AS cumulative,
+  SELECT latency_ms, requests, errors, last_received, ambiguous_scope, admission_unknown, sum(requests) OVER (ORDER BY latency_ms) AS cumulative,
             sum(requests) OVER () AS total
   FROM latencies
 )
@@ -857,33 +874,37 @@ SELECT coalesce(sum(requests),0)::bigint AS requests,
        coalesce(sum(errors),0)::bigint AS error_requests,
        coalesce(min(latency_ms) FILTER (WHERE requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
        max(last_received)::timestamptz AS last_observed_at,
-       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope
+       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope,
+       coalesce(bool_or(admission_unknown),false)::boolean AS admission_unknown
 FROM ranked
 `
 
 type ReadRouteTrafficParams struct {
-	Scope         string
-	DeploymentID  pgtype.UUID
-	EnvironmentID string
-	AccountID     pgtype.UUID
-	AppID         pgtype.UUID
-	Method        string
-	Path          string
-	WindowFrom    pgtype.Timestamptz
-	WindowUntil   pgtype.Timestamptz
+	CohortCompletedUntil pgtype.Timestamptz
+	Scope                string
+	DeploymentID         pgtype.UUID
+	EnvironmentID        string
+	AccountID            pgtype.UUID
+	AppID                pgtype.UUID
+	Method               string
+	Path                 string
+	WindowFrom           pgtype.Timestamptz
+	WindowUntil          pgtype.Timestamptz
 }
 
 type ReadRouteTrafficRow struct {
-	Requests       int64
-	ErrorRequests  int64
-	P95Ms          int32
-	LastObservedAt pgtype.Timestamptz
-	AmbiguousScope bool
+	Requests         int64
+	ErrorRequests    int64
+	P95Ms            int32
+	LastObservedAt   pgtype.Timestamptz
+	AmbiguousScope   bool
+	AdmissionUnknown bool
 }
 
 // Counts are weighted by collapsed telemetry rows, as in request analytics.
 func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTrafficParams) (ReadRouteTrafficRow, error) {
 	row := db.QueryRow(ctx, readRouteTraffic,
+		arg.CohortCompletedUntil,
 		arg.Scope,
 		arg.DeploymentID,
 		arg.EnvironmentID,
@@ -901,6 +922,7 @@ func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTr
 		&i.P95Ms,
 		&i.LastObservedAt,
 		&i.AmbiguousScope,
+		&i.AdmissionUnknown,
 	)
 	return i, err
 }

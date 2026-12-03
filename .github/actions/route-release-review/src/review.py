@@ -14,7 +14,9 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 
-SETTLEMENT_TIMEOUT = 300
+# Allow the public request envelope and telemetry delivery to settle, plus
+# five minutes for polling and saving. See api.RouteReleaseEvidenceSettleLag.
+SETTLEMENT_TIMEOUT = 33 * 60
 POLL_INTERVAL = 10
 CLI_TIMEOUT = 40
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -283,7 +285,7 @@ def prepare():
     else:
         write_outputs(status="open_window")
         write_summary(
-            "The rollout window is still open or settling after five minutes."
+            "The rollout window is still open or settling after 33 minutes."
         )
         return 1
 
@@ -292,7 +294,7 @@ def prepare():
         "window_unavailable": "The candidate needs a closed rollout window with whole minutes and complete retained telemetry.",
         "missing_baseline": "No baseline served alongside the candidate in the retained window.",
         "ambiguous_baseline": "Multiple releases served alongside the candidate. Supply an explicit baseline and window.",
-        "insufficient_shared_minutes": "The candidate and baseline shared too few whole minutes for a route verdict. Let both releases serve traffic together for longer.",
+        "insufficient_shared_minutes": "The candidate and baseline shared too few whole minutes on at least one budgeted route. Let both releases serve those routes together for longer.",
     }
     if isinstance(status, str) and status in reasons:
         write_outputs(status=status)
@@ -402,7 +404,7 @@ def run():
         time.sleep(max(0, min(POLL_INTERVAL, deadline - time.monotonic())))
     else:
         raise ReviewError(
-            "The requested review window did not settle within five minutes."
+            "The requested review window did not settle within 33 minutes."
         )
 
     digest = snapshot.get("evidence_sha256")

@@ -247,7 +247,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
 
     def test_stops_polling_at_the_deadline(self):
         self.cli.return_value = self.reply(dict(self.ready, evidence_sha256=""))
-        with patch.object(review.time, "monotonic", side_effect=[0, 20, 299, 300]):
+        with patch.object(review.time, "monotonic", side_effect=[0, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]):
             self.assertEqual(review.main(), 1)
         self.cli.assert_called_once()
         self.sleep.assert_called_once_with(1)
@@ -363,7 +363,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
 
     def test_preparation_times_out_with_open_window_status(self):
         self.cli.return_value = self.reply(dict(self.evidence, status="open_window"))
-        with patch.object(review.time, "monotonic", side_effect=[0, 20, 299, 300]):
+        with patch.object(review.time, "monotonic", side_effect=[0, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]):
             self.assertEqual(review.main(review.prepare), 1)
         self.assertEqual(self.outputs.read_text(), "status=open_window\n")
         self.sleep.assert_called_once_with(1)

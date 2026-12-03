@@ -40683,7 +40683,7 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms
+    execution_path, execution_wake_id, wake_wait_ms, admitted_minute
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -40710,7 +40710,8 @@ INSERT INTO request_telemetry (
     $37::bool,
     $38::text,
     $39::text,
-    $40::int
+    $40::int,
+    $41::timestamptz
 )
 `
 
@@ -40755,6 +40756,7 @@ type InsertRequestTelemetryParams struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 // ---------------------------------------------------------------------------
@@ -40833,6 +40835,7 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.ExecutionPath,
 		arg.ExecutionWakeID,
 		arg.WakeWaitMs,
+		arg.AdmittedMinute,
 	)
 	return err
 }

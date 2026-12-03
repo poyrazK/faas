@@ -267,8 +267,8 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 			{candidate.ID, 1, [3]int{500, 500, 500}, [3]int{50, 10, 0}},
 		} {
 			at := from.Add(time.Duration(sample.minute) * time.Minute)
-			productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,count)
-				SELECT $1,$2,$3,$4,'GET',status,latency,$5,requests
+			productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+				SELECT $1,$2,$3,$4,'GET',status,latency,$5,$5,requests
 				FROM (VALUES (200,20,$6::int),(500,300,$7::int)) AS sample(status,latency,requests)
 				WHERE requests>0`,
 				acct.ID, app.ID, sample.deployment, path, at, sample.requests[i]-sample.errors[i], sample.errors[i])
@@ -278,7 +278,8 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 		AccountID: state.NewPgtypeUUID(uuid.MustParse(acct.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
 		BaselineID: state.NewPgtypeUUID(uuid.MustParse(baseline.ID)), CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)),
 		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
-		Methods: []string{"GET", "GET", "GET"}, Paths: []string{"/same", "/worse", "/sparse-minute"},
+		CompletionUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
+		Methods:         []string{"GET", "GET", "GET"}, Paths: []string{"/same", "/worse", "/sparse-minute"},
 	})
 	if err != nil || len(rows) != 6 {
 		t.Fatalf("overlap rows = %+v (%v)", rows, err)
@@ -305,9 +306,44 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 		AccountID: state.NewPgtypeUUID(uuid.MustParse(acct.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
 		CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)), Scope: api.DefaultEnvScope,
 		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+		CompletionUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
 	})
 	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID || bases[0].SharedMinutes != 2 ||
 		!bases[0].WindowFrom.Time.Equal(from) || !bases[0].WindowUntil.Time.Equal(until) {
 		t.Fatalf("serving baseline = %+v (%v), want %s sharing both minutes", bases, err, baseline.ID)
+	}
+}
+
+func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	acct, app, baseline, candidate := checkedRollbackFixture(t, store, false)
+	from := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	until := from.Add(2 * time.Minute)
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$3 WHERE id IN ($1,$2)", baseline.ID, candidate.ID, from)
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+		SELECT $1::uuid,$2::uuid,d.id,'/checkout','GET',200,20,at,at,200
+		FROM (VALUES ($3::uuid),($4::uuid)) d(id)
+		CROSS JOIN generate_series($5::timestamptz,$6::timestamptz - interval '1 minute',interval '1 minute') a(at)
+		UNION ALL SELECT $1::uuid,$2::uuid,$4::uuid,'/checkout','GET',500,20000,$6::timestamptz + interval '10 seconds',$6::timestamptz - interval '1 minute',100`,
+		acct.ID, app.ID, baseline.ID, candidate.ID, from, until)
+	params := sqlc.ReadRouteReleaseOverlapParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(acct.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		BaselineID: state.NewPgtypeUUID(uuid.MustParse(baseline.ID)), CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)),
+		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until), CompletionUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
+		Methods: []string{"GET"}, Paths: []string{"/checkout"},
+	}
+	rows, err := store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("overlap rows = %+v (%v)", rows, err)
+	}
+	for _, row := range rows {
+		if row.DeploymentID == candidate.ID && (row.Requests != 500 || row.ServerErrorRatePct <= 10 || row.P95Ms != 20000 || row.AdmissionUnknown) {
+			t.Fatalf("late canary failures were lost: %+v", row)
+		}
+	}
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET admitted_minute=NULL WHERE app_id=$1 AND status=500`, app.ID)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].AdmissionUnknown || !rows[1].AdmissionUnknown {
+		t.Fatalf("legacy traffic in the completion tail must make admission timing unknown: %+v (%v)", rows, err)
 	}
 }

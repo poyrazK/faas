@@ -37,7 +37,7 @@ func (s *routeReviewSnapshotTestStore) ListRouteReleaseReviewSnapshots(context.C
 
 func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-30 * time.Minute), AsOf: now}
 	acct := state.Account{ID: testRouteBaseline}
 	target := routeReleaseReviewTarget{
 		app: state.App{ID: testRouteEnvID}, scope: api.DefaultEnvScope,

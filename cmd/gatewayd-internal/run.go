@@ -3742,6 +3742,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				if row.Count < 1 {
 					req.Count = 1
 				}
+				if !row.AdmittedMinute.IsZero() {
+					req.AdmittedMinuteUnixMs = row.AdmittedMinute.UnixMilli()
+				}
 				if sum, most, ok := row.ExactLatency(); ok {
 					req.LatencySumMs, req.LatencyMaxMs = proto.Int64(sum), proto.Int32(int32(min(most, math.MaxInt32)))
 				}

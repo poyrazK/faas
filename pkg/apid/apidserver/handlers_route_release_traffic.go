@@ -89,7 +89,7 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, problem)
 		return
 	}
-	if out.Comparison != nil && out.Comparison.Verdict != nil && !out.Until.After(window.AsOf.Add(-api.RequestAnalyticsSettleLag)) {
+	if out.Comparison != nil && out.Comparison.Verdict != nil && !out.Until.After(window.AsOf.Add(-api.RouteReleaseEvidenceSettleLag)) {
 		if _, digest, err := routeVerdictEvidence(out); err == nil {
 			out.Comparison.EvidenceSHA256 = digest
 		}
@@ -132,7 +132,7 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 	if len(selected) != 2 {
 		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "Both releases must belong to the selected app and environment")
 	}
-	complete, gaps, err := readRequestAnalyticsCompleteness(ctx, reader, appID, window)
+	complete, gaps, err := readRouteReleaseCoverage(ctx, reader, appID, window)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "route release telemetry coverage")
 	}
@@ -144,6 +144,7 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 		}
 		arg := params
 		arg.Scope, arg.DeploymentID = row.Scope, stringToPgUUID(row.ID)
+		arg.CohortCompletedUntil = pgtype.Timestamptz{Time: window.Until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true}
 		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data); err != nil {
 			return data, err
 		}

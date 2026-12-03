@@ -27,6 +27,7 @@ SELECT route FROM observed ORDER BY (route='__route_other__') DESC, route LIMIT 
 -- Counts are weighted by collapsed telemetry rows, as in request analytics.
 WITH route_rows AS (
   SELECT t.latency_ms, t.count, t.status, t.received_at,
+         (sqlc.narg(cohort_completed_until)::timestamptz IS NOT NULL AND t.admitted_minute IS NULL) AS missing_admission,
          CASE WHEN sqlc.arg(scope)::text='' THEN true
               WHEN d.id IS NULL THEN NULL
               -- Production used the legacy default scope before named cutover.
@@ -51,12 +52,16 @@ WITH route_rows AS (
   AND (sqlc.narg(deployment_id)::uuid IS NULL OR t.deployment_id=sqlc.narg(deployment_id)::uuid OR t.deployment_id IS NULL)
   AND t.method=sqlc.arg(method)::text
   AND t.route IN (sqlc.arg(path)::text, t.method || ' ' || sqlc.arg(path)::text)
-  AND t.received_at>=sqlc.arg(window_from) AND t.received_at<sqlc.arg(window_until)
+  AND t.received_at>=sqlc.arg(window_from)
+  AND t.received_at<coalesce(sqlc.narg(cohort_completed_until)::timestamptz,sqlc.arg(window_until)::timestamptz)
+  AND (sqlc.narg(cohort_completed_until)::timestamptz IS NULL OR t.admitted_minute IS NULL
+       OR (t.admitted_minute>=sqlc.arg(window_from) AND t.admitted_minute<sqlc.arg(window_until)))
 ), latencies AS (
   SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope),0)::bigint AS requests,
          sum(count) FILTER (WHERE in_scope AND status >= 400)::bigint AS errors,
          max(received_at) FILTER (WHERE in_scope) AS last_received,
-         bool_or(in_scope IS NULL) AS ambiguous_scope
+         bool_or(in_scope IS NULL) AS ambiguous_scope,
+         bool_or(in_scope AND missing_admission) AS admission_unknown
   FROM route_rows GROUP BY latency_ms
 ), ranked AS (
   SELECT *, sum(requests) OVER (ORDER BY latency_ms) AS cumulative,
@@ -67,7 +72,8 @@ SELECT coalesce(sum(requests),0)::bigint AS requests,
        coalesce(sum(errors),0)::bigint AS error_requests,
        coalesce(min(latency_ms) FILTER (WHERE requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
        max(last_received)::timestamptz AS last_observed_at,
-       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope
+       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope,
+       coalesce(bool_or(admission_unknown),false)::boolean AS admission_unknown
 FROM ranked;
 
 -- name: ListRouteTrafficReleases :many
@@ -104,14 +110,16 @@ WITH routes AS (
   FROM unnest(sqlc.arg(methods)::text[]) WITH ORDINALITY AS m(method,route_ordinal)
   JOIN unnest(sqlc.arg(paths)::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
 ), exact AS (
-  SELECT r.route_ordinal, t.deployment_id, t.latency_ms, t.status, t.count,
-         date_bin('1 minute', t.received_at, '2000-01-01 00:00:00+00'::timestamptz) AS bucket
+  SELECT r.route_ordinal, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute,
+         coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM routes r
   JOIN request_telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
   WHERE t.account_id=sqlc.arg(account_id)::uuid AND t.app_id=sqlc.arg(app_id)::uuid
     AND (t.deployment_id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid) OR t.deployment_id IS NULL)
     AND t.received_at>=sqlc.arg(window_from)::timestamptz
-    AND t.received_at<sqlc.arg(window_until)::timestamptz AND t.count>0
+    AND t.received_at<sqlc.arg(completion_until)::timestamptz AND t.count>0
+    AND (t.admitted_minute IS NULL OR (t.admitted_minute>=sqlc.arg(window_from)::timestamptz
+      AND t.admitted_minute<sqlc.arg(window_until)::timestamptz))
     AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 ), attributed AS (
   SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=sqlc.arg(app_id)::uuid
@@ -119,6 +127,7 @@ WITH routes AS (
   -- rollout and serving timestamps. Use attributed ordinary traffic from
   -- the requested window, bounded only by the deployment's creation.
   WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+    AND e.bucket<sqlc.arg(window_until)::timestamptz
 ), shared AS (
   SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests
   FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
@@ -142,7 +151,9 @@ WITH routes AS (
   SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
          (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
          EXISTS (SELECT 1 FROM exact e JOIN shared m USING (route_ordinal,bucket)
-                 WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed
+                 WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed,
+         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
+                 AND e.deployment_id IS NOT NULL AND e.admitted_minute IS NULL) AS admission_unknown
   FROM shared s GROUP BY s.route_ordinal
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
@@ -151,30 +162,31 @@ SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS dep
        floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
        round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
        min(latency_ms) FILTER (WHERE round(cumulative / total,12) >= 0.95)::int AS p95_ms,
-       shared_minutes,shared_from,shared_until,unattributed
+       shared_minutes,shared_from,shared_until,unattributed,admission_unknown
 FROM ranked JOIN coverage USING (route_ordinal)
-GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed;
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed,admission_unknown;
 
 -- name: ReadRouteReleaseWindow :many
 -- Use whole minutes of ordinary traffic attributed to both releases. Two
 -- possible baselines are enough to report ambiguity without picking one.
 WITH candidate_minutes AS MATERIALIZED (
-  SELECT DISTINCT date_bin('1 minute', t.received_at, 'epoch'::timestamptz) AS bucket
+  SELECT DISTINCT coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM request_telemetry t JOIN deployments c ON c.id=t.deployment_id AND c.app_id=t.app_id
   WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
     AND t.deployment_id=sqlc.arg(candidate_id)::uuid
-    AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(window_until)::timestamptz
-    AND t.received_at>=date_bin('1 minute',c.created_at,'epoch'::timestamptz)
+    AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(completion_until)::timestamptz
+    AND coalesce(t.admitted_minute,t.received_at)>=greatest(sqlc.arg(window_from)::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
+    AND coalesce(t.admitted_minute,t.received_at)<sqlc.arg(window_until)::timestamptz
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
        count(DISTINCT m.bucket)::bigint AS shared_minutes
 FROM request_telemetry t
-JOIN candidate_minutes m ON m.bucket=date_bin('1 minute', t.received_at, 'epoch'::timestamptz)
+JOIN candidate_minutes m ON m.bucket=coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz))
 JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
-  AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(window_until)::timestamptz
+  AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(completion_until)::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
   AND d.id<>sqlc.arg(candidate_id)::uuid AND d.deleted_at IS NULL
   AND (d.scope=sqlc.arg(scope)::text OR (sqlc.arg(scope)::text='production' AND d.scope='default'))
