@@ -67,7 +67,7 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			}
 		})
 	})
-	temporary := &api.APIError{Problem: *api.NewProblem(http.StatusServiceUnavailable, "http_error", "Read failed", "fixture")}
+	temporary := &api.APIError{Problem: *api.ErrCapacity("fixture")}
 	denied := &api.APIError{Problem: *api.NewProblem(http.StatusForbidden, "http_error", "Read failed", "fixture")}
 	for _, tc := range []struct {
 		name    string
@@ -261,7 +261,7 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 			_ = enc.Encode(api.AppRoutesResponse{AppID: "app-1", Slug: app, ProjectID: "project-1", EnvironmentID: environmentID, Scope: "staging"})
 		case "/v1/apps/" + app + "/health":
 			if healthUnavailable.Load() {
-				http.Error(w, "health temporarily unavailable", http.StatusServiceUnavailable)
+				api.WriteProblem(w, api.ErrCapacity("health temporarily unavailable"))
 				return
 			}
 			_ = enc.Encode(api.AppHealthResponse{AppID: "app-1", ProjectID: "project-1", EnvironmentID: environmentID, Scope: "staging",

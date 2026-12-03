@@ -33,6 +33,7 @@ func TestReadRetriesTransientResponsesAndRefusals(t *testing.T) {
 	}{
 		{"gateway", 502, `gateway unavailable`, "", true},
 		{"service", 503, `{"status":503,"code":"service_unavailable"}`, "", true},
+		{"briefly at capacity", 503, `{"status":503,"code":"capacity_unavailable"}`, "", true},
 		{"gateway timeout", 504, ``, "", true},
 		{"rate limit", 429, `{"code":"api_rate_limited"}`, "0", true},
 		{"missing rate delay", 429, `{"code":"api_rate_limited"}`, "", false},

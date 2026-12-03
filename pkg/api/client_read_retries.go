@@ -139,7 +139,7 @@ func transientReadProblem(status int, code string) bool {
 		return false
 	}
 	switch code {
-	case "http_error", CodeInternal, CodeGatewayOverloaded, "service_unavailable", "temporarily_unavailable", "bad_gateway", "gateway_timeout":
+	case "http_error", CodeInternal, CodeCapacity, CodeGatewayOverloaded, "service_unavailable", "temporarily_unavailable", "bad_gateway", "gateway_timeout":
 		return true
 	}
 	return false
