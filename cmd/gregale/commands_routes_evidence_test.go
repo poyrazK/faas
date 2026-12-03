@@ -47,6 +47,7 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		reviewReason string
 		budgeted     bool
 		skipGate     bool
+		clipped      bool
 		flags        []string
 		want         int
 	}{
@@ -56,12 +57,14 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		{name: "exact route with missing budget", verdict: &unbudgeted, want: 1},
 		{name: "exact route with an opt-in check disabled", verdict: &unbudgeted, skipGate: true, flags: []string{"--fail-on-regression"}},
 		{name: "exact route with too few shared minutes", verdict: &shortWindow, want: 1},
+		{name: "exact route rejects a clipped end", verdict: &measured, clipped: true, want: 1},
 		{name: "budgeted review with missing baseline", budgeted: true, reviewReason: "baseline_unavailable", want: 1},
 		{name: "budgeted review with missing budgets", budgeted: true, reviewReason: "budgets_unconfigured", want: 1},
 		{name: "budgeted review with pending coverage", budgeted: true, verdict: &gap, want: 1},
 		{name: "budgeted review with a measured regression", budgeted: true, verdict: &regressed},
 		{name: "budgeted review with both checks enabled", budgeted: true, verdict: &regressed, flags: []string{"--fail-on-regression"}, want: 1},
 		{name: "budgeted review with a regression and missing latency samples", budgeted: true, verdict: &mixed, want: 1},
+		{name: "budgeted review rejects a clipped end", budgeted: true, verdict: &measured, clipped: true, want: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := "/v1/apps/demo/routes/releases"
@@ -70,6 +73,9 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 				args = append(args, "--fail-on-incomplete")
 			}
 			args = append(args, "demo", "--environment", "staging", "--candidate", candidate, "--json")
+			if tt.clipped {
+				args = append(args, "--until", window.Until.Add(time.Second).Format(time.RFC3339))
+			}
 			var expected any = api.RouteReleaseTraffic{
 				AppID: "app-id", Scope: "staging", EnvironmentID: "stage-id", Method: "GET", Path: "/orders",
 				From: window.From, Until: window.Until,
@@ -109,6 +115,12 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 			main.ResetJSONOut(t)
 			if code := main.Run(append(args, tt.flags...)); code != tt.want {
 				t.Fatalf("exit %d, want %d. Report %s", code, tt.want, &output)
+			}
+			if tt.clipped {
+				if output.Len() != 0 {
+					t.Fatalf("gate emitted a verdict for a narrower window: %s", &output)
+				}
+				return
 			}
 			want, err := json.Marshal(expected)
 			if err != nil {

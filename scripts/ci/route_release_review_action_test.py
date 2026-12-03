@@ -17,7 +17,7 @@ SPEC.loader.exec_module(review)
 BASELINE = "11111111-1111-4111-8111-111111111111"
 CANDIDATE = "22222222-2222-4222-8222-222222222222"
 FROM = "2026-12-01T11:00:00Z"
-UNTIL = "2026-12-01T11:04:00.000000123Z"
+UNTIL = "2026-12-01T11:04:00Z"
 DIGEST = "c" * 64
 TOKEN = "fp_fixture_account_token"
 
@@ -99,7 +99,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
 
     def test_waits_for_exact_window_and_uploads_evidence_even_when_blocked(self):
         pending = dict(
-            self.ready, until="2026-12-01T11:04:00.000000122Z", evidence_sha256=""
+            self.ready, until="2026-12-01T11:03:00Z", evidence_sha256=""
         )
         self.cli.side_effect = [
             self.reply(pending),
@@ -229,6 +229,17 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
                 self.cli.assert_not_called()
                 self.assertIn("status=failed", self.outputs.read_text())
 
+    def test_rejects_partial_minutes_before_running_cli(self):
+        for name, value in (
+            ("REVIEW_FROM", "2026-12-01T11:00:01Z"),
+            ("REVIEW_UNTIL", "2026-12-01T11:03:59Z"),
+            ("REVIEW_UNTIL", "2026-12-01T11:04:00.000000001Z"),
+        ):
+            with self.subTest(name=name, value=value), patch.dict(review.os.environ, {name: value}):
+                self.assertEqual(review.main(), 1)
+        self.cli.assert_not_called()
+        self.assertIn("whole UTC minutes", self.summary.read_text())
+
     def test_rejects_out_of_scope_review_and_unconfigured_budgets(self):
         for report, error in (
             (dict(self.ready, scope="production"), "different release pair"),
@@ -265,7 +276,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
     def test_rejects_a_receipt_for_a_different_window(self):
         wrong = dict(
             self.snapshot,
-            evidence=dict(self.evidence, until="2026-12-01T11:04:00.000000122Z"),
+            evidence=dict(self.evidence, until="2026-12-01T11:03:00Z"),
         )
         self.cli.side_effect = [self.reply(self.ready), self.reply(wrong, 1)]
         self.assertEqual(review.main(), 1)
@@ -363,10 +374,38 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
 
     def test_preparation_times_out_with_open_window_status(self):
         self.cli.return_value = self.reply(dict(self.evidence, status="open_window"))
-        with patch.object(review.time, "monotonic", side_effect=[0, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]):
+        with (
+            patch.dict(review.os.environ, {"REVIEW_ROLLOUT_TIMEOUT_SECONDS": "0"}),
+            patch.object(review.time, "monotonic", side_effect=[0, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]),
+        ):
             self.assertEqual(review.main(review.prepare), 1)
         self.assertEqual(self.outputs.read_text(), "status=open_window\n")
         self.sleep.assert_called_once_with(1)
+
+    def test_preparation_allows_rollout_time_before_settlement(self):
+        elapsed = 0
+        ready_at = 10 * 60 + 27 * 60 + 20
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def read_window(*args, **kwargs):
+            status = "ready" if elapsed >= ready_at else "open_window"
+            return self.reply(dict(self.evidence, status=status))
+
+        self.sleep.side_effect = sleep
+        self.cli.side_effect = read_window
+        with patch.object(review.time, "monotonic", side_effect=lambda: elapsed):
+            self.assertEqual(review.main(review.prepare), 0)
+        self.assertIn("status=ready", self.outputs.read_text())
+        self.assertGreater(elapsed, review.SETTLEMENT_TIMEOUT)
+
+    def test_preparation_rejects_a_negative_rollout_timeout(self):
+        with patch.dict(review.os.environ, {"REVIEW_ROLLOUT_TIMEOUT_SECONDS": "-1"}):
+            self.assertEqual(review.main(review.prepare), 1)
+        self.cli.assert_not_called()
+        self.assertIn("nonnegative number of seconds", self.summary.read_text())
 
     def test_preparation_rejects_a_different_scope(self):
         self.cli.return_value = self.reply(

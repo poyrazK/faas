@@ -14,6 +14,10 @@ inputs:
   api-key:
     description: "Gregale bearer authorized to read the app and environment"
     required: true
+  rollout-timeout-seconds:
+    description: "Time to allow for the remaining rollout, in addition to the 33-minute evidence settlement allowance"
+    required: false
+    default: "1200"
   api-base:
     description: "Trusted Gregale API origin"
     required: false
@@ -54,4 +58,5 @@ runs:
         REVIEW_APP: ${{ inputs.app }}
         REVIEW_ENVIRONMENT: ${{ inputs.environment }}
         REVIEW_CANDIDATE: ${{ inputs.candidate }}
+        REVIEW_ROLLOUT_TIMEOUT_SECONDS: ${{ inputs.rollout-timeout-seconds }}
       run: python3 "$ACTION_PATH/../src/review.py" --prepare

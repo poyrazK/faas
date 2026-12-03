@@ -67,6 +67,17 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	save := func(digest string) (api.RouteReleaseReviewSnapshot, *api.Problem) {
 		return s.saveRouteReviewSnapshot(t.Context(), acct, target, window, 24*time.Hour, testRouteBaseline, digest)
 	}
+	oldEvidence := review.Evidence()
+	oldEvidence.Until = oldEvidence.Until.Add(time.Second)
+	oldDigest, err := routeReviewEvidenceDigest(oldEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window.Until = oldEvidence.Until
+	if _, problem := save(oldDigest); problem == nil || problem.Status != http.StatusBadRequest || store.writes != 0 {
+		t.Fatalf("saved evidence with a partial admission minute: %v, writes %d", problem, store.writes)
+	}
+	window.Until = review.Until
 	store.policy.Config.Revision++
 	if _, problem := save(digest); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
 		t.Fatalf("saved stale review after the budget revision changed: %v, writes %d", problem, store.writes)

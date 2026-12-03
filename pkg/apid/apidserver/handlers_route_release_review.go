@@ -116,13 +116,26 @@ func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Req
 
 func routeReleaseReviewWindow(r *http.Request, candidate state.Deployment, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {
 	query := r.URL.Query()
-	if !query.Has("until") && candidate.RolloutCompletedAt != nil && candidate.RolloutCompletedAt.Before(now) {
+	explicitUntil := query.Has("until")
+	if !explicitUntil && candidate.RolloutCompletedAt != nil && candidate.RolloutCompletedAt.Before(now) {
 		r = r.Clone(r.Context())
 		query.Set("until", candidate.RolloutCompletedAt.UTC().Format(time.RFC3339Nano))
 		r.URL.RawQuery = query.Encode()
 	}
 	window, err := parseRequestAnalyticsWindowInput(r, now, retention, "24h")
-	return settleRouteTrafficWindow(window), err
+	if err != nil {
+		return window, err
+	}
+	if !explicitUntil {
+		window = settleRouteTrafficWindow(window)
+	}
+	// Report and sign the same whole admission minutes used by the queries.
+	window.From, window.Until = wholeRouteMinutes(window.From, window.Until)
+	if !window.Until.After(window.From) {
+		return window, errors.New("select a route review window with at least one whole UTC minute")
+	}
+	window.Since = window.Until.Sub(window.From)
+	return window, nil
 }
 
 func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment, scope string, candidate state.Deployment, baseline string, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {

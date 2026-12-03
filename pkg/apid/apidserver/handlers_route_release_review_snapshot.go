@@ -75,6 +75,10 @@ func (s *server) saveAppRouteReleaseReview(w http.ResponseWriter, r *http.Reques
 
 func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, window requestAnalyticsWindow, retention time.Duration, baseline, digest string) (api.RouteReleaseReviewSnapshot, *api.Problem) {
 	var empty api.RouteReleaseReviewSnapshot
+	from, until := wholeRouteMinutes(window.From, window.Until)
+	if !window.From.Equal(from) || !window.Until.Equal(until) {
+		return empty, api.ErrValidation("saving a route review requires the whole UTC minute bounds returned by the review")
+	}
 	store, ok := s.store.(routeReviewSnapshotStore)
 	if !ok {
 		return empty, api.ErrCapacity("saved route reviews unavailable")

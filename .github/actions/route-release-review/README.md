@@ -34,16 +34,17 @@ authorized to read the window and save reviews for the app and environment.
 Either step accepts an optional `api-base` for a trusted alternate API and
 `cli` for an installed executable outside the runner's PATH.
 
-Preparation waits up to 33 minutes for the candidate's rollout to close
-and its telemetry to settle. The gate waits for requests admitted during the
-rollout to finish and for their telemetry to arrive. Preparation requires
-complete retained coverage of the rollout and at least two shared whole
-minutes for each budgeted route. It returns the bounds in which a single
+Preparation allows 20 minutes for the remaining rollout, plus 33 minutes
+for requests admitted during the rollout to finish and for their telemetry
+to arrive. Set `rollout-timeout-seconds` on the preparation step to allow
+more rollout time. Preparation requires complete retained coverage of the
+rollout and at least two shared whole minutes for each budgeted route.
+It returns the bounds in which a single
 baseline and the candidate both served traffic. When the window is open,
 unavailable, missing a baseline, ambiguous, or too short, the step fails
 with the corresponding `status`.
 To make an explicit comparison, supply the deployment IDs and RFC3339
-bounds directly to the review step.
+bounds aligned to whole UTC minutes directly to the review step.
 
 The check polls for up to 33 minutes for the exact requested window to
 settle and any pending telemetry to arrive. It pins the save to the digest

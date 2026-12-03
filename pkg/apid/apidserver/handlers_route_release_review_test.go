@@ -95,6 +95,35 @@ func TestRouteReleaseReviewWindowUsesCompletedRollout(t *testing.T) {
 	}
 }
 
+func TestRouteReleaseReviewWindowUsesWholeAdmissionMinutes(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, query string
+		from, until time.Time
+	}{
+		{"partial edges", "since=2026-12-01T11:00:59Z&until=2026-12-01T11:03:59Z",
+			now.Add(-59 * time.Minute), now.Add(-57 * time.Minute)},
+		{"explicit window still settling", "since=2026-12-01T11:58:00Z&until=2026-12-01T11:59:00Z",
+			now.Add(-2 * time.Minute), now.Add(-time.Minute)},
+		{"no whole minute", "since=2026-12-01T11:00:59Z&until=2026-12-01T11:01:59Z",
+			time.Time{}, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)
+			window, err := routeReleaseReviewWindow(request, state.Deployment{}, now, 24*time.Hour)
+			if tc.from.IsZero() {
+				if err == nil {
+					t.Fatal("accepted a review without a whole minute")
+				}
+				return
+			}
+			if err != nil || !window.From.Equal(tc.from) || !window.Until.Equal(tc.until) || window.Since != tc.until.Sub(tc.from) {
+				t.Fatalf("review bounds = %v, err = %v, want %v to %v", window, err, tc.from, tc.until)
+			}
+		})
+	}
+}
+
 func TestRouteReleaseReviewDefaultBaselineRequiresUniqueTrafficOverlap(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	window := requestAnalyticsWindow{From: now.Add(-time.Hour + time.Second), Until: now.Add(-3*time.Minute - time.Second), AsOf: now}

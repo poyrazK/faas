@@ -17,6 +17,7 @@ from uuid import UUID
 # Allow the public request envelope and telemetry delivery to settle, plus
 # five minutes for polling and saving. See api.RouteReleaseEvidenceSettleLag.
 SETTLEMENT_TIMEOUT = 33 * 60
+DEFAULT_ROLLOUT_TIMEOUT = 20 * 60
 POLL_INTERVAL = 10
 CLI_TIMEOUT = 40
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -56,6 +57,11 @@ def timestamp(value):
     except (ValueError, OverflowError):
         raise ReviewError("The requested review timestamp is invalid.") from None
     return instant, int((fraction or "").ljust(9, "0"))
+
+
+def whole_minute(value):
+    instant, fraction = value
+    return instant.second == 0 and fraction == 0
 
 
 def validate_id(value):
@@ -266,7 +272,16 @@ def prepare():
         *selector,
         "--json",
     ]
-    deadline = time.monotonic() + SETTLEMENT_TIMEOUT
+    try:
+        rollout_timeout = int(
+            os.environ.get("REVIEW_ROLLOUT_TIMEOUT_SECONDS", str(DEFAULT_ROLLOUT_TIMEOUT))
+        )
+        timeout = rollout_timeout + SETTLEMENT_TIMEOUT
+        deadline = time.monotonic() + timeout
+    except (ValueError, OverflowError):
+        raise ReviewError("The rollout timeout must be a nonnegative number of seconds.") from None
+    if rollout_timeout < 0:
+        raise ReviewError("The rollout timeout must be a nonnegative number of seconds.")
     report = None
     while (remaining := deadline - time.monotonic()) > 0:
         report, _ = cli_json(
@@ -285,7 +300,7 @@ def prepare():
     else:
         write_outputs(status="open_window")
         write_summary(
-            "The rollout window is still open or settling after 33 minutes."
+            f"The rollout window is still open or settling after {timeout} seconds."
         )
         return 1
 
@@ -311,6 +326,8 @@ def prepare():
         not isinstance(baseline, str)
         or not validate_id(baseline)
         or baseline == candidate
+        or not whole_minute(start)
+        or not whole_minute(end)
         or not start < end <= (now.replace(microsecond=0), now.microsecond * 1000)
     ):
         raise ReviewError("Gregale returned an invalid baseline or closed window.")
@@ -342,6 +359,8 @@ def run():
         raise ReviewError("Select two different canonical deployment UUIDs.")
     start_raw, end_raw = required("REVIEW_FROM"), required("REVIEW_UNTIL")
     start, end = timestamp(start_raw), timestamp(end_raw)
+    if not whole_minute(start) or not whole_minute(end):
+        raise ReviewError("The review window must start and end on whole UTC minutes.")
     now = datetime.now(timezone.utc)
     if not start < end <= (now.replace(microsecond=0), now.microsecond * 1000):
         raise ReviewError("Select a closed window with a start earlier than its end.")

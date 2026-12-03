@@ -16,6 +16,19 @@ type routeReleaseChecks struct {
 	failOnIncomplete bool
 }
 
+func (checks routeReleaseChecks) validateWindow(since, until string, actualFrom, actualUntil time.Time) error {
+	if !checks.failOnRegression && !checks.failOnIncomplete {
+		return nil
+	}
+	from, fromErr := time.Parse(time.RFC3339Nano, since)
+	end, endErr := time.Parse(time.RFC3339Nano, until)
+	if (fromErr == nil && !from.Equal(actualFrom)) || (endErr == nil && !end.Equal(actualUntil)) {
+		return fmt.Errorf("the comparison covers %s through %s. Choose exact whole UTC minute bounds to apply the gate",
+			actualFrom.Format(time.RFC3339Nano), actualUntil.Format(time.RFC3339Nano))
+	}
+	return nil
+}
+
 func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOptions, checks routeReleaseChecks, saveReview bool, evidenceDigest string) int {
 	client, err := authedClient()
 	if err != nil {
@@ -40,6 +53,9 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 		(review.BaselineDeployment != "" && (!canonicalRouteHealthID(review.BaselineDeployment) || review.BaselineDeployment == candidate)) ||
 		(len(review.Routes) > 0 && review.BaselineDeployment == "") {
 		return printErr("Invalid route release review", errors.New("response did not match the requested scope and releases"))
+	}
+	if err := checks.validateWindow(opts.Since, opts.Until, review.From, review.Until); err != nil {
+		return printErr("Route review window changed", err)
 	}
 	if saveReview {
 		if review.EvidenceSHA256 == "" || len(review.Routes) == 0 || review.BaselineDeployment == "" {

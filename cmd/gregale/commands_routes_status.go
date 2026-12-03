@@ -81,14 +81,7 @@ func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, cand
 
 func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deploymentRef, since string) (routestatus.Inputs, error) {
 	in := routestatus.Inputs{App: slug, Since: since, Unavailable: map[string]string{}}
-	var deployments []api.DeploymentResponse
-	var graphDeploymentID string
-	var err error
-	if deploymentRef == "" {
-		deployments, graphDeploymentID, err = client.ListAppDeploymentsWithProductionGraph(ctx, slug)
-	} else {
-		deployments, err = client.ListAppDeploymentsAll(ctx, slug)
-	}
+	deployments, graphDeploymentID, err := client.ListAppDeploymentsWithProductionGraph(ctx, slug)
 	if err != nil {
 		return in, err
 	}
@@ -131,9 +124,14 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 		} else {
 			in.HealthGate = &gate
 			if in.CandidateDeployment != "" && len(gate.Routes) > 0 {
-				if report, err := client.GetRouteHealthReport(ctx, slug, in.CandidateDeployment); err != nil {
+				report, err := client.GetRouteHealthReport(ctx, slug, in.CandidateDeployment)
+				switch {
+				case err != nil:
 					unavailable("canary_report", err)
-				} else {
+				case report.Revision != gate.Revision:
+					in.HealthGate = nil
+					unavailable("canary", errors.New("the canary gate configuration changed while reading its report"))
+				default:
 					in.HealthReport = &report
 				}
 			}

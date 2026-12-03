@@ -16,10 +16,10 @@ inputs:
     description: "Candidate deployment UUID"
     required: true
   from:
-    description: "Inclusive RFC3339 start of the shared canary window"
+    description: "Inclusive RFC3339 start of the shared canary window on a whole UTC minute"
     required: true
   until:
-    description: "Exclusive RFC3339 end of the closed canary window"
+    description: "Exclusive RFC3339 end of the closed canary window on a whole UTC minute"
     required: true
   api-key:
     description: "Gregale bearer authorized to read and save reviews in this app and environment"
