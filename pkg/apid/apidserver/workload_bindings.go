@@ -239,6 +239,11 @@ func (c bindingCall) permits(kind capgrant.Kind, resource string, checkResource 
 	switch kind {
 	case capgrant.KindRealtime:
 		ok = c.Uses.PermitsRealtime(c.View, resource)
+	case capgrant.KindRealtimeSubscribe:
+		endpoint, channel, _ := strings.Cut(resource, "/")
+		ok = c.Uses.PermitsRealtimeSubscribe(c.View, endpoint, channel)
+	case capgrant.KindRealtimeSend:
+		ok = c.Uses.PermitsRealtimeSend(c.View, resource)
 	case capgrant.KindQueues:
 		ok = c.Uses.PermitsQueue(c.View, resource)
 	case capgrant.KindDelayedTasks:
@@ -257,9 +262,14 @@ func bindingNotGranted(caller state.App, kind capgrant.Kind, target state.App, r
 	} else if target.WorkloadName != "" && target.ProjectID == caller.ProjectID {
 		targetName = target.WorkloadName
 	}
-	what := fmt.Sprintf("%s on %q", kind, targetName)
+	grant := string(kind)
+	switch kind {
+	case capgrant.KindRealtimeSubscribe, capgrant.KindRealtimeSend:
+		grant = "realtime_connections"
+	}
+	what := fmt.Sprintf("%s on %q", grant, targetName)
 	if resource != "" {
-		what = fmt.Sprintf("%s %q on %q", kind, resource, targetName)
+		what = fmt.Sprintf("%s %q on %q", grant, resource, targetName)
 	}
 	service := caller.WorkloadName
 	if service == "" {
@@ -286,5 +296,11 @@ func bindingQueueAllowed(r *http.Request, queue, environment string) *api.Proble
 }
 
 func realtimeChannelResource(r *http.Request) string { return r.PathValue("channel") }
+
+func realtimeSubscriptionResource(r *http.Request) string {
+	return r.PathValue("id") + "/" + r.PathValue("channel")
+}
+
+func realtimeEndpointResource(r *http.Request) string { return r.PathValue("id") }
 
 func targetOnlyResource(*http.Request) string { return "" }
