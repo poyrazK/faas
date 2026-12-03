@@ -1,6 +1,6 @@
 # ADR-20261203090749: Sealed values move to hybrid post-quantum age keys
 
-- **Status:** proposed (slices 1 and 2 implemented)
+- **Status:** proposed (slices 1–3 implemented)
 - **Date:** 2026-12-03
 - **Amends:** ADR-020 (customer secrets: the sealing key type), ADR-057
   (host.age rotation: a rotation may change the key type), ADR
