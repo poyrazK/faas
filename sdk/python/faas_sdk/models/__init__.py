@@ -2254,6 +2254,10 @@ from .org_member_response import OrgMemberResponse
 from .org_member_response_role import OrgMemberResponseRole
 from .org_membership_export_response import OrgMembershipExportResponse
 from .org_membership_export_response_role import OrgMembershipExportResponseRole
+from .org_move_request import OrgMoveRequest
+from .org_move_request_kind import OrgMoveRequestKind
+from .org_move_response import OrgMoveResponse
+from .org_move_response_kind import OrgMoveResponseKind
 from .org_plan_response import OrgPlanResponse
 from .org_plan_response_plan import OrgPlanResponsePlan
 from .org_project_delete_deployment_scope_exclusion_response_200 import (
@@ -5566,6 +5570,10 @@ __all__ = (
     "OrgMembershipExportResponse",
     "OrgMembershipExportResponseRole",
     "OrgMeResponse",
+    "OrgMoveRequest",
+    "OrgMoveRequestKind",
+    "OrgMoveResponse",
+    "OrgMoveResponseKind",
     "OrgPlanResponse",
     "OrgPlanResponsePlan",
     "OrgProjectDeleteDeploymentScopeExclusionResponse200",

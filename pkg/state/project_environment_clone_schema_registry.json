@@ -15090,6 +15090,21 @@
     "kind": "operational"
   },
   {
+    "table": "org_resource_moves",
+    "columns": [
+      "actor_account_id",
+      "app_ids",
+      "created_at",
+      "database_ids",
+      "from_org_id",
+      "id",
+      "kind",
+      "subject_id",
+      "to_org_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "org_app_quota_fences",
     "columns": [
       "generation",

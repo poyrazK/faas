@@ -12767,6 +12767,18 @@ type OrgMembership struct {
 	AccessRevision     int64
 }
 
+type OrgResourceMove struct {
+	ID             pgtype.UUID
+	Kind           string
+	SubjectID      pgtype.UUID
+	FromOrgID      pgtype.UUID
+	ToOrgID        pgtype.UUID
+	ActorAccountID pgtype.UUID
+	AppIds         []pgtype.UUID
+	DatabaseIds    []pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+}
+
 type OrgSecurityPolicy struct {
 	OrgID              pgtype.UUID
 	RequireMfa         bool

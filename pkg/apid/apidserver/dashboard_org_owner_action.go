@@ -17,6 +17,10 @@ type orgOwnerActionData struct {
 	Slug   string `json:"slug"`
 	Action string `json:"action"`
 	To     string `json:"to,omitempty"`
+	// Kind, Name and From describe a move into Slug (ADR-20261129140000).
+	Kind string `json:"kind,omitempty"`
+	Name string `json:"name,omitempty"`
+	From string `json:"from,omitempty"`
 }
 
 // dashboardOrgTransfer and dashboardOrgDelete render the confirm page the
@@ -37,6 +41,26 @@ func (s *server) dashboardOrgTransfer(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) dashboardOrgDelete(w http.ResponseWriter, r *http.Request) {
 	s.renderOrgOwnerAction(w, r, "Delete organization", orgOwnerActionData{Action: "delete"})
+}
+
+// dashboardOrgMove renders the confirm page the CLI hands moving a project
+// or a standalone app into an organization to (ADR-20261129140000). The page
+// runs the move as a dry run first and lists what would move.
+//
+// Mounted at GET /dashboard/orgs/{slug}/move?kind=project|app&name=NAME[&from=ORG].
+func (s *server) dashboardOrgMove(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	data := orgOwnerActionData{Action: "move", Kind: q.Get("kind"), Name: q.Get("name"), From: q.Get("from")}
+	if data.Kind != api.OrgMoveKindProject && data.Kind != api.OrgMoveKindApp {
+		writeDashboardBadRequest(w, r, `kind must be "project" or "app"`)
+		return
+	}
+	// The move route checks the name; the page only carries it.
+	if data.Name == "" || len(data.Name) > 100 || (data.From != "" && api.ValidateOrgSlug(data.From) != "") {
+		writeDashboardBadRequest(w, r, "name must be the project or app slug, and from an organization slug")
+		return
+	}
+	s.renderOrgOwnerAction(w, r, "Move "+data.Kind+" "+data.Name, data)
 }
 
 func (s *server) renderOrgOwnerAction(w http.ResponseWriter, r *http.Request, title string, data orgOwnerActionData) {

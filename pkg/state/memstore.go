@@ -474,6 +474,8 @@ type MemStore struct {
 	configGuardSecrets map[string]map[string]ConfigGuardSecret
 	// releaseFreezes mirrors release_freezes (ADR-20261019071733).
 	releaseFreezes map[string]ReleaseFreeze
+	// orgResourceMoves mirrors org_resource_moves (ADR-20261129140000).
+	orgResourceMoves []OrgResourceMove
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results

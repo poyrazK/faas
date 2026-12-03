@@ -21,6 +21,9 @@ func TestOrgOwnerActionsOpenTheBrowser(t *testing.T) {
 	}{
 		{args: []string{"--json", "org", "owner", "set", "--org", "acme", "--to", "6f1c2a8e-1d2b-4c3d-9e8f-0a1b2c3d4e5f"}, want: "/dashboard/orgs/acme/transfer?to=6f1c2a8e-1d2b-4c3d-9e8f-0a1b2c3d4e5f"},
 		{args: []string{"--json", "org", "delete", "acme", "--yes"}, want: "/dashboard/orgs/acme/delete"},
+		// ADR-20261129140000: moving a project or app into an organization.
+		{args: []string{"--json", "project", "move", "shop", "--to-org", "acme"}, want: "/dashboard/orgs/acme/move?kind=project&name=shop"},
+		{args: []string{"--json", "app", "move", "api", "--to-org", "acme", "--from-org", "labs"}, want: "/dashboard/orgs/acme/move?from=labs&kind=app&name=api"},
 		// ADR-20261201201442: adding and removing an owner hand off too.
 		{args: []string{"--json", "org", "owner", "grant", "--org", "acme", "--member", "6f1c2a8e-1d2b-4c3d-9e8f-0a1b2c3d4e5f"}, want: "/dashboard/orgs/acme/owners/add?member=6f1c2a8e-1d2b-4c3d-9e8f-0a1b2c3d4e5f"},
 		{args: []string{"--json", "org", "owner", "revoke", "--org", "acme", "--member", "6f1c2a8e-1d2b-4c3d-9e8f-0a1b2c3d4e5f"}, want: "/dashboard/orgs/acme/owners/remove?member=6f1c2a8e-1d2b-4c3d-9e8f-0a1b2c3d4e5f"},
