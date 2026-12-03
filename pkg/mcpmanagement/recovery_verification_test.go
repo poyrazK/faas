@@ -187,6 +187,7 @@ func TestIncidentRecoveryRouteRetryGuidance(t *testing.T) {
 func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 	for _, mode := range []string{"native", "explicit time", "same release", "split traffic", "rolling out", "missing completion", "pending service handoff",
 		"pinned ongoing", "pinned split after completion", "pinned completed", "pinned aborted", "pinned failed", "pinned replaced",
+		"recent promotion", "pinned recent promotion", "earlier promotion",
 		"recreated environment", "health access denied", "MCP allowed", "MCP denied"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
@@ -220,6 +221,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					Next: &api.AppHealthNextAction{Kind: api.AppHealthInspectRequest, DeploymentID: d, RequestID: "row-failing"}}
 			}
 			fixAt := now.Add(-10 * time.Minute)
+			promotedAt := now.Add(-2 * time.Minute)
 			var rolloutReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
@@ -253,6 +255,10 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "promote", MissingGateways: []string{"gateway-one"}}
 					}
 					switch mode {
+					case "recent promotion", "pinned recent promotion":
+						deployment.PromotedAt = &promotedAt
+					case "earlier promotion":
+						deployment.PromotedAt = new(now.Add(-8 * time.Minute))
 					case "rolling out", "pinned ongoing":
 						deployment.RolloutState, deployment.RolloutCompletedAt = "rolling_out", nil
 					case "missing completion":
@@ -299,6 +305,9 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				if strings.HasPrefix(mode, "pinned ") {
 					options.ExpectedRollout = &RecoveryRolloutReference{DeploymentID: d}
 				}
+				if mode == "pinned recent promotion" {
+					options.ExpectedRollout.CompletedAt = fixAt
+				}
 				var err error
 				out, err = VerifyIncidentRecoveryWithOptions(t.Context(), api.NewClient(server.URL, testToken), data, options)
 				if mode == "health access denied" {
@@ -316,6 +325,15 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				if mode == "recent promotion" || mode == "pinned recent promotion" {
+					pin := out.RolloutForResume()
+					if out.Verdict != "inconclusive" || out.Reason != "post_change_window_pending" ||
+						out.RetryAt == nil || !out.RetryAt.Equal(appRecoveryWindowEnd(promotedAt, api.AppHealthMetricsWindow)) ||
+						pin == nil || !pin.CompletedAt.Equal(fixAt) {
+						t.Fatalf("verification did not wait after the latest promotion while preserving the rollout receipt: %+v", out)
+					}
+					return
 				}
 				wantPending := mode == "pinned ongoing" || mode == "pinned split after completion"
 				wantPinnedReason := map[string]string{

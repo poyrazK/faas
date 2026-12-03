@@ -295,6 +295,8 @@ class DeploymentResponse:
     """Wall-clock timestamp at which rollout processing began."""
     rollout_completed_at: datetime.datetime | None | Unset = UNSET
     """Wall-clock timestamp at which the rollout reached complete."""
+    promoted_at: datetime.datetime | Unset = UNSET
+    """Latest recorded transition to 100% traffic in this environment."""
     rollout_aborted_at: datetime.datetime | None | Unset = UNSET
     """Wall-clock timestamp at which the rollout was aborted."""
     rollout_aborted_reason: str | Unset = UNSET
@@ -667,6 +669,10 @@ class DeploymentResponse:
         else:
             rollout_completed_at = self.rollout_completed_at
 
+        promoted_at: str | Unset = UNSET
+        if not isinstance(self.promoted_at, Unset):
+            promoted_at = self.promoted_at.isoformat()
+
         rollout_aborted_at: None | str | Unset
         if isinstance(self.rollout_aborted_at, Unset):
             rollout_aborted_at = UNSET
@@ -839,6 +845,8 @@ class DeploymentResponse:
             field_dict["rollout_started_at"] = rollout_started_at
         if rollout_completed_at is not UNSET:
             field_dict["rollout_completed_at"] = rollout_completed_at
+        if promoted_at is not UNSET:
+            field_dict["promoted_at"] = promoted_at
         if rollout_aborted_at is not UNSET:
             field_dict["rollout_aborted_at"] = rollout_aborted_at
         if rollout_aborted_reason is not UNSET:
@@ -1498,6 +1506,13 @@ class DeploymentResponse:
 
         rollout_completed_at = _parse_rollout_completed_at(d.pop("rollout_completed_at", UNSET))
 
+        _promoted_at = d.pop("promoted_at", UNSET)
+        promoted_at: datetime.datetime | Unset
+        if isinstance(_promoted_at, Unset):
+            promoted_at = UNSET
+        else:
+            promoted_at = datetime.datetime.fromisoformat(_promoted_at)
+
         def _parse_rollout_aborted_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -1624,6 +1639,7 @@ class DeploymentResponse:
             rollout_state=rollout_state,
             rollout_started_at=rollout_started_at,
             rollout_completed_at=rollout_completed_at,
+            promoted_at=promoted_at,
             rollout_aborted_at=rollout_aborted_at,
             rollout_aborted_reason=rollout_aborted_reason,
             rollout_decision=rollout_decision,

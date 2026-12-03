@@ -30,6 +30,7 @@ func TestScopedRouteIncident(t *testing.T) {
 		{name: "telemetry gap", verdict: "inconclusive", reason: "route_telemetry_incomplete"},
 		{name: "wrong scope", verdict: "inconclusive", reason: "route_evidence_unavailable"},
 		{name: "example absent", requests: 100, errors: 12, verdict: "failing", reason: "http_5xx_threshold_met", baseline: true},
+		{name: "aggregate example", requests: 100, errors: 12, verdict: "failing", reason: "http_5xx_threshold_met", baseline: true},
 		{name: "example from a different route", requests: 100, errors: 12, verdict: "failing", reason: "http_5xx_threshold_met", baseline: true},
 		{name: "CLI mixed patterns", requests: 100, errors: 12, verdict: "failing", reason: "http_5xx_threshold_met", baseline: true, handoff: true, patterns: "mixed"},
 		{name: "release diff temporarily unavailable", requests: 100, errors: 12, verdict: "failing", reason: "http_5xx_threshold_met", baseline: true, handoff: true, diff: "unavailable"},
@@ -160,11 +161,15 @@ func TestScopedRouteIncident(t *testing.T) {
 					_ = encoder.Encode(releaseDiffFixture(slug, oldRelease, "previous-release"))
 				case "/v1/apps/" + slug + "/debug/requests/" + rowID + "/evidence":
 					path := label
+					count := 1
 					if tc.name == "example from a different route" {
 						path = "POST /billing"
 					}
+					if tc.name == "aggregate example" {
+						count = 12
+					}
 					_ = encoder.Encode(api.DebugRequestEvidenceResponse{Request: api.DebugTelemetryRequestItem{ID: rowID,
-						DeploymentID: oldRelease, Method: selector.Method, Route: path, Status: 503,
+						DeploymentID: oldRelease, Method: selector.Method, Route: path, Status: 503, Count: count,
 						ReceivedAt: time.Unix(windowEnd.Load(), 0).UTC().Add(-time.Minute).Format(time.RFC3339)}})
 				case "/v1/apps/" + slug + "/debug/requests/success-row/evidence":
 					successReads.Add(1)

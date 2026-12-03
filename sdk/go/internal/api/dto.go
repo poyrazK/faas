@@ -733,6 +733,7 @@ type DeploymentResponse struct {
 	CanaryTotalSteps      int                            `json:"canary_total_steps,omitempty"`
 	RolloutStartedAt      *time.Time                     `json:"rollout_started_at,omitempty"`
 	RolloutCompletedAt    *time.Time                     `json:"rollout_completed_at,omitempty"`
+	PromotedAt            *time.Time                     `json:"promoted_at,omitempty"`
 	RolloutAbortedAt      *time.Time                     `json:"rollout_aborted_at,omitempty"`
 	RolloutAbortedReason  string                         `json:"rollout_aborted_reason,omitempty"`
 	RollbackOperation     *RollbackOperation             `json:"rollback_operation,omitempty"`

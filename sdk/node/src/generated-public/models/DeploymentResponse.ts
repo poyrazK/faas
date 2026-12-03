@@ -287,6 +287,10 @@ export type DeploymentResponse = {
    */
   rollout_completed_at?: string | null;
   /**
+   * Latest recorded transition to 100% traffic in this environment.
+   */
+  promoted_at?: string;
+  /**
    * Wall-clock timestamp at which the rollout was aborted.
    */
   rollout_aborted_at?: string | null;

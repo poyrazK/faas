@@ -90903,28 +90903,6 @@ func (q *Queries) ReadCustomerOperationWorkflowTarget(ctx context.Context, db DB
 	return i, err
 }
 
-const readDebugRouteFullTrafficPromotion = `-- name: ReadDebugRouteFullTrafficPromotion :one
-SELECT promoted_at FROM deployments
-WHERE id = $1::uuid AND app_id = $2::uuid
-  AND scope = $3 AND deleted_at IS NULL AND traffic_percent = 100
-  AND promoted_at IS NOT NULL
-  AND (rollout_completed_at IS NULL OR promoted_at > rollout_completed_at)
-`
-
-type ReadDebugRouteFullTrafficPromotionParams struct {
-	DeploymentID pgtype.UUID
-	AppID        pgtype.UUID
-	Scope        string
-}
-
-// A manual full-traffic assignment can be newer than the recorded rollout.
-func (q *Queries) ReadDebugRouteFullTrafficPromotion(ctx context.Context, db DBTX, arg ReadDebugRouteFullTrafficPromotionParams) (pgtype.Timestamptz, error) {
-	row := db.QueryRow(ctx, readDebugRouteFullTrafficPromotion, arg.DeploymentID, arg.AppID, arg.Scope)
-	var promoted_at pgtype.Timestamptz
-	err := row.Scan(&promoted_at)
-	return promoted_at, err
-}
-
 const readDeploySettingsLatest = `-- name: ReadDeploySettingsLatest :one
 SELECT id::text AS id, status FROM deployments
 WHERE app_id = $1::text::uuid
@@ -110329,6 +110307,25 @@ func (q *Queries) RestoreDeploymentHTTPcrons(ctx context.Context, db DBTX, arg R
 	return result.RowsAffected(), nil
 }
 
+const restoreServiceRolloutTraffic = `-- name: RestoreServiceRolloutTraffic :exec
+UPDATE deployments
+SET traffic_percent = CASE WHEN id = $1::uuid THEN 100 ELSE 0 END,
+    promoted_at = CASE WHEN id = $1::uuid AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE app_id = $2::uuid AND scope = $3 AND status = 'live'
+`
+
+type RestoreServiceRolloutTrafficParams struct {
+	PredecessorID pgtype.UUID
+	AppID         pgtype.UUID
+	Scope         string
+}
+
+func (q *Queries) RestoreServiceRolloutTraffic(ctx context.Context, db DBTX, arg RestoreServiceRolloutTrafficParams) error {
+	_, err := db.Exec(ctx, restoreServiceRolloutTraffic, arg.PredecessorID, arg.AppID, arg.Scope)
+	return err
+}
+
 const restoreTrafficPolicyAnalysisSettings = `-- name: RestoreTrafficPolicyAnalysisSettings :one
 SELECT set_config('statement_timeout', $1::text, true)::text AS timeout,
     set_config('jit', $2::text, true)::text AS jit
@@ -115610,6 +115607,24 @@ func (q *Queries) SetInvoiceEnrichment(ctx context.Context, db DBTX, arg SetInvo
 		arg.DetailLifecycle,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const setLiveDeploymentTrafficWeight = `-- name: SetLiveDeploymentTrafficWeight :exec
+UPDATE deployments
+SET traffic_percent = $1::int,
+    promoted_at = CASE WHEN $1::int = 100 AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE id = $2::uuid AND status = 'live'
+`
+
+type SetLiveDeploymentTrafficWeightParams struct {
+	Weight       int32
+	DeploymentID pgtype.UUID
+}
+
+func (q *Queries) SetLiveDeploymentTrafficWeight(ctx context.Context, db DBTX, arg SetLiveDeploymentTrafficWeightParams) error {
+	_, err := db.Exec(ctx, setLiveDeploymentTrafficWeight, arg.Weight, arg.DeploymentID)
 	return err
 }
 

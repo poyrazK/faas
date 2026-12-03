@@ -118944,6 +118944,10 @@ components:
           type: [string, "null"]
           format: date-time
           description: "Wall-clock timestamp at which the rollout reached complete."
+        promoted_at:
+          type: string
+          format: date-time
+          description: "Latest recorded transition to 100% traffic in this environment."
         rollout_aborted_at:
           type: [string, "null"]
           format: date-time

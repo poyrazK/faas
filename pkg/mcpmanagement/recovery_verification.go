@@ -54,6 +54,14 @@ type recoveryChange struct {
 	At           time.Time `json:"at"`
 	Basis        string    `json:"basis"`
 	DeploymentID string    `json:"deployment_id,omitempty"`
+	promotedAt   *time.Time
+}
+
+func (c *recoveryChange) appObservationAfter() time.Time {
+	if c.promotedAt != nil && c.promotedAt.After(c.At) {
+		return c.promotedAt.UTC()
+	}
+	return c.At
 }
 
 // RecoveryChangeDetection records why the serving rollout could not establish a change time.
@@ -645,7 +653,7 @@ func (m *management) inspectRecoveryRollout(ctx context.Context, out *RecoveryVe
 				completed = handoff.CompletedAt.UTC()
 			}
 		}
-		return &recoveryChange{At: completed, Basis: "serving_rollout_completed", DeploymentID: id}, nil
+		return &recoveryChange{At: completed, Basis: "serving_rollout_completed", DeploymentID: id, promotedAt: d.PromotedAt}, nil
 	}
 	return nil, nil
 }
@@ -769,7 +777,7 @@ func (o *RecoveryVerification) assess(health api.AppHealthResponse, now time.Tim
 		return
 	}
 	o.Current = observeRecoveryRequests(health, now)
-	if o.Change != nil && now.Before(appRecoveryWindowEnd(o.Change.At, api.AppHealthMetricsWindow)) {
+	if o.Change != nil && now.Before(appRecoveryWindowEnd(o.Change.appObservationAfter(), api.AppHealthMetricsWindow)) {
 		if o.validChange() {
 			o.inconclusive("post_change_window_pending", "Wait for a full request window after the recorded change.")
 		}
@@ -802,7 +810,7 @@ func (o *RecoveryVerification) assess(health api.AppHealthResponse, now time.Tim
 	if !o.validChange() {
 		return
 	}
-	if beforeChangeWindow(o.Current, o.Change.At) {
+	if beforeChangeWindow(o.Current, o.Change.appObservationAfter()) {
 		o.inconclusive("post_change_window_pending", "Wait for a full request window after the recorded change.")
 		return
 	}
@@ -876,7 +884,7 @@ func (o *RecoveryVerification) setRetryGuidance() {
 		next = o.CheckedAt.Add(recoveryRollbackPollInterval)
 	case "post_change_window_pending":
 		if o.Route == nil {
-			next = appRecoveryWindowEnd(o.Change.At, api.AppHealthMetricsWindow)
+			next = appRecoveryWindowEnd(o.Change.appObservationAfter(), api.AppHealthMetricsWindow)
 		} else {
 			next = routeRecoveryWindowEligibleAt(o.Change.At, api.AppHealthMetricsWindow)
 		}

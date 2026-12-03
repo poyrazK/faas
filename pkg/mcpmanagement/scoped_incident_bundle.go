@@ -348,6 +348,9 @@ func (m *management) captureIncidentRequest(ctx context.Context, out *scopedInci
 		if err != nil {
 			return nil, err
 		}
+		if expectedRoute != nil && (ev.Request.Count != 1 || ev.Request.EvidenceStatus == "request_id_only") {
+			return nil, invalid("request_evidence_unavailable", "no individual request was retained for the selected route")
+		}
 		retained = &ev
 		r := ev.Request
 		if selector.Valid() && m.clean(selector.Path) == selector.Path {

@@ -309,11 +309,9 @@ func (s *PgStore) BeginServiceRolloutAbort(ctx context.Context, id string) (Depl
 	if err != nil {
 		return target, err
 	}
-	if _, err := tx.Exec(ctx,
-		`update deployments
-		    set traffic_percent = case when id = $3 then 100 else 0 end
-		  where app_id = $1 and scope = $2 and status = 'live'`,
-		target.AppID, target.Scope, previous.id); err != nil {
+	if err := sqlc.New().RestoreServiceRolloutTraffic(ctx, tx, sqlc.RestoreServiceRolloutTrafficParams{
+		AppID: mustPgUUID(target.AppID), Scope: target.Scope, PredecessorID: mustPgUUID(previous.id),
+	}); err != nil {
 		return Deployment{}, fmt.Errorf("state: begin service rollout abort weights: %w", err)
 	}
 	now := time.Now().UTC()

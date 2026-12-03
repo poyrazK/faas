@@ -6893,6 +6893,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		RolloutState:         state.NormalizeRolloutState(d.RolloutState),
 		RolloutStartedAt:     d.RolloutStartedAt,
 		RolloutCompletedAt:   d.RolloutCompletedAt,
+		PromotedAt:           d.PromotedAt,
 		RolloutAbortedAt:     d.RolloutAbortedAt,
 		RolloutAbortedReason: d.RolloutAbortedReason,
 		RolloutDecision:      release.DecodeDecision(d.RolloutDecision),

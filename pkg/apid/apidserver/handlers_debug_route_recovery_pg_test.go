@@ -673,6 +673,27 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 		successfulEvidence.Request.Route != pairRoute {
 		t.Fatalf("successful request did not resolve as an exact pair: %d %v %s", rec.Code, err, rec.Body)
 	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET traffic_percent = 80 WHERE id = $1`, serving.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status = 'live', rollout_state = 'rolling_out', traffic_percent = 20 WHERE id = $1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.UpdateDeploymentStatus(ctx, other.ID, state.DeployFailed, "canary failed"); err != nil {
+		t.Fatal(err)
+	}
+	deployment := e.do(t, http.MethodGet, "/v1/deployments/"+serving.ID, nil, nil)
+	var restored api.DeploymentResponse
+	if err := json.Unmarshal(deployment.Body.Bytes(), &restored); deployment.Code != http.StatusOK || err != nil ||
+		restored.TrafficPercent != 100 || restored.PromotedAt == nil || !restored.PromotedAt.After(until) {
+		t.Fatalf("automatic fallback did not expose the new serving time: %d %v %s", deployment.Code, err, deployment.Body)
+	}
+	if out := read(); out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0 {
+		t.Fatalf("default evidence crossed automatic fallback: %+v", out)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at = $2 WHERE id = $1`, serving.ID, oldest); err != nil {
+		t.Fatal(err)
+	}
 	params.Set("path", "/checkout")
 	params.Del("compare_success")
 	insert(serving, "POST", "__route_other__", 503, 2, start, false, false)

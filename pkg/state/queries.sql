@@ -4134,13 +4134,19 @@ WHERE app_id = $1
 ORDER BY received_at DESC, id DESC
 LIMIT sqlc.arg('limit')::int;
 
--- name: ReadDebugRouteFullTrafficPromotion :one
--- A manual full-traffic assignment can be newer than the recorded rollout.
-SELECT promoted_at FROM deployments
-WHERE id = sqlc.arg('deployment_id')::uuid AND app_id = sqlc.arg('app_id')::uuid
-  AND scope = sqlc.arg('scope') AND deleted_at IS NULL AND traffic_percent = 100
-  AND promoted_at IS NOT NULL
-  AND (rollout_completed_at IS NULL OR promoted_at > rollout_completed_at);
+-- name: SetLiveDeploymentTrafficWeight :exec
+UPDATE deployments
+SET traffic_percent = sqlc.arg('weight')::int,
+    promoted_at = CASE WHEN sqlc.arg('weight')::int = 100 AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE id = sqlc.arg('deployment_id')::uuid AND status = 'live';
+
+-- name: RestoreServiceRolloutTraffic :exec
+UPDATE deployments
+SET traffic_percent = CASE WHEN id = sqlc.arg('predecessor_id')::uuid THEN 100 ELSE 0 END,
+    promoted_at = CASE WHEN id = sqlc.arg('predecessor_id')::uuid AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE app_id = sqlc.arg('app_id')::uuid AND scope = sqlc.arg('scope') AND status = 'live';
 
 -- name: ListRequestTelemetryDependencySpans :many
 -- Bounded read path for route-scoped dependency analytics. The

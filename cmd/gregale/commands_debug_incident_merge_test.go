@@ -91,6 +91,54 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 	if _, err := output.dir.root.Stat(filepath.Base(next.SavedArtifact)); err != nil {
 		t.Fatalf("new completion was not published: %v", err)
 	}
+
+	skewedStep := save(output.dir, debugIncidentNote{Kind: "next_step", Text: "Review the proxy timeout"})
+	future := time.Now().UTC().Add(time.Hour)
+	futureCompletion, err := json.Marshal(debugIncidentNote{
+		Kind: "test_result", Text: "Proxy responding", Completes: skewedStep.NoteID,
+		SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, RecordedAt: future,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	futureName := debugIncidentArtifactName(debugIncidentNotePrefix)
+	if err := writeNewDebugArtifact(output.dir.root, futureName, futureCompletion); err != nil {
+		t.Fatal(err)
+	}
+	peer = clone(output.dir)
+	firstID := debugVerificationIncidentDigest(futureCompletion)
+	reopened := save(peer, debugIncidentNote{Kind: "reopen", Reopens: firstID, Text: "New proxy timeouts appeared"})
+	completed := save(peer, debugIncidentNote{Kind: "test_result", Completes: skewedStep.NoteID, Text: "New proxy timeouts stopped"})
+	if !reopened.RecordedAt.After(future) || !completed.RecordedAt.After(reopened.RecordedAt) {
+		t.Fatalf("handoff transitions did not follow their predecessors: reopened=%s completed=%s", reopened.RecordedAt, completed.RecordedAt)
+	}
+	if plan, _, err := output.dir.mergeIncidentReports("returned.json", archive(peer).Files, false, ""); err != nil || len(plan.Conflicts) != 0 {
+		t.Fatalf("merge rejected a continuation from a slower clock: %+v, %v", plan, err)
+	}
+	original, err := output.dir.readBundleReview(debugIncidentBundleName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes, err := output.dir.readNotes(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := debugFollowUpStates(notes)[skewedStep.NoteID]
+	if !state.completed() || state.completion.NoteID != completed.NoteID {
+		t.Fatalf("merged completion did not close the follow-up: %+v", state)
+	}
+	// Earlier archives can already contain a continuation timestamped before
+	// the completion it replaced. The reopening still retires its exact target.
+	for i := range notes {
+		if notes[i].NoteID == firstID {
+			notes[i].RecordedAt = future.Add(time.Hour)
+		}
+	}
+	slices.SortStableFunc(notes, func(a, b debugHandoffNote) int { return b.RecordedAt.Compare(a.RecordedAt) })
+	state = debugFollowUpStates(notes)[skewedStep.NoteID]
+	if !state.completed() || state.completion.NoteID != completed.NoteID {
+		t.Fatalf("an older clock-skewed archive did not resolve the completion: %+v", state)
+	}
 }
 
 func testDebugIncidentMergeCompletedBaseline(t *testing.T, archivePath string, completed debugIncidentArchive, handoff debugHandoffReport, out, stderr *bytes.Buffer) {

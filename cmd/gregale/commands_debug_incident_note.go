@@ -53,6 +53,13 @@ func (note *debugIncidentNote) reuseResult(result debugIncidentNote) {
 	note.Source = result.Source
 }
 
+func (note *debugIncidentNote) recordAfter(previous time.Time) {
+	// A received archive may come from a machine with a faster clock.
+	if !note.RecordedAt.After(previous) {
+		note.RecordedAt = previous.Add(time.Nanosecond)
+	}
+}
+
 type debugHandoffNote struct {
 	debugIncidentNote
 	NoteID              string                           `json:"note_id"`
@@ -266,6 +273,7 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 		return debugIncidentNoteReceipt{}, err
 	}
 	defer func() { _ = lock.Close() }()
+	note.RecordedAt = time.Now().UTC()
 	if note.Reopens != "" || note.followUpTarget() != "" {
 		// Read follow-up state and publish its transition under the same lock.
 		original, err := d.readBundleReview(debugIncidentBundleName)
@@ -277,7 +285,7 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 		}
 		switch {
 		case note.Reopens != "":
-			err = d.validateDebugFollowUpReopening(original, note.Reopens)
+			err = d.prepareFollowUpReopening(original, &note)
 		case note.Completes != "":
 			err = d.prepareFollowUpCompletion(original, &note)
 		default:
@@ -287,7 +295,6 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 			return debugIncidentNoteReceipt{}, err
 		}
 	}
-	note.RecordedAt = time.Now().UTC()
 	data, err := json.Marshal(note)
 	if err != nil {
 		return debugIncidentNoteReceipt{}, err
@@ -346,6 +353,7 @@ func (d *debugIncidentDirectory) prepareFollowUpCompletion(incident debugBundleR
 			return fmt.Errorf("no saved progress result %s for follow-up %s in this incident", note.FromResult, note.Completes)
 		}
 		note.reuseResult(notes[index].debugIncidentNote)
+		note.recordAfter(notes[index].RecordedAt)
 	} else {
 		index := slices.IndexFunc(notes, func(saved debugHandoffNote) bool {
 			return saved.NoteID == note.Completes
@@ -356,14 +364,21 @@ func (d *debugIncidentDirectory) prepareFollowUpCompletion(incident debugBundleR
 		if notes[index].Kind != "next_step" {
 			return errors.New("the selected note is not a next step")
 		}
+		note.recordAfter(notes[index].RecordedAt)
 	}
-	if debugFollowUpStates(notes)[note.Completes].completed() {
+	state := debugFollowUpStates(notes)[note.Completes]
+	if state.completed() {
 		return errors.New("the follow-up is already completed")
+	}
+	if state.reopening != nil {
+		note.recordAfter(state.completion.RecordedAt)
+		note.recordAfter(state.reopening.RecordedAt)
 	}
 	return nil
 }
 
-func (d *debugIncidentDirectory) validateDebugFollowUpReopening(incident debugBundleReview, completionID string) error {
+func (d *debugIncidentDirectory) prepareFollowUpReopening(incident debugBundleReview, note *debugIncidentNote) error {
+	completionID := note.Reopens
 	notes, err := d.readNotes(incident)
 	if err != nil {
 		return err
@@ -381,6 +396,7 @@ func (d *debugIncidentDirectory) validateDebugFollowUpReopening(incident debugBu
 	if !state.completed() {
 		return errors.New("the follow-up is already open")
 	}
+	note.recordAfter(state.completion.RecordedAt)
 	return nil
 }
 
@@ -621,23 +637,25 @@ func (state debugFollowUpState) completed() bool {
 }
 
 func debugFollowUpStates(notes []debugHandoffNote) map[string]debugFollowUpState {
-	states := make(map[string]debugFollowUpState)
-	// Saved notes are newest first. A reopening only overrides the completion it names.
+	reopenings := make(map[string]*debugHandoffNote)
 	for i := range notes {
 		note := &notes[i]
-		if note.Completes != "" && states[note.Completes].completion == nil {
-			states[note.Completes] = debugFollowUpState{completion: note}
+		if note.Reopens != "" && reopenings[note.Reopens] == nil {
+			reopenings[note.Reopens] = note
 		}
 	}
+	states := make(map[string]debugFollowUpState)
+	// A reopening retires the exact completion it names. Prefer a completion
+	// that was never reopened, even when an older archive's clocks disagree.
 	for i := range notes {
 		note := &notes[i]
-		if note.Reopens == "" {
+		if note.Completes == "" {
 			continue
 		}
-		state := states[note.reopenedFollowUpID]
-		if state.completion != nil && state.completion.NoteID == note.Reopens && state.reopening == nil {
-			state.reopening = note
-			states[note.reopenedFollowUpID] = state
+		state := states[note.Completes]
+		reopening := reopenings[note.NoteID]
+		if state.completion == nil || (state.reopening != nil && reopening == nil) {
+			states[note.Completes] = debugFollowUpState{completion: note, reopening: reopening}
 		}
 	}
 	return states
