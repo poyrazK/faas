@@ -531,7 +531,7 @@ func (m *management) pollDeployment(ctx context.Context, id, appID string, deadl
 		}
 		terminal := deploymentTerminal(d)
 		if terminal || !time.Now().Before(deadline) {
-			out := map[string]any{"deployment": projectDeployment(d), "terminal": terminal, "pending": !terminal}
+			out := map[string]any{"deployment": m.deploymentDiagnosis(ctx, d, false), "terminal": terminal, "pending": !terminal}
 			if d.BuildID != "" {
 				build, err := m.client.GetBuildsId(ctx, d.BuildID)
 				if err != nil {

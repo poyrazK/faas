@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from ..models.database_switch import DatabaseSwitch
     from ..models.deployment_companion import DeploymentCompanion
     from ..models.deployment_configuration_status import DeploymentConfigurationStatus
+    from ..models.deployment_failure_evidence import DeploymentFailureEvidence
     from ..models.deployment_healthcheck import DeploymentHealthcheck
     from ..models.deployment_liveness_probe import DeploymentLivenessProbe
     from ..models.deployment_promotion_hold import DeploymentPromotionHold
@@ -97,6 +98,8 @@ class DeploymentResponse:
     configuration: DeploymentConfigurationStatus | Unset = UNSET
     """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
     configuration_complete. Reads never create builds or modify schedules."""
+    failure_evidence: DeploymentFailureEvidence | Unset = UNSET
+    """Recorded stage and an observation of live traffic in the failed deployment's environment."""
     staged_review: AppReleaseReview | Unset = UNSET
     """Atomic app configuration and serving-deployment identities used to fence release admission."""
     worker_drain: DeploymentWorkerDrainStatus | Unset = UNSET
@@ -327,6 +330,10 @@ class DeploymentResponse:
         configuration: dict[str, Any] | Unset = UNSET
         if not isinstance(self.configuration, Unset):
             configuration = self.configuration.to_dict()
+
+        failure_evidence: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.failure_evidence, Unset):
+            failure_evidence = self.failure_evidence.to_dict()
 
         staged_review: dict[str, Any] | Unset = UNSET
         if not isinstance(self.staged_review, Unset):
@@ -682,6 +689,8 @@ class DeploymentResponse:
         )
         if configuration is not UNSET:
             field_dict["configuration"] = configuration
+        if failure_evidence is not UNSET:
+            field_dict["failure_evidence"] = failure_evidence
         if staged_review is not UNSET:
             field_dict["staged_review"] = staged_review
         if worker_drain is not UNSET:
@@ -826,6 +835,7 @@ class DeploymentResponse:
         from ..models.database_switch import DatabaseSwitch
         from ..models.deployment_companion import DeploymentCompanion
         from ..models.deployment_configuration_status import DeploymentConfigurationStatus
+        from ..models.deployment_failure_evidence import DeploymentFailureEvidence
         from ..models.deployment_healthcheck import DeploymentHealthcheck
         from ..models.deployment_liveness_probe import DeploymentLivenessProbe
         from ..models.deployment_promotion_hold import DeploymentPromotionHold
@@ -866,6 +876,13 @@ class DeploymentResponse:
             configuration = UNSET
         else:
             configuration = DeploymentConfigurationStatus.from_dict(_configuration)
+
+        _failure_evidence = d.pop("failure_evidence", UNSET)
+        failure_evidence: DeploymentFailureEvidence | Unset
+        if isinstance(_failure_evidence, Unset):
+            failure_evidence = UNSET
+        else:
+            failure_evidence = DeploymentFailureEvidence.from_dict(_failure_evidence)
 
         _staged_review = d.pop("staged_review", UNSET)
         staged_review: AppReleaseReview | Unset
@@ -1491,6 +1508,7 @@ class DeploymentResponse:
             status=status,
             created_at=created_at,
             configuration=configuration,
+            failure_evidence=failure_evidence,
             staged_review=staged_review,
             worker_drain=worker_drain,
             promotion_hold=promotion_hold,

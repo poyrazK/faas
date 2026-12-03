@@ -63,7 +63,7 @@ func TestSmallCatalogListsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := toolNamesOf(catalog.Tools); slices.Contains(names, findToolsName) || len(names) != 29 {
+	if names := toolNamesOf(catalog.Tools); slices.Contains(names, findToolsName) || len(names) != 30 {
 		t.Fatalf("core catalog=%v", names)
 	}
 }

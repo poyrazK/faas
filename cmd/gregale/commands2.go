@@ -8724,14 +8724,15 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	// The SSE terminal frame can carry only the lifecycle status; a failed
 	// build then printed "Deploy failed: build exited 1" without the
 	// dep_install_failed hint, why and fix the deployment row has (H10-74).
-	if d.ErrorCode == "" {
+	if d.ErrorCode == "" || (d.Status == deploymentStatusFailed && d.FailureEvidence == nil) {
 		d = deploymentWithReceipt(ctx, c, d)
 	}
 	if onFailure != nil {
 		onFailure(d, "", d.Error)
 	}
 	code := renderDeployFailure(d)
-	printBuildFailureExcerpt(ctx, c, os.Stderr, appSlug, d)
+	printDeployFailureEvidence(os.Stderr, appSlug, d)
+	printBuildFailureExcerpt(ctx, c, os.Stderr, d)
 	if c != nil {
 		printReleaseTaskOutput(ctx, c, os.Stderr, appSlug, d)
 	}
@@ -8830,6 +8831,10 @@ func printDeployNoHTTPSentence(executionMode, appSlug string) {
 // pre-cluster rows that only have the raw failure_class string.
 func renderDeployFailure(d api.DeploymentResponse) int {
 	if strings.TrimSpace(d.Error) == "" {
+		if cause := firstInspectFailureText(d.ErrorWhy); cause != "" {
+			PrintFail(os.Stderr, "%s", cause)
+			return 1
+		}
 		PrintFail(os.Stderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
 		return 1
 	}

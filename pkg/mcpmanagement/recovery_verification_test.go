@@ -1,0 +1,337 @@
+package mcpmanagement
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func recoveryHealthFixture(at time.Time, deployment string, requests, failures int64) api.AppHealthResponse {
+	return api.AppHealthResponse{
+		AppID: "app-one", ProjectID: "project-one", EnvironmentID: "env-stage", Scope: "staging",
+		Status: "healthy", Phase: "serving", EvaluatedAt: at.Format(time.RFC3339Nano), ValidForSeconds: 120,
+		MetricsAsOf: at.Format(time.RFC3339Nano), ServingDeploymentIDs: []string{deployment},
+		Requests: &api.AppHealthRequests{Known: true, Coverage: "serving_deployments", DeploymentIDs: []string{deployment},
+			WindowSeconds: 300, RequestCount: requests, ServerErrors: failures},
+	}
+}
+
+func TestIncidentRecoveryVerdicts(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name             string
+		requests, errors int64
+		mutate           func(*RecoveryVerification, *api.AppHealthResponse)
+		verdict, reason  string
+	}{
+		{name: "enough successful traffic", requests: 100, errors: 2, verdict: "recovered", reason: "http_5xx_below_threshold"},
+		{name: "failure threshold met", requests: 100, errors: 5, verdict: "still_failing", reason: "http_5xx_threshold_met"},
+		{name: "healthy idle", verdict: "inconclusive", reason: "insufficient_traffic"},
+		{name: "too few requests", requests: 49, verdict: "inconclusive", reason: "insufficient_traffic"},
+		{name: "all requests failed", requests: 8, errors: 8, verdict: "still_failing", reason: "http_5xx_threshold_met"},
+		{name: "above rate with too few errors", requests: 50, errors: 4, verdict: "inconclusive", reason: "insufficient_error_samples"},
+		{name: "overlapping window", requests: 100, mutate: func(out *RecoveryVerification, _ *api.AppHealthResponse) {
+			out.Change.At = now.Add(-5 * time.Minute)
+		}, verdict: "inconclusive", reason: "post_change_window_pending"},
+		{name: "pending window without counters", mutate: func(out *RecoveryVerification, h *api.AppHealthResponse) {
+			out.Change.At = now.Add(-5 * time.Minute)
+			h.Requests.Known = false
+			h.Checks = []api.AppHealthCheck{{Code: "requests", Reason: "requests_unobserved"}}
+		}, verdict: "inconclusive", reason: "post_change_window_pending"},
+		{name: "change predates the baseline", requests: 100, mutate: func(out *RecoveryVerification, _ *api.AppHealthResponse) {
+			out.Change.At = now.Add(-30 * time.Minute)
+		}, verdict: "inconclusive", reason: "change_precedes_baseline"},
+		{name: "missing change time", requests: 100, mutate: func(out *RecoveryVerification, _ *api.AppHealthResponse) {
+			out.Change = nil
+		}, verdict: "inconclusive", reason: "change_time_unavailable"},
+		{name: "stale assessment", requests: 100, mutate: func(_ *RecoveryVerification, h *api.AppHealthResponse) {
+			h.EvaluatedAt = now.Add(-3 * time.Minute).Format(time.RFC3339Nano)
+		}, verdict: "inconclusive", reason: "stale_health"},
+		{name: "stale metrics", requests: 100, mutate: func(_ *RecoveryVerification, h *api.AppHealthResponse) {
+			h.MetricsAsOf = now.Add(-3 * time.Minute).Format(time.RFC3339Nano)
+		}, verdict: "inconclusive", reason: "stale_request_evidence"},
+		{name: "quiet scope without counters", mutate: func(_ *RecoveryVerification, h *api.AppHealthResponse) {
+			h.Requests.Known = false
+			h.Checks = []api.AppHealthCheck{{Code: "requests", Reason: "requests_unobserved"}}
+		}, verdict: "inconclusive", reason: "insufficient_traffic"},
+		{name: "unconfirmed coverage", requests: 100, mutate: func(_ *RecoveryVerification, h *api.AppHealthResponse) {
+			h.Requests.Known = false
+			h.Checks = []api.AppHealthCheck{{Code: "requests", Reason: "request_coverage_incomplete"}}
+		}, verdict: "inconclusive", reason: "incomplete_request_coverage"},
+		{name: "coverage from another release", requests: 100, mutate: func(_ *RecoveryVerification, h *api.AppHealthResponse) {
+			h.Requests.DeploymentIDs = []string{"old-release"}
+		}, verdict: "inconclusive", reason: "request_evidence_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			past := now.Add(-20 * time.Minute)
+			base := observeRecoveryRequests(recoveryHealthFixture(past, "old-release", 100, 20), past)
+			out := RecoveryVerification{Baseline: *base, Change: &recoveryChange{At: now.Add(-10 * time.Minute)}}
+			health := recoveryHealthFixture(now, "new-release", tc.requests, tc.errors)
+			if tc.mutate != nil {
+				tc.mutate(&out, &health)
+			}
+			out.assess(health, now)
+			out.CheckedAt = now
+			out.setRetryGuidance()
+			if out.Verdict != tc.verdict || out.Reason != tc.reason {
+				t.Fatalf("verdict=%q reason=%q, want %q / %q", out.Verdict, out.Reason, tc.verdict, tc.reason)
+			}
+			if tc.name == "healthy idle" && (out.Current == nil || out.Current.ErrorRatePct != nil) {
+				t.Fatal("an idle window must not have a measured error rate")
+			}
+			if out.Reason == "post_change_window_pending" {
+				if out.RetryAt == nil || !out.RetryAt.Equal(now.Add(api.AppHealthCollectionTimeout)) {
+					t.Fatalf("incorrect first eligible app-wide check: %+v", out)
+				}
+			} else if out.RetryAt != nil {
+				t.Fatalf("unexpected retry time for %s: %s", out.Reason, out.RetryAt)
+			}
+			if out.Reason == "insufficient_traffic" {
+				if out.Traffic == nil || out.Traffic.MinimumRequests != api.AppHealthMinRequests ||
+					(out.Traffic.ObservedRequests == nil) != (out.Current == nil) ||
+					out.Traffic.ObservedRequests != nil && *out.Traffic.ObservedRequests != tc.requests {
+					t.Fatalf("wrong traffic guidance: %+v", out.Traffic)
+				}
+			} else if out.Traffic != nil {
+				t.Fatalf("unexpected traffic guidance for %s", out.Reason)
+			}
+		})
+	}
+}
+
+func TestIncidentRecoveryRouteRetryGuidance(t *testing.T) {
+	minute := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	selector := api.DebugRouteSelector{Method: "POST", Path: "/checkout"}
+	for _, offset := range []time.Duration{0, time.Millisecond} {
+		t.Run(offset.String(), func(t *testing.T) {
+			out := RecoveryVerification{Route: &selector, CheckedAt: minute.Add(4 * time.Minute),
+				Change: &recoveryChange{At: minute.Add(offset)}, Verdict: "inconclusive", Reason: "post_change_window_pending"}
+			out.setRetryGuidance()
+			want := minute.Add(api.AppHealthMetricsWindow + api.RouteHealthIngestionLag)
+			if offset != 0 {
+				want = want.Add(time.Minute)
+			}
+			if out.RetryAt == nil || !out.RetryAt.Equal(want) {
+				t.Fatalf("retry at %v, want %v", out.RetryAt, want)
+			}
+			if api.DebugRouteRecoveryWindowEnd(want).Add(-api.AppHealthMetricsWindow).Before(out.Change.At) ||
+				!api.DebugRouteRecoveryWindowEnd(want.Add(-time.Nanosecond)).Add(-api.AppHealthMetricsWindow).Before(out.Change.At) {
+				t.Fatal("retry time does not match the first completely post-change route window")
+			}
+		})
+	}
+	out := RecoveryVerification{Route: &selector, CheckedAt: minute.Add(45 * time.Second),
+		Current: &recoveryObservation{RequestCount: 17, MetricsAsOf: minute}, Verdict: "inconclusive", Reason: "insufficient_traffic"}
+	out.setRetryGuidance()
+	want := minute.Add(time.Minute + api.RouteHealthIngestionLag)
+	if out.RetryAt == nil || !out.RetryAt.Equal(want) || out.Traffic == nil ||
+		out.Traffic.ObservedRequests == nil || *out.Traffic.ObservedRequests != 17 || out.Traffic.MinimumRequests != api.AppHealthMinRequests {
+		t.Fatalf("incorrect guidance for sparse route traffic: %+v", out)
+	}
+}
+
+func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
+	for _, mode := range []string{"native", "explicit time", "same release", "split traffic", "rolling out", "missing completion", "pending service handoff",
+		"pinned ongoing", "pinned split after completion", "pinned completed", "pinned aborted", "pinned failed", "pinned replaced",
+		"recreated environment", "health access denied", "MCP allowed", "MCP denied"} {
+		t.Run(mode, func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Second)
+			before := now.Add(-20 * time.Minute)
+			prior := recoveryHealthFixture(before, "old-release", 100, 20)
+			priorResult, _ := json.Marshal(prior)
+			bundle := scopedIncidentBundle{SchemaVersion: ScopedIncidentBundleSchema, App: "checkout", AppID: prior.AppID, ProjectID: prior.ProjectID,
+				EnvironmentID: prior.EnvironmentID, Scope: prior.Scope, Triage: api.AppHealthTriage{Code: api.AppHealthTriageRequestErrors},
+				Health: incidentBundleSection{Status: "ok", ReadFinishedAt: before.Format(time.RFC3339Nano), Result: priorResult}}
+			// The original bundle format works for CLI files from before the
+			// compact MCP baseline was added.
+			data, _ := json.Marshal(bundle)
+			d := "fixed-release"
+			if mode == "same release" || mode == "explicit time" {
+				d = "old-release"
+			}
+			health := recoveryHealthFixture(now, d, 100, 0)
+			switch mode {
+			case "split traffic", "pinned ongoing", "pinned split after completion":
+				health.ServingDeploymentIDs = []string{d, "old-release"}
+				health.Requests.DeploymentIDs = health.ServingDeploymentIDs
+			case "pinned aborted", "pinned failed", "pinned replaced":
+				health.ServingDeploymentIDs = []string{"some-other-release"}
+			}
+			if mode == "recreated environment" {
+				health.EnvironmentID = "another-env"
+			}
+			if strings.HasPrefix(mode, "MCP ") {
+				health.Requests.ServerErrors = 24
+				health.Triage = &api.AppHealthTriage{Code: api.AppHealthTriageRequestErrors,
+					Next: &api.AppHealthNextAction{Kind: api.AppHealthInspectRequest, DeploymentID: d, RequestID: "row-failing"}}
+			}
+			fixAt := now.Add(-10 * time.Minute)
+			var rolloutReads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("verification performed a mutation: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				enc := json.NewEncoder(w)
+				switch r.URL.Path {
+				case "/v1/apps/checkout":
+					_ = enc.Encode(api.AppResponse{ID: prior.AppID, Slug: "checkout", ProjectID: prior.ProjectID})
+				case "/v1/projects/shop":
+					_ = enc.Encode(api.ProjectResponse{ProjectSummaryResponse: api.ProjectSummaryResponse{ID: prior.ProjectID, Slug: "shop"}, Workloads: []api.ProjectWorkloadResponse{{Slug: "checkout"}}})
+				case "/v1/projects/shop/environments/staging":
+					_ = enc.Encode(api.ProjectEnvironmentResponse{ID: prior.EnvironmentID, Slug: "staging", ProjectID: prior.ProjectID})
+				case "/v1/apps/checkout/health":
+					if r.URL.Query().Get("environment") != "staging" {
+						t.Errorf("verification used a different scope: %s", r.URL)
+					}
+					if mode == "health access denied" {
+						api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "scope_denied", "Forbidden", "health access revoked"))
+						return
+					}
+					_ = enc.Encode(health)
+				case "/v1/deployments/fixed-release":
+					rolloutReads.Add(1)
+					deployment := api.DeploymentResponse{ID: d, AppID: prior.AppID, Scope: "staging", Status: "live",
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &fixAt}
+					if mode == "pending service handoff" {
+						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "promote", MissingGateways: []string{"gateway-one"}}
+					}
+					switch mode {
+					case "rolling out", "pinned ongoing":
+						deployment.RolloutState, deployment.RolloutCompletedAt = "rolling_out", nil
+					case "missing completion":
+						deployment.RolloutCompletedAt = nil
+					case "pinned aborted":
+						deployment.RolloutState, deployment.TrafficPercent = "aborted", 0
+					case "pinned failed":
+						deployment.Status = "failed"
+					}
+					_ = enc.Encode(deployment)
+				default:
+					t.Errorf("unexpected verification read: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			var out RecoveryVerification
+			if strings.HasPrefix(mode, "MCP ") {
+				grants := &EnvironmentConsent{Named: map[string]EnvironmentGrant{"shop/staging": {
+					Project: "shop", ProjectID: prior.ProjectID, Environment: prior.Scope, EnvironmentID: prior.EnvironmentID,
+					Apps: map[string]string{"checkout": prior.AppID},
+				}}}
+				if mode == "MCP allowed" {
+					grants.RequestReadApps = map[string]string{"checkout": prior.AppID}
+				}
+				cs, ctx := connectConfiguredTestServer(t, server, Options{APIBase: server.URL, Token: testToken,
+					Environments: grants, AllowedApps: map[string]string{"checkout": prior.AppID}, Toolsets: []string{ToolsetDiagnose}}, "2026-07-28")
+				result := callTool(t, ctx, cs, "gregale_verify_incident_recovery", verifyRecoveryArgs{
+					appArgs: appArgs{App: bundle.App, Project: "shop", Environment: bundle.Scope}, Baseline: *incidentRecoveryBaseline(bundle),
+				}, false)
+				encoded, _ := json.Marshal(result)
+				if err := json.Unmarshal(encoded, &out); err != nil || out.Verdict != "still_failing" || out.Reason != "http_5xx_threshold_met" {
+					t.Fatalf("invalid MCP verification: %v %s", err, encoded)
+				}
+				if allowed := mode == "MCP allowed"; allowed != (out.Recovery != nil) || allowed != strings.Contains(string(encoded), "row-failing") {
+					t.Fatalf("exact request handoff did not follow consent: %s", encoded)
+				}
+			} else {
+				options := RecoveryVerificationOptions{}
+				if mode == "explicit time" {
+					options.After = fixAt.Format(time.RFC3339Nano)
+				}
+				if strings.HasPrefix(mode, "pinned ") {
+					options.ExpectedRollout = &RecoveryRolloutReference{DeploymentID: d}
+				}
+				var err error
+				out, err = VerifyIncidentRecoveryWithOptions(t.Context(), api.NewClient(server.URL, testToken), data, options)
+				if mode == "health access denied" {
+					var denied *api.APIError
+					if !errors.As(err, &denied) || denied.Problem.Status != http.StatusForbidden || rolloutReads.Load() != 0 {
+						t.Fatalf("scoped health access refusal was lost: %v", err)
+					}
+					return
+				}
+				if mode == "recreated environment" {
+					if err == nil || rolloutReads.Load() != 0 {
+						t.Fatal("a recreated environment must invalidate the captured baseline before rollout evidence is read")
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantPending := mode == "pinned ongoing" || mode == "pinned split after completion"
+				wantPinnedReason := map[string]string{
+					"pinned ongoing": "rollout_pending", "pinned split after completion": "rollout_pending",
+					"pinned aborted": "rollout_aborted", "pinned failed": "rollout_failed", "pinned replaced": "saved_rollout_not_serving",
+				}[mode]
+				if wantPinnedReason != "" {
+					if out.Verdict != "inconclusive" || out.Reason != wantPinnedReason || out.Change != nil || out.Current != nil || rolloutReads.Load() != 1 {
+						t.Fatalf("expected exact rollout check without a recovery verdict: %+v", out)
+					}
+					if wantPending {
+						pin := out.RolloutForResume()
+						if pin == nil || pin.DeploymentID != d || !pin.CompletedAt.IsZero() ||
+							out.RetryAt == nil || !out.RetryAt.Equal(out.CheckedAt.Add(recoveryRolloutPollInterval)) {
+							t.Fatalf("missing pinned rollout retry: %+v", out)
+						}
+					} else if out.RetryAt != nil || out.RolloutForResume() != nil {
+						t.Fatalf("terminal rollout requested a retry: %+v", out)
+					} else if replacement := out.RolloutReplacement; replacement == nil || replacement.PreviousDeploymentID != d ||
+						!slices.Equal(replacement.CandidateDeploymentIDs, []string{"some-other-release"}) {
+						t.Fatalf("missing scoped rollout replacement evidence: %+v", replacement)
+					}
+					return
+				}
+				wantDetection := map[string]string{
+					"same release":            "baseline_deployment_still_serving",
+					"split traffic":           "multiple_serving_deployments",
+					"rolling out":             "rollout_in_progress",
+					"missing completion":      "rollout_completion_missing",
+					"pending service handoff": "service_handoff_unconfirmed",
+				}[mode]
+				if wantDetection != "" {
+					reads := int32(1)
+					if mode == "same release" {
+						reads = 0
+					}
+					evidence := out.ChangeDetection
+					if out.Verdict != "inconclusive" || out.Reason != "change_time_unavailable" || out.Change != nil ||
+						evidence == nil || evidence.Reason != wantDetection || out.Summary != evidence.Summary ||
+						!slices.Equal(evidence.ServingDeploymentIDs, health.ServingDeploymentIDs) || rolloutReads.Load() != reads {
+						t.Fatalf("verification lost the unconfirmed rollout evidence: %+v", out)
+					}
+					if mode == "rolling out" || mode == "pending service handoff" {
+						if out.Next == nil || out.Next.Tool != "gregale_get_deployment" || out.Next.Arguments["deployment_id"] != d {
+							t.Fatalf("expected exact deployment inspection: %+v", out.Next)
+						}
+					}
+					return
+				}
+				if out.Verdict != "recovered" {
+					t.Fatalf("scoped verification did not confirm recovery: %+v", out)
+				}
+			}
+			wantBasis := "serving_rollout_completed"
+			if mode == "explicit time" {
+				wantBasis = "supplied_completion_time"
+			}
+			if out.Change == nil || out.ChangeDetection != nil || out.Change.Basis != wantBasis || !out.Change.At.Equal(fixAt) ||
+				out.Current == nil || !strings.Contains(strings.Join(out.Current.ServingDeploymentIDs, ","), d) ||
+				out.Baseline.ServingDeploymentIDs[0] != "old-release" {
+				t.Fatalf("comparison lost scoped evidence: %+v", out)
+			}
+		})
+	}
+}

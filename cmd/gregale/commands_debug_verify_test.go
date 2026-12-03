@@ -1,0 +1,1150 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/mcpmanagement"
+)
+
+func TestWaitDebugVerification(t *testing.T) {
+	t.Run("eligible time and decisive result", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			next := time.Now().Add(8 * time.Second)
+			calls := 0
+			check := func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				calls++
+				if calls == 1 {
+					return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "post_change_window_pending",
+						Summary: "The first window is pending.", RetryAt: &next}, nil
+				}
+				if !time.Now().Equal(next) {
+					t.Errorf("second check started at %v, want %v", time.Now(), next)
+				}
+				return mcpmanagement.RecoveryVerification{Verdict: "still_failing"}, nil
+			}
+			var progress bytes.Buffer
+			out, err := waitDebugVerification(ctx, check, time.Hour, &progress)
+			if err != nil || out == nil || out.Verdict != "still_failing" || calls != 2 ||
+				!strings.Contains(progress.String(), "The first window is pending.") || !strings.Contains(progress.String(), next.Format(time.RFC3339)) {
+				t.Fatalf("wait result %+v, calls %d, progress %q, error %v", out, calls, progress.String(), err)
+			}
+		})
+	})
+	t.Run("wider-window eligibility keeps the regular retry", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			retry := time.Now().Add(8 * time.Second)
+			widerAt := time.Now().Add(2 * time.Minute)
+			calls := 0
+			var progress bytes.Buffer
+			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				calls++
+				if calls > 1 {
+					return mcpmanagement.RecoveryVerification{Verdict: "recovered"}, nil
+				}
+				return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "insufficient_traffic", Summary: "Waiting for requests.", RetryAt: &retry,
+					WindowExtension: &mcpmanagement.RecoveryWindowExtension{StopReason: mcpmanagement.RecoveryWindowStopChangeBoundary,
+						NextWindowSeconds: 600, NextEligibleAt: &widerAt}}, nil
+			}, time.Hour, &progress)
+			if err != nil || out == nil || out.Verdict != "recovered" || calls != 2 || !time.Now().Equal(retry) ||
+				!strings.Contains(progress.String(), "A 10-minute post-change window first becomes eligible at "+widerAt.Format(time.RFC3339)) ||
+				!strings.Contains(progress.String(), "Next check at "+retry.Format(time.RFC3339)) {
+				t.Fatalf("wider eligibility changed polling or was lost: %+v, calls %d, progress %q, error %v", out, calls, progress.String(), err)
+			}
+		})
+	})
+	t.Run("deadline keeps latest and bounds reads", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			calls := 0
+			check := func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+				calls++
+				if calls == 3 {
+					<-ctx.Done()
+					return mcpmanagement.RecoveryVerification{}, ctx.Err()
+				}
+				return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "insufficient_traffic",
+					Summary: "Waiting for requests.", CheckedAt: time.Now()}, nil
+			}
+			start := time.Now()
+			var progress bytes.Buffer
+			out, err := waitDebugVerification(ctx, check, 10*time.Second, &progress)
+			if !errors.Is(err, context.DeadlineExceeded) || out == nil || out.Reason != "insufficient_traffic" ||
+				!out.CheckedAt.Equal(start.Add(10*time.Second)) || calls != 3 || time.Since(start) != 25*time.Second ||
+				strings.Count(progress.String(), "Waiting for requests.") != 1 {
+				t.Fatalf("wait result %+v, calls %d, progress %q, error %v", out, calls, progress.String(), err)
+			}
+		})
+	})
+	t.Run("deadline before first observation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			out, err := waitDebugVerification(ctx, func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+				<-ctx.Done()
+				return mcpmanagement.RecoveryVerification{}, ctx.Err()
+			}, time.Minute, io.Discard)
+			if out != nil || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("wait result %+v, error %v", out, err)
+			}
+		})
+	})
+	t.Run("terminal refusal", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			start := time.Now()
+			for _, reason := range []string{"route_access_denied", "change_time_unavailable", "route_evidence_unavailable", "request_plan_restricted",
+				"rollback_failed", "rollback_target_not_serving", "rollback_completion_unverified",
+				"startup_baseline_unavailable", "insufficient_startup_baseline_traffic", "startup_evidence_unavailable"} {
+				calls := 0
+				out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+					calls++
+					return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: reason}, nil
+				}, time.Second, io.Discard)
+				if err != nil || out == nil || out.Reason != reason || calls != 1 || !time.Now().Equal(start) {
+					t.Fatalf("polled after terminal reason %q: %+v, calls %d, error %v", reason, out, calls, err)
+				}
+			}
+		})
+	})
+	t.Run("waits for rollback completion and then telemetry", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			start := time.Now()
+			nextStatus := start.Add(30 * time.Second)
+			nextWindow := nextStatus.Add(5*time.Minute + 30*time.Second)
+			var progress bytes.Buffer
+			calls := 0
+			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				calls++
+				switch calls {
+				case 1:
+					return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "rollback_pending",
+						Summary: "Waiting for rollback completion.", RetryAt: &nextStatus}, nil
+				case 2:
+					if !time.Now().Equal(nextStatus) {
+						t.Errorf("rollback status checked at %v, want %v", time.Now(), nextStatus)
+					}
+					return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "post_change_window_pending",
+						Summary: "Waiting for the post-rollback window.", RetryAt: &nextWindow}, nil
+				default:
+					return mcpmanagement.RecoveryVerification{Verdict: "recovered"}, nil
+				}
+			}, time.Minute, &progress)
+			if err != nil || out == nil || out.Verdict != "recovered" || calls != 3 || !time.Now().Equal(nextWindow) ||
+				!strings.Contains(progress.String(), "Waiting for rollback completion.") ||
+				!strings.Contains(progress.String(), "Waiting for the post-rollback window.") {
+				t.Fatalf("wait result %+v, calls %d, progress %q, error %v", out, calls, progress.String(), err)
+			}
+		})
+	})
+	t.Run("selected startup group waits while route is recovered", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			next := time.Now().Add(8 * time.Second)
+			calls := 0
+			var progress bytes.Buffer
+			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				calls++
+				out := mcpmanagement.RecoveryVerification{StartupGroup: "cold-start",
+					Latency: &mcpmanagement.RecoveryLatencyVerification{RouteVerdict: "recovered"}}
+				if calls == 1 {
+					out.Verdict, out.Reason, out.Summary = "inconclusive", "insufficient_traffic", "Waiting for cold-start requests."
+					out.RetryAt = &next
+					return out, nil
+				}
+				out.Verdict = "still_failing"
+				return out, nil
+			}, time.Hour, &progress)
+			if err != nil || out == nil || out.Verdict != "still_failing" || calls != 2 || !time.Now().Equal(next) ||
+				!strings.Contains(progress.String(), "Waiting for cold-start requests.") {
+				t.Fatalf("wait result %+v, calls %d, progress %q, error %v", out, calls, progress.String(), err)
+			}
+		})
+	})
+}
+
+func TestCmdDebugVerifyQuietStaging(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	health := func(at time.Time, deployment string, count, failures int64) api.AppHealthResponse {
+		return api.AppHealthResponse{AppID: "app-one", ProjectID: "project-one", EnvironmentID: "stage-one",
+			Scope: "staging", Status: "healthy", Phase: "idle", EvaluatedAt: at.Format(time.RFC3339Nano), ValidForSeconds: 120,
+			MetricsAsOf: at.Format(time.RFC3339Nano), ServingDeploymentIDs: []string{deployment},
+			Requests: &api.AppHealthRequests{Known: true, Coverage: "serving_deployments", DeploymentIDs: []string{deployment},
+				WindowSeconds: 300, RequestCount: count, ServerErrors: failures}}
+	}
+	before := now.Add(-25 * time.Minute)
+	bundle, err := json.Marshal(map[string]any{
+		"schema_version": "gregale.debug.scoped-incident/v1", "app": "checkout",
+		"app_id": "app-one", "project_id": "project-one", "environment_id": "stage-one", "scope": "staging",
+		"triage": map[string]any{"code": "request_errors"},
+		"health": map[string]any{"status": "ok", "read_finished_at": before.Format(time.RFC3339Nano),
+			"result": health(before, "old-release", 100, 20)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Chdir(dir) // The incident itself supplies the app and environment.
+	filename := filepath.Join(dir, "incident snapshot.json")
+	if err := os.WriteFile(filename, bundle, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const rollbackID = "6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41"
+	rollbackCompleted := now.Add(-12 * time.Minute)
+	for _, tc := range []struct {
+		name, verdict, reason string
+		count, failures       int64
+		exit                  int
+		rollbackStatus        string
+	}{
+		{"idle", "inconclusive", "insufficient_traffic", 0, 0, 2, ""},
+		{"observed recovery", "recovered", "http_5xx_below_threshold", 100, 1, 0, ""},
+		{"still failing", "still_failing", "http_5xx_threshold_met", 100, 10, 1, ""},
+		{"completed rollback", "recovered", "http_5xx_below_threshold", 100, 1, 0, "complete"},
+		{"pending rollback", "inconclusive", "rollback_pending", 100, 1, 2, "preparing"},
+		{"failed rollback", "inconclusive", "rollback_failed", 100, 1, 2, "failed"},
+		{"replaced rollback target", "inconclusive", "rollback_target_not_serving", 100, 1, 2, "complete"},
+		{"completed rollback with sparse traffic", "inconclusive", "insufficient_traffic", 12, 0, 2, "complete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var replaced, recovered atomic.Bool
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				if r.Method != http.MethodGet {
+					t.Errorf("verification attempted a mutation: %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				enc := json.NewEncoder(w)
+				switch r.URL.Path {
+				case "/v1/apps/checkout":
+					_ = enc.Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
+				case "/v1/apps/checkout/health":
+					if r.URL.Query().Get("environment") != "staging" {
+						t.Errorf("expected the file's staging scope: %s", r.URL)
+					}
+					serving := "new-release"
+					if tc.reason == "rollback_target_not_serving" || replaced.Load() {
+						serving = "replacement-release"
+					}
+					count, failures := tc.count, tc.failures
+					if recovered.Load() {
+						count, failures = 100, 1
+					}
+					_ = enc.Encode(health(now, serving, count, failures))
+				case "/v1/apps/checkout/rollbacks/" + rollbackID:
+					op := api.RollbackOperation{ID: rollbackID, AppID: "app-one", Scope: "staging",
+						TargetDeploymentID: "new-release", CurrentDeploymentID: "old-release",
+						Status: tc.rollbackStatus, CreatedAt: rollbackCompleted.Add(-time.Minute)}
+					if tc.rollbackStatus == "complete" {
+						op.AuditID, op.CompletedAt = "42", &rollbackCompleted
+					}
+					_ = enc.Encode(op)
+				case "/v1/deployments/new-release":
+					if tc.rollbackStatus != "" {
+						t.Errorf("explicit rollback verification looked up an unrelated rollout: %s", r.URL)
+					}
+					completed := now.Add(-12 * time.Minute)
+					_ = enc.Encode(api.DeploymentResponse{ID: "new-release", AppID: "app-one", Scope: "staging", Status: "live",
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &completed})
+				default:
+					t.Errorf("unexpected verification request: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var stdout bytes.Buffer
+			old := osStdout
+			osStdout = &stdout
+			t.Cleanup(func() { osStdout = old })
+
+			reportPath := filepath.Join(t.TempDir(), "recovery.json")
+			args := []string{"--json", "debug", "verify", "--from", filename, "--output", reportPath}
+			if tc.rollbackStatus != "" {
+				args = append(args, "--rollback-operation", rollbackID)
+			}
+			wantTimedOut := tc.name == "idle"
+			if wantTimedOut {
+				args = append(args, "--wait", "1s")
+			}
+			exit := Run(args)
+			var out debugVerificationReport
+			if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || exit != tc.exit ||
+				out.RecoveryVerification == nil || out.Verdict != tc.verdict || out.Reason != tc.reason ||
+				out.Scope != "staging" || out.WaitTimedOut != wantTimedOut || out.IncidentSHA256 != debugVerificationIncidentDigest(bundle) {
+				t.Fatalf("verify exit=%d, decode=%v, output=%s", exit, err, stdout.String())
+			}
+			if tc.rollbackStatus != "" && (out.RollbackOperation == nil || out.RollbackOperation.ID != rollbackID ||
+				out.RollbackOperation.Status != tc.rollbackStatus) {
+				t.Fatalf("incorrect rollback operation: %s", stdout.String())
+			}
+			var wantNext string
+			switch tc.reason {
+			case "insufficient_traffic":
+				wantNext = "debug verify --from " + recoveryArgument(filename)
+				if tc.rollbackStatus != "" {
+					wantNext += " --rollback-operation " + rollbackID
+				}
+			case "rollback_failed":
+				wantNext = "rollback status --operation " + rollbackID + " -- checkout"
+			case "rollback_target_not_serving":
+				wantNext = "debug status --environment staging -- checkout"
+			}
+			if (out.NextCommand == "") != (wantNext == "") || wantNext != "" && !strings.Contains(out.NextCommand, wantNext) {
+				t.Fatalf("wrong follow-up command: %s", stdout.String())
+			}
+			info, err := os.Stat(reportPath)
+			if err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("expected a private report, got %v, error %v", info, err)
+			}
+			saved, err := os.ReadFile(reportPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out.NextCommand = ""
+			var want bytes.Buffer
+			if err := writeJSONTo(&want, out); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(saved, want.Bytes()) {
+				t.Fatalf("saved report differs from the verdict and evidence: %s", saved)
+			}
+			if tc.name == "idle" {
+				if out.Resume == nil || out.Resume.Rollout == nil || out.Resume.Rollout.DeploymentID != "new-release" {
+					t.Fatalf("saved report lost the detected rollout: %s", saved)
+				}
+				replaced.Store(true)
+				stdout.Reset()
+				resumeArgs := []string{"--json", "debug", "verify", "--from", filename, "--resume", reportPath}
+				exit := Run(resumeArgs)
+				var resumed debugVerificationReport
+				if err := json.Unmarshal(stdout.Bytes(), &resumed); err != nil || exit != 2 || resumed.RecoveryVerification == nil ||
+					resumed.Reason != "saved_rollout_not_serving" || resumed.Current != nil {
+					t.Fatalf("resume followed a replacement rollout: exit=%d error=%v output=%s", exit, err, &stdout)
+				}
+				replaced.Store(false)
+				recovered.Store(true)
+				stdout.Reset()
+				retryPath := filepath.Join(filepath.Dir(reportPath), "retry.json")
+				if exit := Run(append(resumeArgs, "--output", retryPath)); exit != 0 {
+					t.Fatalf("resume did not find recovery: exit=%d output=%s", exit, &stdout)
+				}
+				resumed, err = readDebugVerificationReport(retryPath)
+				if err != nil || resumed.Change == nil || resumed.Change.DeploymentID != "new-release" ||
+					resumed.Verdict != "recovered" || !resumed.CheckedAt.After(out.CheckedAt) {
+					t.Fatalf("fresh report lost the original rollout or new verdict: %+v, error=%v", resumed, err)
+				}
+				out.RetryAt = new(time.Now().Add(time.Hour).UTC())
+				out.WaitTimedOut = false
+				pending := filepath.Join(filepath.Dir(reportPath), "pending.json")
+				if err := writeDebugVerificationReport(pending, out); err != nil {
+					t.Fatal(err)
+				}
+				readsBefore := reads.Load()
+				stdout.Reset()
+				deadlinePath := filepath.Join(filepath.Dir(reportPath), "deadline.json")
+				if exit := Run([]string{"--json", "debug", "verify", "--from", filename, "--resume", pending, "--wait", "1ns", "--output", deadlinePath}); exit != 2 ||
+					reads.Load() != readsBefore {
+					t.Fatalf("resume checked before the saved retry time: exit=%d output=%s", exit, &stdout)
+				}
+				retained, err := readDebugVerificationReport(deadlinePath)
+				if err != nil || !retained.WaitTimedOut || !retained.CheckedAt.Equal(out.CheckedAt) || retained.RetryAt == nil ||
+					!retained.RetryAt.Equal(*out.RetryAt) || retained.Resume == nil {
+					t.Fatalf("short resume lost the prior check: %+v, error=%v", retained, err)
+				}
+				stdout.Reset()
+				if exit := Run([]string{"--json", "debug", "verify", "--from", filename, "--resume", pending}); exit != 2 ||
+					reads.Load() != readsBefore || strings.Contains(stdout.String(), "wait_timed_out") {
+					t.Fatalf("resume without a wait changed the pending result: exit=%d output=%s", exit, &stdout)
+				}
+			}
+			server.Close()
+			t.Setenv("FAAS_TOKEN", "")
+			stdout.Reset()
+			if exit := Run([]string{"--json", "debug", "verify", "--report", reportPath}); exit != tc.exit || !bytes.Equal(saved, stdout.Bytes()) {
+				t.Fatalf("offline verify exit=%d, output=%s", exit, stdout.String())
+			}
+			if tc.reason == "rollback_failed" || tc.reason == "rollback_target_not_serving" {
+				if out.Current != nil {
+					t.Fatalf("terminal rollback result contains post-change traffic: %s", stdout.String())
+				}
+				return
+			}
+			if tc.rollbackStatus == "preparing" {
+				if out.Change != nil || out.Current != nil || out.RetryAt == nil {
+					t.Fatalf("pending rollback was treated as complete: %s", stdout.String())
+				}
+				return
+			}
+			if tc.rollbackStatus == "complete" && (out.Change == nil || out.Change.Basis != "rollback_completed" ||
+				out.Change.DeploymentID != "new-release" || !out.Change.At.Equal(rollbackCompleted)) {
+				t.Fatalf("incorrect rollback completion: %s", stdout.String())
+			}
+			if out.Current == nil || out.Current.RequestCount != tc.count || out.Baseline.RequestCount != 100 ||
+				(tc.count == 0 && out.Current.ErrorRatePct != nil) {
+				t.Fatalf("incorrect observation: %s", stdout.String())
+			}
+		})
+	}
+
+	t.Run("timeout before a check completes", func(t *testing.T) {
+		t.Setenv("FAAS_API", "http://127.0.0.1:1")
+		t.Setenv("FAAS_TOKEN", "fp_live_test")
+		var stdout bytes.Buffer
+		old := osStdout
+		osStdout = &stdout
+		t.Cleanup(func() { osStdout = old })
+		reportPath := filepath.Join(t.TempDir(), "recovery.json")
+		args := []string{"--json", "debug", "verify", "--from", filename, "--wait", "1ns", "--output", reportPath}
+		if exit := Run(args); exit != 2 {
+			t.Fatalf("verify exit=%d, output=%s", exit, stdout.String())
+		}
+		var report debugVerificationReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || report.RecoveryVerification == nil ||
+			report.Verdict != "inconclusive" || report.Reason != debugVerifyWaitExpired || !report.WaitTimedOut {
+			t.Fatalf("invalid timeout report: %v, %s", err, stdout.String())
+		}
+		stdout.Reset()
+		if exit := Run([]string{"debug", "verify", "--report", reportPath}); exit != 2 ||
+			!strings.Contains(stdout.String(), "The wait expired before a verification check completed.") {
+			t.Fatalf("offline verify exit=%d, output=%s", exit, stdout.String())
+		}
+	})
+}
+
+func TestCmdDebugVerifySaveOnFailure(t *testing.T) {
+	const previousID = "00000000-0000-4000-8000-000000000570"
+	const targetID = "00000000-0000-4000-8000-000000000571"
+	const requestID = "replacement-request"
+	now := time.Now().UTC().Truncate(time.Second)
+	baselineAt, completedAt := now.Add(-20*time.Minute), now.Add(-10*time.Minute)
+	health := func(at time.Time, id string, failures int64) api.AppHealthResponse {
+		return api.AppHealthResponse{
+			AppID: "app-one", ProjectID: "project-one", EnvironmentID: "stage-one", Scope: "staging",
+			Status: "degraded", Phase: "serving", EvaluatedAt: at.Format(time.RFC3339Nano),
+			MetricsAsOf: at.Format(time.RFC3339Nano), ValidForSeconds: 120, ServingDeploymentIDs: []string{id},
+			Requests: &api.AppHealthRequests{Known: true, Coverage: "serving_deployments", DeploymentIDs: []string{id},
+				WindowSeconds: 300, RequestCount: 100, ServerErrors: failures},
+			Triage: &api.AppHealthTriage{Code: api.AppHealthTriageRequestErrors,
+				Next: &api.AppHealthNextAction{Kind: api.AppHealthInspectRequest, DeploymentID: id, RequestID: requestID}},
+		}
+	}
+	original := health(baselineAt, "baseline-release", 20)
+	bundle, err := json.Marshal(map[string]any{
+		"schema_version": mcpmanagement.ScopedIncidentBundleSchema, "app": "checkout",
+		"generated_at": baselineAt, "status": "ok",
+		"app_id": original.AppID, "project_id": original.ProjectID, "environment_id": original.EnvironmentID, "scope": original.Scope,
+		"triage": map[string]any{"code": "request_errors"},
+		"health": map[string]any{"status": "ok", "read_finished_at": baselineAt.Format(time.RFC3339Nano), "result": original},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := debugVerificationIncidentDigest(bundle)
+	for _, tc := range []struct {
+		name, collection                                                  string
+		optIn, requestExpired, accessDenied, recovered, followReplacement bool
+		recordProgress                                                    bool
+	}{
+		{name: "without opt-in"},
+		{name: "saves both reads and records failed verification progress", optIn: true, collection: "available", recordProgress: true},
+		{name: "saves the diff when the request expires", optIn: true, requestExpired: true, collection: "partial"},
+		{name: "preserves the verdict on collection failure", optIn: true, accessDenied: true, collection: "unavailable"},
+		{name: "records recovered verification progress", optIn: true, recovered: true, recordProgress: true},
+		{name: "guarded continuation follows the replacement and saves evidence", optIn: true, followReplacement: true, collection: "available"},
+		{name: "continuation preserves failure when evidence access is denied", optIn: true, followReplacement: true, accessDenied: true, collection: "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := openDebugIncidentDirectory(filepath.Join(t.TempDir(), "incident"), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = dir.root.Close() }()
+			if err := writeNewDebugArtifact(dir.root, debugIncidentBundleName, bundle); err != nil {
+				t.Fatal(err)
+			}
+			baseline, err := mcpmanagement.ScopedIncidentRecoveryBaseline(bundle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seed := newDebugVerificationReport(baseline, false, "")
+			seed.Verdict, seed.Reason, seed.Summary = "inconclusive", "rollout_pending", "Waiting for the replacement rollout."
+			seed.CheckedAt, seed.IncidentSHA256 = completedAt, digest
+			seed.Resume = &debugVerificationResume{IncidentSHA256: digest, Rollout: &mcpmanagement.RecoveryRolloutReference{DeploymentID: targetID}}
+			seed.VerificationTarget = &debugVerificationTarget{DeploymentID: targetID, ReplacementOf: previousID}
+			if tc.followReplacement {
+				seed.Reason, seed.Summary = "saved_rollout_not_serving", "The previous rollout stopped serving."
+				seed.Resume.Rollout.DeploymentID = previousID
+				seed.VerificationTarget = &debugVerificationTarget{DeploymentID: previousID}
+				seed.RolloutReplacement = &mcpmanagement.RecoveryRolloutReplacement{
+					PreviousDeploymentID: previousID, CandidateDeploymentIDs: []string{targetID},
+				}
+			}
+			if _, err := dir.appendReport(seed); err != nil {
+				t.Fatal(err)
+			}
+			var reads, evidenceReads atomic.Int32
+			assertSaved := func() {
+				report, err := dir.latestReport(digest)
+				if err != nil || report.Verdict != "still_failing" || report.Change == nil || report.Change.DeploymentID != targetID {
+					t.Errorf("read evidence before saving the exact failed report: %+v %v", report, err)
+				}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected method %s", r.Method)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				enc := json.NewEncoder(w)
+				switch r.URL.Path {
+				case "/v1/apps/checkout":
+					if tc.accessDenied {
+						if latest, err := dir.latestReport(digest); err == nil && latest.Verdict == "still_failing" {
+							api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "scope_denied", "Forbidden", "evidence access denied"))
+							return
+						}
+					}
+					_ = enc.Encode(api.AppResponse{ID: original.AppID, Slug: "checkout", ProjectID: original.ProjectID})
+				case "/v1/apps/checkout/health":
+					if r.URL.Query().Get("environment") != original.Scope {
+						t.Errorf("expected staged health: %s", r.URL)
+					}
+					failures := int64(20)
+					if tc.recovered {
+						failures = 0
+					}
+					_ = enc.Encode(health(now, targetID, failures))
+				case "/v1/deployments/" + targetID:
+					_ = enc.Encode(api.DeploymentResponse{ID: targetID, AppID: original.AppID, Scope: original.Scope,
+						Status: "live", TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &completedAt})
+				case "/v1/deployments/" + previousID:
+					_ = enc.Encode(api.DeploymentResponse{ID: previousID, AppID: original.AppID, Scope: original.Scope, Status: "superseded"})
+				case "/v1/deployments/" + targetID + "/diff":
+					assertSaved()
+					evidenceReads.Add(1)
+					if r.URL.Query().Get("against") != previousID {
+						t.Errorf("expected exact previous deployment: %s", r.URL)
+					}
+					_ = enc.Encode(api.ReleaseDiff{App: "checkout", From: &api.ReleaseDiffSide{DeploymentID: previousID},
+						To: api.ReleaseDiffSide{DeploymentID: targetID}})
+				case "/v1/apps/checkout/debug/requests/" + requestID + "/evidence":
+					assertSaved()
+					evidenceReads.Add(1)
+					if tc.requestExpired {
+						api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not Found", "request telemetry not found"))
+						return
+					}
+					_ = enc.Encode(api.DebugRequestEvidenceResponse{Request: api.DebugTelemetryRequestItem{
+						ID: requestID, DeploymentID: targetID, Status: 503, LatencyMS: 81}})
+				default:
+					t.Errorf("unexpected API request %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var stdout, stderr bytes.Buffer
+			oldOut, oldErr := osStdout, osStderr
+			osStdout, osStderr = &stdout, &stderr
+			t.Cleanup(func() { osStdout, osStderr = oldOut, oldErr })
+			args := []string{"--json", "debug", "verify", "--incident-dir", dir.path, "--resume-latest"}
+			var step debugIncidentNoteReceipt
+			if tc.recordProgress {
+				invalid := Run([]string{"debug", "verify", "--incident-dir", dir.path, "--resume-latest", "--for-follow-up", strings.Repeat("0", 64)})
+				if invalid != 1 || reads.Load() != 0 || !strings.Contains(stderr.String(), "no open follow-up") {
+					t.Fatalf("an unknown follow-up reached telemetry: exit=%d stdout=%s stderr=%s", invalid, &stdout, &stderr)
+				}
+				stdout.Reset()
+				stderr.Reset()
+				code := Run([]string{"--json", "debug", "incidents", "note", "--incident-dir", dir.path,
+					"--kind", "next_step", "--text", "Verify the replacement rollout"})
+				if err := json.Unmarshal(stdout.Bytes(), &step); err != nil || code != 0 || step.NoteID == "" {
+					t.Fatalf("save a follow-up exit=%d decode=%v stdout=%s stderr=%s", code, err, &stdout, &stderr)
+				}
+				args = append(args, "--for-follow-up", strings.ToUpper(step.NoteID))
+				stdout.Reset()
+				stderr.Reset()
+			}
+			if tc.followReplacement {
+				args = []string{"--json", "debug", "continue", "--incident-dir", dir.path,
+					"--follow-replacement", targetID, "--wait", "10s"}
+				previewArgs := append(append([]string(nil), args...), "--save-on-failure", "--dry-run")
+				code := Run(previewArgs)
+				var preview debugIncidentContinuationPreview
+				if err := json.Unmarshal(stdout.Bytes(), &preview); err != nil || code != 0 || preview.Action != "follow_replacement" ||
+					!preview.SaveOnFailure || preview.EvidenceCollection != nil || preview.Fingerprint == "" ||
+					!strings.Contains(preview.Command, " --save-on-failure --expect-plan ") || reads.Load() != 0 {
+					t.Fatalf("dry-run lost the collection policy or made a read: exit=%d decode=%v stdout=%s stderr=%s", code, err, &stdout, &stderr)
+				}
+				stdout.Reset()
+				code = Run(append(append([]string(nil), args...), "--expect-plan", preview.Fingerprint))
+				var changed debugIncidentContinuationPreview
+				if err := json.Unmarshal(stdout.Bytes(), &changed); err != nil || code != 1 ||
+					changed.Outcome != debugIncidentPlanChanged || changed.SaveOnFailure || reads.Load() != 0 {
+					t.Fatalf("a changed collection policy passed the guard: exit=%d decode=%v stdout=%s stderr=%s", code, err, &stdout, &stderr)
+				}
+				if reports, err := dir.reportNames(); err != nil || len(reports) != 1 {
+					t.Fatalf("preview or changed plan wrote a report: %v %v", reports, err)
+				}
+				stdout.Reset()
+				stderr.Reset()
+				args = append(args, "--expect-plan", preview.Fingerprint)
+			}
+			if tc.optIn {
+				args = append(args, "--save-on-failure")
+			}
+			code := Run(args)
+			wantCode, verdict := 1, "still_failing"
+			if tc.recovered {
+				wantCode, verdict = 0, "recovered"
+			}
+			var report debugVerificationReport
+			var info *debugVerificationEvidenceCollection
+			if tc.followReplacement {
+				var receipt debugIncidentContinuation
+				if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || code != 0 ||
+					receipt.ActionTaken != "follow_replacement" || receipt.Verdict != verdict {
+					t.Fatalf("continuation exit=%d decode=%v stdout=%s stderr=%s", code, err, &stdout, &stderr)
+				}
+				info = receipt.EvidenceCollection
+			} else {
+				if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || code != wantCode || report.Verdict != verdict {
+					t.Fatalf("verification exit=%d decode=%v stdout=%s stderr=%s", code, err, &stdout, &stderr)
+				}
+				info = report.EvidenceCollection
+			}
+			saved, err := dir.latestReport(digest)
+			if err != nil || saved.Verdict != verdict || saved.EvidenceCollection != nil || saved.FollowUpProgress != nil {
+				t.Fatalf("the original report was not preserved: %+v %v", saved, err)
+			}
+			if tc.recordProgress {
+				progress := report.FollowUpProgress
+				if progress == nil || progress.FollowUpNoteID != step.NoteID || progress.ResultNoteID == "" ||
+					progress.VerificationSHA256 != saved.artifactFingerprint || progress.Error != "" {
+					t.Fatalf("verification receipt lost its follow-up progress: %+v", progress)
+				}
+				stdout.Reset()
+				code := Run([]string{"--json", "debug", "handoff", "--incident-dir", dir.path, "--follow-up", step.NoteID})
+				var review debugFollowUpReview
+				if err := json.Unmarshal(stdout.Bytes(), &review); err != nil || code != 0 || review.Status != "open" ||
+					len(review.Results) != 1 || review.Results[0].NoteID != progress.ResultNoteID ||
+					review.Results[0].VerificationSHA256 != saved.artifactFingerprint || review.Results[0].VerificationCommand == "" ||
+					!strings.Contains(review.Results[0].Text, saved.Summary) {
+					t.Fatalf("verification progress did not reopen with the report: exit=%d decode=%v stdout=%s stderr=%s", code, err, &stdout, &stderr)
+				}
+			} else if report.FollowUpProgress != nil {
+				t.Fatalf("verification recorded progress without opt-in: %+v", report.FollowUpProgress)
+			}
+			items, err := dir.verificationInvestigations(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tc.collection == "":
+				if info != nil || len(items) != 0 || evidenceReads.Load() != 0 {
+					t.Fatalf("unexpected evidence collection: %+v %v", info, items)
+				}
+			case tc.accessDenied:
+				if info == nil || info.Status != tc.collection || info.SavedArtifact != "" || len(items) != 0 ||
+					!strings.Contains(stderr.String(), "evidence access denied") {
+					t.Fatalf("collection failure was not reported separately: %+v %s", info, &stderr)
+				}
+			default:
+				if info == nil || info.Status != tc.collection || info.SavedArtifact == "" || len(items) != 1 ||
+					items[0].VerificationSHA256 != saved.artifactFingerprint || evidenceReads.Load() != 2 {
+					t.Fatalf("evidence was not saved against the failed report: %+v %v stderr=%s", info, items, &stderr)
+				}
+				status, err := dir.status()
+				if err != nil || status.InvestigationEvidence == nil || status.Next.Kind != "review_investigation" {
+					t.Fatalf("saved evidence was not discoverable offline: %+v %v", status, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCmdDebugVerifyReportRejectsInvalidInputs(t *testing.T) {
+	dir := t.TempDir()
+	reportPath := filepath.Join(dir, "recovery.json")
+	incidentPath := filepath.Join(dir, "incident.json")
+	incident := []byte(`{"schema_version":"gregale.debug.scoped-incident/v1"}`)
+	if err := os.WriteFile(incidentPath, incident, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badReport := []byte(`{"schema_version":"gregale.debug.recovery/v1","app":"checkout","app_id":"app-one","scope":"staging",
+		"checked_at":"2026-12-01T12:00:00Z","verdict":"recovered","reason":"http_5xx_below_threshold","summary":"Recovered."}`)
+	if err := os.WriteFile(reportPath, badReport, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resumePath := filepath.Join(dir, "resume.json")
+	saved := newDebugVerificationReport(nil, true, "")
+	saved.Resume = &debugVerificationResume{IncidentSHA256: debugVerificationIncidentDigest([]byte("different bundle"))}
+	if err := writeDebugVerificationReport(resumePath, saved); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	old := osStderr
+	osStderr = &stderr
+	t.Cleanup(func() { osStderr = old })
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--report", reportPath}, "missing the app scope or baseline"},
+		{[]string{"--report", incidentPath}, "expected a gregale.debug.recovery/v1 verification report"},
+		{[]string{"--report", reportPath, "--wait", "0s"}, "--report cannot be used with --wait"},
+		{[]string{"--from", incidentPath, "--output", incidentPath}, "already exists"},
+		{[]string{"--from", incidentPath, "--resume", resumePath}, "use the original incident bundle"},
+		{[]string{"--from", incidentPath, "--resume", resumePath, "--startup-group", "warm"}, "Omit --startup-group"},
+	} {
+		stderr.Reset()
+		if exit := Run(append([]string{"debug", "verify"}, tc.args...)); exit != 1 || !strings.Contains(stderr.String(), tc.want) {
+			t.Fatalf("verify %v exit=%d, stderr=%s", tc.args, exit, stderr.String())
+		}
+	}
+	// A competing writer can still create the destination after CLI preflight.
+	if err := writeDebugVerificationReport(incidentPath, newDebugVerificationReport(nil, true, "")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected an existing destination error, got %v", err)
+	}
+	if got, err := os.ReadFile(incidentPath); err != nil || !bytes.Equal(got, incident) {
+		t.Fatalf("incident was replaced: %v, %s", err, got)
+	}
+}
+
+func TestWaitDebugVerificationResumeRetryTime(t *testing.T) {
+	for _, timeout := range []time.Duration{5 * time.Second, 10 * time.Second} {
+		t.Run(timeout.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				retryAt := started.Add(8 * time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
+				defer cancel()
+				var progress bytes.Buffer
+				err := waitForDebugRetry(ctx, &retryAt, &progress)
+				if elapsed := time.Since(started); elapsed != min(timeout, 8*time.Second) ||
+					errors.Is(err, context.DeadlineExceeded) != (timeout < 8*time.Second) ||
+					!strings.Contains(progress.String(), retryAt.Format(time.RFC3339Nano)) {
+					t.Fatalf("resume waited %v, error=%v, progress=%q", elapsed, err, &progress)
+				}
+			})
+		})
+	}
+}
+
+func TestDebugVerificationResumeRetainsChangeOptions(t *testing.T) {
+	const rollbackID = "6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41"
+	const after = "2026-11-30T12:30:00Z"
+	digest := debugVerificationIncidentDigest([]byte("incident"))
+	for _, options := range []mcpmanagement.RecoveryVerificationOptions{
+		{After: after, StartupGroup: "cold-start"},
+		{RollbackOperationID: rollbackID, StartupGroup: "warm"},
+	} {
+		report := newDebugVerificationReport(nil, true, options.StartupGroup)
+		if _, err := report.resumeOptions(digest); err == nil || !strings.Contains(err.Error(), "no resume metadata") {
+			t.Fatalf("legacy report improperly resumed: %v", err)
+		}
+		report.Resume = newDebugVerificationResume(digest, options, nil)
+		path := filepath.Join(t.TempDir(), "timeout.json")
+		if err := writeDebugVerificationReport(path, report); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := readDebugVerificationReport(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := saved.resumeOptions(digest); err != nil || got != options {
+			t.Fatalf("resume options=%+v, want %+v, error=%v", got, options, err)
+		}
+	}
+}
+
+func TestCmdDebugVerifyLatencyBundle(t *testing.T) {
+	now := time.Now().UTC()
+	change := now.Add(-10 * time.Minute)
+	regressedEnd := api.DebugRouteRecoveryWindowEnd(now).Add(-time.Hour)
+	regressedStart := regressedEnd.Add(-api.AppHealthMetricsWindow)
+	route := api.DebugRouteSelector{Method: "POST", Path: "/checkout"}
+	before := api.DebugRouteLatencyWindow{WindowStart: regressedStart.Add(-api.AppHealthMetricsWindow), WindowEnd: regressedStart,
+		DeploymentID: "old-release", RequestCount: 120, P95MS: 180}
+	regressed := api.DebugRouteLatencyWindow{WindowStart: regressedStart, WindowEnd: regressedEnd,
+		DeploymentID: "old-release", RequestCount: 160, P95MS: 1200}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	filename := filepath.Join(dir, "slowdown.json")
+	const row = "post-change-row"
+	for _, tc := range []struct {
+		name          string
+		p95, exit     int
+		retainsSample bool
+		startup       bool
+		want          []string
+	}{
+		{"recovered", 200, 0, true, false, []string{"recovered", "p95 200 ms"}},
+		{"still slow with a sample", 400, 1, true, false, []string{"p95 400 ms", "HTTP 200 · 438 ms",
+			"Guest execution  290 ms retained", "gregale debug requests inspect -- checkout " + row}},
+		{"still slow without a sample", 400, 1, false, false, []string{"p95 400 ms", "No individual slow request was available"}},
+		{"route recovered while cold starts remain slow", 195, 0, true, true, []string{"p95 195 ms", "Warm p95", "Cold-start p95",
+			"1120 ms (300 requests)", "1550 ms (1200 requests)", "1500 ms (200 requests)", "3.0%", "12.0%", "2.0%",
+			"Cold-start requests  still failing (p95 target ≤ 1344 ms)\n    Slow request  HTTP 200 · 1600 ms",
+			"Next  gregale debug requests inspect -- checkout " + row, "Inspect wake timeline  gregale app wake-timeline checkout post-change-wake"}},
+		{"cold group has only aggregate rows", 195, 0, false, true, []string{
+			"Cold-start requests  still failing (p95 target ≤ 1344 ms)\n    No individual slow request was retained for this group."}},
+		{"sparse cold traffic", 195, 0, false, true, []string{"insufficient traffic (25 requests)"}},
+		{"sparse cold traffic recovers across windows", 195, 0, false, true, []string{"insufficient traffic (25 requests)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, regressed := before, regressed
+			change := change
+			extendedCold := tc.name == "sparse cold traffic recovers across windows"
+			if extendedCold {
+				change = now.Add(-40 * time.Minute)
+			}
+			latency := map[string]any{"baseline_basis": "preceding_window"}
+			requests := int64(130)
+			if tc.startup {
+				before.RequestCount, regressed.RequestCount, requests = 10000, 10000, 10000
+				latency["startup_breakdown"] = api.DebugRouteLatencyStartupBreakdown{
+					Warm: api.DebugRouteLatencyCohort{Baseline: api.DebugRouteLatencyCohortWindow{RequestCount: 9700, P95MS: new(180)},
+						Current: api.DebugRouteLatencyCohortWindow{RequestCount: 8800, P95MS: new(200)}},
+					ColdStart: api.DebugRouteLatencyCohort{Baseline: api.DebugRouteLatencyCohortWindow{RequestCount: 300, P95MS: new(1120)},
+						Current: api.DebugRouteLatencyCohortWindow{RequestCount: 1200, P95MS: new(1550)}},
+				}
+			}
+			latency["baseline"], latency["current"] = before, regressed
+			bundle, err := json.Marshal(map[string]any{
+				"schema_version": "gregale.debug.scoped-incident/v1", "app": "checkout",
+				"app_id": "app-one", "project_id": "project-one", "environment_id": "stage-one", "scope": "staging",
+				"generated_at": regressedEnd.Add(time.Minute), "request_window": map[string]time.Time{"start": regressedStart, "end": regressedEnd},
+				"route": map[string]any{"selector": route, "verdict": "regressed", "coverage": "observed_only", "latency": latency},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filename, bundle, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var windowEnd atomic.Int64
+			var sampleReads atomic.Int32
+			sampleLatency := 438
+			if tc.startup {
+				sampleLatency = 1600
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected mutation: %s", r.Method)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				enc := json.NewEncoder(w)
+				switch r.URL.Path {
+				case "/v1/apps/checkout":
+					_ = enc.Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
+				case "/v1/apps/checkout/health":
+					if r.URL.Query().Get("environment") != "staging" {
+						t.Errorf("expected the file's staging scope: %s", r.URL)
+					}
+					_ = enc.Encode(api.AppHealthResponse{AppID: "app-one", ProjectID: "project-one", EnvironmentID: "stage-one",
+						Scope: "staging", Status: "healthy", Phase: "idle", EvaluatedAt: now.Format(time.RFC3339Nano), ValidForSeconds: 120,
+						ServingDeploymentIDs: []string{"new-release"}})
+				case "/v1/apps/checkout/debug/requests/route-recovery":
+					q := r.URL.Query()
+					end, err := time.Parse(time.RFC3339, q.Get("until"))
+					windowEnd.Store(end.Unix())
+					minutes := 5
+					if extendedCold && q.Get("window_minutes") != "" {
+						minutes, err = strconv.Atoi(q.Get("window_minutes"))
+						if err != nil || q.Get("startup_group") != "cold-start" || minutes < 10 || minutes > 25 || minutes%5 != 0 {
+							t.Errorf("unexpected expansion of cold-start verification: %s", r.URL)
+						}
+					}
+					start := end.Add(-time.Duration(minutes) * time.Minute)
+					if err != nil || start.Before(change) || q.Get("environment") != "staging" ||
+						q.Get("method") != route.Method || q.Get("path") != route.Path || q.Get("signal") != "latency" {
+						t.Errorf("wrong post-change measurement request: %s", r.URL)
+					}
+					e := api.DebugRouteRecoveryEvidence{AppID: "app-one", ProjectID: "project-one", EnvironmentID: "stage-one",
+						Scope: "staging", Route: route, WindowStart: start, WindowEnd: end, Coverage: "observed_only",
+						ServingDeploymentIDs: []string{"new-release"}, RequestCount: requests, StartupGroup: q.Get("startup_group"),
+						Latency: &api.DebugRouteLatencyWindow{WindowStart: start, WindowEnd: end, DeploymentID: "new-release", RequestCount: requests, P95MS: tc.p95}}
+					if tc.startup {
+						e.StartupBreakdown = &api.DebugRouteLatencyStartupWindow{
+							Warm:      api.DebugRouteLatencyCohortWindow{RequestCount: 9800, P95MS: new(195)},
+							ColdStart: api.DebugRouteLatencyCohortWindow{RequestCount: 200, P95MS: new(1500)},
+						}
+						e.StartupSamples = &api.DebugRouteLatencyStartupSamples{}
+						if tc.name == "sparse cold traffic" || extendedCold {
+							step := int64(minutes / 5)
+							e.RequestCount, e.Latency.RequestCount = step*requests, step*requests
+							e.StartupBreakdown.ColdStart = api.DebugRouteLatencyCohortWindow{RequestCount: step * 25}
+							if minutes == 20 {
+								e.StartupBreakdown.ColdStart.RequestCount = 99
+							}
+							if minutes == 25 {
+								e.StartupBreakdown.ColdStart = api.DebugRouteLatencyCohortWindow{RequestCount: 107, P95MS: new(950)}
+							}
+							e.StartupBreakdown.Warm.RequestCount = e.RequestCount - e.StartupBreakdown.ColdStart.RequestCount
+						}
+					}
+					if tc.retainsSample {
+						sample := &api.DebugRouteLatencySample{DebugRouteRecoveryExample: api.DebugRouteRecoveryExample{
+							RequestID: row, DeploymentID: "new-release", Status: 200, ReceivedAt: end.Add(-time.Second)}, LatencyMS: sampleLatency}
+						if tc.startup {
+							e.StartupSamples.ColdStart = sample
+						} else {
+							e.LatencySample = sample
+						}
+					}
+					_ = enc.Encode(e)
+				case "/v1/deployments/new-release":
+					_ = enc.Encode(api.DeploymentResponse{ID: "new-release", AppID: "app-one", Scope: "staging"})
+				case "/v1/apps/checkout/debug/requests/" + row + "/evidence":
+					sampleReads.Add(1)
+					request := api.DebugTelemetryRequestItem{ID: row, DeploymentID: "new-release",
+						Method: "POST", Route: "POST /checkout", Status: 200, Count: 1, LatencyMS: sampleLatency,
+						ReceivedAt: time.Unix(windowEnd.Load()-1, 0).UTC().Format(time.RFC3339),
+						Guest:      &api.DebugGuestExecutionEvidence{Runtime: "node24", Outcome: "ok", DurationMS: 290}}
+					if tc.startup {
+						request.ColdBoot, request.WakeID = true, "post-change-wake"
+					}
+					_ = enc.Encode(api.DebugRequestEvidenceResponse{Request: request})
+				default:
+					t.Errorf("unexpected verification request: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var stdout bytes.Buffer
+			old := osStdout
+			osStdout = &stdout
+			t.Cleanup(func() { osStdout = old })
+			exit := Run([]string{"debug", "verify", "--from", filename, "--after", change.Format(time.RFC3339Nano), "--wait", "10m"})
+			if exit != tc.exit {
+				t.Fatalf("verify exit=%d, output=%s", exit, stdout.String())
+			}
+			text := stdout.String()
+			for _, want := range append([]string{"POST /checkout", "Before regression", "Regressed", "Current", "p95 180 ms", "p95 1200 ms", "p95 ≤ 216 ms"}, tc.want...) {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q in verification output: %s", want, text)
+				}
+			}
+			wantHandoff := tc.retainsSample && (tc.exit == 1 || tc.startup)
+			if (sampleReads.Load() == 1) != wantHandoff || strings.Contains(text, "debug requests inspect") != wantHandoff {
+				t.Errorf("unexpected sample reads (%d) or handoff: %s", sampleReads.Load(), text)
+			}
+			switch tc.name {
+			case "route recovered while cold starts remain slow":
+				stdout.Reset()
+				exit := Run([]string{"debug", "verify", "--from", filename, "--after", change.Format(time.RFC3339Nano),
+					"--startup-group", "cold-start", "--wait", "10m"})
+				if text := stdout.String(); exit != 1 || !strings.Contains(text, "cold-start recovery still failing") ||
+					!strings.Contains(text, "Route-wide         recovered") || !strings.Contains(text, "p95 195 ms") ||
+					strings.Count(text, "gregale debug requests inspect -- checkout "+row) != 1 {
+					t.Fatalf("focused cold-start verify exit=%d, output=%s", exit, text)
+				}
+				stdout.Reset()
+				exit = Run([]string{"--json", "debug", "verify", "--from", filename, "--after", change.Format(time.RFC3339Nano),
+					"--startup-group", "warm"})
+				var out mcpmanagement.RecoveryVerification
+				if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || exit != 0 || out.StartupGroup != "warm" ||
+					out.Verdict != "recovered" || out.Latency == nil || out.Latency.StartupBreakdown.ColdStart.Verdict != "still_failing" {
+					t.Fatalf("focused warm verify exit=%d, error=%v, output=%s", exit, err, stdout.String())
+				}
+			case "sparse cold traffic recovers across windows":
+				stdout.Reset()
+				exit := Run([]string{"debug", "verify", "--from", filename, "--after", change.Format(time.RFC3339Nano),
+					"--startup-group", "cold-start", "--wait", "10m"})
+				end := time.Unix(windowEnd.Load(), 0).UTC()
+				text := stdout.String()
+				if exit != 0 || !strings.Contains(text, "cold-start recovery recovered") || !strings.Contains(text, "950 ms (107 requests)") ||
+					!strings.Contains(text, end.Add(-25*time.Minute).Format(time.RFC3339)+" to "+end.Format(time.RFC3339)+" (25 minutes)") {
+					t.Fatalf("extended cold-start verify exit=%d, output=%s", exit, text)
+				}
+			case "sparse cold traffic":
+				stdout.Reset()
+				exit := Run([]string{"--json", "debug", "verify", "--from", filename, "--after", change.Format(time.RFC3339Nano),
+					"--startup-group", "cold-start"})
+				var out struct {
+					mcpmanagement.RecoveryVerification
+					NextCommand string `json:"next_command"`
+				}
+				retry := "debug verify --from " + recoveryArgument(filename) + " --after " + change.Format(time.RFC3339Nano) + " --startup-group cold-start"
+				if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || exit != 2 || out.StartupGroup != "cold-start" ||
+					out.Reason != "insufficient_traffic" || out.RetryAt == nil || out.Traffic == nil ||
+					out.Traffic.ObservedRequests == nil || *out.Traffic.ObservedRequests != 25 || !strings.Contains(out.NextCommand, retry) {
+					t.Fatalf("sparse cold-start verify exit=%d, error=%v, output=%s", exit, err, stdout.String())
+				}
+			}
+		})
+	}
+}
+
+func TestDebugVerificationRecaptureCommandPinsOriginalWindow(t *testing.T) {
+	const end = "2026-12-01T09:15:00Z"
+	out := &mcpmanagement.RecoveryVerification{
+		App: "checkout", Scope: "staging", EnvironmentID: "stage-one", StartupGroup: "cold-start",
+		Route: &api.DebugRouteSelector{Method: "POST", Path: "/checkout/{id}"},
+		Next: &mcpmanagement.Recovery{Tool: "gregale_get_scoped_incident_bundle", Arguments: map[string]any{
+			"window_end": end, "serving_deployment_ids": []string{"captured-release"},
+		}},
+	}
+	command := debugVerificationNextCommand(out, "original.json", mcpmanagement.RecoveryVerificationOptions{}, 0)
+	want := "debug bundle --environment staging --route 'POST /checkout/{id}' --window-end " + end +
+		" --serving-releases captured-release --finding-environment-id stage-one --signal latency --startup-group cold-start -- checkout"
+	if !strings.HasSuffix(command, want) {
+		t.Fatalf("recapture lost the original selectors: %s", command)
+	}
+}
+
+func TestDebugVerificationRetryKeepsRequestInspection(t *testing.T) {
+	out := mcpmanagement.RecoveryVerification{App: "checkout", Scope: "staging", Verdict: "inconclusive", Reason: "insufficient_traffic",
+		FailureSignal: &mcpmanagement.RecoveryFailureSignal{Label: "Database error",
+			Representative: mcpmanagement.RequestEvidenceRecovery("checkout", "observed-row")},
+	}
+	out.Baseline.RequestCount, out.Baseline.ServerErrors, out.Baseline.ErrorRatePct = 100, 20, new(20.0)
+	var buf bytes.Buffer
+	retry := "gregale debug verify --from incident.json"
+	renderDebugVerification(&buf, out, retry)
+	if text := buf.String(); !strings.Contains(text, "Inspect request  ") ||
+		!strings.Contains(text, "debug requests inspect -- checkout observed-row") || !strings.Contains(text, "Next     "+retry) || strings.Count(text, "  Next     ") != 1 {
+		t.Fatalf("verification lost the sampled request or retry action: %s", text)
+	}
+}
+
+func TestCmdDebugVerifySparseRouteUsesExtendedWindow(t *testing.T) {
+	now := time.Now().UTC()
+	change := now.Add(-22 * time.Minute)
+	baselineEnd := api.DebugRouteRecoveryWindowEnd(now).Add(-40 * time.Minute)
+	baselineStart := baselineEnd.Add(-api.AppHealthMetricsWindow)
+	route := api.DebugRouteSelector{Method: "POST", Path: "/checkout"}
+	const app, appID, project, environment, release = "checkout", "app-one", "project-one", "stage-one", "fixed-release"
+	data, err := json.Marshal(map[string]any{
+		"schema_version": "gregale.debug.scoped-incident/v1", "app": app, "app_id": appID, "project_id": project,
+		"environment_id": environment, "scope": "staging", "generated_at": baselineEnd.Add(time.Minute),
+		"request_window": map[string]time.Time{"start": baselineStart, "end": baselineEnd},
+		"route": map[string]any{"selector": route, "verdict": "failing", "coverage": "observed_only",
+			"observation": map[string]any{"serving_deployment_ids": []string{"slow-release"}, "evaluated_at": baselineEnd,
+				"metrics_as_of": baselineEnd, "window_seconds": 300, "request_count": 80, "server_errors": 20}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(t.TempDir(), "incident.json")
+	if err := os.WriteFile(filename, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int32
+	var measuredEnd atomic.Int64
+	var olderGap atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected mutation: %s", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		switch r.URL.Path {
+		case "/v1/apps/" + app:
+			_ = enc.Encode(api.AppResponse{ID: appID, Slug: app, ProjectID: project})
+		case "/v1/apps/" + app + "/health":
+			_ = enc.Encode(api.AppHealthResponse{AppID: appID, ProjectID: project, EnvironmentID: environment,
+				Scope: "staging", Status: "healthy", Phase: "serving", EvaluatedAt: now.Format(time.RFC3339Nano),
+				ValidForSeconds: 120, ServingDeploymentIDs: []string{release}})
+		case "/v1/apps/" + app + "/debug/requests/route-recovery":
+			q := r.URL.Query()
+			end, err := time.Parse(time.RFC3339, q.Get("until"))
+			step := reads.Add(1)
+			if step > 3 {
+				t.Errorf("verification kept expanding after enough traffic: %s", r.URL)
+				http.Error(w, "unexpected request", http.StatusBadRequest)
+				return
+			}
+			minutes := []string{"", "10", "15"}[step-1]
+			if err != nil || q.Get("environment") != "staging" || q.Get("method") != route.Method || q.Get("path") != route.Path ||
+				q.Get("window_minutes") != minutes {
+				t.Errorf("wrong route recovery interval: %v %s", err, r.URL)
+			}
+			if step == 1 {
+				measuredEnd.Store(end.Unix())
+			} else if end.Unix() != measuredEnd.Load() {
+				t.Errorf("expanded the window using a different end: %s", r.URL)
+			}
+			evidence := api.DebugRouteRecoveryEvidence{AppID: appID, ProjectID: project, EnvironmentID: environment, Scope: "staging",
+				Route: route, WindowStart: end.Add(-time.Duration(step) * api.AppHealthMetricsWindow), WindowEnd: end,
+				ServingDeploymentIDs: []string{release}, Coverage: "observed_only", RequestCount: int64(step*21 - 1), ServerErrors: 1}
+			if olderGap.Load() && step == 3 {
+				evidence.Coverage, evidence.Reason = "unavailable", "telemetry_incomplete"
+			}
+			_ = enc.Encode(evidence)
+		default:
+			t.Errorf("unexpected read: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var stdout bytes.Buffer
+	old := osStdout
+	osStdout = &stdout
+	t.Cleanup(func() { osStdout = old })
+	reportPath := filepath.Join(filepath.Dir(filename), "recovery.json")
+	exit := Run([]string{"debug", "verify", "--from", filename, "--after", change.Format(time.RFC3339Nano), "--wait", "10m", "--output", reportPath})
+	end := time.Unix(measuredEnd.Load(), 0).UTC()
+	text := stdout.String()
+	if exit != 0 || reads.Load() != 3 || !strings.Contains(text, "Latest   1/62 5xx") || !strings.Contains(text, "serving "+release) ||
+		!strings.Contains(text, end.Add(-15*time.Minute).Format(time.RFC3339)+" to "+end.Format(time.RFC3339)+" (15 minutes)") {
+		t.Fatalf("sparse route verification exit=%d, reads=%d, output=%s", exit, reads.Load(), text)
+	}
+	olderGap.Store(true)
+	args := []string{"debug", "verify", "--from", filename, "--after", change.Format(time.RFC3339Nano)}
+	stdout.Reset()
+	reads.Store(0)
+	if exit := Run(args); exit != 2 || reads.Load() != 3 || !strings.Contains(stdout.String(), "Latest   1/41 5xx") ||
+		!strings.Contains(stdout.String(), "The 15-minute window has incomplete telemetry coverage.") {
+		t.Fatalf("gap did not explain the shorter observation: %d %s", exit, stdout.String())
+	}
+	stdout.Reset()
+	reads.Store(0)
+	exit = Run(append([]string{"--json"}, args...))
+	var result mcpmanagement.RecoveryVerification
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || exit != 2 || result.Reason != "insufficient_traffic" ||
+		result.WindowExtension == nil || result.WindowExtension.StopReason != mcpmanagement.RecoveryWindowStopTelemetryIncomplete ||
+		result.WindowExtension.AttemptedWindowSeconds != 900 || result.Current == nil || result.Current.WindowSeconds != 600 {
+		t.Fatalf("gap lost its structured reason or verified interval: %d %v %s", exit, err, &stdout)
+	}
+	server.Close()
+	stdout.Reset()
+	if exit := Run([]string{"debug", "verify", "--report", reportPath}); exit != 0 ||
+		!strings.HasPrefix(stdout.String(), "Checked at ") || !strings.HasSuffix(stdout.String(), text) {
+		t.Fatalf("saved report lost the measured interval or release: %d %s", exit, &stdout)
+	}
+}

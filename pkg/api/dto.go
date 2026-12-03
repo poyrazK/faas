@@ -3552,7 +3552,8 @@ type DeploymentWorkerDrainStatus struct {
 }
 
 type DeploymentResponse struct {
-	Configuration *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	Configuration   *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	FailureEvidence *DeploymentFailureEvidence     `json:"failure_evidence,omitempty"`
 	// StagedReview is the intent snapshot committed with a reviewed candidate.
 	StagedReview           *AppReleaseReview                     `json:"staged_review,omitempty"`
 	WorkerDrain            *DeploymentWorkerDrainStatus          `json:"worker_drain,omitempty"`
@@ -14103,6 +14104,7 @@ type AppHealthResponse struct {
 	Capacity             AppHealthCapacity  `json:"capacity"`
 	Checks               []AppHealthCheck   `json:"checks"`
 	Requests             *AppHealthRequests `json:"requests,omitempty"`
+	Triage               *AppHealthTriage   `json:"triage,omitempty"`
 }
 
 type AppHealthCapacity struct {

@@ -136,6 +136,7 @@ var toolsetOf = map[string]string{
 	"gregale_search_docs":                       ToolsetCore,
 	"gregale_get_docs_page":                     ToolsetCore,
 	"gregale_list_error_groups":                 ToolsetCore,
+	"gregale_get_request_evidence":              ToolsetCore,
 	"gregale_plan_local_deploy":                 ToolsetCore,
 	"gregale_apply_local_deploy":                ToolsetCore,
 	"gregale_plan_env_change":                   ToolsetCore,
@@ -190,7 +191,6 @@ var toolsetOf = map[string]string{
 
 	"gregale_get_request":                      ToolsetDiagnose,
 	"gregale_list_requests":                    ToolsetDiagnose,
-	"gregale_get_request_evidence":             ToolsetDiagnose,
 	"gregale_get_request_analytics":            ToolsetDiagnose,
 	"gregale_get_request_analytics_timeseries": ToolsetDiagnose,
 	"gregale_list_error_requests":              ToolsetDiagnose,
@@ -207,6 +207,9 @@ var toolsetOf = map[string]string{
 	"gregale_apply_regression_action":          ToolsetDiagnose,
 	"gregale_get_trace":                        ToolsetDiagnose,
 	"gregale_get_incident_bundle":              ToolsetDiagnose,
+	"gregale_get_scoped_incident_bundle":       ToolsetDiagnose,
+	releaseDiffTool:                            ToolsetDiagnose,
+	"gregale_verify_incident_recovery":         ToolsetDiagnose,
 	"gregale_get_running_causes":               ToolsetDiagnose,
 	"gregale_list_instances":                   ToolsetDiagnose,
 	"gregale_get_routes":                       ToolsetDiagnose,
@@ -296,6 +299,8 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetProvision
 	case "gregale_get_restart":
 		return selected == ToolsetCore
+	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback":
+		return selected == ToolsetDiagnose
 	case "gregale_apply_operation":
 		return selected == ToolsetProvision
 	case "gregale_apply_reviewed_change":

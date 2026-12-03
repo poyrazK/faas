@@ -103,7 +103,9 @@ func TestCommandCapabilityPath(t *testing.T) {
 		// production-us, so the commands must be owned by them too.
 		{[]string{"debug", "requests", "list", "my-app"}, "debug requests list", "production-debugger"},
 		{[]string{"debug", "compare", "my-app"}, "debug compare", "production-debugger"},
-		{[]string{"debug", "bundle", "my-app", "req"}, "debug bundle", "production-debugger"},
+		{[]string{"debug", "bundle"}, "debug bundle", "app-health"},
+		{[]string{"debug", "bundle", "my-app", "req"}, "debug bundle", "app-health"},
+		{[]string{"debug", "start", "my-app"}, "debug start", "app-health"},
 		{[]string{"debug", "coverage", "my-app"}, "debug coverage", "debug"},
 		{[]string{"app", "my-app", "security"}, "app security", "signed-deploys"},
 		{[]string{"app", "my-app", "routes"}, "app routes", "route-insights"},
@@ -276,9 +278,8 @@ func TestLocalCommandsRunWhileTheirCapabilityIsHidden(t *testing.T) {
 	}
 }
 
-// Hunt 14 H14-89: with the production-debugger preview hidden, `debug`
-// listed `requests`, `compare` and `bundle`, which answered only "no such
-// API route", and `invocations list --app` pointed at `debug requests list`.
+// The debugger preview still controls exact request commands. Status and
+// scoped incident capture are discoverable with app health.
 func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 	api := &capabilitiesAPI{}
 	server := httptest.NewServer(api)
@@ -290,15 +291,19 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 	api.setHidden("production-debugger", "signed-deploys")
 
 	usage := debugUsageOutput(t, "debug")
-	if !strings.Contains(usage, "usage: gregale debug <coverage|dependencies|running|regressions>") {
+	if !strings.Contains(usage, "usage: gregale debug <status|start|incidents|coverage|dependencies|running|regressions|bundle|verify|continue|investigate|handoff>") {
 		t.Fatalf("debug usage with the debugger hidden = %q", usage)
 	}
 	help := debugUsageOutput(t, "debug", "--help")
-	if strings.Contains(help, "requests list") || strings.Contains(help, "  compare ") || !strings.Contains(help, "  coverage ") {
+	if strings.Contains(help, "requests list") || strings.Contains(help, "  compare ") ||
+		!strings.Contains(help, "  coverage ") || !strings.Contains(help, "  investigate ") {
 		t.Fatalf("debug --help with the debugger hidden:\n%s", help)
 	}
 	if code, _, stderr := runCLI(t, "debug", "requests", "list", "my-app"); code == 0 || !strings.Contains(stderr, `unknown command "debug requests list"`) {
 		t.Fatalf("hidden debug requests = %d %q, want unknown command", code, stderr)
+	}
+	if code, _, stderr := runCLI(t, "debug", "bundle", "my-app", "sample"); code == 0 || !strings.Contains(stderr, `unknown command "debug bundle"`) {
+		t.Fatalf("hidden exact-request bundle = %d %q, want unknown command", code, stderr)
 	}
 	if code, _, stderr := runCLI(t, "app", "my-app", "security"); code == 0 || !strings.Contains(stderr, `unknown command "app security"`) {
 		t.Fatalf("hidden app security = %d %q, want unknown command", code, stderr)
@@ -316,7 +321,7 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 
 	api.setHidden()
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache2.json"))
-	if usage := debugUsageOutput(t, "debug"); !strings.Contains(usage, "<status|rollout|requests|coverage|dependencies|running|regressions|compare|bundle>") {
+	if usage := debugUsageOutput(t, "debug"); !strings.Contains(usage, "<status|start|incidents|rollout|requests|coverage|dependencies|running|regressions|compare|bundle|verify|continue|investigate|handoff>") {
 		t.Fatalf("debug usage with every capability shown = %q", usage)
 	}
 }

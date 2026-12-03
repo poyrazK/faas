@@ -7,6 +7,7 @@ import type { BuildPlan } from './BuildPlan.js';
 import type { DatabaseSwitch } from './DatabaseSwitch.js';
 import type { DeploymentCompanion } from './DeploymentCompanion.js';
 import type { DeploymentConfigurationStatus } from './DeploymentConfigurationStatus.js';
+import type { DeploymentFailureEvidence } from './DeploymentFailureEvidence.js';
 import type { DeploymentHealthcheck } from './DeploymentHealthcheck.js';
 import type { DeploymentLivenessProbe } from './DeploymentLivenessProbe.js';
 import type { DeploymentPromotionHold } from './DeploymentPromotionHold.js';
@@ -33,6 +34,10 @@ export type DeploymentResponse = {
    * Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
    */
   configuration?: DeploymentConfigurationStatus;
+  /**
+   * Included by GET /v1/deployments/{id} for failed deployments.
+   */
+  failure_evidence?: DeploymentFailureEvidence;
   /**
    * Intent snapshot committed with a zero-traffic reviewed candidate.
    */

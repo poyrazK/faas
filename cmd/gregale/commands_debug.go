@@ -18,9 +18,39 @@
 //	gregale debug coverage <slug> [--since <dur>]
 //	gregale debug dependencies <slug> [--since <dur>]
 //	gregale debug running <slug> [--since <dur>] [--limit <n>]
-//	gregale debug status <slug> [--since <dur>]
+//	gregale debug status [<slug>] [--environment <environment>] [--since <dur>] [--routes]
+//	gregale debug status --incident-dir DIR
+//	gregale debug status --latest [--app SLUG] [--environment ENV] [--root DIR]
+//	gregale debug start [<slug>] [--app SLUG] [--environment ENV] [--wait DURATION]
+//	gregale debug incidents [--root DIR] [--app SLUG] [--environment ENV] [--actionable | --follow-ups [--completed | --activity [--since DURATION|RFC3339] [--until RFC3339] [--summary [--export DIR]]]]
+//	gregale debug incidents compare --archive PATH [--incident-dir DIR | --root DIR]
+//	gregale debug incidents compare --package DIR [--root DIR]
+//	gregale debug incidents export [--incident-dir DIR | --latest [--app SLUG] [--environment ENV] [--root DIR]] --output PATH
+//	gregale debug incidents import <archive> --incident-dir DIR
+//	gregale debug incidents merge <archive> --incident-dir DIR [--dry-run] [--expect-plan SHA256]
+//	gregale debug incidents note --incident-dir DIR --kind KIND --text TEXT [--verification-sha256 SHA256] [--source JSON] [--for-follow-up NOTE_ID | --completes NOTE_ID]
+//	gregale debug incidents note --incident-dir DIR --completes NOTE_ID --from-result RESULT_NOTE_ID
+//	gregale debug incidents note --incident-dir DIR --reopens COMPLETION_NOTE_ID --text REASON
+//	gregale debug continue [--incident-dir DIR [--expect-plan SHA256] | --latest [--actionable] [--app SLUG] [--environment ENV] [--root DIR]] [--after RFC3339 | --rollback-operation UUID | --follow-replacement DEPLOYMENT_ID] [--wait DURATION] [--save-on-failure] [--dry-run]
+//	gregale debug investigate [--incident-dir DIR [--verification-sha256 SHA256] | --latest [--app SLUG] [--environment ENV] [--root DIR]] [--offline | --save | --retry-missing]
+//	gregale debug investigate --incident-dir DIR --verification-sha256 RECOVERED_SHA --against-sha256 FAILED_SHA --save
 //	gregale debug rollout <slug> [--deployment-id UUID]
+//	gregale debug verify --from PATH [--after RFC3339 | --rollback-operation UUID] [--startup-group warm|cold-start] [--wait DURATION] [--output PATH]
+//	gregale debug verify --from PATH --resume REPORT [--wait DURATION] [--output PATH]
+//	gregale debug verify --report PATH [--against PATH]
+//	gregale debug verify --incident-dir DIR [--resume-latest] [--wait DURATION]
+//	gregale debug verify (--incident-dir DIR | --archive PATH) --verification-sha256 SHA256 [--against-sha256 SHA256]
+//	gregale debug bundle [<slug>] [--environment <environment>] [--top-route | --route 'METHOD /path'] [--signal errors|latency|auto] [--wait DURATION] [--startup-group warm|cold-start] [--output PATH]
 //	gregale debug bundle <slug> <request-id-or-row-id> [--since <dur>] [--source <id> --mirror <id>] [--output PATH]
+//	gregale debug bundle --report PATH
+//	gregale debug bundle [<slug>] --incident-dir DIR
+//	gregale debug bundle --incident-dir DIR --resume-capture [--wait DURATION]
+//	gregale debug handoff --from PATH [--verification PATH]...
+//	gregale debug handoff --archive PATH [--follow-up NOTE_ID [--until RFC3339]]
+//	gregale debug handoff --package DIR
+//	gregale debug handoff --incident-dir DIR [--follow-up NOTE_ID [--until RFC3339]]
+//	gregale debug handoff --latest [--app SLUG] [--environment ENV] [--root DIR] [--follow-up NOTE_ID [--until RFC3339]]
+//	gregale debug evidence (--incident-dir DIR | --archive PATH) (--source JSON | --summary [--verification-sha256 SHA256])
 //	gregale debug regressions watch <slug> [--since <dur>] [--interval D] [--once]
 //	gregale debug regressions <slug> [--since <dur>]
 //	gregale debug regressions --all [--since <dur>]
@@ -43,6 +73,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -54,7 +85,9 @@ import (
 // debugHelpLines are the `debug --help` rows; the first word names the
 // subcommand whose capability decides whether the row is shown.
 var debugHelpLines = []string{
-	"  status            one summary: health, release, regressions, recent failures",
+	"  status            show current app health or the next step for a saved incident",
+	"  start             capture and save a debugging incident automatically",
+	"  incidents         list or transfer saved incidents offline",
 	"  rollout           explain a rolled-back or held release with request evidence",
 	"  requests list     list recent request telemetry",
 	"  requests watch    watch request telemetry for new or changed rows",
@@ -72,7 +105,12 @@ var debugHelpLines = []string{
 	"  regressions watch watch live regression events (--poll for polling)",
 	"  regressions acknowledge|dismiss|resolve|reopen change regression triage state",
 	"  compare           compare two deployments",
-	"  bundle            export a redacted incident bundle with coverage",
+	"  bundle            export the scoped finding and available evidence",
+	"  verify            compare post-change 5xx with a captured incident",
+	"  continue          advance a saved incident by one step",
+	"  investigate       open the evidence behind a saved investigation lead",
+	"  handoff           review a saved incident or portable shift handoff",
+	"  evidence          open verified fields from saved incident evidence",
 	"  profiles          CPU profiles and deployment comparison",
 	"  capture           capture CPU or heap profiles from a running instance now",
 	"  captures          list or show on-demand profile captures",
@@ -81,13 +119,13 @@ var debugHelpLines = []string{
 }
 
 // debugUsage leaves out the subcommands whose capability is hidden for the
-// account: `debug requests`, `compare` and `bundle` belong to the
+// account: `debug requests` and `compare` belong to the
 // production-debugger preview, hidden on production-us rc.297, and answered
 // only "no such API route" (Hunt 14 H14-89).
 func debugUsage(help bool) string {
 	view := discoveryCapabilityView()
 	var shown []string
-	for _, sub := range []string{"status", "rollout", "requests", "coverage", "dependencies", "running", "regressions", "compare", "bundle"} {
+	for _, sub := range []string{"status", "start", "incidents", "rollout", "requests", "coverage", "dependencies", "running", "regressions", "compare", "bundle", "verify", "continue", "investigate", "handoff", "evidence"} {
 		if !view.hidesPath("debug " + sub) {
 			shown = append(shown, sub)
 		}
@@ -140,6 +178,10 @@ func cmdDebug(args []string) int {
 		return cmdDebugRunning(args[1:])
 	case "status":
 		return cmdDebugStatus(args[1:])
+	case "start":
+		return cmdDebugStart(args[1:])
+	case "incidents":
+		return cmdDebugIncidents(args[1:])
 	case "rollout":
 		return cmdDebugRollout(args[1:])
 	case "regressions":
@@ -148,6 +190,16 @@ func cmdDebug(args []string) int {
 		return cmdDebugCompare(args[1:])
 	case "bundle":
 		return cmdDebugBundle(args[1:])
+	case "verify":
+		return cmdDebugVerify(args[1:])
+	case "continue":
+		return cmdDebugContinue(args[1:])
+	case "investigate":
+		return cmdDebugInvestigate(args[1:])
+	case "handoff":
+		return cmdDebugHandoff(args[1:])
+	case "evidence":
+		return cmdDebugEvidence(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown debug subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "debug", nestedCliCommand("debug"), args[0])
@@ -1039,8 +1091,11 @@ func renderDebugRequestEvidence(w io.Writer, resp api.DebugRequestEvidenceRespon
 	r := resp.Request
 	_, _ = fmt.Fprintf(w, "%s · HTTP %d · %d ms\n", requestLine(r.Method, r.Route), r.Status, r.LatencyMS)
 	_, _ = fmt.Fprintf(w, "telemetry row %s", r.ID)
+	if r.RequestID != "" {
+		_, _ = fmt.Fprintf(w, " · public request %s", compactInspectFailureText(r.RequestID))
+	}
 	if r.TraceID != nil && *r.TraceID != "" {
-		_, _ = fmt.Fprintf(w, " · public request %s", *r.TraceID)
+		_, _ = fmt.Fprintf(w, " · trace %s", *r.TraceID)
 	}
 	if r.DeploymentID != "" {
 		_, _ = fmt.Fprintf(w, " · deployment %s", r.DeploymentID)
@@ -1068,6 +1123,12 @@ func renderDebugRequestEvidence(w io.Writer, resp api.DebugRequestEvidenceRespon
 			_, _ = fmt.Fprintf(w, " · error %s", r.Guest.ErrorClass)
 		}
 		_, _ = fmt.Fprintln(w)
+	}
+	if r.Status >= 500 && r.Status < 600 && resp.Explanation.Status != "regression_detected" &&
+		!slices.ContainsFunc(resp.Explanation.Findings, func(finding api.DebugEvidenceFinding) bool {
+			return finding.Code != "request_failure" && finding.Code != "evidence_gap"
+		}) {
+		_, _ = fmt.Fprintln(w, "The recorded evidence does not establish why this request failed.")
 	}
 	renderDebugRequestExplanation(w, resp.Explanation)
 

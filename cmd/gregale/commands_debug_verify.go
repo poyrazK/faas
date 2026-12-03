@@ -1,0 +1,958 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/mcpmanagement"
+)
+
+const debugVerifyBundleMaxBytes = 512 << 10
+const debugVerifyPollInterval = 30 * time.Second
+const debugVerifyFollowUpHelp = "record verification as progress on an open follow-up in --incident-dir"
+const debugVerifyUsage = "usage: gregale debug verify --from PATH [--after RFC3339 | --rollback-operation UUID] [--startup-group warm|cold-start] [--wait DURATION] [--output PATH]\n" +
+	"       gregale debug verify --from PATH --resume REPORT [--wait DURATION] [--output PATH]\n" +
+	"       gregale debug verify --incident-dir DIR [--resume-latest] [--wait DURATION] [--save-on-failure] [--for-follow-up NOTE_ID]\n" +
+	"       gregale debug verify --report PATH [--against PATH]\n" +
+	"       gregale debug verify (--incident-dir DIR | --archive PATH) --verification-sha256 SHA256 [--against-sha256 SHA256]"
+
+func cmdDebugVerify(args []string) int {
+	fs := newFlagSet("debug verify", flag.ContinueOnError)
+	from := fs.String("from", "", "scoped incident bundle JSON file")
+	directory := fs.String("incident-dir", "", "verify the saved bundle and append a report in this directory")
+	resumeLatest := fs.Bool("resume-latest", false, "resume the latest inconclusive report in --incident-dir")
+	reportPath := fs.String("report", "", "review a verification report JSON file offline")
+	against := fs.String("against", "", "compare --report with another saved verification report")
+	archive := fs.String("archive", "", "review or compare saved checks in an exported incident archive")
+	verificationSHA := fs.String("verification-sha256", "", "SHA-256 of the saved check to review")
+	againstSHA := fs.String("against-sha256", "", "SHA-256 of the previous saved check to compare")
+	resume := fs.String("resume", "", "resume an inconclusive report with the original --from bundle")
+	after := fs.String("after", "", "RFC3339 time when the change finished")
+	rollbackOperation := fs.String("rollback-operation", "", "exact rollback operation UUID")
+	startupGroup := fs.String("startup-group", "", "latency verification target (warm or cold-start)")
+	wait := fs.Duration("wait", 0, "maximum time to wait for rollout or rollback completion and post-change evidence (for example 10m)")
+	output := fs.String("output", "", "save the final verification result to a new private JSON file")
+	saveOnFailure := fs.Bool("save-on-failure", false, "collect and save evidence after a failed replacement check in --incident-dir")
+	forFollowUp := fs.String("for-follow-up", "", debugVerifyFollowUpHelp)
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	var liveFlag, resumeOverride string
+	var reportSet, againstSet, resumeSet bool
+	var verificationSHASet, againstSHASet, archiveSet, directorySet, followUpSet bool
+	var savedReviewConflict string
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "archive":
+			archiveSet = true
+			return
+		case "verification-sha256":
+			verificationSHASet = true
+			return
+		case "against-sha256":
+			againstSHASet = true
+			return
+		case "report":
+			reportSet = true
+		case "against":
+			againstSet = true
+		default:
+			if liveFlag == "" {
+				liveFlag = f.Name
+			}
+			switch f.Name {
+			case "incident-dir":
+				directorySet = true
+			case "for-follow-up":
+				followUpSet = true
+			case "resume":
+				resumeSet = true
+			case "after", "rollback-operation", "startup-group":
+				resumeOverride = f.Name
+			}
+		}
+		if f.Name != "incident-dir" && savedReviewConflict == "" {
+			savedReviewConflict = f.Name
+		}
+	})
+	if fs.NArg() != 0 {
+		PrintUsage(os.Stderr, debugVerifyUsage, debugCmdDocsTopic)
+		return 1
+	}
+	if verificationSHASet || againstSHASet || archiveSet {
+		if savedReviewConflict != "" {
+			return printErr("Invalid saved verification options", fmt.Errorf("verification by SHA-256 cannot be used with --%s", savedReviewConflict))
+		}
+		if archiveSet == directorySet || (archiveSet && *archive == "") || (directorySet && *directory == "") {
+			return printErr("Invalid saved verification options", errors.New("choose one of --incident-dir DIR and --archive PATH"))
+		}
+		return cmdDebugVerifySaved(*directory, *archive, *verificationSHA, *againstSHA, againstSHASet)
+	}
+	if againstSet && (*reportPath == "" || *against == "") {
+		return printErr("Invalid report options", errors.New("--against PATH requires --report PATH"))
+	}
+	if reportSet {
+		if *reportPath == "" {
+			return printErr("Invalid report options", errors.New("--report requires a verification report path"))
+		}
+		if liveFlag != "" {
+			return printErr("Invalid report options", fmt.Errorf("--report cannot be used with --%s", liveFlag))
+		}
+		report, err := readDebugVerificationReport(*reportPath)
+		if err != nil {
+			return printErr("Could not read verification report", err)
+		}
+		if againstSet {
+			earlier, err := readDebugVerificationReport(*against)
+			if err != nil {
+				return printErr("Could not read --against verification report", err)
+			}
+			return renderDebugVerificationComparison(compareDebugVerificationReports(earlier, report))
+		}
+		return renderDebugVerifyResult(report, true)
+	}
+	if err := validateSelectedProfile(); err != nil {
+		return printErr("Invalid connection profile", err)
+	}
+	if code, stop := connectionPreflight("debug"); stop {
+		return code
+	}
+	if *resumeLatest && (*directory == "" || resumeSet) {
+		return printErr("Invalid resume options", errors.New("use --resume-latest with --incident-dir and omit --resume"))
+	}
+	if followUpSet && *directory == "" {
+		return printErr("Invalid verification options", errors.New("--for-follow-up requires --incident-dir"))
+	}
+	if *from == "" && *directory == "" {
+		PrintUsage(os.Stderr, debugVerifyUsage, debugCmdDocsTopic)
+		return 1
+	}
+	if *directory != "" && (*from != "" || *output != "") {
+		return printErr("Invalid verification options", errors.New("use --incident-dir or select files with --from and --output"))
+	}
+	if *saveOnFailure && *directory == "" {
+		return printErr("Invalid verification options", errors.New("--save-on-failure requires --incident-dir"))
+	}
+	if *wait < 0 {
+		return printErr("Invalid wait duration", errors.New("--wait must be zero or a positive duration"))
+	}
+	if resumeSet && *resume == "" {
+		return printErr("Invalid resume options", errors.New("--resume requires a verification report path"))
+	}
+	if (resumeSet || *resumeLatest) && resumeOverride != "" {
+		return printErr("Invalid resume options", fmt.Errorf("resume reads the original check options from the report. Omit --%s", resumeOverride))
+	}
+	if *after != "" && *rollbackOperation != "" {
+		return printErr("Invalid change source", errors.New("--after and --rollback-operation are mutually exclusive"))
+	}
+	if *output != "" {
+		if _, err := os.Lstat(*output); err == nil {
+			return printErr("Could not save verification report", fmt.Errorf("%q already exists; choose a new output path", *output))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return printErr("Could not check verification report destination", err)
+		}
+	}
+	var dir *debugIncidentDirectory
+	if *directory != "" {
+		opened, err := openDebugIncidentDirectory(*directory, false)
+		if err != nil {
+			return printErr("Could not open incident directory", err)
+		}
+		dir = opened
+		defer func() { _ = dir.root.Close() }()
+	}
+	input := debugVerificationInput{
+		from: *from, output: *output, resume: *resume, resumeLatest: *resumeLatest, wait: *wait,
+		saveOnFailure: *saveOnFailure,
+		options: mcpmanagement.RecoveryVerificationOptions{
+			After: *after, RollbackOperationID: *rollbackOperation, StartupGroup: *startupGroup,
+		},
+	}
+	if followUpSet {
+		target, err := dir.selectVerificationFollowUp(*forFollowUp)
+		if err != nil {
+			return printErr("Could not select the verification follow-up", err)
+		}
+		input.followUp = target
+	}
+	return verifyDebugIncident(dir, input, renderDebugVerifyResult)
+}
+
+type debugVerificationFollowUpTarget struct {
+	noteID         string
+	incidentSHA256 string
+}
+
+func (d *debugIncidentDirectory) selectVerificationFollowUp(value string) (*debugVerificationFollowUpTarget, error) {
+	noteID, err := normalizeDebugIncidentSHA256(value, "--for-follow-up")
+	if err != nil {
+		return nil, err
+	}
+	original, err := d.readBundleReview(debugIncidentBundleName)
+	if err != nil {
+		return nil, err
+	}
+	names, err := d.artifactNames(debugIncidentNotePrefix)
+	if err != nil {
+		return nil, err
+	}
+	notes, err := readDebugIncidentNotes(original, names, d.readEvidence)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(openDebugFollowUps(notes), func(note debugHandoffNote) bool { return note.NoteID == noteID }) {
+		return nil, fmt.Errorf("no open follow-up with ID %s in this incident", noteID)
+	}
+	return &debugVerificationFollowUpTarget{noteID: noteID, incidentSHA256: original.incidentDigest}, nil
+}
+
+type debugVerificationInput struct {
+	from          string
+	output        string
+	resume        string
+	resumeLatest  bool
+	wait          time.Duration
+	saveOnFailure bool
+	followUp      *debugVerificationFollowUpTarget
+	options       mcpmanagement.RecoveryVerificationOptions
+	replacementOf string
+	beforeCheck   debugIncidentContinuationCheck
+}
+
+func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInput, render func(debugVerificationReport, bool) int) int {
+	from, output, wait := input.from, input.output, input.wait
+	resumeSet := input.resume != "" || input.resumeLatest
+	var file *os.File
+	var err error
+	if dir != nil {
+		name, selectErr := dir.verificationBundleName()
+		if selectErr != nil {
+			return printErr("Could not select the incident baseline", selectErr)
+		}
+		from = filepath.Join(dir.path, name)
+		file, err = dir.openFile(name)
+	} else {
+		file, err = os.Open(from)
+	}
+	if err != nil {
+		return printErr("Could not open incident bundle", err)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, debugVerifyBundleMaxBytes+1))
+	_ = file.Close()
+	if err != nil {
+		return printErr("Could not read incident bundle", err)
+	}
+	if len(data) > debugVerifyBundleMaxBytes {
+		return printErr("Incident bundle is too large", errors.New("use a scoped debug bundle of at most 512 KiB"))
+	}
+	digest := debugVerificationIncidentDigest(data)
+	options := input.options
+	replacementOf := input.replacementOf
+	var previous debugVerificationReport
+	var retryAt *time.Time
+	retryReport := input.resume
+	if output != "" {
+		retryReport = output
+	}
+	if resumeSet {
+		if input.resumeLatest {
+			previous, err = dir.latestReport(digest)
+		} else {
+			previous, err = readDebugVerificationReport(input.resume)
+		}
+		if err != nil {
+			return printErr("Could not read resume report", err)
+		}
+		options, err = previous.resumeOptions(digest)
+		if err != nil {
+			return printErr("Could not resume recovery verification", err)
+		}
+		if target := previous.verificationTarget(); options.ExpectedRollout != nil && target != nil &&
+			target.DeploymentID == options.ExpectedRollout.DeploymentID {
+			replacementOf = target.ReplacementOf
+		}
+		previous.IncidentSHA256 = digest
+		retryAt = previous.RetryAt
+	}
+	retryCommand := func() string {
+		if dir != nil {
+			command := deployRecoveryCLI() + " debug verify --incident-dir " + recoveryArgument(dir.path) + " --resume-latest"
+			if wait > 0 {
+				command += " --wait " + recoveryArgument(wait.String())
+			}
+			if input.saveOnFailure {
+				command += " --save-on-failure"
+			}
+			if input.followUp != nil {
+				command += " --for-follow-up " + input.followUp.noteID
+			}
+			return command
+		}
+		return debugVerificationResumeCommand(from, retryReport, wait)
+	}
+	signalCtx := context.Background()
+	if wait > 0 || input.saveOnFailure {
+		var stop context.CancelFunc
+		signalCtx, stop = signal.NotifyContext(signalCtx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+	}
+	var client *api.Client
+	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool) int {
+		if out == nil && resumeSet && previous.Reason != debugVerifyWaitExpired {
+			previous.WaitTimedOut = timedOut
+			return finishDebugVerificationReport(previous, dir, output, retryCommand(), true, nil, nil, render)
+		}
+		report := newDebugVerificationReport(out, timedOut, options.StartupGroup)
+		report.IncidentSHA256 = digest
+		if rollout := options.ExpectedRollout; rollout != nil {
+			report.VerificationTarget = &debugVerificationTarget{DeploymentID: rollout.DeploymentID, ReplacementOf: replacementOf}
+		}
+		if report.Verdict == "inconclusive" {
+			report.Resume = newDebugVerificationResume(digest, options, out)
+		}
+		next := debugVerificationNextCommand(out, from, options, wait)
+		if (resumeSet || dir != nil) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery" {
+			next = retryCommand()
+		}
+		if ((dir != nil || output != "") && report.shouldResumeRollout()) ||
+			(dir != nil && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
+			next = retryCommand()
+		}
+		if dir != nil {
+			if replacement := debugIncidentReplacementAction(dir.path, report.Reason, report.replacement(), wait); replacement.Command != "" {
+				next = replacement.Command
+			}
+		}
+		var afterSave func(string) *debugVerificationEvidenceCollection
+		if input.saveOnFailure && dir != nil && report.failedReplacementDiff("gregale") != nil {
+			afterSave = func(path string) *debugVerificationEvidenceCollection {
+				return dir.collectFailedVerificationEvidence(signalCtx, client, data, from, filepath.Base(path))
+			}
+		}
+		return finishDebugVerificationReport(report, dir, output, next, false, input.followUp, afterSave, render)
+	}
+	ctx := signalCtx
+	var progress io.Writer = osStderr
+	if jsonOutput {
+		progress = io.Discard
+	}
+	var retryErr error
+	if wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(signalCtx, wait)
+		defer cancel()
+		retryErr = waitForDebugRetry(ctx, retryAt, progress)
+	}
+	if input.beforeCheck != nil {
+		if code, stop := input.beforeCheck(digest, previous.artifactFingerprint); stop {
+			return code
+		}
+	}
+	if retryErr != nil {
+		if errors.Is(retryErr, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return finish(nil, true)
+		}
+		return printErr("Could not verify recovery", retryErr)
+	}
+	if wait == 0 && retryAt != nil && retryAt.After(time.Now()) {
+		if !jsonOutput {
+			_, _ = fmt.Fprintf(osStderr, "Next eligible check at %s. Use --wait to wait for it.\n", retryAt.Format(time.RFC3339Nano))
+		}
+		next := ""
+		if previous.shouldResumeRollout() {
+			next = retryCommand()
+		}
+		return finishDebugVerificationReport(previous, dir, output, next, true, nil, nil, render)
+	}
+	client, err = authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	check := func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+		readCtx, cancel := context.WithTimeout(ctx, api.DefaultClientTimeout)
+		defer cancel()
+		out, err := mcpmanagement.VerifyIncidentRecoveryWithOptions(readCtx, client, data, options)
+		if err == nil && ctx.Err() == nil {
+			if rollout := out.RolloutForResume(); rollout != nil {
+				options.ExpectedRollout = rollout
+			}
+		}
+		return out, err
+	}
+	if wait == 0 {
+		out, err := check(ctx)
+		if err != nil {
+			return printErr("Could not verify recovery", err)
+		}
+		return finish(&out, false)
+	}
+	out, err := waitDebugVerification(ctx, check, debugVerifyPollInterval, progress)
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return finish(out, true)
+	}
+	if err != nil {
+		return printErr("Could not verify recovery", err)
+	}
+	return finish(out, false)
+}
+
+func waitDebugVerification(ctx context.Context, check func(context.Context) (mcpmanagement.RecoveryVerification, error), interval time.Duration, progress io.Writer) (*mcpmanagement.RecoveryVerification, error) {
+	var latest *mcpmanagement.RecoveryVerification
+	var previous string
+	for ctx.Err() == nil {
+		out, err := check(ctx)
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil {
+			return latest, err
+		}
+		latest = &out
+		if !debugVerificationCanWait(out) {
+			return latest, nil
+		}
+		message := "Waiting — " + out.Summary
+		if traffic := debugVerificationTraffic(out); traffic != "" {
+			message += " " + traffic
+		}
+		if extension := debugVerificationExtensionMessage(out.WindowExtension); extension != "" {
+			message += " " + extension
+		}
+		delay := interval
+		if out.RetryAt != nil {
+			if until := time.Until(*out.RetryAt); until > 0 {
+				delay = until
+				message += " Next check at " + out.RetryAt.Format(time.RFC3339) + "."
+			}
+		}
+		if message != previous {
+			if _, err := fmt.Fprintln(progress, message); err != nil {
+				return latest, err
+			}
+			previous = message
+		}
+		if !waitDebugWatch(ctx, delay) {
+			break
+		}
+	}
+	return latest, ctx.Err()
+}
+
+func debugVerificationCanWait(out mcpmanagement.RecoveryVerification) bool {
+	if out.Verdict != "inconclusive" {
+		return false
+	}
+	switch out.Reason {
+	case "rollout_pending", "rollback_pending", "rollback_operation_unavailable",
+		"post_change_window_pending", "insufficient_traffic", "insufficient_error_samples",
+		"stale_health", "stale_request_evidence", "health_unavailable",
+		"request_evidence_unavailable", "incomplete_request_coverage",
+		"route_telemetry_incomplete", "route_attribution_incomplete":
+		return true
+	case "split_traffic":
+		return out.Latency != nil
+	case "change_time_unavailable":
+		return out.RolloutForResume() != nil
+	default:
+		return false
+	}
+}
+
+func renderDebugVerifyResult(report debugVerificationReport, offline bool) int {
+	report.RolloutReplacement = report.replacement()
+	if report.NextCommand == "" {
+		report.NextCommand = debugVerificationRolloutCommand(report.Reason, report.ChangeDetection)
+	}
+	if jsonOutput {
+		if code := jsonOut(writeJSON(report.document())); code != 0 {
+			return code
+		}
+	} else {
+		var rendered strings.Builder
+		w := osStdout
+		if offline {
+			w = &rendered
+			_, _ = fmt.Fprintf(w, "Checked at %s\n", report.CheckedAt.Format(time.RFC3339Nano))
+		}
+		if report.Reason == debugVerifyWaitExpired {
+			if report.StartupGroup != "" {
+				_, _ = fmt.Fprintf(w, "%s recovery inconclusive — %s\n", report.StartupGroup, report.Summary)
+			} else {
+				_, _ = fmt.Fprintln(w, "Inconclusive — "+report.Summary)
+			}
+		} else {
+			if report.WaitTimedOut {
+				_, _ = fmt.Fprintln(osStderr, "Verification wait expired. Showing the latest result.")
+			}
+			renderDebugVerification(w, *report.RecoveryVerification, report.NextCommand)
+			if notice := report.EvidenceCollection.savedNotice(); notice != "" {
+				_, _ = fmt.Fprint(w, "  "+notice)
+			}
+		}
+		if offline {
+			_, _ = fmt.Fprint(osStdout, mcpSafeTerminalText(rendered.String()))
+		}
+		if progress := report.FollowUpProgress; progress != nil {
+			if progress.Error != "" {
+				_, _ = fmt.Fprintln(osStderr, mcpSafeTerminalText("Could not record follow-up progress: "+progress.Error))
+			} else {
+				_, _ = fmt.Fprintf(osStdout, "Recorded progress on follow-up %s (result %s).\n", progress.FollowUpNoteID, progress.ResultNoteID)
+			}
+		}
+	}
+	return debugVerificationExitCode(report.Verdict)
+}
+
+func debugVerificationExitCode(verdict string) int {
+	switch verdict {
+	case "recovered":
+		return 0
+	case "still_failing":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func debugVerificationTraffic(out mcpmanagement.RecoveryVerification) string {
+	if out.Traffic == nil {
+		return ""
+	}
+	requests := "requests"
+	if out.StartupGroup != "" {
+		requests = out.StartupGroup + " requests"
+	}
+	if observed := out.Traffic.ObservedRequests; observed != nil {
+		return fmt.Sprintf("Observed %d %s. Recovery needs at least %d in one window.", *observed, requests, out.Traffic.MinimumRequests)
+	}
+	return fmt.Sprintf("Recovery needs at least %d observed %s in one window.", out.Traffic.MinimumRequests, requests)
+}
+
+func debugVerificationExtensionMessage(extension *mcpmanagement.RecoveryWindowExtension) string {
+	if extension == nil {
+		return ""
+	}
+	window := "The wider window"
+	if extension.AttemptedWindowSeconds > 0 {
+		window = fmt.Sprintf("The %d-minute window", extension.AttemptedWindowSeconds/60)
+	}
+	switch extension.StopReason {
+	case mcpmanagement.RecoveryWindowStopChangeBoundary:
+		if extension.NextEligibleAt == nil {
+			return "The next wider window would overlap the change."
+		}
+		return fmt.Sprintf("A %d-minute post-change window first becomes eligible at %s.",
+			extension.NextWindowSeconds/60, extension.NextEligibleAt.Format(time.RFC3339))
+	case mcpmanagement.RecoveryWindowStopTelemetryIncomplete:
+		return window + " has incomplete telemetry coverage."
+	case mcpmanagement.RecoveryWindowStopAttribution:
+		return window + " includes requests with unconfirmed route attribution."
+	case mcpmanagement.RecoveryWindowStopServingPeriod:
+		return window + " has no confirmed serving period."
+	case mcpmanagement.RecoveryWindowStopServingRelease:
+		return window + " has a different serving release."
+	case mcpmanagement.RecoveryWindowStopSplitTraffic:
+		return window + " requires a single serving release."
+	case mcpmanagement.RecoveryWindowStopRetentionLimit:
+		return window + " extends beyond debugger retention."
+	case mcpmanagement.RecoveryWindowStopLongerWindowMissing:
+		return fmt.Sprintf("The API returned five minutes for the %d-minute request.", extension.AttemptedWindowSeconds/60)
+	case mcpmanagement.RecoveryWindowStopEvidenceMismatch:
+		return window + " could not be matched to this verification."
+	case mcpmanagement.RecoveryWindowStopInconsistentCounts:
+		return window + " returned counts inconsistent with the shorter window."
+	case mcpmanagement.RecoveryWindowStopLimit:
+		return fmt.Sprintf("Reached the %d-minute limit with sparse traffic.", extension.AttemptedWindowSeconds/60)
+	default:
+		return window + " could not be read."
+	}
+}
+
+func renderDebugVerification(w io.Writer, out mcpmanagement.RecoveryVerification, nextCommand string) {
+	verdict := strings.ReplaceAll(out.Verdict, "_", " ")
+	if out.StartupGroup != "" {
+		verdict = out.StartupGroup + " recovery " + verdict
+	}
+	_, _ = fmt.Fprintf(w, "%s (%s) — %s\n  %s\n", out.App, out.Scope, verdict, out.Summary)
+	if out.Route != nil {
+		_, _ = fmt.Fprintf(w, "  Route    %s %s\n", out.Route.Method, out.Route.Path)
+	}
+	if rollback := out.RollbackOperation; rollback != nil {
+		_, _ = fmt.Fprintf(w, "  Rollback %s (%s)\n", rollback.ID, rollback.Status)
+	}
+	if out.Change != nil {
+		_, _ = fmt.Fprintf(w, "  Change   %s (%s)\n", out.Change.At.Format(time.RFC3339Nano), strings.ReplaceAll(out.Change.Basis, "_", " "))
+	}
+	renderDebugChangeDetection(w, out.ChangeDetection, out.Summary)
+	renderDebugRolloutReplacement(w, out.RolloutReplacement)
+	handoff := out.Recovery
+	if out.Latency != nil {
+		renderDebugLatencyVerification(w, out.App, *out.Latency)
+	} else {
+		handoff = renderDebugErrorVerification(w, out)
+	}
+	if window := out.CurrentWindow; window != nil {
+		_, _ = fmt.Fprintf(w, "  Window   %s to %s (%d minutes)\n", window.Start.Format(time.RFC3339),
+			window.End.Format(time.RFC3339), int(window.End.Sub(window.Start)/time.Minute))
+	}
+	if traffic := debugVerificationTraffic(out); traffic != "" {
+		_, _ = fmt.Fprintf(w, "  Traffic  %s\n", traffic)
+	}
+	if extension := debugVerificationExtensionMessage(out.WindowExtension); extension != "" {
+		_, _ = fmt.Fprintf(w, "  Wider window  %s\n", extension)
+	}
+	if out.RetryAt != nil {
+		_, _ = fmt.Fprintf(w, "  Retry    %s\n", out.RetryAt.Format(time.RFC3339))
+	}
+	if out.StartupGroup == "" {
+		inspect := debugRequestHandoffCommand(out.App, handoff)
+		if nextCommand == "" {
+			nextCommand = inspect
+		} else if inspect != "" {
+			_, _ = fmt.Fprintf(w, "  Inspect request  %s\n", inspect)
+		}
+	}
+	if nextCommand != "" {
+		_, _ = fmt.Fprintf(w, "  Next     %s\n", nextCommand)
+	} else if out.Reason == "change_time_unavailable" || out.Reason == "change_precedes_baseline" {
+		_, _ = fmt.Fprintln(w, "  Supply --after with the recorded completion time or --rollback-operation with the exact UUID.")
+	}
+}
+
+func renderDebugRolloutReplacement(w io.Writer, replacement *mcpmanagement.RecoveryRolloutReplacement) {
+	if replacement == nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "  Previous rollout  "+mcpSafeTerminalText(replacement.PreviousDeploymentID))
+	switch ids := replacement.CandidateDeploymentIDs; len(ids) {
+	case 0:
+	case 1:
+		_, _ = fmt.Fprintln(w, "  Replacement candidate  "+mcpSafeTerminalText(ids[0]))
+	default:
+		_, _ = fmt.Fprintln(w, "  Replacement candidates  "+mcpSafeTerminalText(strings.Join(ids, ", ")))
+		_, _ = fmt.Fprintln(w, "  Choose a candidate deployment ID.")
+	}
+}
+
+func renderDebugChangeDetection(w io.Writer, detection *mcpmanagement.RecoveryChangeDetection, summary string) {
+	if detection == nil {
+		return
+	}
+	if detection.Summary != "" && detection.Summary != summary {
+		_, _ = fmt.Fprintln(w, "  Change detection  "+mcpSafeTerminalText(detection.Summary))
+	}
+	if len(detection.ServingDeploymentIDs) != 0 {
+		_, _ = fmt.Fprintln(w, "  Serving deployments  "+mcpSafeTerminalText(strings.Join(detection.ServingDeploymentIDs, ", ")))
+	}
+}
+
+func debugVerificationRolloutCommand(reason string, detection *mcpmanagement.RecoveryChangeDetection) string {
+	switch reason {
+	case "change_time_unavailable", "saved_rollout_unconfirmed", "rollout_pending", "rollout_aborted", "rollout_failed":
+		if id := detection.DeploymentToInspect(); deploymentIDPattern.MatchString(id) {
+			return deployRecoveryCLI() + " release get " + recoveryArgument(id)
+		}
+	}
+	return ""
+}
+
+func debugVerificationNextCommand(out *mcpmanagement.RecoveryVerification, from string, options mcpmanagement.RecoveryVerificationOptions, wait time.Duration) string {
+	if out == nil {
+		return ""
+	}
+	if command := debugVerificationRolloutCommand(out.Reason, out.ChangeDetection); command != "" {
+		return command
+	}
+	if out.Next == nil {
+		return ""
+	}
+	environment := out.Scope
+	if environment == api.DefaultEnvScope {
+		environment = ""
+	}
+	switch out.Next.Tool {
+	case "gregale_verify_incident_recovery":
+		command := deployRecoveryCLI() + " debug verify --from " + recoveryArgument(from)
+		if options.After != "" {
+			command += " --after " + recoveryArgument(options.After)
+		}
+		if options.RollbackOperationID != "" {
+			command += " --rollback-operation " + recoveryArgument(options.RollbackOperationID)
+		}
+		if out.StartupGroup != "" {
+			command += " --startup-group " + recoveryArgument(out.StartupGroup)
+		}
+		if wait > 0 {
+			command += " --wait " + recoveryArgument(wait.String())
+		}
+		return command
+	case "gregale_get_rollback":
+		if op := out.RollbackOperation; op != nil {
+			return deployRecoveryCLI() + " rollback status --operation " + recoveryArgument(op.ID) + " -- " + recoveryArgument(out.App)
+		}
+	case "gregale_get_health":
+		return debugScopedCommand("status", environment) + " -- " + recoveryArgument(out.App)
+	case "gregale_get_scoped_incident_bundle":
+		end, _ := out.Next.Arguments["window_end"].(string)
+		serving, _ := out.Next.Arguments["serving_deployment_ids"].([]string)
+		if out.Route != nil && end != "" && len(serving) == 1 {
+			return captureDebugRouteCommand(out.App, environment, *out.Route, end, serving, out.EnvironmentID, out.StartupGroup)
+		}
+	}
+	return ""
+}
+
+func renderDebugLatencyVerification(w io.Writer, app string, latency mcpmanagement.RecoveryLatencyVerification) {
+	highlightWindow := ""
+	if comparison := latency.RequestComparison; comparison != nil && comparison.Changes != nil {
+		highlightWindow = renderDebugRecoveryTimingChanges(w, app, comparison)
+	}
+	if latency.RouteVerdict != "" {
+		_, _ = fmt.Fprintf(w, "  Route-wide         %s · p95 ≤ %d ms target\n", strings.ReplaceAll(latency.RouteVerdict, "_", " "), latency.TargetP95MS)
+	} else {
+		_, _ = fmt.Fprintf(w, "  Recovery target    p95 ≤ %d ms\n", latency.TargetP95MS)
+	}
+	for _, v := range []struct {
+		label  string
+		window *api.DebugRouteLatencyWindow
+	}{{"Before regression", &latency.Before}, {"Regressed", &latency.Regressed}, {"Current", latency.Current}} {
+		if v.window != nil {
+			_, _ = fmt.Fprintf(w, "  %-18s p95 %d ms · %d requests · window ended %s · release %s\n",
+				v.label, v.window.P95MS, v.window.RequestCount, v.window.WindowEnd.Format(time.RFC3339), v.window.DeploymentID)
+		}
+	}
+	if startup := latency.StartupBreakdown; startup != nil {
+		renderDebugLatencyStartupRecovery(w, app, startup)
+	}
+	if comparison := latency.RequestComparison; comparison != nil {
+		renderDebugRecoveryRequestComparison(w, app, comparison, highlightWindow)
+	}
+	if latency.RouteVerdict != "" {
+		return
+	}
+	if latency.Sample != nil {
+		renderDebugSlowRequest(w, latency.Sample, "  ")
+	} else if latency.SampleStatus == "no_retained_sample" {
+		_, _ = fmt.Fprintln(w, "  No individual slow request was available in the post-change window.")
+	} else if latency.SampleStatus == "unavailable" {
+		_, _ = fmt.Fprintln(w, "  The post-change slow request could not be verified.")
+	}
+}
+
+func renderDebugRecoveryTimingChanges(w io.Writer, app string, comparison *mcpmanagement.RecoveryLatencyRequestComparison) string {
+	changes := comparison.Changes
+	type timing struct {
+		label  string
+		change *mcpmanagement.RecoveryLatencyTimingChange
+	}
+	timings := map[string]timing{
+		"total_latency":   {"request latency", changes.TotalLatency},
+		"startup":         {"startup", changes.Startup},
+		"guest_execution": {"guest execution", changes.GuestExecution},
+		"dependency":      {"matched dependency", nil},
+	}
+	if dep := changes.Dependency; dep != nil {
+		timings["dependency"] = timing{dep.Label + " longest call", &dep.RecoveryLatencyTimingChange}
+	}
+	inspectedWindow := ""
+	if highlight := changes.Highlight; highlight != nil {
+		timing := timings[highlight.Metric]
+		if delta := timing.change; delta != nil {
+			format := "  Sampled %s  %.0f → %.0f ms (%+.0f ms)\n"
+			if highlight.Metric == "dependency" {
+				format = "  Sampled %s  %.2f → %.2f ms (%+.2f ms)\n"
+			}
+			_, _ = fmt.Fprintf(w, format, timing.label, delta.RegressedMS, delta.CurrentMS, delta.DeltaMS)
+			if command := debugRequestHandoffCommand(app, highlight.Inspect); command != "" {
+				label := "post-change request"
+				if highlight.Window == "regressed" {
+					label = "regressed request"
+				}
+				_, _ = fmt.Fprintf(w, "    Inspect %s  %s\n", label, command)
+				inspectedWindow = highlight.Window
+			}
+		}
+	}
+	if len(changes.UnavailableTimings) > 0 {
+		unavailable := make([]string, 0, len(changes.UnavailableTimings))
+		for _, metric := range changes.UnavailableTimings {
+			unavailable = append(unavailable, timings[metric].label)
+		}
+		_, _ = fmt.Fprintf(w, "  Unavailable timing changes  %s\n", strings.Join(unavailable, ", "))
+	}
+	return inspectedWindow
+}
+
+func renderDebugRecoveryRequestComparison(w io.Writer, app string, comparison *mcpmanagement.RecoveryLatencyRequestComparison, inspectedWindow string) {
+	_, _ = fmt.Fprintf(w, "  Retained request timings (%s)\n", comparison.StartupGroup)
+	row := func(label string, cells [3]string) {
+		_, _ = fmt.Fprintf(w, "    %-26s %22s %22s %22s\n", label, cells[0], cells[1], cells[2])
+	}
+	row("Window", [3]string{"Before regression", "Regressed", "Post-change"})
+	windows := [3]mcpmanagement.RecoveryLatencyRequestEvidence{comparison.Before, comparison.Regressed, comparison.Current}
+	var statuses [3]string
+	for i, window := range windows {
+		switch {
+		case window.Sample != nil:
+			statuses[i] = fmt.Sprintf("HTTP %d", window.Sample.HTTPStatus)
+		case window.Status == "not_captured":
+			statuses[i] = "No request saved"
+		case window.Status == "no_retained_sample":
+			statuses[i] = "No retained request"
+		default:
+			statuses[i] = "Unverified request"
+		}
+	}
+	row("Request evidence", statuses)
+	for _, metric := range []struct {
+		label  string
+		format func(*mcpmanagement.RouteLatencyRequest) string
+	}{
+		{"Total latency", func(r *mcpmanagement.RouteLatencyRequest) string { return fmt.Sprintf("%d ms", r.RetainedLatencyMS) }},
+		{"Startup", func(r *mcpmanagement.RouteLatencyRequest) string { return formatDebugRequestTiming(r.StartupMS) }},
+		{"Guest execution", func(r *mcpmanagement.RouteLatencyRequest) string { return formatDebugRequestTiming(r.GuestMS) }},
+		{"Slowest retained dependency", func(r *mcpmanagement.RouteLatencyRequest) string {
+			if r.Dependency == "" {
+				return "unavailable"
+			}
+			return fmt.Sprintf("%s · %.2f ms", r.Dependency, r.DependencyMS)
+		}},
+	} {
+		cells := [3]string{"unavailable", "unavailable", "unavailable"}
+		for i, window := range windows {
+			if window.Sample != nil {
+				cells[i] = metric.format(window.Sample)
+			}
+		}
+		if cells != [3]string{"unavailable", "unavailable", "unavailable"} {
+			row(metric.label, cells)
+		}
+	}
+	for i, action := range [3]struct{ window, label string }{
+		{"before", "baseline request"}, {"regressed", "regressed request"}, {"current", "post-change request"},
+	} {
+		if sample := windows[i].Sample; sample != nil && action.window != inspectedWindow {
+			renderDebugLatencyInspectAction(w, app, action.label, sample)
+		}
+	}
+}
+
+func renderDebugLatencyStartupRecovery(w io.Writer, app string, startup *mcpmanagement.RecoveryLatencyStartupBreakdown) {
+	row := func(label, before, regressed, current string) {
+		_, _ = fmt.Fprintf(w, "  %-18s %-35s %-35s %s\n", label, before, regressed, current)
+	}
+	row("Startup status", "Before regression", "Regressed", "Post-change")
+	windows := []*mcpmanagement.RecoveryLatencyStartupWindow{startup.Before, startup.Regressed, startup.Current}
+	var warm, cold, shares [3]string
+	for i, window := range windows {
+		if window == nil {
+			warm[i], cold[i], shares[i] = "unavailable", "unavailable", "unavailable"
+			continue
+		}
+		warm[i], cold[i] = formatDebugLatencyCohort(window.Warm), formatDebugLatencyCohort(window.ColdStart)
+		shares[i] = "no observed traffic"
+		if window.ColdStartSharePct != nil {
+			shares[i] = fmt.Sprintf("%.1f%%", *window.ColdStartSharePct)
+		}
+	}
+	row("Warm p95", warm[0], warm[1], warm[2])
+	row("Cold-start p95", cold[0], cold[1], cold[2])
+	row("Cold-start share", shares[0], shares[1], shares[2])
+	for _, v := range []struct {
+		label   string
+		verdict mcpmanagement.RecoveryLatencyCohortVerdict
+	}{{"Warm requests", startup.Warm}, {"Cold-start requests", startup.ColdStart}} {
+		status := strings.ReplaceAll(v.verdict.Verdict, "_", " ")
+		if target := v.verdict.TargetP95MS; target != nil {
+			status += fmt.Sprintf(" (p95 target ≤ %d ms)", *target)
+		} else {
+			status = strings.ReplaceAll(v.verdict.Reason, "_", " ")
+		}
+		_, _ = fmt.Fprintf(w, "  %-20s %s\n", v.label, status)
+		switch {
+		case v.verdict.Sample != nil:
+			renderDebugSlowRequest(w, v.verdict.Sample, "    ")
+			if command := debugRequestHandoffCommand(app, v.verdict.Sample.Inspect); command != "" {
+				_, _ = fmt.Fprintf(w, "    Next  %s\n", command)
+			}
+			renderDebugWakeTimeline(w, v.verdict.Wake)
+		case v.verdict.SampleStatus == "no_retained_sample":
+			_, _ = fmt.Fprintln(w, "    No individual slow request was retained for this group.")
+		case v.verdict.SampleStatus == "unavailable":
+			_, _ = fmt.Fprintln(w, "    A slow request could not be verified for this group.")
+		}
+	}
+}
+
+func renderDebugErrorVerification(w io.Writer, out mcpmanagement.RecoveryVerification) *mcpmanagement.Recovery {
+	_, _ = fmt.Fprintf(w, "  Before   %d/%d 5xx (%.2f%%), sampled %s, serving %s\n", out.Baseline.ServerErrors,
+		out.Baseline.RequestCount, *out.Baseline.ErrorRatePct, out.Baseline.MetricsAsOf.Format(time.RFC3339Nano), strings.Join(out.Baseline.ServingDeploymentIDs, ", "))
+	switch c := out.Current; {
+	case c != nil && c.ErrorRatePct != nil:
+		_, _ = fmt.Fprintf(w, "  Latest   %d/%d 5xx (%.2f%%), sampled %s, serving %s\n", c.ServerErrors,
+			c.RequestCount, *c.ErrorRatePct, c.MetricsAsOf.Format(time.RFC3339Nano), strings.Join(c.ServingDeploymentIDs, ", "))
+	case c != nil:
+		_, _ = fmt.Fprintf(w, "  Latest   No requests observed, sampled %s, serving %s\n",
+			c.MetricsAsOf.Format(time.RFC3339Nano), strings.Join(c.ServingDeploymentIDs, ", "))
+	case len(out.ServingDeploymentIDs) > 0:
+		_, _ = fmt.Fprintf(w, "  Serving  %s\n", strings.Join(out.ServingDeploymentIDs, ", "))
+	}
+	if signal := out.FailureSignal; signal != nil {
+		_, _ = fmt.Fprintf(w, "  Original signal  %s\n    Before  %s\n", signal.Label, debugVerificationSignalSample(signal.Before))
+		if after := signal.After; after != nil && after.SampleCount > 0 {
+			_, _ = fmt.Fprintf(w, "    After   %s\n", debugVerificationSignalSample(*after))
+		}
+		_, _ = fmt.Fprintf(w, "    %s\n", signal.Summary)
+		if current := signal.CurrentSignal; current != nil && signal.After != nil {
+			_, _ = fmt.Fprintf(w, "  Current signal   %s in %d of %d sampled failures\n",
+				current.Label, current.RequestCount, signal.After.SampleCount)
+		}
+	}
+	return debugVerificationRequestHandoff(out)
+}
+
+func debugVerificationRequestHandoff(out mcpmanagement.RecoveryVerification) *mcpmanagement.Recovery {
+	if signal := out.FailureSignal; signal != nil {
+		if signal.Representative != nil {
+			return signal.Representative
+		}
+		if current := signal.CurrentSignal; current != nil && signal.After != nil && current.Representative != nil {
+			return current.Representative
+		}
+	}
+	return out.Recovery
+}
+
+func debugVerificationSignalSample(sample mcpmanagement.RecoveryFailureSignalSample) string {
+	count := fmt.Sprintf("%d of %d sampled failures", sample.MatchingCount, sample.SampleCount)
+	if sample.Incomplete {
+		return fmt.Sprintf("%s (%d examined, incomplete evidence)", count, sample.ExaminedCount)
+	}
+	return count
+}
+
+func debugRequestHandoffCommand(app string, recovery *mcpmanagement.Recovery) string {
+	return requestHandoffCommand(deployRecoveryCLI(), app, recovery)
+}
+
+func requestHandoffCommand(cli, app string, recovery *mcpmanagement.Recovery) string {
+	if recovery == nil {
+		return ""
+	}
+	if id, ok := recovery.Arguments["request_id"].(string); ok {
+		return fmt.Sprintf("%s debug requests inspect -- %s %s",
+			cli, recoveryArgument(app), recoveryArgument(id))
+	}
+	return ""
+}

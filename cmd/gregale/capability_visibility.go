@@ -256,10 +256,16 @@ func commandCapabilityPath(args []string) string {
 // localCommands never call the platform. A hidden capability leaves them out
 // of help like its other commands but does not refuse to run them.
 var localCommands = map[string]bool{
-	"data-api integrate": true,
-	"data-api dev":       true,
-	"run tasks validate": true,
-	"run tasks generate": true,
+	"data-api integrate":      true,
+	"data-api dev":            true,
+	"debug handoff":           true,
+	"debug incidents":         true,
+	"debug incidents compare": true,
+	"debug incidents export":  true,
+	"debug incidents import":  true,
+	"debug incidents merge":   true,
+	"run tasks validate":      true,
+	"run tasks generate":      true,
 }
 
 // hiddenCommand reports an invocation whose command is hidden, with its
@@ -271,7 +277,20 @@ func hiddenCommand(args []string, helpRequest bool) (string, bool) {
 	if !helpRequest && localCommands[path] {
 		return path, false
 	}
-	return path, capabilityHiddenForRun(cliPathCapability(path), helpRequest)
+	if !helpRequest && path == "debug investigate" {
+		// The selected lead determines which capability, if any, is needed.
+		return path, false
+	}
+	capability := cliPathCapability(path)
+	if path == "debug bundle" && !helpRequest {
+		// Exact request export retains its debugger gate. Scoped capture and
+		// the shared help entry use app health.
+		_, positional := normalizeDebugFlagArgs(args[2:], debugBundleValueFlags)
+		if len(positional) == 2 {
+			capability = "production-debugger"
+		}
+	}
+	return path, capabilityHiddenForRun(capability, helpRequest)
 }
 
 // capabilityHiddenForRun reports whether capability is hidden for the

@@ -1572,6 +1572,44 @@ func TestGetDeployment_HappyPath(t *testing.T) {
 	}
 }
 
+func TestGetDeployment_FailedCandidateShowsServingRelease(t *testing.T) {
+	e := setup(t, api.PlanPro)
+	ctx := t.Context()
+	stable := mustSeedDeployment(t, e, "failed-candidate")
+	if err := e.store.MarkDeploymentLive(ctx, stable.ID); err != nil {
+		t.Fatal(err)
+	}
+	dark, err := e.store.CreateDeployment(ctx, state.Deployment{
+		AppID: stable.AppID, Kind: state.DeploymentKindImage, Status: state.DeployLive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.SetDeploymentTrafficForTest(dark.ID, 0, true)
+	failed, err := e.store.CreateDeployment(ctx, state.Deployment{
+		AppID: stable.AppID, Kind: state.DeploymentKindImage, Status: state.DeployFailed,
+		StageState: json.RawMessage(`{"current":"","history":[{"name":"dependency_restore","status":"failed"}]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := e.do(t, http.MethodGet, "/v1/deployments/"+failed.ID, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var out api.DeploymentResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	evidence := out.FailureEvidence
+	if evidence == nil || evidence.Stage != "dependency_restore" || evidence.ServingReleases == nil {
+		t.Fatalf("failed deployment evidence: %s", rec.Body)
+	}
+	if serving := *evidence.ServingReleases; len(serving) != 1 || serving[0].DeploymentID != stable.ID || serving[0].TrafficPercent != 100 {
+		t.Fatalf("serving releases = %+v, want only %s at 100%%", serving, stable.ID)
+	}
+}
+
 // TestGetDeployment_UnknownReturns404 covers the not-found branch.
 func TestGetDeployment_UnknownReturns404(t *testing.T) {
 	e := setup(t, api.PlanPro)
