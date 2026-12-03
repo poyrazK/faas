@@ -20105,6 +20105,21 @@
     "kind": "operational"
   },
   {
+    "table": "response_cache_saved_checks",
+    "columns": [
+      "app_id",
+      "checked_at",
+      "created_at",
+      "expected_content_version",
+      "host",
+      "id",
+      "last_run",
+      "path",
+      "rule_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_purge_change_log",
     "columns": [
       "app_id",

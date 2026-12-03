@@ -2,7 +2,9 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"sort"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -57,4 +59,38 @@ func (s *server) gatewayControlURL(ctx context.Context) string {
 	sort.Strings(hosts)
 	next := s.gatewayControlNext.Add(1) - 1
 	return "http://" + hosts[next%uint64(len(hosts))]
+}
+
+// cacheInspectionTargets uses the same active compute roles and gateway
+// registration as the serving roster for cache purge acknowledgements.
+func (s *server) cacheInspectionTargets(ctx context.Context) ([]string, error) {
+	if !s.gatewaydControlFromRegistry {
+		if s.gatewaydControlURL == "" {
+			return nil, nil
+		}
+		return []string{s.gatewaydControlURL}, nil
+	}
+	nodes, err := s.store.ListComputeNodes(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	resolve := daemonMetricsTarget(api.GatewaydPrivateControlPort)
+	var urls []string
+	for _, node := range nodes {
+		role := stringValue(node.Role)
+		if !node.Active || (role != "compute-only" && role != "compute-node") ||
+			strings.TrimSpace(stringValue(node.GatewayTargetURL)) == "" {
+			continue
+		}
+		target, ok := resolve(*node.GatewayTargetURL)
+		if ok {
+			urls = append(urls, "http://"+target)
+		} else {
+			urls = append(urls, "")
+		}
+		if len(urls) > api.TrafficRuntimeObservationMaxNodes {
+			return nil, errors.New("cache inspection gateway roster exceeds limit")
+		}
+	}
+	return urls, nil
 }

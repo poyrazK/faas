@@ -75,6 +75,43 @@ type CacheRefreshReceipt struct {
 	GatewayProgress       *RuntimePolicyComponentStatus `json:"gateway_progress,omitempty"`
 }
 
+// CacheRefreshRecheckRequest selects one exact route from a confirmed receipt.
+type CacheRefreshRecheckRequest struct {
+	Path string `json:"path"`
+}
+
+// CacheRefreshRecheckResult compares the receipt's expected version with the
+// cache metadata observed during this recheck.
+type CacheRefreshRecheckResult struct {
+	ReceiptID              string                         `json:"receipt_id"`
+	Host                   string                         `json:"host"`
+	Path                   string                         `json:"path"`
+	ExpectedContentVersion string                         `json:"expected_content_version"`
+	CheckedAt              time.Time                      `json:"checked_at"`
+	Gateways               []CacheSavedCheckGatewayResult `json:"gateways"`
+}
+
+// CacheRefreshGroupRecheckResult is the observation of a grouped receipt.
+type CacheRefreshGroupRecheckResult struct {
+	ReceiptID              string                           `json:"receipt_id"`
+	Host                   string                           `json:"host"`
+	ExpectedContentVersion string                           `json:"expected_content_version"`
+	CheckedAt              time.Time                        `json:"checked_at"`
+	Routes                 []CacheRefreshRouteRecheckResult `json:"routes"`
+}
+
+// CacheRefreshRouteRecheckResult reports an individual route, including
+// validation failures that leave other routes available to check.
+type CacheRefreshRouteRecheckResult struct {
+	Path     string                         `json:"path"`
+	Gateways []CacheSavedCheckGatewayResult `json:"gateways,omitempty"`
+	Detail   string                         `json:"detail,omitempty"`
+}
+
+// CacheRefreshGatewayDiscoveryDetail identifies a gateway discovery failure
+// in the grouped recheck's route detail.
+const CacheRefreshGatewayDiscoveryDetail = "Gregale could not discover the serving gateways. Try again."
+
 type CacheRefreshUndo struct {
 	ReleaseID   string    `json:"release_id"`
 	PublishedAt time.Time `json:"published_at"`
@@ -129,6 +166,29 @@ type CacheWakeRefillWindow struct {
 	EligibleGETs    int64     `json:"eligible_gets"`
 	Wakes           int64     `json:"wakes"`
 	ExtraOriginGETs int64     `json:"extra_origin_gets"`
+}
+
+// CacheRefreshImpact is the observed wake activity around a recorded change
+// to a cache rule's refresh mode.
+type CacheRefreshImpact struct {
+	State  string                    `json:"state"`
+	Change *CacheRefreshImpactChange `json:"change,omitempty"`
+	Before *CacheRefreshImpactWindow `json:"before,omitempty"`
+	After  *CacheRefreshImpactWindow `json:"after,omitempty"`
+}
+
+type CacheRefreshImpactChange struct {
+	ChangedAt           time.Time `json:"changed_at"`
+	BeforeOnlyWhenAwake bool      `json:"before_only_when_awake"`
+	AfterOnlyWhenAwake  bool      `json:"after_only_when_awake"`
+}
+
+type CacheRefreshImpactWindow struct {
+	From         time.Time `json:"from"`
+	Until        time.Time `json:"until"`
+	EligibleGETs int64     `json:"eligible_gets"`
+	RefreshWakes int64     `json:"refresh_wakes"`
+	RequestWakes int64     `json:"request_wakes"`
 }
 
 const (
@@ -190,6 +250,20 @@ func (c *Client) GetCacheRefresh(ctx context.Context, slug, id, receiptID string
 	}
 	var out CacheRefreshReceipt
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// RecheckCacheRefresh inspects cache metadata for one route on a confirmed receipt.
+func (c *Client) RecheckCacheRefresh(ctx context.Context, slug, id, receiptID string, req CacheRefreshRecheckRequest) (CacheRefreshRecheckResult, error) {
+	var out CacheRefreshRecheckResult
+	path := cacheRefreshPath(slug, id) + "/" + url.PathEscape(receiptID) + "/recheck"
+	return out, c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, req, &out)
+}
+
+// RecheckAllCacheRefreshRoutes inspects all routes on a confirmed grouped receipt.
+func (c *Client) RecheckAllCacheRefreshRoutes(ctx context.Context, slug, id, receiptID string) (CacheRefreshGroupRecheckResult, error) {
+	var out CacheRefreshGroupRecheckResult
+	path := cacheRefreshPath(slug, id) + "/" + url.PathEscape(receiptID) + "/recheck-all"
+	return out, c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, nil, &out)
 }
 
 func cacheRefreshPath(slug, id string) string {

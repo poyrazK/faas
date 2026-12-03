@@ -5,8 +5,18 @@
 import type { CacheCheckRequest } from '../models/CacheCheckRequest.js';
 import type { CacheCheckResult } from '../models/CacheCheckResult.js';
 import type { CacheDeployPlan } from '../models/CacheDeployPlan.js';
+import type { CacheInspectRequest } from '../models/CacheInspectRequest.js';
+import type { CacheInspectResult } from '../models/CacheInspectResult.js';
+import type { CacheRefreshGroupRecheckResult } from '../models/CacheRefreshGroupRecheckResult.js';
 import type { CacheRefreshReceipt } from '../models/CacheRefreshReceipt.js';
+import type { CacheRefreshRecheckRequest } from '../models/CacheRefreshRecheckRequest.js';
+import type { CacheRefreshRecheckResult } from '../models/CacheRefreshRecheckResult.js';
 import type { CacheRefreshRequest } from '../models/CacheRefreshRequest.js';
+import type { CacheRefreshSaveCheckRequest } from '../models/CacheRefreshSaveCheckRequest.js';
+import type { CacheRefreshSaveCheckResult } from '../models/CacheRefreshSaveCheckResult.js';
+import type { CacheSavedCheck } from '../models/CacheSavedCheck.js';
+import type { CacheSavedCheckRequest } from '../models/CacheSavedCheckRequest.js';
+import type { CacheSavedCheckVersionRequest } from '../models/CacheSavedCheckVersionRequest.js';
 import type { CacheStagingProgress } from '../models/CacheStagingProgress.js';
 import type { CacheWakeRefillPause } from '../models/CacheWakeRefillPause.js';
 import type { CreateEdgeRuleListRequest } from '../models/CreateEdgeRuleListRequest.js';
@@ -533,6 +543,271 @@ export class EdgeRulesService {
         `,
         502: `The gateway request failed.`,
         503: `Live checks are unavailable on this installation.`,
+      },
+    });
+  }
+  /**
+   * Inspect the anonymous GET cache entry without waking the app.
+   * Reports metadata for one production URL on one gateway. It neither sends a request to the app nor fills or refreshes the cache.
+   * @returns CacheInspectResult Cache entry state and metadata, or the reason it could not be checked.
+   * @throws ApiError
+   */
+  public static inspectEdgeRuleCache({
+    slug,
+    id,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody: CacheInspectRequest,
+  }): CancelablePromise<CacheInspectResult> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/edge-rules/{id}/cache-inspect',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List the app's saved cache checks.
+   * @returns CacheSavedCheck Saved URLs and their latest recorded run.
+   * @throws ApiError
+   */
+  public static listCacheSavedChecks({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<Array<CacheSavedCheck>> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/cache-saved-checks',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Save a public GET cache inspection.
+   * An app can save up to ten checks. Saving the same rule and URL returns the existing check.
+   * @returns CacheSavedCheck The saved check.
+   * @throws ApiError
+   */
+  public static createCacheSavedCheck({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CacheSavedCheckRequest,
+  }): CancelablePromise<CacheSavedCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/cache-saved-checks',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Rerun a saved URL inspection while the app stays parked.
+   * Revalidates the hostname and rule, reads cache metadata, and records the latest observation. Set all_gateways to inspect the serving gateway roster.
+   * @returns CacheSavedCheck The saved check with its latest result.
+   * @throws ApiError
+   */
+  public static runCacheSavedCheck({
+    slug,
+    checkId,
+    allGateways = false,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    checkId: string,
+    /**
+     * Inspect the URL across serving gateways.
+     */
+    allGateways?: boolean,
+  }): CancelablePromise<CacheSavedCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/cache-saved-checks/{check_id}/run',
+      path: {
+        'slug': slug,
+        'check_id': checkId,
+      },
+      query: {
+        'all_gateways': allGateways,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Set the expected content version for a saved cache check.
+   * @returns CacheSavedCheck The saved check and its current expected content version.
+   * @throws ApiError
+   */
+  public static setCacheSavedCheckVersion({
+    slug,
+    checkId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    checkId: string,
+    requestBody: CacheSavedCheckVersionRequest,
+  }): CancelablePromise<CacheSavedCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/apps/{slug}/cache-saved-checks/{check_id}',
+      path: {
+        'slug': slug,
+        'check_id': checkId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Remove a saved cache check.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteCacheSavedCheck({
+    slug,
+    checkId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    checkId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/cache-saved-checks/{check_id}',
+      path: {
+        'slug': slug,
+        'check_id': checkId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
       },
     });
   }
@@ -1130,6 +1405,166 @@ export class EdgeRulesService {
     });
   }
   /**
+   * Recheck the cached version of one route from a confirmed publish.
+   * Inspects metadata across serving gateways using the receipt's public production hostname and verified version. The check leaves the app parked and the cache untouched.
+   * @returns CacheRefreshRecheckResult The receipt's expected version and gateway observations.
+   * @throws ApiError
+   */
+  public static recheckCacheRefresh({
+    slug,
+    id,
+    receiptId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    receiptId: string,
+    requestBody: CacheRefreshRecheckRequest,
+  }): CancelablePromise<CacheRefreshRecheckResult> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck',
+      path: {
+        'slug': slug,
+        'id': id,
+        'receipt_id': receiptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The receipt lacks a confirmed, verified publish.`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Recheck every route from a confirmed grouped publish.
+   * Inspects cache metadata against one serving-gateway roster and returns results or errors for each route. The check leaves the app parked and the cache untouched.
+   * @returns CacheRefreshGroupRecheckResult The verified version and current observations for the receipt's routes.
+   * @throws ApiError
+   */
+  public static recheckAllCacheRefreshRoutes({
+    slug,
+    id,
+    receiptId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    receiptId: string,
+  }): CancelablePromise<CacheRefreshGroupRecheckResult> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck-all',
+      path: {
+        'slug': slug,
+        'id': id,
+        'receipt_id': receiptId,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        402: `The account plan does not include declarative response caching.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The receipt lacks a confirmed, verified publish.`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Save one confirmed publish route as a cache check.
+   * Uses the receipt's hostname, route, rule, and verified version. A different saved version requires confirmation of the check ID and version returned by the previous attempt.
+   * @returns CacheRefreshSaveCheckResult The saved check or the existing check whose version needs confirmation.
+   * @throws ApiError
+   */
+  public static saveCacheRefreshCheck({
+    slug,
+    id,
+    receiptId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    receiptId: string,
+    requestBody: CacheRefreshSaveCheckRequest,
+  }): CancelablePromise<CacheRefreshSaveCheckResult> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/save-check',
+      path: {
+        'slug': slug,
+        'id': id,
+        'receipt_id': receiptId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        402: `The account plan does not include declarative response caching.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The receipt lacks a confirmed version or the app has reached its saved check limit.`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * Fetch one edge rule by id.
    * @returns EdgeRuleResponse The edge rule.
    * @throws ApiError
@@ -1539,6 +1974,7 @@ export class EdgeRulesService {
     window = '24h',
     series = false,
     cacheActivity = false,
+    cacheRefreshImpactRuleId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -1556,6 +1992,10 @@ export class EdgeRulesService {
      * Include observed gateway cache activity by owned cache rule.
      */
     cacheActivity?: boolean,
+    /**
+     * Compare background and request-triggered wakes for this cache rule around its latest recorded refresh mode switch.
+     */
+    cacheRefreshImpactRuleId?: string,
   }): CancelablePromise<EdgeRuleStatsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1567,6 +2007,7 @@ export class EdgeRulesService {
         'window': window,
         'series': series,
         'cache_activity': cacheActivity,
+        'cache_refresh_impact_rule_id': cacheRefreshImpactRuleId,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

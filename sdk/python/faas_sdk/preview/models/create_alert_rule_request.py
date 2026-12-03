@@ -76,10 +76,8 @@ class CreateAlertRuleRequest:
     """Event subscription id in the create alert rule request: immutable subscription selector. Required only for
     event consumer metrics; webhook action and windows up to 24h are required."""
     edge_rule_id: UUID | Unset = UNSET
-    """Edge rule to count for edge_rule_hits (enforced matches), edge_rule_log_hits (log-mode matches) or
-    edge_rule_activity (matches in either mode, so the alert survives a switch from log mode to enforce); omit to
-    count every rule of the app. Immutable. Edge-rule metrics are webhook-only and take window_spec 1h, 6h, 24h or
-    7d (hourly hit buckets, kept 14 days)."""
+    """Edge rule selector. Required for cache_refresh_wakes and must reference a cache rule on the app. Edge-rule
+    hit metrics may omit it to count all app rules."""
     post_deploy_rollback_window_seconds: int | Unset = UNSET
     """Enable completed-release rollback for this many seconds after cutover; 0 disables it. Requires
     action=rollback. Only deployment-specific error_rate_pct or boot_failures breaches with gt or gte comparisons

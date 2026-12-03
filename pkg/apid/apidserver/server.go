@@ -4434,7 +4434,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/edge-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.edgeRules.ListEdgeRulesForApp))))
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.edgeRules.CreateEdgeRule)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.checkEdgeRuleCache)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-inspect", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.inspectEdgeRuleCache))))
+	mux.HandleFunc("GET /v1/apps/{slug}/cache-saved-checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listCacheSavedChecks))))
+	mux.HandleFunc("POST /v1/apps/{slug}/cache-saved-checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createCacheSavedCheck)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/cache-saved-checks/{check_id}/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.runCacheSavedCheck))))
+	mux.HandleFunc("PATCH /v1/apps/{slug}/cache-saved-checks/{check_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setCacheSavedCheckVersion))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/cache-saved-checks/{check_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteCacheSavedCheck))))
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createCacheRefresh)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.recheckCacheRefresh))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck-all", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.recheckAllCacheRefreshRoutes))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/save-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveCacheRefreshCheck))))
 	mux.HandleFunc("GET /v1/apps/{slug}/cache-refresh-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getCacheDeployPlan))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/cache-refresh-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setCacheDeployPlan))))
 	mux.HandleFunc("PATCH /v1/apps/{slug}/cache-refresh-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setCacheWakeRefillPause))))
@@ -4468,7 +4477,7 @@ func (s *server) handler() http.Handler {
 				return
 			}
 			allow = "GET, HEAD, POST"
-		case resource == "cache-check":
+		case resource == "cache-check" || resource == "cache-inspect":
 			allow = "POST"
 		default:
 			r.Pattern = ""

@@ -11314,10 +11314,11 @@ type EdgeRuleHitStatsResponse struct {
 
 // EdgeRuleStatsResponse is GET /v1/apps/{slug}/edge-rules/stats.
 type EdgeRuleStatsResponse struct {
-	Window        string                     `json:"window"`
-	Since         time.Time                  `json:"since"`
-	Rules         []EdgeRuleHitStatsResponse `json:"rules"`
-	CacheActivity *EdgeRuleCacheActivity     `json:"cache_activity,omitempty"`
+	Window             string                     `json:"window"`
+	Since              time.Time                  `json:"since"`
+	Rules              []EdgeRuleHitStatsResponse `json:"rules"`
+	CacheActivity      *EdgeRuleCacheActivity     `json:"cache_activity,omitempty"`
+	CacheRefreshImpact *CacheRefreshImpact        `json:"cache_refresh_impact,omitempty"`
 }
 
 // EdgeRuleCacheActivity is gateway telemetry for the exact requested window.
@@ -11331,18 +11332,27 @@ type EdgeRuleCacheActivity struct {
 // EdgeRuleCacheActivityRow counts responses and dispatches separately.
 // Serving stale after an origin failure contributes to both counts.
 type EdgeRuleCacheActivityRow struct {
-	RuleID                   string `json:"rule_id"`
-	EdgeResponses            int64  `json:"edge_responses"`
-	OriginRequests           int64  `json:"origin_requests"`
-	RefreshWakes             int64  `json:"refresh_wakes"`
-	BypassCredentials        int64  `json:"bypass_credentials"`
-	BypassRequest            int64  `json:"bypass_request"`
-	EligibleGETs             int64  `json:"eligible_gets,omitempty"`
-	RouteWakes               int64  `json:"route_wakes,omitempty"`
-	WakeRefilled             int64  `json:"wake_refilled,omitempty"`
-	WakeRefillSkipped        int64  `json:"wake_refill_skipped,omitempty"`
-	WakeRefillOriginRequests int64  `json:"wake_refill_origin_requests,omitempty"`
-	WakeRefillUsed           *int64 `json:"wake_refill_used,omitempty"`
+	RuleID                   string                    `json:"rule_id"`
+	EdgeResponses            int64                     `json:"edge_responses"`
+	OriginRequests           int64                     `json:"origin_requests"`
+	RefreshWakes             int64                     `json:"refresh_wakes"`
+	BypassCredentials        int64                     `json:"bypass_credentials"`
+	BypassRequest            int64                     `json:"bypass_request"`
+	EligibleGETs             int64                     `json:"eligible_gets,omitempty"`
+	RouteWakes               int64                     `json:"route_wakes,omitempty"`
+	RouteWakeReasons         *EdgeRuleCacheWakeReasons `json:"route_wake_reasons,omitempty"`
+	WakeRefilled             int64                     `json:"wake_refilled,omitempty"`
+	WakeRefillSkipped        int64                     `json:"wake_refill_skipped,omitempty"`
+	WakeRefillOriginRequests int64                     `json:"wake_refill_origin_requests,omitempty"`
+	WakeRefillUsed           *int64                    `json:"wake_refill_used,omitempty"`
+}
+
+// EdgeRuleCacheWakeReasons breaks down sampled request-triggered wakes.
+type EdgeRuleCacheWakeReasons struct {
+	ExpiredCopy           int64 `json:"expired_copy"`
+	NoUsableCopy          int64 `json:"no_usable_copy"`
+	CacheStoreUnavailable int64 `json:"cache_store_unavailable"`
+	Unknown               int64 `json:"unknown"`
 }
 
 // EdgeRuleEventResponse (ADR-964) is one sampled rule match, kind=waf

@@ -15,6 +15,9 @@ const (
 	cacheActivityBypassRequest     = "bypass_request"
 	cacheActivityEligibleGET       = "eligible_get"
 	cacheActivityRouteWake         = "route_wake"
+	cacheActivityWakeExpired       = "route_wake_expired"
+	cacheActivityWakeMissing       = "route_wake_missing"
+	cacheActivityWakeStoreDown     = "route_wake_store_unavailable"
 	cacheActivityWakeRefilled      = "wake_refilled"
 	cacheActivityWakeRefillSkipped = "wake_refill_skipped"
 	cacheActivityWakeRefillOrigin  = "wake_refill_origin"
@@ -24,7 +27,30 @@ const (
 var cacheActivityOutcomes = [...]string{
 	cacheActivityEdgeResponse, cacheActivityOriginRequest, cacheActivityRefreshWake,
 	cacheActivityBypassCredentials, cacheActivityBypassRequest,
-	cacheActivityEligibleGET, cacheActivityRouteWake, cacheActivityWakeRefilled, cacheActivityWakeRefillSkipped, cacheActivityWakeRefillOrigin, cacheActivityWakeRefillUsed,
+	cacheActivityEligibleGET, cacheActivityRouteWake, cacheActivityWakeExpired, cacheActivityWakeMissing, cacheActivityWakeStoreDown,
+	cacheActivityWakeRefilled, cacheActivityWakeRefillSkipped, cacheActivityWakeRefillOrigin, cacheActivityWakeRefillUsed,
+}
+
+type cacheWakeReason uint8
+
+const (
+	cacheWakeUnknown cacheWakeReason = iota
+	cacheWakeExpired
+	cacheWakeMissing
+	cacheWakeStoreUnavailable
+)
+
+func (r cacheWakeReason) activityOutcome() string {
+	switch r {
+	case cacheWakeExpired:
+		return cacheActivityWakeExpired
+	case cacheWakeMissing:
+		return cacheActivityWakeMissing
+	case cacheWakeStoreUnavailable:
+		return cacheActivityWakeStoreDown
+	default:
+		return ""
+	}
 }
 
 func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64) {
@@ -63,6 +89,9 @@ func (m *Metrics) observeCacheRuleResponse(rec *statusRecorder, decision traffic
 			m.recordCacheActivity(appID, ruleID, cacheActivityEligibleGET, 1)
 			if rec.cacheCutoverWoke {
 				m.recordCacheActivity(appID, ruleID, cacheActivityRouteWake, 1)
+				if outcome := rec.cacheWakeReason.activityOutcome(); outcome != "" {
+					m.recordCacheActivity(appID, ruleID, outcome, 1)
+				}
 			}
 		}
 	}

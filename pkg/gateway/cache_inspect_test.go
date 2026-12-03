@@ -1,0 +1,80 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+type failedInspectionSharedCache struct{ memorySharedResponseCache }
+
+func (*failedInspectionSharedCache) Get(CacheKey) (*cacheEntry, error) {
+	return nil, errors.New("shared cache is unavailable")
+}
+
+func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
+	h, backend, _ := newTestHandler(t)
+	rule := EdgeRuleCacheResolved{ID: "pricing", PathGlob: "/api/pricing", MaxAgeSeconds: 60}
+	seedCacheRule(t, h, backend.host, rule)
+	now := time.Now()
+	cache := NewResponseCacheWithClock(DefaultResponseCacheMaxBytes, func() time.Time { return now })
+	h.WithResponseCache(cache)
+	weights := []DeploymentWeightsRow{{ID: "production", TrafficPercent: 100}}
+	h.WithPublicRoutingPolicy(func(_ context.Context, app App, inputs PublicRoutingInputs) (PublicRoutingSnapshot, error) {
+		return PublicRoutingSnapshot{AppID: app.ID, AccountID: app.AccountID, Scope: inputs.Scope, Weights: weights}, nil
+	})
+	backend.app.Slug = "shop"
+	const path = "/api/%70ricing?currency=USD&currency=CAD"
+	target, err := api.ParseCacheCheckPath(path, http.MethodGet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &http.Request{Method: http.MethodGet, Host: backend.host, URL: target}
+	key := responseCacheKeyForRequest(req, backend.app.ID, "production", &rule)
+	header := http.Header{api.CacheRefreshReleaseHeader: {"pricing-42"}}
+	if !cache.Put(key, http.StatusOK, header, []byte("pricing"), now.Add(time.Minute), now.Add(2*time.Minute), rule.toStateEdgeRuleCacheAction()) {
+		t.Fatal("could not store test response")
+	}
+	h.responseCache.WithSharedStore(&memorySharedResponseCache{entries: map[string]*cacheEntry{}})
+	input := api.CacheInspectControlRequest{
+		AppID: backend.app.ID, RuleID: rule.ID,
+		CacheInspectRequest: api.CacheInspectRequest{Host: backend.host, Path: path},
+	}
+	inspect := func() api.CacheInspectResult { return h.InspectResponseCache(t.Context(), "shop", input) }
+	now = now.Add(10 * time.Second)
+	if out := inspect(); out.State != "fresh" || out.Tier != "local" || out.AgeSeconds == nil ||
+		*out.AgeSeconds != 10 || out.FreshForSeconds == nil || *out.FreshForSeconds != 50 || out.ContentVersion != "pricing-42" {
+		t.Fatalf("local fresh metadata = %+v", out)
+	}
+	input.Path = "/api/%70ricing?currency=CAD&currency=USD"
+	if out := inspect(); out.State != "missing" || out.Tier != "shared" || out.ContentVersion != "" {
+		t.Fatalf("reordered query used existing entry: %+v", out)
+	}
+	input.Path = path
+	now = now.Add(55 * time.Second)
+	if out := inspect(); out.State != "stale" || out.FreshForSeconds == nil || *out.FreshForSeconds != 0 {
+		t.Fatalf("stale metadata = %+v", out)
+	}
+	shared := &memorySharedResponseCache{entries: map[string]*cacheEntry{
+		key.String(): cache.data[key.String()].Value.(*cacheEntry),
+	}}
+	h.WithResponseCache(NewResponseCacheWithClock(DefaultResponseCacheMaxBytes, func() time.Time { return now }).WithSharedStore(shared))
+	if out := inspect(); out.State != "stale" || out.Tier != "shared" || out.ContentVersion != "pricing-42" || h.responseCache.Len() != 0 {
+		t.Fatalf("shared inspection hydrated the local tier or returned wrong metadata: %+v", out)
+	}
+	h.responseCache.WithSharedStore(&failedInspectionSharedCache{})
+	if out := inspect(); out.State != "unavailable" || out.Reason != "shared_cache_unavailable" {
+		t.Fatalf("failed shared read was reported as a miss: %+v", out)
+	}
+	weights = []DeploymentWeightsRow{{ID: "production", TrafficPercent: 95}, {ID: "candidate", TrafficPercent: 5}}
+	if out := inspect(); out.State != "unavailable" || out.Reason != "routing_unavailable" {
+		t.Fatalf("a split did not fail closed: %+v", out)
+	}
+	if backend.admits != 0 || h.responseCache.Len() != 0 {
+		t.Fatalf("inspection admitted %d wakes or wrote entries", backend.admits)
+	}
+}

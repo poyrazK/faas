@@ -5015,7 +5015,7 @@ Delete a list no rule references
 
 ### edge cache
 
-Cache, refresh, or purge an app&#39;s responses at the edge
+Cache, refresh, verify, or purge an app&#39;s responses at the edge
 
 #### edge cache purge
 
@@ -5054,6 +5054,36 @@ Examples:
 gregale edge cache refresh shop --path /api/pricing --path /api/plans --expect-release pricing-42 --retain-previous --wait 2m
 gregale edge cache refresh shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df
 ```
+
+#### edge cache verify
+
+Check the current cached version against a confirmed refresh receipt
+
+`gregale edge cache verify [--app <SLUG>] --rule <ID> --receipt <UUID> [--min-fresh-for <DURATION>] [--wait <DURATION>] [<slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked project context) |  |
+| `--rule <ID>` | 32-character cache rule ID from the receipt | required |
+| `--receipt <UUID>` | confirmed cache refresh receipt ID | required |
+| `--min-fresh-for <DURATION>` | minimum remaining freshness on every gateway |  |
+| `--wait <DURATION>` | time to retry temporary gateway failures (0 for one check) |  |
+
+Examples:
+
+```sh
+gregale edge cache verify shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --json
+gregale edge cache verify shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --min-fresh-for 30s --json
+gregale edge cache verify shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --wait 45s --json
+```
+
+Checks every receipt route on the serving gateways using cache metadata, without waking the app.
+
+Use --min-fresh-for to also require a positive freshness window, rounded up to whole seconds.
+
+Use --wait to retry temporary gateway failures after reading the receipt. Each retry checks all routes again.
+
+Exits 0 on success, 10 for a version mismatch, 11 for an incomplete check, or 12 for a freshness failure.
 
 #### edge cache set
 
