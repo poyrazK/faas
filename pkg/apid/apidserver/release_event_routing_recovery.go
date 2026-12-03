@@ -182,10 +182,10 @@ func (s *server) retryReleaseEventRoutingRecoveryItem(w http.ResponseWriter, r *
 		return
 	}
 	d := scope.deployment
-	out, err := scope.store.RetryReleaseEventRoutingRecoveryItem(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, request)
+	authorization := routingRecoveryRetryAuthorization(r, acct, scope.subscriber.OrgID)
+	out, err := scope.store.RetryReleaseEventRoutingRecoveryItem(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, request, authorization)
 	if request.DeferOnCapacity && errors.Is(err, state.ErrEventReplayBackfillQuota) {
-		out, err = scope.store.DeferReleaseEventRoutingRecoveryRetry(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, request,
-			routingRecoveryRetryAuthorization(r, acct, scope.subscriber.OrgID))
+		out, err = scope.store.DeferReleaseEventRoutingRecoveryRetry(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, request, authorization)
 	}
 	switch {
 	case errors.Is(err, state.ErrReleaseEventRecoveryQuery):

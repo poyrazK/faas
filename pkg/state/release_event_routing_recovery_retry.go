@@ -22,15 +22,32 @@ type routingRecoveryRetry struct {
 }
 
 func (s *PgStore) RetryReleaseEventRoutingRecoveryItem(ctx context.Context, account, app, deployment, incident string,
-	request api.ReleaseEventRoutingRecoveryRetryRequest,
+	request api.ReleaseEventRoutingRecoveryRetryRequest, authorization RoutingRecoveryRetryAuthorization,
 ) (api.EventReplayBackfillRetryResponse, error) {
+	var out api.EventReplayBackfillRetryResponse
 	jobID, retry, err := parseRoutingRecoveryRetry(routingRecoveryScopeParams(account, app, deployment, incident), request)
 	if err != nil {
-		return api.EventReplayBackfillRetryResponse{}, err
+		return out, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.EventReplayBackfillRequestTimeout)
 	defer cancel()
-	return s.retryFailedEventReplayBackfill(ctx, account, uuidString(jobID), 1, backfillRetryTarget{RoutingRecovery: &retry})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer rollbackOrgAccess(ctx, tx)
+	// Re-check the grant and publisher org inside the transaction, in the same
+	// lock order as the deferred and batch retry paths.
+	if err := checkRoutingRetryAuthorization(ctx, sqlc.New(), tx, authorization, retry.scope.AccountID); err != nil {
+		return out, err
+	}
+	orgID := mustPgUUID(authorization.AppOrgID)
+	retry.orgID = &orgID
+	out, err = s.retryFailedEventReplayBackfillTx(ctx, tx, account, uuidString(jobID), 1, backfillRetryTarget{RoutingRecovery: &retry})
+	if err != nil {
+		return api.EventReplayBackfillRetryResponse{}, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func parseRoutingRecoveryRetry(scope sqlc.ReadReleaseEventRoutingRecoveryScopeParams, request api.ReleaseEventRoutingRecoveryRetryRequest) (pgtype.UUID, routingRecoveryRetry, error) {

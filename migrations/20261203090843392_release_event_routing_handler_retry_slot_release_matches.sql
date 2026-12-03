@@ -1,6 +1,8 @@
 -- migration-compat: expand
 
 -- +goose Up
+SET LOCAL lock_timeout = '5s';
+
 -- Keep the worker and health read on the same eligibility checks.
 CREATE VIEW release_event_routing_handler_retry_slot_release_matches AS
 SELECT w.id AS wake_id,w.released_at,i.selection_id,i.position,i.capacity_wait_started_at

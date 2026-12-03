@@ -24,7 +24,7 @@ type ReleaseEventRoutingRecoveryStore interface {
 	ReleaseEventRoutingRecoverySubscriber(ctx context.Context, account, app, deployment, incident string) (string, error)
 	PreviewReleaseEventRoutingRecovery(ctx context.Context, account, app, deployment, incident, after string) (api.ReleaseEventRoutingRecoveryPreview, error)
 	ReadReleaseEventRoutingRecoveryStatus(ctx context.Context, account, app, deployment, incident string, options api.ReleaseEventRoutingRecoveryStatusOptions) (api.ReleaseEventRoutingRecoveryStatus, error)
-	RetryReleaseEventRoutingRecoveryItem(ctx context.Context, account, app, deployment, incident string, request api.ReleaseEventRoutingRecoveryRetryRequest) (api.EventReplayBackfillRetryResponse, error)
+	RetryReleaseEventRoutingRecoveryItem(ctx context.Context, account, app, deployment, incident string, request api.ReleaseEventRoutingRecoveryRetryRequest, authorization RoutingRecoveryRetryAuthorization) (api.EventReplayBackfillRetryResponse, error)
 	DeferReleaseEventRoutingRecoveryRetry(ctx context.Context, account, app, deployment, incident string, request api.ReleaseEventRoutingRecoveryRetryRequest, authorization RoutingRecoveryRetryAuthorization) (api.EventReplayBackfillRetryResponse, error)
 	CreateReleaseEventRoutingRetryBatch(ctx context.Context, account, app, deployment, incident string, request api.ReleaseEventRoutingRetryBatchRequest, authorization RoutingRecoveryRetryAuthorization) (api.ReleaseEventRoutingRetryBatch, bool, error)
 	ListReleaseEventRoutingRetryBatches(ctx context.Context, account, app, deployment, incident, after string) (api.ReleaseEventRoutingRetryBatchPage, error)
