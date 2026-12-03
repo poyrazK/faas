@@ -1236,9 +1236,12 @@ export const MCP_PORT = Number(process.env.GREGALE_BROWSER_MCP_PORT || 8931);
 const MCP_PROTOCOL = '2025-06-18';
 const MCP_START_SECONDS = 20;
 
+// mcpServerArgs are playwright-mcp's flags. It checks each request's Host
+// against --allowed-hosts (its default is localhost:<port>), and act
+// speaks to 127.0.0.1.
 export function mcpServerArgs(cdpPort, port, dir) {
   return ['--cdp-endpoint', `http://127.0.0.1:${cdpPort}`, '--host', '127.0.0.1', '--port', String(port),
-    '--image-responses', 'allow', '--output-dir', join(dir, 'mcp-output')];
+    '--allowed-hosts', `127.0.0.1:${port}`, '--image-responses', 'allow', '--output-dir', join(dir, 'mcp-output')];
 }
 
 function mcpSessionFile(dir = stateDir()) {
@@ -1383,6 +1386,33 @@ export function mcpImage(result) {
   return img ? Buffer.from(img.data, 'base64') : null;
 }
 
+// mcpInlineSnapshot puts the page snapshot a call wrote into its text.
+// Playwright MCP writes an action's snapshot to a page-*.yml file in its
+// output directory and answers only a link to it; act empties that
+// directory after each call, so the newest such file is this call's.
+export function mcpInlineSnapshot(text, dir = stateDir(), max = 1 << 20) {
+  if (!/- \[Snapshot\]\([^)]*\)/.test(text)) {
+    return text;
+  }
+  let names = [];
+  try {
+    names = readdirSync(join(dir, 'mcp-output')).filter((n) => /^page-.*\.yml$/.test(n)).sort();
+  } catch {
+    return text;
+  }
+  if (names.length === 0) {
+    return text;
+  }
+  const file = join(dir, 'mcp-output', names[names.length - 1]);
+  let snapshot;
+  try {
+    snapshot = statSync(file).size <= max ? readFileSync(file, 'utf8') : '';
+  } catch {
+    return text;
+  }
+  return text.replace(/- \[Snapshot\]\([^)]*\)/, () => '```yaml\n' + snapshot.replace(/\n$/, '') + '\n```');
+}
+
 function clearMCPOutput(dir = stateDir()) {
   const out = join(dir, 'mcp-output');
   try {
@@ -1401,6 +1431,11 @@ export async function mcpAct(port, args, deadline) {
   let result;
   try {
     result = await mcpCallTool(args.tool, callArgs, deadline);
+    for (const c of Array.isArray(result?.content) ? result.content : []) {
+      if (c.type === 'text' && typeof c.text === 'string') {
+        c.text = mcpInlineSnapshot(c.text);
+      }
+    }
   } finally {
     clearMCPOutput();
   }

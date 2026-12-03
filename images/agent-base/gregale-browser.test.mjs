@@ -11,7 +11,7 @@ import { join } from 'node:path';
 process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
-const { MCP_TOOLS, mcpAct, mcpImage, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
+const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
@@ -483,7 +483,7 @@ test('act mcp takes a tool from the closed set and one JSON object', () => {
   assert.throws(() => actArgs(['mcp', '--tool', 'browser_click', '--', 'not json']), /missing its argument/);
   assert.ok(MCP_TOOLS.includes('browser_take_screenshot'));
   assert.deepEqual(mcpServerArgs(9221, 8931, '/run/gregale-browser'), ['--cdp-endpoint', 'http://127.0.0.1:9221', '--host', '127.0.0.1',
-    '--port', '8931', '--image-responses', 'allow', '--output-dir', '/run/gregale-browser/mcp-output']);
+    '--port', '8931', '--allowed-hosts', '127.0.0.1:8931', '--image-responses', 'allow', '--output-dir', '/run/gregale-browser/mcp-output']);
 });
 
 test('MCP answers are read as JSON or as server-sent events', () => {
@@ -561,4 +561,17 @@ test('act mcp reuses one Playwright MCP session and opens a new one when it is g
     server.close();
     cdp.close();
   }
+});
+
+test("an action's snapshot file is put into its answer", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-inline-'));
+  const text = '### Page\n- Page URL: https://example.com/\n### Snapshot\n- [Snapshot](../../tmp/x/mcp-output/page-2026.yml)\n';
+  assert.equal(mcpInlineSnapshot(text, dir), text);
+  mkdirSync(join(dir, 'mcp-output'));
+  writeFileSync(join(dir, 'mcp-output', 'page-2026-12-03T08-00-00-000Z.yml'), '- button "Sign in" [ref=e12]\n');
+  writeFileSync(join(dir, 'mcp-output', 'console-2026.log'), 'noise');
+  assert.equal(mcpInlineSnapshot(text, dir),
+    '### Page\n- Page URL: https://example.com/\n### Snapshot\n```yaml\n- button "Sign in" [ref=e12]\n```\n');
+  assert.equal(mcpInlineSnapshot('no snapshot here', dir), 'no snapshot here');
+  assert.equal(mcpInlineSnapshot(text, dir, 4), text.replace(/- \[Snapshot\]\([^)]*\)/, '```yaml\n\n```'));
 });
