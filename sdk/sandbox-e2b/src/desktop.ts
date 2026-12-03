@@ -247,6 +247,35 @@ export class Desktop extends Sandbox {
     throw new InvalidArgumentError(`no window ${windowId}`);
   }
 
+  /**
+   * Gregale only (ADR-20261124075005 amendment 9): the accessibility tree,
+   * one `[ref] role "name" @x,y wxh` line per button, field, menu and text,
+   * with its value, states and actions. `scope: 'all'` reads every window,
+   * not only the focused one; `app` keeps programs whose name contains it.
+   * A ref holds until the next tree.
+   */
+  async tree(opts: { scope?: 'window' | 'all'; app?: string } = {}): Promise<string> {
+    const args = ['tree', '--scope', opts.scope ?? 'window'];
+    if (opts.app) args.push('--app', opts.app);
+    return await this.#run(args);
+  }
+
+  /**
+   * Gregale only (amendment 9): acts on element `ref` of the last tree:
+   * `click` (its own click, or the mouse at its centre), `mouse_click`,
+   * `focus`, `set_text` (replaces its text with `text`) or one of its
+   * actions, such as `press` or `toggle`. Answers what it did; a ref whose
+   * element changed fails with a CommandExitError saying to take a new tree.
+   */
+  async element(ref: number, action: string, text?: string): Promise<string> {
+    if (!Number.isInteger(ref) || ref < 1) throw new InvalidArgumentError('ref must be a number from the last tree');
+    if (!/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(action)) throw new InvalidArgumentError(`not an element action: ${action}`);
+    const args = ['element', String(ref), action];
+    if (action === 'set_text') args.push('--', text ?? '');
+    else if (text !== undefined) throw new InvalidArgumentError('only set_text takes text');
+    return (await this.#run(args)).trim();
+  }
+
   /** Waits ms milliseconds. */
   async wait(ms: number): Promise<void> {
     await new Promise((r) => setTimeout(r, ms));

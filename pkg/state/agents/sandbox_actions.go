@@ -66,6 +66,11 @@ type SandboxActionArgs struct {
 	AppArgs  []string `json:"app_args,omitempty"`
 	Target   string   `json:"target,omitempty"`
 	SettleMS *int     `json:"settle_ms,omitempty"`
+	// ADR-20261124075005 amendment 9: a desktop tree's Scope (its program
+	// filter in App) and an element action's ElementAction on the element
+	// Ref names (set_text's text in Text).
+	Scope         string `json:"scope,omitempty"`
+	ElementAction string `json:"element_action,omitempty"`
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules

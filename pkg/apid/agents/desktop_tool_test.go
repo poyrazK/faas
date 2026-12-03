@@ -84,6 +84,10 @@ func TestDesktopOpensAndActsForItsThread(t *testing.T) {
 			agentstore.SandboxActionArgs{App: "firefox", AppArgs: []string{"https://e.com"}, Screenshot: true}},
 		{map[string]any{"action": "open_target", "target": "/workspace/a.pdf"}, "desktop_open", agentstore.SandboxActionArgs{Target: "/workspace/a.pdf", Screenshot: true}},
 		{map[string]any{"action": "screenshot"}, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}},
+		{map[string]any{"action": "tree", "scope": "all", "app": "chromium", "screenshot": false}, "desktop_tree",
+			agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}},
+		{map[string]any{"action": "element", "ref": 12, "element_action": "set_text", "text": "Ada"}, "desktop_element",
+			agentstore.SandboxActionArgs{Ref: 12, ElementAction: "set_text", Text: "Ada", Screenshot: true}},
 	} {
 		tc.args["session_id"] = "sbx-1"
 		if code := f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("act_%d", i), tc.args), &caller); code != http.StatusOK {
@@ -121,6 +125,11 @@ func TestDesktopRefusalsAreToolResults(t *testing.T) {
 		{"too much text", map[string]any{"action": "type", "session_id": "sbx-1",
 			"text": strings.Repeat("y", api.SandboxDesktopActionTypeMaxChars+1)}, "gregale_desktop: type needs text"},
 		{"a long settle", map[string]any{"action": "screenshot", "session_id": "sbx-1", "settle_ms": 9000}, "gregale_desktop: settle_ms must be"},
+		{"a tree of the screen", map[string]any{"action": "tree", "session_id": "sbx-1", "scope": "screen"}, "gregale_desktop: scope must be"},
+		{"an element without a ref", map[string]any{"action": "element", "session_id": "sbx-1", "element_action": "click"},
+			"gregale_desktop: element needs ref"},
+		{"a flag as an element action", map[string]any{"action": "element", "session_id": "sbx-1", "ref": 1, "element_action": "--x"},
+			"gregale_desktop: element needs element_action"},
 		{"another thread's session", map[string]any{"action": "screenshot", "session_id": "sbx-other"}, "gregale_desktop: no desktop session"},
 		{"an ended session", map[string]any{"action": "screenshot", "session_id": "sbx-ended"}, "gregale_desktop: the session ended"},
 		{"a full session", map[string]any{"action": "screenshot", "session_id": "sbx-full"}, "gregale_desktop: the session ran its"},

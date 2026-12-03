@@ -8,7 +8,8 @@
 # session's user (uid 1000) and brings up Xvfb on :0, Xfce, two x11vnc
 # servers on loopback (one view only) and noVNC on 6080 and 6081. Agents
 # act on the screen with gregale-desktop (xdotool, the X protocol, ImageMagick,
-# wmctrl). Nothing is setuid; the microVM is the sandbox. There is no
+# wmctrl) and read it as an accessibility tree (AT-SPI, amendment 9).
+# Nothing is setuid; the microVM is the sandbox. There is no
 # xfce4-session, systemd user session or x11-xserver-utils (and so no cpp):
 # gregale-desktop starts Xfce's parts itself under dbus-run-session.
 FROM mirror.gcr.io/library/debian:13-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392
@@ -21,6 +22,7 @@ RUN apt-get update && \
       adwaita-icon-theme-legacy hicolor-icon-theme \
       x11vnc novnc python3-websockify \
       xdotool wmctrl xclip imagemagick \
+      at-spi2-core gir1.2-atspi-2.0 python3-gi \
       chromium \
       fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* && \

@@ -16006,7 +16006,14 @@ type RunSandboxDesktopAction struct {
 	// target is open's file path or URL.
 	Target string `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
 	// settle_ms is the wait after the command before the screenshot.
-	SettleMs      int32 `protobuf:"varint,13,opt,name=settle_ms,json=settleMs,proto3" json:"settle_ms,omitempty"`
+	SettleMs int32 `protobuf:"varint,13,opt,name=settle_ms,json=settleMs,proto3" json:"settle_ms,omitempty"`
+	// ADR-20261124075005 amendment 9: ref is an element of the last tree and
+	// element_action what an element action does to it (set_text's text is
+	// the action's); scope is what a tree reads, window or all, its program
+	// filter in app.
+	Ref           int32  `protobuf:"varint,14,opt,name=ref,proto3" json:"ref,omitempty"`
+	ElementAction string `protobuf:"bytes,15,opt,name=element_action,json=elementAction,proto3" json:"element_action,omitempty"`
+	Scope         string `protobuf:"bytes,16,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16130,6 +16137,27 @@ func (x *RunSandboxDesktopAction) GetSettleMs() int32 {
 		return x.SettleMs
 	}
 	return 0
+}
+
+func (x *RunSandboxDesktopAction) GetRef() int32 {
+	if x != nil {
+		return x.Ref
+	}
+	return 0
+}
+
+func (x *RunSandboxDesktopAction) GetElementAction() string {
+	if x != nil {
+		return x.ElementAction
+	}
+	return ""
+}
+
+func (x *RunSandboxDesktopAction) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
@@ -27803,7 +27831,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\await_ms\x18\x0f \x01(\x03R\x06waitMs\x12\x14\n" +
 	"\x05paths\x18\x10 \x03(\tR\x05paths\x12\x10\n" +
 	"\x03tab\x18\x11 \x01(\x05R\x03tab\x12F\n" +
-	"\adesktop\x18\x12 \x01(\v2,.onebox.faas.vmmd.v1.RunSandboxDesktopActionR\adesktop\"\xb6\x02\n" +
+	"\adesktop\x18\x12 \x01(\v2,.onebox.faas.vmmd.v1.RunSandboxDesktopActionR\adesktop\"\x85\x03\n" +
 	"\x17RunSandboxDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +
@@ -27818,7 +27846,10 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	" \x01(\tR\x03app\x12\x19\n" +
 	"\bapp_args\x18\v \x03(\tR\aappArgs\x12\x16\n" +
 	"\x06target\x18\f \x01(\tR\x06target\x12\x1b\n" +
-	"\tsettle_ms\x18\r \x01(\x05R\bsettleMs\"\xe4\x01\n" +
+	"\tsettle_ms\x18\r \x01(\x05R\bsettleMs\x12\x10\n" +
+	"\x03ref\x18\x0e \x01(\x05R\x03ref\x12%\n" +
+	"\x0eelement_action\x18\x0f \x01(\tR\relementAction\x12\x14\n" +
+	"\x05scope\x18\x10 \x01(\tR\x05scope\"\xe4\x01\n" +
 	"\x14RunSandboxActionDone\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x05R\bexitCode\x12\x16\n" +

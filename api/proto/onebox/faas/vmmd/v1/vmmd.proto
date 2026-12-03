@@ -3786,6 +3786,13 @@ message RunSandboxDesktopAction {
   string target = 12;
   // settle_ms is the wait after the command before the screenshot.
   int32 settle_ms = 13;
+  // ADR-20261124075005 amendment 9: ref is an element of the last tree and
+  // element_action what an element action does to it (set_text's text is
+  // the action's); scope is what a tree reads, window or all, its program
+  // filter in app.
+  int32 ref = 14;
+  string element_action = 15;
+  string scope = 16;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
