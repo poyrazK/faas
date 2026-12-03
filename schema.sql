@@ -51748,6 +51748,36 @@ COMMENT ON TABLE public.managed_postgres_live_logins IS 'ADR-20261016151947 repl
 
 
 --
+-- Name: managed_postgres_local_logins; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_local_logins (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    workspace_id text NOT NULL,
+    actor_user_id uuid,
+    state text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    retry_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT managed_postgres_local_logins_expiry_check CHECK ((expires_at > created_at)),
+    CONSTRAINT managed_postgres_local_logins_revoked_check CHECK (((state = 'revoked'::text) = (revoked_at IS NOT NULL))),
+    CONSTRAINT managed_postgres_local_logins_state_check CHECK ((state = ANY (ARRAY['issuing'::text, 'open'::text, 'revoking'::text, 'revoked'::text]))),
+    CONSTRAINT managed_postgres_local_logins_workspace_id_check CHECK (((char_length(workspace_id) >= 1) AND (char_length(workspace_id) <= 128)))
+);
+
+
+--
+-- Name: TABLE managed_postgres_local_logins; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_local_logins IS 'ADR-20261203140817 developer-database logins for gregale dev --local; apid is the only writer; no secrets.';
+
+
+--
 -- Name: managed_postgres_migration_rehearsals; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -77698,6 +77728,14 @@ ALTER TABLE ONLY public.managed_postgres_live_logins
 
 
 --
+-- Name: managed_postgres_local_logins managed_postgres_local_logins_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_local_logins
+    ADD CONSTRAINT managed_postgres_local_logins_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: managed_postgres_migration_rehearsals managed_postgres_migration_rehearsals_database_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -92540,6 +92578,20 @@ CREATE UNIQUE INDEX managed_postgres_live_keys_active_idx ON public.managed_post
 --
 
 CREATE INDEX managed_postgres_live_keys_database_idx ON public.managed_postgres_live_keys USING btree (database_id, created_at);
+
+
+--
+-- Name: managed_postgres_local_logins_app_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_local_logins_app_live_idx ON public.managed_postgres_local_logins USING btree (account_id, app_id) WHERE (state <> 'revoked'::text);
+
+
+--
+-- Name: managed_postgres_local_logins_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_local_logins_due_idx ON public.managed_postgres_local_logins USING btree (retry_at) WHERE (state <> 'revoked'::text);
 
 
 --
@@ -116762,6 +116814,14 @@ ALTER TABLE ONLY public.managed_postgres_live_login_attempts
 
 ALTER TABLE ONLY public.managed_postgres_live_logins
     ADD CONSTRAINT managed_postgres_live_logins_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_local_logins managed_postgres_local_logins_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_local_logins
+    ADD CONSTRAINT managed_postgres_local_logins_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
