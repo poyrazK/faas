@@ -1559,7 +1559,7 @@ export class EdgeRulesService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
-        409: `code: conflict`,
+        409: `The app already excludes 50 emergency rules (\`edge_waf_emergency_exclusion_limit\`, with \`limit\` and \`observed\`).`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
