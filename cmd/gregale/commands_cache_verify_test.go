@@ -63,6 +63,8 @@ func TestCmdCacheVerify(t *testing.T) {
 		{name: "production receipt UUID", ruleArg: receiptRuleUUID, receiptRule: receiptRuleUUID, routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, status: "verified"},
 		{name: "compact flag and production receipt UUID", receiptRule: receiptRuleUUID, routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, status: "verified"},
 		{name: "group matching", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{plansRoute, pricingRoute}, status: "verified", firstStatuses: []string{"verified", "verified"}},
+		{name: "group matching from secondary rule", ruleArg: "22222222-2222-2222-2222-222222222222", receiptRule: receiptRuleUUID,
+			grouped: true, routes: []api.CacheRefreshRouteRecheckResult{plansRoute, pricingRoute}, status: "verified"},
 		{name: "group mismatch and timeout", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{
 			{Path: pricing, Gateways: []api.CacheSavedCheckGatewayResult{mismatch, unavailable}}, plansRoute,
 		}, wait: "5s", exit: 10, status: "mismatch", firstStatuses: []string{"mismatch", "incomplete"}},

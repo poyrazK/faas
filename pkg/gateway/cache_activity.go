@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -58,24 +60,29 @@ func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64
 		return
 	}
 	now := time.Now()
-	ok, fresh := m.cacheActivitySeries.admit(appID, routeSeriesKey{}, ruleID, now)
-	if !ok {
-		return
-	}
-	if fresh {
-		m.responseCacheRuleActivityCreated.WithLabelValues(appID, ruleID).Set(float64(now.UnixNano()) / float64(time.Second))
-		for _, known := range cacheActivityOutcomes {
-			m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, known)
+	m.cacheActivitySeries.withRoute(appID, ruleID, now, func(keys map[routeSeriesKey]struct{}, fresh bool) {
+		if fresh {
+			generation := uuid.NewString()
+			keys[routeSeriesKey{generation: generation}] = struct{}{}
+			m.responseCacheRuleActivityCreated.WithLabelValues(appID, ruleID, generation).
+				Set(float64(time.Now().UnixNano()) / float64(time.Second))
+			for _, known := range cacheActivityOutcomes {
+				m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, known, generation)
+			}
 		}
-	}
-	m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, outcome).Add(float64(count))
+		for key := range keys {
+			m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, outcome, key.generation).Add(float64(count))
+		}
+	})
 }
 
 func (m *Metrics) dropCacheActivitySeries(appID string, rules map[string]map[routeSeriesKey]struct{}) {
-	for ruleID := range rules {
-		m.responseCacheRuleActivityCreated.DeleteLabelValues(appID, ruleID)
-		for _, outcome := range cacheActivityOutcomes {
-			m.responseCacheRuleActivity.DeleteLabelValues(appID, ruleID, outcome)
+	for ruleID, keys := range rules {
+		for key := range keys {
+			m.responseCacheRuleActivityCreated.DeleteLabelValues(appID, ruleID, key.generation)
+			for _, outcome := range cacheActivityOutcomes {
+				m.responseCacheRuleActivity.DeleteLabelValues(appID, ruleID, outcome, key.generation)
+			}
 		}
 	}
 }

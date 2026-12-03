@@ -118,8 +118,11 @@ func cmdCacheVerify(args []string) int {
 	if err != nil {
 		return printErr("Could not read cache refresh receipt", err)
 	}
+	// The lookup already checks membership. A group receipt reports its
+	// primary rule ID even when the lookup used another member's ID.
 	savedRuleID, savedRuleErr := uuid.Parse(saved.RuleID)
-	if saved.ID != report.ReceiptID || (saved.RuleID != "" && (savedRuleErr != nil || savedRuleID != ruleID)) {
+	if saved.ID != report.ReceiptID ||
+		(saved.RuleID != "" && (savedRuleErr != nil || (len(saved.Paths) <= 1 && savedRuleID != ruleID))) {
 		report.Detail = "The API returned a different cache refresh receipt."
 		return writeCacheVerifyReport(report)
 	}

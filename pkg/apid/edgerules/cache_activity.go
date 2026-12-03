@@ -2,7 +2,6 @@ package edgerules
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"sort"
 	"time"
@@ -33,8 +32,7 @@ func (s *Service) cacheActivity(ctx context.Context, app state.App, window strin
 		return out
 	}
 	// window is from edgeRuleStatsWindows. app.ID is resolved by the app loader.
-	wakes := promql.CacheRefreshWakeIncrease(app.ID, "", window, from)
-	query := fmt.Sprintf(`sum by (rule, outcome) ((%s) or increase(gateway_response_cache_rule_activity_total{app=%q,outcome!="refresh_wake"}[%s]))`, wakes, app.ID, window)
+	query := "sum by (rule, outcome) (" + promql.CacheActivityIncrease(app.ID, window, from) + ")"
 	samples, err := client.QueryVectorStrictAt(ctx, query, until)
 	if err != nil {
 		return out

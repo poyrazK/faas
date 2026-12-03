@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestResponseCacheWakeReasonUsesFinalLookup(t *testing.T) {
@@ -76,7 +74,7 @@ func TestCacheWakeReasonsCountOnlyEligibleGETWakeAdmissions(t *testing.T) {
 		cacheActivityRouteWake: 4, cacheActivityWakeExpired: 1,
 		cacheActivityWakeMissing: 1, cacheActivityWakeStoreDown: 1,
 	} {
-		if got := testutil.ToFloat64(m.responseCacheRuleActivity.WithLabelValues("app", "rule", label)); got != want {
+		if _, got := cacheActivitySample(t, m, "app", "rule", label); got != want {
 			t.Errorf("%s = %g, want %g", label, got, want)
 		}
 	}

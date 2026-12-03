@@ -10,25 +10,32 @@ import (
 // caller's supported Prometheus range durations.
 func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) string {
 	start := float64(from.UnixNano()) / float64(time.Second)
-	return cacheRefreshWakeIncrease(appID, ruleID, window, fmt.Sprintf("%f", start))
+	return cacheActivityIncrease(appID, ruleID, `,outcome="refresh_wake"`, window, fmt.Sprintf("%f", start))
 }
 
-// HourlyCacheRefreshWakeIncrease uses the start of each hour evaluated by a
-// subquery, so a new generation's initial wake count is included once.
-func HourlyCacheRefreshWakeIncrease(appID, ruleID string) string {
-	return cacheRefreshWakeIncrease(appID, ruleID, "1h", "(time() - 3600)")
+// CacheActivityIncrease returns counts for every outcome in the cache activity view.
+func CacheActivityIncrease(appID, window string, from time.Time) string {
+	start := float64(from.UnixNano()) / float64(time.Second)
+	return cacheActivityIncrease(appID, "", "", window, fmt.Sprintf("%f", start))
 }
 
-func cacheRefreshWakeIncrease(appID, ruleID, window, start string) string {
+// HourlyCacheActivityIncrease counts the selected outcomes from the start of
+// each hour evaluated by the impact report's subquery.
+func HourlyCacheActivityIncrease(appID, ruleID, outcomes string) string {
+	selector := fmt.Sprintf(`,outcome=~%q`, outcomes)
+	return cacheActivityIncrease(appID, ruleID, selector, "1h", "(time() - 3600)")
+}
+
+func cacheActivityIncrease(appID, ruleID, outcomeSelector, window, start string) string {
 	labels := fmt.Sprintf("app=%q", appID)
 	if ruleID != "" {
 		labels += fmt.Sprintf(",rule=%q", ruleID)
 	}
-	series := `gateway_response_cache_rule_activity_total{` + labels + `,outcome="refresh_wake"}`
+	series := `gateway_response_cache_rule_activity_total{` + labels + outcomeSelector + `}`
 	created := `gateway_response_cache_rule_activity_created_timestamp_seconds{` + labels + `}`
-	// Count the first observed wake when the creation timestamp places the
-	// series inside the window. A gateway restart creates a separate label
-	// set. Use increase for older series and counters reset by idle eviction.
+	// Include the first observed count when the series was created inside the
+	// window. New gateways use a distinct label set for each counter lifetime.
+	// Fall back to increase for older series and any observed resets.
 	return fmt.Sprintf(`(max_over_time(%[1]s[%[2]s]) and ignoring(outcome) (last_over_time(%[3]s[%[2]s]) > %[4]s) unless (resets(%[1]s[%[2]s]) > 0)) or increase(%[1]s[%[2]s])`,
 		series, window, created, start)
 }

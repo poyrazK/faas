@@ -163,7 +163,8 @@ func sameCacheRuleExpiry(a, b *time.Time) bool {
 func cacheRefreshImpactQuery(appID, ruleID string) string {
 	// The range starts between hour boundaries so both Prometheus 2 and 3
 	// select exactly the 24 hourly increases ending in the requested window.
-	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome=~"eligible_get|refresh_wake|route_wake"}`, appID, ruleID)
+	const outcomes = "eligible_get|refresh_wake|route_wake"
+	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome=~%q}`, appID, ruleID, outcomes)
 	const hourly = `(sum without(cache_activity_generation) (%s))[23h1m:1h]`
 	increases := "increase(" + series + "[1h])"
 	// Keep the coverage check based on actual hourly counter samples.
@@ -171,9 +172,7 @@ func cacheRefreshImpactQuery(appID, ruleID string) string {
 	present := fmt.Sprintf(`group without(cache_activity_generation) (present_over_time(%s[24h]))`, series)
 	incomplete := fmt.Sprintf(`(%[1]s unless (count_over_time(%[2]s) == 24)) or (count without (outcome) (%[1]s) != 3)`, present, coverage)
 
-	// Prefer creation-aware wake counts before merging gateway generations.
-	wakes := promql.HourlyCacheRefreshWakeIncrease(appID, ruleID)
-	hours := fmt.Sprintf(hourly, "("+wakes+") or "+increases)
+	hours := fmt.Sprintf(hourly, promql.HourlyCacheActivityIncrease(appID, ruleID, outcomes))
 	return fmt.Sprintf(`sum_over_time(%s) unless on() (%s)`, hours, incomplete)
 }
 

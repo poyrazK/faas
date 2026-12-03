@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -63,7 +64,7 @@ func TestCacheActivitySeparatesResponsesAndDispatches(t *testing.T) {
 		{cacheActivityBypassCredentials, 1},
 		{cacheActivityBypassRequest, 0},
 	} {
-		got := testutil.ToFloat64(h.metrics.responseCacheRuleActivity.WithLabelValues(backend.app.ID, rule, want.outcome))
+		_, got := cacheActivitySample(t, h.metrics, backend.app.ID, rule, want.outcome)
 		if got != want.count {
 			t.Errorf("%s = %g, want %g", want.outcome, got, want.count)
 		}
@@ -87,4 +88,58 @@ func TestCacheCutoverActivityCountsEligibleGETAndWakeAdmissions(t *testing.T) {
 			t.Fatalf("%s = %v, want %v", outcome, value, want)
 		}
 	}
+}
+
+func TestCacheActivityStartsNewGenerationAfterIdleEviction(t *testing.T) {
+	m := NewMetrics()
+	m.recordCacheActivity("app", "rule", cacheActivityRefreshWake, 1)
+	before, count := cacheActivitySample(t, m, "app", "rule", cacheActivityRefreshWake)
+	if count != 1 {
+		t.Fatalf("first generation reported %g wakes", count)
+	}
+
+	idleAt := time.Now().Add(time.Duration(m.cacheActivitySeries.idleAfter.Load()) + time.Second)
+	if n := m.cacheActivitySeries.sweep(idleAt, m.dropCacheActivitySeries); n != 1 {
+		t.Fatalf("evicted %d apps, want 1", n)
+	}
+	m.recordCacheActivity("app", "rule", cacheActivityRefreshWake, 1)
+	m.recordCacheActivity("app", "rule", cacheActivityRouteWake, 1)
+	after, count := cacheActivitySample(t, m, "app", "rule", cacheActivityRefreshWake)
+	requestGeneration, requestCount := cacheActivitySample(t, m, "app", "rule", cacheActivityRouteWake)
+	if after == before || count != 1 || requestGeneration != after || requestCount != 1 {
+		t.Fatalf("recreated generation = %q (was %q), refresh wakes = %g, request generation = %q, request wakes = %g",
+			after, before, count, requestGeneration, requestCount)
+	}
+}
+
+func cacheActivitySample(t *testing.T, m *Metrics, app, rule, outcome string) (string, float64) {
+	t.Helper()
+	families, err := m.Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generation string
+	var count float64
+	for _, family := range families {
+		if family.GetName() != "gateway_response_cache_rule_activity_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := make(map[string]string, len(metric.GetLabel()))
+			for _, pair := range metric.GetLabel() {
+				labels[pair.GetName()] = pair.GetValue()
+			}
+			if labels["app"] != app || labels["rule"] != rule || labels["outcome"] != outcome {
+				continue
+			}
+			if generation != "" || labels["cache_activity_generation"] == "" {
+				t.Fatalf("expected one labelled activity series for %s/%s/%s", app, rule, outcome)
+			}
+			generation, count = labels["cache_activity_generation"], metric.GetCounter().GetValue()
+		}
+	}
+	if generation == "" {
+		t.Fatalf("no activity series for %s/%s/%s", app, rule, outcome)
+	}
+	return generation, count
 }
