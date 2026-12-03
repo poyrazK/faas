@@ -27519,7 +27519,7 @@ paths:
       - name: project
         in: path
         required: true
-        description: Local project label of the developer session, as for PUT /v1/dev/sessions/{project}.
+        description: Local project label of the developer session whose database gets the login, as for PUT /v1/dev/sessions/{project}.
         schema: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', minLength: 3, maxLength: 40 }
     post:
       tags: [dev]
@@ -27548,7 +27548,7 @@ paths:
       - name: project
         in: path
         required: true
-        description: Local project label of the developer session, as for PUT /v1/dev/sessions/{project}.
+        description: Local project label of the developer session that holds the login.
         schema: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', minLength: 3, maxLength: 40 }
       - name: id
         in: path
@@ -27566,7 +27566,7 @@ paths:
       summary: Revoke a local login.
       description: Drops both logins of a local login on the developer database.
       responses:
-        '204': { description: Revoked. }
+        '204': { description: Both logins of the local login were dropped. }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
