@@ -448,3 +448,37 @@ func TestRecipientsRefuseMixedKinds(t *testing.T) {
 		t.Fatalf("domain mode with a hybrid domain = %v, %v", got, err)
 	}
 }
+
+// auto and fleet boot before a recipient is staged, but a domain and fleet
+// recipient of different kinds fail the boot in every mode, not each write.
+func TestBootError(t *testing.T) {
+	classic, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name          string
+		mode          sealdomain.WriteMode
+		domain, fleet *agekey.Recipient
+		wantErr       bool
+	}{
+		{"auto nothing staged", sealdomain.WriteAuto, nil, nil, false},
+		{"auto fleet only", sealdomain.WriteAuto, nil, classic.Recipient(), false},
+		{"auto mixed kinds", sealdomain.WriteAuto, hybrid.Recipient(), classic.Recipient(), true},
+		{"fleet without fleet", sealdomain.WriteFleet, nil, nil, false},
+		{"dual mixed kinds", sealdomain.WriteDual, hybrid.Recipient(), classic.Recipient(), true},
+		{"dual without domain", sealdomain.WriteDual, nil, classic.Recipient(), true},
+		{"domain without domain", sealdomain.WriteDomain, nil, classic.Recipient(), true},
+		{"domain hybrid", sealdomain.WriteDomain, hybrid.Recipient(), classic.Recipient(), false},
+	}
+	for _, tc := range cases {
+		_, rerr := sealdomain.Recipients(tc.mode, tc.domain, tc.fleet)
+		if got := sealdomain.BootError(tc.mode, rerr); (got != nil) != tc.wantErr {
+			t.Errorf("%s: BootError = %v, want error %v", tc.name, got, tc.wantErr)
+		}
+	}
+}

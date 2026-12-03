@@ -17,6 +17,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -144,17 +145,19 @@ func checkGo(rel string, src []byte) ([]string, error) {
 		})
 	}
 	if tlsName != "" && !strings.HasSuffix(rel, "_test.go") {
+		c := curveCheck{tls: tlsName, defs: localDefs(f), fileHasHybrid: mentions(f, tlsName, "X25519MLKEM768")}
 		ast.Inspect(f, func(n ast.Node) bool {
-			field, value := tlsField(n)
-			switch field {
-			case "CurvePreferences":
-				if !mentions(value, tlsName, "X25519MLKEM768") {
-					out = append(out, fmt.Sprintf("%s: CurvePreferences without tls.X25519MLKEM768 turns off hybrid key agreement", at(n)))
-				}
-			case "MaxVersion":
-				if sel, ok := value.(*ast.SelectorExpr); ok && isPkg(sel.X, tlsName) && belowTLS13[sel.Sel.Name] {
-					if _, ok := maxVersionAllowed[rel]; !ok {
-						out = append(out, fmt.Sprintf("%s: MaxVersion tls.%s cannot negotiate X25519MLKEM768", at(n), sel.Sel.Name))
+			for _, s := range tlsSettings(n, tlsName) {
+				switch s.field {
+				case "CurvePreferences":
+					if !c.ok(s.value, 0) {
+						out = append(out, fmt.Sprintf("%s: CurvePreferences without tls.X25519MLKEM768 turns off hybrid key agreement", at(s.at)))
+					}
+				case "MaxVersion":
+					if sel, ok := s.value.(*ast.SelectorExpr); ok && isPkg(sel.X, tlsName) && belowTLS13[sel.Sel.Name] {
+						if _, ok := maxVersionAllowed[rel]; !ok {
+							out = append(out, fmt.Sprintf("%s: MaxVersion tls.%s cannot negotiate X25519MLKEM768", at(s.at), sel.Sel.Name))
+						}
 					}
 				}
 			}
@@ -164,25 +167,146 @@ func checkGo(rel string, src []byte) ([]string, error) {
 	return out, nil
 }
 
-// tlsField returns the field name and value of a CurvePreferences or
-// MaxVersion setting, as a composite-literal element or an assignment.
-func tlsField(n ast.Node) (string, ast.Expr) {
+// tlsSetting is one CurvePreferences or MaxVersion setting.
+type tlsSetting struct {
+	field string
+	value ast.Expr
+	at    ast.Node
+}
+
+// tlsSettings returns the CurvePreferences and MaxVersion settings n makes:
+// the elements of a tls.Config literal, those of another literal whose value
+// names crypto/tls (a struct of another type that happens to have the field
+// name does not count), or an assignment to the field.
+func tlsSettings(n ast.Node, tlsName string) []tlsSetting {
 	switch v := n.(type) {
-	case *ast.KeyValueExpr:
-		if k, ok := v.Key.(*ast.Ident); ok && (k.Name == "CurvePreferences" || k.Name == "MaxVersion") {
-			return k.Name, v.Value
+	case *ast.CompositeLit:
+		config := isSel(v.Type, tlsName, "Config")
+		var out []tlsSetting
+		for _, el := range v.Elts {
+			kv, ok := el.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			if k, ok := kv.Key.(*ast.Ident); ok && tlsFields[k.Name] && (config || mentionsPkg(kv.Value, tlsName)) {
+				out = append(out, tlsSetting{field: k.Name, value: kv.Value, at: kv})
+			}
 		}
+		return out
 	case *ast.AssignStmt:
 		if len(v.Lhs) == 1 && len(v.Rhs) == 1 {
-			if sel, ok := v.Lhs[0].(*ast.SelectorExpr); ok && (sel.Sel.Name == "CurvePreferences" || sel.Sel.Name == "MaxVersion") {
-				return sel.Sel.Name, v.Rhs[0]
+			if sel, ok := v.Lhs[0].(*ast.SelectorExpr); ok && tlsFields[sel.Sel.Name] {
+				return []tlsSetting{{field: sel.Sel.Name, value: v.Rhs[0], at: v}}
 			}
 		}
 	}
-	return "", nil
+	return nil
 }
 
-func mentions(e ast.Expr, pkg, name string) bool {
+var tlsFields = map[string]bool{"CurvePreferences": true, "MaxVersion": true}
+
+// curveCheck decides whether a CurvePreferences value keeps
+// X25519MLKEM768.
+type curveCheck struct {
+	tls string
+	// defs are the values the file gives each variable or constant name.
+	defs map[string][]ast.Expr
+	// fileHasHybrid is whether the file names tls.X25519MLKEM768 at all.
+	fileHasHybrid bool
+}
+
+// ok reports whether e keeps X25519MLKEM768. nil keeps Go's default list,
+// which leads with it. A variable or constant set in the same file is
+// followed to its values, all of which must keep it; append keeps it when
+// any argument but the nil base does. A value the checker cannot see into
+// (a call, another package's variable, a struct field) passes only if the
+// file names tls.X25519MLKEM768 somewhere.
+func (c curveCheck) ok(e ast.Expr, depth int) bool {
+	if depth > 4 {
+		return c.fileHasHybrid
+	}
+	switch v := e.(type) {
+	case *ast.ParenExpr:
+		return c.ok(v.X, depth+1)
+	case *ast.CompositeLit:
+		return mentions(v, c.tls, "X25519MLKEM768")
+	case *ast.SelectorExpr:
+		if isPkg(v.X, c.tls) {
+			return v.Sel.Name == "X25519MLKEM768"
+		}
+	case *ast.Ident:
+		if v.Name == "nil" {
+			return true
+		}
+		if defs, ok := c.defs[v.Name]; ok {
+			for _, d := range defs {
+				if !c.ok(d, depth+1) {
+					return false
+				}
+			}
+			return true
+		}
+	case *ast.CallExpr:
+		if fn, ok := v.Fun.(*ast.Ident); ok && fn.Name == "append" {
+			for _, a := range v.Args {
+				if !isPkg(a, "nil") && c.ok(a, depth+1) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return c.fileHasHybrid
+}
+
+// localDefs maps each name a file declares or assigns with a value to those
+// values. Scopes are ignored: a lint heuristic, not a type checker.
+func localDefs(f *ast.File) map[string][]ast.Expr {
+	defs := map[string][]ast.Expr{}
+	add := func(names []ast.Expr, values []ast.Expr) {
+		if len(names) != len(values) {
+			return
+		}
+		for i, n := range names {
+			if id, ok := n.(*ast.Ident); ok && id.Name != "_" {
+				defs[id.Name] = append(defs[id.Name], values[i])
+			}
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.ValueSpec:
+			names := make([]ast.Expr, len(v.Names))
+			for i, id := range v.Names {
+				names[i] = id
+			}
+			add(names, v.Values)
+		case *ast.AssignStmt:
+			add(v.Lhs, v.Rhs)
+		}
+		return true
+	})
+	return defs
+}
+
+func isSel(e ast.Expr, pkg, name string) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	return ok && isPkg(sel.X, pkg) && sel.Sel.Name == name
+}
+
+// mentionsPkg reports whether e names anything from pkg.
+func mentionsPkg(e ast.Expr, pkg string) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && isPkg(sel.X, pkg) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func mentions(e ast.Node, pkg, name string) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok && isPkg(sel.X, pkg) && sel.Sel.Name == name {
@@ -219,13 +343,35 @@ func scanTracked(root string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
+	return scanFiles(root, strings.Split(strings.TrimRight(string(out), "\x00"), "\x00"))
+}
+
+// scanFiles looks for GODEBUG tlsmlkem=0 in rels under root. A file deleted
+// in the working tree, a symlink (its in-tree target is listed itself) and
+// a submodule are skipped; a file that cannot be read fails the check
+// rather than passing unread.
+func scanFiles(root string, rels []string) ([]string, error) {
 	var findings []string
-	for _, rel := range strings.Split(strings.TrimRight(string(out), "\x00"), "\x00") {
+	for _, rel := range rels {
 		if rel == "" || strings.HasPrefix(rel, "docs/") || strings.HasPrefix(rel, selfDir) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil || bytes.IndexByte(data, 0) >= 0 || !bytes.Contains(data, []byte("tlsmlkem")) {
+		path := filepath.Join(root, rel)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", rel, err)
+		}
+		if bytes.IndexByte(data, 0) >= 0 || !bytes.Contains(data, []byte("tlsmlkem")) {
 			continue
 		}
 		sc := bufio.NewScanner(bytes.NewReader(data))
@@ -234,6 +380,9 @@ func scanTracked(root string) ([]string, error) {
 			if tlsmlkemOff.MatchString(sc.Text()) {
 				findings = append(findings, fmt.Sprintf("%s:%d: GODEBUG tlsmlkem=0 turns off hybrid key agreement", rel, line))
 			}
+		}
+		if err := sc.Err(); err != nil {
+			return nil, fmt.Errorf("read %s: %w", rel, err)
 		}
 	}
 	return findings, nil

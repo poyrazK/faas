@@ -56,36 +56,36 @@ var (
 	_ age.RecipientWithLabels = (*Recipient)(nil)
 )
 
-// ParseIdentity parses an identity of either kind. A classic identity fails
-// with age's own error, as before.
+// ParseIdentity parses an identity of either kind. age's error is wrapped,
+// so errors.Is and its message still reach the caller. It never quotes the
+// key.
 func ParseIdentity(s string) (*Identity, error) {
 	if strings.HasPrefix(strings.ToUpper(s), hybridIdentityPrefix) {
 		id, err := age.ParseHybridIdentity(s)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("agekey: parse %s identity: %w", Hybrid, err)
 		}
 		return fromHybrid(id), nil
 	}
 	id, err := age.ParseX25519Identity(s)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("agekey: parse %s identity: %w", Classic, err)
 	}
 	return fromClassic(id), nil
 }
 
-// ParseRecipient parses a recipient of either kind. A classic recipient
-// fails with age's own error, as before.
+// ParseRecipient parses a recipient of either kind, wrapping age's error.
 func ParseRecipient(s string) (*Recipient, error) {
 	if strings.HasPrefix(strings.ToLower(s), hybridRecipientPrefix) {
 		r, err := age.ParseHybridRecipient(s)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("agekey: parse %s recipient: %w", Hybrid, err)
 		}
 		return &Recipient{r: r, kind: Hybrid, encoded: r.String()}, nil
 	}
 	r, err := age.ParseX25519Recipient(s)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("agekey: parse %s recipient: %w", Classic, err)
 	}
 	return &Recipient{r: r, kind: Classic, encoded: r.String()}, nil
 }
@@ -94,7 +94,7 @@ func ParseRecipient(s string) (*Recipient, error) {
 func GenerateClassicIdentity() (*Identity, error) {
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("agekey: generate %s identity: %w", Classic, err)
 	}
 	return fromClassic(id), nil
 }
@@ -103,7 +103,7 @@ func GenerateClassicIdentity() (*Identity, error) {
 func GenerateHybridIdentity() (*Identity, error) {
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("agekey: generate %s identity: %w", Hybrid, err)
 	}
 	return fromHybrid(id), nil
 }

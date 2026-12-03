@@ -123,7 +123,7 @@ func Recipients(mode WriteMode, domain, fleet *agekey.Recipient) ([]*agekey.Reci
 	case WriteAuto:
 		if domain != nil && fleet != nil {
 			if err := agekey.SameKind(domain, fleet); err != nil {
-				return nil, fmt.Errorf("sealdomain: write mode auto seals to the domain and fleet recipients: %w", err)
+				return nil, fmt.Errorf("sealdomain: write mode auto seals to the domain and fleet recipients; set write mode domain before staging a domain recipient of another kind: %w", err)
 			}
 			return []*agekey.Recipient{domain, fleet}, nil
 		}
@@ -134,6 +134,25 @@ func Recipients(mode WriteMode, domain, fleet *agekey.Recipient) ([]*agekey.Reci
 	default:
 		return nil, fmt.Errorf("sealdomain: unknown write mode %q", mode)
 	}
+}
+
+// BootError is the error a writer's boot fails with, given what Recipients
+// returned for mode, or nil. auto and fleet may boot before a recipient is
+// staged: the first write fails instead. Any other mode that cannot pick
+// recipients fails the boot. A domain and fleet recipient of different kinds
+// fail the boot in every mode, auto included: age refuses the mix, so every
+// write would fail (ADR-20261203090749 §2).
+func BootError(mode WriteMode, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, agekey.ErrMixedKinds) {
+		return err
+	}
+	if mode == WriteAuto || mode == WriteFleet {
+		return nil
+	}
+	return err
 }
 
 // KeyID is the key id stored beside a value sealed to recipients, for a

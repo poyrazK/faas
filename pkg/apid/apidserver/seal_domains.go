@@ -147,16 +147,17 @@ var runtimeDomainRecipient func() *agekey.Recipient
 var runtimeWriteMode sealdomain.WriteMode
 
 // loadSealDomains reads each wired domain's recipient and write mode. A
-// mode that needs a recipient that is not staged fails the boot rather
-// than the first customer write.
+// mode that needs a recipient that is not staged, or a domain and fleet
+// recipient of different kinds (ADR-20261203090749 §2), fails the boot
+// rather than the first customer write.
 func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 	var err error
 	if outboundDomainRecipient, outboundWriteMode, err = loadDomainWriter(getenv, envSealDomainOutboundRecipient, envSealDomainOutboundWrites); err != nil {
 		return err
 	}
 	recipients, err := outboundCredentialRecipients()
-	if err != nil && outboundWriteMode != sealdomain.WriteAuto && outboundWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: outbound seal domain: %w", err)
+	if bootErr := sealdomain.BootError(outboundWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: outbound seal domain: %w", bootErr)
 	}
 	log.Info("outbound seal domain", "write_mode", string(outboundWriteMode), "domain_recipient_staged", outboundDomainRecipient != nil, "recipients", len(recipients))
 
@@ -164,8 +165,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	sourceRecipients, err := githubWebhookSecretRecipients()
-	if err != nil && sourceWriteMode != sealdomain.WriteAuto && sourceWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: source seal domain: %w", err)
+	if bootErr := sealdomain.BootError(sourceWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: source seal domain: %w", bootErr)
 	}
 	log.Info("source seal domain", "write_mode", string(sourceWriteMode), "domain_recipient_staged", sourceDomainRecipient != nil, "recipients", len(sourceRecipients))
 
@@ -173,8 +174,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	buildRecipients, err := registryCredentialRecipients()
-	if err != nil && buildWriteMode != sealdomain.WriteAuto && buildWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: build seal domain: %w", err)
+	if bootErr := sealdomain.BootError(buildWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: build seal domain: %w", bootErr)
 	}
 	log.Info("build seal domain", "write_mode", string(buildWriteMode), "domain_recipient_staged", buildDomainRecipient != nil, "recipients", len(buildRecipients))
 
@@ -182,8 +183,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	edgeRecipients, err := edgeCredentialRecipients()
-	if err != nil && edgeWriteMode != sealdomain.WriteAuto && edgeWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: edge seal domain: %w", err)
+	if bootErr := sealdomain.BootError(edgeWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: edge seal domain: %w", bootErr)
 	}
 	log.Info("edge seal domain", "write_mode", string(edgeWriteMode), "domain_recipient_staged", edgeDomainRecipient != nil, "recipients", len(edgeRecipients))
 
@@ -191,8 +192,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	alertingRecipients, err := alertingCredentialRecipients()
-	if err != nil && alertingWriteMode != sealdomain.WriteAuto && alertingWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: alerting seal domain: %w", err)
+	if bootErr := sealdomain.BootError(alertingWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: alerting seal domain: %w", bootErr)
 	}
 	log.Info("alerting seal domain", "write_mode", string(alertingWriteMode), "domain_recipient_staged", alertingDomainRecipient != nil, "recipients", len(alertingRecipients))
 
@@ -200,8 +201,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	storageRecipients, _, err := storageCredentialRecipients()
-	if err != nil && storageWriteMode != sealdomain.WriteAuto && storageWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: storage seal domain: %w", err)
+	if bootErr := sealdomain.BootError(storageWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: storage seal domain: %w", bootErr)
 	}
 	log.Info("storage seal domain", "write_mode", string(storageWriteMode), "domain_recipient_staged", storageDomainRecipient != nil, "recipients", len(storageRecipients))
 
@@ -209,13 +210,18 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	deliveryRecipients, err := deliveryValueRecipients()
-	if err != nil && deliveryWriteMode != sealdomain.WriteAuto && deliveryWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: delivery seal domain: %w", err)
+	if bootErr := sealdomain.BootError(deliveryWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: delivery seal domain: %w", bootErr)
 	}
 	log.Info("delivery seal domain", "write_mode", string(deliveryWriteMode), "domain_recipient_staged", deliveryDomainRecipient != nil, "recipients", len(deliveryRecipients))
 
 	if err := loadAccountDomain(getenv, log); err != nil {
 		return err
+	}
+	// Most account writers seal to the domain and the host secret recipient:
+	// two kinds would fail every one of their writes.
+	if _, err := accountRecipients(hostSecretRecipient()); errors.Is(err, agekey.ErrMixedKinds) {
+		return fmt.Errorf("apid: account seal domain: %w", err)
 	}
 	return loadRuntimeSealDomain(getenv, log)
 }

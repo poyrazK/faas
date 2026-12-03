@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -89,6 +91,73 @@ import "crypto/tls"
 var a = &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS13}`,
 		},
 		{
+			name: "curve list in a local variable",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+var curves = []tls.CurveID{tls.X25519MLKEM768, tls.X25519}
+var a = &tls.Config{CurvePreferences: curves}
+func f(c *tls.Config) { c.CurvePreferences = curves }`,
+		},
+		{
+			name: "local variable without the hybrid group",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func f(c *tls.Config) {
+	curves := []tls.CurveID{tls.X25519}
+	c.CurvePreferences = curves
+}`,
+			want: []string{"CurvePreferences"},
+		},
+		{
+			name: "nil keeps the default list",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+var a = &tls.Config{CurvePreferences: nil}`,
+		},
+		{
+			name: "append to an empty list without the hybrid group",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func f(c *tls.Config) { c.CurvePreferences = append([]tls.CurveID(nil), tls.X25519) }`,
+			want: []string{"CurvePreferences"},
+		},
+		{
+			name: "append the hybrid group",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func f(c *tls.Config) { c.CurvePreferences = append(c.CurvePreferences, tls.X25519MLKEM768) }`,
+		},
+		{
+			name: "opaque value in a file that names the hybrid group",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func curves() []tls.CurveID { return []tls.CurveID{tls.X25519MLKEM768} }
+var a = &tls.Config{CurvePreferences: curves()}`,
+		},
+		{
+			name: "opaque value in a file that never names it",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import ("crypto/tls"; "example.com/curves")
+var a = &tls.Config{CurvePreferences: curves.Classic()}`,
+			want: []string{"CurvePreferences"},
+		},
+		{
+			name: "a field of another type with the same name",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+type opts struct{ CurvePreferences []string; MaxVersion string }
+var o = opts{CurvePreferences: []string{"x25519"}, MaxVersion: "1.2"}
+var a = &tls.Config{}`,
+		},
+		{
 			name: "tests may pin TLS",
 			rel:  "pkg/x/x_test.go",
 			src: `package x
@@ -125,5 +194,43 @@ func TestTLSMLKEMOff(t *testing.T) {
 		if got := tlsmlkemOff.MatchString(s); got != want {
 			t.Errorf("%q: %v, want %v", s, got, want)
 		}
+	}
+}
+
+func TestScanFiles(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("deploy/unit.service", "[Service]\nEnvironment=GODEBUG=tlsmlkem=0\n")
+	write("docs/adr/x.md", "GODEBUG=tlsmlkem=0\n")
+	write("ok.txt", "tlsmlkem=1\n")
+	if err := os.Symlink("ok.txt", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scanFiles(root, []string{"deploy/unit.service", "docs/adr/x.md", "ok.txt", "link", "deleted.txt", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "deploy/unit.service:2:") {
+		t.Fatalf("findings = %q, want one in deploy/unit.service:2", got)
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-000 file")
+	}
+	write("secret.conf", "GODEBUG=tlsmlkem=0\n")
+	if err := os.Chmod(filepath.Join(root, "secret.conf"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scanFiles(root, []string{"secret.conf"}); err == nil {
+		t.Fatal("an unreadable tracked file passed the check")
 	}
 }

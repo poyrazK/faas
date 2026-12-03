@@ -81,8 +81,13 @@ func TestParseKeepsAgeErrors(t *testing.T) {
 	}
 	_, want := age.ParseX25519Identity("AGE-SECRET-KEY-1NOPE")
 	_, got := ParseIdentity("AGE-SECRET-KEY-1NOPE")
-	if got.Error() != want.Error() {
-		t.Fatalf("classic parse error changed: %q, want %q", got, want)
+	if got.Error() != "agekey: parse classic identity: "+want.Error() {
+		t.Fatalf("classic parse error = %q, want age's %q with context", got, want)
+	}
+	_, want = age.ParseHybridRecipient("age1pq1nope")
+	_, got = ParseRecipient("age1pq1nope")
+	if got.Error() != "agekey: parse pq recipient: "+want.Error() {
+		t.Fatalf("hybrid parse error = %q, want age's %q with context", got, want)
 	}
 }
 
