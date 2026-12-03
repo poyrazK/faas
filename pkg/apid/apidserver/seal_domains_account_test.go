@@ -192,7 +192,7 @@ func TestCheckAccountRecipients(t *testing.T) {
 		{name: "dual with both", fleet: classic, staged: domain, mode: sealdomain.WriteDual},
 		{name: "dual without the domain", fleet: classic, mode: sealdomain.WriteDual, wantErr: true},
 		{name: "auto with a domain of another kind", fleet: classic, staged: hybrid, mode: sealdomain.WriteAuto, wantErr: true},
-		{name: "domain mode with a hybrid domain before slice 2", fleet: classic, staged: hybrid, mode: sealdomain.WriteDomain, wantErr: true},
+		{name: "domain mode with a hybrid domain", fleet: classic, staged: hybrid, mode: sealdomain.WriteDomain},
 		{name: "fleet identity recipient of another kind", fleet: classic, staged: domain, mode: sealdomain.WriteDual, mfa: hybrid.Recipient(), wantErr: true},
 		{name: "no fleet identity", fleet: classic, staged: domain, mode: sealdomain.WriteDual, noMFA: true},
 	} {
