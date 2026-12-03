@@ -498,3 +498,51 @@ func TestClient_DoBytes_BodyOver4MiBReturnsTypedError(t *testing.T) {
 		t.Errorf("len = %d, want no partial body", len(out))
 	}
 }
+
+func TestClientRecheckAllCacheRefreshRoutesAcceptsFullRoster(t *testing.T) {
+	// HTML-sensitive bytes exercise the largest JSON encoding of a valid
+	// content version. A complete group uses every route and gateway slot.
+	version := strings.Repeat("<", CacheRefreshReleaseIDMaxBytes)
+	checkedAt := time.Date(2026, 12, 3, 12, 1, 1, 123456789, time.UTC)
+	age, freshness := int64(3), int64(120)
+	gateways := make([]CacheSavedCheckGatewayResult, TrafficRuntimeObservationMaxNodes)
+	for i := range gateways {
+		gateways[i] = CacheSavedCheckGatewayResult{CheckedAt: checkedAt, Responded: true,
+			Result: CacheInspectResult{State: "fresh", Tier: "local", ContentVersion: version,
+				AgeSeconds: &age, FreshForSeconds: &freshness},
+		}
+	}
+	result := CacheRefreshGroupRecheckResult{
+		ReceiptID: "receipt", Host: "shop.example.com", ExpectedContentVersion: version, CheckedAt: checkedAt,
+	}
+	for i := range CacheRefreshMaxRoutes {
+		result.Routes = append(result.Routes, CacheRefreshRouteRecheckResult{
+			Path: "/api/route-" + string(rune('a'+i)), Gateways: gateways,
+		})
+	}
+	body, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(body)) <= maxResponseBodyBytes {
+		t.Fatalf("fixture has only %d bytes", len(body))
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	got, err := NewClient(server.URL, "test").RecheckAllCacheRefreshRoutes(t.Context(), "shop", "rule", "receipt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Routes) != CacheRefreshMaxRoutes {
+		t.Fatalf("got %d routes", len(got.Routes))
+	}
+	for _, route := range got.Routes {
+		if len(route.Gateways) != TrafficRuntimeObservationMaxNodes ||
+			route.Gateways[len(route.Gateways)-1].Result.ContentVersion != version {
+			t.Fatalf("route %s returned an incomplete gateway roster", route.Path)
+		}
+	}
+}

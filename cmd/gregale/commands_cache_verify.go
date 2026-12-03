@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -157,10 +158,13 @@ func runCacheVerifyRechecks(ctx context.Context, client *api.Client, slug string
 		observation, err := recheckCacheVerifyReceipt(ctx, client, slug, report.RuleID, saved, len(expectedPaths) > 1)
 		var retryable bool
 		var apiErr *api.APIError
+		errors.As(err, &apiErr)
 		switch {
 		case err == nil:
 			retryable = report.applyObservation(observation, expectedPaths)
-		case errors.Is(err, context.DeadlineExceeded), errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeCapacity:
+		case errors.Is(err, context.DeadlineExceeded),
+			apiErr != nil && apiErr.Problem.Code == api.CodeCapacity,
+			wait && (apiErr == nil || apiErr.Problem.Status != http.StatusTooManyRequests) && api.TransientReadError(err):
 			report.Detail = "The gateway recheck was unavailable. Try again."
 			retryable = true
 		default:

@@ -15,7 +15,7 @@ import (
 )
 
 type cacheRecheckTestStore struct {
-	*state.MemStore
+	*state.MemStore // teststorecheck:allow the statetest wrapper hides the optional cache publication store this handler type-asserts
 	cachePublicationStore
 	publish           state.ResponseCachePublication
 	unavailableRuleID string

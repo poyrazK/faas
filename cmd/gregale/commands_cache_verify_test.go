@@ -253,6 +253,7 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 		wait       string
 		samples    [][]api.CacheRefreshRouteRecheckResult
 		capacity   bool
+		httpStatus int
 		timedOut   bool
 		wantExit   int
 		wantStatus string
@@ -298,6 +299,15 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 			capacity: true, wantStatus: "verified",
 		},
 		{
+			name: "retries a transient HTTP error",
+			wait: "8s",
+			samples: [][]api.CacheRefreshRouteRecheckResult{
+				nil,
+				{pricingOK, plansOK},
+			},
+			httpStatus: http.StatusBadGateway, wantStatus: "verified",
+		},
+		{
 			name: "deadline keeps the last gateway observations",
 			wait: "3s",
 			samples: [][]api.CacheRefreshRouteRecheckResult{
@@ -329,9 +339,12 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 					}
 					routes := tt.samples[attempt-1]
 					if routes == nil {
-						if tt.capacity {
+						switch {
+						case tt.capacity:
 							api.WriteProblem(w, api.ErrCapacity("serving cache gateways"))
-						} else {
+						case tt.httpStatus != 0:
+							http.Error(w, "upstream restarting", tt.httpStatus)
+						default:
 							select {
 							case <-r.Context().Done():
 							case <-time.After(5 * time.Second):
