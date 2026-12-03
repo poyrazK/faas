@@ -926,6 +926,10 @@ HTTP 400 Bad Request · Too many egress ports
 
 See [Networking](networking.md#outbound-connections).
 
+### `egress_proxy_unavailable`
+
+HTTP 409 Conflict · Egress proxy unavailable
+
 ### `email_missing`
 
 HTTP 400 Bad Request · Missing Email
