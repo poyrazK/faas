@@ -24,40 +24,51 @@ type routeReleaseOverlapReader interface {
 	ReadRouteReleaseOverlap(context.Context, sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error)
 }
 
-func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool, gaps []string) *api.RouteReleaseVerdict {
-	policy, ok := s.readRouteReleaseBudget(ctx, accountID, report.AppID, report.Scope, report.EnvironmentID)
-	if !ok {
-		return &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unavailable", Signals: []api.RouteReleaseVerdictSignal{}}
+func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool, gaps []string) (*api.RouteReleaseVerdict, *api.Problem) {
+	policy, problem := s.readRouteReleaseBudget(ctx, accountID, report.AppID, report.Scope, report.EnvironmentID)
+	if problem != nil {
+		return nil, problem
 	}
 	budget := routeReleaseBudget(policy.Config, report.Method, report.Path)
 	if budget == nil {
 		return &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unconfigured",
-			BudgetSource: policy.BudgetSource, BudgetRevision: &policy.Config.Revision, Signals: []api.RouteReleaseVerdictSignal{}}
+			BudgetSource: policy.BudgetSource, BudgetRevision: &policy.Config.Revision, Signals: []api.RouteReleaseVerdictSignal{}}, nil
 	}
-	rows, reason := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete)
+	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete)
+	if problem != nil {
+		return nil, problem
+	}
 	out := releaseRouteVerdict(policy, *budget, rows[0], reason, baseline, candidate, gaps)
-	return &out
+	return &out, nil
 }
 
-func (s *server) readRouteReleaseBudget(ctx context.Context, accountID, appID, scope, environmentID string) (api.EnvironmentRouteBudgets, bool) {
+func (s *server) readRouteReleaseBudget(ctx context.Context, accountID, appID, scope, environmentID string) (api.EnvironmentRouteBudgets, *api.Problem) {
 	store, ok := s.store.(routeReleaseBudgetReader)
 	if !ok {
-		return api.EnvironmentRouteBudgets{}, false
+		return api.EnvironmentRouteBudgets{}, api.ErrCapacity("route budgets are unavailable")
 	}
 	policy, err := store.GetEnvironmentRouteBudgets(ctx, accountID, appID, scope)
-	return policy, err == nil && policy.AppID == appID && policy.Config.AppID == appID &&
-		policy.Scope == scope && policy.EnvironmentID == environmentID
+	if err != nil {
+		return policy, routeAnalyticsProblem(err, "route budgets")
+	}
+	if policy.AppID != appID || policy.Config.AppID != appID || policy.Scope != scope || policy.EnvironmentID != environmentID {
+		return policy, api.ErrCapacity("route budgets could not be matched to the selected scope")
+	}
+	return policy, nil
 }
 
-func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, baseline, candidate string, window requestAnalyticsWindow, routes []api.RouteMonitorRoute, complete *bool) ([][]sqlc.ReadRouteReleaseOverlapRow, string) {
+func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, baseline, candidate string, window requestAnalyticsWindow, routes []api.RouteMonitorRoute, complete *bool) ([][]sqlc.ReadRouteReleaseOverlapRow, string, *api.Problem) {
 	grouped := make([][]sqlc.ReadRouteReleaseOverlapRow, len(routes))
-	store, ok := s.store.(routeReleaseOverlapReader)
-	if !ok || complete == nil || !*complete {
-		return grouped, "telemetry_unavailable"
+	if complete == nil || !*complete {
+		return grouped, "telemetry_unavailable", nil
 	}
 	from, until := wholeRouteMinutes(window.From, window.Until)
 	if until.Sub(from) < api.RouteHealthWindows*time.Minute {
-		return grouped, "insufficient_shared_minutes"
+		return grouped, "insufficient_shared_minutes", nil
+	}
+	store, ok := s.store.(routeReleaseOverlapReader)
+	if !ok {
+		return nil, "", api.ErrCapacity("route release evidence is unavailable")
 	}
 	methods, paths := make([]string, len(routes)), make([]string, len(routes))
 	for i, route := range routes {
@@ -69,16 +80,16 @@ func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, 
 		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
 	})
 	if err != nil {
-		return grouped, "telemetry_unavailable"
+		return nil, "", routeAnalyticsProblem(err, "route release evidence")
 	}
 	for _, row := range rows {
 		if row.RouteOrdinal < 1 || row.RouteOrdinal > int64(len(routes)) {
-			return grouped, "telemetry_unavailable"
+			return nil, "", api.ErrCapacity("route release evidence could not be matched to the budgeted routes")
 		}
 		i := row.RouteOrdinal - 1
 		grouped[i] = append(grouped[i], row)
 	}
-	return grouped, ""
+	return grouped, "", nil
 }
 
 func releaseRouteVerdict(policy api.EnvironmentRouteBudgets, budget api.RouteMonitorRoute, rows []sqlc.ReadRouteReleaseOverlapRow, reason, baseline, candidate string, gaps []string) api.RouteReleaseVerdict {

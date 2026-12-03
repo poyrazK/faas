@@ -119,9 +119,10 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 		t.Fatalf("set staging budgets: %v", err)
 	}
 	duration := api.RouteHealthWindows * time.Minute
-	secondUntil := time.Now().UTC().Truncate(time.Minute).Add(-api.RequestAnalyticsSettleLag - time.Minute)
+	secondUntil := time.Now().UTC().Truncate(time.Minute).Add(-api.RequestAnalyticsSettleLag - 2*time.Minute)
 	firstFrom := secondUntil.Add(-2 * duration)
 	firstUntil := firstFrom.Add(duration)
+	rolloutFrom := firstFrom.Add(-time.Minute)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, query, args...); err != nil {
@@ -147,14 +148,14 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	}
 	checkWindow(api.RouteReleaseWindowOpen)
 	exec(`UPDATE deployments SET rollout_completed_at=$2 WHERE id=$1`, candidate.ID, secondUntil)
-	checkWindow(api.RouteReleaseWindowMissingBaseline)
 	if _, err := client.GetAppRouteReleaseReviewWindow(ctx, app.Slug, candidate.ID, "", "default"); err == nil {
 		t.Fatal("the default lane accepted a staging candidate")
 	}
 
 	exec(`INSERT INTO request_analytics_coverage_intervals(node_name,source_kind,covered_since,covered_until)
 		SELECT name,'raw',$1::timestamptz,$2::timestamptz FROM compute_nodes WHERE active AND created_at < $2
-		UNION ALL SELECT 'staging-gateway-fixture','raw',$1,$2`, firstFrom, secondUntil)
+		UNION ALL SELECT 'staging-gateway-fixture','raw',$1,$2`, rolloutFrom, secondUntil)
+	checkWindow(api.RouteReleaseWindowMissingBaseline)
 	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at)
 		SELECT $1,$2,d.id,'GET',r.path,
 		       CASE WHEN d.id=$4 AND r.path='/checkout' AND at<$6 THEN 500 ELSE 200 END,
@@ -173,6 +174,14 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	if gaps, err := store.RequestTelemetryCompleteness(ctx, app.ID, firstFrom, secondUntil); err != nil || len(gaps) != 0 {
 		t.Fatalf("settled fixture coverage = %v, err = %v", gaps, err)
 	}
+
+	// The matched minutes cannot prove completeness if the rollout
+	// continued past the last minute of retained gateway coverage.
+	rolloutUntil := secondUntil.Add(time.Minute)
+	exec(`UPDATE deployments SET rollout_completed_at=$2 WHERE id=$1`, candidate.ID, rolloutUntil)
+	checkWindow(api.RouteReleaseWindowUnavailable)
+	exec(`UPDATE request_analytics_coverage_intervals SET covered_until=$3
+		WHERE source_kind='raw' AND covered_since=$1 AND covered_until=$2`, rolloutFrom, secondUntil, rolloutUntil)
 
 	prepared := checkWindow(api.RouteReleaseWindowReady)
 	if prepared.BaselineDeployment != stable.ID || prepared.From == nil || prepared.Until == nil ||

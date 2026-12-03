@@ -126,7 +126,7 @@ func prepareRouteReview(ctx context.Context, client *api.Client, app, candidate,
 	case api.RouteReleaseWindowOpen:
 		detail = "The rollout window is open or its telemetry is still settling."
 	case api.RouteReleaseWindowUnavailable:
-		detail = "The release has no closed rollout window with whole minutes in retained telemetry."
+		detail = "The release needs a closed rollout window with whole minutes and complete retained telemetry."
 	case api.RouteReleaseWindowMissingBaseline:
 		detail = "No baseline served alongside the candidate in the retained window."
 	case api.RouteReleaseWindowAmbiguousBaseline:

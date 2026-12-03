@@ -264,7 +264,7 @@ def prepare():
 
     status = report.get("status")
     reasons = {
-        "window_unavailable": "The candidate has no closed rollout window within retained telemetry.",
+        "window_unavailable": "The candidate needs a closed rollout window with whole minutes and complete retained telemetry.",
         "missing_baseline": "No baseline served alongside the candidate in the retained window.",
         "ambiguous_baseline": "Multiple releases served alongside the candidate. Supply an explicit baseline and window.",
     }

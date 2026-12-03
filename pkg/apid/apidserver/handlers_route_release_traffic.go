@@ -127,27 +127,40 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 	if len(selected) != 2 {
 		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "Both releases must belong to the selected app and environment")
 	}
-	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, appID, window)
+	complete, gaps, err := readRequestAnalyticsCompleteness(ctx, reader, appID, window)
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "route release telemetry coverage")
+	}
 	complete, gaps = coverageUnknownVerdict(complete, gaps)
-	read := func(row sqlc.ListRouteTrafficReleasesRow) api.RouteTrafficWindow {
+	read := func(row sqlc.ListRouteTrafficReleasesRow) (api.RouteTrafficWindow, error) {
 		data := api.RouteTrafficWindow{From: window.From, Until: window.Until, TelemetryComplete: complete, TelemetryGaps: gaps}
 		if complete == nil || !*complete {
-			return data
+			return data, nil
 		}
 		arg := params
 		arg.Scope, arg.DeploymentID = row.Scope, stringToPgUUID(row.ID)
 		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data); err != nil {
-			data.TelemetryComplete = nil
-			data.TelemetryGaps = []string{"telemetry_read_unavailable"}
+			return data, err
 		}
 		limitRouteReleaseMetrics(&data)
-		return data
+		return data, nil
+	}
+	baselineTraffic, err := read(selected[baseline])
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "baseline route traffic")
+	}
+	candidateTraffic, err := read(selected[candidate])
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "candidate route traffic")
+	}
+	verdict, problem := s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete, gaps)
+	if problem != nil {
+		return out, problem
 	}
 	out.Comparison = &api.RouteReleaseComparison{
 		BaselineDeployment: baseline, CandidateDeployment: candidate,
-		Baseline: read(selected[baseline]), Candidate: read(selected[candidate]),
+		Baseline: baselineTraffic, Candidate: candidateTraffic, Verdict: verdict,
 	}
-	out.Comparison.Verdict = s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete, gaps)
 	return out, nil
 }
 

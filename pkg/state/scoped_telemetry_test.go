@@ -167,7 +167,7 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	legacy, named := create("default"), create(env.Slug)
 	cutover := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 	from, until := cutover.Add(-time.Minute), cutover.Add(time.Minute)
-	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2, serving_ended_at=$3 WHERE id=$1", legacy.ID, from, cutover)
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2, promoted_at=$3, serving_ended_at=$3 WHERE id=$1", legacy.ID, from, cutover)
 	for _, sample := range []struct {
 		deployment string
 		at         time.Time
@@ -191,5 +191,19 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 			t.Fatalf("production traffic %s to %s = %+v (%v), want %d attributed requests",
 				window.from, window.until, row, err, window.count)
 		}
+	}
+
+	// The first named Production release has no same-scope predecessor.
+	// Its selection must outrank all 51 older legacy markers.
+	productionMonitorExec(t, pool, "UPDATE deployments SET promoted_at=$2 WHERE id=$1", named.ID, cutover)
+	productionMonitorExec(t, pool, `INSERT INTO deployments(app_id,image_digest,status,traffic_percent,created_at,revision)
+		SELECT $1,'sha256:legacy','superseded',0,$2,1000+n FROM generate_series(1,51) n`, app.ID, from)
+	releases, err := store.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		Scope: env.Slug, EnvironmentID: state.NewPgtypeUUID(uuid.MustParse(env.ID)),
+		CandidateID: state.NewPgtypeUUID(uuid.MustParse(named.ID)), WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+	})
+	if err != nil || len(releases) != 51 || releases[0].ID != named.ID {
+		t.Fatalf("selected candidate missing from release page: %+v (%v)", releases, err)
 	}
 }

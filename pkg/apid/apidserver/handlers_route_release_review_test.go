@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
@@ -15,10 +16,11 @@ import (
 
 type routeReviewTestStore struct {
 	routeReleaseTestStore
-	policy api.EnvironmentRouteBudgets
-	rows   []sqlc.ReadRouteReleaseOverlapRow
-	args   []sqlc.ReadRouteReleaseOverlapParams
-	reads  int
+	policy     api.EnvironmentRouteBudgets
+	rows       []sqlc.ReadRouteReleaseOverlapRow
+	args       []sqlc.ReadRouteReleaseOverlapParams
+	reads      int
+	overlapErr error
 }
 
 func (s *routeReviewTestStore) GetEnvironmentRouteBudgets(context.Context, string, string, string) (api.EnvironmentRouteBudgets, error) {
@@ -28,7 +30,7 @@ func (s *routeReviewTestStore) GetEnvironmentRouteBudgets(context.Context, strin
 
 func (s *routeReviewTestStore) ReadRouteReleaseOverlap(_ context.Context, arg sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error) {
 	s.args = append(s.args, arg)
-	return s.rows, nil
+	return s.rows, s.overlapErr
 }
 
 func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T) {
@@ -68,11 +70,17 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 		t.Fatalf("expected one policy read and one batch: %d %+v", store.reads, store.args)
 	}
 	store.rows[0].RouteOrdinal, store.rows[1].RouteOrdinal = 1, 1
-	exact := s.routeReleaseVerdict(t.Context(), testRouteBaseline, window, api.RouteReleaseTraffic{
+	exact, problem := s.routeReleaseVerdict(t.Context(), testRouteBaseline, window, api.RouteReleaseTraffic{
 		AppID: input.AppID, EnvironmentID: input.EnvironmentID, Scope: input.Scope, Method: "GET", Path: "/orders",
 	}, testRouteBaseline, testRouteCandidate, new(true), nil)
-	if !reflect.DeepEqual(*exact, regressed) {
-		t.Fatalf("review verdict differs from the exact-route verdict: %+v / %+v", regressed, exact)
+	if problem != nil || exact == nil || !reflect.DeepEqual(*exact, regressed) {
+		t.Fatalf("review verdict differs from the exact-route verdict: %+v / %+v (%v)", regressed, exact, problem)
+	}
+
+	store.overlapErr = state.ErrRouteAnalyticsTimeout
+	out, problem = s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window)
+	if problem == nil || problem.Status != http.StatusServiceUnavailable || len(out.Routes) != 0 {
+		t.Fatalf("timed-out review returned route verdicts: %+v %v", out, problem)
 	}
 }
 

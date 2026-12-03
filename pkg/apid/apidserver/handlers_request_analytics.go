@@ -129,23 +129,28 @@ func coverageUnknownVerdict(complete *bool, gaps []string) (*bool, []string) {
 }
 
 func requestAnalyticsCompletenessFrom(ctx context.Context, reader requestAnalyticsCompletenessReader, log *slog.Logger, appID string, window requestAnalyticsWindow) (*bool, []string) {
+	complete, gaps, err := readRequestAnalyticsCompleteness(ctx, reader, appID, window)
+	if err != nil && log != nil {
+		log.Warn("request analytics completeness check failed", "app_id", appID, "err", err)
+	}
+	return complete, gaps
+}
+
+func readRequestAnalyticsCompleteness(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, window requestAnalyticsWindow) (*bool, []string, error) {
 	until := window.Until
 	if settled := window.AsOf.Add(-api.RequestAnalyticsSettleLag); until.After(settled) {
 		until = settled
 	}
 	if !until.After(window.From) {
 		complete := false
-		return &complete, []string{"telemetry_ingestion_pending"}
+		return &complete, []string{"telemetry_ingestion_pending"}, nil
 	}
 	gaps, err := reader.RequestTelemetryCompleteness(ctx, appID, window.From, until)
 	if err != nil {
-		if log != nil {
-			log.Warn("request analytics completeness check failed", "app_id", appID, "err", err)
-		}
-		return nil, nil
+		return nil, nil, err
 	}
 	complete := len(gaps) == 0
-	return &complete, gaps
+	return &complete, gaps, nil
 }
 
 // getAppRequestAnalytics serves the bounded, aggregated request analytics

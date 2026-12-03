@@ -35,10 +35,11 @@ Either step accepts an optional `api-base` for a trusted alternate API and
 `cli` for an installed executable outside the runner's PATH.
 
 Preparation waits up to five minutes for the candidate's rollout to close
-and its telemetry to settle. It looks for one baseline with traffic attributed to both releases
-in whole minutes inside that rollout. It returns the bounds of those
-observed minutes. If the window is still open, unavailable, missing a
-baseline, or ambiguous, the step fails with the corresponding `status`.
+and its telemetry to settle. It requires complete retained coverage of the
+full rollout, then returns the bounds of the whole minutes in which one
+baseline and the candidate both served traffic. If the window is still open,
+unavailable, missing a baseline, or ambiguous, the step fails with the
+corresponding `status`.
 To make an explicit comparison, supply the deployment IDs and RFC3339
 bounds directly to the review step.
 

@@ -166,9 +166,9 @@ func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Accou
 }
 
 func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleaseReader, accountID string, out api.RouteReleaseReview, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {
-	policy, ok := s.readRouteReleaseBudget(ctx, accountID, out.AppID, out.Scope, out.EnvironmentID)
-	if !ok {
-		return out, api.ErrCapacity("route budgets could not be read")
+	policy, problem := s.readRouteReleaseBudget(ctx, accountID, out.AppID, out.Scope, out.EnvironmentID)
+	if problem != nil {
+		return out, problem
 	}
 	var routes []api.RouteMonitorRoute
 	if policy.Config.Enabled {
@@ -182,9 +182,15 @@ func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleas
 		out.Reason = "budgets_unconfigured"
 		return out, nil
 	}
-	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, out.AppID, window)
+	complete, gaps, err := readRequestAnalyticsCompleteness(ctx, reader, out.AppID, window)
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "route review telemetry coverage")
+	}
 	complete, gaps = coverageUnknownVerdict(complete, gaps)
-	rows, reason := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete)
+	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete)
+	if problem != nil {
+		return out, problem
+	}
 	for i, route := range routes {
 		verdict := releaseRouteVerdict(policy, route, rows[i], reason, out.BaselineDeployment, out.CandidateDeployment, gaps)
 		out.Routes = append(out.Routes, routeReleaseReviewRow(route, verdict, rows[i], out.BaselineDeployment))

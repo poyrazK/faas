@@ -19,11 +19,14 @@ const (
 )
 
 type routeReleaseTestStore struct {
-	state.Store // teststorecheck:allow release traffic type-asserts the optional routeReleaseReader
-	markers     []sqlc.ListRouteTrafficReleasesRow
-	list        sqlc.ListRouteTrafficReleasesParams
-	reads       []sqlc.ReadRouteTrafficParams
-	gaps        []string
+	state.Store   // teststorecheck:allow release traffic type-asserts the optional routeReleaseReader
+	markers       []sqlc.ListRouteTrafficReleasesRow
+	list          sqlc.ListRouteTrafficReleasesParams
+	reads         []sqlc.ReadRouteTrafficParams
+	gaps          []string
+	coverageErr   error
+	trafficErr    error
+	environmentID string
 }
 
 func (s *routeReleaseTestStore) ListRouteTrafficReleases(_ context.Context, arg sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error) {
@@ -32,11 +35,20 @@ func (s *routeReleaseTestStore) ListRouteTrafficReleases(_ context.Context, arg 
 }
 
 func (s *routeReleaseTestStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {
-	return s.gaps, nil
+	return s.gaps, s.coverageErr
+}
+
+func (s *routeReleaseTestStore) GetEnvironmentRouteBudgets(_ context.Context, _, appID, scope string) (api.EnvironmentRouteBudgets, error) {
+	return api.EnvironmentRouteBudgets{
+		AppID: appID, Scope: scope, EnvironmentID: s.environmentID, Config: api.RouteMonitorConfig{AppID: appID},
+	}, nil
 }
 
 func (s *routeReleaseTestStore) ReadRouteTraffic(_ context.Context, arg sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error) {
 	s.reads = append(s.reads, arg)
+	if s.trafficErr != nil {
+		return sqlc.ReadRouteTrafficRow{}, s.trafficErr
+	}
 	if arg.DeploymentID == stringToPgUUID(testRouteCandidate) {
 		return sqlc.ReadRouteTrafficRow{Requests: 10, ErrorRequests: 1, P95Ms: 150}, nil
 	}
@@ -65,7 +77,7 @@ func TestRouteReleaseQuery(t *testing.T) {
 func TestRouteReleaseComparisonHonorsWindowScopeAndSample(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
-	store := &routeReleaseTestStore{markers: []sqlc.ListRouteTrafficReleasesRow{
+	store := &routeReleaseTestStore{environmentID: testRouteEnvID, markers: []sqlc.ListRouteTrafficReleasesRow{
 		{ID: testRouteBaseline, Scope: "staging", Revision: 42, Status: "live", TrafficPercent: 90,
 			MarkerAt: pgtype.Timestamptz{Time: window.From, Valid: true}},
 		{ID: testRouteCandidate, Scope: "staging", Revision: 43, Status: "live", TrafficPercent: 10},
@@ -96,6 +108,14 @@ func TestRouteReleaseComparisonHonorsWindowScopeAndSample(t *testing.T) {
 	pair = reply.Comparison
 	if problem != nil || pair == nil || pair.Candidate.Requests != nil || pair.Baseline.Requests != nil || len(store.reads) != 2 {
 		t.Fatalf("reported traffic without evidence: %+v %v", pair, problem)
+	}
+	store.gaps, store.coverageErr = nil, state.ErrRouteAnalyticsTimeout
+	if reply, problem := read(); problem == nil || problem.Status != http.StatusServiceUnavailable || reply.Comparison != nil {
+		t.Fatalf("coverage timeout returned comparison data: %+v %v", reply, problem)
+	}
+	store.coverageErr, store.trafficErr = nil, state.ErrRouteAnalyticsTimeout
+	if reply, problem := read(); problem == nil || problem.Status != http.StatusServiceUnavailable || reply.Comparison != nil {
+		t.Fatalf("traffic timeout returned comparison data: %+v %v", reply, problem)
 	}
 	store.markers = store.markers[:1]
 	if _, problem := read(); problem == nil || problem.Status != http.StatusNotFound {

@@ -200,7 +200,7 @@ WITH releases AS (
 SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
 FROM releases
 WHERE selected OR marker_at<$1::timestamptz OR (status='live' AND traffic_percent>0)
-ORDER BY selected DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
+ORDER BY selected DESC NULLS LAST, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
 LIMIT 51
 `
 
@@ -783,10 +783,11 @@ WITH route_rows AS (
          CASE WHEN $1::text='' THEN true
               WHEN d.id IS NULL THEN NULL
               -- Production used the legacy default scope before named cutover.
-              -- Attribute those rows by the release that served at the time.
+              -- Use deployment creation as the lower bound. Promotion to
+              -- 100% can happen after a release has already served traffic.
               WHEN $1::text='production' AND d.scope='default'
                    AND $2::uuid IS NULL THEN
-                t.received_at>=coalesce(d.rollout_started_at,d.promoted_at,d.created_at)
+                t.received_at>=d.created_at
                 AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
               WHEN d.scope<>$1::text THEN false
               WHEN d.scope='default' THEN true

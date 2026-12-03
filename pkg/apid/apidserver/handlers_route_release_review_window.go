@@ -14,6 +14,7 @@ import (
 )
 
 type routeReleaseWindowReader interface {
+	requestAnalyticsCompletenessReader
 	ReadRouteReleaseWindow(context.Context, sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error)
 }
 
@@ -69,7 +70,7 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 			return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
 		}
 	}
-	from, until, status := routeReviewCanaryBounds(d, now, retention)
+	start, end, status := routeReviewCanaryBounds(d, now, retention)
 	out.Status = status
 	if status != api.RouteReleaseWindowReady {
 		return out, nil
@@ -78,6 +79,19 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	if !ok {
 		return out, api.ErrCapacity("canary traffic history is unavailable")
 	}
+	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+	defer cancel()
+	// Missing telemetry at either edge must not look like an idle minute
+	// that can be trimmed out of the comparison.
+	gaps, err := reader.RequestTelemetryCompleteness(ctx, target.app.ID, start, end)
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "canary telemetry coverage")
+	}
+	if len(gaps) > 0 {
+		out.Status = api.RouteReleaseWindowUnavailable
+		return out, nil
+	}
+	from, until := wholeRouteMinutes(start, end)
 	rows, err := reader.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
 		AccountID: stringToPgUUID(acct.ID), AppID: stringToPgUUID(target.app.ID),
 		CandidateID: stringToPgUUID(d.ID), Scope: storageScope, EnvironmentID: target.env.ID,
@@ -117,17 +131,13 @@ func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.D
 	if end == nil || end.After(now.Add(-api.RequestAnalyticsSettleLag)) {
 		return zero, zero, api.RouteReleaseWindowOpen
 	}
-	start := d.RolloutStartedAt.UTC()
-	if minimum := now.Add(-retention); retention > 0 && start.Before(minimum) {
-		start = minimum.UTC()
+	start, endTime := d.RolloutStartedAt.UTC(), end.UTC()
+	if retention > 0 && start.Before(now.Add(-retention)) {
+		return zero, zero, api.RouteReleaseWindowUnavailable
 	}
-	from := start.Truncate(time.Minute)
-	if from.Before(start) {
-		from = from.Add(time.Minute)
-	}
-	until := end.UTC().Truncate(time.Minute)
+	from, until := wholeRouteMinutes(start, endTime)
 	if !until.After(from) {
 		return zero, zero, api.RouteReleaseWindowUnavailable
 	}
-	return from, until, api.RouteReleaseWindowReady
+	return start, endTime, api.RouteReleaseWindowReady
 }

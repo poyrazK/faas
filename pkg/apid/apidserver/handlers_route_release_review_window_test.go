@@ -15,6 +15,7 @@ func TestRouteReviewCanaryBounds(t *testing.T) {
 	stopped := now.Add(-6*time.Minute - time.Second)
 	pendingEnd := now.Add(-time.Minute)
 	shortEnd := started.Add(30 * time.Second)
+	expiredStart := now.Add(-25 * time.Hour)
 	for _, tt := range []struct {
 		name     string
 		dep      state.Deployment
@@ -25,10 +26,11 @@ func TestRouteReviewCanaryBounds(t *testing.T) {
 		{name: "serving without a rollout", dep: state.Deployment{Status: state.DeployLive}, want: api.RouteReleaseWindowUnavailable},
 		{name: "in progress", dep: state.Deployment{Status: state.DeployLive, RolloutStartedAt: &started}, want: api.RouteReleaseWindowOpen},
 		{name: "still settling", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &pendingEnd}, want: api.RouteReleaseWindowOpen},
-		{name: "whole minutes", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &completed},
-			want: api.RouteReleaseWindowReady, from: now.Add(-10 * time.Minute), to: now.Add(-6 * time.Minute)},
+		{name: "full rollout bounds", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &completed},
+			want: api.RouteReleaseWindowReady, from: started, to: completed},
 		{name: "traffic stopped before completion", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &completed, ServingEndedAt: &stopped},
-			want: api.RouteReleaseWindowReady, from: now.Add(-10 * time.Minute), to: now.Add(-7 * time.Minute)},
+			want: api.RouteReleaseWindowReady, from: started, to: stopped},
+		{name: "part of rollout outside retention", dep: state.Deployment{RolloutStartedAt: &expiredStart, RolloutCompletedAt: &completed}, want: api.RouteReleaseWindowUnavailable},
 		{name: "partial minute only", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &shortEnd}, want: api.RouteReleaseWindowUnavailable},
 		{name: "failed without closing marker", dep: state.Deployment{Status: state.DeployFailed, RolloutStartedAt: &started}, want: api.RouteReleaseWindowUnavailable},
 	} {

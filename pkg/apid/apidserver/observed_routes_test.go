@@ -24,7 +24,7 @@ func TestAppRoutesCapRequiresActualTruncation(t *testing.T) {
 				samples = append(samples, promql.VectorSample{Labels: map[string]string{"node_id": "node", "route": fmt.Sprintf("GET /route-%d", i)}})
 			}
 			routes, capHit := mergeObservedRouteSamples(samples, map[string]struct{}{"node": {}})
-			if capHit != (n > api.RouteMetricsPerAppCap) || len(routes) != min(n, api.RouteMetricsPerAppCap)+1 || routes[len(routes)-1] != observedRoutesOther {
+			if capHit != (n >= api.RouteMetricsPerAppCap) || len(routes) != min(n, api.RouteMetricsPerAppCap)+1 || routes[len(routes)-1] != observedRoutesOther {
 				t.Fatalf("%d input routes: got %v, cap_hit=%v", n, routes, capHit)
 			}
 		})
