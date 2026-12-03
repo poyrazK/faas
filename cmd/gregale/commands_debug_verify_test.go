@@ -252,6 +252,7 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var replaced, recovered atomic.Bool
 			var reads atomic.Int32
+			var servingReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reads.Add(1)
 				if r.Method != http.MethodGet {
@@ -286,12 +287,10 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 					}
 					_ = enc.Encode(op)
 				case "/v1/deployments/new-release":
-					if tc.rollbackStatus != "" {
-						t.Errorf("explicit rollback verification looked up an unrelated rollout: %s", r.URL)
-					}
+					servingReads.Add(1)
 					completed := now.Add(-12 * time.Minute)
 					_ = enc.Encode(api.DeploymentResponse{ID: "new-release", AppID: "app-one", Scope: "staging", Status: "live",
-						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &completed})
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &completed, PromotedAt: &completed})
 				default:
 					t.Errorf("unexpected verification request: %s", r.URL)
 					http.NotFound(w, r)
@@ -324,6 +323,15 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 			if tc.rollbackStatus != "" && (out.RollbackOperation == nil || out.RollbackOperation.ID != rollbackID ||
 				out.RollbackOperation.Status != tc.rollbackStatus) {
 				t.Fatalf("incorrect rollback operation: %s", stdout.String())
+			}
+			if tc.rollbackStatus != "" {
+				var wantServingReads int32
+				if tc.rollbackStatus == "complete" && tc.reason != "rollback_target_not_serving" {
+					wantServingReads = 1
+				}
+				if got := servingReads.Load(); got != wantServingReads {
+					t.Fatalf("read the rollback target deployment %d times, want %d", got, wantServingReads)
+				}
 			}
 			var wantNext string
 			switch tc.reason {
