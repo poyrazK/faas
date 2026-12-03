@@ -31,6 +31,12 @@ operation with an argv, never shell text:
                                                  guest side, run by vmmd
                                                  (ADR-20261124075005
                                                  amendment 7)
+  tree [--scope window|all] [--app APP]          the accessibility tree,
+                                                 one [REF] line per element
+  element REF ACTION [-- TEXT]                   click, mouse_click, focus,
+                                                 set_text or one of the
+                                                 element's actions
+                                                 (amendment 9)
   clipboard get / clipboard set -- TEXT          the desktop's clipboard
   view --listen PORT --vnc PORT [--view-only]    one live view port's server
                                                  (amendment 8), run by start
@@ -54,6 +60,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import warnings
 import zlib
 
 DISPLAY = ":0"
@@ -68,7 +75,7 @@ SCROLL_MAX = 50
 SETTLE_MAX_MS = 5000
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
-                "launch", "open", "windows", "window", "cursor"}
+                "launch", "open", "windows", "window", "cursor", "tree", "element"}
 # x11vnc serves VNC on loopback; `view`, websockify's proxy, serves the page
 # and noVNC and bridges to it.
 # 6080 takes input, 6081 is view only (ADR-20261124075005 §5).
@@ -192,6 +199,10 @@ def x_env():
     env["DISPLAY"] = DISPLAY
     env.setdefault("HOME", "/tmp")
     env.setdefault("XDG_RUNTIME_DIR", f"/tmp/runtime-{os.getuid()}")
+    # Chromium and Qt programs join the accessibility bus only when asked
+    # (amendment 9); GTK programs always do.
+    env.setdefault("ACCESSIBILITY_ENABLED", "1")
+    env.setdefault("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
     return env
 
 
@@ -441,6 +452,10 @@ def desktop_processes():
         # xfce4-session, which starts them one by one: on a cold guest that
         # took the panel 5.5 s to appear (ADR-20261124075005, Measured).
         ("xfce", ["dbus-run-session", "--", "/bin/sh", "-c",
+                  # The accessibility bus first (amendment 9): it publishes
+                  # itself on the X root window, where programs started
+                  # outside this D-Bus session find it.
+                  "/usr/libexec/at-spi-bus-launcher --launch-immediately & "
                   "xfsettingsd --no-daemon & xfwm4 & xfdesktop & xfce4-panel & wait"]),
         # The input port shares CLIPBOARD, not the selection; the view-only
         # port shares neither (amendment 8).
@@ -928,6 +943,410 @@ def cmd_record_loop(_args):
         time.sleep(max(0.05, 1 / rec.cfg["fps"] - (time.monotonic() - started)))
 
 
+# ---- The accessibility tree and element actions (ADR-20261124075005
+# amendment 9). ----
+
+# The bounds match pkg/api/limits.go SandboxDesktopTreeMaxElements.
+TREE_MAX_ELEMENTS = 400
+TREE_TEXT_MAX = 200
+TREE_TIMEOUT_SEC = 10.0
+# A walk visits at most this many elements, listed or not, and this many
+# children of one element: a long list or a large page is cut, not walked.
+TREE_VISIT_MAX = 20000
+TREE_CHILDREN_MAX = 500
+TREE_STATES = ("focused", "checked", "selected", "expanded", "collapsed", "disabled", "editable")
+TREE_FILE = os.path.join(LOG_DIR, "tree.json")
+ELEMENT_ACTION_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 _-]{0,31}$")
+# click invokes the first of these the element has; with none it is a
+# mouse click at the element's centre.
+CLICK_ACTIONS = ("click", "press", "activate", "jump", "open", "dodefault")
+SECRET_ROLES = {"password text"}
+# Roles listed even without a name: they frame what an agent reads.
+FRAME_ROLES = {"frame", "dialog", "alert", "window", "file chooser"}
+# Roles that only group others: listed only with a name or focus, whatever
+# actions their toolkit gives every element.
+CONTAINER_ROLES = {"panel", "section", "filler", "grouping", "redundant object", "unknown", "scroll pane",
+                   "layered pane", "viewport", "tool bar", "page tab list", "menu bar", "status bar"}
+# Actions a toolkit gives every element, which say nothing about it: not
+# printed, though element still takes them by name.
+GENERIC_ACTIONS = {"showcontextmenu"}
+# Chromium stands U+FFFC in an element's text for each child element.
+OBJECT_REPLACEMENT = "\ufffc"
+
+
+def atspi():
+    """libatspi through GObject introspection, on the desktop's
+    accessibility bus, which at-spi-bus-launcher publishes on the X root
+    window."""
+    os.environ["DISPLAY"] = DISPLAY
+    try:
+        import gi  # noqa: PLC0415 - only tree and element need it
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi  # noqa: PLC0415
+    except (ImportError, ValueError) as e:
+        raise RuntimeError(f"accessibility is not installed in this image: {e}") from None
+    warnings.filterwarnings("ignore", category=DeprecationWarning)
+    Atspi.init()
+    Atspi.set_timeout(1000, 3000)
+    return Atspi
+
+
+class A11yNode:
+    """One accessible element through libatspi. Every call is a D-Bus
+    round trip to the element's program; a program that went away or
+    hangs raises, which the walk treats as an element it cannot read.
+    Interface calls name their interface (Atspi.Text.get_text(acc, …)): on
+    the element itself some resolve to deprecated Accessible methods of
+    another signature."""
+
+    def __init__(self, acc, at):
+        self.acc, self.at, self._ifaces = acc, at, None
+
+    def has(self, iface):
+        if self._ifaces is None:
+            self._ifaces = set(self.acc.get_interfaces())
+        return iface in self._ifaces
+
+    def role(self):
+        return self.acc.get_role_name() or "unknown"
+
+    def name(self):
+        return self.acc.get_name() or ""
+
+    def child_count(self):
+        return self.acc.get_child_count()
+
+    def child(self, i):
+        c = self.acc.get_child_at_index(i)
+        return A11yNode(c, self.at) if c is not None else None
+
+    def states(self):
+        ss, st = self.acc.get_state_set(), self.at.StateType
+        out = {n for n, s in (("showing", st.SHOWING), ("visible", st.VISIBLE), ("focused", st.FOCUSED),
+                              ("focusable", st.FOCUSABLE), ("checked", st.CHECKED), ("selected", st.SELECTED),
+                              ("expanded", st.EXPANDED), ("editable", st.EDITABLE), ("active", st.ACTIVE))
+               if ss.contains(s)}
+        if ss.contains(st.EXPANDABLE) and "expanded" not in out:
+            out.add("collapsed")
+        if not ss.contains(st.SENSITIVE):
+            out.add("disabled")
+        return out
+
+    def box(self):
+        if not self.has("Component"):
+            return None
+        r = self.at.Component.get_extents(self.acc, self.at.CoordType.SCREEN)
+        return (r.x, r.y, r.width, r.height)
+
+    def actions(self):
+        if not self.has("Action"):
+            return []
+        action = self.at.Action
+        return [action.get_action_name(self.acc, i) for i in range(action.get_n_actions(self.acc))]
+
+    def value(self):
+        if self.has("Text"):
+            text = self.at.Text
+            return text.get_text(self.acc, 0, min(text.get_character_count(self.acc), TREE_TEXT_MAX + 1))
+        if self.has("Value"):
+            return f"{self.at.Value.get_current_value(self.acc):g}"
+        return ""
+
+    def do_action(self, i):
+        return self.at.Action.do_action(self.acc, i)
+
+    def grab_focus(self):
+        return self.has("Component") and self.at.Component.grab_focus(self.acc)
+
+    def set_text(self, text):
+        return self.has("EditableText") and self.at.EditableText.set_text_contents(self.acc, text)
+
+
+def a11y_apps(at):
+    """The desktop's programs: (pid, name, node)."""
+    desktop = at.get_desktop(0)
+    apps = []
+    for i in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(i)
+        if app is None:
+            continue
+        try:
+            apps.append((app.get_process_id(), app.get_name() or "", A11yNode(app, at)))
+        except Exception:  # noqa: BLE001 - a program that left mid-read is skipped
+            continue
+    return apps
+
+
+def cut(text):
+    return text if len(text) <= TREE_TEXT_MAX else text[:TREE_TEXT_MAX] + "…"
+
+
+def box_off_screen(box, screen):
+    x, y, w, h = box
+    return w > 0 and h > 0 and (x + w <= 0 or y + h <= 0 or x >= screen[0] or y >= screen[1])
+
+
+def tree_line(ref, depth, role, name, box, states, actions, value):
+    line = f"{'  ' * depth}[{ref}] {role} {json.dumps(cut(name), ensure_ascii=False)}"
+    if box:
+        line += f" @{box[0]},{box[1]} {box[2]}x{box[3]}"
+    if value:
+        line += " value=" + json.dumps(cut(value), ensure_ascii=False)
+    shown = [s for s in TREE_STATES if s in states]
+    if shown:
+        line += " " + " ".join(shown)
+    if actions:
+        line += " actions=" + ",".join(a.replace(" ", "_") for a in actions)
+    return line
+
+
+def optional(read, fallback):
+    """One attribute of an element, or fallback when its program will not
+    give it: the element is still listed."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - see above
+        return fallback
+
+
+class TreeWalk:
+    """Walks accessible elements depth first into numbered lines and the
+    refs that name them again."""
+
+    def __init__(self, screen, deadline, now=time.monotonic, max_elements=TREE_MAX_ELEMENTS):
+        self.screen, self.deadline, self.now, self.max_elements = screen, deadline, now, max_elements
+        self.lines, self.refs, self.visited, self.truncated = [], [], 0, False
+
+    def visit(self, node, path, depth, pid, app):
+        if self.truncated:
+            return
+        if len(self.refs) >= self.max_elements or self.visited >= TREE_VISIT_MAX or self.now() > self.deadline:
+            self.truncated = True
+            return
+        self.visited += 1
+        try:
+            states = node.states()
+            if "showing" not in states:
+                return
+            box = node.box()
+            if box and box_off_screen(box, self.screen):
+                return
+            role, name, count = node.role(), node.name(), node.child_count()
+        except Exception:  # noqa: BLE001 - an element its program will not describe is left out
+            return
+        actions, value = optional(node.actions, []), ""
+        if role not in SECRET_ROLES:
+            value = optional(node.value, "")
+        value = value.replace(OBJECT_REPLACEMENT, "").strip()
+        if value == name:
+            value = ""
+        actions = [a for a in actions if a.lower() not in GENERIC_ACTIONS]
+        sized = box is None or (box[2] > 0 and box[3] > 0)
+        focusable = bool(states & {"focusable", "editable", "focused"})
+        if role in CONTAINER_ROLES:
+            listed = sized and bool(name or focusable)
+        else:
+            listed = sized and bool(name or actions or value or role in FRAME_ROLES or focusable)
+        if listed:
+            ref = len(self.refs) + 1
+            self.refs.append({"ref": ref, "pid": pid, "app": app, "path": list(path), "role": role, "name": name})
+            self.lines.append(tree_line(ref, depth, role, name, box, states, actions, value))
+            depth += 1
+        for i in range(min(count, TREE_CHILDREN_MAX)):
+            try:
+                child = node.child(i)
+            except Exception:  # noqa: BLE001 - as above
+                continue
+            if child is not None:
+                self.visit(child, [*path, i], depth, pid, app)
+
+
+def focused_window_pid():
+    """The pid of the program that owns the focused window, or None."""
+    try:
+        out = run(["xdotool", "getactivewindow", "getwindowpid"], capture=True)
+    except RuntimeError:
+        return None
+    try:
+        return int(out.split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def safe_states(node):
+    try:
+        return node.states()
+    except Exception:  # noqa: BLE001 - a window its program will not describe
+        return set()
+
+
+def tree_roots(apps, scope, app_filter, active_pid):
+    """The windows a tree walks: (pid, app name, node, index path)."""
+    roots = []
+    for pid, name, node in apps:
+        if app_filter and app_filter.lower() not in name.lower():
+            continue
+        if scope == "window" and pid != active_pid:
+            continue
+        windows = []
+        try:
+            for i in range(min(node.child_count(), TREE_CHILDREN_MAX)):
+                child = node.child(i)
+                if child is not None:
+                    windows.append((i, child))
+        except Exception:  # noqa: BLE001 - a program that left mid-read is skipped
+            continue
+        if scope == "window":
+            active = [(i, c) for i, c in windows if "active" in safe_states(c)]
+            windows = active or windows
+        roots.extend((pid, name, c, [i]) for i, c in windows)
+    return roots
+
+
+def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.monotonic):
+    if args.scope not in ("window", "all"):
+        raise UsageError("scope must be window or all")
+    if args.app is not None and not APP_RE.match(args.app):
+        raise UsageError("app must be a program name")
+    if apps is None:
+        at = at or atspi()
+        apps = a11y_apps(at)
+        active_pid = focused_window_pid() if args.scope == "window" else None
+        screen = screen_size()
+    if args.scope == "window" and active_pid is None:
+        raise RuntimeError("no window is focused; use --scope all")
+    roots = tree_roots(apps, args.scope, args.app, active_pid)
+    if not roots:
+        raise RuntimeError("the focused window's program shows no accessible elements; use --scope all or a screenshot"
+                           if args.scope == "window" else "no program shows accessible elements")
+    walk = TreeWalk(screen, now() + TREE_TIMEOUT_SEC, now)
+    for pid, name, node, path in roots:
+        if args.scope == "all" and not walk.truncated:
+            walk.lines.append(f"# {name} (pid {pid})")
+        walk.visit(node, path, 0, pid, name)
+    save_tree(walk.refs)
+    print(f"screen {screen[0]}x{screen[1]}, {len(walk.refs)} elements")
+    for line in walk.lines:
+        print(line)
+    if walk.truncated:
+        print(f"(truncated at {len(walk.refs)} elements; narrow it with --app or --scope window)")
+
+
+def save_tree(refs, path=None):
+    path = path or TREE_FILE
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    write_json_atomic(path, {"refs": refs})
+
+
+def resolve_ref(ref, apps, path=None):
+    """The element ref names in the last tree, found again by its program's
+    pid and index path and checked by role and name."""
+    saved = read_json(path or TREE_FILE, {}).get("refs", [])
+    entry = next((e for e in saved if e.get("ref") == ref), None)
+    if entry is None:
+        raise RuntimeError(f"ref {ref} is not in the last tree; take a new tree")
+    node = next((n for pid, _name, n in apps if pid == entry["pid"]), None)
+    if node is None:
+        raise RuntimeError(f"ref {ref}'s program ({entry['app']}) has exited; take a new tree")
+    try:
+        for i in entry["path"]:
+            node = node.child(i) if i < node.child_count() else None
+            if node is None:
+                break
+        if node is None:
+            raise RuntimeError(f"ref {ref} ({entry['role']} {json.dumps(entry['name'])}) is gone; take a new tree")
+        role, name = node.role(), node.name()
+    except RuntimeError:
+        raise
+    except Exception:  # noqa: BLE001 - its program would not answer
+        raise RuntimeError(f"ref {ref} could not be read; take a new tree") from None
+    if (role, name) != (entry["role"], entry["name"]):
+        raise RuntimeError(f"ref {ref} changed from {entry['role']} {json.dumps(entry['name'])} to {role} "
+                           f"{json.dumps(name)}; take a new tree")
+    return node, entry
+
+
+def element_center(node, screen):
+    box = node.box()
+    if not box or box[2] <= 0 or box[3] <= 0:
+        raise RuntimeError("the element has no box on the screen")
+    x, y = box[0] + box[2] // 2, box[1] + box[3] // 2
+    if not (0 <= x < screen[0] and 0 <= y < screen[1]):
+        raise RuntimeError(f"the element's centre {x},{y} is off the screen")
+    return x, y
+
+
+def element_do(node, entry, action, text, screen, xdo):
+    """Runs action on a resolved element; returns what it did. xdo runs an
+    xdotool argv."""
+    label = f"[{entry['ref']}] {entry['role']} {json.dumps(entry['name'], ensure_ascii=False)}"
+    names = node.actions()
+    lower = [n.lower() for n in names]
+    if action == "click":
+        for want in CLICK_ACTIONS:
+            if want in lower:
+                if not node.do_action(lower.index(want)):
+                    raise RuntimeError(f"{label} refused {want}")
+                return f"{label}: {want} (accessibility)"
+        action = "mouse_click"
+    if action == "mouse_click":
+        x, y = element_center(node, screen)
+        xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
+        return f"{label}: clicked at {x},{y}"
+    if action == "focus":
+        if not node.grab_focus():
+            raise RuntimeError(f"{label} did not take focus")
+        return f"{label}: focused"
+    if action == "set_text":
+        if optional(lambda: node.set_text(text), False):
+            return f"{label}: text set"
+        # Chromium's fields say editable but take no EditableText: focus the
+        # field, select what it holds and type over it, as a person would.
+        if "editable" not in optional(node.states, set()):
+            raise RuntimeError(f"{label} is not editable text")
+        if not optional(node.grab_focus, False):
+            x, y = element_center(node, screen)
+            xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
+        xdo(["xdotool", "key", "--clearmodifiers", "ctrl+a"])
+        if text:
+            xdo(["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text])
+        else:
+            xdo(["xdotool", "key", "--clearmodifiers", "BackSpace"])
+        return f"{label}: text typed"
+    want = action.replace("_", " ").lower()
+    if want not in lower:
+        raise RuntimeError(f"{label} has no action {action!r}; it has " + (", ".join(names) or "none"))
+    if not node.do_action(lower.index(want)):
+        raise RuntimeError(f"{label} refused {action}")
+    return f"{label}: {names[lower.index(want)]}"
+
+
+def cmd_element(args, at=None, apps=None, screen=None, xdo=run):
+    try:
+        ref = int(args.ref)
+    except ValueError:
+        raise UsageError("ref must be a number from the last tree") from None
+    if ref < 1:
+        raise UsageError("ref must be a number from the last tree")
+    if not ELEMENT_ACTION_RE.match(args.action):
+        raise UsageError("action must be click, mouse_click, focus, set_text or one of the element's actions")
+    text = args.text[1:] if args.text and args.text[0] == "--" else args.text
+    if args.action == "set_text":
+        if len(text) != 1:
+            raise UsageError("set_text needs -- TEXT")
+        text = text[0]
+        if len(text) > TYPE_MAX_CHARS or "\0" in text:
+            raise UsageError(f"text is at most {TYPE_MAX_CHARS} characters")
+    elif text:
+        raise UsageError("only set_text takes text")
+    if apps is None:
+        at = at or atspi()
+        apps = a11y_apps(at)
+        screen = screen_size()
+    node, entry = resolve_ref(ref, apps)
+    print(element_do(node, entry, args.action, text, screen, xdo))
+
+
 # ---- The live view's server, clipboard and file drop (ADR-20261124075005
 # amendment 8). ----
 
@@ -1236,6 +1655,13 @@ def parser():
     s = sub.add_parser("recording-ack")
     s.add_argument("segments", nargs="+")
     sub.add_parser("record-loop")
+    s = sub.add_parser("tree")
+    s.add_argument("--scope", default="window")
+    s.add_argument("--app")
+    s = sub.add_parser("element")
+    s.add_argument("ref")
+    s.add_argument("action")
+    s.add_argument("text", nargs=argparse.REMAINDER)
     s = sub.add_parser("clipboard")
     s.add_argument("action", choices=["get", "set"])
     s.add_argument("text", nargs="?")
@@ -1297,7 +1723,7 @@ COMMANDS = {
     "size": cmd_size, "launch": cmd_launch, "open": cmd_open, "windows": cmd_windows, "window": cmd_window,
     "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
     "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
-    "view": cmd_view,
+    "view": cmd_view, "tree": cmd_tree, "element": cmd_element,
 }
 
 

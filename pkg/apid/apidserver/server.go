@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/devloop"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -148,7 +149,7 @@ import (
 type server struct {
 	// envExec opens non-production values for `gregale env exec`; nil keeps
 	// it off (env_exec.go, ADR-20261128195037 §3).
-	envExec                  envExecOpener
+	envExec                  envvars.Opener
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
@@ -4332,6 +4333,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/config", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getProjectEnvironmentConfig))))
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/config", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.updateProjectEnvironmentConfig)))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/config/diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.diffProjectEnvironmentConfig))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/config/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjectEnvironmentConfigVersions))))
 	// ADR-1139: secrets shared by every service of a project environment.
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/secrets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.projectSecrets().List))))
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.projectSecrets().Set))))

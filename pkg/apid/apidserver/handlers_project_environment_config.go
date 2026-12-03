@@ -1,16 +1,15 @@
 package apidserver
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/envconfig"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -146,48 +145,40 @@ func configHashOrEmpty(config state.ProjectEnvironmentConfig) string {
 	return api.EmptyProjectEnvironmentConfigHash()
 }
 
+// listProjectEnvironmentConfigVersions lists an environment's configuration
+// versions, newest first, with the keys each changed (ADR-20261128195037
+// §1.6).
+func (s *server) listProjectEnvironmentConfigVersions(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	limit, problem := envconfig.Limit(r.URL.Query().Get("limit"))
+	var project state.Project
+	var environment state.ProjectEnvironment
+	if problem == nil {
+		project, environment, _, problem = s.loadProjectEnvironmentConfig(r.Context(), acct, r.PathValue("slug"), r.PathValue("environment"))
+	}
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	lister, ok := s.store.(state.ProjectEnvironmentConfigVersionLister)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("configuration history is unavailable"))
+		return
+	}
+	// One more than shown, so the oldest shown version has a base to diff.
+	versions, err := lister.ListProjectEnvironmentConfigVersions(r.Context(), acct.ID, project.ID, environment.Slug, limit+1)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not list environment configuration versions"))
+		return
+	}
+	out, err := envconfig.History(versions, limit)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("could not compare environment configuration versions"))
+		return
+	}
+	writeJSON(w, http.StatusOK, api.ProjectEnvironmentConfigVersionsResponse{ProjectSlug: project.Slug, Environment: environment.Slug, Versions: out})
+}
+
+// projectEnvironmentConfigDiff lists the keys two documents differ in.
 func projectEnvironmentConfigDiff(beforeRaw, afterRaw json.RawMessage) ([]api.ProjectEnvironmentConfigChange, error) {
-	before := map[string]json.RawMessage{}
-	after := map[string]json.RawMessage{}
-	if len(beforeRaw) > 0 && !bytes.Equal(bytes.TrimSpace(beforeRaw), []byte("null")) {
-		if err := json.Unmarshal(beforeRaw, &before); err != nil {
-			return nil, err
-		}
-	}
-	if len(afterRaw) > 0 && !bytes.Equal(bytes.TrimSpace(afterRaw), []byte("null")) {
-		if err := json.Unmarshal(afterRaw, &after); err != nil {
-			return nil, err
-		}
-	}
-	keys := make(map[string]struct{}, len(before)+len(after))
-	for key := range before {
-		keys[key] = struct{}{}
-	}
-	for key := range after {
-		keys[key] = struct{}{}
-	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
-		ordered = append(ordered, key)
-	}
-	sort.Strings(ordered)
-	changes := make([]api.ProjectEnvironmentConfigChange, 0, len(ordered))
-	for _, key := range ordered {
-		oldValue, hadBefore := before[key]
-		newValue, hadAfter := after[key]
-		if hadBefore && hadAfter && bytes.Equal(oldValue, newValue) {
-			continue
-		}
-		change := api.ProjectEnvironmentConfigChange{Key: key, Before: oldValue, After: newValue}
-		switch {
-		case !hadBefore:
-			change.Kind = "added"
-		case !hadAfter:
-			change.Kind = "removed"
-		default:
-			change.Kind = "changed"
-		}
-		changes = append(changes, change)
-	}
-	return changes, nil
+	return envconfig.Diff(beforeRaw, afterRaw)
 }

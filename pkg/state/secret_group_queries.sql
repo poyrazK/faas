@@ -221,3 +221,30 @@ WHERE g.id = v.group_id AND g.account_id = sqlc.arg(account_id)::uuid AND g.name
 -- name: SweepSecretGroupValueVersions :execrows
 DELETE FROM secret_group_value_versions WHERE id IN (
   SELECT id FROM secret_group_value_versions WHERE replaced_at < sqlc.arg(before)::timestamptz LIMIT 1000);
+
+-- name: ReadProjectEnvironmentCloneSecretGroupLinks :many
+-- An environment clone links the stage to the groups linked to its source
+-- (ADR-20261130214124 amendment 1).
+SELECT l.group_id FROM secret_group_links l
+WHERE l.account_id = sqlc.arg(account_id)::uuid AND l.target_kind = 'environment'
+  AND l.project_id = sqlc.arg(project_id)::uuid AND l.environment_slug = sqlc.arg(environment_slug)::text
+ORDER BY l.group_id;
+
+-- name: InsertProjectEnvironmentCloneSecretGroupLink :execrows
+-- Links a clone's target environment to one captured group, if the group
+-- still exists in the account.
+INSERT INTO secret_group_links (group_id, account_id, target_kind, project_id, environment_slug)
+SELECT g.id, g.account_id, 'environment', sqlc.arg(project_id)::uuid, sqlc.arg(environment_slug)::text
+FROM secret_groups g
+WHERE g.id = sqlc.arg(group_id)::uuid AND g.account_id = sqlc.arg(account_id)::uuid
+ON CONFLICT DO NOTHING;
+
+-- name: CopyProjectEnvironmentSecretGroupLinks :execrows
+-- A clone without a checkpoint links the stage to its source's groups, as it
+-- copies the source's shared secrets.
+INSERT INTO secret_group_links (group_id, account_id, target_kind, project_id, environment_slug)
+SELECT l.group_id, l.account_id, 'environment', l.project_id, sqlc.arg(target_slug)::text
+FROM secret_group_links l
+WHERE l.account_id = sqlc.arg(account_id)::uuid AND l.target_kind = 'environment'
+  AND l.project_id = sqlc.arg(project_id)::uuid AND l.environment_slug = sqlc.arg(source_slug)::text
+ON CONFLICT DO NOTHING;
