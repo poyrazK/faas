@@ -34,6 +34,9 @@ type TopRouteSignalCheck struct {
 	Summary string `json:"summary"`
 }
 
+const routeServingReleasesChanged = "serving_releases_changed"
+const routeServingReleasesChangedSummary = "The serving releases changed during capture. Retry with a fresh route discovery window."
+
 func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedIncidentBundle, args appArgs, automatic bool) bool {
 	out.Status, out.Evidence.Status = "partial", "unavailable"
 	out.Health.Status = "not_applicable"
@@ -51,7 +54,7 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 	}
 
 	errorCheck := TopRouteSignalCheck{Signal: "errors", Status: report.Status, Reason: cmp.Or(report.Reason, report.Status), Summary: report.Summary}
-	if report.Status == "failing_routes" || report.Reason == "serving_period_unconfirmed" ||
+	if report.Status == "failing_routes" || report.Reason == "serving_period_unconfirmed" || report.Reason == routeServingReleasesChanged ||
 		report.Reason == "route_access_denied" || report.Reason == "scoped_health_unavailable" {
 		requestRead := m.captureTopErrorFinding(ctx, out, args.Environment, report)
 		selection := out.RouteSelection
@@ -59,8 +62,7 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 		if route := out.Route; route != nil && route.Reason == "route_finding_scope_changed" {
 			selection.Status, selection.Reason, selection.Summary = "insufficient_evidence", "route_scope_unconfirmed", route.Summary
 			if route.servingReleasesChanged {
-				selection.Reason = "serving_releases_changed"
-				selection.Summary = "The serving releases changed during capture. Retry with a fresh route discovery window."
+				selection.Reason, selection.Summary = routeServingReleasesChanged, routeServingReleasesChangedSummary
 			}
 			selection.Finding = nil
 		}
@@ -86,7 +88,10 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 		if report.Status == "no_failing_routes" && selection.Status == "no_latency_regression" {
 			selection.Status, selection.Reason = "no_confirmed_regression", "no_confirmed_regression"
 		} else {
-			selection.Status, selection.Reason = "insufficient_evidence", "route_signals_unconfirmed"
+			selection.Status = "insufficient_evidence"
+			if selection.Reason != routeServingReleasesChanged {
+				selection.Reason = "route_signals_unconfirmed"
+			}
 			out.Status, out.Evidence.Status = "partial", "unavailable"
 		}
 		out.Triage.Summary = selection.Summary

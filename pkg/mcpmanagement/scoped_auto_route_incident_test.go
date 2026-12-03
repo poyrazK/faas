@@ -21,6 +21,7 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 	}{
 		{"confirmed errors take priority", "failing", "", "errors", "selected", "highest_observed_5xx", 1, 1, 0},
 		{"discovery waits for routing", "split_pending", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
+		{"serving releases change before error discovery", "new_releases_at_discovery", "", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 0},
 		{"routing changes before exact capture", "split_at_capture", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
 		{"serving releases change before exact capture", "new_releases_at_capture", "", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 0},
 		{"environment changes before exact capture", "new_environment_at_capture", "", "", "insufficient_evidence", "route_scope_unconfirmed", 1, 1, 0},
@@ -28,7 +29,7 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 		{"confirmed latency after sparse 5xx", "sparse", "regressed", "latency", "selected", "largest_p95_increase", 1, 1, 1},
 		{"both clear", "clear", "no_latency_regression", "", "no_confirmed_regression", "no_confirmed_regression", 1, 1, 1},
 		{"both conditions lack evidence", "sparse", "latency_samples_insufficient", "", "insufficient_evidence", "route_signals_unconfirmed", 1, 1, 1},
-		{"release changes between checks", "clear", "changed_release", "", "insufficient_evidence", "route_signals_unconfirmed", 1, 1, 1},
+		{"serving release changes before latency discovery", "clear", "changed_release", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 1},
 		{"telemetry permission denied", "denied", "", "", "insufficient_evidence", "route_access_denied", 1, 1, 0},
 		{"per-app consent missing", "no_consent", "", "", "insufficient_evidence", "route_access_denied", 0, 0, 0},
 	} {
@@ -69,6 +70,8 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 							return
 						case "split_pending":
 							native.Coverage, native.Reason = "unavailable", "serving_period_unconfirmed"
+						case "new_releases_at_discovery":
+							native.ServingDeploymentIDs = []string{release, "new-release"}
 						case "failing", "split_at_capture", "new_releases_at_capture", "new_environment_at_capture":
 							native.Findings = []api.DebugRouteFinding{{Route: route, RequestCount: 100, ServerErrors: 20, Reason: "http_5xx_threshold_met"}}
 						case "sparse":
@@ -160,10 +163,13 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 					!strings.Contains(selection.Summary, selection.Checks[0].Summary) || !strings.Contains(selection.Summary, selection.Checks[1].Summary)) {
 				t.Fatalf("incomplete evidence lost a signal outcome: %s", raw)
 			}
-			if (tc.reason == "serving_period_unconfirmed" || tc.reason == "serving_releases_changed" || tc.reason == "route_scope_unconfirmed") &&
-				(selection.Checks[0].Reason != tc.reason || selection.Checks[0].Status != "insufficient_evidence" ||
-					selection.Finding != nil || selection.WindowEnd == nil || selection.WindowEnd.Unix() != errorWindow.Load()) {
-				t.Fatalf("capture did not preserve the failed signal and discovery window: %s", raw)
+			switch tc.reason {
+			case "serving_period_unconfirmed", "serving_releases_changed", "route_scope_unconfirmed":
+				check := selection.Checks[len(selection.Checks)-1]
+				if check.Reason != tc.reason || check.Status != "insufficient_evidence" ||
+					selection.Finding != nil || selection.WindowEnd == nil || selection.WindowEnd.Unix() != errorWindow.Load() {
+					t.Fatalf("capture did not preserve the failed signal and discovery window: %s", raw)
+				}
 			}
 		})
 	}

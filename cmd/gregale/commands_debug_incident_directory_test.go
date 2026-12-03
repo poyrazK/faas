@@ -599,6 +599,21 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if latest.VerificationTarget == nil || *latest.VerificationTarget != wantTarget {
 		t.Fatalf("saved verification lost the replacement link: %+v", latest.VerificationTarget)
 	}
+	checksBefore = reads.Load()
+	for _, dryRun := range []bool{false, true} {
+		args := append(slices.Clone(continueArgs), "--save-on-failure")
+		if dryRun {
+			args = append(args, "--dry-run")
+		}
+		out.Reset()
+		code = Run(args)
+		var deferred debugIncidentContinuation
+		if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 0 || deferred.ActionTaken != "none" ||
+			reads.Load() != checksBefore || deferred.Next.Kind != "resume_verification" ||
+			!strings.HasSuffix(deferred.Next.Command, " --save-on-failure") {
+			t.Fatalf("deferred verification (dry run %t) lost the evidence option: exit=%d decode=%v stdout=%s", dryRun, code, err, &out)
+		}
+	}
 	latest.RetryAt = new(latest.CheckedAt)
 	if _, err = dir.appendReport(latest); err != nil {
 		t.Fatal(err)

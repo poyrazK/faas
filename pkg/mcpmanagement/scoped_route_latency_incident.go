@@ -142,9 +142,18 @@ func (m *management) captureLatencyRouteIncident(ctx context.Context, out *scope
 		return false
 	}
 	if len(report.ServingDeploymentIDs) != 1 || !validServingDeploymentIDs(report.ServingDeploymentIDs) ||
-		!slices.Equal(report.ServingDeploymentIDs, health.ServingDeploymentIDs) ||
+		!validServingDeploymentIDs(health.ServingDeploymentIDs) ||
 		(pinned.ServingDeploymentIDs != nil && !slices.Equal(report.ServingDeploymentIDs, sortedDeploymentIDs(pinned.ServingDeploymentIDs))) {
 		fail("route_scope_unconfirmed", "Route latency did not match the serving release.")
+		return false
+	}
+	if !slices.Equal(report.ServingDeploymentIDs, health.ServingDeploymentIDs) {
+		if selection := out.RouteSelection; selection != nil {
+			selection.WindowEnd = &report.WindowEnd
+			fail(routeServingReleasesChanged, routeServingReleasesChangedSummary)
+		} else {
+			fail("route_scope_unconfirmed", "Route latency did not match the serving release.")
+		}
 		return false
 	}
 	if selection := out.RouteSelection; selection != nil {

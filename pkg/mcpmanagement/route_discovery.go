@@ -90,15 +90,20 @@ func (m *management) discoverDebugRoutesAt(ctx context.Context, args appArgs, he
 		out.Reason, out.Summary = routeCoverageFailure(n.Reason)
 		return out
 	}
-	if !validServingDeploymentIDs(n.ServingDeploymentIDs) ||
-		!slices.Equal(sortedDeploymentIDs(n.ServingDeploymentIDs), sortedDeploymentIDs(health.ServingDeploymentIDs)) ||
+	if !validServingDeploymentIDs(n.ServingDeploymentIDs) || !validServingDeploymentIDs(health.ServingDeploymentIDs) ||
 		len(n.Findings) > api.DebugRouteDiscoveryLimit {
 		out.Reason, out.Summary = "route_scope_unconfirmed", "Route telemetry did not match the serving release set."
 		return out
 	}
+	serving := sortedDeploymentIDs(n.ServingDeploymentIDs)
+	if !slices.Equal(serving, sortedDeploymentIDs(health.ServingDeploymentIDs)) {
+		out.Reason, out.Summary = routeServingReleasesChanged, routeServingReleasesChangedSummary
+		out.WindowEnd = &n.WindowEnd
+		return out
+	}
 	out.Coverage = n.Coverage
 	out.WindowStart, out.WindowEnd = &n.WindowStart, &n.WindowEnd
-	out.ServingDeploymentIDs = sortedDeploymentIDs(n.ServingDeploymentIDs)
+	out.ServingDeploymentIDs = serving
 	out.AttributionIncomplete, out.Truncated = n.AttributionIncomplete || n.Reason == "route_attribution_incomplete", n.Truncated
 	for _, row := range n.Findings {
 		if !row.Route.Valid() || m.clean(row.Route.Path) != row.Route.Path ||

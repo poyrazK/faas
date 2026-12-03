@@ -176,6 +176,7 @@ func cmdDebugContinue(args []string) int {
 	if selector.latest && (status.App != selected.App || status.Scope != selected.Scope) {
 		return printErr("Could not select the latest incident", errors.New("the saved app or environment changed during selection"))
 	}
+	preserveDebugContinuationEvidenceRetry(&status, *saveOnFailure)
 	plan, verificationOptions := planDebugIncidentContinuation(dir.path, status, options, *wait, *actionable, *saveOnFailure)
 	if expectedPlanSet && plan.Fingerprint != *expectedPlan {
 		plan.Outcome = debugIncidentPlanChanged
@@ -213,6 +214,7 @@ func cmdDebugContinue(args []string) int {
 			if err != nil {
 				return printErr("Could not recheck the incident plan", err), true
 			}
+			preserveDebugContinuationEvidenceRetry(&current, *saveOnFailure)
 			refreshed, _ := planDebugIncidentContinuation(dir.path, current, options, *wait, false, *saveOnFailure)
 			if refreshed.Fingerprint == plan.Fingerprint && capture == status.captureFingerprint &&
 				(plan.Action != "resume_verification" || verification == status.verificationFingerprint) {
@@ -243,11 +245,15 @@ func cmdDebugContinue(args []string) int {
 		if err != nil {
 			return printErr("Could not read the saved verification status", err)
 		}
-		if plan.SaveOnFailure && result.Next.Kind == "resume_verification" {
-			result.Next.Command += " --save-on-failure"
-		}
+		preserveDebugContinuationEvidenceRetry(&result, plan.SaveOnFailure)
 		return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, report.EvidenceCollection)
 	})
+}
+
+func preserveDebugContinuationEvidenceRetry(status *debugIncidentStatus, saveOnFailure bool) {
+	if saveOnFailure && status.Next.Kind == "resume_verification" {
+		status.Next.Command += " --save-on-failure"
+	}
 }
 
 func planDebugIncidentContinuation(path string, status debugIncidentStatus, options mcpmanagement.RecoveryVerificationOptions, wait time.Duration, actionable, saveOnFailure bool) (debugIncidentContinuationPlan, mcpmanagement.RecoveryVerificationOptions) {
