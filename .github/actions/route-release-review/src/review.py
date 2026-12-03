@@ -379,9 +379,10 @@ def run():
         raise ReviewError(
             "The saved review did not contain valid route verdicts."
         ) from None
+    artifact_prefix = "gregale-route-review-"
     directory = Path(
         tempfile.mkdtemp(
-            prefix="gregale-route-review-", dir=os.environ.get("RUNNER_TEMP")
+            prefix=artifact_prefix, dir=os.environ.get("RUNNER_TEMP")
         )
     )
     path = directory / "route-review.json"
@@ -390,6 +391,7 @@ def run():
         status="blocked" if exit_code else "passed",
         evidence_sha256=digest,
         evidence_path=path,
+        artifact_name=f"route-review-{candidate}-{baseline}-{digest}-{directory.name.removeprefix(artifact_prefix)}",
     )
     write_summary(summary)
     return exit_code

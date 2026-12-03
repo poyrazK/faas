@@ -147,6 +147,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertIn("status=passed", self.outputs.read_text())
 
     def test_selects_gate_flags_and_keeps_the_saved_findings(self):
+        artifact_names = set()
         for mode, flags, code, status, summary_status in (
             ("report-only", [], 0, "passed", "Reported"),
             ("regression-only", ["--fail-on-regression"], 1, "blocked", "Blocked"),
@@ -176,6 +177,10 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
                 self.assertEqual(outputs["status"], status)
                 self.assertEqual(outputs["evidence-sha256"], DIGEST)
                 artifact = Path(outputs["evidence-path"])
+                name = outputs["artifact-name"]
+                self.assertTrue(name.startswith(f"route-review-{CANDIDATE}-{BASELINE}-{DIGEST}-"))
+                self.assertNotIn(name, artifact_names)
+                artifact_names.add(name)
                 self.assertEqual(json.loads(artifact.read_text()), self.snapshot)
                 summary = self.summary.read_text()
                 self.assertIn(f"**{summary_status}**", summary)

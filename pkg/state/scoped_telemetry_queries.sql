@@ -1,12 +1,16 @@
 -- name: ListScopedObservedRoutes :many
-SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
-  THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
-FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
-JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
-WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
-AND d.scope=sqlc.arg(scope) AND t.received_at>=sqlc.arg(since) AND t.received_at<=sqlc.arg(until)
-AND t.route NOT IN ('', '__route_other__', t.method || ' __route_other__') AND t.method<>''
-ORDER BY route LIMIT sqlc.arg(row_limit);
+-- Keep an overflow marker ahead of the page limit so callers can report
+-- omitted labels even when fewer than a page of named routes were observed.
+WITH observed AS (
+  SELECT DISTINCT (CASE WHEN t.route IN ('__route_other__', t.method || ' __route_other__') THEN '__route_other__'
+    WHEN starts_with(t.route, t.method || ' ') THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
+  FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+  JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
+  WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
+  AND d.scope=sqlc.arg(scope) AND t.received_at>=sqlc.arg(since) AND t.received_at<=sqlc.arg(until)
+  AND t.route<>'' AND t.method<>''
+)
+SELECT route FROM observed ORDER BY (route='__route_other__') DESC, route LIMIT sqlc.arg(row_limit);
 
 -- name: ReadRouteTraffic :one
 -- Counts are weighted by collapsed telemetry rows, as in request analytics.
@@ -14,6 +18,12 @@ WITH route_rows AS (
   SELECT t.latency_ms, t.count, t.status, t.received_at,
          CASE WHEN sqlc.arg(scope)::text='' THEN true
               WHEN d.id IS NULL THEN NULL
+              -- Production used the legacy default scope before named cutover.
+              -- Attribute those rows by the release that served at the time.
+              WHEN sqlc.arg(scope)::text='production' AND d.scope='default'
+                   AND sqlc.narg(deployment_id)::uuid IS NULL THEN
+                t.received_at>=coalesce(d.rollout_started_at,d.promoted_at,d.created_at)
+                AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
               WHEN d.scope<>sqlc.arg(scope)::text THEN false
               WHEN d.scope='default' THEN true
               WHEN EXISTS (
@@ -90,6 +100,7 @@ WITH routes AS (
     AND (t.deployment_id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid) OR t.deployment_id IS NULL)
     AND t.received_at>=sqlc.arg(window_from)::timestamptz
     AND t.received_at<sqlc.arg(window_until)::timestamptz AND t.count>0
+    AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 ), attributed AS (
   SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=sqlc.arg(app_id)::uuid
   WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)

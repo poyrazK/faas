@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -171,11 +172,31 @@ func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, ca
 	switch {
 	case right <= signal.Threshold:
 		signal.Status, signal.Reason = routeVerdictWithin, "within_budget"
+	case signal.Metric == "p95_ms":
+		candidateMin := routeP95BucketLowerBound(int(right))
+		switch {
+		case float64(candidateMin) <= signal.Threshold:
+			signal.Reason = "latency_bucket_ambiguous"
+		case float64(candidateMin) > left:
+			signal.Status, signal.Reason = routeVerdictRegressed, "candidate_exceeds_budget_and_worsened"
+		case right <= float64(routeP95BucketLowerBound(int(left))):
+			signal.Reason = "candidate_exceeds_budget_without_regression"
+		default:
+			signal.Reason = "latency_bucket_ambiguous"
+		}
 	case right > left:
 		signal.Status, signal.Reason = routeVerdictRegressed, "candidate_exceeds_budget_and_worsened"
 	default:
 		signal.Status, signal.Reason = routeVerdictUnknown, "candidate_exceeds_budget_without_regression"
 	}
+}
+
+// Use the bottom of the bucket containing the reported percentile. Exact
+// samples can interleave with collapsed samples from that same bucket.
+func routeP95BucketLowerBound(latency int) int {
+	return sort.Search(latency, func(value int) bool {
+		return api.RequestTelemetryLatencyBucketUpperBound(value) >= latency
+	})
 }
 
 func routeReleaseSignalValues(metric string, baseline, candidate sqlc.ReadRouteReleaseOverlapRow) (float64, float64) {

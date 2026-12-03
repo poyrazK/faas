@@ -71,7 +71,7 @@ runs:
       if: ${{ !cancelled() && steps.review.outputs.evidence-path != '' }}
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
-        name: route-review-${{ inputs.candidate }}-${{ inputs.baseline }}-${{ github.run_attempt }}
+        name: ${{ steps.review.outputs.artifact-name }}
         path: ${{ steps.review.outputs.evidence-path }}
         if-no-files-found: error
         retention-days: 14

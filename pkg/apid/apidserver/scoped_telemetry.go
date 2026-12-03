@@ -98,6 +98,8 @@ func (s *server) scopedRoutes(ctx context.Context, acct state.Account, app state
 	out.Source = api.AppRoutesSourcePartial
 	for _, route := range rows {
 		if strings.HasSuffix(route, " __route_other__") || route == "__route_other__" {
+			out.CapHit = true
+			out.ObservedCapHit = true
 			continue
 		}
 		out.Routes = append(out.Routes, route)

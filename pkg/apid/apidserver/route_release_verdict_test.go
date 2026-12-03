@@ -64,3 +64,32 @@ func TestRouteReleaseVerdictSettledWholeMinutes(t *testing.T) {
 		t.Fatalf("returned partial minutes %s to %s", from, until)
 	}
 }
+
+func TestRouteReleaseVerdictLatencyBucketEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		baseline, candidate int32
+		threshold           float64
+		status, reason      string
+	}{
+		{"straddles the budget", 540, 560, 555, routeVerdictUnknown, "latency_bucket_ambiguous"},
+		{"ambiguous change", 560, 560, 550, routeVerdictUnknown, "latency_bucket_ambiguous"},
+		{"confirmed regression", 540, 570, 555, routeVerdictRegressed, "candidate_exceeds_budget_and_worsened"},
+		{"confirmed improvement", 570, 560, 550, routeVerdictUnknown, "candidate_exceeds_budget_without_regression"},
+		{"at the budget", 540, 560, 560, routeVerdictWithin, "within_budget"},
+		{"sample between boundaries can interleave with collapsed rows", 540, 556, 555, routeVerdictUnknown, "latency_bucket_ambiguous"},
+		{"bucket width transition", 990, 1050, 1020, routeVerdictUnknown, "latency_bucket_ambiguous"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signal := api.RouteReleaseVerdictSignal{
+				Metric: "p95_ms", Threshold: tc.threshold, MinimumRequests: 100, Status: routeVerdictUnknown,
+			}
+			checkRouteReleaseSignal(&signal,
+				sqlc.ReadRouteReleaseOverlapRow{Requests: 100, P95Ms: tc.baseline},
+				sqlc.ReadRouteReleaseOverlapRow{Requests: 100, P95Ms: tc.candidate})
+			if signal.Status != tc.status || signal.Reason != tc.reason {
+				t.Fatalf("verdict = %s (%s), want %s (%s)", signal.Status, signal.Reason, tc.status, tc.reason)
+			}
+		})
+	}
+}

@@ -263,33 +263,37 @@ func (q *Queries) ListRouteTrafficReleases(ctx context.Context, db DBTX, arg Lis
 }
 
 const listScopedObservedRoutes = `-- name: ListScopedObservedRoutes :many
-SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
-  THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
-FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
-JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
-WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
-AND d.scope=$3 AND t.received_at>=$4 AND t.received_at<=$5
-AND t.route NOT IN ('', '__route_other__', t.method || ' __route_other__') AND t.method<>''
-ORDER BY route LIMIT $6
+WITH observed AS (
+  SELECT DISTINCT (CASE WHEN t.route IN ('__route_other__', t.method || ' __route_other__') THEN '__route_other__'
+    WHEN starts_with(t.route, t.method || ' ') THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
+  FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+  JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
+  WHERE a.id=$2 AND a.account_id=$3 AND a.status<>'deleted'
+  AND d.scope=$4 AND t.received_at>=$5 AND t.received_at<=$6
+  AND t.route<>'' AND t.method<>''
+)
+SELECT route FROM observed ORDER BY (route='__route_other__') DESC, route LIMIT $1
 `
 
 type ListScopedObservedRoutesParams struct {
+	RowLimit  int32
 	AppID     pgtype.UUID
 	AccountID pgtype.UUID
 	Scope     string
 	Since     pgtype.Timestamptz
 	Until     pgtype.Timestamptz
-	RowLimit  int32
 }
 
+// Keep an overflow marker ahead of the page limit so callers can report
+// omitted labels even when fewer than a page of named routes were observed.
 func (q *Queries) ListScopedObservedRoutes(ctx context.Context, db DBTX, arg ListScopedObservedRoutesParams) ([]string, error) {
 	rows, err := db.Query(ctx, listScopedObservedRoutes,
+		arg.RowLimit,
 		arg.AppID,
 		arg.AccountID,
 		arg.Scope,
 		arg.Since,
 		arg.Until,
-		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -552,6 +556,7 @@ WITH routes AS (
     AND (t.deployment_id IN ($5::uuid, $6::uuid) OR t.deployment_id IS NULL)
     AND t.received_at>=$7::timestamptz
     AND t.received_at<$8::timestamptz AND t.count>0
+    AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 ), attributed AS (
   SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
   WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
@@ -777,19 +782,25 @@ WITH route_rows AS (
   SELECT t.latency_ms, t.count, t.status, t.received_at,
          CASE WHEN $1::text='' THEN true
               WHEN d.id IS NULL THEN NULL
+              -- Production used the legacy default scope before named cutover.
+              -- Attribute those rows by the release that served at the time.
+              WHEN $1::text='production' AND d.scope='default'
+                   AND $2::uuid IS NULL THEN
+                t.received_at>=coalesce(d.rollout_started_at,d.promoted_at,d.created_at)
+                AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
               WHEN d.scope<>$1::text THEN false
               WHEN d.scope='default' THEN true
               WHEN EXISTS (
                 SELECT 1 FROM project_environment_workload_deployment_specs ds
                 JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
                 WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-                AND spec.environment_id=nullif($2::text,'')::uuid
+                AND spec.environment_id=nullif($3::text,'')::uuid
               ) THEN true
               ELSE NULL END AS in_scope
   FROM request_telemetry t
   LEFT JOIN deployments d ON $1::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
-  WHERE t.account_id=$3 AND t.app_id=$4
-  AND ($5::uuid IS NULL OR t.deployment_id=$5::uuid OR t.deployment_id IS NULL)
+  WHERE t.account_id=$4 AND t.app_id=$5
+  AND ($2::uuid IS NULL OR t.deployment_id=$2::uuid OR t.deployment_id IS NULL)
   AND t.method=$6::text
   AND t.route IN ($7::text, t.method || ' ' || $7::text)
   AND t.received_at>=$8 AND t.received_at<$9
@@ -814,10 +825,10 @@ FROM ranked
 
 type ReadRouteTrafficParams struct {
 	Scope         string
+	DeploymentID  pgtype.UUID
 	EnvironmentID string
 	AccountID     pgtype.UUID
 	AppID         pgtype.UUID
-	DeploymentID  pgtype.UUID
 	Method        string
 	Path          string
 	WindowFrom    pgtype.Timestamptz
@@ -836,10 +847,10 @@ type ReadRouteTrafficRow struct {
 func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTrafficParams) (ReadRouteTrafficRow, error) {
 	row := db.QueryRow(ctx, readRouteTraffic,
 		arg.Scope,
+		arg.DeploymentID,
 		arg.EnvironmentID,
 		arg.AccountID,
 		arg.AppID,
-		arg.DeploymentID,
 		arg.Method,
 		arg.Path,
 		arg.WindowFrom,

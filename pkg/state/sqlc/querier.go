@@ -4932,6 +4932,8 @@ type Querier interface {
 	// Pending schedules whose only remaining approvals-capable channel is this
 	// one: deleting it would start or block them unannounced.
 	ListScheduledReleasesOnlyNotifyingChannel(ctx context.Context, db DBTX, arg ListScheduledReleasesOnlyNotifyingChannelParams) ([]ListScheduledReleasesOnlyNotifyingChannelRow, error)
+	// Keep an overflow marker ahead of the page limit so callers can report
+	// omitted labels even when fewer than a page of named routes were observed.
 	ListScopedObservedRoutes(ctx context.Context, db DBTX, arg ListScopedObservedRoutesParams) ([]string, error)
 	ListScopedPendingRestarts(ctx context.Context, db DBTX, arg ListScopedPendingRestartsParams) ([]ListScopedPendingRestartsRow, error)
 	ListScopedPendingRollbacks(ctx context.Context, db DBTX, arg ListScopedPendingRollbacksParams) ([][]byte, error)
