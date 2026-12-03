@@ -26,6 +26,8 @@ class DeploymentListResponse:
     production_graph_deployment_id: UUID | Unset = UNSET
     """The app's deployment in the active Production release graph, when requested on an app's first deployment
     page."""
+    production_graph_candidate_deployment_id: UUID | Unset = UNSET
+    """The app's deployment in the Production canary graph while it is receiving traffic."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -46,6 +48,10 @@ class DeploymentListResponse:
         if not isinstance(self.production_graph_deployment_id, Unset):
             production_graph_deployment_id = str(self.production_graph_deployment_id)
 
+        production_graph_candidate_deployment_id: str | Unset = UNSET
+        if not isinstance(self.production_graph_candidate_deployment_id, Unset):
+            production_graph_candidate_deployment_id = str(self.production_graph_candidate_deployment_id)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -57,6 +63,8 @@ class DeploymentListResponse:
             field_dict["next_before"] = next_before
         if production_graph_deployment_id is not UNSET:
             field_dict["production_graph_deployment_id"] = production_graph_deployment_id
+        if production_graph_candidate_deployment_id is not UNSET:
+            field_dict["production_graph_candidate_deployment_id"] = production_graph_candidate_deployment_id
 
         return field_dict
 
@@ -96,10 +104,18 @@ class DeploymentListResponse:
         else:
             production_graph_deployment_id = UUID(_production_graph_deployment_id)
 
+        _production_graph_candidate_deployment_id = d.pop("production_graph_candidate_deployment_id", UNSET)
+        production_graph_candidate_deployment_id: UUID | Unset
+        if isinstance(_production_graph_candidate_deployment_id, Unset):
+            production_graph_candidate_deployment_id = UNSET
+        else:
+            production_graph_candidate_deployment_id = UUID(_production_graph_candidate_deployment_id)
+
         deployment_list_response = cls(
             items=items,
             next_before=next_before,
             production_graph_deployment_id=production_graph_deployment_id,
+            production_graph_candidate_deployment_id=production_graph_candidate_deployment_id,
         )
 
         deployment_list_response.additional_properties = d

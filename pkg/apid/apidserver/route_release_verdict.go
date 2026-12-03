@@ -190,12 +190,8 @@ func evaluateRouteReleaseVerdict(out *api.RouteReleaseVerdict, rows []sqlc.ReadR
 }
 
 func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, candidate sqlc.ReadRouteReleaseOverlapRow) {
-	if baseline.Requests < signal.MinimumRequests || candidate.Requests < signal.MinimumRequests {
-		signal.Reason = "insufficient_requests"
-		return
-	}
-	if min(baseline.WeightedSampleRequests, candidate.WeightedSampleRequests) < signal.MinimumRequests {
-		signal.Reason = "insufficient_weighted_support"
+	if gap := routeReleaseSignalGap(signal.Metric, signal.MinimumRequests, baseline, candidate); gap != "" {
+		signal.Reason = gap
 		return
 	}
 	left, right := routeReleaseSignalValues(signal.Metric, baseline, candidate)
@@ -221,6 +217,25 @@ func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, ca
 	default:
 		signal.Status, signal.Reason = routeVerdictUnknown, "candidate_exceeds_budget_without_regression"
 	}
+}
+
+func routeReleaseSignalGap(metric string, minimum int64, baseline, candidate sqlc.ReadRouteReleaseOverlapRow) string {
+	requests := min(baseline.Requests, candidate.Requests)
+	support := min(baseline.WeightedSampleRequests, candidate.WeightedSampleRequests)
+	if metric == "p95_ms" {
+		if min(baseline.LatencySharedMinutes, candidate.LatencySharedMinutes) < api.RouteHealthWindows {
+			return "insufficient_latency_shared_minutes"
+		}
+		requests = min(baseline.LatencyRequests, candidate.LatencyRequests)
+		support = min(baseline.WeightedLatencySampleRequests, candidate.WeightedLatencySampleRequests)
+	}
+	if requests < minimum {
+		return "insufficient_requests"
+	}
+	if support < minimum {
+		return "insufficient_weighted_support"
+	}
+	return ""
 }
 
 // Use the bottom of the bucket containing the reported percentile. Exact

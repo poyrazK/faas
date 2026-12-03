@@ -257,7 +257,16 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 		if signal.Metric == "server_error_rate_pct" {
 			label, unit, deltaUnit = "5xx error rate", "%", " pp"
 		}
+		if signal.Reason == "insufficient_latency_shared_minutes" {
+			_, _ = fmt.Fprintf(w, "  %s  Unknown (fewer than %d shared minutes with latency samples).\n", label, api.RouteHealthWindows)
+			continue
+		}
 		if signal.Reason == "insufficient_requests" {
+			if signal.Metric == "p95_ms" {
+				_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s). Collect at least %d latency samples per release.\n",
+					label, signal.Threshold, unit, signal.MinimumRequests)
+				continue
+			}
 			_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s, baseline %s of %d requests, candidate %s of %d requests). Inspect a window with larger samples.\n",
 				label, signal.Threshold, unit, comparisonMetric(true, verdict.BaselineRequests, "%d"), signal.MinimumRequests,
 				comparisonMetric(true, verdict.CandidateRequests, "%d"), signal.MinimumRequests)

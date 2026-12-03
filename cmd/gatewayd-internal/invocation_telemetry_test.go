@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestSynthAdapterRecordsDeliveredInvocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "synth-telemetry", Type: state.AppTypeApp,
-		Manifest: api.AppManifest{RevisionPinTTLSeconds: 60}})
+		Manifest: state.AppManifest{RevisionPinTTLSeconds: 60}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,5 +91,29 @@ func TestSynthAdapterRecordsDeliveredInvocations(t *testing.T) {
 	deliver(nil)
 	if len(got) != 2 {
 		t.Fatalf("observations without an observer = %d, want 2", len(got))
+	}
+}
+
+func TestObserveInvocationKeepsAdmissionAndScope(t *testing.T) {
+	admitted := time.Date(2026, 12, 3, 11, 2, 59, 0, time.UTC)
+	started := admitted.Add(5 * time.Second)
+	recorder := gateway.NewRequestTelemetryRecorder(gateway.RequestTelemetryConfig{Enabled: true}, nil)
+	handler := gateway.NewHandlerWith(nil, gateway.NewMetrics(), nil)
+	handler.WithRequestTelemetryRecorder(recorder)
+	observer := &invocationRequestObserver{}
+	observer.set(func(r *http.Request, got gateway.ServiceRequestObservation) {
+		if got.ProjectID != "project" || got.Scope != "staging" || !got.ReceivedAt.Equal(started) {
+			t.Fatalf("scheduled observation lost its verified routing or forwarding time: %+v", got)
+		}
+		handler.RecordServiceRequest(r, got)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/report", nil)
+	req = req.WithContext(gateway.WithStartTime(req.Context(), admitted))
+	adapter := &synthAdapter{requestObserver: observer}
+	adapter.observeInvocation(req, gateway.Target{AppID: "11111111-1111-4111-8111-111111111111", InstanceID: "instance"},
+		state.Invocation{AccountID: "22222222-2222-4222-8222-222222222222", Source: state.InvocationCron},
+		state.InvocationVersion{ProjectID: "project", Scope: "staging"}, started, http.StatusOK)
+	if rows := recorder.DrainBatch(2); len(rows) != 1 || !rows[0].AdmittedMinute.Equal(admitted.Truncate(time.Minute)) {
+		t.Fatalf("delivery crossing the window boundary lost its admission minute: %+v", rows)
 	}
 }

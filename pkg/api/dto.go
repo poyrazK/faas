@@ -5277,9 +5277,10 @@ func (u UsageResponse) TotalEgressGB() float64 {
 //
 // Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
 type DeploymentListResponse struct {
-	Items                       []DeploymentResponse `json:"items"`
-	NextBefore                  string               `json:"next_before,omitempty"`
-	ProductionGraphDeploymentID string               `json:"production_graph_deployment_id,omitempty"`
+	Items                                []DeploymentResponse `json:"items"`
+	NextBefore                           string               `json:"next_before,omitempty"`
+	ProductionGraphDeploymentID          string               `json:"production_graph_deployment_id,omitempty"`
+	ProductionGraphCandidateDeploymentID string               `json:"production_graph_candidate_deployment_id,omitempty"`
 }
 
 // LatestDeploymentsByAppResponse is the account-scoped batch shape returned

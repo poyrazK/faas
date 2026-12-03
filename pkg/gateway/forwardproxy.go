@@ -580,7 +580,11 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		bodyErrCh <- nil
 		close(bodyErrCh)
 	} else {
-		go pumpForwardRequestBody(ctx, r.Body, stream, touch, bodyErrCh)
+		body := r.Body
+		if isGRPCRequest(r) {
+			body = &grpcSessionBody{ReadCloser: body, ctx: r.Context()}
+		}
+		go pumpForwardRequestBody(ctx, body, stream, touch, bodyErrCh)
 	}
 
 	// ADR-696: join the body pump even if the response writer or receiver
@@ -595,6 +599,8 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	// intercepts to fire maybeFlush → onFlush).
 	wroteHeader := false
 	budgetDetached := false
+	var grpcResponse bool
+	var responseMessages grpcSessionMessages
 	for {
 		frame, err := stream.Recv()
 		touch()
@@ -702,7 +708,9 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			}
 			// H2 gRPC can carry trailers that are unknown at header time.
 			// Its HTTP/1 translation must remain eligible for chunked framing.
-			if strings.HasPrefix(strings.ToLower(w.Header().Get("Content-Type")), "application/grpc") {
+			contentType := w.Header().Get("Content-Type")
+			grpcResponse = isGRPCContentType(contentType)
+			if strings.HasPrefix(strings.ToLower(contentType), "application/grpc") {
 				w.Header().Del("Content-Length")
 			}
 			success := init.GetStatus() >= http.StatusOK && init.GetStatus() < http.StatusBadRequest
@@ -710,7 +718,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			eventStream := budgetDetached && isEventStream(w.Header())
 			// The service observer can record the response as soon as the
 			// headers are written.
-			if budgetDetached && (eventStream || r.Header.Get("X-Faas-Protocol") == "grpc") {
+			if eventStream {
 				recordTrafficLongLivedSession(r.Context())
 			}
 			w.WriteHeader(int(init.GetStatus()))
@@ -791,6 +799,9 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			continue
 		}
 		if chunk := frame.GetBodyChunk(); len(chunk) > 0 {
+			if grpcResponse && responseMessages.observe(chunk) {
+				recordTrafficLongLivedSession(r.Context())
+			}
 			if _, werr := w.Write(chunk); werr != nil {
 				if wroteHeader && errors.Is(werr, errResponseCapExceeded) {
 					// The body passed the plan's response cap after the

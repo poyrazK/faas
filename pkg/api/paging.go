@@ -39,34 +39,42 @@ func (c *Client) ListDeploymentsAll(ctx context.Context) ([]DeploymentResponse, 
 // ListAppDeploymentsAll walks the cursor on GET /v1/apps/{slug}/deployments
 // until the server returns an empty cursor.
 func (c *Client) ListAppDeploymentsAll(ctx context.Context, slug string) ([]DeploymentResponse, error) {
-	deployments, _, err := c.listAppDeploymentsAll(ctx, slug, false)
+	deployments, _, _, err := c.listAppDeploymentsAll(ctx, slug, false)
 	return deployments, err
 }
 
 // ListAppDeploymentsWithProductionGraph returns deployment history and the
 // app's member of the active Production release graph, when one exists.
 func (c *Client) ListAppDeploymentsWithProductionGraph(ctx context.Context, slug string) ([]DeploymentResponse, string, error) {
+	deployments, serving, _, err := c.ListAppDeploymentsWithProductionCanary(ctx, slug)
+	return deployments, serving, err
+}
+
+// ListAppDeploymentsWithProductionCanary reads the active and candidate graph
+// members from the first page of deployment history.
+func (c *Client) ListAppDeploymentsWithProductionCanary(ctx context.Context, slug string) ([]DeploymentResponse, string, string, error) {
 	return c.listAppDeploymentsAll(ctx, slug, true)
 }
 
-func (c *Client) listAppDeploymentsAll(ctx context.Context, slug string, includeProductionGraph bool) ([]DeploymentResponse, string, error) {
+func (c *Client) listAppDeploymentsAll(ctx context.Context, slug string, includeProductionGraph bool) ([]DeploymentResponse, string, string, error) {
 	var out []DeploymentResponse
-	var cursor, graphDeploymentID string
+	var cursor, graphDeploymentID, candidateDeploymentID string
 	for {
 		page, err := c.listAppDeployments(ctx, slug, cursor, 200, includeProductionGraph && cursor == "")
 		if err != nil {
-			return out, graphDeploymentID, err
+			return out, graphDeploymentID, candidateDeploymentID, err
 		}
 		if cursor == "" {
 			graphDeploymentID = page.ProductionGraphDeploymentID
+			candidateDeploymentID = page.ProductionGraphCandidateDeploymentID
 		}
 		out = append(out, page.Items...)
 		if page.NextBefore == "" {
-			return out, graphDeploymentID, nil
+			return out, graphDeploymentID, candidateDeploymentID, nil
 		}
 		cursor = page.NextBefore
 		if err := ctx.Err(); err != nil {
-			return out, graphDeploymentID, err
+			return out, graphDeploymentID, candidateDeploymentID, err
 		}
 	}
 }

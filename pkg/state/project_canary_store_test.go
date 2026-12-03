@@ -1,14 +1,16 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/onebox-faas/faas/pkg/api"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type canaryStoreFixture struct {
@@ -399,6 +401,19 @@ func testProjectCanaryStore(t *testing.T, factory func(*testing.T) Store) {
 			active, err := reader.ActiveProjectReleaseSet(ctx, f.account, f.project, "production")
 			if err != nil || active.ID != f.baseline {
 				t.Fatalf("stage changed default: %+v %v", active, err)
+			}
+			candidateGraph, err := reader.ProjectReleaseSetByID(ctx, f.account, f.project, "production", candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			routing := f.store.(interface {
+				ReadProductionGraphDeployments(context.Context, App) (string, string, error)
+			})
+			for _, app := range f.apps {
+				stable, staged, err := routing.ReadProductionGraphDeployments(ctx, app)
+				if err != nil || stable != releaseMemberForApp(active, app.ID) || staged != releaseMemberForApp(candidateGraph, app.ID) {
+					t.Fatalf("production status did not read both graph members for %s: %q, %q (%v)", app.ID, stable, staged, err)
+				}
 			}
 			head, err := f.store.ProjectEnvironmentConfigLatest(ctx, f.account, f.project, "production")
 			if err != nil || head.Version != f.previous.Version {

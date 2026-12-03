@@ -632,7 +632,7 @@ func (a *synthAdapter) replayMirror(ctx context.Context, appID string, inv state
 			return inv, 0, fmt.Errorf("gateway synth: encode replay headers: %w", err)
 		}
 	}
-	out, statusCode, mirrorBody, err := a.forwardInvocationWithStatusAndBody(ctx, target, mirrorInv, false, false)
+	out, statusCode, mirrorBody, err := a.forwardInvocationWithStatusAndBody(ctx, target, mirrorInv, state.InvocationVersion{}, false)
 	latencyMs := int(time.Since(start) / time.Millisecond)
 	if err != nil {
 		statusCode = 0
@@ -925,10 +925,7 @@ func (a *synthAdapter) forwardInvocationWithStatus(ctx context.Context, target g
 		return inv, 0, err
 	}
 	defer cleanup()
-	// A release graph selects a member for ordinary rollout traffic. A
-	// verified deployment selected independently of a graph is an exact pin.
-	deploymentPinned := version.DeploymentID != "" && version.ReleaseID == ""
-	out, status, _, err := a.forwardInvocationWithStatusAndBody(ctx, target, inv, true, deploymentPinned)
+	out, status, _, err := a.forwardInvocationWithStatusAndBody(ctx, target, inv, version, true)
 	if cause := context.Cause(ctx); cause != nil {
 		inv.Result = nil
 		return inv, 0, cause
@@ -963,7 +960,7 @@ func (a *synthAdapter) prepareInvocation(ctx context.Context, inv state.Invocati
 	return ctx, prepared, version, cleanup, nil
 }
 
-func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, target gateway.Target, inv state.Invocation, publish, deploymentPinned bool) (state.Invocation, int, []byte, error) {
+func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, target gateway.Target, inv state.Invocation, version state.InvocationVersion, publish bool) (state.Invocation, int, []byte, error) {
 	if a.forward == nil {
 		return inv, 0, nil, fmt.Errorf("gateway synth: invocation forwarder is not wired")
 	}
@@ -1095,7 +1092,7 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	endInvocationSpan(span, rec.Code, nil)
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
-		a.observeInvocation(req, target, inv, started, rec.Code, deploymentPinned)
+		a.observeInvocation(req, target, inv, version, started, rec.Code)
 	}
 	inv.OutcomeCode = scheduledInvocationOutcomeCode(rec.Header())
 	inv.ResponseRetryAfter = ""

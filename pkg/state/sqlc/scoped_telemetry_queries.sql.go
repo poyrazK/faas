@@ -563,7 +563,7 @@ WITH routes AS (
   FROM unnest($1::text[]) WITH ORDINALITY AS m(method,route_ordinal)
   JOIN unnest($2::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
 ), telemetry AS NOT MATERIALIZED (
-  SELECT t.method, t.route, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute, t.received_at
+  SELECT t.method, t.route, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute, t.received_at, t.long_lived
   FROM request_telemetry t
   WHERE t.account_id=$3::uuid AND t.app_id=$4::uuid
     AND t.deployment_id IN ($5::uuid, $6::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
@@ -571,11 +571,11 @@ WITH routes AS (
     AND t.received_at<$8::timestamptz AND t.count>0
     AND (t.admitted_minute IS NULL OR (t.admitted_minute>=$7::timestamptz
       AND t.admitted_minute<$9::timestamptz))
-    AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+    AND NOT t.deployment_pinned AND NOT t.platform_refusal
 ), exact AS (
   -- The gateway stores missing attribution as the zero UUID.
   SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
-         t.latency_ms, t.status, t.count, t.admitted_minute,
+         t.latency_ms, t.status, t.count, t.admitted_minute, t.long_lived,
          coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM routes r
   JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
@@ -585,33 +585,43 @@ WITH routes AS (
   FROM telemetry t
   WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
 ), attributed AS (
-  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.admitted_minute, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
+  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.admitted_minute, e.long_lived, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
   -- Overlap is historical. Rolling back to a deployment rewrites its
   -- rollout and serving timestamps. Use attributed ordinary traffic from
   -- the requested window, bounded only by the deployment's creation.
   WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
     AND e.bucket<$9::timestamptz
 ), shared AS (
-  SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests
+  SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests,
+         sum(count) FILTER (WHERE NOT long_lived)::numeric AS minute_latency_requests,
+         count(DISTINCT deployment_id) FILTER (WHERE NOT long_lived)=2 AS latency_shared
   FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
 ), weighted AS (
-  -- Give both releases the same combined traffic mix across shared minutes.
-  -- Keep the original counts for minimum sample checks.
-  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.admitted_minute, a.bucket, s.minute_requests
-    / sum(a.count) OVER (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id) AS request_weight
+  -- Each signal gives both releases the same traffic mix across its shared
+  -- minutes. Session outcomes count toward the error rate.
+  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.admitted_minute, a.long_lived, a.bucket, s.minute_requests
+    / sum(a.count) OVER cohort AS request_weight,
+    CASE WHEN s.latency_shared AND NOT a.long_lived THEN
+      s.minute_latency_requests / sum(a.count) FILTER (WHERE NOT a.long_lived) OVER cohort
+    END AS latency_weight
   FROM attributed a JOIN shared s USING (route_ordinal,bucket)
+  WINDOW cohort AS (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id)
 ), latencies AS (
   SELECT route_ordinal,deployment_id,latency_ms,sum(count)::bigint AS requests,
          sum(count * request_weight) AS weighted_requests,
          coalesce(sum(count * request_weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors,
-         max(request_weight) AS max_request_weight
+         max(request_weight) AS max_request_weight,
+         sum(count) FILTER (WHERE latency_weight IS NOT NULL) AS latency_requests,
+         sum(count * latency_weight) AS weighted_latency_requests,
+         max(latency_weight) AS max_latency_weight
   FROM weighted GROUP BY route_ordinal,deployment_id,latency_ms
 ), ranked AS (
-  SELECT route_ordinal, deployment_id, latency_ms, requests, weighted_requests, weighted_errors, max_request_weight, sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
-            sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
+  SELECT route_ordinal, deployment_id, latency_ms, requests, weighted_requests, weighted_errors, max_request_weight, latency_requests, weighted_latency_requests, max_latency_weight, sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS latency_total
   FROM latencies
 ), coverage AS (
-  SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
+  SELECT s.route_ordinal, count(*)::bigint AS shared_minutes,
+         count(*) FILTER (WHERE s.latency_shared)::bigint AS latency_shared_minutes, min(s.bucket)::timestamptz AS shared_from,
          (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
          -- Unattributed requests can make an additional minute shared.
          EXISTS (
@@ -653,10 +663,12 @@ SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS dep
        -- Count how many requests would be needed if each carried the largest weight.
        floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
        round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
-       min(latency_ms) FILTER (WHERE round(cumulative / total,12) >= 0.95)::int AS p95_ms,
-       shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown
+       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
+       coalesce(floor(round(sum(weighted_latency_requests) / max(max_latency_weight),12)),0)::bigint AS weighted_latency_sample_requests,
+       coalesce(min(latency_ms) FILTER (WHERE weighted_latency_requests>0 AND round(cumulative / latency_total,12) >= 0.95),0)::int AS p95_ms,
+       shared_minutes,latency_shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown
 FROM ranked JOIN coverage USING (route_ordinal)
-GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,latency_shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown
 `
 
 type ReadRouteReleaseOverlapParams struct {
@@ -672,18 +684,21 @@ type ReadRouteReleaseOverlapParams struct {
 }
 
 type ReadRouteReleaseOverlapRow struct {
-	RouteOrdinal           int64
-	DeploymentID           string
-	Requests               int64
-	WeightedSampleRequests int64
-	ServerErrorRatePct     float64
-	P95Ms                  int32
-	SharedMinutes          int64
-	SharedFrom             pgtype.Timestamptz
-	SharedUntil            pgtype.Timestamptz
-	Unattributed           bool
-	AdmissionUnknown       bool
-	RouteUnknown           bool
+	RouteOrdinal                  int64
+	DeploymentID                  string
+	Requests                      int64
+	WeightedSampleRequests        int64
+	ServerErrorRatePct            float64
+	LatencyRequests               int64
+	WeightedLatencySampleRequests int64
+	P95Ms                         int32
+	SharedMinutes                 int64
+	LatencySharedMinutes          int64
+	SharedFrom                    pgtype.Timestamptz
+	SharedUntil                   pgtype.Timestamptz
+	Unattributed                  bool
+	AdmissionUnknown              bool
+	RouteUnknown                  bool
 }
 
 // Each requested route has its own shared UTC minutes. Keep route identity
@@ -714,8 +729,11 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 			&i.Requests,
 			&i.WeightedSampleRequests,
 			&i.ServerErrorRatePct,
+			&i.LatencyRequests,
+			&i.WeightedLatencySampleRequests,
 			&i.P95Ms,
 			&i.SharedMinutes,
+			&i.LatencySharedMinutes,
 			&i.SharedFrom,
 			&i.SharedUntil,
 			&i.Unattributed,
@@ -789,7 +807,7 @@ WITH candidate_minutes AS MATERIALIZED (
     AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
     AND coalesce(t.admitted_minute,t.received_at)>=greatest($3::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
     AND coalesce(t.admitted_minute,t.received_at)<$8::timestamptz
-    AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+    AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
@@ -799,7 +817,7 @@ JOIN candidate_minutes m ON m.bucket=coalesce(t.admitted_minute,date_bin('1 minu
 JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
-  AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+  AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
   AND d.id<>$5::uuid AND d.deleted_at IS NULL
   AND (d.scope=$6::text OR ($6::text='production' AND d.scope='default'))
   -- The baseline's traffic in the closed canary window is the serving

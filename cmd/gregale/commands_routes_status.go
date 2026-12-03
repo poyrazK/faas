@@ -82,13 +82,13 @@ func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, cand
 
 func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deploymentRef, since string) (routestatus.Inputs, error) {
 	in := routestatus.Inputs{App: slug, Since: since, Unavailable: map[string]string{}}
-	deployments, graphDeploymentID, err := client.ListAppDeploymentsWithProductionGraph(ctx, slug)
+	deployments, graphDeploymentID, graphCandidateID, err := client.ListAppDeploymentsWithProductionCanary(ctx, slug)
 	if err != nil {
 		return in, err
 	}
 	in.ServingDeploymentID, in.CandidateDeployment = routeStatusDeployments(deployments)
 	if graphDeploymentID != "" {
-		in.ServingDeploymentID, in.CandidateDeployment = graphDeploymentID, ""
+		in.ServingDeploymentID, in.CandidateDeployment = graphDeploymentID, graphCandidateID
 	}
 	if deploymentRef != "" {
 		id, err := resolveDeploymentRef(ctx, client, slug, deploymentRef)

@@ -174,10 +174,7 @@ func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.D
 		}
 		return zero, zero, api.RouteReleaseWindowUnavailable
 	}
-	end := d.RolloutCompletedAt
-	if d.ServingEndedAt != nil && (end == nil || d.ServingEndedAt.Before(*end)) {
-		end = d.ServingEndedAt
-	}
+	end := routeReviewRolloutEnd(d)
 	if end == nil && d.Status.IsTerminal() {
 		return zero, zero, api.RouteReleaseWindowUnavailable
 	}
@@ -193,4 +190,18 @@ func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.D
 		return zero, zero, api.RouteReleaseWindowUnavailable
 	}
 	return start, endTime, api.RouteReleaseWindowReady
+}
+
+func routeReviewRolloutEnd(d state.Deployment) *time.Time {
+	end := d.RolloutCompletedAt
+	if d.RolloutStartedAt == nil {
+		return end
+	}
+	if end != nil && end.Before(*d.RolloutStartedAt) {
+		end = nil
+	}
+	if stopped := d.ServingEndedAt; stopped != nil && !stopped.Before(*d.RolloutStartedAt) && (end == nil || stopped.Before(*end)) {
+		end = stopped
+	}
+	return end
 }

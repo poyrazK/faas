@@ -20,6 +20,7 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 		requests, minutes      int64
 		weightedSupport        int64
 		p95                    int32
+		sessionsOnly           bool
 		unattributed           bool
 		routeUnknown           bool
 		status, reason         string
@@ -29,6 +30,8 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 		{name: "both at or below limits", baselineErrors: 3, errors: 5, requests: 100, minutes: 2, p95: 120, status: routeVerdictWithin, reason: "within_budget"},
 		{name: "candidate improves but remains over budget", baselineErrors: 9, errors: 8, requests: 100, minutes: 2, p95: 110, status: routeVerdictUnknown, reason: "candidate_exceeds_budget_without_regression"},
 		{name: "too few latency samples", baselineErrors: 3, errors: 1, requests: 40, minutes: 2, p95: 120, status: routeVerdictUnknown, reason: "insufficient_requests"},
+		{name: "stream failure still regresses", baselineErrors: 3, errors: 8, requests: 100, minutes: 2, sessionsOnly: true, status: routeVerdictRegressed, reason: "candidate_exceeds_budget_and_worsened"},
+		{name: "healthy streams supply no latency evidence", baselineErrors: 3, errors: 1, requests: 100, minutes: 2, sessionsOnly: true, status: routeVerdictUnknown, reason: "insufficient_latency_shared_minutes"},
 		{name: "one request dominates the weights", weightedSupport: 10, errors: 46, requests: 501, minutes: 2, p95: 300, status: routeVerdictUnknown, reason: "insufficient_weighted_support"},
 		{name: "cutover in one minute", baselineErrors: 3, errors: 8, requests: 100, minutes: 1, p95: 180, status: routeVerdictUnknown, reason: "insufficient_shared_minutes"},
 		{name: "unattributed traffic", baselineErrors: 3, errors: 8, requests: 100, minutes: 2, p95: 180, unattributed: true, status: routeVerdictUnknown, reason: "telemetry_unattributed"},
@@ -46,6 +49,13 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 					SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed, RouteUnknown: tc.routeUnknown},
 				{DeploymentID: "baseline", ServerErrorRatePct: float64(tc.baselineErrors), Requests: 100, WeightedSampleRequests: 100, P95Ms: 110,
 					SharedMinutes: tc.minutes, SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed},
+			}
+			if !tc.sessionsOnly {
+				for i := range rows {
+					rows[i].LatencyRequests = rows[i].Requests
+					rows[i].WeightedLatencySampleRequests = rows[i].WeightedSampleRequests
+					rows[i].LatencySharedMinutes = rows[i].SharedMinutes
+				}
 			}
 			evaluateRouteReleaseVerdict(&out, rows, "baseline", "candidate")
 			if out.Status != tc.status || out.Reason != tc.reason || out.SharedMinutes != tc.minutes {
@@ -93,8 +103,8 @@ func TestRouteReleaseVerdictLatencyBucketEvidence(t *testing.T) {
 				Metric: "p95_ms", Threshold: tc.threshold, MinimumRequests: 100, Status: routeVerdictUnknown,
 			}
 			checkRouteReleaseSignal(&signal,
-				sqlc.ReadRouteReleaseOverlapRow{Requests: 100, WeightedSampleRequests: 100, P95Ms: tc.baseline},
-				sqlc.ReadRouteReleaseOverlapRow{Requests: 100, WeightedSampleRequests: 100, P95Ms: tc.candidate})
+				sqlc.ReadRouteReleaseOverlapRow{LatencyRequests: 100, WeightedLatencySampleRequests: 100, LatencySharedMinutes: 2, P95Ms: tc.baseline},
+				sqlc.ReadRouteReleaseOverlapRow{LatencyRequests: 100, WeightedLatencySampleRequests: 100, LatencySharedMinutes: 2, P95Ms: tc.candidate})
 			if signal.Status != tc.status || signal.Reason != tc.reason {
 				t.Fatalf("verdict = %s (%s), want %s (%s)", signal.Status, signal.Reason, tc.status, tc.reason)
 			}

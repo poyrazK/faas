@@ -17,6 +17,7 @@ func TestRouteReviewCanaryBounds(t *testing.T) {
 	completed := now.Add(-api.RouteReleaseEvidenceSettleLag - 5*time.Minute - time.Second)
 	stopped := now.Add(-api.RouteReleaseEvidenceSettleLag - 6*time.Minute - time.Second)
 	pendingEnd := now.Add(-api.RequestAnalyticsSettleLag - time.Minute)
+	previousEnd := started.Add(-time.Hour)
 	shortEnd := started.Add(30 * time.Second)
 	expiredStart := now.Add(-25 * time.Hour)
 	for _, tt := range []struct {
@@ -28,6 +29,8 @@ func TestRouteReviewCanaryBounds(t *testing.T) {
 		{name: "pending deployment", dep: state.Deployment{Status: state.DeployPending}, want: api.RouteReleaseWindowOpen},
 		{name: "serving without a rollout", dep: state.Deployment{Status: state.DeployLive}, want: api.RouteReleaseWindowUnavailable},
 		{name: "in progress", dep: state.Deployment{Status: state.DeployLive, RolloutStartedAt: &started}, want: api.RouteReleaseWindowOpen},
+		{name: "reused rollback in progress", dep: state.Deployment{Status: state.DeployLive, RolloutStartedAt: &started, RolloutCompletedAt: &previousEnd, ServingEndedAt: &previousEnd},
+			want: api.RouteReleaseWindowOpen},
 		{name: "still settling", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &pendingEnd}, want: api.RouteReleaseWindowOpen},
 		{name: "full rollout bounds", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &completed},
 			want: api.RouteReleaseWindowReady, from: started, to: completed},

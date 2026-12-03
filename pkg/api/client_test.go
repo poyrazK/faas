@@ -744,6 +744,7 @@ func TestListAppDeployments_UsesAppScopedRoute(t *testing.T) {
 
 func TestListAppDeploymentsWithProductionGraphReadsGraphOnce(t *testing.T) {
 	const deployment = "11111111-1111-4111-8111-111111111111"
+	const candidate = "22222222-2222-4222-8222-222222222222"
 	const cursor = "2026-12-03T11:00:00Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -754,6 +755,7 @@ func TestListAppDeploymentsWithProductionGraphReadsGraphOnce(t *testing.T) {
 				t.Error("first page did not request the Production graph")
 			}
 			page.ProductionGraphDeploymentID, page.NextBefore = deployment, cursor
+			page.ProductionGraphCandidateDeploymentID = candidate
 		case cursor:
 			if q.Has("include_production_graph") {
 				t.Error("later page requested the Production graph")
@@ -766,7 +768,12 @@ func TestListAppDeploymentsWithProductionGraphReadsGraphOnce(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	deployments, graphID, err := NewClient(srv.URL, "fp_test").ListAppDeploymentsWithProductionGraph(t.Context(), "history-app")
+	client := NewClient(srv.URL, "fp_test")
+	deployments, graphID, candidateID, err := client.ListAppDeploymentsWithProductionCanary(t.Context(), "history-app")
+	if err != nil || graphID != deployment || candidateID != candidate || len(deployments) != 2 {
+		t.Fatalf("deployments = %+v, graph = %q, candidate = %q, err = %v", deployments, graphID, candidateID, err)
+	}
+	deployments, graphID, err = client.ListAppDeploymentsWithProductionGraph(t.Context(), "history-app")
 	if err != nil || graphID != deployment || len(deployments) != 2 {
 		t.Fatalf("deployments = %+v, graph = %q, err = %v", deployments, graphID, err)
 	}

@@ -393,6 +393,29 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 			t.Fatalf("late canary failures were lost: %+v", row)
 		}
 	}
+	productionMonitorExec(t, pool, "UPDATE request_telemetry SET long_lived=true WHERE app_id=$1 AND status=500", app.ID)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("stream outcomes removed the shared route: %+v (%v)", rows, err)
+	}
+	for _, row := range rows {
+		if row.LatencyRequests != 400 || row.P95Ms != 20 || row.LatencySharedMinutes != 2 ||
+			row.DeploymentID == candidate.ID && (row.Requests != 500 || row.ServerErrorRatePct <= 10) {
+			t.Fatalf("stream failures should count only toward reliability: %+v", row)
+		}
+	}
+	productionMonitorExec(t, pool, "UPDATE request_telemetry SET long_lived=true WHERE app_id=$1 AND deployment_id=$2 AND admitted_minute=$3",
+		app.ID, candidate.ID, from)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("a streams-only minute removed the comparison: %+v (%v)", rows, err)
+	}
+	for _, row := range rows {
+		if row.LatencyRequests != 200 || row.WeightedLatencySampleRequests != 200 || row.LatencySharedMinutes != 1 || row.SharedMinutes != 2 {
+			t.Fatalf("latency should use only minutes with latency samples on both deployments: %+v", row)
+		}
+	}
+	productionMonitorExec(t, pool, "UPDATE request_telemetry SET long_lived=false WHERE app_id=$1", app.ID)
 	productionMonitorExec(t, pool, `UPDATE request_telemetry SET admitted_minute=NULL WHERE app_id=$1 AND status=500`, app.ID)
 	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
 	if err != nil || len(rows) != 2 || !rows[0].AdmissionUnknown || !rows[1].AdmissionUnknown {

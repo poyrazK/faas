@@ -18,6 +18,7 @@ import (
 type routeStatusTestOptions struct {
 	telemetryErr                  bool
 	graphDeploymentID, selectedID string
+	graphCandidateID              string
 	changedMonitorRevision        bool
 	canaryReportRevision          int64
 	pagedIncidents                bool
@@ -44,7 +45,7 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 				t.Errorf("deployment list did not request the Production graph: %s", r.URL.RawQuery)
 				graphID = ""
 			}
-			main.WriteJSONTest(w, api.DeploymentListResponse{ProductionGraphDeploymentID: graphID, Items: []api.DeploymentResponse{
+			main.WriteJSONTest(w, api.DeploymentListResponse{ProductionGraphDeploymentID: graphID, ProductionGraphCandidateDeploymentID: opts.graphCandidateID, Items: []api.DeploymentResponse{
 				{ID: "11111111-1111-4111-8111-111111111111", Status: "live", Scope: "production", TrafficPercent: 90},
 				{ID: "22222222-2222-4222-8222-222222222222", Status: "live", Scope: "production", TrafficPercent: 10, CanaryStep: 1, CanaryTotalSteps: 4},
 				{ID: "33333333-3333-4333-8333-333333333333", Status: "superseded"},
@@ -69,7 +70,7 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 		case "/v1/apps/demo/deployments/" + serving + "/openapi":
 			main.WriteJSONTest(w, api.OpenAPIDocResponse{Doc: map[string]any{"paths": map[string]any{"/checkout": map[string]any{"post": map[string]any{"operationId": "checkout"}}}}})
 		case "/v1/apps/demo/route-health/gate":
-			if opts.selectedID != "" {
+			if opts.selectedID != "" && opts.selectedID != opts.graphCandidateID {
 				t.Error("historical deployment borrowed the current canary gate")
 			}
 			routes := []api.RouteHealthRoute{}
@@ -77,7 +78,8 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 				routes = append(routes, api.RouteHealthRoute{Method: "GET", Path: "/debug"})
 			}
 			main.WriteJSONTest(w, api.RouteHealthGate{Mode: "enforce", Revision: 1, Routes: routes})
-		case "/v1/apps/demo/route-health/deployments/22222222-2222-4222-8222-222222222222":
+		case "/v1/apps/demo/route-health/deployments/22222222-2222-4222-8222-222222222222",
+			"/v1/apps/demo/route-health/deployments/" + opts.graphCandidateID:
 			main.WriteJSONTest(w, api.RouteHealthReport{Revision: opts.canaryReportRevision, Routes: []api.RouteHealthFinding{
 				{Method: "GET", Path: "/debug", Status: "healthy"},
 			}})
@@ -198,6 +200,27 @@ func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
 	if status.Summary.Unprotected != 0 || status.Summary.Protected != 0 || status.Routes[0].Protection != "unknown" ||
 		!slices.Contains(status.Routes[0].Gaps, routestatus.GapProtectionUnknown) {
 		t.Fatalf("unavailable monitor evidence was classified as absent protection: %+v", status)
+	}
+}
+
+func TestRoutesStatusCLIUsesProductionCanaryGraph(t *testing.T) {
+	const baseline = "66666666-6666-4666-8666-666666666666"
+	const candidate = "77777777-7777-4777-8777-777777777777"
+	for _, selected := range []bool{false, true} {
+		opts := routeStatusTestOptions{graphDeploymentID: baseline, graphCandidateID: candidate, canaryReportRevision: 1}
+		args := []string{"--json"}
+		if selected {
+			opts.selectedID = candidate
+			args = append(args, "--deployment", candidate)
+		}
+		server := routeStatusTestServer(t, opts)
+		code, out := runRouteStatusCLI(t, server, args...)
+		server.Close()
+		var status routestatus.Status
+		if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil || status.CandidateDeployment != candidate ||
+			status.Unavailable["canary_report"] != "" {
+			t.Fatalf("graph canary status (selected=%v) exit %d, decode %v: %s", selected, code, err, out)
+		}
 	}
 }
 

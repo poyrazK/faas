@@ -117,9 +117,9 @@ func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Req
 func routeReleaseReviewWindow(r *http.Request, candidate state.Deployment, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {
 	query := r.URL.Query()
 	explicitUntil := query.Has("until")
-	if !explicitUntil && candidate.RolloutCompletedAt != nil && candidate.RolloutCompletedAt.Before(now) {
+	if end := routeReviewRolloutEnd(candidate); !explicitUntil && end != nil && end.Before(now) {
 		r = r.Clone(r.Context())
-		query.Set("until", candidate.RolloutCompletedAt.UTC().Format(time.RFC3339Nano))
+		query.Set("until", end.UTC().Format(time.RFC3339Nano))
 		r.URL.RawQuery = query.Encode()
 	}
 	window, err := parseRequestAnalyticsWindowInput(r, now, retention, "24h")
@@ -256,12 +256,11 @@ func routeReleaseReviewRow(route api.RouteMonitorRoute, verdict api.RouteRelease
 	if baseline.DeploymentID != baselineID {
 		baseline, candidate = candidate, baseline
 	}
-	requests := min(baseline.Requests, candidate.Requests, baseline.WeightedSampleRequests, candidate.WeightedSampleRequests)
-	if requests >= api.RouteHealthMinRequests {
+	if routeReleaseSignalGap("server_error_rate_pct", api.RouteHealthMinRequests, baseline, candidate) == "" {
 		left, right := routeReleaseSignalValues("server_error_rate_pct", baseline, candidate)
 		review.ErrorRateDeltaPP = new(right - left)
 	}
-	if requests >= api.RouteHealthMinLatencyRequests {
+	if routeReleaseSignalGap("p95_ms", api.RouteHealthMinLatencyRequests, baseline, candidate) == "" {
 		left, right := routeReleaseSignalValues("p95_ms", baseline, candidate)
 		review.P95DeltaMS = new(right - left)
 	}

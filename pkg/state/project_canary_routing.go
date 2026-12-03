@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
-	"time"
 )
 
 func selectOwnedCanary(p ProjectCanaryPolicyState, active, key string) (string, error) {
@@ -69,8 +70,7 @@ func (s *PgStore) ResolveProjectCanary(ctx context.Context, appID, scope, key st
 	}
 	return s.ResolveProjectRelease(ctx, appID, scope, requested)
 }
-func (m *MemStore) selectProjectCanaryLocked(appID, key string) (string, error) {
-	app := m.apps[appID]
+func (m *MemStore) currentProjectCanaryLocked(app App) *projectCanaryRecord {
 	var latest *projectCanaryRecord
 	for _, record := range m.projectCanaries {
 		if record.AccountID != app.AccountID || record.ProjectID != app.ProjectID || record.Policy.Status != "running" && record.Policy.Status != "needs_operator" {
@@ -81,10 +81,90 @@ func (m *MemStore) selectProjectCanaryLocked(appID, key string) (string, error) 
 			latest = &copy
 		}
 	}
-	if latest == nil {
-		return "", nil
+	return latest
+}
+
+func (m *MemStore) selectProjectCanaryLocked(appID, key string) (string, error) {
+	app := m.apps[appID]
+	if latest := m.currentProjectCanaryLocked(app); latest != nil {
+		return selectOwnedCanary(latest.Policy, m.activeProjectReleaseSets[releaseKey(app.ProjectID, "production")], key)
 	}
-	return selectOwnedCanary(latest.Policy, m.activeProjectReleaseSets[releaseKey(app.ProjectID, "production")], key)
+	return "", nil
+}
+
+// productionCanaryGraph names the other graph currently admitting traffic.
+func productionCanaryGraph(p ProjectCanaryPolicyState, active string, now time.Time) string {
+	if active != p.BaselineReleaseID || p.Status != "running" || p.Percent <= 0 || p.Percent >= api.ProjectCanaryFinalPercent ||
+		p.Control != nil && p.Control.Status == "pending" || now.Before(p.StageStartedAt) || !now.Before(p.Deadline) {
+		return ""
+	}
+	return p.CandidateReleaseID
+}
+
+// ReadProductionGraphDeployments reads both traffic cohorts in the same
+// committed routing view used to select the production graph.
+func (s *PgStore) ReadProductionGraphDeployments(ctx context.Context, app App) (serving, candidate string, err error) {
+	key := PublicRoutingViewKey{AppID: app.ID, AccountID: app.AccountID, ProjectID: app.ProjectID, Scope: "production"}
+	views, err := s.ReadPublicRoutingViews(ctx, []PublicRoutingViewKey{key})
+	if err != nil {
+		return "", "", err
+	}
+	result, ok := views[key]
+	if !ok {
+		return "", "", ErrNotFound
+	}
+	if result.Err != nil {
+		return "", "", result.Err
+	}
+	view := result.View.Release
+	if view == nil {
+		return "", "", nil
+	}
+	if view.Active.Err != nil {
+		return "", "", view.Active.Err
+	}
+	serving = view.Active.DeploymentID
+	if view.Canary != nil {
+		if graph := productionCanaryGraph(view.Canary.Policy, view.Active.ID, time.Now()); graph != "" {
+			target, ok := view.Canary.Targets[graph]
+			if !ok {
+				return "", "", ErrConflict
+			}
+			if target.Err != nil {
+				return "", "", target.Err
+			}
+			candidate = target.DeploymentID
+		}
+	}
+	if serving == candidate {
+		candidate = ""
+	}
+	return serving, candidate, nil
+}
+
+func (m *MemStore) ReadProductionGraphDeployments(_ context.Context, app App) (serving, candidate string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, owned := m.apps[app.ID]
+	if !owned || current.AccountID != app.AccountID || current.ProjectID != app.ProjectID {
+		return "", "", ErrNotFound
+	}
+	active, serving, err := m.resolveProjectReleaseLocked(app.ID, "production", "")
+	if err != nil {
+		return "", "", err
+	}
+	if currentCanary := m.currentProjectCanaryLocked(current); currentCanary != nil {
+		if graph := productionCanaryGraph(currentCanary.Policy, active, time.Now()); graph != "" {
+			_, candidate, err = m.resolveProjectReleaseLocked(app.ID, "production", graph)
+			if err != nil {
+				return "", "", err
+			}
+		}
+	}
+	if serving == candidate {
+		candidate = ""
+	}
+	return serving, candidate, nil
 }
 func (m *MemStore) ResolveProjectCanary(_ context.Context, appID, scope, key string) (string, string, error) {
 	m.mu.Lock()

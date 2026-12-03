@@ -42736,6 +42736,10 @@ components:
           type: string
           format: uuid
           description: The app's deployment in the active Production release graph, when requested on an app's first deployment page.
+        production_graph_candidate_deployment_id:
+          type: string
+          format: uuid
+          description: The app's deployment in the Production canary graph while it is receiving traffic.
     LatestDeploymentsByAppResponse:
       description: "At most one newest deployment for each non-deleted app owned by the authenticated account."
       type: object
