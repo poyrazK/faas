@@ -140730,7 +140730,7 @@ components:
         scope: { type: string }
         environment_id: { type: string, format: uuid }
         candidate_deployment_id: { type: string, format: uuid }
-        status: { type: string, enum: [ready, open_window, window_unavailable, missing_baseline, ambiguous_baseline, insufficient_shared_minutes] }
+        status: { type: string, enum: [ready, open_window, window_unavailable, missing_baseline, ambiguous_baseline, insufficient_shared_minutes, budgets_unconfigured] }
         baseline_deployment_id: { type: string, format: uuid, description: Unique baseline when ready. }
         from: { type: string, format: date-time, description: Inclusive start of the observed overlap when ready. }
         until: { type: string, format: date-time, description: Exclusive end of the observed overlap when ready. }

@@ -2,6 +2,7 @@ from typing import Literal
 
 RouteReleaseReviewWindowStatus = Literal[
     "ambiguous_baseline",
+    "budgets_unconfigured",
     "insufficient_shared_minutes",
     "missing_baseline",
     "open_window",
@@ -11,6 +12,7 @@ RouteReleaseReviewWindowStatus = Literal[
 
 ROUTE_RELEASE_REVIEW_WINDOW_STATUS_VALUES: set[RouteReleaseReviewWindowStatus] = {
     "ambiguous_baseline",
+    "budgets_unconfigured",
     "insufficient_shared_minutes",
     "missing_baseline",
     "open_window",

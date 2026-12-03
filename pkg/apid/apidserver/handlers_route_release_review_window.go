@@ -53,6 +53,17 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	if problem := s.verifyRouteReviewCandidate(ctx, acct, target); problem != nil {
 		return out, problem
 	}
+	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+	defer cancel()
+	policy, problem := s.readRouteReleaseBudget(ctx, acct.ID, target.app.ID, target.scope, target.env.ID)
+	if problem != nil {
+		return out, problem
+	}
+	routes := budgetedRouteSelections(policy.Config)
+	if len(routes) == 0 {
+		out.Status = api.RouteReleaseWindowBudgetsUnconfigured
+		return out, nil
+	}
 	start, end, status := routeReviewCanaryBounds(d, now, retention)
 	out.Status = status
 	if status != api.RouteReleaseWindowReady {
@@ -62,8 +73,6 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	if !ok {
 		return out, api.ErrCapacity("canary traffic history is unavailable")
 	}
-	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
-	defer cancel()
 	// Missing telemetry at either edge must not look like an idle minute
 	// that can be trimmed out of the comparison.
 	_, gaps, err := readRouteReleaseCoverage(ctx, reader, target.app.ID, requestAnalyticsWindow{From: start, Until: end, AsOf: now})
@@ -91,25 +100,19 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 			out.Status = api.RouteReleaseWindowInsufficientOverlap
 			return out, nil
 		}
-		policy, problem := s.readRouteReleaseBudget(ctx, acct.ID, target.app.ID, target.scope, target.env.ID)
+		matched := requestAnalyticsWindow{From: row.WindowFrom.Time, Until: row.WindowUntil.Time, AsOf: now}
+		byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, row.BaselineID, d.ID, matched, routes, new(true))
 		if problem != nil {
 			return out, problem
 		}
-		if routes := budgetedRouteSelections(policy.Config); len(routes) != 0 {
-			matched := requestAnalyticsWindow{From: row.WindowFrom.Time, Until: row.WindowUntil.Time, AsOf: now}
-			byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, row.BaselineID, d.ID, matched, routes, new(true))
-			if problem != nil {
-				return out, problem
+		for _, samples := range byRoute {
+			if len(samples) != 2 || samples[0].SharedMinutes < api.RouteHealthWindows {
+				out.Status = api.RouteReleaseWindowInsufficientOverlap
+				return out, nil
 			}
-			for _, samples := range byRoute {
-				if len(samples) != 2 || samples[0].SharedMinutes < api.RouteHealthWindows {
-					out.Status = api.RouteReleaseWindowInsufficientOverlap
-					return out, nil
-				}
-				if samples[0].AdmissionUnknown || samples[0].Unattributed {
-					out.Status = api.RouteReleaseWindowUnavailable
-					return out, nil
-				}
+			if samples[0].AdmissionUnknown || samples[0].Unattributed || samples[0].RouteUnknown {
+				out.Status = api.RouteReleaseWindowUnavailable
+				return out, nil
 			}
 		}
 		out.BaselineDeployment = row.BaselineID

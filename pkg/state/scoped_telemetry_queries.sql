@@ -11,7 +11,8 @@ WITH observed AS (
   AND (
     (d.scope='default' AND (sqlc.arg(scope)::text='default' OR (
       sqlc.arg(scope)::text='production' AND t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
-      AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
+      AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
+           OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at)
     ))) OR (d.scope=sqlc.arg(scope)::text AND EXISTS (
       SELECT 1 FROM project_environment_workload_deployment_specs ds
       JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
@@ -36,8 +37,13 @@ WITH route_rows AS (
               -- 100% can happen after a release has already served traffic.
               WHEN sqlc.arg(scope)::text='production' AND d.scope='default'
                    AND sqlc.narg(deployment_id)::uuid IS NULL THEN
-                t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
-                AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
+                CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
+                     WHEN d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
+                          OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at THEN true
+                     -- The cutover split the admission minute. The stored
+                     -- precision cannot place this later completion.
+                     WHEN t.admitted_minute<d.serving_ended_at THEN NULL
+                     ELSE false END
               WHEN d.scope<>sqlc.arg(scope)::text THEN false
               WHEN d.scope='default' THEN true
               WHEN EXISTS (
@@ -116,9 +122,13 @@ WITH routes AS (
   -- The gateway stores missing attribution as the zero UUID.
   SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
          t.latency_ms, t.status, t.count, t.admitted_minute,
+         (t.route IN ('__route_other__', t.method || ' __route_other__')) AS route_unknown,
          coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM routes r
-  JOIN request_telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
+  JOIN request_telemetry t ON t.method=r.method AND (
+    t.route IN (r.path, r.method || ' ' || r.path)
+    OR (t.status BETWEEN 500 AND 599 AND t.route IN ('__route_other__', t.method || ' __route_other__'))
+  )
   WHERE t.account_id=sqlc.arg(account_id)::uuid AND t.app_id=sqlc.arg(app_id)::uuid
     AND t.deployment_id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
     AND t.received_at>=sqlc.arg(window_from)::timestamptz
@@ -131,7 +141,7 @@ WITH routes AS (
   -- Overlap is historical. Rolling back to a deployment rewrites its
   -- rollout and serving timestamps. Use attributed ordinary traffic from
   -- the requested window, bounded only by the deployment's creation.
-  WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+  WHERE NOT e.route_unknown AND e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
     AND e.bucket<sqlc.arg(window_until)::timestamptz
 ), shared AS (
   SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests
@@ -160,7 +170,10 @@ WITH routes AS (
          -- A late row without an admission timestamp can belong to a shared
          -- minute even if its deployment is also missing.
          EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
-                 AND e.admitted_minute IS NULL) AS admission_unknown
+                 AND e.admitted_minute IS NULL) AS admission_unknown,
+         -- An unclassified server error could belong to this budgeted route.
+         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
+                 AND e.route_unknown) AS route_unknown
   FROM shared s GROUP BY s.route_ordinal
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
@@ -169,9 +182,9 @@ SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS dep
        floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
        round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
        min(latency_ms) FILTER (WHERE round(cumulative / total,12) >= 0.95)::int AS p95_ms,
-       shared_minutes,shared_from,shared_until,unattributed,admission_unknown
+       shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown
 FROM ranked JOIN coverage USING (route_ordinal)
-GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed,admission_unknown;
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown;
 
 -- name: ReadRouteReleaseWindow :many
 -- Use whole minutes of ordinary traffic attributed to both releases. Two

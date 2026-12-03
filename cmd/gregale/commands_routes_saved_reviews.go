@@ -133,6 +133,8 @@ func prepareRouteReview(ctx context.Context, client *api.Client, app, candidate,
 		detail = "Multiple releases served alongside the candidate. Supply an explicit baseline and window."
 	case api.RouteReleaseWindowInsufficientOverlap:
 		detail = fmt.Sprintf("The release pair needs at least %d shared minutes for a route verdict.", api.RouteHealthWindows)
+	case api.RouteReleaseWindowBudgetsUnconfigured:
+		detail = "The selected environment has no enabled route budgets."
 	default:
 		return printErr("Invalid route review window", errors.New("response included an unrecognized window status"))
 	}

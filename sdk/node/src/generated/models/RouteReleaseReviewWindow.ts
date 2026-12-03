@@ -10,7 +10,7 @@ export type RouteReleaseReviewWindow = {
   scope: string;
   environment_id?: string;
   candidate_deployment_id: string;
-  status: 'ready' | 'open_window' | 'window_unavailable' | 'missing_baseline' | 'ambiguous_baseline' | 'insufficient_shared_minutes';
+  status: 'ready' | 'open_window' | 'window_unavailable' | 'missing_baseline' | 'ambiguous_baseline' | 'insufficient_shared_minutes' | 'budgets_unconfigured';
   /**
    * Unique baseline when ready.
    */

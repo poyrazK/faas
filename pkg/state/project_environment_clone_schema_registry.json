@@ -19829,6 +19829,7 @@
     "table": "request_telemetry",
     "columns": [
       "account_id",
+      "admitted_minute",
       "app_id",
       "cold_boot",
       "commit_sha",

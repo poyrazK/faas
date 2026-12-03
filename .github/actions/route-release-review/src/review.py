@@ -319,6 +319,7 @@ def prepare():
 
     status = report.get("status")
     reasons = {
+        "budgets_unconfigured": "The selected environment has no enabled route budgets.",
         "window_unavailable": "The candidate needs a closed rollout window with whole minutes and complete retained telemetry.",
         "missing_baseline": "No baseline served alongside the candidate in the retained window.",
         "ambiguous_baseline": "Multiple releases served alongside the candidate. Supply an explicit baseline and window.",

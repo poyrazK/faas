@@ -125,6 +125,16 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), scopedApp.ID, env.Slug, env.ID, now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("route ownership not checked")
 	}
+	productionMonitorExec(t, pool, `INSERT INTO app_environment_route_budgets(account_id,app_id,scope,project_id,environment_id,inherit,enabled,revision,routes)
+		VALUES($1,$2,$3,$4,$5,false,true,1,'[{"method":"GET","path":"/stage","max_p95_ms":150}]')`,
+		acct.ID, scopedApp.ID, env.Slug, project.ID, env.ID)
+	pins, err := s.RouteLabelPins(ctx, scopedApp.ID, env.Slug)
+	if err != nil || !slices.Equal(pins, []state.RouteLabelPin{{Label: "GET /stage"}}) {
+		t.Fatalf("staging budgets should be preferred telemetry labels: %v (%v)", pins, err)
+	}
+	if pins, err := s.RouteLabelPins(ctx, scopedApp.ID, api.DefaultEnvScope); err != nil || len(pins) != 0 {
+		t.Fatalf("default route pins included a staging budget: %v (%v)", pins, err)
+	}
 	operation, err := s.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, serving.ID, "checked")
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +248,35 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	routes, err = store.ListScopedObservedRoutes(ctx, account.ID, app.ID, env.Slug, uuid.NewString(), cutover, until)
 	if err != nil || len(routes) != 0 {
 		t.Fatalf("inventory included traffic from a different environment identity: %v (%v)", routes, err)
+	}
+
+	// Requests in flight at cutover finish in the next completion window.
+	// A whole admission minute can be attributed even though receipt is late.
+	productionMonitorExec(t, pool, "UPDATE deployments SET serving_ended_at=$2 WHERE id=$1", legacy.ID, cutover.Add(30*time.Second))
+	for _, sample := range []struct {
+		path, note string
+		admitted   time.Time
+		requests   int64
+		ambiguous  bool
+	}{
+		{path: "/inflight", note: "admitted before cutover", admitted: from, requests: 20},
+		{path: "/boundary", note: "cutover split its admission minute", admitted: cutover, ambiguous: true},
+	} {
+		productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+			VALUES($1,$2,$3,$4,'GET',200,10,$5,$6,20)`,
+			account.ID, app.ID, legacy.ID, sample.path, cutover.Add(40*time.Second), sample.admitted)
+		row, err := store.ReadRouteTraffic(ctx, sqlc.ReadRouteTrafficParams{
+			AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+			EnvironmentID: env.ID, Scope: env.Slug, Method: "GET", Path: sample.path,
+			WindowFrom: state.NewPgtypeTime(cutover), WindowUntil: state.NewPgtypeTime(until),
+		})
+		if err != nil || row.Requests != sample.requests || row.AmbiguousScope != sample.ambiguous {
+			t.Fatalf("production traffic %s = %+v (%v)", sample.note, row, err)
+		}
+	}
+	routes, err = store.ListScopedObservedRoutes(ctx, account.ID, app.ID, env.Slug, env.ID, cutover, until)
+	if err != nil || !slices.Contains(routes, "GET /inflight") || slices.Contains(routes, "GET /boundary") {
+		t.Fatalf("production inventory should include only proven late completions: %v (%v)", routes, err)
 	}
 
 	// The first named Production release has no same-scope predecessor.
@@ -362,5 +401,10 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
 	if err != nil || len(rows) != 2 || !rows[0].Unattributed || !rows[1].Unattributed || rows[0].AdmissionUnknown || rows[1].AdmissionUnknown {
 		t.Fatalf("a late row with a known admission and unknown deployment must make attribution incomplete: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET deployment_id=$2,route='__route_other__' WHERE app_id=$1 AND status=500`, app.ID, candidate.ID)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].RouteUnknown || !rows[1].RouteUnknown || rows[0].Requests != 400 || rows[1].Requests != 400 {
+		t.Fatalf("unclassified server errors must invalidate the route comparison without joining either release's samples: %+v (%v)", rows, err)
 	}
 }

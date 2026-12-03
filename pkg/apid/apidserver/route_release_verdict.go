@@ -163,6 +163,10 @@ func evaluateRouteReleaseVerdict(out *api.RouteReleaseVerdict, rows []sqlc.ReadR
 		return
 	}
 	out.SharedMinutes, out.From, out.Until = left.SharedMinutes, &left.SharedFrom.Time, &left.SharedUntil.Time
+	if left.RouteUnknown || right.RouteUnknown {
+		out.Reason = "telemetry_route_unknown"
+		return
+	}
 	if left.AdmissionUnknown || right.AdmissionUnknown {
 		out.Reason = "telemetry_admission_unknown"
 		return

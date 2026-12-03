@@ -396,7 +396,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         )
 
     def test_preparation_reports_unavailable_or_ambiguous_windows_without_inputs(self):
-        for status in ("window_unavailable", "missing_baseline", "ambiguous_baseline", "insufficient_shared_minutes"):
+        for status in ("window_unavailable", "missing_baseline", "ambiguous_baseline", "insufficient_shared_minutes", "budgets_unconfigured"):
             with self.subTest(status=status):
                 self.outputs.write_text("")
                 self.cli.reset_mock()
@@ -404,6 +404,8 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
                 self.assertEqual(review.main(review.prepare), 1)
                 self.cli.assert_called_once()
                 self.assertEqual(self.outputs.read_text(), f"status={status}\n")
+                if status == "budgets_unconfigured":
+                    self.assertIn("no enabled route budgets", self.summary.read_text())
 
     def test_preparation_times_out_with_open_window_status(self):
         self.cli.return_value = self.reply(dict(self.evidence, status="open_window"))

@@ -8830,11 +8830,9 @@ type Querier interface {
 	// first, for the route_insights_detected alert metric. total counts every
 	// match, not only the rows returned.
 	RouteInsightsDetectedSince(ctx context.Context, db DBTX, arg RouteInsightsDetectedSinceParams) ([]RouteInsightsDetectedSinceRow, error)
-	// ADR-20261028110044 amendment 4: the route labels ("METHOD /path") an app's
-	// route health guard or production monitor selects. The gateway keeps their
-	// telemetry labels in a full route set so their evidence never folds into
-	// __route_other__.
-	RouteLabelPins(ctx context.Context, db DBTX, appID string) ([]string, error)
+	// Keep app-level pins and include only the requested environment's budgets.
+	// Inherited budgets already have the app monitor's pins.
+	RouteLabelPins(ctx context.Context, db DBTX, arg RouteLabelPinsParams) ([]RouteLabelPinsRow, error)
 	// Evaluate the full request-time identity population in bounded route windows.
 	// Only five cohorts and one hundred recovery identities per route are returned;
 	// full verdict and distinct counts are computed before either output cap.

@@ -475,12 +475,19 @@ type ObservedRouteResolver interface {
 	ResolveObservedRoute(ctx context.Context, app App, path, method string) (string, bool, error)
 }
 
-// RouteLabelPins reports whether an app's route health guard or production
-// monitor selects a route label ("METHOD /path"), so the label survives a
-// full route set and that route's evidence never folds into __route_other__
+// RouteLabelPin is the policy selecting a label in the bounded telemetry set.
+type RouteLabelPin int
+
+const (
+	RouteLabelUnpinned RouteLabelPin = iota
+	RouteLabelAppPin
+	RouteLabelBudgetPin
+)
+
+// RouteLabelPins preserves labels selected by app policy or environment budgets
 // (ADR-20261028110044 amendment 4). It never changes request handling.
 type RouteLabelPins interface {
-	RouteLabelPinned(ctx context.Context, app App, label string) bool
+	RouteLabelPin(ctx context.Context, app App, label string) RouteLabelPin
 }
 
 // PublicAuthConfig (issue #477 / ADR-079 + ADR-118) is the
@@ -6945,12 +6952,21 @@ haveApp:
 		if !routeLabelMethodAllowed(r.Method) {
 			labelRoute = otherRouteLabel
 		}
-		pinned := !declared && labelRoute != otherRouteLabel && h.routeLabelPins != nil && h.routeLabelPins.RouteLabelPinned(r.Context(), app, labelRoute)
+		pin := RouteLabelUnpinned
+		if labelRoute != otherRouteLabel && h.routeLabelPins != nil {
+			pin = h.routeLabelPins.RouteLabelPin(r.Context(), app, labelRoute)
+		}
 		labelFor := func(s *routeLabelSet) string {
-			if pinned {
+			switch pin {
+			case RouteLabelAppPin:
 				return s.admitPinned(labelRoute)
+			case RouteLabelBudgetPin:
+				// Prefer budgeted routes in the app's bounded set. Only
+				// declared routes gain a permanent reservation.
+				return s.admitEntry(labelRoute, declared, true)
+			default:
+				return s.labelBeforeResponse(labelRoute, declared)
 			}
-			return s.labelBeforeResponse(labelRoute, declared)
 		}
 		pendingSet := set
 		if pendingSet == nil {

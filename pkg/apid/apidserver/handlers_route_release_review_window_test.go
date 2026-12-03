@@ -59,7 +59,12 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		app: state.App{ID: testRouteBaseline}, scope: api.DefaultEnvScope,
 		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, RolloutStartedAt: &started, RolloutCompletedAt: &completed},
 	}
-	store := &routeReleaseTestStore{}
+	store := &routeReviewTestStore{
+		policy: api.EnvironmentRouteBudgets{AppID: target.app.ID, Scope: target.scope, Config: api.RouteMonitorConfig{
+			AppID: target.app.ID, Enabled: true, Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", MaxP95MS: 150}},
+		}},
+		rows: []sqlc.ReadRouteReleaseOverlapRow{{RouteOrdinal: 1, SharedMinutes: 2}, {RouteOrdinal: 1, SharedMinutes: 2}},
+	}
 	s := &server{store: store}
 	for _, tc := range []struct {
 		gaps          []string
@@ -85,6 +90,20 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		if out.Status == api.RouteReleaseWindowInsufficientOverlap && (out.BaselineDeployment != "" || out.From != nil || out.Until != nil) {
 			t.Fatalf("short overlap advertised a ready review: %+v", out)
 		}
+	}
+}
+
+func TestRouteReviewWindowRejectsUnconfiguredBudgetsBeforeWaiting(t *testing.T) {
+	target := routeReleaseReviewTarget{
+		app: state.App{ID: testRouteBaseline}, scope: api.DefaultEnvScope,
+		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, Status: state.DeployPending},
+	}
+	store := &routeReleaseTestStore{}
+	s := &server{store: store}
+	out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, time.Now(), 24*time.Hour)
+	if problem != nil || out.Status != api.RouteReleaseWindowBudgetsUnconfigured ||
+		out.BaselineDeployment != "" || out.From != nil || out.Until != nil || len(store.windowReads) != 0 {
+		t.Fatalf("preparation should stop immediately when budgets are missing: %+v (%v)", out, problem)
 	}
 }
 

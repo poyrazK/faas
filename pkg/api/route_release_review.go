@@ -22,6 +22,7 @@ const (
 	RouteReleaseWindowMissingBaseline     = "missing_baseline"
 	RouteReleaseWindowAmbiguousBaseline   = "ambiguous_baseline"
 	RouteReleaseWindowInsufficientOverlap = "insufficient_shared_minutes"
+	RouteReleaseWindowBudgetsUnconfigured = "budgets_unconfigured"
 )
 
 // RouteReleaseReviewWindow identifies a closed comparison derived from retained canary traffic.

@@ -31,6 +31,7 @@ and a trusted Gregale CLI that supports `api route reviews prepare` and
 
 Use `environment: default` for a standalone app. Provide a credential
 authorized to read the window and save reviews for the app and environment.
+Enable route budgets in the selected environment before running preparation.
 Either step accepts an optional `api-base` for a trusted alternate API and
 `cli` for an installed executable outside the runner's PATH.
 
