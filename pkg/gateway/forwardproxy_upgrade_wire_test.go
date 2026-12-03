@@ -35,6 +35,7 @@ func TestRawUpgradeRealSocketCarriesBothDirections(t *testing.T) {
 				})
 			}, tracker)(target)
 			finished := make(chan struct{})
+			handshake := make(chan struct{}, 2)
 			observed := make(chan struct {
 				status int
 				bytes  int64
@@ -45,7 +46,7 @@ func TestRawUpgradeRealSocketCarriesBothDirections(t *testing.T) {
 				defer cancel()
 				ctx, cancelBudget, _ := reqbudget.WithRemaining(ctx, 100*time.Millisecond, 100*time.Millisecond, "upgrade", "GET:/ws")
 				defer cancelBudget()
-				r = r.WithContext(ctx)
+				r = withRawUpgradeObservation(r.WithContext(ctx), func() { handshake <- struct{}{} })
 				r.Header.Set("x-faas-instance", "wire-instance")
 				recorder := &statusRecorder{ResponseWriter: w, status: 200}
 				forward.ServeHTTP(recorder, r)
@@ -81,6 +82,12 @@ func TestRawUpgradeRealSocketCarriesBothDirections(t *testing.T) {
 			if response.StatusCode != 101 || response.Header.Get("Upgrade") != "websocket" {
 				t.Fatalf("upgrade response: %d %v", response.StatusCode, response.Header)
 			}
+			select {
+			case <-handshake:
+			case <-time.After(time.Second):
+				t.Fatal("upgrade was not observed while the tunnel was still open")
+			}
+
 			if got := tracker.Observe(target.AppID, target.DeploymentID); !got.CoverageKnown || got.ActiveForwards != 1 {
 				t.Fatalf("101 handshake ended activity before socket close: %+v", got)
 			}
@@ -106,6 +113,12 @@ func TestRawUpgradeRealSocketCarriesBothDirections(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("client disconnect did not cancel the RPC and handler")
 			}
+			select {
+			case <-handshake:
+				t.Fatal("upgrade was observed twice")
+			default:
+			}
+
 			if got := <-observed; got.status != 101 || got.bytes != int64(len(payload)) {
 				t.Fatalf("recorded upgrade status/bytes = %+v", got)
 			}

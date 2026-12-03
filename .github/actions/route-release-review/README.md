@@ -63,12 +63,13 @@ reasons.
 For each route, both releases' error rates and p95 use the same traffic mix.
 The combined request volume of both releases determines each shared minute's
 weight. The displayed request counts reflect the requests observed for each
-release. Completed streams count toward 5xx rates. Latency uses only minutes
-in which both releases have non-session latency samples. Each signal also
+release. WebSocket handshakes count toward 5xx rates when accepted or refused.
+Other stream outcomes count when the response completes. Latency uses only
+minutes in which both releases have non-session latency samples. Each signal also
 requires enough weighted sample support to keep a
 few heavily weighted requests from dominating its verdict.
-An unclassified request can leave a budgeted route's verdict unknown,
-including when the response succeeded.
+An unclassified request can leave the affected signal unknown, including
+when the response succeeded. Session-only uncertainty affects 5xx evidence.
 
 | Mode | Release behavior |
 | --- | --- |

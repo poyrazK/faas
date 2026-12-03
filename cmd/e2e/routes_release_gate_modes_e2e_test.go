@@ -158,19 +158,22 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	checkWindow(api.RouteReleaseWindowMissingBaseline)
 	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at,admitted_minute)
 		SELECT $1,$2,d.id,'GET',r.path,
-		       CASE WHEN d.id=$4 AND r.path='/checkout' AND at<$6 THEN 500 ELSE 200 END,
-		       10,CASE WHEN r.path='/sparse' THEN 1 ELSE $8 END,at,date_bin('1 minute',at,'epoch'::timestamptz)
+		       200,
+		       10,CASE WHEN r.path='/sparse' THEN 1 ELSE $7 END,at,date_bin('1 minute',at,'epoch'::timestamptz)
 		FROM (VALUES ($3::uuid),($4::uuid)) d(id)
 		CROSS JOIN (VALUES ('/checkout'),('/health'),('/sparse')) r(path)
-		CROSS JOIN generate_series($5::timestamptz+interval '5 seconds',$7::timestamptz,interval '1 minute') AS buckets(at)`,
-		owner.ID, app.ID, stable.ID, candidate.ID, firstFrom, firstUntil, secondUntil, api.RouteHealthMinRequests)
-	// Smoke tests, platform refusals and long-lived requests are outside
-	// the ordinary serving cohort and must not fail the healthy route.
-	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at,deployment_pinned,platform_refusal,long_lived)
-		SELECT $1,$2,$3,'GET','/health',503,500,100,at,pinned,refused,long_lived
+		CROSS JOIN generate_series($5::timestamptz+interval '5 seconds',$6::timestamptz,interval '1 minute') AS buckets(at)`,
+		owner.ID, app.ID, stable.ID, candidate.ID, firstFrom, secondUntil, api.RouteHealthMinRequests)
+	// Smoke tests and platform refusals are excluded from both signals.
+	// Successful sessions count for 5xx, and failed sessions on the
+	// candidate contribute to the checkout regression.
+	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at,admitted_minute,deployment_pinned,platform_refusal,long_lived)
+		SELECT $1,$2,$3,'GET',path,status,500,100,at,date_bin('1 minute',at,'epoch'::timestamptz),pinned,refused,long_lived
 		FROM generate_series($4::timestamptz+interval '10 seconds',$5::timestamptz,interval '1 minute') AS buckets(at)
-		CROSS JOIN (VALUES (true,false,false),(false,true,false),(false,false,true)) flags(pinned,refused,long_lived)`,
-		owner.ID, app.ID, candidate.ID, firstFrom, secondUntil)
+		CROSS JOIN (VALUES ('/health',503,true,false,false),('/health',503,false,true,false),('/health',200,false,false,true),
+		                  ('/checkout',503,false,false,true)) flags(path,status,pinned,refused,long_lived)
+		WHERE path='/health' OR at<$6`,
+		owner.ID, app.ID, candidate.ID, firstFrom, secondUntil, firstUntil)
 	if gaps, err := store.RequestTelemetryCompleteness(ctx, app.ID, firstFrom, secondUntil); err != nil || len(gaps) != 0 {
 		t.Fatalf("settled fixture coverage = %v, err = %v", gaps, err)
 	}

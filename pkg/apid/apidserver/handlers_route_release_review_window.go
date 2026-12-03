@@ -64,7 +64,10 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		out.Status = api.RouteReleaseWindowBudgetsUnconfigured
 		return out, nil
 	}
-	start, end, status := routeReviewCanaryBounds(d, now, retention)
+	start, end, status, problem := s.routeReviewTargetCanaryBounds(ctx, target, now, retention)
+	if problem != nil {
+		return out, problem
+	}
 	out.Status = status
 	if status != api.RouteReleaseWindowReady {
 		return out, nil
@@ -107,14 +110,20 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		if problem != nil {
 			return out, problem
 		}
-		for _, samples := range byRoute {
+		for i, samples := range byRoute {
 			if len(samples) != 2 || samples[0].SharedMinutes < api.RouteHealthWindows {
 				out.Status = api.RouteReleaseWindowInsufficientOverlap
 				return out, nil
 			}
-			if samples[0].AdmissionUnknown || samples[0].Unattributed || samples[0].RouteUnknown {
-				out.Status = api.RouteReleaseWindowUnavailable
-				return out, nil
+			for _, signal := range newRouteVerdictSignals(routes[i]) {
+				if routeReleaseCoverageGap(signal.Metric, samples...) != "" {
+					out.Status = api.RouteReleaseWindowUnavailable
+					return out, nil
+				}
+				if signal.Metric == "p95_ms" && samples[0].LatencySharedMinutes < api.RouteHealthWindows {
+					out.Status = api.RouteReleaseWindowInsufficientOverlap
+					return out, nil
+				}
 			}
 		}
 		out.BaselineDeployment = row.BaselineID
@@ -133,7 +142,7 @@ func (s *server) verifyRouteReviewCandidate(ctx context.Context, acct state.Acco
 	missing := func() *api.Problem {
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
 	}
-	if storageScope != target.scope && !(target.scope == "production" && storageScope == api.DefaultEnvScope) {
+	if storageScope != target.scope && (target.scope != "production" || storageScope != api.DefaultEnvScope) {
 		return missing()
 	}
 	if storageScope == api.DefaultEnvScope {
@@ -166,6 +175,26 @@ func readRouteReviewServingOverlap(ctx context.Context, reader routeReleaseWindo
 	})
 }
 
+func (s *server) routeReviewTargetCanaryBounds(ctx context.Context, target routeReleaseReviewTarget, now time.Time, retention time.Duration) (time.Time, time.Time, string, *api.Problem) {
+	if reader, ok := s.store.(interface {
+		ReadProjectCanaryTrafficWindow(context.Context, state.App, string) (state.ProjectCanaryTrafficWindow, error)
+	}); ok && target.scope == "production" && target.app.ProjectID != "" {
+		window, err := reader.ReadProjectCanaryTrafficWindow(ctx, target.app, target.candidate.ID)
+		switch {
+		case err == nil && (target.candidate.RolloutStartedAt == nil || !target.candidate.RolloutStartedAt.After(window.StartedAt)):
+			if window.EndedAt == nil && !window.Running {
+				return time.Time{}, time.Time{}, api.RouteReleaseWindowUnavailable, nil
+			}
+			start, end, status := settledRouteReviewCanaryBounds(window.StartedAt, window.EndedAt, now, retention)
+			return start, end, status, nil
+		case err != nil && !errors.Is(err, state.ErrNotFound):
+			return time.Time{}, time.Time{}, "", routeAnalyticsProblem(err, "project canary traffic window")
+		}
+	}
+	start, end, status := routeReviewCanaryBounds(target.candidate, now, retention)
+	return start, end, status, nil
+}
+
 func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.Duration) (time.Time, time.Time, string) {
 	var zero time.Time
 	if d.RolloutStartedAt == nil {
@@ -178,10 +207,15 @@ func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.D
 	if end == nil && d.Status.IsTerminal() {
 		return zero, zero, api.RouteReleaseWindowUnavailable
 	}
+	return settledRouteReviewCanaryBounds(*d.RolloutStartedAt, end, now, retention)
+}
+
+func settledRouteReviewCanaryBounds(start time.Time, end *time.Time, now time.Time, retention time.Duration) (time.Time, time.Time, string) {
+	var zero time.Time
 	if end == nil || end.After(now.Add(-api.RouteReleaseEvidenceSettleLag)) {
 		return zero, zero, api.RouteReleaseWindowOpen
 	}
-	start, endTime := d.RolloutStartedAt.UTC(), end.UTC()
+	start, endTime := start.UTC(), end.UTC()
 	if retention > 0 && start.Before(now.Add(-retention)) {
 		return zero, zero, api.RouteReleaseWindowUnavailable
 	}

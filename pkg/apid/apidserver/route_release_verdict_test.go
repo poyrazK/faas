@@ -55,6 +55,8 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 					rows[i].LatencyRequests = rows[i].Requests
 					rows[i].WeightedLatencySampleRequests = rows[i].WeightedSampleRequests
 					rows[i].LatencySharedMinutes = rows[i].SharedMinutes
+					rows[i].LatencyUnattributed = rows[i].Unattributed
+					rows[i].LatencyRouteUnknown = rows[i].RouteUnknown
 				}
 			}
 			evaluateRouteReleaseVerdict(&out, rows, "baseline", "candidate")
@@ -109,5 +111,28 @@ func TestRouteReleaseVerdictLatencyBucketEvidence(t *testing.T) {
 				t.Fatalf("verdict = %s (%s), want %s (%s)", signal.Status, signal.Reason, tc.status, tc.reason)
 			}
 		})
+	}
+}
+
+func TestRouteReleaseVerdictUsesIndependentCoverage(t *testing.T) {
+	now := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC)
+	baseline := sqlc.ReadRouteReleaseOverlapRow{DeploymentID: "baseline", Requests: 400, LatencyRequests: 400,
+		WeightedSampleRequests: 400, WeightedLatencySampleRequests: 400, P95Ms: 40, SharedMinutes: 2, LatencySharedMinutes: 2,
+		SharedFrom: pgtype.Timestamptz{Time: now, Valid: true}, SharedUntil: pgtype.Timestamptz{Time: now.Add(2 * time.Minute), Valid: true},
+		RouteUnknown: true}
+	candidate := baseline
+	candidate.DeploymentID = "candidate"
+	rows := []sqlc.ReadRouteReleaseOverlapRow{baseline, candidate}
+	budget := api.RouteMonitorRoute{MaxP95MS: 80}
+	out := releaseRouteVerdict(api.EnvironmentRouteBudgets{}, budget, rows, "", "baseline", "candidate", nil)
+	if out.Status != routeVerdictWithin || out.Signals[0].Candidate == nil || *out.Signals[0].Candidate != 40 {
+		t.Fatalf("latency-only budget rejected independent evidence: %+v", out)
+	}
+
+	budget.Max5xxRateBPS = new(int64(10))
+	rows[1].P95Ms = 160
+	out = releaseRouteVerdict(api.EnvironmentRouteBudgets{}, budget, rows, "", "baseline", "candidate", nil)
+	if out.Status != routeVerdictRegressed || out.Signals[0].Reason != "telemetry_route_unknown" || out.Signals[1].Status != routeVerdictRegressed {
+		t.Fatalf("reliability coverage masked an independent latency regression: %+v", out)
 	}
 }

@@ -78,8 +78,7 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 				routes = append(routes, api.RouteHealthRoute{Method: "GET", Path: "/debug"})
 			}
 			main.WriteJSONTest(w, api.RouteHealthGate{Mode: "enforce", Revision: 1, Routes: routes})
-		case "/v1/apps/demo/route-health/deployments/22222222-2222-4222-8222-222222222222",
-			"/v1/apps/demo/route-health/deployments/" + opts.graphCandidateID:
+		case "/v1/apps/demo/route-health/deployments/22222222-2222-4222-8222-222222222222":
 			main.WriteJSONTest(w, api.RouteHealthReport{Revision: opts.canaryReportRevision, Routes: []api.RouteHealthFinding{
 				{Method: "GET", Path: "/debug", Status: "healthy"},
 			}})
@@ -218,7 +217,7 @@ func TestRoutesStatusCLIUsesProductionCanaryGraph(t *testing.T) {
 		server.Close()
 		var status routestatus.Status
 		if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil || status.CandidateDeployment != candidate ||
-			status.Unavailable["canary_report"] != "" {
+			status.Unavailable["canary"] != "the app route-health gate does not apply to project canaries" {
 			t.Fatalf("graph canary status (selected=%v) exit %d, decode %v: %s", selected, code, err, out)
 		}
 	}

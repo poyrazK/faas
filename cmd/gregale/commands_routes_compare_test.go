@@ -170,7 +170,7 @@ func TestRouteReleaseReviewCLIExportsTheScopedReport(t *testing.T) {
 	main.ResetJSONOut(t)
 	args := []string{"api", "route", "compare", "demo", "--budgeted", "--candidate", candidate, "--baseline", baseline,
 		"--environment", "staging", "--since", "1h", "--fail-on-regression"}
-	if code := main.Run(args); code != 1 || !strings.Contains(output.String(), "candidate 35 of 100 requests") ||
+	if code := main.Run(args); code != 1 || !strings.Contains(output.String(), "Collect at least 100 latency samples per release.") ||
 		!strings.Contains(output.String(), "telemetry is still settling") || !strings.Contains(output.String(), "window has a telemetry gap") {
 		t.Fatalf("review text missed the evidence diagnostics: %d %s", code, &output)
 	}

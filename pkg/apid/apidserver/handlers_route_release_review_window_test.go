@@ -150,3 +150,50 @@ func TestRouteReviewWindowRequiresOverlapOnBudgetedRoutes(t *testing.T) {
 		t.Fatalf("app-level overlap was treated as route evidence: %+v (%v), overlap reads %+v", out, problem, store.args)
 	}
 }
+
+type routeProjectReviewTestStore struct {
+	*routeReviewTestStore
+	window state.ProjectCanaryTrafficWindow
+}
+
+func (s *routeProjectReviewTestStore) ReadProjectCanaryTrafficWindow(context.Context, state.App, string) (state.ProjectCanaryTrafficWindow, error) {
+	return s.window, nil
+}
+
+func TestRouteReviewWindowUsesProjectCanaryBounds(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	started := now.Add(-time.Hour)
+	completed := started.Add(2 * time.Minute)
+	target := routeReleaseReviewTarget{
+		app: state.App{ID: testRouteEnvID, ProjectID: testRouteBaseline}, scope: "production",
+		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, Status: state.DeployLive},
+	}
+	store := &routeProjectReviewTestStore{
+		routeReviewTestStore: &routeReviewTestStore{
+			routeReleaseTestStore: routeReleaseTestStore{windowRows: []sqlc.ReadRouteReleaseWindowRow{{
+				BaselineID: testRouteBaseline, SharedMinutes: 2,
+				WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: completed, Valid: true},
+			}}},
+			policy: api.EnvironmentRouteBudgets{AppID: target.app.ID, Scope: target.scope, Config: api.RouteMonitorConfig{
+				AppID: target.app.ID, Enabled: true, Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", MaxP95MS: 150}},
+			}},
+			rows: []sqlc.ReadRouteReleaseOverlapRow{
+				{RouteOrdinal: 1, DeploymentID: testRouteBaseline, SharedMinutes: 2, LatencySharedMinutes: 2, RouteUnknown: true},
+				{RouteOrdinal: 1, DeploymentID: testRouteCandidate, SharedMinutes: 2, LatencySharedMinutes: 2, RouteUnknown: true},
+			},
+		},
+		window: state.ProjectCanaryTrafficWindow{StartedAt: started, EndedAt: &completed},
+	}
+	s := &server{store: store}
+	out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
+	if problem != nil || out.Status != api.RouteReleaseWindowReady || out.BaselineDeployment != testRouteBaseline ||
+		out.From == nil || out.Until == nil || !out.From.Equal(started) || !out.Until.Equal(completed) {
+		t.Fatalf("graph canary window without deployment milestones: %+v (%v)", out, problem)
+	}
+
+	store.rows[0].LatencyRouteUnknown = true
+	out, problem = s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
+	if problem != nil || out.Status != api.RouteReleaseWindowUnavailable {
+		t.Fatalf("uncertain latency coverage prepared a latency window: %+v (%v)", out, problem)
+	}
+}

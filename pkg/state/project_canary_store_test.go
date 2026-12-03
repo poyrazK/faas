@@ -415,6 +415,21 @@ func testProjectCanaryStore(t *testing.T, factory func(*testing.T) Store) {
 					t.Fatalf("production status did not read both graph members for %s: %q, %q (%v)", app.ID, stable, staged, err)
 				}
 			}
+			readTrafficWindow := func() ProjectCanaryTrafficWindow {
+				t.Helper()
+				window, err := f.store.(interface {
+					ReadProjectCanaryTrafficWindow(context.Context, App, string) (ProjectCanaryTrafficWindow, error)
+				}).ReadProjectCanaryTrafficWindow(ctx, f.apps[0], releaseMemberForApp(candidateGraph, f.apps[0].ID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return window
+			}
+			admissions := readTrafficWindow()
+			if !admissions.Running || admissions.StartedAt.IsZero() || admissions.EndedAt == nil || !admissions.EndedAt.After(admissions.StartedAt) {
+				t.Fatalf("missing initial graph canary window: %+v", admissions)
+			}
+
 			head, err := f.store.ProjectEnvironmentConfigLatest(ctx, f.account, f.project, "production")
 			if err != nil || head.Version != f.previous.Version {
 				t.Fatalf("stage changed config: %+v %v", head, err)
@@ -475,6 +490,12 @@ func testProjectCanaryStore(t *testing.T, factory func(*testing.T) Store) {
 			if safe.Verification.Percent != 100 || safe.ReleaseID != candidate {
 				t.Fatalf("activation changed cohort graph: %+v", safe)
 			}
+			split := readTrafficWindow()
+			if !split.StartedAt.Equal(admissions.StartedAt) || split.EndedAt == nil || !split.EndedAt.After(admissions.StartedAt) ||
+				split.EndedAt.After(time.Now()) {
+				t.Fatalf("graph promotion did not close the original split window: %+v", split)
+			}
+
 			active, err = reader.ActiveProjectReleaseSet(ctx, f.account, f.project, "production")
 			if err != nil || active.ID != candidate {
 				t.Fatalf("candidate not active: %+v %v", active, err)

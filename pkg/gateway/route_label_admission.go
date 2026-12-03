@@ -27,9 +27,9 @@ func routeLabelMethodAllowed(method string) bool {
 }
 
 // statusEstablishesRoute reports whether an app-authored status shows the
-// requested route exists: any 2xx, 3xx or 5xx except 501, or a 4xx other
-// than the ones that say the request named nothing the app serves or could
-// not be read (400, 401, 403, 404, 405, 410, 414, 431).
+// requested route exists: an accepted upgrade, any 2xx, 3xx or 5xx except
+// 501, or a 4xx other than a rejection that gives no evidence about which
+// route served the request (400, 401, 403, 404, 405, 410, 414, 431).
 func statusEstablishesRoute(status int) bool {
 	switch status {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
@@ -37,7 +37,7 @@ func statusEstablishesRoute(status int) bool {
 		http.StatusRequestHeaderFieldsTooLarge, http.StatusNotImplemented:
 		return false
 	}
-	return status >= 200 && status < 600
+	return status == http.StatusSwitchingProtocols || status >= 200 && status < 600
 }
 
 // lookup returns route's label when it is already admitted.

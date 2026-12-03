@@ -163,19 +163,9 @@ func evaluateRouteReleaseVerdict(out *api.RouteReleaseVerdict, rows []sqlc.ReadR
 		return
 	}
 	out.SharedMinutes, out.From, out.Until = left.SharedMinutes, &left.SharedFrom.Time, &left.SharedUntil.Time
-	if left.RouteUnknown || right.RouteUnknown {
-		out.Reason = "telemetry_route_unknown"
-		return
+	if routeReleaseCoverageGap("server_error_rate_pct", left, right) == "" {
+		out.BaselineRequests, out.CandidateRequests = &left.Requests, &right.Requests
 	}
-	if left.AdmissionUnknown || right.AdmissionUnknown {
-		out.Reason = "telemetry_admission_unknown"
-		return
-	}
-	if left.Unattributed || right.Unattributed {
-		out.Reason = "telemetry_unattributed"
-		return
-	}
-	out.BaselineRequests, out.CandidateRequests = &left.Requests, &right.Requests
 	if out.SharedMinutes < api.RouteHealthWindows {
 		return
 	}
@@ -219,7 +209,35 @@ func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, ca
 	}
 }
 
+func routeReleaseCoverageGap(metric string, rows ...sqlc.ReadRouteReleaseOverlapRow) string {
+	var routeUnknown, admissionUnknown, unattributed bool
+	for _, row := range rows {
+		if metric == "p95_ms" {
+			routeUnknown = routeUnknown || row.LatencyRouteUnknown
+			admissionUnknown = admissionUnknown || row.LatencyAdmissionUnknown
+			unattributed = unattributed || row.LatencyUnattributed
+		} else {
+			routeUnknown = routeUnknown || row.RouteUnknown
+			admissionUnknown = admissionUnknown || row.AdmissionUnknown
+			unattributed = unattributed || row.Unattributed
+		}
+	}
+	switch {
+	case routeUnknown:
+		return "telemetry_route_unknown"
+	case admissionUnknown:
+		return "telemetry_admission_unknown"
+	case unattributed:
+		return "telemetry_unattributed"
+	default:
+		return ""
+	}
+}
+
 func routeReleaseSignalGap(metric string, minimum int64, baseline, candidate sqlc.ReadRouteReleaseOverlapRow) string {
+	if gap := routeReleaseCoverageGap(metric, baseline, candidate); gap != "" {
+		return gap
+	}
 	requests := min(baseline.Requests, candidate.Requests)
 	support := min(baseline.WeightedSampleRequests, candidate.WeightedSampleRequests)
 	if metric == "p95_ms" {

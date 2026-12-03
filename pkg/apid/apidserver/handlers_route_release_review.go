@@ -181,8 +181,8 @@ func (s *server) routeReviewTrafficBaseline(ctx context.Context, acct state.Acco
 	if problem := s.verifyRouteReviewCandidate(ctx, acct, target); problem != nil {
 		return "", problem
 	}
-	whole, problem := settledWholeRouteTrafficWindow(window)
-	if problem != nil {
+	whole := wholeSettledRouteTrafficWindow(window)
+	if !whole.Until.After(whole.From) {
 		return "", nil
 	}
 	reader, ok := s.store.(routeReleaseWindowReader)
@@ -249,7 +249,7 @@ func budgetedRouteSelections(config api.RouteMonitorConfig) []api.RouteMonitorRo
 
 func routeReleaseReviewRow(route api.RouteMonitorRoute, verdict api.RouteReleaseVerdict, rows []sqlc.ReadRouteReleaseOverlapRow, baselineID string) api.RouteReleaseReviewRow {
 	review := api.RouteReleaseReviewRow{Method: route.Method, Path: route.Path, Verdict: verdict}
-	if len(rows) != 2 || verdict.SharedMinutes < api.RouteHealthWindows || verdict.BaselineRequests == nil || verdict.CandidateRequests == nil {
+	if len(rows) != 2 || verdict.SharedMinutes < api.RouteHealthWindows {
 		return review
 	}
 	baseline, candidate := rows[0], rows[1]

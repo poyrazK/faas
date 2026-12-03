@@ -557,6 +557,41 @@ func (q *Queries) ReadEnvironmentRouteBudgets(ctx context.Context, db DBTX, arg 
 	return to_jsonb, err
 }
 
+const readProjectCanaryForDeployment = `-- name: ReadProjectCanaryForDeployment :one
+SELECT c.policy, c.created_at
+FROM project_release_canaries c
+JOIN project_release_members candidate ON candidate.release_id=(c.policy->>'candidate_release_id')::uuid
+JOIN project_release_members baseline ON baseline.release_id=(c.policy->>'baseline_release_id')::uuid
+ AND baseline.app_id=candidate.app_id AND baseline.deployment_id<>candidate.deployment_id
+WHERE c.account_id=$1::uuid AND c.project_id=$2::uuid
+ AND candidate.app_id=$3::uuid AND candidate.deployment_id=$4::uuid
+ORDER BY c.created_at DESC,c.attempt_id DESC LIMIT 1
+`
+
+type ReadProjectCanaryForDeploymentParams struct {
+	AccountID    pgtype.UUID
+	ProjectID    pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+}
+
+type ReadProjectCanaryForDeploymentRow struct {
+	Policy    []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ReadProjectCanaryForDeployment(ctx context.Context, db DBTX, arg ReadProjectCanaryForDeploymentParams) (ReadProjectCanaryForDeploymentRow, error) {
+	row := db.QueryRow(ctx, readProjectCanaryForDeployment,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.AppID,
+		arg.DeploymentID,
+	)
+	var i ReadProjectCanaryForDeploymentRow
+	err := row.Scan(&i.Policy, &i.CreatedAt)
+	return i, err
+}
+
 const readRouteReleaseOverlap = `-- name: ReadRouteReleaseOverlap :many
 WITH routes AS (
   SELECT m.method, p.path, m.route_ordinal
@@ -580,7 +615,7 @@ WITH routes AS (
   FROM routes r
   JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
 ), fallback AS (
-  SELECT DISTINCT t.method, t.admitted_minute AS bucket,
+  SELECT DISTINCT t.method, t.admitted_minute AS bucket, t.long_lived,
          nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id
   FROM telemetry t
   WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
@@ -619,14 +654,20 @@ WITH routes AS (
   SELECT route_ordinal, deployment_id, latency_ms, requests, weighted_requests, weighted_errors, max_request_weight, latency_requests, weighted_latency_requests, max_latency_weight, sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
             sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS latency_total
   FROM latencies
-), coverage AS (
+), shared_bounds AS (
   SELECT s.route_ordinal, count(*)::bigint AS shared_minutes,
          count(*) FILTER (WHERE s.latency_shared)::bigint AS latency_shared_minutes, min(s.bucket)::timestamptz AS shared_from,
-         (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
+         (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until
+  FROM shared s GROUP BY s.route_ordinal
+), signals AS (
+  SELECT false AS latency_only UNION ALL SELECT true AS latency_only
+), coverage AS (
+  SELECT r.route_ordinal, signal.latency_only,
          -- Unattributed requests can make an additional minute shared.
          EXISTS (
-           SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
+           SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
              AND e.deployment_id IS NULL AND e.admitted_minute IS NOT NULL
+             AND (NOT signal.latency_only OR NOT e.long_lived)
              AND e.bucket >= (
                SELECT max(date_bin('1 minute',d.created_at,'epoch'::timestamptz))
                FROM deployments d
@@ -634,29 +675,31 @@ WITH routes AS (
              )
            GROUP BY e.bucket
            HAVING sum(e.count)>1 OR EXISTS (
-             SELECT 1 FROM attributed a WHERE a.route_ordinal=s.route_ordinal AND a.bucket=e.bucket
+             SELECT 1 FROM attributed a WHERE a.route_ordinal=r.route_ordinal AND a.bucket=e.bucket
+               AND (NOT signal.latency_only OR NOT a.long_lived)
            )
          ) AS unattributed,
          -- A late row without an admission timestamp can belong to a shared
          -- minute even if its deployment is also missing.
-         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
-                 AND e.admitted_minute IS NULL) AS admission_unknown,
+         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
+                 AND e.admitted_minute IS NULL AND (NOT signal.latency_only OR NOT e.long_lived)) AS admission_unknown,
          -- A timed fallback can only change a shared minute if the other
          -- release could have served this route during the same minute.
          -- Missing admission or deployment attribution remains uncertain.
          EXISTS (
-           SELECT 1 FROM fallback f WHERE f.method=r.method AND (
+           SELECT 1 FROM fallback f WHERE f.method=r.method AND (NOT signal.latency_only OR NOT f.long_lived) AND (
              f.bucket IS NULL OR f.deployment_id IS NULL
              OR EXISTS (SELECT 1 FROM exact e
-                        WHERE e.route_ordinal=s.route_ordinal AND e.bucket=f.bucket
-                          AND e.deployment_id IS DISTINCT FROM f.deployment_id)
+                        WHERE e.route_ordinal=r.route_ordinal AND e.bucket=f.bucket
+                          AND e.deployment_id IS DISTINCT FROM f.deployment_id
+                          AND (NOT signal.latency_only OR NOT e.long_lived))
              OR EXISTS (SELECT 1 FROM fallback other
                         WHERE other.method=f.method AND other.bucket=f.bucket
-                          AND other.deployment_id IS DISTINCT FROM f.deployment_id)
+                          AND other.deployment_id IS DISTINCT FROM f.deployment_id
+                          AND (NOT signal.latency_only OR NOT other.long_lived))
            )
          ) AS route_unknown
-  FROM shared s JOIN routes r USING (route_ordinal)
-  GROUP BY s.route_ordinal,r.method
+  FROM routes r CROSS JOIN signals signal
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
        sum(requests)::bigint AS requests,
@@ -666,9 +709,16 @@ SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS dep
        coalesce(sum(latency_requests),0)::bigint AS latency_requests,
        coalesce(floor(round(sum(weighted_latency_requests) / max(max_latency_weight),12)),0)::bigint AS weighted_latency_sample_requests,
        coalesce(min(latency_ms) FILTER (WHERE weighted_latency_requests>0 AND round(cumulative / latency_total,12) >= 0.95),0)::int AS p95_ms,
-       shared_minutes,latency_shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown
-FROM ranked JOIN coverage USING (route_ordinal)
-GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,latency_shared_minutes,shared_from,shared_until,unattributed,admission_unknown,coverage.route_unknown
+       shared_minutes,latency_shared_minutes,shared_from,shared_until,
+       reliability.unattributed, reliability.admission_unknown, reliability.route_unknown,
+       latency.unattributed AS latency_unattributed, latency.admission_unknown AS latency_admission_unknown,
+       latency.route_unknown AS latency_route_unknown
+FROM ranked JOIN shared_bounds USING (route_ordinal)
+JOIN coverage reliability ON reliability.route_ordinal=ranked.route_ordinal AND NOT reliability.latency_only
+JOIN coverage latency ON latency.route_ordinal=ranked.route_ordinal AND latency.latency_only
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,latency_shared_minutes,shared_from,shared_until,
+         reliability.unattributed,reliability.admission_unknown,reliability.route_unknown,
+         latency.unattributed,latency.admission_unknown,latency.route_unknown
 `
 
 type ReadRouteReleaseOverlapParams struct {
@@ -699,6 +749,9 @@ type ReadRouteReleaseOverlapRow struct {
 	Unattributed                  bool
 	AdmissionUnknown              bool
 	RouteUnknown                  bool
+	LatencyUnattributed           bool
+	LatencyAdmissionUnknown       bool
+	LatencyRouteUnknown           bool
 }
 
 // Each requested route has its own shared UTC minutes. Keep route identity
@@ -739,6 +792,9 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 			&i.Unattributed,
 			&i.AdmissionUnknown,
 			&i.RouteUnknown,
+			&i.LatencyUnattributed,
+			&i.LatencyAdmissionUnknown,
+			&i.LatencyRouteUnknown,
 		); err != nil {
 			return nil, err
 		}

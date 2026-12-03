@@ -8654,6 +8654,16 @@ haveApp:
 		}
 		recordTrafficAttempt(r.Context())
 		h.armUsageCommit(r, target)
+		if h.requestTelemetry != nil || h.usageOutbox != nil {
+			request := r
+			r = withRawUpgradeObservation(r, func() {
+				status := http.StatusSwitchingProtocols
+				pendingRoute, _ := resolvePendingRouteLabel(request, status)
+				elapsed := observedLatency(request, status, time.Since(startTime(request)))
+				decision := trafficDecisionEvidence(request.Context(), status, false)
+				h.observeCustomerRequest(request, status, string(app.Plan), cold, target, elapsed, pendingRoute, RouteLabelFrom(request), decision)
+			})
+		}
 		h.rawByNode(target).ServeHTTP(w, r)
 		// Per-request accounting still fires for the raw path
 		// (issue #676 / ADR-080): the upgrade request is one
@@ -9107,17 +9117,15 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 			recorder.TouchTarget(appID, target.InstanceID, now)
 		}
 	}
-	// ADR-127: enqueue a request-telemetry row at the single
-	// exit funnel. nil-safe — the recorder is wired at boot in
-	// cmd/gatewayd-internal/main.go; unit tests + older paths
-	// leave it nil and the enqueue is skipped. The row drops
-	// silently when accountID is unset (pre-picker path: no
-	// haveApp: stamp landed). DeploymentID is parsed from the
-	// resolved target; empty when the picker fell back to the
-	// legacy single-targetSet behavior (Target.DeploymentID ""
-	// — see handler.go:407-410). The Publisher's dedupe
-	// (request_telemetry_publisher.go) collapses the burst later.
-	// Route probes (ADR-847) record their own results; they never become
+	if !rawUpgradeObserved(r.Context()) {
+		h.observeCustomerRequest(r, status, plan, cold, target, elapsed, pendingRoute, routeLabel, decision)
+	}
+}
+
+func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan string, cold bool, target Target, elapsed time.Duration,
+	pendingRoute, routeLabel string, decision trafficDecisionSnapshot) {
+	// Enqueue one request outcome at completion, or at the accepted raw
+	// upgrade handshake. Unresolved apps and platform probes never emit
 	// customer telemetry or usage.
 	if (h.requestTelemetry != nil || h.usageOutbox != nil) && !isRouteProbe(r.Context()) {
 		acctUUID := accountIDFromContext(r.Context())
@@ -9155,7 +9163,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				// Keep the legacy request-id fallback for deployments where the
 				// OTel provider is disabled. Traced requests always use the real
 				// W3C trace id so cross-service lookup is unambiguous.
-				requestTraceID = telemetryTraceID(requestID)
+				requestTraceID = telemetryTraceID(requestIDFrom(r))
 			}
 			execution, _ := r.Context().Value(requestExecutionKey{}).(requestExecution)
 			if execution.path == "" {
@@ -9202,7 +9210,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				ContentOutcome:                       contentOutcome(r.Context(), target, time.Now()),
 				PlatformRefusal:                      decision.platformRefusal(status),
 				DeploymentPinned:                     decision.deploymentPinned,
-				LongLived:                            decision.longLived(requestOutlivedBudget(r.Context())),
+				LongLived:                            status == http.StatusSwitchingProtocols || decision.longLived(requestOutlivedBudget(r.Context())),
 				exactSample:                          status >= http.StatusInternalServerError || exactRequestTelemetryFrom(r.Context()),
 			}
 			if started, ok := StartTimeFromContext(r.Context()); ok {
@@ -9221,7 +9229,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				row.UsageOutboxed = true
 			} else if h.usageOutbox != nil {
 				usageEvent := h.usageEvent(r, usageEventInput{eventID: row.EventID, accountID: row.AccountID, appID: row.AppID,
-					attr: attr, status: status, at: row.ReceivedAt, latencyMS: row.LatencyMS, requestID: requestID, target: target})
+					attr: attr, status: status, at: row.ReceivedAt, latencyMS: row.LatencyMS, requestID: requestIDFrom(r), target: target})
 				if unattributedUsage(usageEvent) {
 					// ADR-234 amendment: an anonymous request with no tenant,
 					// audit, or discovery evidence only bumped the

@@ -267,3 +267,75 @@ func (m *MemStore) canaryWorkerTargetsLocked(appID string) []string {
 	}
 	return ids
 }
+
+// ProjectCanaryTrafficWindow is the interval during which both project
+// release graphs could receive new production requests.
+type ProjectCanaryTrafficWindow struct {
+	StartedAt time.Time
+	EndedAt   *time.Time
+	Running   bool
+}
+
+func (p ProjectCanaryPolicyState) trafficWindow(createdAt time.Time) ProjectCanaryTrafficWindow {
+	window := ProjectCanaryTrafficWindow{StartedAt: createdAt, EndedAt: p.SharedTrafficEndedAt, Running: p.Status == "running"}
+	if p.SharedTrafficStartedAt != nil {
+		window.StartedAt = *p.SharedTrafficStartedAt
+	}
+	if window.EndedAt != nil {
+		return window
+	}
+	// Older checkpoints lack the shared-traffic timestamps. Use bounds only
+	// where the saved stage or control action still records the transition.
+	switch {
+	case p.Percent == api.ProjectCanaryFinalPercent && !p.Stabilizing && p.Control == nil:
+		window.EndedAt = &p.StageStartedAt
+	case p.Percent < api.ProjectCanaryFinalPercent && p.Control != nil:
+		window.EndedAt = &p.Control.RequestedAt
+	case p.Percent < api.ProjectCanaryFinalPercent && window.Running:
+		window.EndedAt = &p.Deadline
+	default:
+		window.Running = false
+	}
+	return window
+}
+
+func (s *PgStore) ReadProjectCanaryTrafficWindow(ctx context.Context, app App, deploymentID string) (ProjectCanaryTrafficWindow, error) {
+	row, err := sqlc.New().ReadProjectCanaryForDeployment(ctx, s.pool, sqlc.ReadProjectCanaryForDeploymentParams{
+		AccountID: mustPgUUID(app.AccountID), ProjectID: mustPgUUID(app.ProjectID),
+		AppID: mustPgUUID(app.ID), DeploymentID: mustPgUUID(deploymentID),
+	})
+	if err != nil {
+		return ProjectCanaryTrafficWindow{}, mapErr(err)
+	}
+	var policy ProjectCanaryPolicyState
+	if err := json.Unmarshal(row.Policy, &policy); err != nil {
+		return ProjectCanaryTrafficWindow{}, err
+	}
+	return policy.trafficWindow(row.CreatedAt.Time), nil
+}
+
+func (m *MemStore) ReadProjectCanaryTrafficWindow(_ context.Context, app App, deploymentID string) (ProjectCanaryTrafficWindow, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var result ProjectCanaryTrafficWindow
+	var attempt string
+	for _, record := range m.projectCanaries {
+		p := record.Policy
+		if record.AccountID != app.AccountID || record.ProjectID != app.ProjectID ||
+			releaseMemberForApp(m.projectReleaseSets[p.CandidateReleaseID], app.ID) != deploymentID {
+			continue
+		}
+		baseline := releaseMemberForApp(m.projectReleaseSets[p.BaselineReleaseID], app.ID)
+		if baseline == "" || baseline == deploymentID {
+			continue
+		}
+		window := p.trafficWindow(p.StageStartedAt)
+		if attempt == "" || window.StartedAt.After(result.StartedAt) || window.StartedAt.Equal(result.StartedAt) && record.AttemptID > attempt {
+			result, attempt = window, record.AttemptID
+		}
+	}
+	if attempt == "" {
+		return ProjectCanaryTrafficWindow{}, ErrNotFound
+	}
+	return result, nil
+}

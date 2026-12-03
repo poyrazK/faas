@@ -11,6 +11,31 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+type rawUpgradeObservationKey struct{}
+
+type rawUpgradeObservation struct {
+	onHandshake func()
+	recorded    bool
+}
+
+func withRawUpgradeObservation(r *http.Request, onHandshake func()) *http.Request {
+	observation := &rawUpgradeObservation{onHandshake: onHandshake}
+	return r.WithContext(context.WithValue(r.Context(), rawUpgradeObservationKey{}, observation))
+}
+
+func observeRawUpgrade(ctx context.Context) {
+	observation, _ := ctx.Value(rawUpgradeObservationKey{}).(*rawUpgradeObservation)
+	if observation != nil && !observation.recorded {
+		observation.recorded = true
+		observation.onHandshake()
+	}
+}
+
+func rawUpgradeObserved(ctx context.Context) bool {
+	observation, _ := ctx.Value(rawUpgradeObservationKey{}).(*rawUpgradeObservation)
+	return observation != nil && observation.recorded
+}
+
 // A 101 leaves net/http's body framing. The hijacked connection owns both
 // directions, including client bytes already buffered with the request head.
 func beginRawUpgrade(w http.ResponseWriter) (net.Conn, io.ReadCloser, error) {

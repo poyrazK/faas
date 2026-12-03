@@ -1222,6 +1222,7 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				recordTrafficStreamDetached(r.Context())
 				if upgraded {
 					recordTrafficLongLivedSession(r.Context())
+					observeRawUpgrade(r.Context())
 				}
 				upgradeEstablished = true
 			}

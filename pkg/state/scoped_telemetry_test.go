@@ -446,6 +446,14 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 		}
 	}
 
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET long_lived=true WHERE app_id=$1 AND latency_ms=20000`, app.ID)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].RouteUnknown || !rows[1].RouteUnknown ||
+		rows[0].LatencyRouteUnknown || rows[1].LatencyRouteUnknown || rows[0].LatencySharedMinutes != 2 {
+		t.Fatalf("session-only fallback affected latency coverage: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET long_lived=false WHERE app_id=$1 AND latency_ms=20000`, app.ID)
+
 	// The fallback moved to a minute with no eligible traffic on the other
 	// release. A named request on that release makes the minute ambiguous again.
 	productionMonitorExec(t, pool, `UPDATE request_telemetry SET admitted_minute=$2,status=404 WHERE app_id=$1 AND latency_ms=20000`, app.ID, until)
