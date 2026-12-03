@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,6 +265,77 @@ func TestReleaseEventSubscriptionQuotaAtPromotion(t *testing.T) {
 	}
 	if promoted := promote(); promoted.Code != http.StatusOK {
 		t.Fatalf("promotion after upgrade = %d %s", promoted.Code, promoted.Body)
+	}
+}
+
+func TestReleaseEventSubscriptionQuotaAtProjectCutover(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanHobby)
+	ctx, account, store := t.Context(), *e.Acct(), (*e.Store()).(*state.PgStore)
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "event-quota-project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newApp := func(slug string) state.App {
+		t.Helper()
+		app, err := store.CreateApp(ctx, state.App{
+			AccountID: account.ID, ProjectID: project.ID, WorkloadName: slug, Slug: slug,
+			Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 5, Manifest: state.AppManifest{RevisionPinTTLSeconds: 1800},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+	create := func(app state.App, traffic, subscriptions int) state.ProjectReleaseMember {
+		t.Helper()
+		var content strings.Builder
+		content.WriteString("event_triggers:\n")
+		for i := range subscriptions {
+			fmt.Fprintf(&content, "  - source: billing.us\n    type: invoice.%d\n", i)
+		}
+		manifest, err := gregalemanifest.ParseBytes([]byte(content.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate := state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending,
+			Scope: "production", ImageDigest: "sha256:" + uuid.NewString(), TrafficPercent: traffic, TrafficPercentExplicit: true}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/deployments", nil)
+		staged, problem := (*e.S()).StageSourceDeploymentManifest(req, account, app, manifest, candidate, true)
+		if problem != nil {
+			t.Fatalf("stage %s at %d%%: %v", app.Slug, traffic, problem)
+		}
+		candidate, err = store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, apidserver.SourceRefManifestEventIntent(staged)), candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetDeploymentRootfs(ctx, candidate.ID, "/rootfs/"+candidate.ID, "project-quota/"+candidate.ID, 4096); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(ctx, candidate.ID); err != nil {
+			t.Fatal(err)
+		}
+		return state.ProjectReleaseMember{AppID: app.ID, DeploymentID: candidate.ID}
+	}
+	grow, shrink, keep := newApp("quota-grow"), newApp("quota-shrink"), newApp("quota-keep")
+	create(grow, 100, 3)
+	stable := create(shrink, 100, 2)
+	unchanged := create(keep, 100, 5)
+	increased := create(grow, 0, 4)
+	decreased := create(shrink, 0, 1)
+	publish := func(middle state.ProjectReleaseMember) error {
+		_, err := store.PublishProjectReleaseSet(ctx, account.ID, project.ID, "production", 1800,
+			[]state.ProjectReleaseMember{increased, middle, unchanged})
+		return err
+	}
+	var quota *pgconn.PgError
+	if err := publish(stable); !errors.As(err, &quota) || quota.ConstraintName != "release_event_subscription_quota" {
+		t.Fatalf("over-quota graph: %v", err)
+	}
+	if err := publish(decreased); err != nil {
+		t.Fatalf("quota-neutral graph: %v", err)
+	}
+	if appCount, accountCount, err := store.EventSubscriptionQuotaCounts(ctx, grow.ID); err != nil || appCount != 4 || accountCount != 10 {
+		t.Fatalf("subscription counts = %d/%d, %v", appCount, accountCount, err)
 	}
 }
 

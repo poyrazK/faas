@@ -3132,9 +3132,11 @@ HTTP 409 Conflict · Deployment control conflicted
 
 ### `project_release_rollback_required`
 
-HTTP 409 Conflict · Project release owns traffic; Project release rollback required
+HTTP 409 Conflict · Project release needs alert-only event watches; Project release owns traffic; Project release rollback required
 
 Roll back the project environment release, then retry this app rollback if needed.
+
+Stage a release with on_breach: alert or omit on_breach before publishing the project release.
 
 ### `project_release_secrets_pinned`
 

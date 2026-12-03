@@ -312,21 +312,22 @@ func (q *Queries) LockCumulativeEventLossRelease(ctx context.Context, db DBTX, d
 const lockEventLossPromotionRelease = `-- name: LockEventLossPromotionRelease :one
 SELECT i.release_config,
        (d.scope IN ('', 'default', 'production')
-        AND ($1::boolean OR d.canary_total_steps = 0 OR d.rollout_state = 'complete')
+        AND ($1::boolean OR $2::boolean OR d.canary_total_steps = 0 OR d.rollout_state = 'complete')
         AND i.status IN ('staged', 'activated')
-        AND (d.scope = 'production' OR NOT EXISTS (
+        AND ($1::boolean OR d.scope = 'production' OR NOT EXISTS (
             SELECT 1 FROM deployments p WHERE p.app_id = d.app_id AND p.scope IN ('', 'default', 'production') AND p.scope <> d.scope
             AND p.status = 'live' AND p.deleted_at IS NULL AND p.traffic_percent > 0)))::boolean AS eligible
 FROM deployment_event_subscription_intents i
 JOIN deployments d ON d.id = i.deployment_id AND d.app_id = i.app_id
 JOIN apps a ON a.id = d.app_id
-WHERE d.id = $2::uuid AND a.account_id = $3::uuid
+WHERE d.id = $3::uuid AND a.account_id = $4::uuid
   AND i.release_config IS NOT NULL
-  AND ($4::boolean OR i.release_config->'event_loss_policy' IS NOT NULL)
+  AND ($5::boolean OR i.release_config->'event_loss_policy' IS NOT NULL)
 FOR UPDATE OF i
 `
 
 type LockEventLossPromotionReleaseParams struct {
+	ProjectGraph   bool
 	FinalCanary    bool
 	DeploymentID   pgtype.UUID
 	AccountID      pgtype.UUID
@@ -340,6 +341,7 @@ type LockEventLossPromotionReleaseRow struct {
 
 func (q *Queries) LockEventLossPromotionRelease(ctx context.Context, db DBTX, arg LockEventLossPromotionReleaseParams) (LockEventLossPromotionReleaseRow, error) {
 	row := db.QueryRow(ctx, lockEventLossPromotionRelease,
+		arg.ProjectGraph,
 		arg.FinalCanary,
 		arg.DeploymentID,
 		arg.AccountID,

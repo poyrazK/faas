@@ -79,7 +79,8 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 	}
 	staged, problem := s.applySourceRefManifest(ctx, acct, app, m, rollout.Scope, applyTriggers && (!dark || !production))
 	if problem == nil && dark && applyTriggers && m != nil && sourceManifestReconcilesEvents(ctx) {
-		problem = s.stageReleaseEventSubscriptions(ctx, acct, app, m, &staged)
+		// A production graph can add and remove subscriptions in one cutover.
+		problem = s.stageReleaseEventSubscriptions(ctx, acct, app, m, &staged, app.ProjectID != "")
 	}
 	staged.cronIntent = intent
 	// Capture feeds the app-wide queue and is only a production concern.

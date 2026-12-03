@@ -37,9 +37,9 @@ ORDER BY created_at, id LIMIT sqlc.arg(page_limit)::integer;
 -- name: LockEventLossPromotionRelease :one
 SELECT i.release_config,
        (d.scope IN ('', 'default', 'production')
-        AND (sqlc.arg(final_canary)::boolean OR d.canary_total_steps = 0 OR d.rollout_state = 'complete')
+        AND (sqlc.arg(project_graph)::boolean OR sqlc.arg(final_canary)::boolean OR d.canary_total_steps = 0 OR d.rollout_state = 'complete')
         AND i.status IN ('staged', 'activated')
-        AND (d.scope = 'production' OR NOT EXISTS (
+        AND (sqlc.arg(project_graph)::boolean OR d.scope = 'production' OR NOT EXISTS (
             SELECT 1 FROM deployments p WHERE p.app_id = d.app_id AND p.scope IN ('', 'default', 'production') AND p.scope <> d.scope
             AND p.status = 'live' AND p.deleted_at IS NULL AND p.traffic_percent > 0)))::boolean AS eligible
 FROM deployment_event_subscription_intents i

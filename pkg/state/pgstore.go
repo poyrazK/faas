@@ -9473,7 +9473,7 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, err
 	}
 	if currentTrafficPercent != 100 || hasExplicitEventLossPromotion(ctx) {
-		if _, err := checkEventLossPromotionTx(ctx, tx, snapshot.Account.ID, appID, id, newPercent, false, nil); err != nil {
+		if _, err := checkEventLossPromotionTx(ctx, tx, snapshot.Account.ID, appID, id, newPercent, weightedEventLossCutover, nil); err != nil {
 			return Deployment{}, err
 		}
 	}
@@ -9875,7 +9875,7 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 			return Deployment{}, 0, err
 		}
 		predecessor := soleEventLossPredecessor(siblings)
-		report, err := checkEventLossPromotionTx(ctx, tx, snapshot.Account.ID, dep.AppID, dep.ID, 100, true, &predecessor)
+		report, err := checkEventLossPromotionTx(ctx, tx, snapshot.Account.ID, dep.AppID, dep.ID, 100, canaryEventLossCutover, &predecessor)
 		if errors.Is(err, ErrEventLossPromotionBlocked) {
 			hold, holdErr := eventLossRolloutHold(dep, params, report, now)
 			if holdErr != nil {
@@ -11788,7 +11788,7 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 	if len(siblings) == 0 && dep.TrafficPercent != 100 {
 		// A first deployment has no residual bucket. Complete it at
 		// 100% rather than exposing an invalid one-row split.
-		if report, err := checkEventLossPromotionTx(ctx, tx, accountID, dep.AppID, dep.ID, 100, true, nil); err != nil {
+		if report, err := checkEventLossPromotionTx(ctx, tx, accountID, dep.AppID, dep.ID, 100, canaryEventLossCutover, nil); err != nil {
 			return eventLossActivationError(report, err)
 		}
 		if _, err := tx.Exec(ctx,

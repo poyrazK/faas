@@ -65,6 +65,7 @@ CREATE FUNCTION reconcile_release_event_window(application uuid, graph_changed b
 DECLARE serving deployments%ROWTYPE;
 DECLARE prior release_event_windows%ROWTYPE;
 DECLARE boundary timestamptz;
+DECLARE checked_rollback uuid;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = application AND w.closed_at IS NULL)
        AND NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i
@@ -97,14 +98,23 @@ BEGIN
     END IF;
     boundary := greatest(clock_timestamp(), prior.opened_at);
     IF prior.id IS NOT NULL THEN
+        IF graph_changed AND serving.id = prior.previous_deployment_id THEN
+            SELECT r.id INTO checked_rollback
+            FROM apps a JOIN project_release_sets r ON r.project_id = a.project_id AND r.account_id = a.account_id
+            JOIN project_release_members source ON source.release_id = r.rollback_source_release_id
+                AND source.app_id = a.id AND source.deployment_id = serving.id
+            JOIN project_release_members replaced ON replaced.release_id = r.rollback_previous_release_id
+                AND replaced.app_id = a.id AND replaced.deployment_id = prior.deployment_id
+            WHERE a.id = application AND r.environment_slug = 'production' AND r.active;
+        END IF;
         UPDATE release_event_windows SET closed_at = boundary, replacement_deployment_id = serving.id
         WHERE id = prior.id;
     ELSE
         SELECT * INTO prior FROM release_event_windows WHERE app_id = application
         ORDER BY opened_at DESC, id DESC LIMIT 1;
     END IF;
-    INSERT INTO release_event_windows (app_id, deployment_id, previous_deployment_id, opened_at)
-    VALUES (application, serving.id, CASE WHEN prior.deployment_id <> serving.id THEN prior.deployment_id END, boundary);
+    INSERT INTO release_event_windows (app_id, deployment_id, previous_deployment_id, checked_project_rollback_id, opened_at)
+    VALUES (application, serving.id, CASE WHEN prior.deployment_id <> serving.id THEN prior.deployment_id END, checked_rollback, boundary);
 END;
 $$;
 
@@ -130,9 +140,36 @@ CREATE CONSTRAINT TRIGGER release_event_window_cutover
     AFTER INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON deployments
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_release_event_window();
 
--- Graph membership is immutable after publication. The deferred trigger reads
--- the final graph, after all its members have been inserted and any previous
--- graph has been deactivated.
+CREATE FUNCTION reconcile_production_graph_event_windows(project uuid, owner uuid) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE application uuid;
+BEGIN
+    FOR application IN
+        SELECT a.id FROM apps a
+        WHERE a.project_id = project AND a.account_id = owner
+          AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+        -- Free subscription slots before admitting increases.
+        ORDER BY coalesce((
+            SELECT coalesce(jsonb_array_length(i.release_config->'subscriptions'), (
+                       SELECT count(*) FROM event_subscriptions s
+                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.id = ANY(i.declared_subscription_ids)
+                   )) - (
+                       SELECT count(*) FROM event_subscriptions s
+                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.enabled
+                   )
+            FROM deployment_event_subscription_intents i
+            LEFT JOIN release_event_windows w ON w.app_id = a.id AND w.closed_at IS NULL
+            WHERE i.deployment_id = full_production_event_release(a.id)
+              AND i.deployment_id IS DISTINCT FROM w.deployment_id
+              AND (i.release_config IS NOT NULL OR i.status <> 'prepared')
+        ), 0), a.id
+    LOOP
+        PERFORM reconcile_release_event_window(application, true);
+    END LOOP;
+END;
+$$;
+
+-- The deferred trigger reads the final graph after the transaction has
+-- inserted its members and retired the previous graph.
 CREATE FUNCTION sync_production_graph_event_cutover() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE application uuid;
 BEGIN
@@ -146,33 +183,18 @@ BEGIN
     ELSIF NEW.active = OLD.active THEN
         RETURN NEW;
     END IF;
-    FOR application IN
-        SELECT a.id FROM apps a
-        WHERE a.project_id = NEW.project_id AND a.account_id = NEW.account_id
-          AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
-        -- On reconciliation, free subscription slots before admitting
-        -- increases. Keep the pre-cutover locks in workload ID order.
-        ORDER BY CASE WHEN TG_WHEN = 'AFTER' THEN coalesce((
-            SELECT coalesce(jsonb_array_length(i.release_config->'subscriptions'), (
-                       SELECT count(*) FROM event_subscriptions s
-                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.id = ANY(i.declared_subscription_ids)
-                   )) - (
-                       SELECT count(*) FROM event_subscriptions s
-                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.enabled
-                   )
-            FROM deployment_event_subscription_intents i
-            LEFT JOIN release_event_windows w ON w.app_id = a.id AND w.closed_at IS NULL
-            WHERE i.deployment_id = full_production_event_release(a.id)
-              AND i.deployment_id IS DISTINCT FROM w.deployment_id
-              AND (i.release_config IS NOT NULL OR i.status <> 'prepared')
-        ), 0) ELSE 0 END, a.id
-    LOOP
-        IF TG_WHEN = 'BEFORE' THEN
+    IF TG_WHEN = 'BEFORE' THEN
+        FOR application IN
+            SELECT a.id FROM apps a
+            WHERE a.project_id = NEW.project_id AND a.account_id = NEW.account_id
+              AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+            ORDER BY a.id
+        LOOP
             PERFORM lock_release_event_cutover(application);
-        ELSE
-            PERFORM reconcile_release_event_window(application, true);
-        END IF;
-    END LOOP;
+        END LOOP;
+    ELSE
+        PERFORM reconcile_production_graph_event_windows(NEW.project_id, NEW.account_id);
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -191,6 +213,7 @@ SET LOCAL lock_timeout = '5s';
 DROP TRIGGER release_event_graph_cutover ON project_release_sets;
 DROP TRIGGER release_event_graph_change_fence ON project_release_sets;
 DROP FUNCTION sync_production_graph_event_cutover();
+DROP FUNCTION reconcile_production_graph_event_windows(uuid, uuid);
 DROP TRIGGER release_event_window_cutover ON deployments;
 DROP FUNCTION record_release_event_window();
 DROP FUNCTION reconcile_release_event_window(uuid, boolean);

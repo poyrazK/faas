@@ -700,7 +700,7 @@ func eventSubscriptionManifestKey(source, typ string, filter json.RawMessage) (s
 // applySourceRefEventTriggers stages a production release set or applies a direct batch.
 func (s *server) applySourceRefEventTriggers(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, deploymentScope string, staged *sourceRefManifestStaged) *api.Problem {
 	if state.IsProductionScope(deploymentScope) && sourceManifestReconcilesEvents(ctx) {
-		return s.stageReleaseEventSubscriptions(ctx, acct, app, m, staged)
+		return s.stageReleaseEventSubscriptions(ctx, acct, app, m, staged, false)
 	}
 	if skip, _ := ctx.Value(sourceManifestSkipEventsKey{}).(bool); skip {
 		return nil

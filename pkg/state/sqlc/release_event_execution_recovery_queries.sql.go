@@ -299,7 +299,7 @@ WHERE failed.app_id = $1::uuid AND a.account_id = $2::uuid AND a.status <> 'dele
   AND ($3::uuid IS NULL OR failed.id = $3::uuid)
   AND ($4::uuid IS NULL OR failed.deployment_id = $4::uuid)
   AND failed.replacement_deployment_id = failed.previous_deployment_id
-  AND EXISTS (
+  AND (restored.checked_project_rollback_id IS NOT NULL OR EXISTS (
       SELECT 1 FROM deployment_rollback_operations op
       WHERE op.app_id = a.id AND op.current_deployment_id = failed.deployment_id
         AND op.target_deployment_id = restored.deployment_id AND op.status = 'complete'
@@ -309,7 +309,7 @@ WHERE failed.app_id = $1::uuid AND a.account_id = $2::uuid AND a.status <> 'dele
                 AND (op.receipt->>'created_at')::timestamptz >= failed.opened_at
                 AND (op.receipt->>'created_at')::timestamptz < failed.closed_at)
         )
-  )
+  ))
 ORDER BY failed.opened_at DESC, failed.id DESC LIMIT 1
 `
 

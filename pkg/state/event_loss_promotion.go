@@ -102,10 +102,18 @@ func (p eventLossPromotion) checkTarget(accountID, deploymentID string, percent 
 	return nil
 }
 
+type eventLossCutoverKind uint8
+
+const (
+	weightedEventLossCutover eventLossCutoverKind = iota
+	canaryEventLossCutover
+	graphEventLossCutover
+)
+
 // The traffic transaction has locked the app and live deployments. Its app
 // lock excludes subscription inserts through the app foreign key. Lock every
 // existing subscription too, including disabled rows that could be enabled.
-func checkEventLossPromotionTx(ctx context.Context, tx pgx.Tx, accountID, appID, deploymentID string, percent int, finalCanary bool, predecessor *string) (_ *api.EventLossPromotionReport, resultErr error) {
+func checkEventLossPromotionTx(ctx context.Context, tx pgx.Tx, accountID, appID, deploymentID string, percent int, kind eventLossCutoverKind, predecessor *string) (_ *api.EventLossPromotionReport, resultErr error) {
 	p, _ := ctx.Value(eventLossPromotionKey{}).(eventLossPromotion)
 	if err := p.checkTarget(accountID, deploymentID, percent); err != nil || percent != 100 {
 		return nil, err
@@ -114,9 +122,10 @@ func checkEventLossPromotionTx(ctx context.Context, tx pgx.Tx, accountID, appID,
 	defer cancel()
 	defer func() { resultErr = eventLossPromotionTimeout(ctx, resultErr) }()
 	q := sqlc.New()
+	finalCanary := kind == canaryEventLossCutover
 	release, err := q.LockEventLossPromotionRelease(ctx, tx, sqlc.LockEventLossPromotionReleaseParams{
 		DeploymentID: mustPgUUID(deploymentID), AccountID: mustPgUUID(accountID),
-		FinalCanary: finalCanary, ExplicitPolicy: p.policy != nil,
+		FinalCanary: finalCanary, ProjectGraph: kind == graphEventLossCutover, ExplicitPolicy: p.policy != nil,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if p.policy != nil {

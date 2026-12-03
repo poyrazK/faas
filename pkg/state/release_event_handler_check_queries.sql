@@ -17,6 +17,18 @@ SELECT EXISTS (
            OR i.release_config#>>'{event_execution_watch,on_breach}' = 'rollback')
 );
 
+-- name: ReadProjectReleaseEventCutovers :many
+SELECT d.id, d.app_id,
+       coalesce(jsonb_typeof(c.policy->'subscriber') = 'object', false)::boolean AS check_routing,
+       coalesce(jsonb_typeof(i.release_config->'event_loss_policy') = 'object', false)::boolean AS check_loss
+FROM deployments d
+LEFT JOIN release_event_handler_checks c ON c.deployment_id = d.id
+LEFT JOIN deployment_event_subscription_intents i ON i.deployment_id = d.id
+WHERE d.id = ANY(sqlc.arg(deployment_ids)::uuid[])
+  AND (jsonb_typeof(c.policy->'subscriber') = 'object' OR jsonb_typeof(i.release_config->'event_loss_policy') = 'object')
+  AND d.id IS DISTINCT FROM full_production_event_release(d.app_id)
+ORDER BY d.app_id;
+
 -- name: CreateReleaseEventHandlerSandbox :one
 INSERT INTO deployments(app_id, kind, image_digest, rootfs_path, rootfs_key, rootfs_bytes, handler,
     runtime_base, override_entrypoint, override_cmd, override_port, override_healthcheck, inferred_profile,

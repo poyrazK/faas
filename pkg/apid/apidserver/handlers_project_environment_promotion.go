@@ -1484,6 +1484,9 @@ func (s *server) activateProjectEnvironmentPromotionGraph(ctx context.Context, a
 			target, err = publisher.PublishProjectReleaseSetIfActive(ctx, acct.ID, promotion.ProjectID,
 				promotion.ToEnvironment, expectedID, plan.FallbackTargetMembers, plan.ReleaseTTLSeconds, members)
 		}
+		if problem := projectReleaseEventProblem(err); problem != nil {
+			return promotion, problem
+		}
 		if errors.Is(err, state.ErrConflict) {
 			return promotion, s.failProjectEnvironmentPromotionGraph(ctx, acct, promotion, "the release or environment configuration changed after preview; preview and promote again")
 		}

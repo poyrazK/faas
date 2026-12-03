@@ -20,7 +20,12 @@ BEGIN
     CASE TG_TABLE_NAME
     WHEN 'deployments' THEN
         IF (TG_OP = 'INSERT' OR OLD.traffic_percent <= 0 OR OLD.status <> 'live' OR OLD.scope NOT IN ('', 'default', 'production'))
-           AND (TG_OP = 'DELETE' OR NEW.traffic_percent <= 0 OR NEW.status <> 'live' OR NEW.scope NOT IN ('', 'default', 'production')) THEN
+           AND (TG_OP = 'DELETE' OR NEW.traffic_percent <= 0 OR NEW.status <> 'live' OR NEW.scope NOT IN ('', 'default', 'production'))
+           AND NOT EXISTS (
+               SELECT 1 FROM project_release_members m JOIN project_release_sets r ON r.id = m.release_id
+               WHERE r.active AND r.environment_slug = 'production'
+                 AND m.deployment_id IN (CASE WHEN TG_OP <> 'INSERT' THEN OLD.id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.id END)
+           ) THEN
             RETURN NULL;
         END IF;
         SELECT array_agg(DISTINCT account_id) INTO affected FROM apps

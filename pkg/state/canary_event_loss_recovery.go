@@ -122,7 +122,7 @@ func (s *PgStore) RecoverCanaryEventLoss(ctx context.Context, accountID, appID, 
 	if err != nil {
 		return d, 0, err
 	}
-	report, err = checkEventLossPromotionTx(ctx, tx, accountID, appID, id, 100, true, nil)
+	report, err = checkEventLossPromotionTx(ctx, tx, accountID, appID, id, 100, canaryEventLossCutover, nil)
 	if err != nil && !errors.Is(err, ErrEventLossPromotionBlocked) {
 		return d, 0, err
 	}

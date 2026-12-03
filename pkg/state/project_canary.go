@@ -464,7 +464,8 @@ func advanceProjectCanaryDB(ctx context.Context, tx pgx.Tx, accountID, attemptID
 					if base.ExpiresAt == nil || !base.ExpiresAt.After(time.Now()) {
 						return ErrConflict
 					}
-					graph, err := publishProjectReleaseSetTx(ctx, tx, accountID, r.Apply.ProjectID, "production", &safe.ReleaseID, nil, safe.TTLSeconds, base.Members, false, nil)
+					restoreCtx := context.WithValue(ctx, projectEventRestoreKey{}, true)
+					graph, err := publishProjectReleaseSetTx(restoreCtx, tx, accountID, r.Apply.ProjectID, "production", &safe.ReleaseID, nil, safe.TTLSeconds, base.Members, false, nil)
 					if err != nil {
 						return err
 					}

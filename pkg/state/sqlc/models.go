@@ -16626,13 +16626,14 @@ type ReleaseEventRoutingWatch struct {
 }
 
 type ReleaseEventWindow struct {
-	ID                      pgtype.UUID
-	AppID                   pgtype.UUID
-	DeploymentID            pgtype.UUID
-	PreviousDeploymentID    pgtype.UUID
-	OpenedAt                pgtype.Timestamptz
-	ClosedAt                pgtype.Timestamptz
-	ReplacementDeploymentID pgtype.UUID
+	ID                       pgtype.UUID
+	AppID                    pgtype.UUID
+	DeploymentID             pgtype.UUID
+	PreviousDeploymentID     pgtype.UUID
+	CheckedProjectRollbackID pgtype.UUID
+	OpenedAt                 pgtype.Timestamptz
+	ClosedAt                 pgtype.Timestamptz
+	ReplacementDeploymentID  pgtype.UUID
 }
 
 type ReleaseFreeze struct {

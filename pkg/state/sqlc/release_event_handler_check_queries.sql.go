@@ -321,6 +321,51 @@ func (q *Queries) NotifyReleaseEventHandlerSandboxPrime(ctx context.Context, db 
 	return err
 }
 
+const readProjectReleaseEventCutovers = `-- name: ReadProjectReleaseEventCutovers :many
+SELECT d.id, d.app_id,
+       coalesce(jsonb_typeof(c.policy->'subscriber') = 'object', false)::boolean AS check_routing,
+       coalesce(jsonb_typeof(i.release_config->'event_loss_policy') = 'object', false)::boolean AS check_loss
+FROM deployments d
+LEFT JOIN release_event_handler_checks c ON c.deployment_id = d.id
+LEFT JOIN deployment_event_subscription_intents i ON i.deployment_id = d.id
+WHERE d.id = ANY($1::uuid[])
+  AND (jsonb_typeof(c.policy->'subscriber') = 'object' OR jsonb_typeof(i.release_config->'event_loss_policy') = 'object')
+  AND d.id IS DISTINCT FROM full_production_event_release(d.app_id)
+ORDER BY d.app_id
+`
+
+type ReadProjectReleaseEventCutoversRow struct {
+	ID           pgtype.UUID
+	AppID        pgtype.UUID
+	CheckRouting bool
+	CheckLoss    bool
+}
+
+func (q *Queries) ReadProjectReleaseEventCutovers(ctx context.Context, db DBTX, deploymentIds []pgtype.UUID) ([]ReadProjectReleaseEventCutoversRow, error) {
+	rows, err := db.Query(ctx, readProjectReleaseEventCutovers, deploymentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectReleaseEventCutoversRow{}
+	for rows.Next() {
+		var i ReadProjectReleaseEventCutoversRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.CheckRouting,
+			&i.CheckLoss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readReleaseEventHandlerCheck = `-- name: ReadReleaseEventHandlerCheck :one
 SELECT deployment_id, policy, fixtures_sha256, artifact, sandbox_app_id, sandbox_deployment_id, status, code, started_at, deadline_at, next_check_at, finished_at, results FROM release_event_handler_checks WHERE deployment_id = $1::uuid
 `

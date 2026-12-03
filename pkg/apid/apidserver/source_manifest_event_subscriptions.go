@@ -11,7 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) stageReleaseEventSubscriptions(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, staged *sourceRefManifestStaged) *api.Problem {
+func (s *server) stageReleaseEventSubscriptions(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, staged *sourceRefManifestStaged, deferAccountQuota bool) *api.Problem {
 	if m.EventLossPolicy != nil || m.EventLossWatch != nil || m.EventExecutionWatch != nil || m.EventHandlerCheck != nil {
 		for _, trigger := range m.EventTriggers {
 			if trigger.App != "" && trigger.App != app.Slug {
@@ -52,7 +52,7 @@ func (s *server) stageReleaseEventSubscriptions(ctx context.Context, acct state.
 		if projected := appCount + added; projected > limits.EventSubscriptionsPerApp {
 			return api.ErrPlanEventSubscriptionQuota(acct.Plan, api.PlanQuotaScopeApp, limits.EventSubscriptionsPerApp, projected)
 		}
-		if projected := accountCount + added; projected > limits.EventSubscriptionsPerAccount {
+		if projected := accountCount + added; !deferAccountQuota && projected > limits.EventSubscriptionsPerAccount {
 			return api.ErrPlanEventSubscriptionQuota(acct.Plan, api.PlanQuotaScopeAccount, limits.EventSubscriptionsPerAccount, projected)
 		}
 	}

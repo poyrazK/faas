@@ -250,6 +250,10 @@ New, removed, and changed subscriptions take effect together. A dark release
 keeps its proposed set for promotion. Rollback restores the target release's
 retained set, when available.
 
+For a production project graph, a dark source candidate can stage its proposed
+set at the account limit. Publication checks the graph's combined subscription
+changes against the account limit.
+
 - A trigger you remove is disabled at cutover. Events not yet routed to it
   are settled as filtered. Deliveries that already started finish.
 - Changing a trigger's filter replaces its subscription. Declaring the
@@ -926,6 +930,8 @@ scan examines all three invoices.
 
 You can also save the policy on a 0% production candidate. When promoting it
 manually, any history flags add a second check after the saved policy passes.
+Production project publication checks the saved budget for each candidate that
+will take over its app's event subscriptions.
 
 #### Accumulate evidence from the start of the canary
 

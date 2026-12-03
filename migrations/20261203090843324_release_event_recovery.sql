@@ -10,6 +10,8 @@ CREATE TABLE release_event_windows (
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     previous_deployment_id uuid,
+    -- Keep the checked restoration proof even after its graph expires.
+    checked_project_rollback_id uuid,
     opened_at timestamptz NOT NULL,
     closed_at timestamptz,
     replacement_deployment_id uuid,

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -69,6 +70,14 @@ func eventLossPromotionProblem(err error, report *api.EventLossPromotionReport) 
 		return api.NewProblem(http.StatusServiceUnavailable, "event_loss_promotion_timeout", "Event loss check timed out", "Gregale could not finish the retained-event check in time.")
 	}
 	return nil
+}
+
+func projectReleaseEventProblem(err error) *api.Problem {
+	var loss *state.ProjectReleaseEventLossError
+	if errors.As(err, &loss) {
+		return eventLossPromotionProblem(err, loss.Report)
+	}
+	return trafficproblem.Policy(err, releaseEventSubscriptionQuotaProblem(err))
 }
 
 func releaseEventSubscriptionQuotaProblem(err error) *api.Problem {

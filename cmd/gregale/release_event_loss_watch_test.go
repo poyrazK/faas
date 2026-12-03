@@ -25,7 +25,7 @@ func TestReleaseEventLossWatchLines(t *testing.T) {
 	got := strings.Join(releaseEventLossWatchLines(watch), "\n")
 	for _, want := range []string{"exceeded", "1 lost of 2", "2026-11-30T13:01:00Z", "invoice-150",
 		"Event loss rollback verified", "Rollback operation rollback-id",
-		"gregale release event-recovery preview watched-id"} {
+		"gregale release event-recovery list watched-id"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}
