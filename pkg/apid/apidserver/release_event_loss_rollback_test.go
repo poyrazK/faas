@@ -63,6 +63,11 @@ func TestReleaseEventLossAutomaticRollbackPostgres(t *testing.T) {
 			if _, err := store.UpdateDeploymentTraffic(ctx, candidate.ID, 100, stable.ID); err != nil {
 				t.Fatal(err)
 			}
+
+			// Exercise the cold readiness handoff after the predecessor stops serving.
+			if err := store.MarkDeploymentSuperseded(ctx, stable.ID); err != nil {
+				t.Fatal(err)
+			}
 			publish("invoice-150", 150)
 			publish("invoice-250", 250)
 			if scenario == "incomplete" {
