@@ -423,11 +423,7 @@ func TestProjectLocalImages_JoinAnAtomicRelease(t *testing.T) {
 		members = append(members, state.ProjectReleaseMember{AppID: app.ID, DeploymentID: dep.ID})
 		projectID, accountID = app.ProjectID, app.AccountID
 	}
-	sets, ok := store.(state.ProjectReleaseSetStore)
-	if !ok {
-		t.Fatal("test store has no project release sets")
-	}
-	if _, err := sets.PublishProjectReleaseSet(t.Context(), accountID, projectID, "production", 1800, members); err != nil {
+	if _, err := store.PublishProjectReleaseSet(t.Context(), accountID, projectID, "production", 1800, members); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateProjectEnvironmentProtection(t.Context(), accountID, projectID, "production", false); err != nil {

@@ -197,7 +197,7 @@ func TestDeployBootFlagValidation(t *testing.T) {
 		{[]string{"--local-image", "acme/web:dev", "--boot=false", "--boot-env-file", "boot.env"}, "--boot-env-file requires --boot"},
 		{[]string{"--boot-env-file", "boot.env"}, "--boot-env-file requires --boot"},
 		{[]string{"--local-image", "acme/web:dev", "--boot", "--create-only"}, "--create-only"},
-		{[]string{"--local-image", "acme/web:dev", "--boot", "--dry-run"}, "preview builds nothing"},
+		{[]string{"--local-images", "--boot", "--dry-run"}, "preview builds nothing"},
 	} {
 		code, stderr := deployCapturingStderr(t, append([]string{"--name", "demo", "--app", "--no-wait"}, tc.args...)...)
 		if code == 0 || !strings.Contains(stderr, tc.want) {
