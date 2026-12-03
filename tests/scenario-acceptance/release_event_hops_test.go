@@ -2266,47 +2266,42 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 	// Run two independently rotating workers through a bounded number of turns.
 	runCompetingCapacityWorkers := func(t *testing.T, metrics *wire.OpsMetrics, turnsPerWorker int) {
 		t.Helper()
-		workerCtx, stop := context.WithCancel(ctx)
+		workerCtx, stop := context.WithTimeout(ctx, 4*time.Second)
+		defer stop()
 		const workers = 2
 		start := make(chan struct{})
-		results := make(chan capacityAttempt, workers*turnsPerWorker)
-		done := make(chan struct{}, workers)
-		defer func() {
-			stop()
-			for range workers {
-				<-done
-			}
-		}()
+		started := make(chan struct{}, workers)
+		done := make(chan error, workers)
 		for range workers {
 			worker := state.NewPgStore(pool).WithHandlerRetryCapacityObserver(metrics.ObserveEventHandlerRetryCapacityAttempt)
 			go func() {
-				defer func() { done <- struct{}{} }()
+				sweepCtx, stopSweep := context.WithCancel(workerCtx)
+				defer stopSweep()
+				started <- struct{}{}
 				<-start
+				var workerErr error
 				turns := 0
-				releaserouting.RunHandlerRetrySelections(workerCtx, handlerRetryWorkerFunc(func(ctx context.Context, now time.Time, priority state.HandlerRetrySelectionPriority, rotation *state.HandlerRetryWakeRotation) (bool, error) {
-					if turns == turnsPerWorker {
-						return false, nil
-					}
+				releaserouting.RunHandlerRetrySelections(sweepCtx, handlerRetryWorkerFunc(func(ctx context.Context, now time.Time, priority state.HandlerRetrySelectionPriority, rotation *state.HandlerRetryWakeRotation) (bool, error) {
 					turns++
 					worked, err := worker.ProcessNextReleaseEventRoutingHandlerRetrySelectionWithPriority(ctx, now, priority, rotation)
-					results <- capacityAttempt{worked, err}
+					// SKIP LOCKED can end a sweep while the other worker holds matches.
+					if err != nil || !worked || turns == turnsPerWorker {
+						workerErr = err
+						stopSweep()
+					}
 					return worked, err
 				}), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+				done <- workerErr
 			}()
 		}
-		close(start)
-		timeout := time.After(4 * time.Second)
-		for range workers * turnsPerWorker {
-			select {
-			case result := <-results:
-				mustOutputAssertion(t, result.err)
-				if !result.worked {
-					t.Fatal("a worker went idle with retry work available")
-				}
-			case <-timeout:
-				t.Fatal("the workers did not finish their retry turns")
-			}
+		for range workers {
+			<-started
 		}
+		close(start)
+		for range workers {
+			mustOutputAssertion(t, <-done)
+		}
+		mustOutputAssertion(t, workerCtx.Err())
 	}
 
 	assertAttemptTrigger := func(t *testing.T, item api.ReleaseEventRoutingHandlerRetrySelectionItem, trigger string) {
