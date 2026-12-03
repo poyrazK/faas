@@ -57,6 +57,12 @@ func allocation(app, project, deployment string, net int64) financial.Allocation
 	return financial.Allocation{Attribution: financial.Attribution{AppID: app, ProjectID: project, DeploymentID: deployment}, Quantity: net * 10, NetMillicents: net}
 }
 
+func job(id string, net int64) financial.Allocation {
+	a := allocation("", "", "", net)
+	a.Attribution.JobID = id
+	return a
+}
+
 func report(allocations ...financial.Allocation) api.FinancialCostsResponse {
 	return api.FinancialCostsResponse{
 		KnownUsageMillicents: 1000,
@@ -92,7 +98,8 @@ func TestBuild(t *testing.T) {
 		allocation("app-a", "proj-1", "dep-a2", 200),
 		allocation("app-b", "", "dep-b1", 400),
 		allocation("app-gone", "proj-gone", "dep-gone", 50),
-		allocation("", "", "", 50), // a job billed on its own
+		job("job-1", 50),           // a job billed on its own
+		allocation("", "", "", 40), // object storage: the account's own usage
 	)
 	for _, tc := range []struct {
 		by   string
@@ -102,19 +109,22 @@ func TestBuild(t *testing.T) {
 			{ID: "proj-1", Name: "shop", Kind: api.FinancialCostGroupProject, NetMillicents: 500},
 			{Name: costbreakdown.NameNoProject, Kind: api.FinancialCostGroupNone, NetMillicents: 450},
 			{ID: "proj-gone", Name: "proj-gone", Kind: api.FinancialCostGroupProject, NetMillicents: 50},
+			{Name: costbreakdown.NameAccount, Kind: api.FinancialCostGroupAccount, NetMillicents: 40},
 		}},
 		{api.FinancialCostsByCreator, []api.FinancialCostGroup{
 			{ID: "alice", Name: "alice@example.com", Kind: api.FinancialCostGroupMember, NetMillicents: 500},
 			{ID: "bob", Name: "bob@example.com", Kind: api.FinancialCostGroupMember, NetMillicents: 400},
 			{Name: costbreakdown.NameDeletedApp, Kind: api.FinancialCostGroupDeleted, NetMillicents: 50},
 			{Name: costbreakdown.NameJobs, Kind: api.FinancialCostGroupJob, NetMillicents: 50},
+			{Name: costbreakdown.NameAccount, Kind: api.FinancialCostGroupAccount, NetMillicents: 40},
 		}},
 		{api.FinancialCostsByDeployer, []api.FinancialCostGroup{
 			{Name: "github", Kind: api.FinancialCostGroupAutomation, NetMillicents: 400},
 			{ID: "alice", Name: "alice@example.com", Kind: api.FinancialCostGroupMember, NetMillicents: 300},
 			{ID: "bob", Name: "bob@example.com", Kind: api.FinancialCostGroupMember, NetMillicents: 200},
 			{Name: costbreakdown.NameJobs, Kind: api.FinancialCostGroupJob, NetMillicents: 50},
-			{Name: costbreakdown.NameUnknown, Kind: api.FinancialCostGroupAutomation, NetMillicents: 50},
+			{Name: costbreakdown.NameNoDeployment, Kind: api.FinancialCostGroupNone, NetMillicents: 50},
+			{Name: costbreakdown.NameAccount, Kind: api.FinancialCostGroupAccount, NetMillicents: 40},
 		}},
 	} {
 		got, err := costbreakdown.Build(t.Context(), store, in, tc.by)
@@ -135,8 +145,8 @@ func TestBuild(t *testing.T) {
 			}
 			sum += g.NetMillicents
 		}
-		if sum != 1000 {
-			t.Errorf("%s: groups add up to %d, want 1000", tc.by, sum)
+		if sum != 1040 {
+			t.Errorf("%s: groups add up to %d, want 1040", tc.by, sum)
 		}
 	}
 	for key, n := range store.reads {
@@ -148,15 +158,16 @@ func TestBuild(t *testing.T) {
 
 func TestBuildDeletedMember(t *testing.T) {
 	store := &fakeStore{
-		apps:     map[string]state.App{"app-a": {ID: "app-a", AccountID: "erased"}},
+		apps:     map[string]state.App{"app-a": {ID: "app-a", AccountID: "erased"}, "app-b": {ID: "app-b", AccountID: "erased-too"}},
 		accounts: map[string]state.Account{},
 		reads:    map[string]int{},
 	}
-	got, err := costbreakdown.Build(t.Context(), store, report(allocation("app-a", "", "", 10)), api.FinancialCostsByCreator)
+	got, err := costbreakdown.Build(t.Context(), store, report(allocation("app-a", "", "", 10), allocation("app-b", "", "", 5)), api.FinancialCostsByCreator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Groups) != 1 || got.Groups[0].Kind != api.FinancialCostGroupDeleted || got.Groups[0].Name != costbreakdown.NameDeleted {
+	// Erased accounts share one row: no ID is printed to tell them apart.
+	if len(got.Groups) != 1 || got.Groups[0].Kind != api.FinancialCostGroupDeleted || got.Groups[0].Name != costbreakdown.NameDeleted || got.Groups[0].ID != "" || got.Groups[0].NetMillicents != 15 {
 		t.Fatalf("groups = %+v", got.Groups)
 	}
 }

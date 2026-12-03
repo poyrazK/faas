@@ -30,6 +30,12 @@ const (
 	NameDeletedApp = "Deleted app"
 	NameDeleted    = "Deleted account"
 	NameUnknown    = "unknown"
+	// NameAccount is usage billed to the account rather than to an app or a
+	// job: object storage.
+	NameAccount = "Account-wide (object storage)"
+	// NameNoDeployment is app usage that names no deployment that still
+	// exists: caches, previews and sandboxes, or a deleted app.
+	NameNoDeployment = "No deployment"
 )
 
 // ParseBy validates a ?by= value: empty (no breakdown) or one of the
@@ -124,6 +130,9 @@ func (r *resolver) memberOf(by string, a financial.Attribution) (string, error) 
 }
 
 func (r *resolver) group(by string, a financial.Attribution) (billing.CostGroupKey, error) {
+	if a.AppID == "" && a.JobID == "" {
+		return billing.CostGroupKey{Name: NameAccount, Kind: api.FinancialCostGroupAccount}, nil
+	}
 	if by == api.FinancialCostsByProject {
 		if a.ProjectID == "" {
 			return billing.CostGroupKey{Name: NameNoProject, Kind: api.FinancialCostGroupNone}, nil
@@ -155,9 +164,12 @@ func (r *resolver) group(by string, a financial.Attribution) (billing.CostGroupK
 	if err != nil {
 		return billing.CostGroupKey{}, err
 	}
-	if dep == nil || dep.DeployedByUserID == "" {
+	if dep == nil {
+		return billing.CostGroupKey{Name: NameNoDeployment, Kind: api.FinancialCostGroupNone}, nil
+	}
+	if dep.DeployedByUserID == "" {
 		via := NameUnknown
-		if dep != nil && dep.DeployedVia != "" {
+		if dep.DeployedVia != "" {
 			via = dep.DeployedVia
 		}
 		return billing.CostGroupKey{Name: via, Kind: api.FinancialCostGroupAutomation}, nil
@@ -169,7 +181,9 @@ func (r *resolver) member(accountID string) billing.CostGroupKey {
 	if acct, ok := r.accounts[accountID]; ok {
 		return billing.CostGroupKey{ID: accountID, Name: acct.Email, Kind: api.FinancialCostGroupMember}
 	}
-	return billing.CostGroupKey{ID: accountID, Name: NameDeleted, Kind: api.FinancialCostGroupDeleted}
+	// Erased accounts share one row: the CLI and dashboard print no ID, so
+	// separate rows of the same name could not be told apart.
+	return billing.CostGroupKey{Name: NameDeleted, Kind: api.FinancialCostGroupDeleted}
 }
 
 func (r *resolver) app(id string) (*state.App, error) {

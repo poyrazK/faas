@@ -9,7 +9,7 @@ import type { FinancialCostGroupMeter } from './FinancialCostGroupMeter.js';
 export type FinancialCostGroup = {
   id?: string;
   name: string;
-  kind: 'project' | 'member' | 'automation' | 'job' | 'none' | 'deleted';
+  kind: 'project' | 'member' | 'automation' | 'job' | 'none' | 'deleted' | 'account';
   net_millicents: number;
   meters: Array<FinancialCostGroupMeter>;
 };

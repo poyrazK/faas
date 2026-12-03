@@ -1,8 +1,9 @@
 from typing import Literal
 
-FinancialCostGroupKind = Literal["automation", "deleted", "job", "member", "none", "project"]
+FinancialCostGroupKind = Literal["account", "automation", "deleted", "job", "member", "none", "project"]
 
 FINANCIAL_COST_GROUP_KIND_VALUES: set[FinancialCostGroupKind] = {
+    "account",
     "automation",
     "deleted",
     "job",

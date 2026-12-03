@@ -34,12 +34,16 @@ answer needs no new evidence, only grouping.
      (`deployments.deployed_by_user_id`), named by their email. A deployment
      with no member (a GitHub push, an old anonymous deploy) is grouped by
      how it was made (`deployed_via`: `github`, `api`, …), kind `automation`.
+     App usage that names no deployment that still exists (caches, previews,
+     sandboxes, a deleted app) is one group "No deployment", kind `none`.
      One app's month can split across people as they deploy it.
    - Lines with no app (a job billed on its own) form one group, kind `job`,
      under `creator` and `deployer`; under `project` they follow their
      `project_id`.
-   - A member who left keeps their group, named by their email; an erased
-     account becomes kind `deleted`.
+   - Usage of the account itself, with neither an app nor a job (object
+     storage), is one group under every grouping, kind `account`.
+   - A member who left keeps their group, named by their email; erased
+     accounts share one group of kind `deleted` with no `id`.
 3. **Who sees members.** `by=creator` and `by=deployer` need the new
    organization action `org.view_member_usage`: owner, admin and billing.
    Developers and viewers keep the per-app report and `by=project`, which
@@ -50,7 +54,9 @@ answer needs no new evidence, only grouping.
    the usual header; `--json` prints the report with `breakdown`.
 5. **Dashboard.** `/dashboard/orgs/{slug}/usage` shows the month's cost by
    project for every member, and by creator and by deployer for owners,
-   admins and billing members. The organization page links to it.
+   admins and billing members. The organization page links to it. Only an
+   organization that owns its resources has usage of its own; for any other
+   the page says its apps are billed to the members who created them.
 
 ## Consequences
 

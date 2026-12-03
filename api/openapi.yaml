@@ -100321,7 +100321,7 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [project, member, automation, job, none, deleted] }
+        kind: { type: string, enum: [project, member, automation, job, none, deleted, account] }
         net_millicents: { type: integer, format: int64 }
         meters: { type: array, items: { $ref: '#/components/schemas/FinancialCostGroupMeter' } }
     FinancialCostGroupMeter:

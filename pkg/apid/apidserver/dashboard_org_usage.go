@@ -47,7 +47,12 @@ func (s *server) renderOrgUsage(w http.ResponseWriter, r *http.Request, log *slo
 	now := time.Now().UTC()
 	data := dashboard.OrgUsageData{OrgSlug: org.Slug, OrgName: org.Name, Month: now.Format("2006-01"),
 		ShowMembers: authz.Can(role, authz.OrgActionViewMemberUsage)}
-	if err := s.fillOrgUsage(r.Context(), org, now, &data); err != nil {
+	// An organization that does not own its resources has no usage of its
+	// own: reading it would show $0 while its members pay for the apps.
+	data.BilledToMembers = !org.ResourceOwnershipEnabled
+	if data.BilledToMembers {
+		data.ShowMembers = false
+	} else if err := s.fillOrgUsage(r.Context(), org, now, &data); err != nil {
 		log.Warn("dashboard renderOrgUsage", "org_id", org.ID, "err", err)
 		data.Error = "the usage report is unavailable; try again shortly"
 	}

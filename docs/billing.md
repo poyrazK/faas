@@ -466,8 +466,9 @@ gregale billing costs --org acme --by deployer   # owner, admin, billing
 `project` puts each app's usage under its project, or "No project". `creator`
 puts it under the member who created the app. `deployer` puts it under the
 member who deployed the release that ran; a deploy with no member (GitHub,
-API key automation) is grouped by how it was deployed. Jobs billed on their
-own are a separate line. The groups add up to the known usage; plan fees and
+API key automation) is grouped by how it was deployed, and usage with no
+deployment (caches, previews, sandboxes) is "No deployment". Jobs billed on
+their own and the account's object storage are separate lines. The groups add up to the known usage; plan fees and
 seats are not included. The API takes the same `by` query parameter on
 `GET /v1/billing/costs` and `GET /v1/orgs/{slug}/billing/costs` and returns a
 `breakdown` with one group per row. The dashboard shows the same report at

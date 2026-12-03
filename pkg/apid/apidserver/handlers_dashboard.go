@@ -2604,6 +2604,8 @@ func dashboardOrgItem(ctx context.Context, log *slog.Logger, store state.Store, 
 		Plan:     string(org.Plan),
 		Role:     string(callerRole),
 		Personal: org.Personal,
+
+		OwnsResources: org.ResourceOwnershipEnabled,
 	}
 	if org.Personal {
 		return item // SeatUsed/SeatLimit stay zero on personal orgs

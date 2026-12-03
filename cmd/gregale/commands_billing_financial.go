@@ -99,7 +99,7 @@ func printFinancialBreakdown(w io.Writer, response api.FinancialCostsResponse) {
 		switch group.Kind {
 		case api.FinancialCostGroupAutomation:
 			name = "(" + name + " deploys)"
-		case api.FinancialCostGroupJob, api.FinancialCostGroupNone, api.FinancialCostGroupDeleted:
+		case api.FinancialCostGroupJob, api.FinancialCostGroupNone, api.FinancialCostGroupDeleted, api.FinancialCostGroupAccount:
 			name = "(" + name + ")"
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", name, financialMoney(group.NetMillicents), financialShare(group.NetMillicents, response.KnownUsageMillicents))

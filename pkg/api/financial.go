@@ -76,7 +76,8 @@ const (
 	FinancialCostGroupAutomation = "automation" // deployments no member made, by how they were made
 	FinancialCostGroupJob        = "job"        // allocations with no app
 	FinancialCostGroupNone       = "none"       // apps outside a project
-	FinancialCostGroupDeleted    = "deleted"    // an erased account
+	FinancialCostGroupDeleted    = "deleted"    // erased accounts, or a deleted app
+	FinancialCostGroupAccount    = "account"    // usage of the account itself, such as object storage
 )
 
 // FinancialCostBreakdown is the report's allocations summed by one grouping.

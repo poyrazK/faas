@@ -82,28 +82,42 @@ func TestOrgCostsBreakdownRoles(t *testing.T) {
 }
 
 // TestOrgUsagePage pins the dashboard page of ADR-20261203075738: members see
-// usage by project, and only owners, admins and billing members see it by
-// member.
+// usage by project, only owners, admins and billing members see it by member,
+// and only an organization that owns its resources has the page's usage.
 func TestOrgUsagePage(t *testing.T) {
 	for _, tc := range []struct {
+		name    string
 		role    state.OrgRole
+		owns    bool
+		want    string
 		members bool
 	}{
-		{state.OrgRoleDeveloper, false},
-		{state.OrgRoleBilling, true},
+		{"developer", state.OrgRoleDeveloper, true, "By project", false},
+		{"billing", state.OrgRoleBilling, true, "By project", true},
+		// An organization that does not own its resources has no usage of its
+		// own; its page says where the usage is billed instead of showing $0.
+		{"billed-to-members", state.OrgRoleOwner, false, "billed to the members who created them", false},
 	} {
 		e, cookie := apidserver.SetupWithSessionFreshStepUpForTest(t)
-		org := apidserver.SeedSharedOrgWithOutsideOwner(t, e, "usage-page-"+string(tc.role), "Usage Page", api.PlanPro)
-		if err := (*e.Store()).AddOrgMember(t.Context(), org.ID, e.Acct().ID, tc.role, nil); err != nil {
+		store := *e.Store()
+		org, err := store.CreateOrg(t.Context(), state.Org{Slug: "usage-page-" + tc.name, Name: "Usage Page", Plan: api.PlanPro, ResourceOwnershipEnabled: tc.owns})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AddOrgMember(t.Context(), org.ID, e.Acct().ID, tc.role, nil); err != nil {
 			t.Fatal(err)
 		}
 		rec := e.DoWithCookie(t, http.MethodGet, "/dashboard/orgs/"+org.Slug+"/usage", cookie)
 		body := rec.Body.String()
-		if rec.Code != http.StatusOK || !strings.Contains(body, "By project") {
-			t.Fatalf("%s: GET usage = %d: %s", tc.role, rec.Code, body)
+		if rec.Code != http.StatusOK || !strings.Contains(body, tc.want) {
+			t.Fatalf("%s: GET usage = %d, want %q: %s", tc.name, rec.Code, tc.want, body)
 		}
 		if got := strings.Contains(body, "By who deployed what ran"); got != tc.members {
-			t.Errorf("%s: member sections shown = %v, want %v", tc.role, got, tc.members)
+			t.Errorf("%s: member sections shown = %v, want %v", tc.name, got, tc.members)
+		}
+		detail := e.DoWithCookie(t, http.MethodGet, "/dashboard/orgs/"+org.Slug, cookie).Body.String()
+		if got := strings.Contains(detail, "/dashboard/orgs/"+org.Slug+"/usage"); got != tc.owns {
+			t.Errorf("%s: organization page links the usage page = %v, want %v", tc.name, got, tc.owns)
 		}
 	}
 	e, cookie := apidserver.SetupWithSessionFreshStepUpForTest(t)

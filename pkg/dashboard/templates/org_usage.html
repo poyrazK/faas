@@ -38,7 +38,9 @@
     {{if .Data}}
       {{$d := .Data}}
       <h1>{{$d.OrgName}} usage <span class="muted">{{$d.Month}}</span></h1>
-      {{if $d.Error}}
+      {{if $d.BilledToMembers}}
+        <p>This organization does not own its resources, so its apps are billed to the members who created them. Each member sees their usage with <code>gregale billing costs</code>.</p>
+      {{else if $d.Error}}
         <p class="banner">Usage could not be loaded: {{$d.Error}}</p>
       {{else}}
         <p>Known usage this month: <strong>{{$d.KnownUsage}}</strong>. Plan fees and seats are not included.
