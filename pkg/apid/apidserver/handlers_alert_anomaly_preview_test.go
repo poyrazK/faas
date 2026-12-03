@@ -67,7 +67,7 @@ func TestAlertObserveOnlyEnvironmentRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := snapshot.UpdatedAt.Add(-time.Second)
+	at := time.Now().UTC().Truncate(time.Microsecond)
 	evidence := api.AlertAnomalyEvaluation{
 		Reason: api.AlertAnomalyObservedBreach, BaselineDays: new(6),
 		Observed: new(5.0), Baseline: new(1.0), TriggerValue: new(3.0),
@@ -169,8 +169,9 @@ func TestAlertAnomalyP95LatencyPreviewRoute(t *testing.T) {
 		queries++
 		q := r.URL.Query()
 		start, err := strconv.ParseInt(q.Get("start"), 10, 64)
-		if err != nil || r.URL.Path != "/api/v1/query_range" || q.Get("step") != "60" ||
-			q.Get("end") != strconv.FormatInt(start+119*60, 10) {
+		end, endErr := strconv.ParseInt(q.Get("end"), 10, 64)
+		if err != nil || endErr != nil || r.URL.Path != "/api/v1/query_range" || q.Get("step") != "60" ||
+			end-start != int64(119+api.AlertRuleDefaultCooldownMinutes+api.AnomalyReplayRecoveryChecks)*60 {
 			t.Fatalf("unexpected range query: %s", r.URL.String())
 		}
 		query := q.Get("query")
@@ -181,7 +182,7 @@ func TestAlertAnomalyP95LatencyPreviewRoute(t *testing.T) {
 			!strings.Contains(query, "vector(-1)")) {
 			t.Fatalf("unexpected p95 expression: %s", query)
 		}
-		values := make([][2]any, 120)
+		values := make([][2]any, (end-start)/60+1)
 		for i := range values {
 			value := "50"
 			if quantile {
@@ -189,11 +190,12 @@ func TestAlertAnomalyP95LatencyPreviewRoute(t *testing.T) {
 			}
 			values[i] = [2]any{start + int64(i)*60, value}
 		}
-		if start == replayStart.Unix() {
+		if end == replayStart.Add(119*time.Minute).Unix() {
+			offset := int((replayStart.Unix() - start) / 60)
 			if quantile {
-				values[13][1], values[14][1] = "400", "400"
+				values[offset+13][1], values[offset+14][1] = "400", "400"
 			} else {
-				values[14][1] = "49"
+				values[offset+14][1] = "49"
 			}
 		}
 		body, err := json.Marshal(map[string]any{
@@ -262,7 +264,7 @@ func TestAlertAnomalyPreviewRoute(t *testing.T) {
 		switch q.Get("step") {
 		case "3600":
 		case "60":
-			step, n = 60, 120
+			step, n = 60, 120+5+api.AnomalyReplayRecoveryChecks
 		default:
 			t.Fatalf("unexpected telemetry step %s", q.Get("step"))
 		}
@@ -276,13 +278,14 @@ func TestAlertAnomalyPreviewRoute(t *testing.T) {
 		if step == 3600 {
 			values[n-1][1] = "0"
 			values[n-2][1] = "40"
-		} else if start == replayStart.Unix() {
+		} else if end := start + int64(n-1)*step; end == replayStart.Add(119*time.Minute).Unix() {
+			offset := int((replayStart.Unix() - start) / 60)
 			for i := 13; i < 21; i++ {
-				values[i][1] = "0"
+				values[offset+i][1] = "0"
 			}
-			values[18][1] = "-1"
-		} else if start == replayStart.Add(-21*24*time.Hour).Unix() {
-			values[19][1] = "-1"
+			values[offset+18][1] = "-1"
+		} else if end == replayStart.Add(-21*24*time.Hour+119*time.Minute).Unix() {
+			values[n-120+19][1] = "-1"
 		}
 		data := map[string]any{
 			"resultType": "matrix", "result": []any{map[string]any{"metric": map[string]string{}, "values": values}},
@@ -400,8 +403,9 @@ func TestAlertAnomalyErrorRatePreviewRoute(t *testing.T) {
 		queries++
 		q := r.URL.Query()
 		start, err := strconv.ParseInt(q.Get("start"), 10, 64)
-		if err != nil || r.URL.Path != "/api/v1/query_range" || q.Get("step") != "60" ||
-			q.Get("end") != strconv.FormatInt(start+119*60, 10) {
+		end, endErr := strconv.ParseInt(q.Get("end"), 10, 64)
+		if err != nil || endErr != nil || r.URL.Path != "/api/v1/query_range" || q.Get("step") != "60" ||
+			end-start != int64(119+api.AlertRuleDefaultCooldownMinutes+api.AnomalyReplayRecoveryChecks)*60 {
 			t.Fatalf("unexpected range query: %s", r.URL.String())
 		}
 		query := q.Get("query")
@@ -410,7 +414,7 @@ func TestAlertAnomalyErrorRatePreviewRoute(t *testing.T) {
 		if !rate && !failures && (!strings.Contains(query, appmetrics.EligibleRequestsQuery("increase", app.ID, "5m")) || !strings.Contains(query, "vector(-1)")) {
 			t.Fatalf("unexpected metric expression: %s", query)
 		}
-		values := make([][2]any, 120)
+		values := make([][2]any, (end-start)/60+1)
 		for i := range values {
 			value := "100"
 			if failures || rate && zeroBaseline {
@@ -420,20 +424,21 @@ func TestAlertAnomalyErrorRatePreviewRoute(t *testing.T) {
 			}
 			values[i] = [2]any{start + int64(i)*60, value}
 		}
-		if start == replayStart.Unix() {
+		if end == replayStart.Add(119*time.Minute).Unix() {
+			offset := int((replayStart.Unix() - start) / 60)
 			if zeroBaseline {
 				switch {
 				case failures:
-					values[13][1], values[14][1], values[15][1] = "10", "4", "5"
+					values[offset+13][1], values[offset+14][1], values[offset+15][1] = "10", "4", "5"
 				case rate:
-					values[13][1], values[14][1], values[15][1] = "10", "8", "2.5"
+					values[offset+13][1], values[offset+14][1], values[offset+15][1] = "10", "8", "2.5"
 				default:
-					values[14][1], values[15][1] = "50", "200"
+					values[offset+14][1], values[offset+15][1] = "50", "200"
 				}
 			} else if rate {
-				values[13][1], values[14][1] = "10", "20"
+				values[offset+13][1], values[offset+14][1] = "10", "20"
 			} else {
-				values[14][1], values[15][1] = "10", "-1"
+				values[offset+14][1], values[offset+15][1] = "10", "-1"
 			}
 		}
 		body, err := json.Marshal(map[string]any{
@@ -504,7 +509,7 @@ func TestAlertAnomalyEnvironmentPreviewRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: e.acct.ID, ProjectID: project.ID, Slug: "staging"}); err != nil {
+	if _, err := e.store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: e.acct.ID, ProjectID: project.ID, Slug: "staging", CreatedAt: time.Now().AddDate(0, 0, -30)}); err != nil {
 		t.Fatal(err)
 	}
 	e.s.anomalyAlertsEnabled = true
@@ -547,7 +552,7 @@ func TestAlertAnomalyEnvironmentPreviewRoute(t *testing.T) {
 				if scope == "staging" && at == replayStart.Add(13*time.Minute).Unix() {
 					value = "10"
 				}
-			} else if warming && start < replayStart.Unix() {
+			} else if warming && end < replayStart.Unix() {
 				value = "-1"
 			}
 			values = append(values, [2]any{at, value})
@@ -584,13 +589,13 @@ func TestAlertAnomalyEnvironmentPreviewRoute(t *testing.T) {
 		t.Fatalf("unexpected environments: %v", overview.EnvironmentScopes)
 	}
 	for _, tc := range []struct {
-		scope     string
-		incidents int
-	}{{"staging", 1}, {"production", 0}} {
+		scope                string
+		incidents, evaluated int
+	}{{"staging", 1, 120}, {"production", 0, 0}} {
 		scope = tc.scope
 		got := run(replay + "&environment_scope=" + scope)
 		review := got.IncidentReplay
-		if got.EnvironmentScope != scope || got.Evaluated != 120 || review == nil || len(review.Incidents) != tc.incidents ||
+		if got.EnvironmentScope != scope || got.Evaluated != tc.evaluated || review == nil || len(review.Incidents) != tc.incidents ||
 			review.DeploymentContext == nil || review.DeploymentContext.Scope != scope ||
 			len(review.DeploymentContext.Promotions) != 1 || review.DeploymentContext.Promotions[0].DeploymentID != scope+"-release" {
 			t.Fatalf("scope %s: got %+v, replay %+v", scope, got, review)

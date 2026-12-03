@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -65,8 +67,18 @@ func TestEnvironmentBranchPRPreviews(t *testing.T) {
 		}
 	}
 
-	// Off on the platform: no branch, and a project cannot choose them.
-	fallback(t, 7, "not enabled")
+	// Branch mode is the default (amendment 2026-12-03). Off on the
+	// platform, the pull request gets a plain app preview: no branch and no
+	// reason on its check run.
+	quiet := func(t *testing.T, pullRequest int) {
+		t.Helper()
+		if out := ensure(t, pullRequest, expires); out.GetReady() || out.GetFallbackReason() != "" {
+			t.Fatalf("ensure #%d = %+v; want a plain app preview with no reason", pullRequest, out)
+		}
+	}
+	quiet(t, 7)
+	// A project that leaves branch mode cannot choose it again while off.
+	patchMode(t, "app", http.StatusOK)
 	patchMode(t, "branch", http.StatusConflict)
 	for _, key := range []string{apidserver.RuntimeConfigEnvironmentBranches, apidserver.RuntimeConfigEnvironmentBranchPRPreviews} {
 		if err := (*srv.RuntimeConfig()).Apply(key, json.RawMessage("true")); err != nil {
@@ -75,6 +87,18 @@ func TestEnvironmentBranchPRPreviews(t *testing.T) {
 	}
 	fallback(t, 7, "previews pull requests as apps")
 	patchMode(t, "branch", http.StatusOK)
+
+	// On for the platform but not for the account: environment branches
+	// are an account capability, which the bridge checks like the routes.
+	if err := srv.InstallCapabilityGate(); err != nil {
+		t.Fatal(err)
+	}
+	srv.SeedPlatformFlag(capabilityFlag(t, "environment-branches"), platformflags.FromAccountList(true, false, nil))
+	quiet(t, 7)
+	if _, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-7"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("branch pr-7 lookup = %v; want no branch for an account without environment branches", err)
+	}
+	srv.WithCapabilityGate(nil)
 
 	made := ensure(t, 7, expires)
 	slot := state.EnvironmentBranchSlotID(project.ID, "pr-7")

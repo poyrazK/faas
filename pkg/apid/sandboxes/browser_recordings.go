@@ -47,16 +47,17 @@ const (
 	timelineActionsMax = 10_000
 )
 
-// validRecord admits record for a browser session within the plan, where
-// the operator turned recordings on. It runs after validBrowser.
+// validRecord admits record for a browser or desktop session within the
+// plan, where the operator turned recordings on (ADR-20261124075005
+// amendment 7). It runs after validBrowser and validDesktop.
 func (h *Handler) validRecord(acct state.Account, a *agentstore.SandboxAdmission, record bool) *api.Problem {
 	switch {
 	case !record:
 		return nil
 	case !h.BrowserRecording:
 		return api.ErrSandboxUnsupported("record", "browser recordings are not available on this platform yet")
-	case !a.Browser:
-		return api.ErrValidation("record goes with browser: true")
+	case !a.Browser && a.Preset != api.SandboxPresetDesktop:
+		return api.ErrValidation("record goes with browser: true or preset desktop")
 	case api.SandboxBrowserRecordingMaxMB[acct.Plan.PlanIndex()] < 1:
 		return api.ErrAgentLimit(acct.Plan, "SandboxBrowserRecordingMaxMB", 0, 1)
 	}

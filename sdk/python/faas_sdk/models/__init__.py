@@ -2254,6 +2254,10 @@ from .org_member_response import OrgMemberResponse
 from .org_member_response_role import OrgMemberResponseRole
 from .org_membership_export_response import OrgMembershipExportResponse
 from .org_membership_export_response_role import OrgMembershipExportResponseRole
+from .org_move_request import OrgMoveRequest
+from .org_move_request_kind import OrgMoveRequestKind
+from .org_move_response import OrgMoveResponse
+from .org_move_response_kind import OrgMoveResponseKind
 from .org_plan_response import OrgPlanResponse
 from .org_plan_response_plan import OrgPlanResponsePlan
 from .org_project_delete_deployment_scope_exclusion_response_200 import (
@@ -2371,6 +2375,8 @@ from .platform_tenant_surface_deployment_changed_webhook_payload_deployment_stat
     PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus,
 )
 from .post_account_sessions_revoke_all_body import PostAccountSessionsRevokeAllBody
+from .postgres_change_feed import PostgresChangeFeed
+from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .pre_auth_enforcement_suggestion import PreAuthEnforcementSuggestion
 from .pre_auth_enforcement_suggestion_status import PreAuthEnforcementSuggestionStatus
 from .pre_auth_failed_response_limit import PreAuthFailedResponseLimit
@@ -2486,6 +2492,7 @@ from .project_migration_contract_status import ProjectMigrationContractStatus
 from .project_migration_recovery import ProjectMigrationRecovery
 from .project_migration_recovery_request import ProjectMigrationRecoveryRequest
 from .project_migration_recovery_status import ProjectMigrationRecoveryStatus
+from .project_postgres_changes_install import ProjectPostgresChangesInstall
 from .project_release_addition import ProjectReleaseAddition
 from .project_release_command import ProjectReleaseCommand
 from .project_release_command_compatibility import ProjectReleaseCommandCompatibility
@@ -2596,6 +2603,7 @@ from .put_outbound_credential_request import PutOutboundCredentialRequest
 from .put_outbound_daily_request_budget_request import PutOutboundDailyRequestBudgetRequest
 from .put_outbound_request_policy_request import PutOutboundRequestPolicyRequest
 from .put_outbound_runs_binding_request import PutOutboundRunsBindingRequest
+from .put_postgres_changes_request import PutPostgresChangesRequest
 from .put_webhook_workflow_binding_request import PutWebhookWorkflowBindingRequest
 from .put_webhook_workflow_binding_request_filter import PutWebhookWorkflowBindingRequestFilter
 from .queue_binding_canary import QueueBindingCanary
@@ -5562,6 +5570,10 @@ __all__ = (
     "OrgMembershipExportResponse",
     "OrgMembershipExportResponseRole",
     "OrgMeResponse",
+    "OrgMoveRequest",
+    "OrgMoveRequestKind",
+    "OrgMoveResponse",
+    "OrgMoveResponseKind",
     "OrgPlanResponse",
     "OrgPlanResponsePlan",
     "OrgProjectDeleteDeploymentScopeExclusionResponse200",
@@ -5665,6 +5677,8 @@ __all__ = (
     "PlatformTenantSurfaceDeploymentChangedWebhookPayload",
     "PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus",
     "PostAccountSessionsRevokeAllBody",
+    "PostgresChangeFeed",
+    "PostgresChangeFeedOperationsItem",
     "PreAuthEnforcementSuggestion",
     "PreAuthEnforcementSuggestionStatus",
     "PreAuthFailedResponseLimit",
@@ -5778,6 +5792,7 @@ __all__ = (
     "ProjectMigrationRecovery",
     "ProjectMigrationRecoveryRequest",
     "ProjectMigrationRecoveryStatus",
+    "ProjectPostgresChangesInstall",
     "ProjectReleaseAddition",
     "ProjectReleaseCommand",
     "ProjectReleaseCommandCompatibility",
@@ -5886,6 +5901,7 @@ __all__ = (
     "PutOutboundDailyRequestBudgetRequest",
     "PutOutboundRequestPolicyRequest",
     "PutOutboundRunsBindingRequest",
+    "PutPostgresChangesRequest",
     "PutWebhookWorkflowBindingRequest",
     "PutWebhookWorkflowBindingRequestFilter",
     "QueueBindingCanary",

@@ -13,10 +13,11 @@
     <p>Signed in as <strong>{{.Account.Email}}</strong>.</p>
     <p id="details" role="status">Reading the organization…</p>
     <form id="confirm-form" hidden>
-      <p><label for="confirm-slug">Type the organization's slug to confirm:</label><br>
+      <p><label for="confirm-slug" id="confirm-label">Type the organization's slug to confirm:</label><br>
         <input id="confirm-slug" autocomplete="off" spellcheck="false" required></p>
       <button type="submit" id="confirm" class="danger"></button>
     </form>
+    <ul id="moving" hidden></ul>
     <p id="result" role="status" aria-live="polite"></p>
     <p><a id="back" href="/dashboard/orgs">Back to organizations</a></p>
   </main>
@@ -24,8 +25,9 @@
     (() => {
       // ADR-20261128150000: the CLI hands transferring ownership and deleting
       // an organization to this page, so a browser session (not the CLI's
-      // key) performs them; ADR-20261201201442 adds adding and removing an
-      // owner.
+      // key) performs them. ADR-20261129140000 adds moving a project or a
+      // standalone app into the organization, and ADR-20261201201442 adding
+      // and removing an owner.
       const data = {{.Data}};
       const orgPath = '/v1/orgs/' + encodeURIComponent(data.slug);
       const form = document.getElementById('confirm-form');
@@ -35,6 +37,15 @@
       const result = document.getElementById('result');
       document.getElementById('back').href = '/dashboard/orgs/' + encodeURIComponent(data.slug);
       const here = location.pathname + location.search;
+      const confirmText = data.action === 'move' ? data.name : data.slug;
+      const moveBody = dryRun => JSON.stringify({kind: data.kind, name: data.name, from_org: data.from || undefined, dry_run: dryRun || undefined});
+      function listMoving(move) {
+        const list = document.getElementById('moving');
+        list.replaceChildren();
+        for (const app of move.apps || []) { const li = document.createElement('li'); li.textContent = 'App ' + app; list.append(li); }
+        for (const db of move.databases || []) { const li = document.createElement('li'); li.textContent = 'Managed PostgreSQL database ' + db; list.append(li); }
+        list.hidden = list.childElementCount === 0;
+      }
       async function request(url, options) {
         const response = await fetch(url, {credentials: 'same-origin', ...options});
         if (response.status === 204) return null;
@@ -50,6 +61,15 @@
         return body;
       }
       async function load() {
+        if (data.action === 'move') {
+          const preview = await request(orgPath + '/moves', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: moveBody(true)});
+          details.textContent = 'Move ' + data.kind + ' ' + data.name + ' from ' + preview.from_org + ' into ' + data.slug + '. Its crons, domains, alert rules, buckets, queues, secrets and environment variables move with it; usage so far stays with ' + preview.from_org + '. To undo, move it back.';
+          listMoving(preview);
+          document.getElementById('confirm-label').textContent = 'Type the ' + data.kind + ' name to confirm:';
+          button.textContent = 'Move ' + data.kind;
+          button.className = '';
+          return;
+        }
         if (data.action === 'delete') {
           details.textContent = 'Delete the organization ' + data.slug + '. Its subscription ends and it cannot be restored. Delete its apps first.';
           button.textContent = 'Delete organization';
@@ -76,10 +96,14 @@
       load().then(() => { form.hidden = false; }).catch(error => { details.textContent = error.message; });
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (input.value.trim() !== data.slug) { result.textContent = 'Type ' + data.slug + ' to confirm.'; return; }
+        if (input.value.trim() !== confirmText) { result.textContent = 'Type ' + confirmText + ' to confirm.'; return; }
         button.disabled = true;
         try {
-          if (data.action === 'delete') {
+          if (data.action === 'move') {
+            const moved = await request(orgPath + '/moves', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: moveBody(false)});
+            listMoving(moved);
+            result.textContent = data.kind[0].toUpperCase() + data.kind.slice(1) + ' ' + data.name + ' moved into ' + data.slug + '.';
+          } else if (data.action === 'delete') {
             await request(orgPath, {method: 'DELETE'});
             result.textContent = 'Organization ' + data.slug + ' deleted.';
           } else if (data.action === 'add_owner') {

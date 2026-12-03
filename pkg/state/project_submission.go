@@ -173,6 +173,13 @@ func hydrateProjectSubmission(ctx context.Context, store interface {
 		if (r.Status == "complete" || r.Status == "interrupted") && dep.BuildID == "" && dep.Kind != DeploymentKindImage && dep.Status != DeployFailed {
 			r.Apply.Builds[i].Error = "deployment accepted but build enqueue is unconfirmed; inspect this deployment before retrying"
 		}
+		if reader, ok := store.(*PgStore); ok && row.PostgresChanges == nil {
+			install, err := reader.projectPostgresChangesInstall(ctx, dep.ID)
+			if err != nil {
+				return r, err
+			}
+			r.Apply.Builds[i].PostgresChanges = install
+		}
 		if reader, ok := store.(DeploymentConfigurationStore); ok {
 			config, err := reader.DeploymentConfiguration(ctx, accountID, dep.ID)
 			if err != nil {

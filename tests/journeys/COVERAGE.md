@@ -365,6 +365,13 @@ drift and explanations, human/environment JSON, protected IDs, record additions,
 invalid excluded data, help, unchanged inputs and zero API requests. Core tests
 do not establish built-CLI journey qualification.
 
+Moving a project or app between organizations (ADR-20261129140000, dark
+behind `org_resource_moves`) is not a GA row. `TestOrgMoveBrowserHandoff`
+covers the CLI hand-off to the confirm page: `project move` and `app move`
+print the page URL and send no move with the key. The move itself needs a
+browser sign-in with step-up, which the journeys do not drive; PostgreSQL
+contract tests in `pkg/state` cover what moves, the blockers and the plan fit.
+
 ## First-hour acceptance lane
 
 `TestFirstHourCLI` is separately opt-in: private response evidence, anonymous

@@ -56,6 +56,8 @@ Wait timeout or interruption does not cancel work.
   owner binding. Credential rotation and resume intentionally invalidate earlier
   health until a fresh pass. Unknown backlog counts do not mean zero events.
 - **FaasCommitRelaySourceFailure:** follow the source's bounded relay health code.
+  For `receipt_capacity`, check the ordinary Commit receipt budget for the
+  account using the procedure below. Preserve pending rows for automatic retry.
   Recover credentials, database access, schema, binding, replay or cleanup as
   appropriate. A scheduled retry can keep the failure visible for one source
   lease window after the retry becomes due. Preserve pending and blocked rows
@@ -64,6 +66,63 @@ Wait timeout or interruption does not cancel work.
   Check platform PostgreSQL and scheduler metrics before trusting backlog totals.
   Existing daemon-down alerts cover missing scrapes; this alert covers successful
   scrapes whose observation query failed.
+
+### Restore admission at the receipt limit
+
+Confirm the affected account from the source ID. Query current ordinary Commit
+receipt usage in the control-plane PostgreSQL database with the account UUID
+bound as the psql variable `account_id`.
+
+```sql
+SELECT count(r.id) AS retained_receipts, coalesce(o.receipt_limit, 10000) AS receipt_limit
+FROM public.accounts a
+LEFT JOIN public.commit_receipt_limit_overrides o ON o.account_id = a.id
+LEFT JOIN public.commit_sources s ON s.account_id = a.id AND s.queue_name IS NULL
+LEFT JOIN public.commit_receipts r ON r.account_id = a.id AND r.source_id = s.id
+WHERE a.id = :'account_id'::uuid
+GROUP BY o.receipt_limit;
+```
+
+Use the [break-glass procedure to raise the ordinary commit receipt limit](../break-glass/database-repair.md#raise-the-ordinary-commit-receipt-limit) with the approved account UUID and limit values.
+
+Verify that a fresh source poll clears `receipt_capacity`, a pending event
+gets a receipt, and an already accepted event still returns its original
+receipt. At the maximum limit, use the source backlog to preserve pending
+events and review the pilot's storage budget with the service owner.
+
+### Restore Postgres Changes admission at its receipt limit
+
+Changes accounts have a separate receipt count and UTF-8 JSON payload budget.
+Read the two dimensions before setting an approved override. The default caps
+are 1,000,000 receipts and 1 GiB. The database limits overrides to 5,000,000
+receipts and 10 GiB per account.
+
+```sql
+SELECT coalesce(u.receipt_count,0) AS retained_receipts,
+       coalesce(u.payload_bytes,0) AS retained_payload_bytes,
+       coalesce(o.receipt_limit,1000000) AS receipt_limit,
+       coalesce(o.payload_bytes_limit,1073741824) AS payload_bytes_limit
+FROM public.accounts a
+LEFT JOIN public.commit_changes_receipt_usage u ON u.account_id=a.id
+LEFT JOIN public.commit_changes_receipt_limit_overrides o ON o.account_id=a.id
+WHERE a.id=:'account_id'::uuid;
+```
+
+Use the [break-glass procedure to raise the postgres changes receipt limits](../break-glass/database-repair.md#raise-the-postgres-changes-receipt-limits) with the approved account UUID and limit values.
+
+Verify a fresh poll accepts a pending change and an existing event returns its
+original receipt. Keep pending events in the outbox if approval or platform
+capacity is still outstanding.
+
+### Realtime polling upgrade required
+
+A relay status of `realtime_polling_upgrade_required` means that the customer
+Realtime outbox lacks one or more of its polling indexes. Delivery continues
+and cleanup runs with a short budget. Apply the
+[Realtime polling index upgrade](../../pkg/commit/realtime_polling_upgrade.sql)
+as the database owner and verify that a fresh poll reports current health.
+
+### Relay metrics and retention
 
 The scheduler exposes aggregate source gauges without customer IDs or payloads.
 Each scheduler reads the same ledger; use `max`, not `sum`, across schedulers.

@@ -3364,6 +3364,7 @@ var (
 	AddPackageDependency  = addPackageDependency
 	AuthDatabaseCost      = authDatabaseCost
 	WireAuthProject       = wireAuthProject
+	AuthNextSteps         = authNextSteps
 	DefaultAuthAppName    = defaultAuthAppName
 	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
