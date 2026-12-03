@@ -67,6 +67,43 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			}
 		})
 	})
+	temporary := &api.APIError{Problem: *api.NewProblem(http.StatusServiceUnavailable, "http_error", "Read failed", "fixture")}
+	denied := &api.APIError{Problem: *api.NewProblem(http.StatusForbidden, "http_error", "Read failed", "fixture")}
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		budget  time.Duration
+		want    json.RawMessage
+		wantErr error
+		calls   int
+	}{
+		{"recovers after a temporary read failure", temporary, 3 * time.Minute, selected, nil, 3},
+		{"retains the latest capture if the wait expires", temporary, time.Second, pending, context.DeadlineExceeded, 2},
+		{"stops on access loss", denied, 3 * time.Minute, pending, denied, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(time.Now()))
+				ctx, cancel := context.WithDeadline(context.Background(), next.Add(tc.budget))
+				defer cancel()
+				calls := 0
+				got, err := waitDebugAutoCapture(ctx, func(context.Context) (json.RawMessage, error) {
+					calls++
+					switch calls {
+					case 1:
+						return pending, nil
+					case 2:
+						return nil, tc.readErr
+					default:
+						return selected, nil
+					}
+				}, io.Discard)
+				if !errors.Is(err, tc.wantErr) || calls != tc.calls || !bytes.Equal(got, tc.want) {
+					t.Fatalf("capture=%s calls=%d error=%v", got, calls, err)
+				}
+			})
+		})
+	}
 	for _, tc := range []struct {
 		name, status, reason string
 	}{
@@ -206,7 +243,7 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 
 func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 	const app, release = "checkout", "serving-release"
-	var regressed, replacedScope atomic.Bool
+	var regressed, replacedScope, healthUnavailable atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		environmentID := "stage-1"
 		if replacedScope.Load() {
@@ -217,7 +254,16 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/apps/" + app:
 			_ = enc.Encode(api.AppResponse{ID: "app-1", Slug: app, ProjectID: "project-1"})
+		case "/v1/apps/" + app + "/routes":
+			if r.URL.Query().Get("environment") != "staging" {
+				t.Errorf("unexpected target lookup: %s", r.URL)
+			}
+			_ = enc.Encode(api.AppRoutesResponse{AppID: "app-1", Slug: app, ProjectID: "project-1", EnvironmentID: environmentID, Scope: "staging"})
 		case "/v1/apps/" + app + "/health":
+			if healthUnavailable.Load() {
+				http.Error(w, "health temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			_ = enc.Encode(api.AppHealthResponse{AppID: "app-1", ProjectID: "project-1", EnvironmentID: environmentID, Scope: "staging",
 				Status: "healthy", Phase: "serving", EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano), ValidForSeconds: 120,
 				ServingDeploymentIDs: []string{release}})
@@ -271,8 +317,10 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 		}
 		return status
 	}
+	healthUnavailable.Store(true)
 	exit := Run([]string{"--json", "debug", "bundle", "--wait", "4s", app, "--environment", "staging",
 		"--top-route", "--signal", "auto", "--incident-dir", dir})
+	healthUnavailable.Store(false)
 	var receipt struct {
 		Status       string                           `json:"status"`
 		WaitTimedOut bool                             `json:"wait_timed_out"`
@@ -280,7 +328,7 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 		Selection    *mcpmanagement.TopRouteSelection `json:"route_selection"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &receipt); err != nil || exit != 0 || receipt.Status != "partial" || !receipt.WaitTimedOut ||
-		receipt.Selection == nil || len(receipt.Selection.Checks) != 2 || receipt.Selection.Checks[1].Reason != "post_rollout_window_pending" ||
+		receipt.Selection == nil || len(receipt.Selection.Checks) != 1 || receipt.Selection.Checks[0].Reason != "scoped_health_temporarily_unavailable" ||
 		stderr.Len() != 0 {
 		t.Fatalf("capture exit=%d decode=%v stdout=%s stderr=%s", exit, err, &out, &stderr)
 	}
@@ -291,9 +339,13 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var scope debugCaptureScope
+	if err := json.Unmarshal(original, &scope); err != nil || scope.EnvironmentID != "stage-1" {
+		t.Fatalf("capture lost its environment identity: %+v %v", scope, err)
+	}
 	out.Reset()
 	if exit := Run([]string{"debug", "bundle", "--report", receipt.Path}); exit != 0 ||
-		!strings.Contains(out.String(), "Capture wait expired.") || !strings.Contains(out.String(), "first full post-rollout window") {
+		!strings.Contains(out.String(), "Capture wait expired.") || !strings.Contains(out.String(), "scoped health is temporarily unavailable") {
 		t.Fatalf("offline review lost the capture timeout or evidence: exit=%d %s", exit, &out)
 	}
 	out.Reset()
@@ -302,7 +354,7 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 	}
 	directoryFlag := " --incident-dir " + recoveryArgument(dir)
 	pending := readStatus("capture_pending", "resume_capture", " debug continue"+directoryFlag)
-	if !pending.WaitTimedOut || pending.Finding == "" || pending.Next.Reason == "" {
+	if !pending.WaitTimedOut || pending.Finding == "" || pending.Next.Reason != "scoped_health_temporarily_unavailable" || pending.Next.RetryAt == nil {
 		t.Fatalf("saved status omitted the pending capture evidence: %+v", pending)
 	}
 	stderr.Reset()

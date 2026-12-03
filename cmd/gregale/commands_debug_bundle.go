@@ -240,6 +240,7 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	expectedScope := destination.resumeScope
 	capture := func(ctx context.Context) (json.RawMessage, error) {
 		if check := destination.beforeCapture; check != nil {
 			if err := check(); err != nil {
@@ -251,14 +252,16 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 		switch {
 		case topRoute:
 			bundle, err := mcpmanagement.CaptureScopedIncidentForTopRouteWithStartupGroup(readCtx, client, slug, environment, signal, startupGroup)
-			if err != nil || destination.resumeScope == nil {
+			if err != nil || signal != "auto" {
 				return bundle, err
 			}
 			var actual debugCaptureScope
 			if err := json.Unmarshal(bundle, &actual); err != nil {
-				return nil, fmt.Errorf("decode the resumed capture scope: %w", err)
+				return nil, fmt.Errorf("decode the automatic capture scope: %w", err)
 			}
-			if actual != *destination.resumeScope {
+			if expectedScope == nil {
+				expectedScope = &actual
+			} else if actual != *expectedScope {
 				return nil, errors.New("the saved app or environment identity could not be confirmed for this capture")
 			}
 			return bundle, nil

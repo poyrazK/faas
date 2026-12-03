@@ -61,6 +61,9 @@ func TestCmdDebugBundleRouteLatency(t *testing.T) {
 				switch r.URL.Path {
 				case "/v1/apps/" + app:
 					_ = enc.Encode(api.AppResponse{ID: health.AppID, ProjectID: health.ProjectID, Slug: app})
+				case "/v1/apps/" + app + "/routes":
+					_ = enc.Encode(api.AppRoutesResponse{AppID: health.AppID, Slug: app, ProjectID: health.ProjectID,
+						EnvironmentID: health.EnvironmentID, Scope: health.Scope})
 				case "/v1/apps/" + app + "/health":
 					_ = enc.Encode(health)
 				case "/v1/apps/" + app + "/debug/requests/route-discovery":

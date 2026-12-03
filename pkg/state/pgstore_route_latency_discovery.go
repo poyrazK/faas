@@ -67,6 +67,10 @@ func (s *PgStore) readDebugRouteLatencyDiscovery(ctx context.Context, accountID,
 		out.Reason = boundary.Reason
 		return out, nil
 	}
+	if !window.servingPeriodConfirmed(currentStart) {
+		out.Reason = "serving_period_unconfirmed"
+		return out, nil
+	}
 	baselineStart := baselineEnd.Add(-api.AppHealthMetricsWindow)
 	if baselineStart.Before(retentionStart) {
 		out.Reason = "baseline_expired"

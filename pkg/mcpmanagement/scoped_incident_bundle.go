@@ -160,6 +160,22 @@ func (m *management) scopedIncidentTarget(ctx context.Context, args appArgs) (ap
 	return app, env, err
 }
 
+func (m *management) nativeNamedIncidentTarget(ctx context.Context, args appArgs) (api.AppResponse, api.ProjectEnvironmentResponse, error) {
+	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
+	defer cancel()
+	scope, err := m.client.GetScopedAppRoutes(readCtx, args.App, args.Environment)
+	if err != nil {
+		return api.AppResponse{}, api.ProjectEnvironmentResponse{}, err
+	}
+	if scope.Slug != args.App || scope.Scope != args.Environment || !m.appIDAllowed(scope.AppID) ||
+		validateSegment(scope.AppID, "app_id") != nil || validateSegment(scope.ProjectID, "project_id") != nil ||
+		validateSegment(scope.EnvironmentID, "environment_id") != nil {
+		return api.AppResponse{}, api.ProjectEnvironmentResponse{}, invalid("invalid_response", "app identity does not match the selected scope")
+	}
+	return api.AppResponse{ID: scope.AppID, Slug: scope.Slug, ProjectID: scope.ProjectID},
+		api.ProjectEnvironmentResponse{ID: scope.EnvironmentID, Slug: scope.Scope, ProjectID: scope.ProjectID}, nil
+}
+
 func (m *management) captureScopedIncident(ctx context.Context, args scopedIncidentArgs) (*guardedRead, error) {
 	if err := validateSegment(args.App, "app"); err != nil {
 		return nil, err
@@ -197,12 +213,16 @@ func (m *management) captureScopedIncident(ctx context.Context, args scopedIncid
 		return nil, err
 	}
 	target := args.appArgs
-	// An explicit native CLI target can ask apid to resolve the environment
-	// by app. MCP named reads also pin the project and its environment grant.
+	lookupTarget := m.scopedIncidentTarget
 	if target.Project == "" && m.opts.Environments == nil {
-		target.Environment = ""
+		if args.Signal == "auto" && target.Environment != "" {
+			// Automatic captures need the environment identity even when health is unavailable.
+			lookupTarget = m.nativeNamedIncidentTarget
+		} else {
+			target.Environment = ""
+		}
 	}
-	app, env, err := m.scopedIncidentTarget(ctx, target)
+	app, env, err := lookupTarget(ctx, target)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +259,7 @@ func (m *management) captureScopedIncident(ctx context.Context, args scopedIncid
 		out.Route.Refresh = &Recovery{Action: "refresh", Tool: "gregale_get_health", Arguments: input, Toolsets: []string{ToolsetCore}}
 	}
 	return &guardedRead{value: out, check: func(ctx context.Context) error {
-		current, currentEnv, err := m.scopedIncidentTarget(ctx, target)
+		current, currentEnv, err := lookupTarget(ctx, target)
 		if err != nil {
 			return err
 		}

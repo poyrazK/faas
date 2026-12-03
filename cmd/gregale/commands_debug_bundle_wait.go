@@ -52,21 +52,27 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 		if ctx.Err() != nil {
 			break
 		}
+		var summary string
 		if err != nil {
-			return latest, err
-		}
-		var outcome struct {
-			Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
-		}
-		if err := json.Unmarshal(bundle, &outcome); err != nil {
-			return latest, fmt.Errorf("decode automatic capture result: %w", err)
-		}
-		latest = bundle
-		if debugAutoCaptureWaitReason(outcome.Selection) == "" {
-			return latest, nil
+			if !api.TransientReadError(err) {
+				return latest, err
+			}
+			summary = "A temporary read failure interrupted capture."
+		} else {
+			var outcome struct {
+				Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
+			}
+			if err := json.Unmarshal(bundle, &outcome); err != nil {
+				return latest, fmt.Errorf("decode automatic capture result: %w", err)
+			}
+			latest = bundle
+			if debugAutoCaptureWaitReason(outcome.Selection) == "" {
+				return latest, nil
+			}
+			summary = outcome.Selection.Summary
 		}
 		next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(time.Now()))
-		if _, err := fmt.Fprintf(progress, "Waiting — %s Next check at %s.\n", outcome.Selection.Summary, next.Format(time.RFC3339)); err != nil {
+		if _, err := fmt.Fprintf(progress, "Waiting — %s Next check at %s.\n", summary, next.Format(time.RFC3339)); err != nil {
 			return latest, err
 		}
 		if !waitDebugWatch(ctx, time.Until(next)) {

@@ -42,6 +42,8 @@ func TestCmdDebugStartIncident(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/apps/checkout":
 			_ = enc.Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
+		case "/v1/apps/checkout/routes":
+			_ = enc.Encode(api.AppRoutesResponse{AppID: "app-one", Slug: "checkout", ProjectID: "project-one", EnvironmentID: scope + "-id", Scope: scope})
 		case "/v1/apps/checkout/health":
 			_ = enc.Encode(api.AppHealthResponse{
 				AppID: "app-one", Scope: scope, ProjectID: "project-one", EnvironmentID: scope + "-id",

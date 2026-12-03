@@ -329,6 +329,36 @@ func TestPGHandler_DebugRouteLatencyDiscovery(t *testing.T) {
 		evidence.Request.Route != "POST /checkout" || evidence.Request.LatencyMS != 1400 || evidence.Request.Status != 200 || evidence.Request.Count != 1 {
 		t.Fatalf("slow example did not resolve to the selected request: %d %v %s", request.Code, err, request.Body)
 	}
+	assertUnconfirmedLatency := func() {
+		t.Helper()
+		for _, out := range []api.DebugRouteDiscovery{read(nil), read(&chosen), readAt(end, nil, "cold-start")} {
+			if out.Reason != "serving_period_unconfirmed" || out.Coverage != "unavailable" || out.Latency != nil {
+				t.Fatalf("latency discovery used an unconfirmed serving period: %+v", out)
+			}
+		}
+	}
+	withdrawing := create()
+	handoff, err := json.Marshal(state.ServiceRolloutHandoff{
+		Action: state.ServiceRolloutActionAbort, Phase: state.ServiceRolloutPhaseRouting,
+		PredecessorDeploymentID: current.ID, MissingGateways: []string{"pending-gateway"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status='live', rollout_state='rolling_out',
+		traffic_percent=0, service_rollout_handoff=$2 WHERE id=$1`, withdrawing.ID, handoff); err != nil {
+		t.Fatal(err)
+	}
+	assertUnconfirmedLatency()
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status='failed' WHERE id=$1`, withdrawing.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at=$2, rollout_completed_at=$3 WHERE id=$1`,
+		current.ID, start.Add(2*time.Minute), start.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertUnconfirmedLatency()
+
 	quietStartup := api.DebugRouteSelector{Method: "GET", Path: "/quiet-startup"}
 	extendedStart := end.Add(-15 * time.Minute)
 	insert(current, start, quietStartup, 120, 180, http.StatusOK)
