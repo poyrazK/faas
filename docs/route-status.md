@@ -10,7 +10,7 @@ gregale routes status my-api --since 24h --json
 
 | Column | Source |
 | --- | --- |
-| `TENANTS`, `REQUESTS` | Observed traffic on the serving deployment over `--since` (default 7 days). |
+| `TENANTS`, `REQUESTS` | Observed traffic on the serving deployment over `--since` (default 7 days). The report shows the effective window and flags truncated traffic results. Counts omitted by truncation or unavailable telemetry are unknown (`traffic_known: false` in JSON). |
 | `CANARY` | [Route health](route-health.md) selection and mode; during a canary, the current verdict, marked `(pooled)` for low-traffic evidence. |
 | `PRODUCTION` | [Production route budgets](route-production-monitoring.md): `report` or `rollback` and the current verdict. |
 | `CONTRACT` | Whether the serving deployment's captured OpenAPI document declares the route. |

@@ -92,6 +92,7 @@ func (m *MemStore) materializeCloneSharedSecretsLocked(clone ProjectEnvironmentC
 		m.projectEnvironmentSecrets[projectEnvironmentSecretKey(clone.ProjectID, target.Slug, s.Key)] = ProjectEnvironmentSecret{
 			AccountID: clone.AccountID, ProjectID: clone.ProjectID, EnvironmentSlug: target.Slug, Key: s.Key,
 			Ciphertext: bytes.Clone(s.Ciphertext), Kid: s.Kid, ValueHash: s.ValueHash, SecretVersion: s.SecretVersion, CreatedAt: now, UpdatedAt: now}
+		m.recordProjectEnvironmentSecretChangeLocked(target.ID, s.Key, "added", now)
 		m.advanceProjectSharedSecretGenerationLocked(clone.ProjectID, target.Slug)
 	}
 	if len(captured.Secrets) > 0 {

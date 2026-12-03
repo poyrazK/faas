@@ -18,6 +18,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+const releaseTimelineDeploymentsMax = 500
+
 // getReleaseTimeline serves GET /v1/deployments/{id}/timeline.
 func (s *server) getReleaseTimeline(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	d, app, ok := s.loadCanaryDeployment(w, r, acct)
@@ -59,7 +61,7 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 			logCustomerFailure(s.log, "read rollback outcome for release timeline", err)
 		}
 	}
-	if releases, err := s.store.ListDeploymentsForApp(ctx, app.ID, releaseDiffDeploymentsMax, 0); err != nil {
+	if releases, err := s.store.ListDeploymentsForApp(ctx, app.ID, releaseTimelineDeploymentsMax, 0); err != nil {
 		logCustomerFailure(s.log, "list deployments for release timeline", err)
 	} else {
 		in.Stable, in.ReplacedBy = stableRelease(releases, d), replacingRelease(releases, d)

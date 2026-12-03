@@ -4329,6 +4329,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		secretDeliveries: sealedEnv.Candidates,
 		secretFence:      sealedEnv.Fence,
 		configFence:      runtimeValues.ConfigFence,
+		releaseConfig:    runtimeValues.releaseDiffConfig(),
 		runtimeInputs:    &runtimeInputs,
 		snapshotInputs:   snapshotInputs,
 		accountID:        acct.ID,
@@ -4730,16 +4731,18 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	// left a race between the watchdog check and the state update. The CAS makes
 	// a stolen state a failure without adding a read to the successful path.
 	confirmedInputs := bootInput.runtimeInputs
+	releaseConfig := bootInput.releaseConfig
 	// An identity-reload restore runs the branch's acknowledged inputs.
 	if bootInput.haveSnap && !bootInput.branchCapture && out.Method != vmmdpb.WakeMethod_WAKE_COLD_BOOT {
 		confirmedInputs = bootInput.snapshotInputs
+		releaseConfig = &state.DeploymentRuntimeConfig{}
 	}
 	bookkeeping := e.publicationBookkeeping(bootInput.insID, bootInput.appID, bootInput.wakeID, bootInput.initState, state.StateRunning, "state_transition")
 	fresh, publishErr := e.publishOwnedRuntimeWithStandards(ctx, out, state.RuntimeInstancePublication{
 		AccountID: bootInput.accountID, AppID: bootInput.appID, InstanceID: bootInput.insID,
 		NodeID: bootInput.nodeID, WakeID: bootInput.wakeID, Fence: bootInput.secretFence, ConfigFence: bootInput.configFence, Inputs: confirmedInputs,
 		ExpectedState: string(bootInput.initState), Netns: out.Netns, HostIP: out.HostIP, GuestUID: int(out.LeaseUID),
-		Bookkeeping: bookkeeping,
+		Bookkeeping: bookkeeping, ReleaseConfig: releaseConfig,
 	})
 	tPublished := time.Now()
 	if errors.Is(publishErr, state.ErrFinancialBudgetHeld) {
@@ -5069,6 +5072,7 @@ type bootInput struct {
 	secretDeliveries []state.AppSecretDeliveryCandidate
 	secretFence      state.RuntimeAppSecretFence
 	configFence      state.RuntimeAppConfigFence
+	releaseConfig    *state.DeploymentRuntimeConfig
 	runtimeInputs    *state.RuntimeConfigInputs
 	snapshotInputs   *state.RuntimeConfigInputs
 	// branchCapture (ADR-20261031193635) restores the lineage parent's
@@ -7389,6 +7393,7 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 	publication := state.RuntimeInstancePublication{
 		AccountID: acct.ID, AppID: appID, InstanceID: ins.ID, NodeID: placement.NodeID, WakeID: primeWakeID,
 		ExpectedState: string(state.StateColdBooting), Netns: out.Netns, HostIP: out.HostIP, GuestUID: int(out.LeaseUID), Fence: prepared.SecretFence, ConfigFence: prepared.ConfigFence, Inputs: &runtimeInputs,
+		ReleaseConfig: prepared.ReleaseConfig,
 	}
 	if upgradeTarget != nil {
 		publication.RuntimeUpgradeColdBoot = &state.RuntimeUpgradeColdBoot{

@@ -432,7 +432,7 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 	}
 	if clone.capturedValues == nil {
 		if !pullRequest {
-			result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created.CreatedAt)
+			result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created)
 			result.SecretReferencesCopied = m.copyProjectEnvironmentSecretReferencesLocked(apps, source.ID, created, now)
 		}
 		m.copyProjectEnvironmentSecretSuppressionsLocked(apps, source.ID, created, now)

@@ -50,6 +50,12 @@ func runtimeConfigInputsFromSQL(scope string, boundary pgtype.Timestamptz, varia
 	return inputs, nil
 }
 
+func runtimeInstanceConfigInputsFromSQL(row sqlc.InstanceRuntimeConfigReceipt) (RuntimeConfigInputs, error) {
+	inputs, err := runtimeConfigInputsFromSQL(row.Scope, row.BoundaryAt, row.Variables, row.SecretVersions, row.SecretRefs, row.SidecarSecretVersions, row.AllSecrets)
+	inputs.ProjectConfig = decodeRuntimeProjectConfig(row.ProjectConfig, pgUUIDString(row.WakeID))
+	return inputs, err
+}
+
 func readInstanceRuntimeConfigReceipt(ctx context.Context, db sqlc.DBTX, id string) (RuntimeConfigInputs, bool, error) {
 	if id == "" {
 		return RuntimeConfigInputs{}, false, nil
@@ -61,7 +67,7 @@ func readInstanceRuntimeConfigReceipt(ctx context.Context, db sqlc.DBTX, id stri
 	if err != nil {
 		return RuntimeConfigInputs{}, false, mapErr(err)
 	}
-	inputs, err := runtimeConfigInputsFromSQL(row.Scope, row.BoundaryAt, row.Variables, row.SecretVersions, row.SecretRefs, row.SidecarSecretVersions, row.AllSecrets)
+	inputs, err := runtimeInstanceConfigInputsFromSQL(row)
 	return inputs, err == nil, err
 }
 
@@ -78,6 +84,7 @@ func (s *PgStore) SnapshotRuntimeConfigReceipt(ctx context.Context, id string) (
 		return RuntimeConfigInputs{}, false, mapErr(err)
 	}
 	inputs, err := runtimeConfigInputsFromSQL(row.Scope, row.BoundaryAt, row.Variables, row.SecretVersions, row.SecretRefs, row.SidecarSecretVersions, row.AllSecrets)
+	inputs.ProjectConfig = decodeRuntimeProjectConfig(row.ProjectConfig, "")
 	return inputs, err == nil, err
 }
 
@@ -93,6 +100,7 @@ func recordInstanceRuntimeConfigReceipt(ctx context.Context, db sqlc.DBTX, id, w
 	count, err := sqlc.New().RecordInstanceRuntimeConfigReceipt(ctx, db, sqlc.RecordInstanceRuntimeConfigReceiptParams{
 		InstanceID: mustPgUUID(id), WakeID: mustPgUUID(wakeID), Scope: inputs.Scope, BoundaryAt: gitOpsTime(inputs.Boundary),
 		Variables: variables, SecretVersions: secrets, SecretRefs: refs, SidecarSecretVersions: sidecars, AllSecrets: inputs.AllSecrets,
+		ProjectConfig: runtimeProjectConfigJSON(inputs.ProjectConfig),
 	})
 	if err != nil {
 		return mapErr(err)

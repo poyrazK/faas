@@ -816,12 +816,12 @@ func TestListAppDebugRequestsWithOptions_EncodesCursor(t *testing.T) {
 	_, err := c.ListAppDebugRequestsWithOptions(context.Background(), "debug-app", DebugTelemetryListOptions{
 		Since: "24h", Route: "GET /checkout", DeploymentID: "11111111-1111-4111-8111-111111111111",
 		Status: 503, ColdBoot: &coldBoot, ConsumerID: "__anonymous__", MinLatencyMS: 250,
-		Cursor: "opaque+/=", Limit: 25,
+		Cursor: "opaque+/=", Limit: 25, ExactRoute: true, WarmOnly: true,
 	})
 	if err != nil {
 		t.Fatalf("ListAppDebugRequestsWithOptions: %v", err)
 	}
-	want := "cold_boot=false&consumer_id=__anonymous__&cursor=opaque%2B%2F%3D&deployment_id=11111111-1111-4111-8111-111111111111&limit=25&min_latency_ms=250&route=GET+%2Fcheckout&since=24h&status=503"
+	want := "cold_boot=false&consumer_id=__anonymous__&cursor=opaque%2B%2F%3D&deployment_id=11111111-1111-4111-8111-111111111111&exact_route=true&limit=25&min_latency_ms=250&route=GET+%2Fcheckout&since=24h&status=503&warm_only=true"
 	if gotQuery != want {
 		t.Errorf("RawQuery = %q, want %q", gotQuery, want)
 	}

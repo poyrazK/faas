@@ -634,6 +634,8 @@
         "/v1/deployments/response-check",
         "=/v1/deployments/{}",
         "/v1/deployments/{}/diff",
+        "/v1/apps/{}/release-performance-snapshots",
+        "/v1/apps/{}/release-performance-snapshots/{}",
         "/v1/deployments/{}/retry",
         "/v1/deployments/{}/stages",
         "/v1/deployments/{}/url"
@@ -5526,11 +5528,14 @@
         "/dashboard/apps/{}/discovered-routes",
         "/dashboard/apps/{}/routes",
         "/v1/apps/{}/discovered-routes",
-        "/v1/apps/{}/routes"
+        "/v1/apps/{}/routes",
+        "/v1/apps/{}/routes/traffic",
+        "/v1/apps/{}/routes/releases"
       ],
       "cli": [
         "app routes",
         "routes",
+        "routes compare",
         "routes insights"
       ]
     },

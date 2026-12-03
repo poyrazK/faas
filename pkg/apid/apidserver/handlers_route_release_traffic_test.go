@@ -1,0 +1,104 @@
+package apidserver
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+const (
+	testRouteBaseline  = "11111111-1111-4111-8111-111111111111"
+	testRouteCandidate = "22222222-2222-4222-8222-222222222222"
+	testRouteEnvID     = "33333333-3333-4333-8333-333333333333"
+)
+
+type routeReleaseTestStore struct {
+	state.Store
+	markers []sqlc.ListRouteTrafficReleasesRow
+	list    sqlc.ListRouteTrafficReleasesParams
+	reads   []sqlc.ReadRouteTrafficParams
+	gaps    []string
+}
+
+func (s *routeReleaseTestStore) ListRouteTrafficReleases(_ context.Context, arg sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error) {
+	s.list = arg
+	return s.markers, nil
+}
+
+func (s *routeReleaseTestStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {
+	return s.gaps, nil
+}
+
+func (s *routeReleaseTestStore) ReadRouteTraffic(_ context.Context, arg sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error) {
+	s.reads = append(s.reads, arg)
+	if arg.DeploymentID == stringToPgUUID(testRouteCandidate) {
+		return sqlc.ReadRouteTrafficRow{Requests: 10, ErrorRequests: 1, P95Ms: 150}, nil
+	}
+	return sqlc.ReadRouteTrafficRow{Requests: 100, ErrorRequests: 5, P95Ms: 80}, nil
+}
+
+func TestRouteReleaseQuery(t *testing.T) {
+	core := "method=GET&path=/orders"
+	for _, raw := range []string{
+		core, core + "&environment=staging&candidate=" + testRouteCandidate,
+		core + "&environment=staging&baseline=" + testRouteCandidate + "&candidate=" + testRouteCandidate,
+		core + "&environment=staging&baseline=bad&candidate=" + testRouteCandidate,
+		core + "&environment=staging&compare=previous",
+	} {
+		if _, _, _, problem := routeReleaseQuery(raw); problem == nil {
+			t.Errorf("accepted invalid release query %q", raw)
+		}
+	}
+	valid := core + "&environment=staging&baseline=" + testRouteBaseline + "&candidate=" + testRouteCandidate
+	if selection, base, candidate, problem := routeReleaseQuery(valid); problem != nil || base != testRouteBaseline ||
+		candidate != testRouteCandidate || selection.selector.Get("environment") != "staging" {
+		t.Fatalf("valid release pair rejected: %v %s %s %v", selection, base, candidate, problem)
+	}
+}
+
+func TestRouteReleaseComparisonHonorsWindowScopeAndSample(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
+	store := &routeReleaseTestStore{markers: []sqlc.ListRouteTrafficReleasesRow{
+		{ID: testRouteBaseline, Scope: "staging", Revision: 42, Status: "live", TrafficPercent: 90,
+			MarkerAt: pgtype.Timestamptz{Time: window.From, Valid: true}},
+		{ID: testRouteCandidate, Scope: "staging", Revision: 43, Status: "live", TrafficPercent: 10},
+	}}
+	s := &server{store: store}
+	read := func() (api.RouteReleaseTraffic, *api.Problem) {
+		return s.readAppRouteReleases(t.Context(), testRouteBaseline, testRouteCandidate, testRouteEnvID,
+			"staging", routeTrafficSelection{path: "/orders", method: "GET"}, window, testRouteBaseline, testRouteCandidate)
+	}
+	reply, problem := read()
+	pair := reply.Comparison
+	if problem != nil || pair == nil || pair.Baseline.P95MS == nil || *pair.Baseline.P95MS != 80 ||
+		pair.Candidate.Requests == nil || *pair.Candidate.Requests != 10 || pair.Candidate.P95MS != nil || pair.Candidate.ErrorRatePct != nil {
+		t.Fatalf("unexpected release evidence: %+v %+v %v", reply, pair, problem)
+	}
+	if len(store.reads) != 2 || store.list.Scope != "staging" || store.list.EnvironmentID != stringToPgUUID(testRouteEnvID) {
+		t.Fatalf("invalid scoped query: %+v %+v", store.list, store.reads)
+	}
+	for i, id := range []string{testRouteBaseline, testRouteCandidate} {
+		args := store.reads[i]
+		if args.Scope != "staging" || args.EnvironmentID != testRouteEnvID || args.DeploymentID != stringToPgUUID(id) ||
+			!args.WindowFrom.Time.Equal(window.From) || !args.WindowUntil.Time.Equal(window.Until) || args.Method != "GET" || args.Path != "/orders" {
+			t.Fatalf("mixed cohort or window: %+v", args)
+		}
+	}
+	store.gaps = []string{"telemetry_coverage_unknown"}
+	reply, problem = read()
+	pair = reply.Comparison
+	if problem != nil || pair == nil || pair.Candidate.Requests != nil || pair.Baseline.Requests != nil || len(store.reads) != 2 {
+		t.Fatalf("reported traffic without evidence: %+v %v", pair, problem)
+	}
+	store.markers = store.markers[:1]
+	if _, problem := read(); problem == nil || problem.Status != http.StatusNotFound {
+		t.Fatalf("selected release absent from scoped history: %v", problem)
+	}
+}

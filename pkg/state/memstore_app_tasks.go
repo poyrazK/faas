@@ -877,7 +877,7 @@ func (m *MemStore) appTaskRunningCappedLocked(accountID string) int {
 	return running
 }
 
-func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken string, startedAt time.Time) (AppTask, error) {
+func (m *MemStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken string, startedAt time.Time) (AppTask, error) {
 	if taskID == "" || leaseToken == "" || startedAt.IsZero() {
 		return AppTask{}, ErrAppTaskInvalid
 	}
@@ -927,6 +927,14 @@ func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken stri
 	task.FailureMessage = nil
 	task.UpdatedAt = startedAt
 	m.appTasks[task.ID] = task
+	if task.Kind == AppTaskKindRelease {
+		if bindings := releaseTaskPostgresBindings(ctx); bindings != nil && m.releaseTaskPostgres[task.DeploymentID] == nil {
+			if m.releaseTaskPostgres == nil {
+				m.releaseTaskPostgres = make(map[string]ReleasePostgresBindings)
+			}
+			m.releaseTaskPostgres[task.DeploymentID] = bindings
+		}
+	}
 	m.syncAppTaskOccurrenceLocked(task, startedAt)
 	return cloneAppTask(task), nil
 }

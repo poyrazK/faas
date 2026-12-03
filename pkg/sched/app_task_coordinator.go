@@ -362,7 +362,15 @@ func (c *AppTaskCoordinator) processClaim(parent context.Context, task state.App
 	}
 
 	startedAt := c.now().UTC()
-	_, runningErr := c.store.MarkAppTaskRunning(parent, task.ID, *task.LeaseToken, startedAt)
+	runningCtx := parent
+	if task.Kind == state.AppTaskKindRelease {
+		if restored, ok := session.(interface {
+			releasePostgresBindings() state.ReleasePostgresBindings
+		}); ok {
+			runningCtx = state.WithReleaseTaskPostgresBindings(parent, restored.releasePostgresBindings())
+		}
+	}
+	_, runningErr := c.store.MarkAppTaskRunning(runningCtx, task.ID, *task.LeaseToken, startedAt)
 	c.config.Metrics.operation(parent, "running_fence", runningErr)
 	if err := runningErr; err != nil {
 		destroyErr := c.destroy(parent, task.ID, session)

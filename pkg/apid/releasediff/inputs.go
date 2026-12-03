@@ -131,7 +131,7 @@ func Predecessor(deployments []state.Deployment, to state.Deployment) (state.Dep
 		if !servedRelease(d) {
 			continue
 		}
-		if !found || d.CreatedAt.After(best.CreatedAt) {
+		if !found || d.CreatedAt.After(best.CreatedAt) || (d.CreatedAt.Equal(best.CreatedAt) && d.ID > best.ID) {
 			best, found = d, true
 		}
 	}

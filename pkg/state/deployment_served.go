@@ -3,7 +3,9 @@ package state
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -27,6 +29,18 @@ func (s *PgStore) DeploymentServedBefore(ctx context.Context, deploymentID strin
 		return false, fmt.Errorf("state: deployment served before: %w", mapErr(err))
 	}
 	return served, nil
+}
+
+// ReleaseDiffPredecessorID seeks into an app and scope's deployment history.
+// ErrNotFound means no eligible deployment predates the requested time.
+func (s *PgStore) ReleaseDiffPredecessorID(ctx context.Context, appID, scope string, before time.Time) (string, error) {
+	id, err := sqlc.New().ReleaseDiffPredecessorID(ctx, s.pool, sqlc.ReleaseDiffPredecessorIDParams{
+		AppID: mustPgUUID(appID), Scope: normalizedDeploymentScope(scope), BeforeAt: pgtype.Timestamptz{Time: before, Valid: true},
+	})
+	if err != nil {
+		return "", fmt.Errorf("state: find release diff predecessor: %w", mapErr(err))
+	}
+	return id, nil
 }
 
 // DeploymentServedBefore mirrors PgStore.DeploymentServedBefore.

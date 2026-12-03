@@ -175,7 +175,7 @@ func (s *server) getAppOpenAPIPolicyPreview(w http.ResponseWriter, r *http.Reque
 		AppID: app.ID, Source: source, ObservedAvailable: observedSnapshot.available(),
 		ObservedSource:             observedSnapshot.Source,
 		ObservedInventoryAvailable: observedSnapshot.InventoryAvailable,
-		ObservedCapHit:             observedSnapshot.CapHit,
+		ObservedCapHit:             observedSnapshot.capHit(),
 		CollectorsExpected:         observedSnapshot.CollectorsExpected,
 		CollectorsHealthy:          observedSnapshot.CollectorsHealthy,
 		Routes:                     outRoutes,
@@ -651,7 +651,7 @@ func renderOpenAPISpecJSON(spec *openapidiff.Spec, genMeta openapidiff.GenerateF
 			"available":           observation.available(),
 			"inventory_available": observation.InventoryAvailable,
 			"inventory_cap_hit":   observation.InventoryCapHit,
-			"cap_hit":             observation.CapHit,
+			"cap_hit":             observation.capHit(),
 			"collectors_expected": observation.CollectorsExpected,
 			"collectors_healthy":  observation.CollectorsHealthy,
 		}

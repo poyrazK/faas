@@ -35,6 +35,11 @@ func connectConfiguredTestServer(t *testing.T, backend *httptest.Server, opts Op
 func connectSelectedTestServer(t *testing.T, backend *httptest.Server, opts Options, version string) (*mcp.ClientSession, context.Context) {
 	t.Helper()
 	c := api.NewClient(backend.URL, testToken)
+	return connectSelectedTestClient(t, c, opts, version)
+}
+
+func connectSelectedTestClient(t *testing.T, c *api.Client, opts Options, version string) (*mcp.ClientSession, context.Context) {
+	t.Helper()
 	c.SetCompletionCache(nil)
 	s, err := NewServer(c, opts)
 	if err != nil {

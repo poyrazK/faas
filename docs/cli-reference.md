@@ -1416,11 +1416,14 @@ Retry baseline health verification for a blocked progressive deploy
 
 Show what changed since the previous release
 
-`gregale release diff [--against <ID|vN>] [--app <SLUG>] <id|vN>`
+`gregale release diff [--against <ID|vN>] [--activation <ID|list>] [--after <CURSOR>] [--limit <N>] [--app <SLUG>] <id|vN>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--against <ID|vN>` | release to compare with (default: the release that served before it) |  |
+| `--activation <ID|list>` | select a committed project activation by ID or list recorded activations |  |
+| `--after <CURSOR>` | next-page cursor for --activation list |  |
+| `--limit <N>` | page size for --activation list |  |
 | `--app <SLUG>` | app slug, to resolve vN revisions |  |
 
 Examples:
@@ -1428,6 +1431,7 @@ Examples:
 ```sh
 gregale release diff v42 --app my-api
 gregale release diff v42 --against v38 --app my-api
+gregale release diff v42 --app my-api --activation list --json
 ```
 
 Covers code, config keys, packages, runtime settings and the release command.

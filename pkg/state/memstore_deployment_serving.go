@@ -31,6 +31,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	m.consumeMCPReadinessOverrideLocked(prev, d)
 	d = m.preserveFailedRollbackTargetLocked(id, d)
 	m.recordAppliedLifecycleLocked(prev, d, existed)
+	m.recordFirstTrafficLocked(d)
 	switch {
 	case deploymentServing(d):
 		delete(m.deploymentServingEndedAt, id)

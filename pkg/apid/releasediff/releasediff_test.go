@@ -31,6 +31,7 @@ func TestPredecessorIsTheLastReleaseThatServed(t *testing.T) {
 	rows := []state.Deployment{
 		release("old", t0, nil),
 		release("served", t0.Add(time.Hour), nil),
+		release("same-time", t0.Add(time.Hour), nil),
 		release("failed", t0.Add(2*time.Hour), func(d *state.Deployment) { d.Status = state.DeployFailed }),
 		release("parked", t0.Add(3*time.Hour), func(d *state.Deployment) {
 			d.Status, d.TrafficPercentExplicit = state.DeployLive, true
@@ -119,11 +120,36 @@ func TestCompareReportsEachSection(t *testing.T) {
 	}
 }
 
+func TestCompareStartupConfigurationReportsOriginsWithoutTokens(t *testing.T) {
+	from, to := release("from", t0, nil), release("to", t0.Add(time.Hour), nil)
+	startup := func(origin api.ReleaseDiffConfigOrigin, version string) *state.DeploymentRuntimeConfig {
+		return &state.DeploymentRuntimeConfig{
+			Variables: map[string]state.DeploymentRuntimeConfigEntry{"PORT": {Origin: origin, Fingerprint: "same-input-token"}},
+			Secrets:   map[string]state.DeploymentRuntimeConfigEntry{"TOKEN": {Origin: api.ReleaseDiffAppConfig, Fingerprint: version}},
+		}
+	}
+	evidence := &api.ReleaseDiffConfigEvidence{Source: api.ReleaseDiffConfigRecorded, Scope: "default"}
+	diff := Compare(Inputs{From: &from, To: to, FromConfigEvidence: evidence, ToConfigEvidence: evidence,
+		FromRuntimeConfig: startup(api.ReleaseDiffProjectEnvironmentConfig, "internal-version-one"),
+		ToRuntimeConfig:   startup(api.ReleaseDiffAppConfig, "internal-version-two")})
+	want := api.ReleaseDiffKey{Key: "PORT", Change: api.ReleaseDiffChanged,
+		FromOrigin: api.ReleaseDiffProjectEnvironmentConfig, ToOrigin: api.ReleaseDiffAppConfig}
+	if !diff.Config.Known || diff.Config.ToEvidence.Source != api.ReleaseDiffConfigRecorded ||
+		!reflect.DeepEqual(diff.Config.Variables, []api.ReleaseDiffKey{want}) ||
+		len(diff.Config.Secrets) != 1 || diff.Config.Secrets[0].Change != api.ReleaseDiffChanged {
+		t.Fatalf("startup configuration diff = %+v", diff.Config)
+	}
+	raw, err := json.Marshal(diff.Config)
+	if err != nil || strings.Contains(string(raw), "internal-version") || strings.Contains(string(raw), "same-input-token") {
+		t.Fatalf("startup configuration diff contains internal comparison tokens: %s, %v", raw, err)
+	}
+}
+
 func TestCompareUnknownSectionsAndFirstRelease(t *testing.T) {
 	from, to := release("from", t0, nil), release("to", t0.Add(time.Hour), nil)
 	d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: to, ConfigNote: "history pruned", PkgsNote: "image releases have no build SBOM"})
 	if d.Config.Known || d.Config.Note != "history pruned" || d.Dependencies.Known || d.Dependencies.Note != "image releases have no build SBOM" ||
-		d.Code.Changed || d.Summary != "no changes found" {
+		d.Code.Changed || d.Summary != "no changes found in available evidence (configuration and packages unknown)" {
 		t.Fatalf("diff = %+v", d)
 	}
 	first := Compare(Inputs{App: state.App{Slug: "shop"}, To: to})
@@ -220,7 +246,8 @@ func TestCompareRuntimeBaseWithoutBuildEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			from := tc.from
-			d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: tc.to})
+			config := &state.ConfigRevision{}
+			d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: tc.to, FromConfig: config, ToConfig: config, PkgsKnown: true})
 			changed := false
 			for _, f := range d.Runtime {
 				changed = changed || f.Field == "runtime_base"

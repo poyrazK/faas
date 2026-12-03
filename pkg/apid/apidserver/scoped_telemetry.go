@@ -2,7 +2,9 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -16,8 +18,14 @@ import (
 // An absent selector retains existing account-wide CLI/dashboard behavior.
 // An explicit default selector must never fall back to the aggregate.
 func (s *server) telemetryEnvironment(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) (state.App, state.ProjectEnvironment, string, bool, *api.Problem) {
-	q := r.URL.Query()
-	selected := r.URL.RawQuery != ""
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return app, state.ProjectEnvironment{}, "", true, api.ErrValidation("invalid telemetry query")
+	}
+	return s.telemetryEnvironmentFor(w, r, acct, app, q, r.URL.RawQuery != "")
+}
+
+func (s *server) telemetryEnvironmentFor(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, q url.Values, selected bool) (state.App, state.ProjectEnvironment, string, bool, *api.Problem) {
 	if !selected {
 		return app, state.ProjectEnvironment{}, "", false, nil
 	}
@@ -35,8 +43,29 @@ func (s *server) telemetryEnvironment(w http.ResponseWriter, r *http.Request, ac
 		}
 		return app, state.ProjectEnvironment{}, api.DefaultEnvScope, true, nil
 	}
+	if strings.TrimSpace(q.Get("environment")) == "" {
+		return app, state.ProjectEnvironment{}, "", true, api.ErrValidation("environment must name an environment in this app's project")
+	}
 	resolved, env, problem := s.appEnvironmentSettings(w, r, acct, app, false)
 	return resolved, env, env.Slug, true, problem
+}
+
+// The production environment can still be served by the legacy default lane.
+func (s *server) routeTelemetryStorageScope(ctx context.Context, appID, scope string) (string, error) {
+	if scope != "production" {
+		return scope, nil
+	}
+	deployment, err := state.ResolveProductionDeployment(ctx, s.store, appID)
+	if errors.Is(err, state.ErrNotFound) {
+		return scope, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if deployment.Scope == "" {
+		return api.DefaultEnvScope, nil
+	}
+	return deployment.Scope, nil
 }
 func (s *server) scopedTelemetryIdentity(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment) *api.Problem {
 	if env.ID == "" {
@@ -58,14 +87,17 @@ func (s *server) scopedRoutes(ctx context.Context, acct state.Account, app state
 	}
 	readCtx, cancel := context.WithTimeout(ctx, routesDialTimeout)
 	defer cancel()
-	rows, err := store.ListScopedObservedRoutes(readCtx, acct.ID, app.ID, scope, start, end)
+	storageScope, err := s.routeTelemetryStorageScope(readCtx, app.ID, scope)
+	if err != nil {
+		return out
+	}
+	rows, err := store.ListScopedObservedRoutes(readCtx, acct.ID, app.ID, storageScope, start, end)
 	if err != nil {
 		return out
 	}
 	out.Source = api.AppRoutesSourcePartial
 	for _, route := range rows {
 		if strings.HasSuffix(route, " __route_other__") || route == "__route_other__" {
-			out.CapHit = true
 			continue
 		}
 		out.Routes = append(out.Routes, route)
@@ -73,6 +105,7 @@ func (s *server) scopedRoutes(ctx context.Context, acct state.Account, app state
 	if len(out.Routes) > api.RouteMetricsPerAppCap {
 		out.Routes = out.Routes[:api.RouteMetricsPerAppCap]
 		out.CapHit = true
+		out.ObservedCapHit = true
 	}
 	return out
 }

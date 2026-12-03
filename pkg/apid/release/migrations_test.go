@@ -56,8 +56,8 @@ func TestCrossingProblemWithoutManagedDatabases(t *testing.T) {
 }
 
 // TestSwitchRestore pins where a rollback that restores the database restores
-// it to (ADR-20261023181931): the earliest crossed release's start, truncated
-// to the second, under the name the crossing problem suggests.
+// it to (ADR-20261023181931): the last whole second before the earliest
+// crossed release starts, under the name the crossing problem suggests.
 func TestSwitchRestore(t *testing.T) {
 	first := time.Date(2026, 10, 15, 10, 2, 13, 900_000_000, time.UTC)
 	runs := []state.ReleaseRun{
@@ -67,5 +67,11 @@ func TestSwitchRestore(t *testing.T) {
 	point, name := SwitchRestore(runs, state.ReleaseDatabase{ID: "db-1", Name: "orders"})
 	if !point.Equal(first.Truncate(time.Second)) || name != "orders-before-v41" {
 		t.Fatalf("restore to %s as %q", point, name)
+	}
+	onSecond := first.Truncate(time.Second)
+	runs[1].StartedAt = onSecond
+	point, _ = SwitchRestore(runs, state.ReleaseDatabase{ID: "db-1", Name: "orders"})
+	if !point.Equal(onSecond.Add(-time.Second)) {
+		t.Fatalf("restore point %s must strictly precede the task at %s", point, onSecond)
 	}
 }

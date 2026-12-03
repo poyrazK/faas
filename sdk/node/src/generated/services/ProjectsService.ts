@@ -80,6 +80,9 @@ import type { ProjectPromotionControl } from '../models/ProjectPromotionControl.
 import type { ProjectPromotionControlRequest } from '../models/ProjectPromotionControlRequest.js';
 import type { ProjectPromotionMigrationRecovery } from '../models/ProjectPromotionMigrationRecovery.js';
 import type { ProjectPromotionMigrationRecoveryRequest } from '../models/ProjectPromotionMigrationRecoveryRequest.js';
+import type { ProjectReleaseActivationDiff } from '../models/ProjectReleaseActivationDiff.js';
+import type { ProjectReleaseActivationPage } from '../models/ProjectReleaseActivationPage.js';
+import type { ProjectReleaseChangeKind } from '../models/ProjectReleaseChangeKind.js';
 import type { ProjectReleaseControlRequest } from '../models/ProjectReleaseControlRequest.js';
 import type { ProjectReleaseSecretStageRequest } from '../models/ProjectReleaseSecretStageRequest.js';
 import type { ProjectReleaseSecretStageResponse } from '../models/ProjectReleaseSecretStageResponse.js';
@@ -3574,6 +3577,167 @@ export class ProjectsService {
     });
   }
   /**
+   * List committed release activations for a project environment.
+   * @returns ProjectReleaseActivationPage Recorded activations in descending time order.
+   * @throws ApiError
+   */
+  public static listProjectReleaseActivations({
+    slug,
+    environment,
+    before,
+    limit = 50,
+  }: {
+    slug: string,
+    environment: string,
+    before?: string,
+    limit?: number,
+  }): CancelablePromise<ProjectReleaseActivationPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/activations',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Compare the workload membership of a recorded project activation.
+   * With against_activation this compares both post-activation graphs and lists intervening events. Older receipts provide partial membership evidence.
+   * @returns ProjectReleaseActivationDiff Recorded graph changes and availability of the exact workload diffs.
+   * @throws ApiError
+   */
+  public static getProjectReleaseActivationDiff({
+    slug,
+    environment,
+    activation,
+    againstActivation,
+    interveningBefore,
+    impact,
+    impactTimeline,
+    flagBefore,
+    gatewayBefore,
+    configBefore,
+    sealedBefore,
+    changeTimeline,
+    sinceActivation,
+    changeThrough,
+    changeKind,
+    changeBefore,
+  }: {
+    slug: string,
+    environment: string,
+    activation: string,
+    /**
+     * Earlier activation UUID in the same project environment, used as the baseline.
+     */
+    againstActivation?: string,
+    /**
+     * Cursor from intervening.next_before for the selected activation pair.
+     */
+    interveningBefore?: string,
+    /**
+     * Include observed breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks for changed workloads.
+     */
+    impact?: boolean,
+    /**
+     * Review recorded changes at each activation on this page. Requires against_activation. The first page also reviews the target activation.
+     */
+    impactTimeline?: boolean,
+    /**
+     * Continue flag publications before this version. Requires impact_timeline and cannot be combined with intervening_before.
+     */
+    flagBefore?: number,
+    /**
+     * Continue gateway edits with the cursor from gateway_edits.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    gatewayBefore?: string,
+    /**
+     * Continue configuration publications with the version from config_publications.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    configBefore?: number,
+    /**
+     * Continue sealed variable changes with the cursor from sealed_variable_changes.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    sealedBefore?: string,
+    /**
+     * Include a unified newest-first feed. Requires against_activation or since_activation.
+     */
+    changeTimeline?: boolean,
+    /**
+     * Review plain configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
+     */
+    sinceActivation?: boolean,
+    /**
+     * Keep the cutoff from change_timeline.through when reopening a changes-since-activation window. A continuation cursor carries its cutoff.
+     */
+    changeThrough?: string,
+    /**
+     * Limit the unified timeline to this kind before pagination. Requires change_timeline.
+     */
+    changeKind?: ProjectReleaseChangeKind,
+    /**
+     * Continuation from change_timeline.next_before for the same activation window and filter. Requires change_timeline.
+     */
+    changeBefore?: string,
+  }): CancelablePromise<ProjectReleaseActivationDiff> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/activations/{activation}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'activation': activation,
+      },
+      query: {
+        'against_activation': againstActivation,
+        'intervening_before': interveningBefore,
+        'impact': impact,
+        'impact_timeline': impactTimeline,
+        'flag_before': flagBefore,
+        'gateway_before': gatewayBefore,
+        'config_before': configBefore,
+        'sealed_before': sealedBefore,
+        'change_timeline': changeTimeline,
+        'since_activation': sinceActivation,
+        'change_through': changeThrough,
+        'change_kind': changeKind,
+        'change_before': changeBefore,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Inspect a specific project release graph.
    * Includes retired and expired graphs for diagnosis; this read does not make them routable.
    * @returns ProjectReleaseSetResponse Requested historical release graph, including its activation and expiry metadata.
@@ -6386,6 +6550,173 @@ export class ProjectsService {
         'organization': organization,
         'slug': slug,
         'environment': environment,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List committed release activations for a project environment.
+   * @returns ProjectReleaseActivationPage Recorded activations in descending time order.
+   * @throws ApiError
+   */
+  public static listOrgProjectReleaseActivations({
+    organization,
+    slug,
+    environment,
+    before,
+    limit = 50,
+  }: {
+    organization: string,
+    slug: string,
+    environment: string,
+    before?: string,
+    limit?: number,
+  }): CancelablePromise<ProjectReleaseActivationPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Compare the workload membership of a recorded project activation.
+   * With against_activation this compares both post-activation graphs and lists intervening events. Older receipts provide partial membership evidence.
+   * @returns ProjectReleaseActivationDiff Recorded graph changes and availability of the exact workload diffs.
+   * @throws ApiError
+   */
+  public static getOrgProjectReleaseActivationDiff({
+    organization,
+    slug,
+    environment,
+    activation,
+    againstActivation,
+    interveningBefore,
+    impact,
+    impactTimeline,
+    flagBefore,
+    gatewayBefore,
+    configBefore,
+    sealedBefore,
+    changeTimeline,
+    sinceActivation,
+    changeThrough,
+    changeKind,
+    changeBefore,
+  }: {
+    organization: string,
+    slug: string,
+    environment: string,
+    activation: string,
+    /**
+     * Earlier activation UUID in the same project environment, used as the baseline.
+     */
+    againstActivation?: string,
+    /**
+     * Cursor from intervening.next_before for the selected activation pair.
+     */
+    interveningBefore?: string,
+    /**
+     * Include observed breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks for changed workloads.
+     */
+    impact?: boolean,
+    /**
+     * Review recorded changes at each activation on this page. Requires against_activation. The first page also reviews the target activation.
+     */
+    impactTimeline?: boolean,
+    /**
+     * Continue flag publications before this version. Requires impact_timeline and cannot be combined with intervening_before.
+     */
+    flagBefore?: number,
+    /**
+     * Continue gateway edits with the cursor from gateway_edits.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    gatewayBefore?: string,
+    /**
+     * Continue configuration publications with the version from config_publications.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    configBefore?: number,
+    /**
+     * Continue sealed variable changes with the cursor from sealed_variable_changes.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    sealedBefore?: string,
+    /**
+     * Include a unified newest-first feed. Requires against_activation or since_activation.
+     */
+    changeTimeline?: boolean,
+    /**
+     * Review plain configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
+     */
+    sinceActivation?: boolean,
+    /**
+     * Keep the cutoff from change_timeline.through when reopening a changes-since-activation window. A continuation cursor carries its cutoff.
+     */
+    changeThrough?: string,
+    /**
+     * Limit the unified timeline to this kind before pagination. Requires change_timeline.
+     */
+    changeKind?: ProjectReleaseChangeKind,
+    /**
+     * Continuation from change_timeline.next_before for the same activation window and filter. Requires change_timeline.
+     */
+    changeBefore?: string,
+  }): CancelablePromise<ProjectReleaseActivationDiff> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations/{activation}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'activation': activation,
+      },
+      query: {
+        'against_activation': againstActivation,
+        'intervening_before': interveningBefore,
+        'impact': impact,
+        'impact_timeline': impactTimeline,
+        'flag_before': flagBefore,
+        'gateway_before': gatewayBefore,
+        'config_before': configBefore,
+        'sealed_before': sealedBefore,
+        'change_timeline': changeTimeline,
+        'since_activation': sinceActivation,
+        'change_through': changeThrough,
+        'change_kind': changeKind,
+        'change_before': changeBefore,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

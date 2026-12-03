@@ -173,6 +173,8 @@ import type { PutIssueTeamRequest } from '../models/PutIssueTeamRequest.js';
 import type { PutIssueTrackerLinkRequest } from '../models/PutIssueTrackerLinkRequest.js';
 import type { PutVerificationContractRequest } from '../models/PutVerificationContractRequest.js';
 import type { QueueBindingCanary } from '../models/QueueBindingCanary.js';
+import type { ReleasePerformanceSnapshot } from '../models/ReleasePerformanceSnapshot.js';
+import type { ReleasePerformanceSnapshotList } from '../models/ReleasePerformanceSnapshotList.js';
 import type { RenameAppRequest } from '../models/RenameAppRequest.js';
 import type { RequestAnalyticsResponse } from '../models/RequestAnalyticsResponse.js';
 import type { RequestAnalyticsTimeseriesResponse } from '../models/RequestAnalyticsTimeseriesResponse.js';
@@ -209,6 +211,7 @@ import type { RoutePolicyPlanRequest } from '../models/RoutePolicyPlanRequest.js
 import type { RoutePolicyReceipt } from '../models/RoutePolicyReceipt.js';
 import type { RoutePrioritiesResponse } from '../models/RoutePrioritiesResponse.js';
 import type { RouteRegressionEvidence } from '../models/RouteRegressionEvidence.js';
+import type { RouteReleaseTraffic } from '../models/RouteReleaseTraffic.js';
 import type { RouteRemovalApproval } from '../models/RouteRemovalApproval.js';
 import type { RouteRemovalCheck } from '../models/RouteRemovalCheck.js';
 import type { RouteRemovalPolicy } from '../models/RouteRemovalPolicy.js';
@@ -216,11 +219,13 @@ import type { RouteRequirementsCheck } from '../models/RouteRequirementsCheck.js
 import type { RouteResourcesResponse } from '../models/RouteResourcesResponse.js';
 import type { RouteSplit } from '../models/RouteSplit.js';
 import type { RouteSplitsResponse } from '../models/RouteSplitsResponse.js';
+import type { RouteTraffic } from '../models/RouteTraffic.js';
 import type { RuntimeConfigRestartStatusResponse } from '../models/RuntimeConfigRestartStatusResponse.js';
 import type { RuntimePolicyStatusResponse } from '../models/RuntimePolicyStatusResponse.js';
 import type { SavedRouteRequirements } from '../models/SavedRouteRequirements.js';
 import type { SaveProfileDeploymentPolicyRequest } from '../models/SaveProfileDeploymentPolicyRequest.js';
 import type { SaveProfileInvestigationRequest } from '../models/SaveProfileInvestigationRequest.js';
+import type { SaveReleasePerformanceSnapshotRequest } from '../models/SaveReleasePerformanceSnapshotRequest.js';
 import type { SaveRouteRequirementsRequest } from '../models/SaveRouteRequirementsRequest.js';
 import type { ServiceBindingExplanation } from '../models/ServiceBindingExplanation.js';
 import type { ServiceWakeAheadResponse } from '../models/ServiceWakeAheadResponse.js';
@@ -4672,15 +4677,12 @@ export class AppsService {
   /**
    * Per-route breakdown for opt-in apps.
    * Returns the `routes` array of the per-app metrics surface.
-   * Production reads the fleet Prometheus aggregate; single-box
-   * development may use the gateway loopback listener.
-   * The array is empty when `route_metrics_enabled` is false
-   * on the app (the gateway handler returns 200 + empty
-   * rows rather than 404 — the customer-facing "feature off"
-   * state is not a 404). Labels use declared templates when available,
-   * otherwise common numeric/UUID/long-hex segments become `{id}`.
-   * Unrecognized slug segments remain literal, and `__route_other__`
-   * marks the per-app metrics cardinality overflow.
+   * Without a selector, reads the app-wide fleet Prometheus aggregate
+   * and merges retained discoveries. Single-box development may use
+   * the gateway loopback snapshot. Explicit selectors read deployment-
+   * attributed history for the selected scope. Labels use declared
+   * templates when available. Common numeric, UUID and long hex
+   * segments otherwise become `{id}`.
    *
    * @returns AppRoutesResponse The per-route rows for the app.
    * @throws ApiError
@@ -4695,7 +4697,7 @@ export class AppsService {
      */
     slug: string,
     /**
-     * Registered named environment; mutually exclusive with scope.
+     * Registered named environment. Production follows the serving production lane, including the legacy default lane when it still serves. Mutually exclusive with scope.
      */
     environment?: string,
     /**
@@ -4723,6 +4725,176 @@ export class AppsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read settled traffic for one HTTP method and route.
+   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+   * @returns RouteTraffic Traffic and coverage for the effective window.
+   * @throws ApiError
+   */
+  public static getAppRouteTraffic({
+    slug,
+    method,
+    path,
+    since,
+    until,
+    environment,
+    scope,
+    compare,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    method: string,
+    /**
+     * Exact gateway route label without its method prefix.
+     */
+    path: string,
+    /**
+     * Lookback duration (default 24h) or RFC3339 timestamp.
+     */
+    since?: string,
+    /**
+     * Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+     */
+    until?: string,
+    /**
+     * Registered environment slug. Mutually exclusive with scope.
+     */
+    environment?: string,
+    /**
+     * Select the default lane. Mutually exclusive with environment.
+     */
+    scope?: 'default',
+    /**
+     * Include the immediately preceding window of the same effective duration for this route and scope.
+     */
+    compare?: 'previous',
+  }): CancelablePromise<RouteTraffic> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/routes/traffic',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'method': method,
+        'path': path,
+        'since': since,
+        'until': until,
+        'environment': environment,
+        'scope': scope,
+        'compare': compare,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List scoped release markers and compare exact route traffic by deployment.
+   * Requires environment or scope=default. With two deployment IDs, reads the same settled window for both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+   * @returns RouteReleaseTraffic Release markers and any requested deployment comparison.
+   * @throws ApiError
+   */
+  public static getAppRouteReleases({
+    slug,
+    method,
+    path,
+    since,
+    until,
+    environment,
+    scope,
+    baseline,
+    candidate,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    method: string,
+    /**
+     * Exact gateway route label without its method prefix.
+     */
+    path: string,
+    /**
+     * Lookback duration (default 24h) or RFC3339 timestamp.
+     */
+    since?: string,
+    /**
+     * Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+     */
+    until?: string,
+    /**
+     * Registered environment slug. Mutually exclusive with scope.
+     */
+    environment?: string,
+    /**
+     * Select the default lane. Mutually exclusive with environment.
+     */
+    scope?: 'default',
+    /**
+     * Baseline deployment UUID. Requires candidate.
+     */
+    baseline?: string,
+    /**
+     * Candidate deployment UUID. Requires baseline.
+     */
+    candidate?: string,
+  }): CancelablePromise<RouteReleaseTraffic> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/routes/releases',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'method': method,
+        'path': path,
+        'since': since,
+        'until': until,
+        'environment': environment,
+        'scope': scope,
+        'baseline': baseline,
+        'candidate': candidate,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -7441,6 +7613,8 @@ export class AppsService {
     minStatus,
     since,
     limit,
+    exactRoute = false,
+    warmOnly = false,
     route,
     deploymentId,
     status,
@@ -7477,6 +7651,14 @@ export class AppsService {
      * Page size, default 20, max 200.
      */
     limit?: number | null,
+    /**
+     * Match only the supplied route label. Requires route.
+     */
+    exactRoute?: boolean,
+    /**
+     * Use the rollout comparison cohort. Excludes cold starts, platform refusals, pinned traffic, and long-lived streams.
+     */
+    warmOnly?: boolean,
     /**
      * Exact route-template filter.
      */
@@ -7519,6 +7701,8 @@ export class AppsService {
         'min_status': minStatus,
         'since': since,
         'limit': limit,
+        'exact_route': exactRoute,
+        'warm_only': warmOnly,
         'route': route,
         'deployment_id': deploymentId,
         'status': status,
@@ -7566,6 +7750,8 @@ export class AppsService {
     method,
     minStatus,
     since,
+    exactRoute = false,
+    warmOnly = false,
     route,
     format = 'ndjson',
     limit,
@@ -7599,6 +7785,14 @@ export class AppsService {
      * Lookback duration (for example `24h` or `3d`). Defaults to `24h` and is clamped to plan retention.
      */
     since?: string | null,
+    /**
+     * Match only the supplied route label. Requires route.
+     */
+    exactRoute?: boolean,
+    /**
+     * Use the rollout comparison cohort. Excludes cold starts, platform refusals, pinned traffic, and long-lived streams.
+     */
+    warmOnly?: boolean,
     /**
      * Filter the exported rows by exact route template.
      */
@@ -7645,6 +7839,8 @@ export class AppsService {
         'method': method,
         'min_status': minStatus,
         'since': since,
+        'exact_route': exactRoute,
+        'warm_only': warmOnly,
         'route': route,
         'format': format,
         'limit': limit,
@@ -9429,12 +9625,24 @@ export class AppsService {
   }
   /**
    * Per-route latency compare.
-   * Compares two deployments' per-route latency
-   * distributions in a shared time window. Body holds the
-   * two deployment ids + optional route filter + optional
-   * since/until bounds. Returns merged per-route stats with
-   * per-deployment p50/p95/p99 + represented request counts. Includes
-   * the effective window and retention-clamping metadata.
+   * Compares two deployments' per-route latency distributions and returns
+   * p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+   * Request trace_breakdown with one exact route label to inspect a bounded
+   * sample for database and outbound HTTP patterns on retained critical paths.
+   * The default is a shared one-hour window.
+   * Set an empty before_after object to compare the 30 minutes on each side
+   * of a verified full traffic handoff. Set both before_after end timestamps
+   * to select two manual windows of equal requested length. since overrides
+   * the duration in either mode. until applies only to a shared window.
+   * Use rollout_stage to list recorded traffic stages for the pair or to
+   * compare both releases over the same complete minutes of one stage.
+   * Rollout stage selection replaces since, until, and before_after.
+   * Set windows to replay the exact effective intervals of a saved comparison.
+   * A saved rollout also requires its recorded stage ID. The server validates
+   * the original handoff or stage and returns a conflict if a saved interval
+   * has fallen outside retention.
+   * Returns the effective UTC bounds, with retention and settling flags
+   * for each before/after window.
    * Invalid lookbacks, invalid/future until values, and windows wholly
    * outside current plan retention are rejected. Reads retained telemetry
    * without replaying requests or writing platform state. Plan-gated by
@@ -9466,6 +9674,7 @@ export class AppsService {
         401: `code: unauthorized`,
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         404: `code: not_found`,
+        409: `The recorded handoff is unavailable, target telemetry is still settling, or the saved window has expired.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -9473,6 +9682,119 @@ export class AppsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+      },
+    });
+  }
+  /**
+   * List saved comparisons for a release.
+   * The default view lists saved snapshots newest first. Select rollout_stages for recorded stages in start order, including capture status and links to saved snapshots.
+   * @returns ReleasePerformanceSnapshotList Snapshot summaries or recorded canary stages and promotions, according to the selected view.
+   * @throws ApiError
+   */
+  public static listAppReleasePerformanceSnapshots({
+    slug,
+    deploymentId,
+    before,
+    view,
+    after,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    deploymentId: string,
+    /**
+     * next_before from the previous page of this release’s snapshots.
+     */
+    before?: string,
+    /**
+     * Select recorded canary stages and promotions in start order. Omit to list saved snapshots.
+     */
+    view?: 'rollout_stages',
+    /**
+     * The previous page's next_after in the rollout_stages view.
+     */
+    after?: string,
+  }): CancelablePromise<ReleasePerformanceSnapshotList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/release-performance-snapshots',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'deployment_id': deploymentId,
+        'before': before,
+        'view': view,
+        'after': after,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Save an observed release comparison to history.
+   * Supply the comparison response and any trace comparison responses with their snapshot proofs intact. Identical evidence returns the existing snapshot.
+   * @returns ReleasePerformanceSnapshot An identical snapshot already exists.
+   * @throws ApiError
+   */
+  public static saveAppReleasePerformanceSnapshot({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SaveReleasePerformanceSnapshotRequest,
+  }): CancelablePromise<ReleasePerformanceSnapshot> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/release-performance-snapshots',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Read an immutable release performance snapshot.
+   * The recorded results remain available after live request telemetry expires. Evidence expiry fields use the current plan’s request retention.
+   * @returns ReleasePerformanceSnapshot Recorded comparison and opening trace breakdowns.
+   * @throws ApiError
+   */
+  public static getAppReleasePerformanceSnapshot({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    id: string,
+  }): CancelablePromise<ReleasePerformanceSnapshot> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/release-performance-snapshots/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
       },
     });
   }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -11,12 +12,35 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-type scopedRoutesTestStore struct{ state.Store }
+type scopedRoutesTestStore struct{ *state.MemStore }
+
+type routeComparisonHTTPStore struct {
+	*state.MemStore
+	previousUntil time.Time
+}
+
+func (s routeComparisonHTTPStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {
+	return nil, nil
+}
+
+func (s routeComparisonHTTPStore) ReadRouteTraffic(_ context.Context, args sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error) {
+	row := sqlc.ReadRouteTrafficRow{Requests: 900, ErrorRequests: 9, P95Ms: 181}
+	if args.Scope == "staging" && args.EnvironmentID != "" {
+		row = sqlc.ReadRouteTrafficRow{Requests: 120, ErrorRequests: 6, P95Ms: 42}
+	}
+	if args.WindowUntil.Time.Equal(s.previousUntil) {
+		row.Requests /= 2
+		row.ErrorRequests = 0
+		row.P95Ms /= 2
+	}
+	return row, nil
+}
 
 func (s scopedRoutesTestStore) ListScopedObservedRoutes(_ context.Context, _ string, _ string, scope string, _ time.Time, _ time.Time) ([]string, error) {
-	return []string{"GET /" + scope}, nil
+	return []string{"GET /" + scope, "GET __route_other__"}, nil
 }
 
 func TestScopedTelemetryHTTP(t *testing.T) {
@@ -47,12 +71,51 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "staging" || routes.EnvironmentID != env.ID || routes.Source != "unavailable" {
 		t.Fatalf("scoped route identity=%d %s", r.Code, r.Body)
 	}
+	trafficURL := "/v1/apps/telemetry-app/routes/traffic?method=GET&path=%2Forders&environment=staging"
+	r = e.do(t, http.MethodGet, trafficURL, nil, nil)
+	var traffic api.RouteTraffic
+	if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &traffic) != nil || traffic.EnvironmentID != env.ID ||
+		traffic.Scope != "staging" || traffic.Method != "GET" || traffic.Path != "/orders" || traffic.Requests != nil {
+		t.Fatalf("scoped route traffic should retain identity without evidence: %d %s", r.Code, r.Body)
+	}
+	if bad := e.do(t, http.MethodGet, trafficURL+"&scope=default", nil, nil); bad.Code != http.StatusBadRequest {
+		t.Fatalf("conflicting traffic selectors: %d %s", bad.Code, bad.Body)
+	}
 	// A scoped reader contributes only the selected namespace; the aggregate
 	// Prometheus/catalog paths are not used by an explicit selector.
-	e.s.store = scopedRoutesTestStore{Store: e.store}
+	e.s.store = scopedRoutesTestStore{MemStore: e.store}
 	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?scope=default", nil, nil)
 	if r.Code != 200 || !strings.Contains(r.Body.String(), "GET /default") || strings.Contains(r.Body.String(), "GET /staging") {
 		t.Fatal("default route snapshot mixed environments")
+	}
+	legacy, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: api.DefaultEnvScope, ImageDigest: "sha256:legacy-production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.MarkDeploymentLive(ctx, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?environment=production", nil, nil)
+	routes = api.AppRoutesResponse{}
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 1 || routes.Routes[0] != "GET /default" || routes.CapHit {
+		t.Fatalf("production should show the serving legacy scope without a false cap: %d %s", r.Code, r.Body)
+	}
+	compareUntil := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
+	e.s.store = routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)}
+	for _, tc := range []struct {
+		environment string
+		requests    int64
+		p95         int32
+	}{{"staging", 120, 42}, {"production", 900, 181}} {
+		query := url.Values{"method": {"GET"}, "path": {"/orders"}, "environment": {tc.environment}, "since": {"1h"}, "until": {compareUntil.Format(time.RFC3339)}, "compare": {"previous"}}
+		r := e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes/traffic?"+query.Encode(), nil, nil)
+		var compared api.RouteTraffic
+		if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &compared) != nil || compared.Scope != tc.environment ||
+			compared.Requests == nil || *compared.Requests != tc.requests || compared.P95MS == nil || *compared.P95MS != tc.p95 ||
+			compared.Previous == nil || compared.Previous.Requests == nil || *compared.Previous.Requests != tc.requests/2 ||
+			!compared.Previous.Until.Equal(compared.From) {
+			t.Fatalf("%s comparison mixed scope or windows: %d %s", tc.environment, r.Code, r.Body)
+		}
 	}
 	e.s.store = e.store
 	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/operational-summary?environment=staging", nil, nil)

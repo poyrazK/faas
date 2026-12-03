@@ -1,0 +1,193 @@
+package apidserver
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+type routeTrafficReader interface {
+	requestAnalyticsCompletenessReader
+	ReadRouteTraffic(context.Context, sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error)
+}
+
+type routeTrafficSelection struct {
+	path, method string
+	selector     url.Values
+	compare      bool
+}
+
+func (s *server) getAppRouteTraffic(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	limits := api.MustLimitsFor(acct.Plan)
+	if !limits.DebugTelemetryEnabled {
+		api.WriteProblem(w, api.ErrPlanFeatureGated("analytics", acct.Plan))
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	selection, problem := routeTrafficQuery(r.URL.RawQuery)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	app, env, scope, _, problem := s.telemetryEnvironmentFor(w, r, acct, app, selection.selector, len(selection.selector) != 0)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
+	window, err := parseRequestAnalyticsWindowInput(r, time.Now().UTC(), retention, "24h")
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	window = settleRouteTrafficWindow(window)
+	out := api.RouteTraffic{AppID: app.ID, Scope: scope, EnvironmentID: env.ID, Method: selection.method, Path: selection.path, From: window.From, Until: window.Until}
+	if selection.compare {
+		out.Previous = previousRouteTrafficWindow(window, retention)
+	}
+	if problem := s.readRouteTraffic(r.Context(), acct.ID, window, &out); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.scopedTelemetryIdentity(r.Context(), acct, app, env); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func routeTrafficQuery(raw string) (routeTrafficSelection, *api.Problem) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return routeTrafficSelection{}, api.ErrValidation("invalid route traffic query")
+	}
+	out := routeTrafficSelection{selector: url.Values{}}
+	for key, values := range query {
+		if len(values) != 1 || values[0] == "" {
+			return routeTrafficSelection{}, api.ErrValidation("each route traffic parameter must have one value")
+		}
+		switch key {
+		case "environment", "scope":
+			out.selector[key] = values
+		case "compare":
+			if values[0] != "previous" {
+				return routeTrafficSelection{}, api.ErrValidation("compare must be previous")
+			}
+			out.compare = true
+		case "method", "path", "since", "until":
+		default:
+			return routeTrafficSelection{}, api.ErrValidation("unknown route traffic parameter")
+		}
+	}
+	path, method, err := parseRequestAnalyticsRouteFilter(query.Get("path"), query.Get("method"))
+	if err != nil {
+		return routeTrafficSelection{}, api.ErrValidation(err.Error())
+	}
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\x00\r\n?#") {
+		return routeTrafficSelection{}, api.ErrValidation("path must be a route path beginning with /")
+	}
+	out.path, out.method = path, method
+	return out, nil
+}
+
+func settleRouteTrafficWindow(window requestAnalyticsWindow) requestAnalyticsWindow {
+	settled := window.AsOf.Add(-api.RequestAnalyticsSettleLag)
+	if window.Until.After(settled) && settled.After(window.From) {
+		window.Until = settled
+	}
+	return window
+}
+
+func previousRouteTrafficWindow(current requestAnalyticsWindow, retention time.Duration) *api.RouteTrafficWindow {
+	previous := &api.RouteTrafficWindow{
+		From:  current.From.Add(-current.Until.Sub(current.From)),
+		Until: current.From,
+	}
+	if retention > 0 && previous.From.Before(current.AsOf.Add(-retention)) {
+		previous.TelemetryGaps = []string{"telemetry_outside_retention"}
+	}
+	return previous
+}
+
+func (s *server) readRouteTraffic(ctx context.Context, accountID string, window requestAnalyticsWindow, out *api.RouteTraffic) *api.Problem {
+	reader, ok := s.store.(routeTrafficReader)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+	defer cancel()
+	params := sqlc.ReadRouteTrafficParams{
+		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(out.AppID), EnvironmentID: out.EnvironmentID,
+		Method: out.Method, Path: out.Path,
+	}
+	// Resolve the serving lane at most once, even if Production moves between
+	// lanes during the read. Missing coverage doesn't require a lane lookup.
+	scope := sync.OnceValues(func() (string, error) {
+		return s.routeTelemetryStorageScope(ctx, out.AppID, out.Scope)
+	})
+	current := api.RouteTrafficWindow{From: window.From, Until: window.Until}
+	lastObservedAt, err := s.readRouteTrafficWindow(ctx, reader, params, scope, out.AppID, window.AsOf, &current)
+	if err != nil {
+		return routeAnalyticsProblem(err, "route traffic")
+	}
+	out.TelemetryComplete, out.TelemetryGaps = current.TelemetryComplete, current.TelemetryGaps
+	out.Requests, out.ErrorRatePct, out.P95MS = current.Requests, current.ErrorRatePct, current.P95MS
+	out.LastObservedAt = lastObservedAt
+	if out.Previous != nil && len(out.Previous.TelemetryGaps) == 0 {
+		if _, err := s.readRouteTrafficWindow(ctx, reader, params, scope, out.AppID, window.AsOf, out.Previous); err != nil {
+			out.Previous.TelemetryComplete = nil
+			out.Previous.TelemetryGaps = []string{"telemetry_read_unavailable"}
+		}
+	}
+	return nil
+}
+
+func (s *server) readRouteTrafficWindow(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, scope func() (string, error), appID string, asOf time.Time, out *api.RouteTrafficWindow) (*time.Time, error) {
+	window := requestAnalyticsWindow{From: out.From, Until: out.Until, AsOf: asOf}
+	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, appID, window)
+	out.TelemetryComplete, out.TelemetryGaps = coverageUnknownVerdict(complete, gaps)
+	if out.TelemetryComplete == nil || !*out.TelemetryComplete {
+		return nil, nil
+	}
+	var err error
+	params.Scope, err = scope()
+	if err != nil {
+		return nil, err
+	}
+	return readConfirmedRouteTraffic(ctx, reader, params, out)
+}
+
+func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, out *api.RouteTrafficWindow) (*time.Time, error) {
+	params.WindowFrom = pgtype.Timestamptz{Time: out.From, Valid: true}
+	params.WindowUntil = pgtype.Timestamptz{Time: out.Until, Valid: true}
+	row, err := reader.ReadRouteTraffic(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	if row.AmbiguousScope {
+		out.TelemetryComplete = nil
+		out.TelemetryGaps = []string{"telemetry_scope_unknown"}
+		return nil, nil
+	}
+	out.Requests = &row.Requests
+	if row.Requests > 0 {
+		rate := requestErrorRatePct(row.Requests, row.ErrorRequests)
+		out.ErrorRatePct, out.P95MS = &rate, &row.P95Ms
+		if row.LastObservedAt.Valid {
+			return &row.LastObservedAt.Time, nil
+		}
+	}
+	return nil, nil
+}

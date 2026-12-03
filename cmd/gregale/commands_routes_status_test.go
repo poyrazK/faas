@@ -24,9 +24,11 @@ func routeStatusTestServer(t *testing.T, telemetryErr bool) *httptest.Server {
 		switch r.URL.Path {
 		case "/v1/apps/demo/deployments":
 			main.WriteJSONTest(w, api.DeploymentListResponse{Items: []api.DeploymentResponse{
-				{ID: "11111111-1111-4111-8111-111111111111", Status: "live", TrafficPercent: 90},
-				{ID: "22222222-2222-4222-8222-222222222222", Status: "live", TrafficPercent: 10, CanaryStep: 1, CanaryTotalSteps: 4},
+				{ID: "11111111-1111-4111-8111-111111111111", Status: "live", Scope: "production", TrafficPercent: 90},
+				{ID: "22222222-2222-4222-8222-222222222222", Status: "live", Scope: "production", TrafficPercent: 10, CanaryStep: 1, CanaryTotalSteps: 4},
 				{ID: "33333333-3333-4333-8333-333333333333", Status: "superseded"},
+				{ID: "44444444-4444-4444-8444-444444444444", Status: "live", Scope: "default", TrafficPercent: 100},
+				{ID: "55555555-5555-4555-8555-555555555555", Status: "live", Scope: "staging", TrafficPercent: 100},
 			}})
 		case "/v1/apps/demo/analytics/route-customers":
 			if r.URL.Query().Get("deployment_id") != "11111111-1111-4111-8111-111111111111" {

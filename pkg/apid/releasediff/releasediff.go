@@ -18,30 +18,69 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// Inputs is everything one comparison reads. From is nil for an app's first
-// release. A nil config revision or package list means unknown.
+// Inputs is everything one comparison reads. From is nil without a single
+// available baseline. A nil config revision or package list means unknown.
 type Inputs struct {
-	App        state.App
-	From       *state.Deployment
-	To         state.Deployment
-	FromConfig *state.ConfigRevision
-	ToConfig   *state.ConfigRevision
-	ConfigNote string
-	FromPkgs   []Package
-	ToPkgs     []Package
-	PkgsKnown  bool
-	PkgsNote   string
+	App                state.App
+	From               *state.Deployment
+	To                 state.Deployment
+	Baseline           *api.ReleaseDiffBaseline
+	Retained           *state.ProjectActivationBaselineSnapshot
+	FromConfig         *state.ConfigRevision
+	ToConfig           *state.ConfigRevision
+	FromRuntimeConfig  *state.DeploymentRuntimeConfig
+	ToRuntimeConfig    *state.DeploymentRuntimeConfig
+	FromConfigEvidence *api.ReleaseDiffConfigEvidence
+	ToConfigEvidence   *api.ReleaseDiffConfigEvidence
+	ConfigNote         string
+	FromPkgs           []Package
+	ToPkgs             []Package
+	PkgsKnown          bool
+	PkgsNote           string
+	FromReleaseRun     *api.ReleaseDiffDatabaseRun
+	ToReleaseRun       *api.ReleaseDiffDatabaseRun
+	FromMigration      state.ReleasePostgresBindings
+	ToMigration        state.ReleasePostgresBindings
+	APIContract        *api.ReleaseDiffAPIContract
+	RoutePolicy        *api.ReleaseDiffRoutePolicy
+	FeatureFlags       *api.ReleaseDiffFeatureFlags
 }
 
 // Compare builds the diff.
 func Compare(in Inputs) api.ReleaseDiff {
-	out := api.ReleaseDiff{App: in.App.Slug, To: side(in.To), Runtime: []api.ReleaseDiffField{},
+	out := api.ReleaseDiff{App: in.App.Slug, To: side(in.To), Baseline: in.Baseline, Runtime: []api.ReleaseDiffField{}, APIContract: in.APIContract, RoutePolicy: in.RoutePolicy,
+		FeatureFlags: in.FeatureFlags,
 		Config:       api.ReleaseDiffConfig{Variables: []api.ReleaseDiffKey{}, Secrets: []api.ReleaseDiffKey{}},
 		Dependencies: api.ReleaseDiffDependencies{Added: []api.ReleaseDiffPackage{}, Removed: []api.ReleaseDiffPackage{}, Changed: []api.ReleaseDiffPackage{}},
 	}
 	out.Code.ToCommit = in.To.CommitSHA
 	out.Database.ToReleaseCommand = strings.Join(in.To.ReleaseCommand, " ")
+	out.Database.ToRun = in.ToReleaseRun
+	if in.Retained != nil {
+		return compareRetained(out, in)
+	}
+	out.Bindings = ComparePostgresInputs(in.FromRuntimeConfig, in.ToRuntimeConfig, in.FromMigration, in.ToMigration)
 	if in.From == nil {
+		if in.Baseline.Recorded() {
+			cutover := "it took traffic"
+			priorCount := len(in.Baseline.ServingBefore)
+			if activation := in.Baseline.ProjectActivation; activation != nil {
+				cutover = "project activation"
+				if activation.PreviousDeploymentID != "" {
+					priorCount = 1
+				}
+			}
+			switch priorCount {
+			case 0:
+				out.Summary = "no release was serving before " + cutover
+			case 1:
+				out.Summary = "the recorded baseline release is no longer available"
+			default:
+				out.Summary = "multiple releases were serving before " + cutover
+			}
+			out.Config.Note, out.Dependencies.Note = out.Summary, out.Summary
+			return out
+		}
 		out.Code.Changed = true
 		out.Config.Note = "this is the app's first release"
 		out.Dependencies.Note = "this is the app's first release"
@@ -52,20 +91,15 @@ func Compare(in Inputs) api.ReleaseDiff {
 	from := side(*in.From)
 	out.From = &from
 	out.Code = code(*in.From, in.To)
-	out.Config = config(in.FromConfig, in.ToConfig, in.ConfigNote)
+	out.Config = config(in)
 	out.Dependencies = dependencies(in)
 	out.Runtime = RuntimeChanges(*in.From, in.To)
-	out.Database = api.ReleaseDiffDatabase{
-		FromReleaseCommand: strings.Join(in.From.ReleaseCommand, " "), ToReleaseCommand: out.Database.ToReleaseCommand,
-	}
+	out.Database.FromReleaseCommand = strings.Join(in.From.ReleaseCommand, " ")
+	out.Database.FromRun = in.FromReleaseRun
 	out.Database.Changed = out.Database.FromReleaseCommand != out.Database.ToReleaseCommand
 	out.Summary = Summary(out)
 	if clause := unknownRuntimeClause(*in.From, in.To); clause != "" {
-		if out.Summary == "no changes found" {
-			out.Summary = "no changes found; " + clause
-		} else {
-			out.Summary += "; " + clause
-		}
+		out.Summary += "; " + clause
 	}
 	return out
 }
@@ -179,10 +213,19 @@ func ConfigAt(revisions []state.ConfigRevision, t time.Time) (*state.ConfigRevis
 	return best, best != nil
 }
 
-func config(from, to *state.ConfigRevision, note string) api.ReleaseDiffConfig {
-	out := api.ReleaseDiffConfig{Variables: []api.ReleaseDiffKey{}, Secrets: []api.ReleaseDiffKey{}}
+func config(in Inputs) api.ReleaseDiffConfig {
+	out := api.ReleaseDiffConfig{
+		FromEvidence: in.FromConfigEvidence, ToEvidence: in.ToConfigEvidence, Note: in.ConfigNote,
+		Variables: []api.ReleaseDiffKey{}, Secrets: []api.ReleaseDiffKey{},
+	}
+	if from, to := in.FromRuntimeConfig, in.ToRuntimeConfig; from != nil && to != nil {
+		out.Known = true
+		out.Variables = runtimeConfigChanges(from.Variables, to.Variables)
+		out.Secrets = runtimeConfigChanges(from.Secrets, to.Secrets)
+		return out
+	}
+	from, to := in.FromConfig, in.ToConfig
 	if from == nil || to == nil {
-		out.Note = note
 		if out.Note == "" {
 			out.Note = "the config history no longer reaches one of these releases"
 		}
@@ -192,6 +235,15 @@ func config(from, to *state.ConfigRevision, note string) api.ReleaseDiffConfig {
 	out.Variables = keyChanges(from.Variables, to.Variables, func(a, b string) bool { return a == b })
 	out.Secrets = keyChanges(from.Secrets, to.Secrets, func(a, b state.ConfigSecretFingerprint) bool { return a == b })
 	return out
+}
+
+func runtimeConfigChanges(from, to map[string]state.DeploymentRuntimeConfigEntry) []api.ReleaseDiffKey {
+	changes := keyChanges(from, to, func(a, b state.DeploymentRuntimeConfigEntry) bool { return a == b })
+	for i := range changes {
+		key := changes[i].Key
+		changes[i].FromOrigin, changes[i].ToOrigin = from[key].Origin, to[key].Origin
+	}
+	return changes
 }
 
 // keyChanges lists keys added, removed or changed, by key; values never
@@ -332,13 +384,77 @@ func Summary(d api.ReleaseDiff) string {
 	if n := len(d.Runtime); n > 0 {
 		parts = append(parts, plural(n, "runtime setting"))
 	}
+	if contract := d.APIContract; contract != nil {
+		if contract.BreakingCount > 0 {
+			parts = append(parts, plural(contract.BreakingCount, "breaking API change"))
+		}
+		if contract.AdditionCount > 0 {
+			parts = append(parts, plural(contract.AdditionCount, "compatible API addition"))
+		}
+	}
+	if policy := d.RoutePolicy; policy != nil && policy.ChangeCount > 0 {
+		parts = append(parts, plural(policy.ChangeCount, "gateway policy change"))
+	}
+	if flags := d.FeatureFlags; flags != nil {
+		if flags.ChangeCount > 0 {
+			parts = append(parts, plural(flags.ChangeCount, "feature flag change"))
+		}
+		if flags.EnvironmentSettingsChanged {
+			parts = append(parts, "feature flag environment settings changed")
+		}
+	}
+	if d.Bindings != nil {
+		changed := 0
+		for _, bindings := range []api.ReleaseDiffPostgresBindings{d.Bindings.Runtime, d.Bindings.Migration} {
+			for _, item := range bindings.Items {
+				switch item.Change {
+				case api.ReleaseDiffAdded, api.ReleaseDiffRemoved, api.ReleaseDiffChanged:
+					changed++
+				}
+			}
+		}
+		if changed > 0 {
+			parts = append(parts, plural(changed, "database binding"))
+		}
+	}
 	if d.Database.Changed {
 		parts = append(parts, "release command changed")
 	}
-	if len(parts) == 0 {
+	if run := d.Database.ToRun; run != nil {
+		switch run.Status {
+		case api.ReleaseDiffRunFailed:
+			parts = append(parts, "release task failed")
+		case api.ReleaseDiffRunTimedOut:
+			parts = append(parts, "release task timed out")
+		}
+	}
+	var unknown []string
+	if !d.Config.Known {
+		unknown = append(unknown, "configuration")
+	}
+	if !d.Dependencies.Known {
+		unknown = append(unknown, "packages")
+	}
+	if d.APIContract != nil && d.APIContract.Status != api.ReleaseDiffContractComplete {
+		unknown = append(unknown, "API contract coverage")
+	}
+	if d.RoutePolicy != nil && d.RoutePolicy.Status != api.ReleaseDiffRoutePolicyComplete {
+		unknown = append(unknown, "gateway policy coverage")
+	}
+	if d.FeatureFlags != nil && d.FeatureFlags.Status != api.ReleaseDiffFeatureFlagsComplete {
+		unknown = append(unknown, "feature flag coverage")
+	}
+	if len(unknown) == 0 && len(parts) == 0 {
 		return "no changes found"
 	}
-	return strings.Join(parts, ", ")
+	summary := strings.Join(parts, ", ")
+	if summary == "" {
+		summary = "no changes found in available evidence"
+	}
+	if len(unknown) > 0 {
+		summary += " (" + strings.Join(unknown, " and ") + " unknown)"
+	}
+	return summary
 }
 
 func plural(n int, noun string) string {

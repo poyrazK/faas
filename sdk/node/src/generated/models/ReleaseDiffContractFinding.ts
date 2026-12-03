@@ -1,0 +1,21 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+export type ReleaseDiffContractFinding = {
+  /**
+   * Machine-readable compatibility change or evidence gap.
+   */
+  kind: string;
+  path?: string;
+  method?: string;
+  response_status?: string;
+  /**
+   * JSON pointer into a request or dotted path into a response schema.
+   */
+  location?: string;
+  side?: 'baseline' | 'target';
+  before?: (string | boolean);
+  after?: (string | boolean);
+};
+

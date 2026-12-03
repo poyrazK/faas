@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -204,11 +205,14 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, rollbackDuringTrafficSplitProblem(app.Slug, split))
 		return
 	}
-	sw, problem := s.databaseSwitchFor(ctx, r, acct, app, plan, req.AcknowledgeReleases)
+	restore, problem := s.planRollbackDatabaseRestore(ctx, acct, app, plan, req.AcknowledgeReleases)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
+	sw := restore.intent
+	sw.RequestedBy = releaseApprovalActorLabel(r, acct)
+	sw.CreatedAt = time.Now().UTC()
 	created, err := switches.CreateDatabaseSwitch(ctx, sw)
 	if errors.Is(err, state.ErrConflict) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeDatabaseSwitchInProgress, "Database switch in progress",
@@ -232,31 +236,36 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 	writeJSON(w, http.StatusAccepted, response)
 }
 
-// databaseSwitchFor builds the switch for a checked rollback plan: one
-// migratable managed database, restored to before the earliest crossed
-// release.
-func (s *server) databaseSwitchFor(ctx context.Context, r *http.Request, acct state.Account, app state.App, plan rollbackPlan, acknowledged bool) (state.DatabaseSwitch, *api.Problem) {
+type rollbackDatabaseRestore struct {
+	intent     state.DatabaseSwitch
+	sourceName string
+	runs       []state.ReleaseRun
+}
+
+// planRollbackDatabaseRestore checks and describes the copy a rollback needs.
+// The caller records the switch if it is starting a rollback.
+func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Account, app state.App, plan rollbackPlan, acknowledged bool) (rollbackDatabaseRestore, *api.Problem) {
 	runs, err := release.SwitchRuns(ctx, s.store, app.ID, plan.target, plan.crossed)
 	if err != nil {
-		return state.DatabaseSwitch{}, customerCapacityProblem(s.log, "list releases a database switch undoes", "Rollback temporarily unavailable",
+		return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "list releases a database switch undoes", "Rollback temporarily unavailable",
 			"Gregale could not list the release commands this rollback would undo.", "Retry the request in a moment.", err)
 	}
 	if len(runs) == 0 {
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable(
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable(
 			"Neither this rollback nor the release that replaced its target ran a release command, so there is nothing to restore.", "Roll back without restore_databases.")
 	}
 	databases, err := s.releaseMigrationDatabases(ctx, acct, app, plan.target.Scope)
 	if err != nil {
-		return state.DatabaseSwitch{}, customerCapacityProblem(s.log, "list release migration databases", "Rollback temporarily unavailable",
+		return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "list release migration databases", "Rollback temporarily unavailable",
 			"Gregale could not list the databases the release commands migrate.", "Retry the request in a moment.", err)
 	}
 	switch {
 	case len(databases) == 0:
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable(
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable(
 			"No managed PostgreSQL database receives this scope's migration binding, so Gregale cannot restore what the release commands changed.",
 			"Restore your database yourself, then roll back with acknowledge_releases.")
 	case len(databases) > 1:
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable(
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable(
 			fmt.Sprintf("The release commands can migrate %d managed databases; a switch restores one.", len(databases)),
 			"Restore each database with gregale postgres restore, then roll back with acknowledge_releases.")
 	}
@@ -265,23 +274,26 @@ func (s *server) databaseSwitchFor(ctx context.Context, r *http.Request, acct st
 	// see and acknowledge it like a crossed one, or the CLI would restore
 	// the database without its confirmation prompt.
 	if !acknowledged && len(runs) > len(plan.crossed) {
-		return state.DatabaseSwitch{}, release.CrossingProblem(plan.target, runs, databases)
+		return rollbackDatabaseRestore{}, release.CrossingProblem(plan.target, runs, databases)
+	}
+	if problem := s.checkRecordedMigrationDatabases(ctx, databases[0], runs); problem != nil {
+		return rollbackDatabaseRestore{}, problem
 	}
 	source, err := s.managedPostgres.Get(ctx, acct.ID, databases[0].ID)
 	if err != nil {
 		s.log.WarnContext(ctx, "database switch: read source database", "app", app.ID, "database", databases[0].ID, "err", err)
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable("The database the release commands migrate cannot be read.", "")
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("The database the release commands migrate cannot be read.", "")
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok || limits.DatabasesMax == 0 || !managedPostgresPlanAllows(limits, source.Spec) {
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable("The account's plan does not allow restoring this database.", "Upgrade the plan, or restore it another way.")
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("The account's plan does not allow restoring this database.", "Upgrade the plan, or restore it another way.")
 	}
 	if problem := s.databaseSwitchRoom(ctx, acct); problem != nil {
-		return state.DatabaseSwitch{}, problem
+		return rollbackDatabaseRestore{}, problem
 	}
 	point, name := release.SwitchRestore(runs, databases[0])
 	if window := time.Duration(source.Spec.RestoreWindowSeconds) * time.Second; window > 0 && time.Since(point) > window {
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable(
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable(
 			fmt.Sprintf("The restore point %s is outside %s's %s restore window.", point.Format(time.RFC3339), source.Name, window),
 			"Roll back with acknowledge_releases and repair the database by hand.")
 	}
@@ -291,9 +303,55 @@ func (s *server) databaseSwitchFor(ctx context.Context, r *http.Request, acct st
 			undone = append(undone, run.DeploymentID)
 		}
 	}
-	return state.DatabaseSwitch{AccountID: acct.ID, AppID: app.ID, Scope: plan.target.Scope, FromDeploymentID: plan.current.ID,
+	intent := state.DatabaseSwitch{AccountID: acct.ID, AppID: app.ID, Scope: plan.target.Scope, FromDeploymentID: plan.current.ID,
 		TargetDeploymentID: plan.target.ID, UndoneDeploymentIDs: undone, SourceDatabaseID: source.ID, TargetName: name,
-		RestorePoint: point, RequestedBy: releaseApprovalActorLabel(r, acct), CreatedAt: time.Now().UTC()}, nil
+		RestorePoint: point}
+	return rollbackDatabaseRestore{intent: intent, sourceName: source.Name, runs: runs}, nil
+}
+
+// Only historical task inputs can prove which database a migration received.
+// The current binding still supplies the source when older evidence is absent.
+func (s *server) checkRecordedMigrationDatabases(ctx context.Context, source state.ReleaseDatabase, runs []state.ReleaseRun) *api.Problem {
+	store, ok := s.store.(state.ReleaseTaskPostgresStore)
+	if !ok {
+		return nil
+	}
+	sourceID, _ := uuid.Parse(source.ID)
+	for _, run := range runs {
+		bindings, err := store.ReleaseTaskPostgresBindings(ctx, run.DeploymentID)
+		if errors.Is(err, state.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return customerCapacityProblem(s.log, "read historical migration binding", "Rollback temporarily unavailable",
+				"Gregale could not read the database supplied to a historical release task.", "Retry the request in a moment.", err)
+		}
+		if bindings == nil {
+			continue
+		}
+		releaseRef := run.DeploymentID
+		if revision := renderRevision(run.Revision); revision != "" {
+			releaseRef = revision
+		}
+		if len(bindings) == 0 {
+			return api.NewProblem(http.StatusConflict, "migration_database_changed", "Migration database differs from restore source",
+				fmt.Sprintf("%s ran without a managed PostgreSQL migration binding. The current restore source is %s.", releaseRef, source.Name))
+		}
+		for _, key := range slices.Sorted(maps.Keys(bindings)) {
+			binding := bindings[key]
+			if sourceID != uuid.Nil && sourceID.String() == binding.DatabaseID {
+				continue
+			}
+			name := binding.DatabaseName
+			if name == "" {
+				name = binding.DatabaseID
+			}
+			return api.NewProblem(http.StatusConflict, "migration_database_changed", "Migration database differs from restore source",
+				fmt.Sprintf("%s received %s through %s. The current restore source is %s.", releaseRef, name, key, source.Name)).
+				WithHint("Review the recorded binding in the release diff before choosing a database to restore.")
+		}
+	}
+	return nil
 }
 
 // databaseSwitchRoom refuses a switch whose restored copy would not fit

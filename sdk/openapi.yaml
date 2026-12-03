@@ -8014,6 +8014,90 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/DebuggerRegressionUnavailable'}
+  /v1/apps/{slug}/release-performance-snapshots:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listAppReleasePerformanceSnapshots
+      summary: List saved comparisons for a release.
+      description: The default view lists saved snapshots newest first. Select rollout_stages for recorded stages in start order, including capture status and links to saved snapshots.
+      x-since: 2026-12
+      parameters:
+        - name: deployment_id
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: before
+          in: query
+          description: next_before from the previous page of this release’s snapshots.
+          schema: {type: string, format: uuid}
+        - name: view
+          in: query
+          description: Select recorded canary stages and promotions in start order. Omit to list saved snapshots.
+          schema: {type: string, enum: [rollout_stages]}
+        - name: after
+          in: query
+          description: The previous page's next_after in the rollout_stages view.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Snapshot summaries or recorded canary stages and promotions, according to the selected view.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleasePerformanceSnapshotList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [apps]
+      operationId: saveAppReleasePerformanceSnapshot
+      summary: Save an observed release comparison to history.
+      description: Supply the comparison response and any trace comparison responses with their snapshot proofs intact. Identical evidence returns the existing snapshot.
+      x-since: 2026-12
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveReleasePerformanceSnapshotRequest'}
+      responses:
+        '200':
+          description: An identical snapshot already exists.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleasePerformanceSnapshot'}
+        '201':
+          description: Performance snapshot saved.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleasePerformanceSnapshot'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/apps/{slug}/release-performance-snapshots/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [apps]
+      operationId: getAppReleasePerformanceSnapshot
+      summary: Read an immutable release performance snapshot.
+      description: The recorded results remain available after live request telemetry expires. Evidence expiry fields use the current plan’s request retention.
+      x-since: 2026-12
+      responses:
+        '200':
+          description: Recorded comparison and opening trace breakdowns.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleasePerformanceSnapshot'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /v1/apps/{slug}/deployment-aliases:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -9171,6 +9255,42 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/database-switches/rollback-preview:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: previewRollbackDatabaseRestore
+      summary: Preview a managed database restore for an exact rollback pair.
+      description: Read-only check of the database, restore point, and release tasks the copy would roll back past. Starting the rollback rechecks conditions.
+      parameters:
+        - name: expected_current_deployment_id
+          in: query
+          required: true
+          schema: {type: string}
+          description: The deployment ID or revision expected to serve all traffic.
+        - name: target_deployment_id
+          in: query
+          required: true
+          schema: {type: string}
+          description: The deployment ID or revision the rollback would restore.
+      responses:
+        '200':
+          description: The proposed restore for the current pair.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RollbackDatabaseRestorePreview'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The serving pair changed or a rollback or restore condition blocks the preview.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/database-switches:
@@ -12072,7 +12192,12 @@ paths:
       - name: against
         in: query
         required: false
-        description: The release to compare with; defaults to the release of the same scope that served before this one.
+        description: Choose an exact baseline release of this app. The default uses the earliest recorded serving baseline when available.
+        schema: {type: string, format: uuid}
+      - name: activation
+        in: query
+        required: false
+        description: Select a committed project activation by receipt ID or project release ID. This selection is exclusive with against.
         schema: {type: string, format: uuid}
     get:
       tags: [deployments]
@@ -12089,6 +12214,33 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/deployments/{id}/diff/activations:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+      - name: after
+        in: query
+        description: Opaque next-page cursor returned by the previous page.
+        schema: {type: string}
+      - name: limit
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    get:
+      tags: [deployments]
+      operationId: listReleaseDiffActivations
+      summary: List recorded project activations for a deployment.
+      description: Returns committed graph switches, newest first. Receipts survive graph expiration and identify unavailable baselines.
+      responses:
+        '200':
+          description: The activation history page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseDiffActivationPage'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+
   /v1/deployments/{id}/timeline:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -42605,7 +42757,7 @@ components:
           type: boolean
           description: "Also restore the managed PostgreSQL database the crossed release commands migrated to just before the earliest of them, and switch the app to that copy. Requires acknowledge_releases and the postgres:manage scope; cannot be combined with expected_current_deployment_id. The response carries database_switch; the code rollback happens inside it while the app is fenced."
     RollbackCrossedRelease:
-      description: "A release command that ran after a rollback target last served. A rollback does not undo it."
+      description: "A release command included in rollback impact. Code-only rollback leaves its database changes in place. A managed database restore can roll back past it."
       type: object
       required: [deployment_id, status, started_at]
       properties:
@@ -55239,6 +55391,20 @@ components:
         parked: {type: integer, minimum: 0}
         pending: {type: integer, minimum: 0}
         blocked: {type: integer, minimum: 0}
+    RollbackDatabaseRestorePreview:
+      description: "Read-only restore plan for an exact rollback pair. Writes after the restore point remain in the original database."
+      type: object
+      required: [current_deployment_id, target_deployment_id, source_database, target_name, restore_point, undone_releases]
+      properties:
+        current_deployment_id: {type: string, format: uuid}
+        target_deployment_id: {type: string, format: uuid}
+        source_database: {$ref: '#/components/schemas/ReleaseDatabaseRef'}
+        target_name: {type: string, description: "Suggested name for the restored copy."}
+        restore_point: {type: string, format: date-time, description: "UTC point in time used for the copy."}
+        undone_releases:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/RollbackCrossedRelease'}
     DatabaseSwitchList:
       description: "A page of an app's database switches, newest first."
       type: object
@@ -55366,12 +55532,263 @@ components:
         app: {type: string}
         from: {$ref: '#/components/schemas/ReleaseDiffSide'}
         to: {$ref: '#/components/schemas/ReleaseDiffSide'}
+        baseline: {$ref: '#/components/schemas/ReleaseDiffBaseline'}
+        retained_baseline: {$ref: '#/components/schemas/ReleaseDiffRetainedBaseline'}
         summary: {type: string, description: "One line, such as \"new code, 2 config keys, 5 packages\"."}
         code: {$ref: '#/components/schemas/ReleaseDiffCode'}
         config: {$ref: '#/components/schemas/ReleaseDiffConfig'}
         dependencies: {$ref: '#/components/schemas/ReleaseDiffDependencies'}
         runtime: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffField'}}
         database: {$ref: '#/components/schemas/ReleaseDiffDatabase'}
+        bindings: {$ref: '#/components/schemas/ReleaseDiffBindings'}
+        api_contract: {$ref: '#/components/schemas/ReleaseDiffAPIContract'}
+        route_policy: {$ref: '#/components/schemas/ReleaseDiffRoutePolicy'}
+        feature_flags: {$ref: '#/components/schemas/ReleaseDiffFeatureFlags'}
+    ReleaseDiffRetainedBaseline:
+      type: object
+      description: Evidence available from an activation receipt after its baseline deployment has been pruned.
+      required: [release, runtime_fields, unavailable_sections]
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseDiffSide'}
+        runtime_fields:
+          type: array
+          description: Runtime fields covered by this comparison, including fields that are unchanged.
+          items: {type: string}
+        unavailable_sections:
+          type: array
+          description: Diff sections for which evidence could not be compared.
+          items: {type: string}
+    ReleaseDiffFeatureFlags:
+      type: object
+      description: Redacted changes to the published flag bundles pinned at first traffic for the selected deployments.
+      required: [status, baseline, target, changes, change_count]
+      properties:
+        status: {type: string, enum: [complete, unavailable]}
+        baseline: {$ref: '#/components/schemas/ReleaseDiffFeatureFlagEvidence'}
+        target: {$ref: '#/components/schemas/ReleaseDiffFeatureFlagEvidence'}
+        changes:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ReleaseDiffFeatureFlagChange'}
+        change_count: {type: integer, minimum: 0}
+        environment_settings_changed: {type: boolean}
+        truncated: {type: boolean}
+    ReleaseDiffFeatureFlagEvidence:
+      type: object
+      properties:
+        version: {type: integer, format: int64, minimum: 0, description: Version pinned at first traffic. Zero records a known empty bundle.}
+        captured_at: {type: string, format: date-time}
+    ReleaseDiffFeatureFlagChange:
+      type: object
+      required: [key, change]
+      properties:
+        key: {type: string}
+        change: {type: string, enum: [added, removed, changed]}
+        changed_fields: {type: array, items: {type: string}}
+        before: {$ref: '#/components/schemas/ReleaseDiffFeatureFlag'}
+        after: {$ref: '#/components/schemas/ReleaseDiffFeatureFlag'}
+        rollouts: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffFlagRollout'}}
+    ReleaseDiffFeatureFlag:
+      type: object
+      required: [type, enabled, killed]
+      properties:
+        type: {type: string, enum: [boolean, variant]}
+        enabled: {type: boolean}
+        killed: {type: boolean}
+        boolean_default: {type: boolean}
+    ReleaseDiffFlagRollout:
+      type: object
+      description: Configured percentages for a retained rule. Positions are one-based in each release.
+      required: [baseline_rule, target_rule, baseline_basis_points, target_basis_points]
+      properties:
+        baseline_rule: {type: integer, minimum: 1}
+        target_rule: {type: integer, minimum: 1}
+        baseline_basis_points: {type: integer, minimum: 0, maximum: 10000}
+        target_basis_points: {type: integer, minimum: 0, maximum: 10000}
+    ReleaseDiffRoutePolicy:
+      type: object
+      description: A redacted comparison of the app-owned gateway rules captured for the selected deployments.
+      required: [status, baseline, target, changes, change_count, unknown_count]
+      properties:
+        status: {type: string, enum: [complete, partial, unavailable]}
+        baseline: {$ref: '#/components/schemas/ReleaseDiffRoutePolicyEvidence'}
+        target: {$ref: '#/components/schemas/ReleaseDiffRoutePolicyEvidence'}
+        changes:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ReleaseDiffRoutePolicyChange'}
+        change_count: {type: integer, minimum: 0, description: Total changed rules including omitted entries.}
+        unknown_count: {type: integer, minimum: 0, description: Rules whose settings could only be partially compared.}
+        truncated: {type: boolean, description: Only the first 100 rule changes are included.}
+    ReleaseDiffRoutePolicyEvidence:
+      type: object
+      properties:
+        captured_at: {type: string, format: date-time, description: Capture time when a usable deployment snapshot is available.}
+    ReleaseDiffRoutePolicyChange:
+      type: object
+      required: [rule_id, change]
+      properties:
+        rule_id: {type: string}
+        change: {type: string, enum: [added, removed, changed]}
+        changed_fields: {type: array, items: {type: string}}
+        before: {$ref: '#/components/schemas/ReleaseDiffRouteRule'}
+        after: {$ref: '#/components/schemas/ReleaseDiffRouteRule'}
+    ReleaseDiffRouteRule:
+      type: object
+      description: Rule metadata and the captured numeric rate for throttle rules. Hostnames, header conditions, and raw actions are excluded.
+      required: [kind, host_scoped, header_condition_count, priority, enabled]
+      properties:
+        kind: {type: string}
+        match_path: {type: string}
+        match_methods: {type: array, items: {type: string}}
+        host_scoped: {type: boolean}
+        header_condition_count: {type: integer, minimum: 0}
+        priority: {type: integer}
+        enabled: {type: boolean}
+        validation_mode: {type: string, enum: [observe, warn, block]}
+        requests_per_second: {type: number, exclusiveMinimum: 0}
+    ReleaseDiffAPIContract:
+      type: object
+      description: Declared HTTP contract changes for the exact selected deployment pair.
+      required: [status, request_status, baseline, target, breaking, additions, unknowns, breaking_count, addition_count, unknown_count]
+      properties:
+        status: {type: string, enum: [complete, partial, unavailable]}
+        request_status: {type: string, enum: [complete, partial, unavailable]}
+        baseline: {$ref: '#/components/schemas/ReleaseDiffContractEvidence'}
+        target: {$ref: '#/components/schemas/ReleaseDiffContractEvidence'}
+        breaking: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffContractFinding'}}
+        additions: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffContractFinding'}}
+        unknowns: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffContractFinding'}}
+        breaking_count: {type: integer, minimum: 0}
+        addition_count: {type: integer, minimum: 0}
+        unknown_count: {type: integer, minimum: 0}
+        truncated: {type: boolean, description: At least one list shows only its first 100 findings. Counts include the findings omitted from these lists.}
+    ReleaseDiffContractEvidence:
+      type: object
+      required: [source]
+      properties:
+        source: {type: string, enum: [deployment_document, deployment_snapshot, unavailable]}
+        document_source: {type: string, enum: [cold_boot, manual_upload]}
+        captured_at: {type: string, format: date-time}
+    ReleaseDiffContractFinding:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, description: Machine-readable compatibility change or evidence gap.}
+        path: {type: string}
+        method: {type: string}
+        response_status: {type: string}
+        location: {type: string, description: JSON pointer into a request or dotted path into a response schema.}
+        side: {type: string, enum: [baseline, target]}
+        before:
+          oneOf:
+            - type: string
+            - type: boolean
+        after:
+          oneOf:
+            - type: string
+            - type: boolean
+    ReleaseDiffBindings:
+      description: Managed PostgreSQL bindings delivered to the primary workload and the migration task.
+      type: object
+      required: [runtime, migration]
+      properties:
+        runtime: {$ref: '#/components/schemas/ReleaseDiffPostgresBindings'}
+        migration: {$ref: '#/components/schemas/ReleaseDiffPostgresBindings'}
+    ReleaseDiffPostgresBindings:
+      description: Evidence and changes for one kind of managed PostgreSQL binding. Unknown sides are identified separately.
+      type: object
+      required: [from_known, to_known, items]
+      properties:
+        from_known: {type: boolean}
+        to_known: {type: boolean}
+        items: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffPostgresChange'}}
+    ReleaseDiffPostgresChange:
+      description: Comparison of one environment key, including available historical bindings.
+      type: object
+      required: [key, change]
+      properties:
+        key: {type: string}
+        change:
+          type: string
+          enum: [added, removed, changed, unchanged, unknown]
+        from: {$ref: '#/components/schemas/ReleaseDiffPostgresRef'}
+        to: {$ref: '#/components/schemas/ReleaseDiffPostgresRef'}
+        database_changed: {type: boolean}
+        access_changed: {type: boolean}
+        credential_change:
+          type: string
+          enum: [rotated, replaced]
+    ReleaseDiffPostgresRef:
+      description: Public metadata of a delivered PostgreSQL binding.
+      type: object
+      required: [database_id, access]
+      properties:
+        database_id: {type: string, format: uuid}
+        database_name: {type: string}
+        access: {type: string}
+    ReleaseDiffActivationPage:
+      type: object
+      required: [target, items]
+      properties:
+        target: {$ref: '#/components/schemas/ReleaseDiffActivationSide'}
+        items: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffActivationItem'}}
+        next_after: {type: string, description: Cursor for the next page when more receipts exist.}
+    ReleaseDiffActivationSide:
+      type: object
+      required: [deployment_id]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        revision: {type: integer, minimum: 1}
+    ReleaseDiffActivationItem:
+      type: object
+      required: [activation, recorded_at, baseline_status, reactivation]
+      properties:
+        activation: {$ref: '#/components/schemas/ReleaseDiffProjectActivation'}
+        recorded_at: {type: string, format: date-time}
+        baseline_status:
+          type: string
+          enum: [available, unavailable, none, split]
+        baseline: {$ref: '#/components/schemas/ReleaseDiffActivationSide'}
+        baseline_retained: {type: boolean, description: A partial comparison can be reopened using retained baseline evidence.}
+        serving_before:
+          type: array
+          items: {$ref: '#/components/schemas/ReleaseDiffServingRelease'}
+        reactivation: {type: boolean, description: The deployment had served before based on recorded routing evidence.}
+    ReleaseDiffBaseline:
+      description: "How the baseline was chosen. A recorded split can require an explicit baseline selection."
+      type: object
+      required: [source]
+      properties:
+        source:
+          type: string
+          enum: [explicit_pair, recorded_at_first_traffic, recorded_at_project_activation, inferred_from_history]
+        recorded_at: {type: string, format: date-time}
+        serving_before:
+          type: array
+          description: "Releases and their weights before the target first received traffic."
+          items: {$ref: '#/components/schemas/ReleaseDiffServingRelease'}
+        project_activation: {$ref: '#/components/schemas/ReleaseDiffProjectActivation'}
+    ReleaseDiffProjectActivation:
+      type: object
+      description: A committed switch of the default project release graph for the target workload.
+      required: [id, release_id, environment]
+      properties:
+        id: {type: string, format: uuid}
+        release_id: {type: string, format: uuid}
+        environment: {type: string}
+        previous_release_id: {type: string, format: uuid}
+        previous_deployment_id: {type: string, format: uuid}
+        previous_activation_id: {type: string, format: uuid}
+    ReleaseDiffServingRelease:
+      description: "A release that held traffic before the target first received it."
+      type: object
+      required: [deployment_id, revision, scope, traffic_percent]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        revision: {type: integer, minimum: 0}
+        scope: {type: string}
+        traffic_percent: {type: integer, minimum: 1, maximum: 100}
     ReleaseDiffSide:
       description: "One of the two compared releases."
       type: object
@@ -55402,13 +55819,29 @@ components:
       properties:
         key: {type: string}
         change: {type: string, enum: [added, removed, changed]}
+        from_origin: {$ref: '#/components/schemas/ReleaseDiffConfigOrigin'}
+        to_origin: {$ref: '#/components/schemas/ReleaseDiffConfigOrigin'}
+    ReleaseDiffConfigOrigin:
+      description: "Where the effective configuration key was supplied."
+      type: string
+      enum: [app, project_environment]
+    ReleaseDiffConfigEvidence:
+      description: "The evidence used for one side of the configuration comparison."
+      type: object
+      required: [source, scope]
+      properties:
+        source: {type: string, enum: [recorded_at_startup, inferred_from_history, unavailable]}
+        scope: {type: string}
+        observed_at: {type: string, format: date-time}
     ReleaseDiffConfig:
-      description: "How the configuration each release started with differs, by key."
+      description: "How the effective startup configuration differs by key, or how the retained app configuration revisions differ."
       type: object
       required: [known, variables, secrets]
       properties:
-        known: {type: boolean, description: "False when the retained config history no longer reaches one of the releases."}
+        known: {type: boolean, description: "False when the releases lack comparable configuration evidence."}
         note: {type: string}
+        from_evidence: {$ref: '#/components/schemas/ReleaseDiffConfigEvidence'}
+        to_evidence: {$ref: '#/components/schemas/ReleaseDiffConfigEvidence'}
         variables: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffKey'}}
         secrets: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffKey'}}
     ReleaseDiffPackage:
@@ -55438,14 +55871,28 @@ components:
         field: {type: string, enum: [kind, handler, runtime_base, port, entrypoint, command, min_instances, healthcheck, liveness_probe, readiness_probe, sidecars, workflows, env_override_keys]}
         from: {type: string}
         to: {type: string}
+    ReleaseDiffDatabaseRun:
+      description: "Evidence about one release command task, independent of its command text."
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [not_configured, pending, not_run, unavailable, queued, restoring, running, succeeded, failed, timed_out, cancelled]
+          description: "Pending means a declared command is waiting for task admission. Not run means the deployment ended before task admission. Unavailable means the task outcome could not be established."
+        task_id: {type: string, format: uuid, description: "The release task ID when a task was recorded."}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
     ReleaseDiffDatabase:
-      description: "How the releases' release commands, which run database migrations, differ."
+      description: "The releases' command comparison and outcome evidence for the commands that normally run database migrations."
       type: object
       required: [changed]
       properties:
-        changed: {type: boolean}
+        changed: {type: boolean, description: "Whether the release command text changed."}
         from_release_command: {type: string}
         to_release_command: {type: string}
+        from_run: {$ref: '#/components/schemas/ReleaseDiffDatabaseRun'}
+        to_run: {$ref: '#/components/schemas/ReleaseDiffDatabaseRun'}
     ReleaseGateResult:
       description: "One judged release gate in a rollout decision. Aggregates only: no routes, messages or metric labels."
       type: object
@@ -61459,6 +61906,240 @@ components:
       properties:
         regression: {$ref: '#/components/schemas/DebugRegressionItem'}
         review: {$ref: '#/components/schemas/DebugRegressionReview'}
+    DebugCompareResponse:
+      type: object
+      description: "POST response from /v1/apps/{slug}/debug/compare."
+      required: [source, mirror, routes]
+      properties:
+        app_id: {type: string, format: uuid, description: "App identity; present on servers supporting comparison-window metadata."}
+        since: {type: string, description: "Effective lookback after the current retention cutoff; native default is 1h."}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        retention_clamped: {type: boolean, description: "Whether the requested start was moved to the current plan-retention cutoff."}
+        server_error_min_requests:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Minimum represented requests per release on a route for a qualified 5xx rate change.
+        slow_request_threshold_ms:
+          type: integer
+          minimum: 1
+          maximum: 86400001
+          description: Inclusive recorded latency cutoff in milliseconds for slow-request counts on both sides.
+        route_filter: {type: string, description: "Applied exact route filter; omitted for all routes."}
+        source: {type: string, format: uuid}
+        mirror: {type: string, format: uuid}
+        before_after: {$ref: '#/components/schemas/DebugCompareBeforeAfter'}
+        rollout_stage: {$ref: '#/components/schemas/DebugCompareRolloutStageResult'}
+        trace_breakdown: {$ref: '#/components/schemas/DebugCompareTraceBreakdown'}
+        snapshot_proof:
+          type: string
+          description: Verification proof for saving this exact response to release history.
+        routes:
+          type: array
+          items: {$ref: '#/components/schemas/DebugCompareRouteStats'}
+    SaveReleasePerformanceSnapshotRequest:
+      type: object
+      required: [comparison]
+      properties:
+        comparison: {$ref: '#/components/schemas/DebugCompareResponse'}
+        trace_comparisons:
+          type: array
+          items: {$ref: '#/components/schemas/DebugCompareResponse'}
+    ReleasePerformanceCaptureSource:
+      type: string
+      enum: [manual, automatic_handoff, automatic_rollout_stage, automatic_promotion]
+    ReleasePerformanceEvidenceStatus:
+      type: string
+      enum: [available, insufficient_evidence, no_complete_minutes]
+    ReleasePerformanceCaptureStatus:
+      type: object
+      description: Automatic capture state for a verified full traffic handoff.
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [waiting_for_telemetry, pending_capture, captured, telemetry_expired, unavailable]
+        handoff_at: {type: string, format: date-time}
+        ready_at: {type: string, format: date-time, description: Earliest capture time after the target window settles.}
+        snapshot_id: {type: string, format: uuid, description: Saved snapshot ID when captured.}
+        evidence_status: {$ref: '#/components/schemas/ReleasePerformanceEvidenceStatus'}
+    ReleasePerformanceRolloutStageCapture:
+      type: object
+      required: [stage, baseline_deployment_id, status]
+      properties:
+        stage: {$ref: '#/components/schemas/DebugCompareRolloutStage'}
+        baseline_deployment_id: {type: string, format: uuid}
+        status:
+          type: string
+          enum: [in_progress, waiting_for_telemetry, pending_capture, captured, telemetry_expired, unavailable]
+        ready_at: {type: string, format: date-time, description: Earliest capture time for a closed stage.}
+        snapshot_id: {type: string, format: uuid}
+        evidence_status: {$ref: '#/components/schemas/ReleasePerformanceEvidenceStatus'}
+    ReleasePerformancePromotion:
+      type: object
+      description: A committed change from split canary traffic to a single release at 100%.
+      required: [id, scope, last_stage_id, baseline_deployment_id, target_deployment_id, promoted_at]
+      properties:
+        id: {type: string, format: uuid}
+        scope: {type: string}
+        last_stage_id: {type: string, format: uuid}
+        baseline_deployment_id: {type: string, format: uuid}
+        target_deployment_id: {type: string, format: uuid}
+        promoted_at: {type: string, format: date-time}
+        full_traffic_ended_at: {type: string, format: date-time}
+        rollout_started_at: {type: string, format: date-time}
+        baseline_full_started_at: {type: string, format: date-time, description: Start of verified continuous 100% stable traffic before the canary.}
+    ReleasePerformancePromotionCapture:
+      type: object
+      required: [promotion, status]
+      properties:
+        promotion: {$ref: '#/components/schemas/ReleasePerformancePromotion'}
+        status:
+          type: string
+          enum: [baseline_unavailable, promotion_interrupted, waiting_for_telemetry, pending_capture, captured, telemetry_expired, unavailable]
+        ready_at: {type: string, format: date-time}
+        snapshot_id: {type: string, format: uuid}
+        evidence_status: {$ref: '#/components/schemas/ReleasePerformanceEvidenceStatus'}
+    ReleasePerformanceSnapshotSummary:
+      type: object
+      required: [id, baseline_deployment_id, target_deployment_id, observed_at, saved_at]
+      properties:
+        id: {type: string, format: uuid}
+        baseline_deployment_id: {type: string, format: uuid}
+        target_deployment_id: {type: string, format: uuid}
+        observed_at: {type: string, format: date-time}
+        saved_at: {type: string, format: date-time}
+        rollout_stage_id: {type: string, format: uuid, description: Recorded stage ID for an automatic canary-stage snapshot.}
+        promotion_id: {type: string, format: uuid, description: Recorded promotion ID for an automatic 100% traffic snapshot.}
+        capture_source: {$ref: '#/components/schemas/ReleasePerformanceCaptureSource'}
+        evidence_status: {$ref: '#/components/schemas/ReleasePerformanceEvidenceStatus'}
+    ReleasePerformanceSnapshot:
+      allOf:
+        - $ref: '#/components/schemas/ReleasePerformanceSnapshotSummary'
+        - type: object
+          required: [comparison, trace_breakdowns]
+          properties:
+            comparison: {$ref: '#/components/schemas/DebugCompareResponse'}
+            trace_breakdowns:
+              type: array
+              items: {$ref: '#/components/schemas/DebugCompareTraceBreakdown'}
+            minimum_requests: {type: integer, minimum: 1, description: Minimum request count per side for a route in an automatic capture.}
+            baseline_evidence_expires_at: {type: string, format: date-time}
+            target_evidence_expires_at: {type: string, format: date-time}
+    ReleasePerformanceSnapshotList:
+      type: object
+      required: [snapshots]
+      properties:
+        snapshots:
+          type: array
+          items: {$ref: '#/components/schemas/ReleasePerformanceSnapshotSummary'}
+        next_before: {type: string, format: uuid}
+        automatic_capture: {$ref: '#/components/schemas/ReleasePerformanceCaptureStatus'}
+        rollout_stages:
+          type: array
+          description: Present in the rollout_stages view. Ordered by recorded start time.
+          items: {$ref: '#/components/schemas/ReleasePerformanceRolloutStageCapture'}
+        promotions:
+          type: array
+          description: Recorded 100% promotions on this rollout history page.
+          items: {$ref: '#/components/schemas/ReleasePerformancePromotionCapture'}
+        next_after: {type: string, format: uuid, description: Cursor for the next rollout history page.}
+    DebugCompareTraceBreakdown:
+      type: object
+      description: Observed patterns in a recent bounded sample of individually retained slow requests on each release.
+      required: [route, slow_request_threshold_ms, sample_limit, baseline, target, patterns]
+      properties:
+        route: {type: string}
+        slow_request_threshold_ms: {type: integer, minimum: 1}
+        sample_limit: {type: integer, minimum: 1, description: Max newest individual requests inspected per side.}
+        baseline: {$ref: '#/components/schemas/DebugCompareTraceCoverage'}
+        target: {$ref: '#/components/schemas/DebugCompareTraceCoverage'}
+        patterns:
+          type: array
+          items: {$ref: '#/components/schemas/DebugCompareTracePattern'}
+    DebugCompareTraceCoverage:
+      type: object
+      required: [retained_slow_requests, inspected_requests, usable_traces, sample_truncated]
+      properties:
+        retained_slow_requests: {type: integer, format: int64, minimum: 0, description: Represented slow requests in the comparison including grouped telemetry.}
+        inspected_requests: {type: integer, minimum: 0, description: Individually retained requests examined for trace coverage.}
+        usable_traces: {type: integer, minimum: 0, description: Distinct matching traces with a complete recorded critical path within the sample.}
+        sample_truncated: {type: boolean, description: More individually retained requests qualify than the sample limit.}
+    DebugCompareTracePattern:
+      type: object
+      required: [kind, baseline, target]
+      properties:
+        kind: {type: string, enum: [postgresql, other_database, outbound_http]}
+        baseline: {$ref: '#/components/schemas/DebugCompareTraceOccurrences'}
+        target: {$ref: '#/components/schemas/DebugCompareTraceOccurrences'}
+    DebugCompareTraceOccurrences:
+      type: object
+      required: [traces]
+      properties:
+        traces: {type: integer, minimum: 0, description: Usable traces with this kind on the recorded critical path. A trace may match more than one kind.}
+        example_request_id: {type: string, format: uuid, description: One inspected request for opening the request evidence.}
+    DebugCompareBeforeAfter:
+      type: object
+      description: Two effective UTC windows for the selected release pair.
+      required: [source, baseline_window, target_window]
+      properties:
+        source: {type: string, enum: [recorded_handoff, recorded_promotion, manual]}
+        cutover_at: {type: string, format: date-time, description: Recorded full traffic handoff or promotion for automatic windows.}
+        baseline_window: {$ref: '#/components/schemas/DebugCompareWindow'}
+        target_window: {$ref: '#/components/schemas/DebugCompareWindow'}
+    DebugCompareWindow:
+      type: object
+      required: [start, end, retention_clamped]
+      properties:
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time, description: Exclusive window end.}
+        retention_clamped: {type: boolean, description: Plan retention shortened the start.}
+        settling_clamped: {type: boolean, description: The automatic target window ends at the latest settled minute.}
+    DebugCompareRolloutStage:
+      type: object
+      required: [id, step, target_traffic_percent, started_at]
+      properties:
+        id: {type: string, format: uuid}
+        step: {type: integer, minimum: 1}
+        target_traffic_percent: {type: integer, minimum: 1, maximum: 99}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time, description: Exclusive end of the recorded traffic split. Omitted while it remains active.}
+    DebugCompareRolloutStageResult:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [available, history_unavailable, stage_unavailable, settling, no_complete_minutes, outside_retention, insufficient_samples]
+        stages:
+          type: array
+          description: Recorded stages in newest-first order, returned for list requests.
+          items: {$ref: '#/components/schemas/DebugCompareRolloutStage'}
+        stage: {$ref: '#/components/schemas/DebugCompareRolloutStage'}
+        window: {$ref: '#/components/schemas/DebugCompareWindow'}
+        minimum_requests:
+          type: integer
+          format: int64
+          description: Minimum requests per release on a route for a qualified p95 change.
+    DebugCompareRouteStats:
+      type: object
+      description: "Per-route latency, 5xx counts, and slow-request counts for represented requests on both sides of the comparison."
+      required: [route]
+      properties:
+        route: {type: string}
+        source_p50_ms: {type: [integer, 'null']}
+        source_p95_ms: {type: [integer, 'null']}
+        source_p99_ms: {type: [integer, 'null']}
+        source_count: {type: [integer, 'null'], format: int64}
+        source_server_errors: {type: integer, format: int64, minimum: 0, description: Represented 5xx responses. Omitted when this side has no error evidence.}
+        source_slow_requests: {type: integer, format: int64, minimum: 0, description: Represented source requests meeting the recorded latency cutoff. Omitted when this side has no samples.}
+        mirror_p50_ms: {type: [integer, 'null']}
+        mirror_p95_ms: {type: [integer, 'null']}
+        mirror_p99_ms: {type: [integer, 'null']}
+        mirror_count: {type: [integer, 'null'], format: int64}
+        mirror_server_errors: {type: integer, format: int64, minimum: 0, description: Represented 5xx responses. Omitted when this side has no error evidence.}
+        mirror_slow_requests: {type: integer, format: int64, minimum: 0, description: Represented mirror requests meeting the recorded latency cutoff. Omitted when this side has no samples.}
     DebugReplayComparison:
       type: object
       description: "Safe metadata-only comparison written to a completed debugger replay invocation."

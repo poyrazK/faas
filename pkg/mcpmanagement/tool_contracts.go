@@ -250,6 +250,16 @@ func toolSuccessSchema(name string) map[string]any {
 		required = []string{"id", "app_id", "status"}
 		add("string", "id", "app_id", "status", "scope", "kind")
 		add("integer", "traffic_percent")
+	case name == "gregale_get_release_review":
+		required = []string{"project", "environment", "workspace", "activation_id", "activated_at", "through", "review_path", "sources", "events", "page_counts"}
+		add("string", "project", "environment", "workspace", "activation_id", "review_path", "review_url", "change_kind")
+		add("object", "page_counts", "environment_config", "feature_flags", "gateway_policy", "sealed_variables", "workload_config", "workload_config_adoption", "effective_config")
+		for _, field := range []string{"activated_at", "through"} {
+			props[field] = map[string]any{"type": "string", "format": "date-time"}
+		}
+		props["sources"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"kind", "coverage"}}}
+		props["events"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"id", "kind", "recorded_at"}}}
+		props["next_arguments"] = map[string]any{"type": "object", "required": []string{"review_url", "before"}}
 	}
 	schema := map[string]any{"type": "object", "properties": props, "additionalProperties": true}
 	if len(required) != 0 {

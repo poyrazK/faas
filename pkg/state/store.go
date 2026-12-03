@@ -6768,6 +6768,10 @@ type Store interface {
 	// cardinality, and split-window regression calculations.
 	ListRequestTelemetryDependencySpans(ctx context.Context, arg sqlc.ListRequestTelemetryDependencySpansParams) ([]sqlc.ListRequestTelemetryDependencySpansRow, error)
 
+	// ListReleaseCompareTraceSamples reads a bounded set of individually
+	// retained requests for one exact deployment, route, and interval.
+	ListReleaseCompareTraceSamples(ctx context.Context, arg sqlc.ListReleaseCompareTraceSamplesParams) ([]sqlc.ListReleaseCompareTraceSamplesRow, error)
+
 	// RequestTelemetryCoverage backs GET /v1/apps/{slug}/debug/coverage.
 	// It reports weighted observed rows and the optional debugger signals
 	// attached to them. The query intentionally has no inferred denominator

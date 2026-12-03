@@ -6126,6 +6126,22 @@
     "kind": "operational"
   },
   {
+    "table": "deployment_full_traffic_intervals",
+    "columns": [
+      "app_id",
+      "baseline_full_started_at",
+      "baseline_id",
+      "deployment_id",
+      "ended_at",
+      "id",
+      "last_stage_id",
+      "rollout_started_at",
+      "scope",
+      "started_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "deployment_image_preparations",
     "columns": [
       "claim_token",
@@ -19001,6 +19017,24 @@
     "kind": "operational"
   },
   {
+    "table": "project_release_activation_receipts",
+    "columns": [
+      "activation_id",
+      "deployment_id",
+      "environment",
+      "flag_environment_id",
+      "flag_version",
+      "previous_activation_id",
+      "previous_deployment_id",
+      "previous_release_id",
+      "project_id",
+      "recorded_at",
+      "release_id",
+      "serving_before"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_release_additions",
     "kind": "operational",
     "columns": [
@@ -19679,6 +19713,23 @@
       "gate_id",
       "requests",
       "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_performance_snapshots",
+    "columns": [
+      "app_id",
+      "baseline_deployment_id",
+      "capture_source",
+      "evidence",
+      "evidence_status",
+      "id",
+      "observed_at",
+      "promotion_id",
+      "rollout_stage_id",
+      "saved_at",
+      "target_deployment_id"
     ],
     "kind": "operational"
   },

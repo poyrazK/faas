@@ -1,0 +1,168 @@
+package apidserver
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+const routeTrafficReleaseLimit = 50
+
+type routeReleaseReader interface {
+	routeTrafficReader
+	ListRouteTrafficReleases(context.Context, sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error)
+}
+
+func routeReleaseQuery(raw string) (routeTrafficSelection, string, string, *api.Problem) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return routeTrafficSelection{}, "", "", api.ErrValidation("invalid release traffic query")
+	}
+	baseline, candidate := query.Get("baseline"), query.Get("candidate")
+	_, compare := query["compare"]
+	if compare || len(query["baseline"]) > 1 || len(query["candidate"]) > 1 ||
+		(len(query["baseline"]) == 1 && baseline == "") || (len(query["candidate"]) == 1 && candidate == "") ||
+		(baseline == "") != (candidate == "") || (baseline != "" && baseline == candidate) {
+		return routeTrafficSelection{}, "", "", api.ErrValidation("select two different releases to compare")
+	}
+	for _, id := range []string{baseline, candidate} {
+		if id != "" {
+			parsed, err := uuid.Parse(id)
+			if err != nil || parsed == uuid.Nil || parsed.String() != id {
+				return routeTrafficSelection{}, "", "", api.ErrValidation("releases must be canonical deployment UUIDs")
+			}
+		}
+	}
+	query.Del("baseline")
+	query.Del("candidate")
+	selection, problem := routeTrafficQuery(query.Encode())
+	if problem == nil && len(selection.selector) == 0 {
+		problem = api.ErrValidation("select an environment or scope=default")
+	}
+	return selection, baseline, candidate, problem
+}
+
+func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	limits := api.MustLimitsFor(acct.Plan)
+	if !limits.DebugTelemetryEnabled {
+		api.WriteProblem(w, api.ErrPlanFeatureGated("analytics", acct.Plan))
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	selection, baseline, candidate, problem := routeReleaseQuery(r.URL.RawQuery)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	app, env, scope, _, problem := s.telemetryEnvironmentFor(w, r, acct, app, selection.selector, true)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
+	window, err := parseRequestAnalyticsWindowInput(r, time.Now().UTC(), retention, "24h")
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	out, problem := s.readAppRouteReleases(r.Context(), acct.ID, app.ID, env.ID, scope, selection, settleRouteTrafficWindow(window), baseline, candidate)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.scopedTelemetryIdentity(r.Context(), acct, app, env); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, environmentID, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, baseline, candidate string) (api.RouteReleaseTraffic, *api.Problem) {
+	out := api.RouteReleaseTraffic{
+		AppID: appID, Scope: scope, EnvironmentID: environmentID, Method: selection.method, Path: selection.path,
+		From: window.From, Until: window.Until, Releases: []api.RouteTrafficRelease{},
+		MinimumRequests: api.RouteHealthMinRequests, MinimumLatencyRequests: api.RouteHealthMinLatencyRequests,
+	}
+	reader, ok := s.store.(routeReleaseReader)
+	if !ok {
+		return out, api.ErrCapacity("release traffic is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+	defer cancel()
+	params := sqlc.ReadRouteTrafficParams{
+		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID), EnvironmentID: environmentID,
+		Method: selection.method, Path: selection.path,
+	}
+	rows, err := reader.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
+		AccountID: params.AccountID, AppID: params.AppID, Scope: scope, EnvironmentID: stringToPgUUID(environmentID),
+		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate),
+		WindowUntil: pgtype.Timestamptz{Time: window.Until, Valid: true},
+	})
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "route release history")
+	}
+	out.ReleasesTruncated = len(rows) > routeTrafficReleaseLimit
+	selected := make(map[string]sqlc.ListRouteTrafficReleasesRow, 2)
+	for _, row := range rows[:min(len(rows), routeTrafficReleaseLimit)] {
+		marker := api.RouteTrafficRelease{DeploymentID: row.ID, Revision: row.Revision, CommitSHA: row.CommitSha.String,
+			Status: row.Status, MarkerAt: row.MarkerAt.Time, MarkerKind: row.MarkerKind}
+		if row.Status == "live" {
+			marker.TrafficPercent = &row.TrafficPercent
+		}
+		out.Releases = append(out.Releases, marker)
+		if row.ID == baseline || row.ID == candidate {
+			selected[row.ID] = row
+		}
+	}
+	if baseline == "" {
+		return out, nil
+	}
+	if len(selected) != 2 {
+		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "Both releases must belong to the selected app and environment")
+	}
+	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, appID, window)
+	complete, gaps = coverageUnknownVerdict(complete, gaps)
+	read := func(row sqlc.ListRouteTrafficReleasesRow) api.RouteTrafficWindow {
+		data := api.RouteTrafficWindow{From: window.From, Until: window.Until, TelemetryComplete: complete, TelemetryGaps: gaps}
+		if complete == nil || !*complete {
+			return data
+		}
+		arg := params
+		arg.Scope, arg.DeploymentID = row.Scope, stringToPgUUID(row.ID)
+		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data); err != nil {
+			data.TelemetryComplete = nil
+			data.TelemetryGaps = []string{"telemetry_read_unavailable"}
+		}
+		limitRouteReleaseMetrics(&data)
+		return data
+	}
+	out.Comparison = &api.RouteReleaseComparison{
+		BaselineDeployment: baseline, CandidateDeployment: candidate,
+		Baseline: read(selected[baseline]), Candidate: read(selected[candidate]),
+	}
+	out.Comparison.Verdict = s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete)
+	return out, nil
+}
+
+func limitRouteReleaseMetrics(window *api.RouteTrafficWindow) {
+	if window.Requests == nil {
+		return
+	}
+	if *window.Requests < api.RouteHealthMinRequests {
+		window.ErrorRatePct = nil
+	}
+	if *window.Requests < api.RouteHealthMinLatencyRequests {
+		window.P95MS = nil
+	}
+}

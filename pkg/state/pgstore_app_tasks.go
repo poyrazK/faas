@@ -965,6 +965,19 @@ func (s *PgStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken str
 	if err != nil {
 		return AppTask{}, err
 	}
+	if current.Kind == AppTaskKindRelease {
+		if bindings := releaseTaskPostgresBindings(ctx); bindings != nil {
+			raw, err := json.Marshal(bindings)
+			if err != nil {
+				return AppTask{}, err
+			}
+			if err := sqlc.New().RecordReleaseTaskPostgresBindings(ctx, tx, sqlc.RecordReleaseTaskPostgresBindingsParams{
+				DeploymentID: mustPgUUID(task.DeploymentID), Bindings: raw,
+			}); err != nil {
+				return AppTask{}, mapErr(err)
+			}
+		}
+	}
 	if current.Kind.ChangesSchema() {
 		if err := sqlc.New().BumpReleaseHistoryAdmission(ctx, tx, mustPgUUID(current.AppID)); err != nil {
 			return AppTask{}, err

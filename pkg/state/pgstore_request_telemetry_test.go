@@ -591,6 +591,9 @@ func TestPgStoreRequestTelemetry_BaselineP95(t *testing.T) {
 	// different quantile (e.g. 0.99 would skew the regression baseline
 	// higher). The regression detector's math depends on this exact
 	// 185; if it drifts, the canary baseline drifts too.
+	if rows[0].ServerErrors != 0 {
+		t.Errorf("BaselineP95.ServerErrors = %d for successful requests", rows[0].ServerErrors)
+	}
 	if rows[0].P95Ms != 185 {
 		t.Errorf("BaselineP95.P95Ms = %d, want 185 (percentile_cont(0.95) over [10,50,200] = 50 + 0.9*(200-50))", rows[0].P95Ms)
 	}
@@ -598,10 +601,8 @@ func TestPgStoreRequestTelemetry_BaselineP95(t *testing.T) {
 
 // TestPgStoreRequestTelemetry_BaselineP95WeightsCollapsedRows verifies that
 // the regression baseline expands the gateway publisher's `count` weight.
-// One stored row represents 100 fast requests and another represents one
-// slow request. Treating stored rows as samples would report a p95 near the
-// slow value; the expanded 101-request distribution correctly reports the
-// fast latency for p95.
+// The expanded distribution still reports the fast latency at p95. The
+// 5xx and slow-request numerators use the same weighted rows and eligibility filters.
 func TestPgStoreRequestTelemetry_BaselineP95WeightsCollapsedRows(t *testing.T) {
 	store, _, ctx := pgStoreWithPool(t)
 
@@ -609,11 +610,15 @@ func TestPgStoreRequestTelemetry_BaselineP95WeightsCollapsedRows(t *testing.T) {
 	dep := uuid.NewString()
 	now := time.Now().UTC()
 	rows := []struct {
-		latency int32
-		count   int32
+		latency  int32
+		count    int32
+		status   int32
+		coldBoot bool
 	}{
-		{latency: 10, count: 100},
-		{latency: 200, count: 1},
+		{latency: 10, count: 100, status: 200},
+		{latency: 1_000, count: 3, status: 503},
+		{latency: 10, count: 6, status: 599, coldBoot: true},
+		{latency: 1_001, count: 1, status: 599, coldBoot: true},
 	}
 	for i, row := range rows {
 		if err := store.InsertRequestTelemetry(ctx, sqlc.InsertRequestTelemetryParams{
@@ -622,9 +627,9 @@ func TestPgStoreRequestTelemetry_BaselineP95WeightsCollapsedRows(t *testing.T) {
 			DeploymentID: pgtype.UUID{Bytes: parseUUID(t, dep), Valid: true},
 			Route:        "GET /weighted",
 			Method:       "GET",
-			Status:       200,
+			Status:       row.status,
 			LatencyMs:    row.latency,
-			ColdBoot:     false,
+			ColdBoot:     row.coldBoot,
 			TraceID:      pgtype.Text{},
 			ReceivedAt:   pgtype.Timestamptz{Time: now.Add(time.Duration(i) * time.Second), Valid: true},
 			Count:        row.count,
@@ -636,23 +641,29 @@ func TestPgStoreRequestTelemetry_BaselineP95WeightsCollapsedRows(t *testing.T) {
 		}
 	}
 
-	got, err := store.RequestTelemetryBaselineP95ByRoute(ctx, sqlc.RequestTelemetryBaselineP95ByRouteParams{
-		AppID:        pgtype.UUID{Bytes: parseUUID(t, app), Valid: true},
-		DeploymentID: pgtype.UUID{Bytes: parseUUID(t, dep), Valid: true},
-		ReceivedAt:   pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true},
-		ReceivedAt_2: pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true},
-	})
-	if err != nil {
-		t.Fatalf("BaselineP95: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("BaselineP95: got %d rows, want 1", len(got))
-	}
-	if got[0].N != 101 {
-		t.Errorf("BaselineP95.N = %d, want 101 (100 + 1 collapsed requests)", got[0].N)
-	}
-	if got[0].P95Ms != 10 {
-		t.Errorf("BaselineP95.P95Ms = %d, want 10 (weighted p95 over 100x10ms + 1x200ms)", got[0].P95Ms)
+	for _, tc := range []struct {
+		warmOnly bool
+		requests int64
+		errors   int64
+		slow     int64
+	}{
+		{warmOnly: false, requests: 110, errors: 10, slow: 4},
+		{warmOnly: true, requests: 103, errors: 3, slow: 3},
+	} {
+		got, err := store.RequestTelemetryBaselineP95ByRoute(ctx, sqlc.RequestTelemetryBaselineP95ByRouteParams{
+			AppID:                  pgtype.UUID{Bytes: parseUUID(t, app), Valid: true},
+			DeploymentID:           pgtype.UUID{Bytes: parseUUID(t, dep), Valid: true},
+			ReceivedAt:             pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true},
+			ReceivedAt_2:           pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true},
+			Column5:                tc.warmOnly,
+			SlowRequestThresholdMs: 1_000,
+		})
+		if err != nil || len(got) != 1 {
+			t.Fatalf("BaselineP95: rows = %+v, error = %v", got, err)
+		}
+		if got[0].N != tc.requests || got[0].ServerErrors != tc.errors || got[0].SlowRequests != tc.slow || got[0].P95Ms != 10 {
+			t.Errorf("warm only %v: row = %+v, want %d requests, %d errors, %d slow requests, 10 ms p95", tc.warmOnly, got[0], tc.requests, tc.errors, tc.slow)
+		}
 	}
 }
 

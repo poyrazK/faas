@@ -54,7 +54,7 @@ func RollbackGuard(ctx context.Context, store any, appID string, target state.De
 
 // CrossingProblem is the 409 for an unacknowledged rollback over runs, with a
 // restore point per migratable database: the start of the earliest crossed
-// release, truncated to the second so it falls before the release ran.
+// release, using the last whole second before it ran.
 func CrossingProblem(target state.Deployment, runs []state.ReleaseRun, databases []state.ReleaseDatabase) *api.Problem {
 	crossed := make([]api.RollbackCrossedRelease, 0, len(runs))
 	earliest := runs[0]
@@ -67,7 +67,7 @@ func CrossingProblem(target state.Deployment, runs []state.ReleaseRun, databases
 			earliest = r
 		}
 	}
-	point := earliest.StartedAt.UTC().Truncate(time.Second).Format(time.RFC3339)
+	point := releaseRestorePoint(earliest.StartedAt).Format(time.RFC3339)
 	restore := make([]api.ReleaseRestorePoint, 0, len(databases))
 	for _, db := range databases {
 		restore = append(restore, api.ReleaseRestorePoint{
@@ -113,7 +113,7 @@ func SwitchRuns(ctx context.Context, store any, appID string, target state.Deplo
 
 // SwitchRestore is where a rollback that restores the database restores it
 // to (ADR-20261023181931): the start of the earliest crossed release,
-// truncated to the second, under ADR-1448's suggested copy name.
+// rounded to the last whole second before it, under ADR-1448's suggested copy name.
 func SwitchRestore(runs []state.ReleaseRun, database state.ReleaseDatabase) (time.Time, string) {
 	earliest := runs[0]
 	for _, r := range runs {
@@ -121,7 +121,15 @@ func SwitchRestore(runs []state.ReleaseRun, database state.ReleaseDatabase) (tim
 			earliest = r
 		}
 	}
-	return earliest.StartedAt.UTC().Truncate(time.Second), restoreTargetName(database.Name, earliest)
+	return releaseRestorePoint(earliest.StartedAt), restoreTargetName(database.Name, earliest)
+}
+
+func releaseRestorePoint(started time.Time) time.Time {
+	point := started.UTC().Truncate(time.Second)
+	if point.Equal(started) {
+		return point.Add(-time.Second)
+	}
+	return point
 }
 
 // restoreTargetName suggests "<name>-before-v<rev>" within managed

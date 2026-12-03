@@ -62,6 +62,7 @@ type Route struct {
 	ContractPath string      `json:"contract_path,omitempty"`
 	OperationID  string      `json:"operation_id,omitempty"`
 	InContract   bool        `json:"in_contract"`
+	TrafficKnown bool        `json:"traffic_known"`
 	Requests     int64       `json:"requests"`
 	Tenants      int64       `json:"tenants"`
 	Consumers    int64       `json:"consumers"`
@@ -105,11 +106,21 @@ type Status struct {
 	CandidateDeployment string            `json:"candidate_deployment_id,omitempty"`
 	Since               string            `json:"since"`
 	Coverage            string            `json:"coverage"`
+	Traffic             *TrafficEvidence  `json:"traffic,omitempty"`
 	Summary             Summary           `json:"summary"`
 	Routes              []Route           `json:"routes"`
 	LatestIncident      *Incident         `json:"latest_incident,omitempty"`
 	Advice              []Advice          `json:"advice,omitempty"`
 	Unavailable         map[string]string `json:"unavailable,omitempty"`
+}
+
+// TrafficEvidence describes the window and route bounds of the traffic read.
+type TrafficEvidence struct {
+	From            string `json:"from"`
+	Until           string `json:"until"`
+	WindowClamped   bool   `json:"window_clamped"`
+	RoutesLimit     int    `json:"routes_limit"`
+	RoutesTruncated bool   `json:"routes_truncated"`
 }
 
 // Gap identifiers are stable for JSON clients.
@@ -180,12 +191,17 @@ func Build(in Inputs) Status {
 		return r
 	}
 	if in.Usage != nil {
+		s.Traffic = &TrafficEvidence{
+			From: in.Usage.From, Until: in.Usage.Until, WindowClamped: in.Usage.WindowClamped,
+			RoutesLimit: in.Usage.RoutesLimit, RoutesTruncated: in.Usage.RoutesTruncated,
+		}
 		for _, u := range in.Usage.Routes {
 			path, ok := strings.CutPrefix(u.Route, u.Method+" ")
 			if !ok {
 				continue
 			}
 			r := row(u.Method, path)
+			r.TrafficKnown = true
 			r.Requests, r.Tenants, r.Consumers, r.LastSeen = u.Requests, u.PlatformTenantCount, u.ConsumerCount, u.LastObservedAt
 		}
 	}
@@ -285,6 +301,9 @@ func joinContract(ops []Operation, rows map[string]*Route, row func(string, stri
 }
 
 func classify(r *Route, in Inputs) {
+	if in.Usage != nil && !in.Usage.RoutesTruncated {
+		r.TrafficKnown = true
+	}
 	switch {
 	case r.Production != nil && r.Production.OnViolation == "rollback" && r.Production.Max5xxRateBPS != nil:
 		r.Protection = "rollback"
@@ -303,7 +322,7 @@ func classify(r *Route, in Inputs) {
 	if in.ContractCaptured && r.Requests > 0 && !r.InContract {
 		r.Gaps = append(r.Gaps, GapOutsideContract)
 	}
-	if in.Usage != nil && r.InContract && r.Requests == 0 {
+	if r.TrafficKnown && r.InContract && r.Requests == 0 {
 		r.Gaps = append(r.Gaps, GapNoTraffic)
 	}
 	if r.Production != nil && r.Production.OnViolation == "rollback" && r.Production.Max5xxRateBPS == nil {

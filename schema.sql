@@ -2284,6 +2284,7 @@ CREATE TABLE public.deployments (
     commit_changes_intent jsonb,
     commit_changes_reconciled_at timestamp with time zone,
     commit_changes_attempt_at timestamp with time zone,
+    release_config_capture boolean DEFAULT true NOT NULL,
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -7036,6 +7037,33 @@ END $$;
 
 
 --
+-- Name: capture_deployment_first_traffic_flags(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_deployment_first_traffic_flags() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- This runs in the transaction that records first traffic. Version zero
+    -- records a known empty environment. Existing receipts remain untouched.
+    SELECT a.project_id, e.id, coalesce(f.version, 0)
+      INTO NEW.flag_project_id, NEW.flag_environment_id, NEW.flag_version
+      FROM deployments d
+      JOIN apps a ON a.id = d.app_id AND coalesce(a.preview_of_slug, '') = ''
+      JOIN project_environments e ON e.project_id = a.project_id AND e.account_id = a.account_id
+       AND e.slug = CASE WHEN d.scope = 'default' THEN 'production' ELSE d.scope END
+      LEFT JOIN LATERAL (
+          SELECT v.version FROM feature_flag_versions v
+           WHERE v.account_id = a.account_id AND v.project_id = e.project_id AND v.environment_id = e.id
+           ORDER BY v.version DESC LIMIT 1
+      ) f ON true
+     WHERE d.id = NEW.deployment_id;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: capture_deployment_public_build_urls(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7074,6 +7102,49 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: capture_deployment_traffic_baseline(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_deployment_traffic_baseline() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    lane text := CASE WHEN NEW.scope = 'default' THEN 'production' ELSE NEW.scope END;
+    lane_key text := NEW.app_id::text || ':' || lane;
+    baselines jsonb;
+    serving_scope text := lane;
+    previous jsonb;
+    old_weight integer := 0;
+    new_weight integer := CASE WHEN NEW.status = 'live' THEN NEW.traffic_percent ELSE 0 END;
+BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.status = 'live' THEN old_weight := OLD.traffic_percent; END IF;
+    IF old_weight = new_weight THEN RETURN NEW; END IF;
+
+    baselines := coalesce(nullif(current_setting('gregale.first_traffic_baselines', true), '')::jsonb, '{}'::jsonb);
+    IF baselines ? lane_key THEN RETURN NEW; END IF;
+
+    -- Graph membership can route a zero-weight deployment. The percentage
+    -- snapshot cannot describe a lane currently routed by a release graph.
+    IF EXISTS (SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id = r.id
+                WHERE r.active AND r.environment_slug = lane AND m.app_id = NEW.app_id) THEN
+        previous := 'null'::jsonb;
+    ELSE
+        IF lane = 'production' AND NOT EXISTS (
+            SELECT 1 FROM deployments WHERE app_id = NEW.app_id AND scope = 'production'
+             AND status = 'live' AND traffic_percent > 0
+        ) THEN serving_scope := 'default'; END IF;
+        SELECT coalesce(jsonb_agg(jsonb_build_object('deployment_id', id, 'revision', revision,
+                   'scope', scope, 'traffic_percent', traffic_percent) ORDER BY traffic_percent DESC, id), '[]'::jsonb)
+          INTO previous FROM deployments WHERE app_id = NEW.app_id AND scope = serving_scope
+           AND status = 'live' AND traffic_percent > 0;
+    END IF;
+    PERFORM set_config('gregale.first_traffic_baselines', (baselines || jsonb_build_object(lane_key, previous))::text, true);
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -7433,6 +7504,61 @@ CREATE FUNCTION public.capture_native_postgres_storage_alert() RETURNS trigger
             RETURN NEW;
         END;
         $$;
+
+
+--
+-- Name: capture_project_activation_baseline_snapshot(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_project_activation_baseline_snapshot() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    baseline_id uuid := NEW.previous_deployment_id;
+BEGIN
+    IF baseline_id IS NULL AND jsonb_array_length(NEW.serving_before) = 1 THEN
+        baseline_id := (NEW.serving_before->0->>'deployment_id')::uuid;
+    END IF;
+    IF baseline_id IS NULL OR baseline_id = NEW.deployment_id THEN
+        RETURN NEW;
+    END IF;
+
+    -- Keep only the fields used by the retained comparison. Startup
+    -- configuration already contains bounded, opaque comparison tokens.
+    SELECT jsonb_build_object(
+        'version', 1,
+        'deployment_id', prior.id,
+        'revision', prior.revision,
+        'created_at', prior.created_at,
+        'scope', prior.scope,
+        'commit_sha', coalesce(prior.commit_sha, ''),
+        'source_sha256', coalesce(prior.source_sha256, ''),
+        'image_digest', prior.image_digest,
+        'kind', prior.kind,
+        'runtime_base', coalesce(prior.runtime_base, ''),
+        'has_build_artifact', coalesce(prior.runtime_base, '') <> '' OR
+            coalesce(prior.rootfs_path, '') <> '' OR prior.image_digest <> '',
+        'port', coalesce(prior.override_port, 0),
+        'min_instances', prior.min_instances,
+        'env_override_keys', ARRAY(
+            SELECT jsonb_object_keys(CASE WHEN jsonb_typeof(prior.override_env) = 'object'
+                THEN prior.override_env ELSE '{}'::jsonb END)
+        ),
+        'config_recorded_at', cfg.recorded_at,
+        'config', CASE WHEN cfg.deployment_id IS NOT NULL THEN jsonb_build_object(
+            'variables', cfg.entries->'variables', 'secrets', cfg.entries->'secrets') END
+    ) INTO NEW.baseline_snapshot
+    FROM deployments target
+    JOIN apps a ON a.id = target.app_id AND a.project_id = NEW.project_id
+    JOIN deployments prior ON prior.id = baseline_id AND prior.app_id = a.id AND prior.deleted_at IS NULL
+    LEFT JOIN deployment_runtime_config_evidence cfg ON cfg.deployment_id = prior.id
+        AND cfg.recorded_at <= NEW.recorded_at
+        AND jsonb_typeof(cfg.entries->'variables') = 'object'
+        AND jsonb_typeof(cfg.entries->'secrets') = 'object'
+    WHERE target.id = NEW.deployment_id;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -9172,21 +9298,21 @@ BEGIN
     PERFORM pg_advisory_xact_lock(711901248671::bigint);
     IF TG_OP = 'INSERT' THEN
         owners := ARRAY[NEW.account_id];
-        INSERT INTO edge_rule_change_log (app_id, rule_id, operation, match_hosts, account_ids)
-        VALUES (NEW.app_id, NEW.id, 'created', ARRAY[NEW.match_host], owners);
+        INSERT INTO edge_rule_change_log (app_id, rule_id, operation, match_hosts, account_ids, policy_transaction_id)
+        VALUES (NEW.app_id, NEW.id, 'created', ARRAY[NEW.match_host], owners, pg_current_xact_id()::text);
         RETURN NEW;
     ELSIF TG_OP = 'UPDATE' THEN
         owners := ARRAY[NEW.account_id];
         IF OLD.account_id IS DISTINCT FROM NEW.account_id THEN
             owners := ARRAY[OLD.account_id, NEW.account_id];
         END IF;
-        INSERT INTO edge_rule_change_log (app_id, rule_id, operation, match_hosts, account_ids)
-        VALUES (NEW.app_id, NEW.id, 'updated', ARRAY[OLD.match_host, NEW.match_host], owners);
+        INSERT INTO edge_rule_change_log (app_id, rule_id, operation, match_hosts, account_ids, policy_transaction_id)
+        VALUES (NEW.app_id, NEW.id, 'updated', ARRAY[OLD.match_host, NEW.match_host], owners, pg_current_xact_id()::text);
         RETURN NEW;
     ELSE
         owners := ARRAY[OLD.account_id];
-        INSERT INTO edge_rule_change_log (app_id, rule_id, operation, match_hosts, account_ids)
-        VALUES (OLD.app_id, OLD.id, 'deleted', ARRAY[OLD.match_host], owners);
+        INSERT INTO edge_rule_change_log (app_id, rule_id, operation, match_hosts, account_ids, policy_transaction_id)
+        VALUES (OLD.app_id, OLD.id, 'deleted', ARRAY[OLD.match_host], owners, pg_current_xact_id()::text);
         RETURN OLD;
     END IF;
 END;
@@ -9201,12 +9327,16 @@ CREATE FUNCTION public.edge_rules_record_set_version() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    target   uuid := COALESCE(NEW.app_id, OLD.app_id);
+    target uuid := COALESCE(NEW.app_id, OLD.app_id);
+    transaction_id text := pg_current_xact_id()::text;
     snapshot jsonb;
-    digest   text;
-    latest   record;
+    digest text;
+    latest record;
+    first_edit record;
+    before_version integer;
+    after_version integer;
 BEGIN
-    -- Serialize version numbering per app across concurrent commits.
+    -- Keep the existing per-app version numbering and retention.
     PERFORM pg_advisory_xact_lock(hashtext('edge_rule_set_versions'), hashtext(target::text));
     snapshot := edge_rule_set_snapshot(target);
     digest := encode(sha256(convert_to(snapshot::text, 'UTF8')), 'hex');
@@ -9215,14 +9345,37 @@ BEGIN
     WHERE app_id = target
     ORDER BY version DESC
     LIMIT 1;
-    IF FOUND AND latest.rules_sha256 = digest THEN
-        RETURN NULL;
+
+    before_version := latest.version;
+    after_version := latest.version;
+    IF latest.rules_sha256 IS DISTINCT FROM digest THEN
+        after_version := COALESCE(latest.version, 0) + 1;
+        INSERT INTO edge_rule_set_versions (app_id, version, rules, rules_sha256, rule_count)
+        VALUES (target, after_version, snapshot, digest, jsonb_array_length(snapshot));
+        DELETE FROM edge_rule_set_versions
+        WHERE app_id = target AND version <= after_version - 100;
     END IF;
-    INSERT INTO edge_rule_set_versions (app_id, version, rules, rules_sha256, rule_count)
-    VALUES (target, COALESCE(latest.version, 0) + 1, snapshot, digest, jsonb_array_length(snapshot));
-    DELETE FROM edge_rule_set_versions
-    WHERE app_id = target
-      AND version <= COALESCE(latest.version, 0) + 1 - 100;
+
+    -- Deferred triggers see the commit's whole rule set. A common edit ID
+    -- ties all mutations for this app to that exact before-and-after pair.
+    SELECT id, policy_batch_id, policy_before_version INTO first_edit
+    FROM edge_rule_change_log
+    WHERE app_id = target AND policy_transaction_id = transaction_id
+    ORDER BY id
+    LIMIT 1;
+    IF FOUND THEN
+        IF first_edit.policy_batch_id IS NOT NULL THEN
+            before_version := first_edit.policy_before_version;
+        END IF;
+        UPDATE edge_rule_change_log
+        SET policy_batch_id = first_edit.id,
+            policy_before_version = before_version,
+            policy_after_version = after_version
+        WHERE app_id = target AND policy_transaction_id = transaction_id
+          AND (policy_batch_id IS DISTINCT FROM first_edit.id
+            OR policy_before_version IS DISTINCT FROM before_version
+            OR policy_after_version IS DISTINCT FROM after_version);
+    END IF;
     RETURN NULL;
 END;
 $$;
@@ -15381,6 +15534,59 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: finalize_project_release_activation_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.finalize_project_release_activation_event() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A staged graph can be switched back before its transaction commits.
+    IF NOT EXISTS (SELECT 1 FROM project_release_sets r WHERE r.id = NEW.release_id AND r.active) THEN
+        DELETE FROM project_release_activation_events WHERE activation_id = NEW.activation_id;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: finalize_project_release_activation_receipt(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.finalize_project_release_activation_receipt() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- Staging a progressive release can restore the old graph in the same
+    -- transaction. Keep only receipts for the graph that is actually active.
+    IF NOT EXISTS (SELECT 1 FROM project_release_sets r WHERE r.id = NEW.release_id AND r.active) THEN
+        DELETE FROM project_release_activation_receipts
+         WHERE activation_id = NEW.activation_id;
+        RETURN NULL;
+    END IF;
+
+    -- Promotions can publish flag versions in the same transaction. Pin one
+    -- version for the entire activation, even if another writer publishes
+    -- between the deferred trigger calls for individual workloads.
+    UPDATE project_release_activation_receipts receipt
+       SET flag_environment_id = e.id, flag_version = coalesce(f.version, 0)
+      FROM project_release_sets r
+      JOIN project_environments e ON e.project_id = r.project_id AND e.account_id = r.account_id
+       AND e.slug = r.environment_slug
+      LEFT JOIN LATERAL (
+          SELECT v.version FROM feature_flag_versions v
+           WHERE v.account_id = r.account_id AND v.project_id = r.project_id AND v.environment_id = e.id
+           ORDER BY v.version DESC LIMIT 1
+      ) f ON true
+     WHERE r.id = NEW.release_id AND receipt.activation_id = NEW.activation_id
+       AND receipt.flag_version IS NULL;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -28260,6 +28466,89 @@ $_$;
 
 
 --
+-- Name: record_deployment_first_traffic(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_deployment_first_traffic() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    lane text := CASE WHEN NEW.scope = 'default' THEN 'production' ELSE NEW.scope END;
+    lane_key text := NEW.app_id::text || ':' || lane;
+    previous jsonb := nullif(current_setting('gregale.first_traffic_baselines', true), '')::jsonb -> lane_key;
+BEGIN
+    -- Restoring a deployment that served before the migration has no first
+    -- traffic evidence. Existing receipts also survive every later activation.
+    IF TG_OP = 'UPDATE' AND (OLD.serving_ended_at IS NOT NULL OR OLD.status IN ('superseded', 'parked')) THEN
+        RETURN NULL;
+    END IF;
+    IF jsonb_typeof(previous) IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+    IF EXISTS (SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id = r.id
+                WHERE r.active AND r.environment_slug = lane AND m.app_id = NEW.app_id) THEN
+        RETURN NULL;
+    END IF;
+
+    -- A provisional transition withdrawn in the same transaction never
+    -- routed traffic. Named production also takes precedence over default.
+    INSERT INTO deployment_first_traffic (deployment_id, serving_before, entered_at_full_traffic)
+    SELECT d.id, previous,
+           d.traffic_percent = 100 AND NOT EXISTS (
+               SELECT 1 FROM deployments sibling
+                WHERE sibling.app_id = d.app_id AND sibling.scope = d.scope AND sibling.id <> d.id
+                  AND sibling.status = 'live' AND sibling.traffic_percent > 0
+           )
+    FROM deployments d
+     WHERE d.id = NEW.id AND d.status = 'live' AND d.traffic_percent > 0
+       AND (d.scope <> 'default' OR NOT EXISTS (
+           SELECT 1 FROM deployments named WHERE named.app_id = d.app_id AND named.scope = 'production'
+            AND named.status = 'live' AND named.traffic_percent > 0
+       ))
+    ON CONFLICT (deployment_id) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: record_deployment_rollout_stage(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_deployment_rollout_stage() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' AND OLD.status = 'live' AND OLD.traffic_percent > 0 THEN
+        PERFORM refresh_deployment_rollout_stage(OLD.app_id, CASE WHEN OLD.scope IN ('', 'default') THEN 'production' ELSE OLD.scope END);
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.status = 'live' AND NEW.traffic_percent > 0 AND
+       (TG_OP = 'INSERT' OR OLD.status <> 'live' OR OLD.traffic_percent <= 0 OR OLD.scope IS DISTINCT FROM NEW.scope OR OLD.app_id IS DISTINCT FROM NEW.app_id) THEN
+        PERFORM refresh_deployment_rollout_stage(NEW.app_id, CASE WHEN NEW.scope IN ('', 'default') THEN 'production' ELSE NEW.scope END);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: record_deployment_runtime_config(uuid, timestamp with time zone, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_deployment_runtime_config(p_deployment_id uuid, p_started_at timestamp with time zone, p_mode text, p_entries jsonb) RETURNS boolean
+    LANGUAGE sql
+    AS $$
+    WITH captured AS (
+        INSERT INTO deployment_runtime_config_evidence (deployment_id, recorded_at, entries)
+        SELECT id, p_started_at, p_entries FROM deployments
+        WHERE id = p_deployment_id AND release_config_capture
+          AND p_mode IN ('normal', 'service', 'worker') AND p_entries IS NOT NULL
+        ON CONFLICT (deployment_id) DO NOTHING
+        RETURNING deployment_id
+    )
+    SELECT EXISTS (SELECT 1 FROM captured);
+$$;
+
+
+--
 -- Name: record_event_execution_outcome(uuid, timestamp with time zone, uuid, timestamp with time zone, uuid, uuid, bigint, integer, text, timestamp with time zone, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28495,6 +28784,44 @@ END $$;
 
 
 --
+-- Name: record_project_environment_secret_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_project_environment_secret_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    secret record;
+    change_operation text;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        secret := OLD;
+        change_operation := 'removed';
+    ELSE
+        secret := NEW;
+        IF TG_OP = 'INSERT' THEN
+            change_operation := 'added';
+        ELSE
+            IF OLD.value_hash IS NOT DISTINCT FROM NEW.value_hash THEN
+                RETURN NULL;
+            END IF;
+            change_operation := 'rotated';
+        END IF;
+    END IF;
+
+    -- An environment's own deletion already cascades its history. The
+    -- secret cleanup that follows cannot start a new history for that slug.
+    INSERT INTO project_environment_secret_changes (environment_id, key, operation)
+    SELECT e.id, secret.key, change_operation
+    FROM project_environments e
+    WHERE e.account_id = secret.account_id AND e.project_id = secret.project_id
+      AND e.slug = secret.environment_slug;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: record_project_environment_secret_version(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28531,6 +28858,38 @@ BEGIN
     INSERT INTO control_plane_change_log (resource_type, resource_id, app_id, operation)
     VALUES ('project_release', release_uuid, app_uuid, 'updated');
     PERFORM pg_notify('app_changed', app_uuid::text);
+END;
+$$;
+
+
+--
+-- Name: record_project_rollout_stage(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_project_rollout_stage() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    member record;
+BEGIN
+    IF TG_TABLE_NAME = 'project_release_sets' THEN
+        -- A graph takeover or release ends the prior weighted observation.
+        FOR member IN SELECT app_id FROM project_release_members WHERE release_id = NEW.id ORDER BY app_id LOOP
+            PERFORM refresh_deployment_rollout_stage(member.app_id, NEW.environment_slug, false);
+        END LOOP;
+    ELSE
+        IF TG_OP <> 'INSERT' THEN
+            FOR member IN SELECT environment_slug FROM project_release_sets WHERE id = OLD.release_id LOOP
+                PERFORM refresh_deployment_rollout_stage(OLD.app_id, member.environment_slug, false);
+            END LOOP;
+        END IF;
+        IF TG_OP <> 'DELETE' THEN
+            FOR member IN SELECT environment_slug FROM project_release_sets WHERE id = NEW.release_id AND active LOOP
+                PERFORM refresh_deployment_rollout_stage(NEW.app_id, member.environment_slug, false);
+            END LOOP;
+        END IF;
+    END IF;
+    RETURN NULL;
 END;
 $$;
 
@@ -28749,6 +29108,111 @@ BEGIN
  NEW.cancelled_at IS NOT NULL OR coalesce(NEW.last_error='cancelled by operator',false));
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: refresh_deployment_rollout_stage(uuid, text, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.refresh_deployment_rollout_stage(app uuid, lane text, allow_new boolean DEFAULT true) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    serving_scope text := lane;
+    current_stage deployment_rollout_stages%ROWTYPE;
+    current_full deployment_full_traffic_intervals%ROWTYPE;
+    sole uuid;
+    rollout_start timestamptz;
+    baseline_full_start timestamptz;
+    stable uuid;
+    candidate uuid;
+    candidate_step integer;
+    candidate_percent integer;
+    observed_at timestamptz;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM apps WHERE id = app) THEN RETURN; END IF;
+    -- Serialize observations of a lane even when there is no open row yet.
+    PERFORM pg_advisory_xact_lock(hashtextextended('gregale.rollout-stage:' || app::text || ':' || lane, 0));
+
+    SELECT * INTO current_stage FROM deployment_rollout_stages
+    WHERE app_id = app AND scope = lane AND ended_at IS NULL;
+    SELECT * INTO current_full FROM deployment_full_traffic_intervals
+    WHERE app_id = app AND scope = lane AND ended_at IS NULL;
+
+    -- Project release graph traffic is independent of these deployment weights.
+    IF NOT EXISTS (
+        SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id = r.id
+        WHERE r.active AND r.environment_slug = lane AND m.app_id = app
+    ) THEN
+        IF lane = 'production' AND NOT EXISTS (
+            SELECT 1 FROM deployments WHERE app_id = app AND scope = 'production'
+              AND status = 'live' AND traffic_percent > 0 AND deleted_at IS NULL
+        ) THEN serving_scope := 'default'; END IF;
+
+        WITH serving AS (
+            SELECT id, traffic_percent, canary_step,
+                   canary_total_steps > 0 AND canary_step >= 0 AND canary_step < canary_total_steps
+                     AND coalesce(nullif(rollout_state, ''), 'pending') IN ('pending', 'rolling_out') AS is_canary
+            FROM deployments WHERE app_id = app
+              AND (scope = serving_scope OR (serving_scope = 'default' AND scope = ''))
+              AND status = 'live' AND traffic_percent > 0 AND deleted_at IS NULL
+        )
+        SELECT (min(id::text) FILTER (WHERE NOT is_canary AND is_split))::uuid,
+               (min(id::text) FILTER (WHERE is_canary AND is_split))::uuid,
+               min(canary_step) FILTER (WHERE is_canary AND is_split) + 1,
+               min(traffic_percent) FILTER (WHERE is_canary AND is_split),
+               (min(id::text) FILTER (WHERE is_sole))::uuid
+        INTO stable, candidate, candidate_step, candidate_percent, sole
+        FROM (
+            SELECT serving.*,
+                   count(*) OVER () = 2 AND count(*) FILTER (WHERE is_canary) OVER () = 1
+                     AND sum(traffic_percent) OVER () = 100 AS is_split,
+                   count(*) OVER () = 1 AND traffic_percent = 100 AS is_sole
+              FROM serving
+        ) routed;
+    END IF;
+    IF current_stage.id IS NULL AND NOT allow_new THEN candidate := NULL; END IF;
+
+    observed_at := greatest(clock_timestamp(), current_stage.started_at, current_full.started_at);
+    IF current_full.deployment_id IS DISTINCT FROM sole THEN
+        IF current_full.id IS NOT NULL THEN
+            UPDATE deployment_full_traffic_intervals SET ended_at = observed_at WHERE id = current_full.id;
+        END IF;
+        IF sole IS NOT NULL THEN
+            INSERT INTO deployment_full_traffic_intervals
+                (app_id, scope, deployment_id, started_at, last_stage_id, baseline_id, rollout_started_at, baseline_full_started_at)
+            VALUES (app, lane, sole, observed_at,
+                    CASE WHEN allow_new AND sole = current_stage.target_id THEN current_stage.id END,
+                    CASE WHEN allow_new AND sole = current_stage.target_id THEN current_stage.baseline_id END,
+                    CASE WHEN allow_new AND sole = current_stage.target_id THEN current_stage.rollout_started_at END,
+                    CASE WHEN allow_new AND sole = current_stage.target_id THEN current_stage.baseline_full_started_at END);
+        END IF;
+    END IF;
+
+    IF current_stage.id IS NOT NULL AND
+       (current_stage.baseline_id, current_stage.target_id, current_stage.step, current_stage.target_percent) =
+       (stable, candidate, candidate_step, candidate_percent) THEN RETURN; END IF;
+    IF current_stage.id IS NULL AND candidate IS NULL THEN RETURN; END IF;
+
+    IF current_stage.id IS NOT NULL THEN
+        UPDATE deployment_rollout_stages SET ended_at = observed_at WHERE id = current_stage.id;
+    END IF;
+    IF candidate IS NOT NULL THEN
+        IF current_stage.baseline_id = stable AND current_stage.target_id = candidate THEN
+            rollout_start := current_stage.rollout_started_at;
+            baseline_full_start := current_stage.baseline_full_started_at;
+        ELSE
+            rollout_start := observed_at;
+            IF current_full.deployment_id = stable THEN
+                baseline_full_start := current_full.started_at;
+            END IF;
+        END IF;
+        INSERT INTO deployment_rollout_stages
+            (app_id, scope, baseline_id, target_id, step, target_percent, started_at, rollout_started_at, baseline_full_started_at)
+        VALUES (app, lane, stable, candidate, candidate_step, candidate_percent, observed_at, rollout_start, baseline_full_start);
+    END IF;
+END;
+$$;
 
 
 --
@@ -42291,6 +42755,47 @@ COMMENT ON TABLE public.deployment_event_subscription_intents IS 'Event subscrip
 
 
 --
+-- Name: deployment_first_traffic; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_first_traffic (
+    deployment_id uuid NOT NULL,
+    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    serving_before jsonb NOT NULL,
+    entered_at_full_traffic boolean DEFAULT false NOT NULL,
+    flag_project_id uuid,
+    flag_environment_id uuid,
+    flag_version bigint,
+    CONSTRAINT deployment_first_traffic_flags_check CHECK ((((flag_project_id IS NULL) AND (flag_environment_id IS NULL) AND (flag_version IS NULL)) OR ((flag_project_id IS NOT NULL) AND (flag_environment_id IS NOT NULL) AND (flag_version IS NOT NULL) AND (flag_version >= 0)))),
+    CONSTRAINT deployment_first_traffic_serving_before_check CHECK ((jsonb_typeof(serving_before) = 'array'::text))
+);
+
+
+--
+-- Name: deployment_full_traffic_intervals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_full_traffic_intervals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    scope text NOT NULL,
+    deployment_id uuid NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone,
+    last_stage_id uuid,
+    baseline_id uuid,
+    rollout_started_at timestamp with time zone,
+    baseline_full_started_at timestamp with time zone,
+    CONSTRAINT deployment_full_traffic_intervals_check CHECK ((ended_at >= started_at)),
+    CONSTRAINT deployment_full_traffic_intervals_check1 CHECK ((baseline_id <> deployment_id)),
+    CONSTRAINT deployment_full_traffic_intervals_check2 CHECK ((rollout_started_at <= started_at)),
+    CONSTRAINT deployment_full_traffic_intervals_check3 CHECK ((baseline_full_started_at <= rollout_started_at)),
+    CONSTRAINT deployment_full_traffic_intervals_check4 CHECK (((last_stage_id IS NULL) = (baseline_id IS NULL))),
+    CONSTRAINT deployment_full_traffic_intervals_scope_check CHECK ((scope <> ''::text))
+);
+
+
+--
 -- Name: deployment_image_preparations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42624,6 +43129,17 @@ CREATE TABLE public.deployment_release_env_snapshots (
 
 
 --
+-- Name: deployment_release_postgres_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_release_postgres_evidence (
+    deployment_id uuid NOT NULL,
+    bindings jsonb NOT NULL,
+    CONSTRAINT deployment_release_postgres_evidence_bindings_check CHECK ((jsonb_typeof(bindings) = 'object'::text))
+);
+
+
+--
 -- Name: deployment_release_secret_snapshots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42689,6 +43205,30 @@ CREATE TABLE public.deployment_rollbacks (
 
 
 --
+-- Name: deployment_rollout_stages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_rollout_stages (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    scope text NOT NULL,
+    baseline_id uuid NOT NULL,
+    target_id uuid NOT NULL,
+    step integer NOT NULL,
+    target_percent integer NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone,
+    rollout_started_at timestamp with time zone,
+    baseline_full_started_at timestamp with time zone,
+    CONSTRAINT deployment_rollout_stages_check CHECK ((target_id <> baseline_id)),
+    CONSTRAINT deployment_rollout_stages_check1 CHECK ((ended_at >= started_at)),
+    CONSTRAINT deployment_rollout_stages_scope_check CHECK ((scope <> ''::text)),
+    CONSTRAINT deployment_rollout_stages_step_check CHECK ((step > 0)),
+    CONSTRAINT deployment_rollout_stages_target_percent_check CHECK (((target_percent >= 1) AND (target_percent <= 99)))
+);
+
+
+--
 -- Name: deployment_route_generation_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -42715,6 +43255,18 @@ CREATE TABLE public.deployment_route_policy_snapshots (
     CONSTRAINT deployment_route_policy_snapshots_schema_version_positive CHECK ((schema_version >= 1)),
     CONSTRAINT deployment_route_policy_snapshots_scope_v2_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
     CONSTRAINT deployment_route_policy_snapshots_sha256_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: deployment_runtime_config_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_runtime_config_evidence (
+    deployment_id uuid NOT NULL,
+    recorded_at timestamp with time zone NOT NULL,
+    entries jsonb NOT NULL,
+    CONSTRAINT deployment_runtime_config_evidence_entries_check CHECK ((jsonb_typeof(entries) = ANY (ARRAY['object'::text, 'null'::text])))
 );
 
 
@@ -43274,8 +43826,13 @@ CREATE TABLE public.edge_rule_change_log (
     match_hosts text[] DEFAULT '{}'::text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     account_ids uuid[],
+    policy_transaction_id text,
+    policy_batch_id bigint,
+    policy_before_version integer,
+    policy_after_version integer,
     CONSTRAINT edge_rule_change_log_account_ids_check CHECK (((account_ids IS NULL) OR ((cardinality(account_ids) > 0) AND (array_position(account_ids, NULL::uuid) IS NULL)))),
-    CONSTRAINT edge_rule_change_log_operation_check CHECK ((operation = ANY (ARRAY['created'::text, 'updated'::text, 'deleted'::text])))
+    CONSTRAINT edge_rule_change_log_operation_check CHECK ((operation = ANY (ARRAY['created'::text, 'updated'::text, 'deleted'::text]))),
+    CONSTRAINT edge_rule_change_log_policy_versions_check CHECK ((((policy_batch_id IS NULL) AND (policy_before_version IS NULL) AND (policy_after_version IS NULL)) OR ((policy_batch_id IS NOT NULL) AND (policy_batch_id > 0) AND (policy_after_version IS NOT NULL) AND (policy_after_version > 0) AND ((policy_before_version IS NULL) OR ((policy_before_version > 0) AND (policy_before_version <= policy_after_version))))))
 );
 
 
@@ -43992,6 +44549,7 @@ CREATE TABLE public.instance_runtime_config_receipts (
     acknowledged_at timestamp with time zone DEFAULT now() NOT NULL,
     secret_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
     sidecar_secret_versions jsonb DEFAULT '{}'::jsonb NOT NULL,
+    project_config jsonb,
     CONSTRAINT instance_runtime_config_receipts_boundary_at_check CHECK ((boundary_at >= '1970-01-01 00:00:00+00'::timestamp with time zone)),
     CONSTRAINT instance_runtime_config_receipts_check CHECK (((jsonb_typeof(sidecar_secret_versions) = 'object'::text) AND (octet_length((sidecar_secret_versions)::text) <= 1048576) AND (sidecar_secret_versions <@ secret_versions))),
     CONSTRAINT instance_runtime_config_receipts_scope_check CHECK (((scope <> ''::text) AND (length(scope) <= 64))),
@@ -44032,6 +44590,7 @@ CREATE TABLE public.snapshot_runtime_config_receipts (
     all_secrets boolean NOT NULL,
     secret_refs jsonb DEFAULT '{}'::jsonb NOT NULL,
     sidecar_secret_versions jsonb DEFAULT '{}'::jsonb NOT NULL,
+    project_config jsonb,
     CONSTRAINT snapshot_runtime_config_receipts_boundary_at_check CHECK ((boundary_at >= '1970-01-01 00:00:00+00'::timestamp with time zone)),
     CONSTRAINT snapshot_runtime_config_receipts_check CHECK (((jsonb_typeof(sidecar_secret_versions) = 'object'::text) AND (octet_length((sidecar_secret_versions)::text) <= 1048576) AND (sidecar_secret_versions <@ secret_versions))),
     CONSTRAINT snapshot_runtime_config_receipts_scope_check CHECK (((scope <> ''::text) AND (length(scope) <= 64))),
@@ -61814,6 +62373,31 @@ CREATE TABLE public.project_environment_route_policies (
 
 
 --
+-- Name: project_environment_secret_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_secret_changes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    environment_id uuid NOT NULL,
+    key text NOT NULL,
+    operation text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT project_environment_secret_changes_operation_check CHECK ((operation = ANY (ARRAY['added'::text, 'rotated'::text, 'removed'::text])))
+);
+
+
+--
+-- Name: project_environment_secret_history_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_secret_history_state (
+    singleton boolean DEFAULT true NOT NULL,
+    recording_started_at timestamp with time zone NOT NULL,
+    CONSTRAINT project_environment_secret_history_state_singleton_check CHECK (singleton)
+);
+
+
+--
 -- Name: project_environment_secret_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62118,6 +62702,46 @@ UNION
                 ELSE ((h.payload ->> 'deadline'::text))::timestamp with time zone
             END + '00:10:00'::interval) > now()))
         END AND (d.status <> ALL (ARRAY['failed'::text, 'cancelled'::text])));
+
+
+--
+-- Name: project_release_activation_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_release_activation_events (
+    activation_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    release_id uuid NOT NULL,
+    previous_release_id uuid,
+    rollback_source_release_id uuid,
+    recorded_at timestamp with time zone NOT NULL,
+    before_members jsonb NOT NULL,
+    after_members jsonb NOT NULL
+);
+
+
+--
+-- Name: project_release_activation_receipts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_release_activation_receipts (
+    activation_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    release_id uuid NOT NULL,
+    previous_release_id uuid,
+    previous_deployment_id uuid,
+    previous_activation_id uuid,
+    environment text NOT NULL,
+    recorded_at timestamp with time zone NOT NULL,
+    serving_before jsonb NOT NULL,
+    flag_environment_id uuid,
+    flag_version bigint,
+    baseline_snapshot jsonb,
+    CONSTRAINT project_release_activation_flags_check CHECK ((((flag_environment_id IS NULL) AND (flag_version IS NULL)) OR ((flag_environment_id IS NOT NULL) AND (flag_version IS NOT NULL) AND (flag_version >= 0)))),
+    CONSTRAINT project_release_activation_receipts_baseline_snapshot_check CHECK (((baseline_snapshot IS NULL) OR (jsonb_typeof(baseline_snapshot) = 'object'::text))),
+    CONSTRAINT project_release_activation_receipts_serving_before_check CHECK ((jsonb_typeof(serving_before) = 'array'::text))
+);
 
 
 --
@@ -62824,6 +63448,31 @@ CREATE TABLE public.release_outcome_checks (
     checked_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT release_outcome_checks_checked_by_check CHECK (((length(checked_by) >= 1) AND (length(checked_by) <= 200))),
     CONSTRAINT release_outcome_checks_note_check CHECK (((length(btrim(note)) >= 1) AND (length(btrim(note)) <= 1000)))
+);
+
+
+--
+-- Name: release_performance_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_performance_snapshots (
+    id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    baseline_deployment_id uuid NOT NULL,
+    target_deployment_id uuid NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    saved_at timestamp with time zone DEFAULT now() NOT NULL,
+    evidence jsonb NOT NULL,
+    capture_source text DEFAULT 'manual'::text NOT NULL,
+    evidence_status text DEFAULT 'available'::text NOT NULL,
+    rollout_stage_id uuid,
+    promotion_id uuid,
+    CONSTRAINT release_performance_snapshots_capture_source_v3_check CHECK ((((capture_source = ANY (ARRAY['manual'::text, 'automatic_handoff'::text])) AND (rollout_stage_id IS NULL) AND (promotion_id IS NULL)) OR ((capture_source = 'automatic_rollout_stage'::text) AND (rollout_stage_id IS NOT NULL) AND (promotion_id IS NULL)) OR ((capture_source = 'automatic_promotion'::text) AND (rollout_stage_id IS NULL) AND (promotion_id IS NOT NULL)))),
+    CONSTRAINT release_performance_snapshots_check CHECK ((target_deployment_id <> baseline_deployment_id)),
+    CONSTRAINT release_performance_snapshots_check1 CHECK ((observed_at <= (saved_at + '00:01:00'::interval))),
+    CONSTRAINT release_performance_snapshots_evidence_check CHECK (((jsonb_typeof(evidence) = 'object'::text) AND (pg_column_size(evidence) <= 2097152))),
+    CONSTRAINT release_performance_snapshots_evidence_status_v2_check CHECK (((evidence_status = ANY (ARRAY['available'::text, 'insufficient_evidence'::text])) OR ((evidence_status = 'no_complete_minutes'::text) AND (capture_source = 'automatic_rollout_stage'::text)))),
+    CONSTRAINT release_performance_snapshots_id_check CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid))
 );
 
 
@@ -73498,6 +74147,22 @@ ALTER TABLE ONLY public.deployment_event_subscription_intents
 
 
 --
+-- Name: deployment_first_traffic deployment_first_traffic_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_first_traffic
+    ADD CONSTRAINT deployment_first_traffic_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: deployment_full_traffic_intervals deployment_full_traffic_intervals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_full_traffic_intervals
+    ADD CONSTRAINT deployment_full_traffic_intervals_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: deployment_image_preparations deployment_image_preparations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73658,6 +74323,14 @@ ALTER TABLE ONLY public.deployment_release_env_snapshots
 
 
 --
+-- Name: deployment_release_postgres_evidence deployment_release_postgres_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_release_postgres_evidence
+    ADD CONSTRAINT deployment_release_postgres_evidence_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: deployment_release_secret_snapshots deployment_release_secret_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73690,11 +74363,27 @@ ALTER TABLE ONLY public.deployment_rollbacks
 
 
 --
+-- Name: deployment_rollout_stages deployment_rollout_stages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_rollout_stages
+    ADD CONSTRAINT deployment_rollout_stages_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: deployment_route_policy_snapshots deployment_route_policy_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.deployment_route_policy_snapshots
     ADD CONSTRAINT deployment_route_policy_snapshots_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: deployment_runtime_config_evidence deployment_runtime_config_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_runtime_config_evidence
+    ADD CONSTRAINT deployment_runtime_config_evidence_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -82234,6 +82923,22 @@ ALTER TABLE ONLY public.project_environment_route_policies
 
 
 --
+-- Name: project_environment_secret_changes project_environment_secret_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_changes
+    ADD CONSTRAINT project_environment_secret_changes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_environment_secret_history_state project_environment_secret_history_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_history_state
+    ADD CONSTRAINT project_environment_secret_history_state_pkey PRIMARY KEY (singleton);
+
+
+--
 -- Name: project_environment_secret_versions project_environment_secret_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -82343,6 +83048,22 @@ ALTER TABLE ONLY public.project_migration_recoveries
 
 ALTER TABLE ONLY public.project_migrations
     ADD CONSTRAINT project_migrations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_release_activation_events project_release_activation_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_release_activation_events
+    ADD CONSTRAINT project_release_activation_events_pkey PRIMARY KEY (activation_id);
+
+
+--
+-- Name: project_release_activation_receipts project_release_activation_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_release_activation_receipts
+    ADD CONSTRAINT project_release_activation_receipts_pkey PRIMARY KEY (activation_id, deployment_id);
 
 
 --
@@ -82671,6 +83392,14 @@ ALTER TABLE ONLY public.release_gate_probe_results
 
 ALTER TABLE ONLY public.release_outcome_checks
     ADD CONSTRAINT release_outcome_checks_pkey PRIMARY KEY (task_id);
+
+
+--
+-- Name: release_performance_snapshots release_performance_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_performance_snapshots
+    ADD CONSTRAINT release_performance_snapshots_pkey PRIMARY KEY (id);
 
 
 --
@@ -89008,6 +89737,34 @@ CREATE INDEX deployment_event_subscription_intents_prepared_idx ON public.deploy
 
 
 --
+-- Name: deployment_first_traffic_full_handoff_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_first_traffic_full_handoff_idx ON public.deployment_first_traffic USING btree (recorded_at, deployment_id) WHERE entered_at_full_traffic;
+
+
+--
+-- Name: deployment_full_traffic_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX deployment_full_traffic_open_idx ON public.deployment_full_traffic_intervals USING btree (app_id, scope) WHERE (ended_at IS NULL);
+
+
+--
+-- Name: deployment_full_traffic_promotions_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_full_traffic_promotions_due_idx ON public.deployment_full_traffic_intervals USING btree (started_at, id) WHERE (last_stage_id IS NOT NULL);
+
+
+--
+-- Name: deployment_full_traffic_promotions_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_full_traffic_promotions_history_idx ON public.deployment_full_traffic_intervals USING btree (app_id, deployment_id, started_at, id) WHERE (last_stage_id IS NOT NULL);
+
+
+--
 -- Name: deployment_image_preparations_pending_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -89145,6 +89902,34 @@ CREATE INDEX deployment_rollbacks_preparing ON public.deployment_rollbacks USING
 --
 
 CREATE UNIQUE INDEX deployment_rollbacks_preparing_target ON public.deployment_rollbacks USING btree (target_deployment_id) WHERE (status = 'preparing'::text);
+
+
+--
+-- Name: deployment_rollout_stages_capture_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rollout_stages_capture_due_idx ON public.deployment_rollout_stages USING btree (ended_at, id) WHERE (ended_at IS NOT NULL);
+
+
+--
+-- Name: deployment_rollout_stages_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX deployment_rollout_stages_open_idx ON public.deployment_rollout_stages USING btree (app_id, scope) WHERE (ended_at IS NULL);
+
+
+--
+-- Name: deployment_rollout_stages_pair_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rollout_stages_pair_idx ON public.deployment_rollout_stages USING btree (app_id, baseline_id, target_id, started_at DESC, id DESC);
+
+
+--
+-- Name: deployment_rollout_stages_target_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rollout_stages_target_history_idx ON public.deployment_rollout_stages USING btree (app_id, target_id, started_at, id);
 
 
 --
@@ -89411,6 +90196,13 @@ CREATE INDEX edge_rule_change_log_account_ids_idx ON public.edge_rule_change_log
 --
 
 CREATE INDEX edge_rule_change_log_created_idx ON public.edge_rule_change_log USING btree (created_at, id);
+
+
+--
+-- Name: edge_rule_change_log_policy_transaction_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX edge_rule_change_log_policy_transaction_idx ON public.edge_rule_change_log USING btree (app_id, policy_transaction_id, id) WHERE (policy_transaction_id IS NOT NULL);
 
 
 --
@@ -95448,6 +96240,13 @@ CREATE INDEX project_environment_route_policies_project_idx ON public.project_en
 
 
 --
+-- Name: project_environment_secret_changes_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_environment_secret_changes_history_idx ON public.project_environment_secret_changes USING btree (environment_id, recorded_at DESC, id DESC);
+
+
+--
 -- Name: project_environment_secret_versions_key_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -95501,6 +96300,20 @@ CREATE INDEX project_migrations_account_idx ON public.project_migrations USING b
 --
 
 CREATE INDEX project_migrations_project_idx ON public.project_migrations USING btree (account_id, project_slug);
+
+
+--
+-- Name: project_release_activation_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_release_activation_deployment_idx ON public.project_release_activation_receipts USING btree (deployment_id, recorded_at, activation_id);
+
+
+--
+-- Name: project_release_activation_events_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_release_activation_events_history_idx ON public.project_release_activation_events USING btree (environment_id, recorded_at DESC, activation_id DESC);
 
 
 --
@@ -96047,6 +96860,34 @@ CREATE INDEX release_gate_probe_results_window ON public.release_gate_probe_resu
 --
 
 CREATE INDEX release_outcome_checks_app_idx ON public.release_outcome_checks USING btree (account_id, app_id);
+
+
+--
+-- Name: release_performance_snapshots_automatic_handoff_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX release_performance_snapshots_automatic_handoff_idx ON public.release_performance_snapshots USING btree (app_id, target_deployment_id) WHERE (capture_source = 'automatic_handoff'::text);
+
+
+--
+-- Name: release_performance_snapshots_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_performance_snapshots_history_idx ON public.release_performance_snapshots USING btree (app_id, target_deployment_id, saved_at DESC, id DESC);
+
+
+--
+-- Name: release_performance_snapshots_promotion_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX release_performance_snapshots_promotion_idx ON public.release_performance_snapshots USING btree (app_id, promotion_id) WHERE (promotion_id IS NOT NULL);
+
+
+--
+-- Name: release_performance_snapshots_rollout_stage_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX release_performance_snapshots_rollout_stage_idx ON public.release_performance_snapshots USING btree (app_id, rollout_stage_id) WHERE (rollout_stage_id IS NOT NULL);
 
 
 --
@@ -100639,6 +101480,13 @@ CREATE TRIGGER capture_instance_capacity BEFORE INSERT OR UPDATE OF capacity_ram
 
 
 --
+-- Name: project_release_activation_receipts capture_project_activation_baseline_snapshot; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER capture_project_activation_baseline_snapshot BEFORE INSERT ON public.project_release_activation_receipts FOR EACH ROW EXECUTE FUNCTION public.capture_project_activation_baseline_snapshot();
+
+
+--
 -- Name: project_release_sets checked_binding_release_graph_members; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -101545,6 +102393,27 @@ CREATE TRIGGER deployment_failed_rollback_keeps_target BEFORE UPDATE OF status O
 
 
 --
+-- Name: deployment_first_traffic deployment_first_traffic_capture_flags; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_first_traffic_capture_flags BEFORE INSERT ON public.deployment_first_traffic FOR EACH ROW EXECUTE FUNCTION public.capture_deployment_first_traffic_flags();
+
+
+--
+-- Name: deployments deployment_first_traffic_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER deployment_first_traffic_insert AFTER INSERT ON public.deployments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (((new.status = 'live'::text) AND (new.traffic_percent > 0))) EXECUTE FUNCTION public.record_deployment_first_traffic();
+
+
+--
+-- Name: deployments deployment_first_traffic_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER deployment_first_traffic_update AFTER UPDATE OF status, traffic_percent ON public.deployments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (((new.status = 'live'::text) AND (new.traffic_percent > 0) AND ((old.status <> 'live'::text) OR (old.traffic_percent = 0)))) EXECUTE FUNCTION public.record_deployment_first_traffic();
+
+
+--
 -- Name: deployment_openapi_docs deployment_lifecycle_capture_changed; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -101591,6 +102460,27 @@ CREATE TRIGGER deployment_recovery_lineage_capture AFTER INSERT ON public.deploy
 --
 
 CREATE TRIGGER deployment_registry_verification_immutable BEFORE INSERT OR DELETE OR UPDATE ON public.deployment_registry_verifications FOR EACH ROW EXECUTE FUNCTION public.deployment_registry_verification_guard();
+
+
+--
+-- Name: project_release_sets deployment_rollout_stage_graph; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER deployment_rollout_stage_graph AFTER UPDATE OF active ON public.project_release_sets DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((old.active IS DISTINCT FROM new.active)) EXECUTE FUNCTION public.record_project_rollout_stage();
+
+
+--
+-- Name: project_release_members deployment_rollout_stage_graph_members; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER deployment_rollout_stage_graph_members AFTER INSERT OR DELETE OR UPDATE OF app_id, release_id ON public.project_release_members DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_project_rollout_stage();
+
+
+--
+-- Name: deployments deployment_rollout_stage_traffic; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER deployment_rollout_stage_traffic AFTER INSERT OR DELETE OR UPDATE OF status, traffic_percent, scope, canary_step, canary_total_steps, rollout_state, deleted_at ON public.deployments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_deployment_rollout_stage();
 
 
 --
@@ -102522,6 +103412,20 @@ CREATE TRIGGER executions_status_transition BEFORE UPDATE ON public.executions F
 --
 
 CREATE TRIGGER feature_flag_versions_notify AFTER INSERT ON public.feature_flag_versions FOR EACH ROW EXECUTE FUNCTION public.feature_flag_versions_notify();
+
+
+--
+-- Name: project_release_activation_events finalize_project_release_activation_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER finalize_project_release_activation_event AFTER INSERT ON public.project_release_activation_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.finalize_project_release_activation_event();
+
+
+--
+-- Name: project_release_activation_receipts finalize_project_release_activation_receipt; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER finalize_project_release_activation_receipt AFTER INSERT ON public.project_release_activation_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.finalize_project_release_activation_receipt();
 
 
 --
@@ -105017,6 +105921,13 @@ CREATE TRIGGER project_environment_config_runtime_change AFTER INSERT ON public.
 
 
 --
+-- Name: project_environment_secrets project_environment_secret_change_history; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_environment_secret_change_history AFTER INSERT OR DELETE OR UPDATE OF value_hash ON public.project_environment_secrets FOR EACH ROW EXECUTE FUNCTION public.record_project_environment_secret_change();
+
+
+--
 -- Name: project_environment_secrets project_environment_secret_runtime_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -106743,6 +107654,13 @@ CREATE TRIGGER workflow_runs_code_guard BEFORE INSERT OR UPDATE OF deployment_id
 --
 
 CREATE TRIGGER workflow_webhook_routing_guard BEFORE INSERT OR UPDATE ON public.workflow_webhook_bindings FOR EACH ROW EXECUTE FUNCTION public.guard_workflow_webhook_routing();
+
+
+--
+-- Name: deployments zz_capture_deployment_traffic_baseline; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER zz_capture_deployment_traffic_baseline BEFORE INSERT OR UPDATE OF status, traffic_percent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.capture_deployment_traffic_baseline();
 
 
 --
@@ -112013,6 +112931,22 @@ ALTER TABLE ONLY public.deployment_event_subscription_intents
 
 
 --
+-- Name: deployment_first_traffic deployment_first_traffic_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_first_traffic
+    ADD CONSTRAINT deployment_first_traffic_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_full_traffic_intervals deployment_full_traffic_intervals_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_full_traffic_intervals
+    ADD CONSTRAINT deployment_full_traffic_intervals_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: deployment_image_preparations deployment_image_preparations_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112269,6 +113203,14 @@ ALTER TABLE ONLY public.deployment_release_env_snapshots
 
 
 --
+-- Name: deployment_release_postgres_evidence deployment_release_postgres_evidence_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_release_postgres_evidence
+    ADD CONSTRAINT deployment_release_postgres_evidence_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: deployment_release_secret_snapshots deployment_release_secret_snapshots_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112349,6 +113291,14 @@ ALTER TABLE ONLY public.deployment_rollbacks
 
 
 --
+-- Name: deployment_rollout_stages deployment_rollout_stages_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_rollout_stages
+    ADD CONSTRAINT deployment_rollout_stages_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: deployment_route_policy_snapshots deployment_route_policy_snapshots_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112362,6 +113312,14 @@ ALTER TABLE ONLY public.deployment_route_policy_snapshots
 
 ALTER TABLE ONLY public.deployment_route_policy_snapshots
     ADD CONSTRAINT deployment_route_policy_snapshots_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_runtime_config_evidence deployment_runtime_config_evidence_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_runtime_config_evidence
+    ADD CONSTRAINT deployment_runtime_config_evidence_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -121997,6 +122955,14 @@ ALTER TABLE ONLY public.project_environment_route_policies
 
 
 --
+-- Name: project_environment_secret_changes project_environment_secret_changes_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_changes
+    ADD CONSTRAINT project_environment_secret_changes_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_environment_secret_versions project_environment_secret_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -122122,6 +123088,22 @@ ALTER TABLE ONLY public.project_migration_recoveries
 
 ALTER TABLE ONLY public.project_migrations
     ADD CONSTRAINT project_migrations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_release_activation_events project_release_activation_events_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_release_activation_events
+    ADD CONSTRAINT project_release_activation_events_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_release_activation_receipts project_release_activation_receipts_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_release_activation_receipts
+    ADD CONSTRAINT project_release_activation_receipts_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -122690,6 +123672,14 @@ ALTER TABLE ONLY public.release_gate_probe_results
 
 ALTER TABLE ONLY public.release_outcome_checks
     ADD CONSTRAINT release_outcome_checks_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.app_tasks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_performance_snapshots release_performance_snapshots_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_performance_snapshots
+    ADD CONSTRAINT release_performance_snapshots_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

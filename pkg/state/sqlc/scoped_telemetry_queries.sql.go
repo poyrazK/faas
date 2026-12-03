@@ -11,13 +11,98 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listRouteTrafficReleases = `-- name: ListRouteTrafficReleases :many
+WITH releases AS (
+  SELECT d.id, d.scope, d.revision, d.commit_sha, d.status, d.traffic_percent,
+         d.created_at, coalesce(d.rollout_started_at, d.promoted_at, d.created_at)::timestamptz AS marker_at,
+         (CASE WHEN d.rollout_started_at IS NOT NULL THEN 'rollout_started'
+               WHEN d.promoted_at IS NOT NULL THEN 'promoted' ELSE 'created' END)::text AS marker_kind,
+         (d.id IN ($2::uuid, $3::uuid)) AS selected
+  FROM deployments d JOIN apps a ON a.id=d.app_id
+  WHERE a.id=$4::uuid AND a.account_id=$5::uuid AND a.status<>'deleted'
+  AND d.deleted_at IS NULL
+  AND (d.status IN ('live', 'superseded') OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
+  AND (d.scope=$6::text OR ($6::text='production' AND d.scope='default'))
+  AND (d.scope='default' OR EXISTS (
+    SELECT 1 FROM project_environment_workload_deployment_specs ds
+    JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+    WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+    AND spec.environment_id=$7::uuid
+  ))
+)
+SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
+FROM releases
+WHERE selected OR marker_at<$1::timestamptz OR (status='live' AND traffic_percent>0)
+ORDER BY selected DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
+LIMIT 51
+`
+
+type ListRouteTrafficReleasesParams struct {
+	WindowUntil   pgtype.Timestamptz
+	BaselineID    pgtype.UUID
+	CandidateID   pgtype.UUID
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Scope         string
+	EnvironmentID pgtype.UUID
+}
+
+type ListRouteTrafficReleasesRow struct {
+	ID             string
+	Scope          string
+	Revision       int32
+	CommitSha      pgtype.Text
+	Status         string
+	TrafficPercent int32
+	MarkerAt       pgtype.Timestamptz
+	MarkerKind     string
+}
+
+func (q *Queries) ListRouteTrafficReleases(ctx context.Context, db DBTX, arg ListRouteTrafficReleasesParams) ([]ListRouteTrafficReleasesRow, error) {
+	rows, err := db.Query(ctx, listRouteTrafficReleases,
+		arg.WindowUntil,
+		arg.BaselineID,
+		arg.CandidateID,
+		arg.AppID,
+		arg.AccountID,
+		arg.Scope,
+		arg.EnvironmentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRouteTrafficReleasesRow{}
+	for rows.Next() {
+		var i ListRouteTrafficReleasesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.Revision,
+			&i.CommitSha,
+			&i.Status,
+			&i.TrafficPercent,
+			&i.MarkerAt,
+			&i.MarkerKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScopedObservedRoutes = `-- name: ListScopedObservedRoutes :many
-SELECT DISTINCT (t.method || ' ' || t.route)::text AS route
+SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
+  THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
 FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
 WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
 AND d.scope=$3 AND t.received_at>=$4 AND t.received_at<=$5
-AND t.route<>'' AND t.method<>''
+AND t.route NOT IN ('', '__route_other__', t.method || ' __route_other__') AND t.method<>''
 ORDER BY route LIMIT $6
 `
 
@@ -284,6 +369,192 @@ func (q *Queries) ReadEnvironmentRouteBudgets(ctx context.Context, db DBTX, arg 
 	var to_jsonb []byte
 	err := row.Scan(&to_jsonb)
 	return to_jsonb, err
+}
+
+const readRouteReleaseOverlap = `-- name: ReadRouteReleaseOverlap :many
+WITH exact AS (
+  SELECT t.deployment_id, t.latency_ms, t.status, t.count,
+         date_bin('1 minute', t.received_at, '2000-01-01 00:00:00+00'::timestamptz) AS bucket
+  FROM request_telemetry t
+  WHERE t.account_id=$1::uuid AND t.app_id=$2::uuid
+    AND (t.deployment_id IN ($3::uuid, $4::uuid) OR t.deployment_id IS NULL)
+    AND t.method=$5::text
+    AND t.route IN ($6::text, t.method || ' ' || $6::text)
+    AND t.received_at>=$7::timestamptz
+    AND t.received_at<$8::timestamptz AND t.count>0
+), attributed AS (
+  SELECT e.deployment_id, e.latency_ms, e.status, e.count, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$2::uuid
+  WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
+    AND (d.serving_ended_at IS NULL OR e.bucket + interval '1 minute'<=d.serving_ended_at)
+), shared AS (
+  SELECT bucket FROM attributed GROUP BY bucket HAVING count(DISTINCT deployment_id)=2
+), latencies AS (
+  SELECT a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
+         coalesce(sum(a.count) FILTER (WHERE a.status BETWEEN 500 AND 599),0)::bigint AS errors
+  FROM attributed a JOIN shared USING (bucket)
+  GROUP BY a.deployment_id,a.latency_ms
+), ranked AS (
+  SELECT deployment_id, latency_ms, requests, errors, sum(requests) OVER (PARTITION BY deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(requests) OVER (PARTITION BY deployment_id) AS total
+  FROM latencies
+), coverage AS (
+  SELECT count(*)::bigint AS shared_minutes, min(bucket)::timestamptz AS shared_from,
+         (max(bucket) + interval '1 minute')::timestamptz AS shared_until,
+         EXISTS (SELECT 1 FROM exact JOIN shared USING (bucket) WHERE deployment_id IS NULL) AS unattributed
+  FROM shared
+)
+SELECT deployment_id::text AS deployment_id,
+       sum(requests)::bigint AS requests, sum(errors)::bigint AS server_errors,
+       min(latency_ms) FILTER (WHERE cumulative >= total * 0.95)::int AS p95_ms,
+       shared_minutes,shared_from,shared_until,unattributed
+FROM ranked CROSS JOIN coverage
+GROUP BY deployment_id,shared_minutes,shared_from,shared_until,unattributed
+`
+
+type ReadRouteReleaseOverlapParams struct {
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	BaselineID  pgtype.UUID
+	CandidateID pgtype.UUID
+	Method      string
+	Path        string
+	WindowFrom  pgtype.Timestamptz
+	WindowUntil pgtype.Timestamptz
+}
+
+type ReadRouteReleaseOverlapRow struct {
+	DeploymentID  string
+	Requests      int64
+	ServerErrors  int64
+	P95Ms         int32
+	SharedMinutes int64
+	SharedFrom    pgtype.Timestamptz
+	SharedUntil   pgtype.Timestamptz
+	Unattributed  bool
+}
+
+// Build the verdict from complete UTC minutes in which both cohorts had
+// attributed requests. The staged raw slice also detects unassigned traffic.
+func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg ReadRouteReleaseOverlapParams) ([]ReadRouteReleaseOverlapRow, error) {
+	rows, err := db.Query(ctx, readRouteReleaseOverlap,
+		arg.AccountID,
+		arg.AppID,
+		arg.BaselineID,
+		arg.CandidateID,
+		arg.Method,
+		arg.Path,
+		arg.WindowFrom,
+		arg.WindowUntil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadRouteReleaseOverlapRow{}
+	for rows.Next() {
+		var i ReadRouteReleaseOverlapRow
+		if err := rows.Scan(
+			&i.DeploymentID,
+			&i.Requests,
+			&i.ServerErrors,
+			&i.P95Ms,
+			&i.SharedMinutes,
+			&i.SharedFrom,
+			&i.SharedUntil,
+			&i.Unattributed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readRouteTraffic = `-- name: ReadRouteTraffic :one
+WITH route_rows AS (
+  SELECT t.latency_ms, t.count, t.status, t.received_at,
+         CASE WHEN $1::text='' THEN true
+              WHEN d.id IS NULL THEN NULL
+              WHEN d.scope<>$1::text THEN false
+              WHEN d.scope='default' THEN true
+              WHEN EXISTS (
+                SELECT 1 FROM project_environment_workload_deployment_specs ds
+                JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+                WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+                AND spec.environment_id=nullif($2::text,'')::uuid
+              ) THEN true
+              ELSE NULL END AS in_scope
+  FROM request_telemetry t
+  LEFT JOIN deployments d ON $1::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
+  WHERE t.account_id=$3 AND t.app_id=$4
+  AND ($5::uuid IS NULL OR t.deployment_id=$5::uuid OR t.deployment_id IS NULL)
+  AND t.method=$6::text
+  AND t.route IN ($7::text, t.method || ' ' || $7::text)
+  AND t.received_at>=$8 AND t.received_at<$9
+), latencies AS (
+  SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope),0)::bigint AS requests,
+         sum(count) FILTER (WHERE in_scope AND status >= 400)::bigint AS errors,
+         max(received_at) FILTER (WHERE in_scope) AS last_received,
+         bool_or(in_scope IS NULL) AS ambiguous_scope
+  FROM route_rows GROUP BY latency_ms
+), ranked AS (
+  SELECT latency_ms, requests, errors, last_received, ambiguous_scope, sum(requests) OVER (ORDER BY latency_ms) AS cumulative,
+            sum(requests) OVER () AS total
+  FROM latencies
+)
+SELECT coalesce(sum(requests),0)::bigint AS requests,
+       coalesce(sum(errors),0)::bigint AS error_requests,
+       coalesce(min(latency_ms) FILTER (WHERE requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
+       max(last_received)::timestamptz AS last_observed_at,
+       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope
+FROM ranked
+`
+
+type ReadRouteTrafficParams struct {
+	Scope         string
+	EnvironmentID string
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	DeploymentID  pgtype.UUID
+	Method        string
+	Path          string
+	WindowFrom    pgtype.Timestamptz
+	WindowUntil   pgtype.Timestamptz
+}
+
+type ReadRouteTrafficRow struct {
+	Requests       int64
+	ErrorRequests  int64
+	P95Ms          int32
+	LastObservedAt pgtype.Timestamptz
+	AmbiguousScope bool
+}
+
+// Counts are weighted by collapsed telemetry rows, as in request analytics.
+func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTrafficParams) (ReadRouteTrafficRow, error) {
+	row := db.QueryRow(ctx, readRouteTraffic,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.AccountID,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.Method,
+		arg.Path,
+		arg.WindowFrom,
+		arg.WindowUntil,
+	)
+	var i ReadRouteTrafficRow
+	err := row.Scan(
+		&i.Requests,
+		&i.ErrorRequests,
+		&i.P95Ms,
+		&i.LastObservedAt,
+		&i.AmbiguousScope,
+	)
+	return i, err
 }
 
 const readWorkerRolloutObservation = `-- name: ReadWorkerRolloutObservation :one

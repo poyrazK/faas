@@ -1,0 +1,66 @@
+package apidserver
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
+	threshold := int64(500)
+	budget := api.RouteMonitorRoute{Max5xxRateBPS: &threshold, MaxP95MS: 120}
+	now := time.Date(2026, 12, 1, 11, 1, 0, 0, time.UTC)
+	start := pgtype.Timestamptz{Time: now, Valid: true}
+	for _, tc := range []struct {
+		name                   string
+		baselineErrors, errors int64
+		requests, minutes      int64
+		p95                    int32
+		unattributed           bool
+		status, reason         string
+	}{
+		{name: "5xx exceeds limit and worsened", baselineErrors: 3, errors: 8, requests: 100, minutes: 2, p95: 112, status: routeVerdictRegressed, reason: "candidate_exceeds_budget_and_worsened"},
+		{name: "p95 exceeds limit and worsened", baselineErrors: 3, errors: 3, requests: 100, minutes: 2, p95: 160, status: routeVerdictRegressed, reason: "candidate_exceeds_budget_and_worsened"},
+		{name: "both at or below limits", baselineErrors: 3, errors: 5, requests: 100, minutes: 2, p95: 120, status: routeVerdictWithin, reason: "within_budget"},
+		{name: "candidate improves but remains over budget", baselineErrors: 9, errors: 8, requests: 100, minutes: 2, p95: 110, status: routeVerdictUnknown, reason: "candidate_exceeds_budget_without_regression"},
+		{name: "too few latency samples", baselineErrors: 3, errors: 1, requests: 40, minutes: 2, p95: 120, status: routeVerdictUnknown, reason: "insufficient_requests"},
+		{name: "cutover in one minute", baselineErrors: 3, errors: 8, requests: 100, minutes: 1, p95: 180, status: routeVerdictUnknown, reason: "insufficient_shared_minutes"},
+		{name: "unattributed traffic", baselineErrors: 3, errors: 8, requests: 100, minutes: 2, p95: 180, unattributed: true, status: routeVerdictUnknown, reason: "telemetry_unattributed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := api.RouteReleaseVerdict{Status: routeVerdictUnknown, Signals: newRouteVerdictSignals(budget)}
+			end := pgtype.Timestamptz{Time: now.Add(time.Duration(tc.minutes) * time.Minute), Valid: true}
+			rows := []sqlc.ReadRouteReleaseOverlapRow{
+				{DeploymentID: "candidate", ServerErrors: tc.errors, Requests: tc.requests, P95Ms: tc.p95, SharedMinutes: tc.minutes,
+					SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed},
+				{DeploymentID: "baseline", ServerErrors: tc.baselineErrors, Requests: 100, P95Ms: 110,
+					SharedMinutes: tc.minutes, SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed},
+			}
+			evaluateRouteReleaseVerdict(&out, rows, "baseline", "candidate")
+			if out.Status != tc.status || out.Reason != tc.reason || out.SharedMinutes != tc.minutes {
+				t.Fatalf("bad verdict: %+v", out)
+			}
+			if tc.unattributed && (out.BaselineRequests != nil || out.Signals[0].Candidate != nil) {
+				t.Fatalf("unattributed telemetry exposed as proven: %+v", out)
+			}
+			if tc.errors == 8 && tc.baselineErrors == 3 && tc.minutes == 2 && !tc.unattributed {
+				errors := out.Signals[0]
+				if errors.Threshold != 5 || errors.Baseline == nil || *errors.Baseline != 3 ||
+					errors.Candidate == nil || *errors.Candidate != 8 || errors.Delta == nil || *errors.Delta != 5 {
+					t.Fatalf("missing threshold or observed change: %+v", errors)
+				}
+			}
+		})
+	}
+}
+
+func TestRouteReleaseVerdictSettledWholeMinutes(t *testing.T) {
+	start := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	from, until := wholeRouteMinutes(start.Add(time.Nanosecond), start.Add(4*time.Minute+time.Second))
+	if !from.Equal(start.Add(time.Minute)) || !until.Equal(start.Add(4*time.Minute)) {
+		t.Fatalf("returned partial minutes %s to %s", from, until)
+	}
+}
