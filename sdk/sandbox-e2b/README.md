@@ -19,6 +19,7 @@ await sbx.kill();
 `docs/sandbox-migration.md` lists every call and difference. In short:
 
 - `getHost(port)` answers only for exposed ports: pass `ports` to `create`, or `await sandbox.exposePort(port)`.
+- `await sandbox.exposePort(5432, { tcp: true })` also gives the port a public TCP port (Gregale only); `sandbox.getTcpAddress(5432)` answers its `host:port`.
 - Files inside `/workspace` use Gregale's files API; other paths go through commands and are capped at 256 KB.
 - The default network mode is `registries`; `allowInternetAccess: false` is `none`.
 - `Sandbox.create('code-interpreter')` boots the code interpreter: `runCode` runs Python in a Jupyter kernel and answers an `Execution` (results with `text`, `png`, `html`, …, logs, error, `executionCount`); `createCodeContext`, `listCodeContexts`, `restartCodeContext` and `removeCodeContext` manage kernels.
