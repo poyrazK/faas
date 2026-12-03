@@ -505,6 +505,9 @@ func writeWaitedDeploymentReceiptUntilWithSourceMaps(ctx context.Context, c *Cli
 	var configurationErr error
 	if session := sessionFromContext(ctx); session != nil && final.Status == statusLive && (!waitForRollout || final.RolloutState != rolloutStateAborted) && (!darkDeploy || final.TrafficPercent == 0) {
 		configurationErr = session.applySettings(ctx, c)
+		if configurationErr == nil {
+			configurationErr = session.applyActivatedPostgresChanges(ctx, c, final)
+		}
 	}
 	receipt := newDeployReceipt(final, prov, appURL, sourceSHA256, simplePlans...)
 	receipt.IssueSourceMaps = sourceMaps

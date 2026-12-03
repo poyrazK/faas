@@ -58099,6 +58099,11 @@ paths:
       description: Declares which table columns are captured and the queue that receives each change. For a managed database Gregale installs capture and connects at once; for a database you run, finish with `gregale postgres-changes install`.
       parameters:
         - $ref: '#/components/parameters/Slug'
+        - name: deployment_id
+          in: query
+          description: Apply this capture configuration only after the specified deployment takes all production traffic.
+          required: false
+          schema: { type: string, format: uuid }
       requestBody:
         required: true
         content:
@@ -58126,12 +58131,19 @@ paths:
       description: Pauses delivery. On a managed database the capture triggers and the relay login are removed; on a database you run, use `gregale postgres-changes uninstall`.
       parameters:
         - $ref: '#/components/parameters/Slug'
+        - name: deployment_id
+          in: query
+          description: Stop manifest-managed capture only if this deployment serves all production traffic.
+          required: false
+          schema: { type: string, format: uuid }
       responses:
         '204':
           description: Capture stopped.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
@@ -58139,8 +58151,8 @@ paths:
     put:
       tags: [queues]
       operationId: putPostgresChangesConnection
-      summary: Store the relay login for a database you run; credentials are never returned.
-      description: The URL must log in as the relay role the install created and verify TLS. Owner credentials are refused.
+      summary: Activate installed Postgres change capture for a database you run.
+      description: Supply the capture marker committed by the installer. Include a relay URL when there is no stored login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing legacy install can rotate its login with a URL alone.
       parameters:
         - $ref: '#/components/parameters/Slug'
       requestBody:
@@ -58149,12 +58161,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [connection_url]
               properties:
                 connection_url: { type: string, maxLength: 8192, writeOnly: true }
+                capture_id: { type: string, format: uuid, description: Marker committed in the customer database. }
       responses:
         '204':
-          description: Relay login sealed without returning credential material.
+          description: Capture activated or legacy relay login updated.
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -58358,6 +58370,7 @@ paths:
       tags: [queues]
       operationId: replayCommitBlockedEvent
       summary: Request durable replay after correcting an unaccepted source event.
+      description: The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently blocked, unaccepted event in the bound database. Missing and already released events are safe no-ops.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - name: source
@@ -58375,6 +58388,11 @@ paths:
           description: Replay request persisted; this is not downstream acceptance or completion.
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: The source has reached its pending replay request limit (commit_replay_capacity).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/commit-sources/{source}/events/{event}:
@@ -69922,6 +69940,51 @@ paths:
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '409':
           description: 'code: conflict (the member is already an owner, or their account is suspended or pending deletion)'
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{slug}/moves:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+    post:
+      tags: [orgs]
+      operationId: moveIntoOrg
+      summary: Move a project or a standalone app into this organization.
+      description: |
+        Moves a project with every app in it, or one app that is not in a
+        project, from `from_org` into `{slug}`, with the managed PostgreSQL
+        databases and caches bound only to those apps. The caller must be an owner
+        or admin of both organizations and needs a signed-in browser session
+        with a recent sign-in; an API key gets `browser_session_required`.
+        The target plan must fit the moved apps. Storage namespaces, secrets
+        and usage history keep their values: usage before the move stays
+        with `from_org`. A personal account only takes apps created under
+        it. Moving back is the undo: send the same request with the
+        organizations swapped. Released per organization; while it is off
+        the route answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/OrgMoveRequest' } }
+      responses:
+        '200':
+          description: The committed move.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/OrgMoveResponse' } }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            The caller is not an owner or admin of `{slug}`, the request did
+            not come from a browser session, or the target plan does not fit
+            (`plan_limit_apps`, `plan_limit_ram`, `managed_postgres_quota_exceeded`
+            with limit and observed value).
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: 'code: not_found (no such project, app or source organization the caller administers, or moves are not available)'
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '409':
+          description: 'code: conflict (already in that organization, the app is in a project, or the detail lists what blocks the move: a database or cache grant shared with an app that is not moving, a database restore pair split by the move, a running restore drill, a backup bucket that is not moving, bound domains, crons, queues, buckets or alert rules, open previews, a standard assigned by the current organization, a project slug the target already uses)'
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -101381,12 +101444,25 @@ components:
       required: [queue_name, feeds]
       properties:
         database: { type: string, maxLength: 256, description: A managed database name or ID. Omit for a database you run. }
+        restore_source_id: { type: string, description: The original source UUID from a permanently deleted app in this account. Supply the same database to retain its pending changes and receipts. }
         queue_name: { type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', description: The app queue binding that receives the changes. }
         poll_interval_seconds: { type: integer, minimum: 1, maximum: 600, description: 'How often the outbox is read; default 5. 300 or more lets an idle managed database suspend.' }
         feeds:
           type: array
           minItems: 1
           maxItems: 20
+          items: { $ref: '#/components/schemas/PostgresChangeFeed' }
+    PostgresChangesPendingInstall:
+      description: Self-managed capture staged for installation in the customer database.
+      type: object
+      required: [capture_id, queue_name, poll_interval_seconds, feeds]
+      properties:
+        capture_id: { type: string, format: uuid }
+        deployment_id: { type: string, description: "Production deployment that staged this installation." }
+        queue_name: { type: string }
+        poll_interval_seconds: { type: integer }
+        feeds:
+          type: array
           items: { $ref: '#/components/schemas/PostgresChangeFeed' }
     PostgresChangesResponse:
       description: The app's Postgres change capture and its relay health.
@@ -101409,6 +101485,8 @@ components:
         pending_events: { type: integer, format: int64 }
         blocked_events: { type: integer, format: int64 }
         oldest_pending_at: { type: string, format: date-time }
+        capture_id: { type: string, format: uuid, description: Marker of the active capture. }
+        pending_install: { $ref: '#/components/schemas/PostgresChangesPendingInstall' }
     CreateCommitSourceRequest:
       description: Register an immutable database source bound to managed Operations or application-event publication. Event destinations require version 3, no operation policy and no customer selection.
       type: object
@@ -101422,10 +101500,10 @@ components:
     CommitSourceResponse:
       type: object
       description: Commit source destination, enabled state and latest bounded relay health observation.
-      required: [id, app_id, name, enabled, contract_version, allow_tenant_selection]
+      required: [id, name, enabled, contract_version, allow_tenant_selection]
       properties:
         id: { type: string, format: uuid }
-        app_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid, description: Destination app. Absent after its app is permanently deleted. }
         name: { type: string }
         enabled: { type: boolean }
         operation_policy: { type: string, description: Immutable managed Operations policy. Absent for legacy internal sources and event destinations. }
@@ -133585,7 +133663,18 @@ components:
         build_status: { type: string, description: "Terminal build status added by wait-aware CLI responses." }
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
+        postgres_changes:
+          $ref: '#/components/schemas/ProjectPostgresChangesInstall'
         error: { type: string, description: "Staging or enqueue error message; partial-failure rows carry this in lieu of IDs." }
+
+    ProjectPostgresChangesInstall:
+      description: Information the CLI uses to finish a workload’s self-managed capture after rollout.
+      type: object
+      required: [owner_env, request]
+      properties:
+        owner_env: { type: string, description: "Name of the local environment variable containing the owner connection URL." }
+        request:
+          $ref: '#/components/schemas/PutPostgresChangesRequest'
 
     # ─── Alert rules (issue #396 / ADR-045 PR 3) ──────────────────────────
     # Wire shape mirrors pkg/api/alerts.go. Plaintext webhook_secret is
@@ -147641,6 +147730,53 @@ components:
           type: string
           pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
+    OrgMoveRequest:
+      description: POST /v1/orgs/{slug}/moves body.
+      type: object
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          enum: [project, app]
+          description: A project moves with every app in it; `app` moves one app that is not in a project.
+        name:
+          type: string
+          description: The project's slug in `from_org`, or the app's slug.
+        from_org:
+          type: string
+          description: Slug of the organization the project or app is in now, a personal account's included. Omitted, an app is found by its slug and a project in the caller's personal account.
+        dry_run:
+          type: boolean
+          description: Run every check and list what would move without moving it.
+    OrgMoveResponse:
+      description: A committed move, or what a dry run would move. A dry run records nothing, so it has no id or created_at.
+      type: object
+      required: [kind, name, from_org, to_org, app_ids, database_ids]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [project, app] }
+        name: { type: string }
+        from_org: { type: string }
+        to_org: { type: string }
+        app_ids:
+          type: array
+          items: { type: string, format: uuid }
+        database_ids:
+          type: array
+          description: Managed PostgreSQL databases that moved with the apps.
+          items: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        apps:
+          type: array
+          description: Slugs of the apps that moved, in `app_ids` order.
+          items: { type: string }
+        databases:
+          type: array
+          description: Names of the databases that moved, in `database_ids` order.
+          items: { type: string }
+        dry_run:
+          type: boolean
+          description: Set when the request was a dry run; nothing moved.
     TransferOwnershipRequest:
       description: |
         POST /v1/orgs/{slug}/transfer_ownership body. The new owner

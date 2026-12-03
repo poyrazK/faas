@@ -24,6 +24,9 @@ class PutPostgresChangesRequest:
     feeds: list[PostgresChangeFeed]
     database: str | Unset = UNSET
     """A managed database name or ID. Omit for a database you run."""
+    restore_source_id: str | Unset = UNSET
+    """The original source UUID from a permanently deleted app in this account. Supply the same database to retain
+    its pending changes and receipts."""
     poll_interval_seconds: int | Unset = UNSET
     """How often the outbox is read; default 5. 300 or more lets an idle managed database suspend."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -38,6 +41,8 @@ class PutPostgresChangesRequest:
 
         database = self.database
 
+        restore_source_id = self.restore_source_id
+
         poll_interval_seconds = self.poll_interval_seconds
 
         field_dict: dict[str, Any] = {}
@@ -50,6 +55,8 @@ class PutPostgresChangesRequest:
         )
         if database is not UNSET:
             field_dict["database"] = database
+        if restore_source_id is not UNSET:
+            field_dict["restore_source_id"] = restore_source_id
         if poll_interval_seconds is not UNSET:
             field_dict["poll_interval_seconds"] = poll_interval_seconds
 
@@ -71,12 +78,15 @@ class PutPostgresChangesRequest:
 
         database = d.pop("database", UNSET)
 
+        restore_source_id = d.pop("restore_source_id", UNSET)
+
         poll_interval_seconds = d.pop("poll_interval_seconds", UNSET)
 
         put_postgres_changes_request = cls(
             queue_name=queue_name,
             feeds=feeds,
             database=database,
+            restore_source_id=restore_source_id,
             poll_interval_seconds=poll_interval_seconds,
         )
 

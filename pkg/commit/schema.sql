@@ -31,6 +31,16 @@ CREATE INDEX IF NOT EXISTS gregale_outbox_pending
     ON public.gregale_outbox(next_attempt_at, created_at, event_id)
     WHERE accepted_at IS NULL AND blocked_code IS NULL;
 
+CREATE INDEX IF NOT EXISTS gregale_outbox_accepted_retention
+    ON public.gregale_outbox(accepted_at,event_id)
+    WHERE accepted_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS gregale_outbox_unaccepted
+    ON public.gregale_outbox(created_at,event_id) INCLUDE (blocked_code)
+    WHERE accepted_at IS NULL;
+CREATE INDEX IF NOT EXISTS gregale_outbox_blocked
+    ON public.gregale_outbox(created_at,event_id)
+    WHERE accepted_at IS NULL AND blocked_code IS NOT NULL;
+
 -- The database owner binds this outbox to exactly one Gregale source. Relay
 -- credentials need SELECT here; they cannot choose or change the destination.
 CREATE TABLE IF NOT EXISTS public.gregale_commit_binding (

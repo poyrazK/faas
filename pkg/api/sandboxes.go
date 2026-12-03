@@ -353,10 +353,11 @@ type CreateSandboxRequest struct {
 	// (ADR-20261128180713 §2): created on first use, saved back on close
 	// when its mode is read_write (the default). It needs Browser.
 	BrowserProfile *SandboxBrowserProfileRef `json:"browser_profile,omitempty"`
-	// Record records the browser session (ADR-20261201081510): its frames,
-	// paused while a person holds control, and a timeline of its actions,
-	// kept for the plan's SandboxBrowserRecordingRetentionDays. It needs
-	// Browser.
+	// Record records the browser session (ADR-20261201081510), or the
+	// desktop of a preset desktop session (ADR-20261124075005 amendment 7):
+	// its frames, paused while a person holds control, and a timeline of
+	// its actions, kept for the plan's SandboxBrowserRecordingRetentionDays.
+	// It needs Browser or preset desktop.
 	Record bool `json:"record,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and

@@ -12,6 +12,10 @@ export type PutPostgresChangesRequest = {
    */
   database?: string;
   /**
+   * The original source UUID from a permanently deleted app in this account. Supply the same database to retain its pending changes and receipts.
+   */
+  restore_source_id?: string;
+  /**
    * The app queue binding that receives the changes.
    */
   queue_name: string;

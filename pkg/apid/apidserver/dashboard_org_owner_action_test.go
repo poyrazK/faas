@@ -27,6 +27,11 @@ func TestOrgOwnerActionPages(t *testing.T) {
 		{path: base + "/delete", status: http.StatusOK, want: "Delete organization"},
 		{path: base + "/transfer?to=not-an-id", status: http.StatusBadRequest},
 		{path: "/dashboard/orgs/Not_A_Slug/delete", status: http.StatusBadRequest},
+		// ADR-20261129140000: the move confirm page.
+		{path: base + "/move?kind=project&name=shop", status: http.StatusOK, want: "Move project shop"},
+		{path: base + "/move?kind=app&name=api&from=acme", status: http.StatusOK, want: "Move app api"},
+		{path: base + "/move?kind=database&name=shop", status: http.StatusBadRequest},
+		{path: base + "/move?kind=app&name=api&from=Not_A_Slug", status: http.StatusBadRequest},
 	} {
 		rec := e.DoWithCookie(t, http.MethodGet, tc.path, cookie)
 		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) {

@@ -25679,6 +25679,50 @@ paths:
           description: 'code: conflict (the member is already an owner, or their account is suspended or pending deletion)'
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{slug}/moves:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+    post:
+      tags: [orgs]
+      operationId: moveIntoOrg
+      summary: Move a project or a standalone app into this organization.
+      description: |
+        Moves a project with every app in it, or one app that is not in a
+        project, from `from_org` into `{slug}`, with the managed PostgreSQL
+        databases and caches bound only to those apps. The caller must be an owner
+        or admin of both organizations and needs a signed-in browser session
+        with a recent sign-in; an API key gets `browser_session_required`.
+        The target plan must fit the moved apps. Storage namespaces, secrets
+        and usage history keep their values: usage before the move stays
+        with `from_org`. A personal account only takes apps created under
+        it. Moving back is the undo: send the same request with the
+        organizations swapped. Released per organization; while it is off
+        the route answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/OrgMoveRequest'}}
+      responses:
+        '200':
+          description: The committed move.
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OrgMoveResponse'}}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: |
+            The caller is not an owner or admin of `{slug}`, the request did
+            not come from a browser session, or the target plan does not fit
+            (`plan_limit_apps`, `plan_limit_ram`, `managed_postgres_quota_exceeded`
+            with limit and observed value).
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '404':
+          description: 'code: not_found (no such project, app or source organization the caller administers, or moves are not available)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '409':
+          description: 'code: conflict (already in that organization, the app is in a project, or the detail lists what blocks the move: a database or cache grant shared with an app that is not moving, a database restore pair split by the move, a running restore drill, a backup bucket that is not moving, bound domains, crons, queues, buckets or alert rules, open previews, a standard assigned by the current organization, a project slug the target already uses)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/orgs/{slug}/security-policy:
     parameters:
       - $ref: '#/components/parameters/OrgSlug'
@@ -35613,6 +35657,37 @@ components:
           description: Plan fee plus every meter's projected usage charge for the month, in millicents. Present only when every meter has an available forecast; it excludes the components listed in missing_bill_components.
         bill_estimate_available: {type: boolean}
         missing_bill_components: {type: array, items: {type: string}}
+    PostgresChangeFeed:
+      description: Allowlisted columns of one table whose row changes are captured.
+      type: object
+      required: [name, table, columns]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_]{0,39}$', description: 'Appears in each event type, database.<name>.<operation>.'}
+        table: {type: string, maxLength: 256, description: Table name; unqualified names are in the public schema.}
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: The only columns an event carries. The primary key must be listed.
+          items: {type: string, maxLength: 63}
+        operations:
+          type: array
+          description: Operations to capture; all three when omitted.
+          items: {type: string, enum: [insert, update, delete]}
+    PutPostgresChangesRequest:
+      description: Declares the app's Postgres change capture.
+      type: object
+      required: [queue_name, feeds]
+      properties:
+        database: {type: string, maxLength: 256, description: A managed database name or ID. Omit for a database you run.}
+        restore_source_id: {type: string, description: The original source UUID from a permanently deleted app in this account. Supply the same database to retain its pending changes and receipts.}
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', description: The app queue binding that receives the changes.}
+        poll_interval_seconds: {type: integer, minimum: 1, maximum: 600, description: 'How often the outbox is read; default 5. 300 or more lets an idle managed database suspend.'}
+        feeds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: {$ref: '#/components/schemas/PostgresChangeFeed'}
     OutboundIntegrationOffer:
       type: object
       description: Account-owned managed integration metadata; never contains a provider key or gateway token.
@@ -51103,7 +51178,17 @@ components:
         build_status: {type: string, description: "Terminal build status added by wait-aware CLI responses."}
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
+        postgres_changes:
+          $ref: '#/components/schemas/ProjectPostgresChangesInstall'
         error: {type: string, description: "Staging or enqueue error message; partial-failure rows carry this in lieu of IDs."}
+    ProjectPostgresChangesInstall:
+      description: Information the CLI uses to finish a workload’s self-managed capture after rollout.
+      type: object
+      required: [owner_env, request]
+      properties:
+        owner_env: {type: string, description: "Name of the local environment variable containing the owner connection URL."}
+        request:
+          $ref: '#/components/schemas/PutPostgresChangesRequest'
     AlertObservedIncident:
       description: An incident observed in live traffic or reconstructed during replay.
       type: object
@@ -59269,6 +59354,53 @@ components:
         account_id:
           type: string
           pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    OrgMoveRequest:
+      description: POST /v1/orgs/{slug}/moves body.
+      type: object
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          enum: [project, app]
+          description: A project moves with every app in it; `app` moves one app that is not in a project.
+        name:
+          type: string
+          description: The project's slug in `from_org`, or the app's slug.
+        from_org:
+          type: string
+          description: Slug of the organization the project or app is in now, a personal account's included. Omitted, an app is found by its slug and a project in the caller's personal account.
+        dry_run:
+          type: boolean
+          description: Run every check and list what would move without moving it.
+    OrgMoveResponse:
+      description: A committed move, or what a dry run would move. A dry run records nothing, so it has no id or created_at.
+      type: object
+      required: [kind, name, from_org, to_org, app_ids, database_ids]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [project, app]}
+        name: {type: string}
+        from_org: {type: string}
+        to_org: {type: string}
+        app_ids:
+          type: array
+          items: {type: string, format: uuid}
+        database_ids:
+          type: array
+          description: Managed PostgreSQL databases that moved with the apps.
+          items: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        apps:
+          type: array
+          description: Slugs of the apps that moved, in `app_ids` order.
+          items: {type: string}
+        databases:
+          type: array
+          description: Names of the databases that moved, in `database_ids` order.
+          items: {type: string}
+        dry_run:
+          type: boolean
+          description: Set when the request was a dry run; nothing moved.
     TransferOwnershipRequest:
       description: |
         POST /v1/orgs/{slug}/transfer_ownership body. The new owner

@@ -157,6 +157,9 @@ const (
 	// EdgeWAFGraphQLValues releases ADR-831 amendment 26: checks score a
 	// GraphQL request's values, not its query text.
 	EdgeWAFGraphQLValues = "edge_waf_graphql_values"
+	// OrgResourceMoves releases moving a project or a standalone app into
+	// another organization (ADR-20261129140000).
+	OrgResourceMoves = "org_resource_moves"
 	// OrgMultipleOwners releases adding more owners to an organization
 	// (ADR-20261201201442).
 	OrgMultipleOwners = "org_multiple_owners"
@@ -747,6 +750,17 @@ var catalog = []Spec{
 		ADR:       "ADR-570",
 		Consumers: []string{"gatewayd-internal"},
 		Default:   Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:        OrgResourceMoves,
+		Capability: "org-resource-moves",
+		Label:      "Organization moves",
+		Description: "Release moving a project, or an app that is not in a project, into another organization with its apps. " +
+			"Decided by the target organization. Off, the move route answers 404.",
+		ADR:          "ADR-20261129140000",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg, AttributePlan},
+		HealthRoutes: []string{"POST /v1/orgs/{slug}/moves"},
 	},
 	{
 		Key:   OrgMultipleOwners,

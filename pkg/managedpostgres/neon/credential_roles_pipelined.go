@@ -122,10 +122,6 @@ func runtimeGrantStatements(role credentialRole) []string {
 	}
 }
 
-func revokeCaptureTableStatement(table, name string) string {
-	return "REVOKE ALL ON public." + roleIdentifier(table) + " FROM " + roleIdentifier(name)
-}
-
 // revokeCaptureTablesStatement revokes the login's access to every capture
 // table that exists when it runs. The pipelined path runs it after the
 // grants in the same batch, so a capture table created after Ensure's first

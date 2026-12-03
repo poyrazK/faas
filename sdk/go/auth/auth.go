@@ -58,9 +58,15 @@ const (
 	// key is learnt at once and a revoked key is dropped within five minutes.
 	jwksTTL        = 5 * time.Minute
 	jwksMinRefetch = 30 * time.Second
-	fetchTimeout   = 10 * time.Second
-	maxTokenBytes  = 16 << 10
-	maxBodyBytes   = 64 << 10
+	// Without any keys every token fails, so a failed first fetch (the Auth
+	// app waking or restarting) is retried sooner.
+	jwksColdRefetch = 5 * time.Second
+	// A fetch that failed this recently means the Auth app is still down, so
+	// requests answer at once instead of waiting behind the next fetch.
+	jwksOutageWindow = time.Minute
+	fetchTimeout     = 10 * time.Second
+	maxTokenBytes    = 16 << 10
+	maxBodyBytes     = 64 << 10
 )
 
 var (
@@ -370,10 +376,25 @@ func (c *Client) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) 
 }
 
 func (c *Client) refresh(ctx context.Context) error {
-	c.fetch.Lock()
+	if !c.fetch.TryLock() {
+		// Another request is fetching. If a fetch failed within the outage
+		// window, answer with that failure (or the cached keys) rather than
+		// queue for up to fetchTimeout behind an Auth app that is down.
+		c.mu.Lock()
+		lastErr, failedAt := c.fetchErr, c.attemptAt
+		c.mu.Unlock()
+		if lastErr != nil && c.now().Sub(failedAt) < jwksOutageWindow {
+			return lastErr
+		}
+		c.fetch.Lock()
+	}
 	defer c.fetch.Unlock()
 	c.mu.Lock()
-	recent, lastErr := !c.attemptAt.IsZero() && c.now().Sub(c.attemptAt) < jwksMinRefetch, c.fetchErr
+	wait := jwksMinRefetch
+	if c.keys == nil {
+		wait = jwksColdRefetch
+	}
+	recent, lastErr := !c.attemptAt.IsZero() && c.now().Sub(c.attemptAt) < wait, c.fetchErr
 	c.mu.Unlock()
 	if recent {
 		return lastErr
