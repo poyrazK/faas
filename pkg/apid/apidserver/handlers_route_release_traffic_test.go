@@ -53,9 +53,9 @@ func (s *routeReleaseTestStore) ReadRouteTraffic(_ context.Context, arg sqlc.Rea
 		return sqlc.ReadRouteTrafficRow{}, s.trafficErr
 	}
 	if arg.DeploymentID == stringToPgUUID(testRouteCandidate) {
-		return sqlc.ReadRouteTrafficRow{Requests: 10, ErrorRequests: 1, P95Ms: 150}, nil
+		return sqlc.ReadRouteTrafficRow{Requests: 10, ErrorRequests: 1, LatencyRequests: 10, P95Ms: 150}, nil
 	}
-	return sqlc.ReadRouteTrafficRow{Requests: 100, ErrorRequests: 5, P95Ms: 80}, nil
+	return sqlc.ReadRouteTrafficRow{Requests: 100, ErrorRequests: 5, LatencyRequests: 100, P95Ms: 80}, nil
 }
 
 func TestRouteReleaseQuery(t *testing.T) {

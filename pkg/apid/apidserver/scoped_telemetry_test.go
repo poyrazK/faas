@@ -31,12 +31,13 @@ func (s routeComparisonHTTPStore) RequestTelemetryCompleteness(context.Context, 
 }
 
 func (s routeComparisonHTTPStore) ReadRouteTraffic(_ context.Context, args sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error) {
-	row := sqlc.ReadRouteTrafficRow{Requests: 900, ErrorRequests: 9, P95Ms: 181}
+	row := sqlc.ReadRouteTrafficRow{Requests: 900, ErrorRequests: 9, LatencyRequests: 900, P95Ms: 181}
 	if args.Scope == "staging" && args.EnvironmentID != "" {
-		row = sqlc.ReadRouteTrafficRow{Requests: 120, ErrorRequests: 6, P95Ms: 42}
+		row = sqlc.ReadRouteTrafficRow{Requests: 120, ErrorRequests: 6, LatencyRequests: 120, P95Ms: 42}
 	}
 	if args.WindowUntil.Time.Equal(s.previousUntil) {
 		row.Requests /= 2
+		row.LatencyRequests /= 2
 		row.ErrorRequests = 0
 		row.P95Ms /= 2
 	}

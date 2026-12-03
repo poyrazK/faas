@@ -56,7 +56,7 @@ func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, problem)
 		return
 	}
-	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector)
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector, false)
 	if !ok {
 		return
 	}
@@ -100,7 +100,7 @@ type routeReleaseReviewTarget struct {
 	projectCanary *state.ProjectCanaryTrafficWindow
 }
 
-func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Request, acct state.Account, selector url.Values) (routeReleaseReviewTarget, bool) {
+func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Request, acct state.Account, selector url.Values, includeCleared bool) (routeReleaseReviewTarget, bool) {
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
 		return routeReleaseReviewTarget{}, false
@@ -115,7 +115,7 @@ func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, api.ErrCapacity("release could not be read"))
 		return routeReleaseReviewTarget{}, false
 	}
-	if err != nil || candidate.AppID != app.ID || candidate.DeletedAt != nil {
+	if err != nil || candidate.AppID != app.ID || (candidate.DeletedAt != nil && !includeCleared) {
 		s.notFound(w, "release not found")
 		return routeReleaseReviewTarget{}, false
 	}

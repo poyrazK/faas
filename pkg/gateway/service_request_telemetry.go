@@ -14,9 +14,8 @@ import (
 
 // ServiceRequestObservation is target-side debug evidence, with identity from
 // the authorized resolver and selected endpoint rather than guest headers.
-// Latency is time to the first upstream response header, including for
-// streams; a gRPC call is observed when it completes, because its outcome is
-// in its trailers.
+// Ordinary HTTP latency runs through completion. Event streams and upgrades
+// are observed when established, and gRPC status is read from the trailers.
 type ServiceRequestObservation struct {
 	AccountID         string
 	ScenarioTestRunID string
@@ -109,7 +108,9 @@ func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target Ser
 	// that another endpoint responded on an earlier attempt.
 	request := r.WithContext(WithFirstByteRecorder(r.Context(), &firstByteRecorder{}))
 	return request, func(status int) {
-		if _, handled := FirstByteFrom(request); !handled || status < 100 || status > 599 {
+		_, handled := FirstByteFrom(request)
+		targetTimeout := status == http.StatusGatewayTimeout && appBudgetExpiredFrom(request)
+		if status < 100 || status > 599 || (!handled && !targetTimeout) {
 			return
 		}
 		observation := ServiceRequestObservation{
@@ -213,7 +214,7 @@ func (h *Handler) serviceRequestRoute(r *http.Request, o ServiceRequestObservati
 	if label := set.labelWithPin(route, declared, h.routeLabelPin(r.Context(), app, route)); label != "" {
 		return label
 	}
-	if statusEstablishesRoute(o.Status) {
+	if statusEstablishesRoute(o.Status) && !appBudgetExpiredFrom(r) {
 		return set.admit(route)
 	}
 	return otherRouteLabel

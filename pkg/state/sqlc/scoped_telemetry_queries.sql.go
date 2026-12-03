@@ -949,7 +949,7 @@ func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadR
 
 const readRouteTraffic = `-- name: ReadRouteTraffic :one
 WITH route_rows AS (
-  SELECT t.latency_ms, t.count, t.status, t.received_at,
+  SELECT t.latency_ms, t.count, t.status, t.received_at, t.long_lived,
          ($1::timestamptz IS NOT NULL AND t.admitted_minute IS NULL) AS missing_admission,
          CASE WHEN $2::text='' THEN true
               WHEN d.id IS NULL THEN NULL
@@ -988,19 +988,21 @@ WITH route_rows AS (
        OR (t.admitted_minute>=$9 AND t.admitted_minute<$10))
 ), latencies AS (
   SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope),0)::bigint AS requests,
+         coalesce(sum(count) FILTER (WHERE in_scope AND NOT long_lived),0)::bigint AS latency_requests,
          sum(count) FILTER (WHERE in_scope AND status >= 400)::bigint AS errors,
          max(received_at) FILTER (WHERE in_scope) AS last_received,
          bool_or(in_scope IS NULL) AS ambiguous_scope,
          bool_or(in_scope AND missing_admission) AS admission_unknown
   FROM route_rows GROUP BY latency_ms
 ), ranked AS (
-  SELECT latency_ms, requests, errors, last_received, ambiguous_scope, admission_unknown, sum(requests) OVER (ORDER BY latency_ms) AS cumulative,
-            sum(requests) OVER () AS total
+  SELECT latency_ms, requests, latency_requests, errors, last_received, ambiguous_scope, admission_unknown, sum(latency_requests) OVER (ORDER BY latency_ms) AS cumulative,
+            sum(latency_requests) OVER () AS total
   FROM latencies
 )
 SELECT coalesce(sum(requests),0)::bigint AS requests,
        coalesce(sum(errors),0)::bigint AS error_requests,
-       coalesce(min(latency_ms) FILTER (WHERE requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
+       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
+       coalesce(min(latency_ms) FILTER (WHERE latency_requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
        max(last_received)::timestamptz AS last_observed_at,
        coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope,
        coalesce(bool_or(admission_unknown),false)::boolean AS admission_unknown
@@ -1023,6 +1025,7 @@ type ReadRouteTrafficParams struct {
 type ReadRouteTrafficRow struct {
 	Requests         int64
 	ErrorRequests    int64
+	LatencyRequests  int64
 	P95Ms            int32
 	LastObservedAt   pgtype.Timestamptz
 	AmbiguousScope   bool
@@ -1047,6 +1050,7 @@ func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTr
 	err := row.Scan(
 		&i.Requests,
 		&i.ErrorRequests,
+		&i.LatencyRequests,
 		&i.P95Ms,
 		&i.LastObservedAt,
 		&i.AmbiguousScope,

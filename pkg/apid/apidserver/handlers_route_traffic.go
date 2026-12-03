@@ -184,6 +184,10 @@ func (s *server) readRouteTrafficWindow(ctx context.Context, reader routeTraffic
 }
 
 func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, out *api.RouteTrafficWindow) (*time.Time, error) {
+	minimumRequests, minimumLatencyRequests := int64(1), int64(1)
+	if params.CohortCompletedUntil.Valid {
+		minimumRequests, minimumLatencyRequests = api.RouteHealthMinRequests, api.RouteHealthMinLatencyRequests
+	}
 	params.WindowFrom = pgtype.Timestamptz{Time: out.From, Valid: true}
 	params.WindowUntil = pgtype.Timestamptz{Time: out.Until, Valid: true}
 	row, err := reader.ReadRouteTraffic(ctx, params)
@@ -201,12 +205,14 @@ func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, p
 		return nil, nil
 	}
 	out.Requests = &row.Requests
-	if row.Requests > 0 {
-		rate := requestErrorRatePct(row.Requests, row.ErrorRequests)
-		out.ErrorRatePct, out.P95MS = &rate, &row.P95Ms
-		if row.LastObservedAt.Valid {
-			return &row.LastObservedAt.Time, nil
-		}
+	if row.Requests >= minimumRequests {
+		out.ErrorRatePct = new(requestErrorRatePct(row.Requests, row.ErrorRequests))
+	}
+	if row.LatencyRequests >= minimumLatencyRequests {
+		out.P95MS = &row.P95Ms
+	}
+	if row.Requests > 0 && row.LastObservedAt.Valid {
+		return &row.LastObservedAt.Time, nil
 	}
 	return nil, nil
 }

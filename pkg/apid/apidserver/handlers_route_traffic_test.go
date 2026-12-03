@@ -66,7 +66,7 @@ func TestRouteTrafficEvidence(t *testing.T) {
 		{name: "ambiguous attribution", row: sqlc.ReadRouteTrafficRow{Requests: 5, AmbiguousScope: true}},
 		{name: "zero requests", known: true},
 		{name: "last seen and error rate", row: sqlc.ReadRouteTrafficRow{
-			Requests: 10, ErrorRequests: 2, P95Ms: 42, LastObservedAt: pgtype.Timestamptz{Time: lastSeen, Valid: true},
+			Requests: 10, ErrorRequests: 2, LatencyRequests: 10, P95Ms: 42, LastObservedAt: pgtype.Timestamptz{Time: lastSeen, Valid: true},
 		}, known: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,11 +102,31 @@ func TestRouteTrafficEvidence(t *testing.T) {
 	}
 }
 
+func TestRouteReleaseTrafficRequiresLatencySamplesForP95(t *testing.T) {
+	from := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	until := from.Add(time.Hour)
+	params := sqlc.ReadRouteTrafficParams{CohortCompletedUntil: pgtype.Timestamptz{Time: until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true}}
+	for _, count := range []int64{0, api.RouteHealthMinLatencyRequests - 1, api.RouteHealthMinLatencyRequests} {
+		store := &routeTrafficTestStore{row: sqlc.ReadRouteTrafficRow{
+			Requests: 200, ErrorRequests: 10, LatencyRequests: count, P95Ms: 42,
+		}}
+		out := api.RouteTrafficWindow{From: from, Until: until}
+		_, err := readConfirmedRouteTraffic(t.Context(), store, params, &out)
+		if err != nil || out.Requests == nil || *out.Requests != 200 || out.ErrorRatePct == nil || *out.ErrorRatePct != 5 {
+			t.Fatalf("latency count %d changed traffic totals: %+v (%v)", count, out, err)
+		}
+		if count < api.RouteHealthMinLatencyRequests && out.P95MS != nil ||
+			count == api.RouteHealthMinLatencyRequests && (out.P95MS == nil || *out.P95MS != 42) {
+			t.Fatalf("unexpected p95 for %d latency samples: %v", count, out.P95MS)
+		}
+	}
+}
+
 func TestRouteTrafficComparison(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	window := settleRouteTrafficWindow(requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now, AsOf: now})
 	for _, retention := range []time.Duration{7 * 24 * time.Hour, time.Hour} {
-		store := &routeTrafficTestStore{row: sqlc.ReadRouteTrafficRow{Requests: 1, P95Ms: 42}}
+		store := &routeTrafficTestStore{row: sqlc.ReadRouteTrafficRow{Requests: 1, LatencyRequests: 1, P95Ms: 42}}
 		server := &server{store: store}
 		response := api.RouteTraffic{
 			AppID: "11111111-1111-1111-1111-111111111111", EnvironmentID: "stage-id", Scope: "staging", Method: "GET", Path: "/orders",

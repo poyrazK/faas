@@ -59,7 +59,7 @@ func (s *server) saveAppRouteReleaseReview(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, problem)
 		return
 	}
-	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector)
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector, false)
 	if !ok {
 		return
 	}
@@ -141,7 +141,7 @@ func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	query.Del("before")
-	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, query)
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, query, true)
 	if !ok {
 		return
 	}

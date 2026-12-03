@@ -144,8 +144,7 @@ func finishRouteReleaseReview(slug string, review api.RouteReleaseReview, saved 
 
 func routeReleaseEvidenceComplete(verdict *api.RouteReleaseVerdict) bool {
 	if verdict == nil || !routeReleaseMeasurementAvailable(verdict.Status, verdict.Reason) ||
-		len(verdict.TelemetryGaps) > 0 || len(verdict.Signals) == 0 ||
-		verdict.BaselineRequests == nil || verdict.CandidateRequests == nil {
+		len(verdict.TelemetryGaps) > 0 || len(verdict.Signals) == 0 {
 		return false
 	}
 	minimumMinutes := verdict.MinimumSharedMinutes
@@ -155,11 +154,21 @@ func routeReleaseEvidenceComplete(verdict *api.RouteReleaseVerdict) bool {
 	if minimumMinutes < 0 || verdict.SharedMinutes < minimumMinutes {
 		return false
 	}
-	requests := min(*verdict.BaselineRequests, *verdict.CandidateRequests)
 	for _, signal := range verdict.Signals {
 		if !routeReleaseMeasurementAvailable(signal.Status, signal.Reason) ||
-			signal.Baseline == nil || signal.Candidate == nil ||
-			signal.MinimumRequests <= 0 || requests < signal.MinimumRequests {
+			signal.Baseline == nil || signal.Candidate == nil || signal.MinimumRequests <= 0 {
+			return false
+		}
+		switch signal.Metric {
+		case "server_error_rate_pct":
+			if verdict.BaselineRequests == nil || verdict.CandidateRequests == nil ||
+				min(*verdict.BaselineRequests, *verdict.CandidateRequests) < signal.MinimumRequests {
+				return false
+			}
+		case "p95_ms":
+			// The API emits measured percentiles only after validating both
+			// releases' independent latency coverage and weighted support.
+		default:
 			return false
 		}
 	}

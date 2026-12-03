@@ -429,6 +429,15 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 			t.Fatalf("stream failures should count only toward reliability: %+v", row)
 		}
 	}
+	traffic, err := store.ReadRouteTraffic(ctx, sqlc.ReadRouteTrafficParams{
+		AccountID: params.AccountID, AppID: params.AppID, DeploymentID: params.CandidateID, Scope: "default",
+		WindowFrom: params.WindowFrom, WindowUntil: params.WindowUntil, CohortCompletedUntil: params.CompletionUntil,
+		Method: "GET", Path: "/checkout",
+	})
+	if err != nil || traffic.Requests != 500 || traffic.LatencyRequests != 400 ||
+		traffic.ErrorRequests != 100 || traffic.P95Ms != 20 || traffic.AdmissionUnknown || traffic.AmbiguousScope {
+		t.Fatalf("unexpected release traffic with session outcomes: %+v (%v)", traffic, err)
+	}
 	productionMonitorExec(t, pool, "UPDATE request_telemetry SET long_lived=true WHERE app_id=$1 AND deployment_id=$2 AND admitted_minute=$3",
 		app.ID, candidate.ID, from)
 	rows, err = store.ReadRouteReleaseOverlap(ctx, params)

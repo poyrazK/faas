@@ -30,7 +30,7 @@ func (s *server) getAppRouteReleaseReviewWindow(w http.ResponseWriter, r *http.R
 		api.WriteProblem(w, api.ErrValidation("select a canonical candidate deployment UUID and valid query"))
 		return
 	}
-	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector)
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector, false)
 	if !ok {
 		return
 	}

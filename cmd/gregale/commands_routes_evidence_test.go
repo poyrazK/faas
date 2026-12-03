@@ -35,6 +35,12 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 	mixed := regressed
 	mixed.Signals = []api.RouteReleaseVerdictSignal{regressed.Signals[0], {Metric: "p95_ms", Status: "unknown",
 		Reason: "insufficient_requests", Threshold: 200, MinimumRequests: 100}}
+	latencyOnly := api.RouteReleaseVerdict{Status: "within_policy", Reason: "within_budget", SharedMinutes: 2,
+		Signals: []api.RouteReleaseVerdictSignal{{Metric: "p95_ms", Status: "within_policy",
+			Reason: "within_budget", Threshold: 200, MinimumRequests: 100, Baseline: new(40.0), Candidate: new(45.0)}},
+	}
+	missingReliabilityCounts := measured
+	missingReliabilityCounts.BaselineRequests, missingReliabilityCounts.CandidateRequests = nil, nil
 	shortWindow := measured
 	shortWindow.MinimumSharedMinutes = 3
 	gap := api.RouteReleaseVerdict{Status: "unknown", Reason: "telemetry_unavailable",
@@ -52,6 +58,8 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		want         int
 	}{
 		{name: "exact route with prior verdict format", verdict: &measured},
+		{name: "exact route with independent latency evidence", verdict: &latencyOnly},
+		{name: "exact route with missing reliability counts", verdict: &missingReliabilityCounts, want: 1},
 		{name: "exact route with measured breach", verdict: &breach, flags: []string{"--fail-on-regression"}},
 		{name: "exact route with missing verdict", want: 1},
 		{name: "exact route with missing budget", verdict: &unbudgeted, want: 1},
@@ -62,6 +70,7 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		{name: "budgeted review with missing budgets", budgeted: true, reviewReason: "budgets_unconfigured", want: 1},
 		{name: "budgeted review with pending coverage", budgeted: true, verdict: &gap, want: 1},
 		{name: "budgeted review with a measured regression", budgeted: true, verdict: &regressed},
+		{name: "budgeted review with independent latency evidence", budgeted: true, verdict: &latencyOnly},
 		{name: "budgeted review with both checks enabled", budgeted: true, verdict: &regressed, flags: []string{"--fail-on-regression"}, want: 1},
 		{name: "budgeted review with a regression and missing latency samples", budgeted: true, verdict: &mixed, want: 1},
 		{name: "budgeted review rejects a clipped end", budgeted: true, verdict: &measured, clipped: true, want: 1},

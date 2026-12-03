@@ -2040,30 +2040,32 @@ func (p *ServiceProxy) forwardOnce(w http.ResponseWriter, r *http.Request, targe
 		forwardReq = forwardReq.WithContext(withStaleTargetSignal(forwardReq.Context(), signal)) //nolint:contextcheck // request context is deliberately wrapped with request-local stale-target state.
 		var observe func(int)
 		forwardReq, observe = p.withServiceRequestObservation(forwardReq, target, caller, endpoint, woken)
-		responded := 0
+		observedSession := false
 		if observe != nil {
 			buffer.onResponse = func(status int) {
-				// A gRPC call's outcome is in its trailers, so it is observed
-				// when the response completes (below). Other responses keep
-				// their evidence at the first header, before a stream ends.
-				if isGRPCContentType(buffer.header.Get("Content-Type")) {
-					responded = status
-					return
+				// An established event stream is a session outcome. Report
+				// it while open and keep its lifetime out of route latency.
+				if status >= http.StatusOK && status < http.StatusBadRequest && isEventStream(buffer.header) {
+					recordTrafficLongLivedSession(forwardReq.Context())
+					observe(status)
+					observedSession = true
 				}
-				observe(status)
 			}
 		}
 		recordTrafficAttempt(ctx)
 		forwardTarget := serviceEndpointTarget(appID, endpoint)
 		oteltrace.SpanFromContext(ctx).SetAttributes(completionTargetAttributes(forwardTarget)...)
 		p.forward(forwardTarget).ServeHTTP(buffer, forwardReq)
-		if responded != 0 {
+		if observe != nil && !observedSession {
+			status := buffer.status
 			// A failed RPC answered with HTTP 200 is recorded as the failure
 			// its grpc-status trailer says.
-			if mapped, ok := grpcObservedStatus(buffer.header); ok && responded == http.StatusOK {
-				responded = mapped
+			if status == http.StatusOK && isGRPCContentType(buffer.header.Get("Content-Type")) {
+				if mapped, ok := grpcObservedStatus(buffer.header); ok {
+					status = mapped
+				}
 			}
-			observe(responded)
+			observe(status)
 		}
 		if attempt > 0 && forwardReq.Body != nil {
 			_ = forwardReq.Body.Close()

@@ -159,7 +159,6 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data); err != nil {
 			return data, err
 		}
-		limitRouteReleaseMetrics(&data)
 		return data, nil
 	}
 	baselineTraffic, err := read(selected[baseline])
@@ -200,16 +199,4 @@ func routeTrafficReleaseMarkers(rows []sqlc.ListRouteTrafficReleasesRow) []api.R
 		markers = append(markers, marker)
 	}
 	return markers
-}
-
-func limitRouteReleaseMetrics(window *api.RouteTrafficWindow) {
-	if window.Requests == nil {
-		return
-	}
-	if *window.Requests < api.RouteHealthMinRequests {
-		window.ErrorRatePct = nil
-	}
-	if *window.Requests < api.RouteHealthMinLatencyRequests {
-		window.P95MS = nil
-	}
 }

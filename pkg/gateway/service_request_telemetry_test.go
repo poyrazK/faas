@@ -16,26 +16,29 @@ import (
 	"github.com/onebox-faas/faas/pkg/chaos"
 )
 
-func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(t *testing.T) {
+func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t *testing.T) {
 	for _, tc := range []struct {
-		name              string
-		status            int
-		handled, scenario bool
+		name                          string
+		status                        int
+		handled, scenario, appTimeout bool
 	}{
-		{"guest success", 200, true, true},
-		{"guest error", 503, true, true},
-		{"production guest", 200, true, false},
-		{"platform error", 503, false, true},
+		{"guest success", 200, true, true, false},
+		{"guest error", 503, true, true, false},
+		{"production guest", 200, true, false, false},
+		{"platform error", 503, false, true, false},
+		{"target timeout", 504, false, true, true},
+		{"unattributed timeout", 504, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			accountID, appID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 			at := time.Date(2026, 10, 2, 3, 1, 17, 123000000, time.UTC)
+			now := at
 			recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
 			handler := &Handler{requestTelemetry: recorder}
 			endpoint := ServiceEndpoint{InstanceID: "selected-instance", NodeID: "selected-node", DeploymentID: deploymentID, CommitSHA: "selected-commit", Port: 8080}
 			provider := &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID, Endpoints: []ServiceEndpoint{endpoint}}}
 			proxy := NewServiceProxy(ServiceProxyConfig{
-				Provider: provider, Now: func() time.Time { return at }, ObserveRequest: handler.RecordServiceRequest,
+				Provider: provider, Now: func() time.Time { return now }, ObserveRequest: handler.RecordServiceRequest,
 				Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
 					runID := ""
 					if tc.scenario {
@@ -51,7 +54,12 @@ func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(
 						if tc.handled {
 							recordForwardedFirstByte(r.Context())
 						}
+						if tc.appTimeout {
+							markAppBudgetExpired(r)
+						}
 						w.WriteHeader(tc.status)
+						now = at.Add(5 * time.Second)
+						_, _ = io.WriteString(w, "response")
 					})
 				},
 			})
@@ -62,7 +70,7 @@ func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(
 			req.Header.Set("x-gregale-test-run-id", "spoofed-run")
 			proxy.ServeHTTP(httptest.NewRecorder(), req)
 			rows := recorder.DrainBatch(10)
-			if !tc.handled {
+			if !tc.handled && !tc.appTimeout {
 				if len(rows) != 0 {
 					t.Fatalf("platform response created handled evidence: %+v", rows)
 				}
@@ -75,7 +83,11 @@ func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(
 			if row.AccountID.String() != accountID || row.AppID.String() != appID || row.DeploymentID.String() != deploymentID || row.InstanceID != endpoint.InstanceID || row.NodeID != endpoint.NodeID || row.CommitSHA != endpoint.CommitSHA || row.Status != tc.status {
 				t.Fatalf("lost authoritative target identity: %+v", row)
 			}
-			if row.Route != "GET /private-secret" || row.ConsumerID != "" || row.PlatformTenantID != "" || !row.UsageOutboxed || row.EventID == uuid.Nil || row.Count != 1 || row.preserveExact != tc.scenario || !row.ReceivedAt.Equal(at) {
+			wantRoute := "GET /private-secret"
+			if tc.appTimeout {
+				wantRoute = otherRouteLabel
+			}
+			if row.Route != wantRoute || row.ConsumerID != "" || row.PlatformTenantID != "" || !row.UsageOutboxed || row.EventID == uuid.Nil || row.Count != 1 || row.preserveExact != tc.scenario || !row.ReceivedAt.Equal(at) || row.LatencyMS != 5000 {
 				t.Fatalf("privacy/accounting/scenario contract: %+v", row)
 			}
 		})
@@ -181,10 +193,16 @@ func TestServiceRequestObservationPublishedBeforeStreamCloses(t *testing.T) {
 		Authorize: func(context.Context, string, string) (ServiceCaller, error) {
 			return ServiceCaller{AppID: "caller", AccountID: uuid.NewString()}, nil
 		},
-		ObserveRequest: func(_ *http.Request, o ServiceRequestObservation) { observed <- o },
+		ObserveRequest: func(r *http.Request, o ServiceRequestObservation) {
+			if !trafficDecisionEvidence(r.Context(), o.Status, false).longLived(false) {
+				t.Error("event stream observation was included in the latency cohort")
+			}
+			observed <- o
+		},
 		Forward: func(Target) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				recordForwardedFirstByte(r.Context())
+				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(200)
 				<-release
 			})

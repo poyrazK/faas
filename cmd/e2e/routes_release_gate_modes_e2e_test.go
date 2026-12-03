@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"errors"
 	"net/http"
 	"reflect"
 	"slices"
@@ -261,4 +262,15 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at)
 		VALUES($1,$2,$3,'GET','/health',200,10,10,$4)`, owner.ID, app.ID, other.ID, firstFrom.Add(5*time.Second))
 	checkWindow(api.RouteReleaseWindowAmbiguousBaseline)
+
+	exec(`UPDATE deployments SET deleted_at=now() WHERE id=$1`, candidate.ID)
+	archived, err := client.ListAppRouteReleaseReviews(ctx, app.Slug, candidate.ID, staging.Slug, "", "")
+	if err != nil || !reflect.DeepEqual(archived, saved) {
+		t.Fatalf("soft-clearing the deployment changed saved review access: %+v (%v)", archived, err)
+	}
+	_, err = client.GetAppRouteReleaseReview(ctx, app.Slug, candidate.ID, api.RouteReleaseReviewOptions{Environment: staging.Slug})
+	var problem *api.APIError
+	if !errors.As(err, &problem) || problem.Problem.Status != http.StatusNotFound {
+		t.Fatalf("live review accepted a cleared deployment: %v", err)
+	}
 }
