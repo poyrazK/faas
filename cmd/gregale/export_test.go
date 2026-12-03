@@ -3102,6 +3102,15 @@ func RealtimePreviewInView(tier bool, hidden ...string) bool {
 	return realtimePreviewInView(accountCapabilityView(hidden))
 }
 
+// ApplicationAuthInView is applicationAuthInView for the tier defaults (tier)
+// or for an account view that hides hidden.
+func ApplicationAuthInView(tier bool, hidden ...string) bool {
+	if tier {
+		return applicationAuthInView(capabilityView{tier: true})
+	}
+	return applicationAuthInView(accountCapabilityView(hidden))
+}
+
 // MonetizationInView is monetizationInView for the tier defaults (tier) or
 // for an account view that hides hidden.
 func MonetizationInView(tier bool, hidden ...string) bool {
@@ -3116,7 +3125,7 @@ func MonetizationInView(tier bool, hidden ...string) bool {
 func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view))) {
 		if c.Name == command {
 			for _, sub := range c.Subcommands {
 				names = append(names, sub.Name)
@@ -3131,7 +3140,7 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)
@@ -3359,14 +3368,19 @@ type AuthFile = authFile
 type AuthInitResult = authInitResult
 
 var (
-	DetectAuthProject     = detectAuthProject
-	AuthProjectFiles      = authProjectFiles
-	AddPackageDependency  = addPackageDependency
-	AuthDatabaseCost      = authDatabaseCost
-	WireAuthProject       = wireAuthProject
-	AuthNextSteps         = authNextSteps
-	DefaultAuthAppName    = defaultAuthAppName
-	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+	DetectAuthProject      = detectAuthProject
+	AuthProjectFiles       = authProjectFiles
+	AddPackageDependency   = addPackageDependency
+	AuthDatabaseCost       = authDatabaseCost
+	AuthAppRoom            = authAppRoom
+	AuthNeedsEmailProvider = authNeedsEmailProvider
+	AuthEmailStep          = authEmailStep
+	AuthIssuerMoved        = authIssuerMoved
+	AuthSigningIssuer      = authSigningIssuer
+	WireAuthProject        = wireAuthProject
+	AuthNextSteps          = authNextSteps
+	DefaultAuthAppName     = defaultAuthAppName
+	AuthAllowsRedirectURL  = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
 	}
 	AuthPathTaken         = authPathTaken

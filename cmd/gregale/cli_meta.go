@@ -6031,6 +6031,9 @@ var cliCommands = []cliCommand{
 				{Name: "dir", Value: "DIR", Short: "project directory (default .)"},
 				{Name: "site-url", Value: "URL", Short: "application URL users return to after sign-in (default: the framework's local dev URL)"},
 				{Name: "region", Value: "REGION", Short: "region for a new database"},
+				{Name: "email-provider", Value: "PROVIDER", Short: "HTTPS email provider for a new Auth app (without one, sign-up confirmations and password resets fail)", ClosedSet: []string{"resend", "postmark"}},
+				{Name: "email-from", Value: "SENDER", Short: "with --email-provider: sender address, or a display name with the address in angle brackets"},
+				{Name: "email-api-key-stdin", Short: "with --email-provider: read the provider API key from stdin (prompted on a terminal)"},
 				{Name: "typescript", Short: "write TypeScript files (default: when tsconfig.json exists)"},
 				{Name: "src", Short: "put Next.js or Node files under src/ (default: when the project uses src/)"},
 				{Name: "next-major", Value: "N", Short: "Next.js major version (default: from package.json); 16 and later get proxy instead of middleware"},
@@ -6443,7 +6446,7 @@ var cliCommands = []cliCommand{
 				{Name: "release-command", Value: "COMMAND", Short: "release command (default node migrations/release.mjs)"},
 			}, Notes: []string{"One app serves the API and runs migrations as its release task; --separate-migrations and --read-only keep the schema owned elsewhere."}, Examples: []string{"gregale data-api create shop-data --database shop-db --issuer https://id.example.com/ --jwks-url https://id.example.com/jwks.json --audience shop"}},
 			{Name: "policy", Short: "Write starter row-level security policies as a migration", Subcommands: []cliSub{
-				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy.", "Tokens carry org_id and org_role once the Auth app has org claims on (gregale auth config AUTH --org-claims on)."}, Flags: []cliFlag{
+				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy.", "Tokens carry org_id and org_role once the Auth app turns on org claims."}, Flags: []cliFlag{
 					{Name: "owner-column", Value: "COLUMN", Short: "column holding the owning user's JWT sub"},
 					{Name: "tenant-column", Value: "COLUMN", Short: "column holding the tenant"},
 					{Name: "tenant-claim", Value: "CLAIM", Short: "JWT claim compared with --tenant-column (default org_id, a Gregale Auth app's organization)"},

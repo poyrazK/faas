@@ -188,6 +188,10 @@ func TestAuthConfigShowsTheRunningSettings(t *testing.T) {
 	if !strings.Contains(warnings.String(), "CAPTCHA is off") || strings.Contains(warnings.String(), "leaked-password check is off") {
 		t.Errorf("warnings = %q", warnings.String())
 	}
+	// Sign-ups must confirm their address and nothing can send it.
+	if !strings.Contains(warnings.String(), "no email provider") {
+		t.Errorf("warnings lack the missing email provider: %q", warnings.String())
+	}
 	for _, line := range []string{"sign-in methods: email, google", "at least 12 characters; must include lower; leaked-password check on", "email delivery:  not configured", "signing key:     0A1B2C3D (1 more verifying)"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("output lacks %q:\n%s", line, out)
