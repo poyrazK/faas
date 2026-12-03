@@ -17,3 +17,11 @@ WHERE app_id = sqlc.arg(app_id)::text::uuid
   AND (sqlc.narg(exclude_rule_ids)::text[] IS NULL OR rule_id::text <> ALL(sqlc.narg(exclude_rule_ids)::text[]))
 ORDER BY occurred_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::int;
+
+-- name: ListEdgeRuleEventRuleIDs :many
+-- The distinct rules with events for one app since a time.
+SELECT DISTINCT rule_id::text AS rule_id
+FROM edge_rule_events
+WHERE app_id = sqlc.arg(app_id)::text::uuid
+  AND occurred_at >= sqlc.arg(since)::timestamptz
+ORDER BY 1;

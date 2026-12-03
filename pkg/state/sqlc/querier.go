@@ -4497,6 +4497,8 @@ type Querier interface {
 	ListDueReleaseApprovalEvents(ctx context.Context, db DBTX, arg ListDueReleaseApprovalEventsParams) ([]ReleaseApprovalEvent, error)
 	ListDueRouteMonitors(ctx context.Context, db DBTX, batchLimit int32) ([]ListDueRouteMonitorsRow, error)
 	ListDueScheduledReleases(ctx context.Context, db DBTX, arg ListDueScheduledReleasesParams) ([]ListDueScheduledReleasesRow, error)
+	// The distinct rules with events for one app since a time.
+	ListEdgeRuleEventRuleIDs(ctx context.Context, db DBTX, arg ListEdgeRuleEventRuleIDsParams) ([]string, error)
 	// ADR-960/964 edge-rule events, read newest first for one app.
 	// rule_ids keeps only those rules' events and exclude_rule_ids leaves
 	// those out (ADR-20261202210153: the WAF review reads the app's own rules

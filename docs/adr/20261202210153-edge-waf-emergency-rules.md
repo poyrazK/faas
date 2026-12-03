@@ -126,7 +126,9 @@ as quickly.
    Exclusions are customer intent, owned by apid in
    `app_waf_emergency_exclusions`; a change notifies `app_changed`, each
    gateway drops the app from its cache and reads the exclusions with the
-   app; a failed read fails the app's resolve, so the gateway serves the
+   app. `app_changed` also clears the app's cached responses (`kind=cache`)
+   on every gateway: excluding or including a rule is rare, so this is
+   accepted rather than adding a narrower notification; a failed read fails the app's resolve, so the gateway serves the
    last-known-good app within the stale window and counts
    `gatewayd_waf_emergency_exclusion_read_failures_total`. The WAF review
    reads the app's own rules' detections before the emergency rules', under

@@ -102,9 +102,18 @@ type EdgeRuleEventStore interface {
 	PruneEdgeRuleEvents(ctx context.Context, before time.Time) (int64, error)
 }
 
+// EdgeRuleEventRuleLister lists the distinct rule ids of an app's events
+// since a time (ADR-20261202210153: the WAF review finds the emergency
+// rules, retired ones included, among them).
+type EdgeRuleEventRuleLister interface {
+	ListEdgeRuleEventRuleIDs(ctx context.Context, appID string, since time.Time) ([]string, error)
+}
+
 var (
-	_ EdgeRuleEventStore = (*PgStore)(nil)
-	_ EdgeRuleEventStore = (*MemStore)(nil)
+	_ EdgeRuleEventRuleLister = (*PgStore)(nil)
+	_ EdgeRuleEventRuleLister = (*MemStore)(nil)
+	_ EdgeRuleEventStore      = (*PgStore)(nil)
+	_ EdgeRuleEventStore      = (*MemStore)(nil)
 )
 
 func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEvent) error {
@@ -142,6 +151,14 @@ func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEve
 		return fmt.Errorf("state: record edge-rule events: %w", err)
 	}
 	return nil
+}
+
+func (s *PgStore) ListEdgeRuleEventRuleIDs(ctx context.Context, appID string, since time.Time) ([]string, error) {
+	ids, err := sqlc.New().ListEdgeRuleEventRuleIDs(ctx, s.pool, sqlc.ListEdgeRuleEventRuleIDsParams{AppID: appID, Since: pgTimestamptzUTC(since)})
+	if err != nil {
+		return nil, fmt.Errorf("state: list edge-rule event rule ids: %w", err)
+	}
+	return ids, nil
 }
 
 func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) ([]EdgeRuleEvent, error) {
@@ -236,6 +253,19 @@ func (m *MemStore) ListEdgeRuleEvents(_ context.Context, q EdgeRuleEventQuery) (
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
+	return out, nil
+}
+
+func (m *MemStore) ListEdgeRuleEventRuleIDs(_ context.Context, appID string, since time.Time) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, e := range m.edgeRuleEvents {
+		if e.AppID == appID && !e.OccurredAt.Before(since) && !slices.Contains(out, e.RuleID) {
+			out = append(out, e.RuleID)
+		}
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

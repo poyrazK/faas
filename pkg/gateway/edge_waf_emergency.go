@@ -108,8 +108,10 @@ func newWAFEmergencySample(r *http.Request, app App) WAFSample {
 		Host:      r.Host,
 		URI:       originalRequestURI(r),
 		Proto:     r.Proto,
-		Header:    r.Header.Clone(),
-		country:   wafSampleCountry(r.Context()),
+		// Not cloned: the check and its event recording run before the
+		// request is proxied, while nothing else touches its headers.
+		Header:  r.Header,
+		country: wafSampleCountry(r.Context()),
 	}
 	if ip, ok := clientIPFromTrustedXFF(r); ok {
 		sample.ClientIP = ip.String()

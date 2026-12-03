@@ -128,9 +128,13 @@ func (s *Service) addWAFEmergencyExclusion(ctx context.Context, store state.WAFE
 	if listErr != nil {
 		return false, err
 	}
+	running, stored := s.wafEmergencyRules(ctx), api.EdgeWAFEmergencyRuleSet{}
+	if s.StoredEmergencyRules != nil {
+		stored = s.StoredEmergencyRules()
+	}
 	pruned := false
 	for _, row := range rows {
-		if s.knownWAFEmergencyRule(ctx, row.RuleID) {
+		if wafEmergencySetHas(running, row.RuleID) || wafEmergencySetHas(stored, row.RuleID) {
 			continue
 		}
 		if _, rmErr := store.RemoveAppWAFEmergencyExclusion(ctx, appID, row.RuleID); rmErr != nil {
@@ -148,10 +152,13 @@ func (s *Service) addWAFEmergencyExclusion(ctx context.Context, store state.WAFE
 // run or the stored set: a gateway that failed to apply a newer version
 // must not stop a customer excluding a rule ahead of it.
 func (s *Service) knownWAFEmergencyRule(ctx context.Context, ruleID string) bool {
-	has := func(set api.EdgeWAFEmergencyRuleSet) bool {
-		return slices.ContainsFunc(set.Rules, func(rule api.EdgeWAFEmergencyRule) bool { return rule.ID == ruleID })
-	}
-	return has(s.wafEmergencyRules(ctx)) || s.StoredEmergencyRules != nil && has(s.StoredEmergencyRules())
+	return wafEmergencySetHas(s.wafEmergencyRules(ctx), ruleID) ||
+		s.StoredEmergencyRules != nil && wafEmergencySetHas(s.StoredEmergencyRules(), ruleID)
+}
+
+// wafEmergencySetHas reports whether set has the rule ruleID.
+func wafEmergencySetHas(set api.EdgeWAFEmergencyRuleSet, ruleID string) bool {
+	return slices.ContainsFunc(set.Rules, func(rule api.EdgeWAFEmergencyRule) bool { return rule.ID == ruleID })
 }
 
 // EmergencyRuleUUIDs are the event rule ids of set's rules, in order.

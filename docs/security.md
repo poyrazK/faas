@@ -498,8 +498,10 @@ gregale edge rule emergency disable GM-0001 --app my-api
 gregale edge rule emergency enable GM-0001 --app my-api
 ```
 
-An app can turn off at most 50 rules. A turned-off rule does not protect
-that app, so patch the affected software instead.
+An app can turn off at most 50 rules; rules Gregale has since removed do
+not count. A turned-off rule does not protect that app, so patch the
+affected software instead. Turning a rule off or on also empties the app's
+edge response cache.
 
 The list shows the rules the gateways run. A new or changed rule reaches
 every gateway within seconds; if the gateways cannot load a change, they keep

@@ -11,6 +11,40 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listEdgeRuleEventRuleIDs = `-- name: ListEdgeRuleEventRuleIDs :many
+SELECT DISTINCT rule_id::text AS rule_id
+FROM edge_rule_events
+WHERE app_id = $1::text::uuid
+  AND occurred_at >= $2::timestamptz
+ORDER BY 1
+`
+
+type ListEdgeRuleEventRuleIDsParams struct {
+	AppID string
+	Since pgtype.Timestamptz
+}
+
+// The distinct rules with events for one app since a time.
+func (q *Queries) ListEdgeRuleEventRuleIDs(ctx context.Context, db DBTX, arg ListEdgeRuleEventRuleIDsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listEdgeRuleEventRuleIDs, arg.AppID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var rule_id string
+		if err := rows.Scan(&rule_id); err != nil {
+			return nil, err
+		}
+		items = append(items, rule_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEdgeRuleEvents = `-- name: ListEdgeRuleEvents :many
 
 SELECT id, rule_id::text AS rule_id, app_id::text AS app_id, occurred_at, outcome, request_id, method, host, path,

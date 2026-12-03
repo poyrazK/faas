@@ -65,11 +65,9 @@ func ReviewWAFDetections(ctx context.Context, store state.EdgeRuleEventStore, qu
 	if err != nil {
 		return api.EdgeWAFReviewResponse{}, err
 	}
-	ids := slices.Clone(emergencyRuleIDs)
-	for _, id := range excluded {
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
+	ids, err := reviewEmergencyRuleIDs(ctx, store, query, emergencyRuleIDs, excluded)
+	if err != nil {
+		return api.EdgeWAFReviewResponse{}, err
 	}
 	events, truncated, err := wafReviewEventsOwnFirst(ctx, store, query, ids)
 	if err != nil {
@@ -156,6 +154,36 @@ func wafReviewEvents(ctx context.Context, store state.EdgeRuleEventStore, q stat
 	return all, truncated, nil
 }
 
+// reviewEmergencyRuleIDs is the emergency rule event ids a review reads
+// apart from the app's own: the current set's, the app's excluded ones and,
+// where the store can list the app's rules with events, every emergency
+// rule among them (retired rules included), so none is read as the app's.
+func reviewEmergencyRuleIDs(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery, current, excluded []string) ([]string, error) {
+	ids := slices.Clone(current)
+	add := func(id string) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range excluded {
+		add(id)
+	}
+	lister, ok := store.(state.EdgeRuleEventRuleLister)
+	if !ok || q.AppID == "" {
+		return ids, nil
+	}
+	seen, err := lister.ListEdgeRuleEventRuleIDs(ctx, q.AppID, q.Since)
+	if err != nil {
+		return nil, fmt.Errorf("edgerules: list rules with detections: %w", err)
+	}
+	for _, id := range seen {
+		if _, emergency := api.EdgeWAFEmergencyRuleIDForUUID(id); emergency {
+			add(id)
+		}
+	}
+	return ids, nil
+}
+
 // wafReviewEventsOwnFirst reads a review's detections. A query that names
 // a rule, or an app with no emergency rule, reads them in one pass;
 // otherwise every rule but the emergency rules is read first and the
@@ -173,7 +201,8 @@ func wafReviewEventsOwnFirst(ctx context.Context, store state.EdgeRuleEventStore
 // wafReviewEventsInOrder runs each query's review read in order, under one
 // bound for them all: what one review reads (EdgeWAFReviewMaxEvents per
 // outcome). Earlier queries keep their events when the bound is reached;
-// the read then stops and says it was truncated.
+// a later query is then only probed for one event, and the read says it
+// was truncated only if something was left out.
 func wafReviewEventsInOrder(ctx context.Context, store state.EdgeRuleEventStore, queries []state.EdgeRuleEventQuery) ([]state.EdgeRuleEvent, bool, error) {
 	bound := 3 * api.EdgeWAFReviewMaxEvents
 	var all []state.EdgeRuleEvent
@@ -189,10 +218,34 @@ func wafReviewEventsInOrder(ctx context.Context, store state.EdgeRuleEventStore,
 		}
 		all = append(all, events...)
 		if len(all) >= bound {
-			return all, truncated || i < len(queries)-1, nil
+			if !truncated {
+				left, err := wafReviewEventsLeft(ctx, store, queries[i+1:])
+				if err != nil {
+					return nil, false, err
+				}
+				truncated = left
+			}
+			return all, truncated, nil
 		}
 	}
 	return all, truncated, nil
+}
+
+// wafReviewEventsLeft reports whether any of queries has an event.
+func wafReviewEventsLeft(ctx context.Context, store state.EdgeRuleEventStore, queries []state.EdgeRuleEventQuery) (bool, error) {
+	for _, q := range queries {
+		for _, outcome := range []string{state.EdgeRuleEventDetected, state.EdgeRuleEventWarned, state.EdgeRuleEventBlocked} {
+			q.Outcome, q.Limit = outcome, 1
+			events, err := store.ListEdgeRuleEvents(ctx, q)
+			if err != nil {
+				return false, fmt.Errorf("edgerules: read %s detections: %w", outcome, err)
+			}
+			if len(events) > 0 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 type wafReviewKey struct {

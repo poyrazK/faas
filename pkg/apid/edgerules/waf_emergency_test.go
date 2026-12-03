@@ -324,3 +324,60 @@ func TestAddWAFEmergencyExclusionPrunesRetiredRules(t *testing.T) {
 		t.Errorf("every exclusion current: err = %v, want the limit", err)
 	}
 }
+
+// adr: 20261202210153 — a retired emergency rule the app never excluded is
+// not read as one of the app's own rules: its matches cannot fill the bound
+// that keeps the app's own detections in the review.
+func TestReviewWAFDetectionsRetiredEmergencyRuleIsNotOwn(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	store := state.NewMemStore()
+	retired := api.EdgeWAFEmergencyRuleUUID("GM-0009")
+	own := "11111111-1111-4111-8111-111111111111"
+	app := "22222222-2222-4222-8222-222222222222"
+	var events []state.EdgeRuleEvent
+	for i := range 3 * api.EdgeWAFReviewMaxEvents {
+		events = append(events, state.EdgeRuleEvent{RuleID: retired, AppID: app, OccurredAt: now.Add(-time.Minute),
+			Outcome: []string{state.EdgeRuleEventDetected, state.EdgeRuleEventBlocked}[i%2], ClientIP: "203.0.113.9", Path: "/", WAFRuleIDs: []int{10009}})
+	}
+	events = append(events, state.EdgeRuleEvent{RuleID: own, AppID: app, OccurredAt: now.Add(-time.Hour),
+		Outcome: state.EdgeRuleEventDetected, ClientIP: "198.51.100.7", Path: "/login", WAFRuleIDs: []int{942100}})
+	if err := store.RecordEdgeRuleEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	q := state.EdgeRuleEventQuery{AppID: app, Since: now.Add(-2 * time.Hour), Limit: api.EdgeWAFReviewMaxEvents + 1}
+	review, err := ReviewWAFDetections(ctx, store, q, nil, []string{api.EdgeWAFEmergencyRuleUUID("GM-0001")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, g := range review.Groups {
+		found = found || g.RuleID == own
+	}
+	if !found {
+		t.Fatalf("own detection pushed out by a retired emergency rule: groups = %+v", review.Groups)
+	}
+}
+
+// The review is truncated only when something was left out: own events that
+// exactly fill the bound, with no emergency events, are the whole picture.
+func TestWAFReviewEventsInOrderTruncatedOnlyWhenLeftOut(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	own := "11111111-1111-4111-8111-111111111111"
+	gm := api.EdgeWAFEmergencyRuleUUID("GM-0001")
+	store := &emergencyReviewStore{}
+	for _, outcome := range []string{state.EdgeRuleEventDetected, state.EdgeRuleEventWarned, state.EdgeRuleEventBlocked} {
+		for range api.EdgeWAFReviewMaxEvents {
+			store.events = append(store.events, state.EdgeRuleEvent{ID: int64(len(store.events) + 1), RuleID: own, AppID: "a1", OccurredAt: now, Outcome: outcome})
+		}
+	}
+	q := state.EdgeRuleEventQuery{AppID: "a1", Since: now.Add(-time.Hour), Limit: api.EdgeWAFReviewMaxEvents + 1}
+	if _, truncated, err := wafReviewEventsOwnFirst(ctx, store, q, []string{gm}); err != nil || truncated {
+		t.Fatalf("truncated=%v err=%v, want a complete read", truncated, err)
+	}
+	store.events = append(store.events, state.EdgeRuleEvent{ID: 1 << 20, RuleID: gm, AppID: "a1", OccurredAt: now, Outcome: state.EdgeRuleEventBlocked})
+	if _, truncated, err := wafReviewEventsOwnFirst(ctx, store, q, []string{gm}); err != nil || !truncated {
+		t.Fatalf("truncated=%v err=%v, want truncated (an emergency event was left out)", truncated, err)
+	}
+}

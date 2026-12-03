@@ -128,14 +128,12 @@ func (e *EmergencyEngine) Check(s gateway.WAFSample, exclude []string) ([]Emerge
 	// matched: a header match of a block rule still refuses the request.
 	procErr := processRequest(tx, s)
 	var out []EmergencyMatch
-	seen := map[int]bool{}
 	for _, m := range tx.MatchedRules() {
 		id := m.Rule().ID()
 		r, ok := e.byID[id]
-		if !ok || seen[id] || slices.Contains(exclude, r.ID) {
+		if !ok || slices.Contains(exclude, r.ID) || slices.ContainsFunc(out, func(x EmergencyMatch) bool { return x.Rule.ID == r.ID }) {
 			continue
 		}
-		seen[id] = true
 		out = append(out, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
 	}
 	return out, procErr
@@ -216,8 +214,18 @@ func (i *Inspector) EmergencyRulesActive(exclude []string) (active, body bool) {
 	if e.Active() == 0 {
 		return false, false
 	}
-	notExcluded := func(id string) bool { return !slices.Contains(exclude, id) }
-	return slices.ContainsFunc(e.activeIDs, notExcluded), slices.ContainsFunc(e.bodyIDs, notExcluded)
+	return anyNotExcluded(e.activeIDs, exclude), anyNotExcluded(e.bodyIDs, exclude)
+}
+
+// anyNotExcluded reports whether ids has an id exclude does not list. It is
+// on every request's path, so it allocates nothing.
+func anyNotExcluded(ids, exclude []string) bool {
+	for _, id := range ids {
+		if !slices.Contains(exclude, id) {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckEmergency implements gateway.WAFEmergencyChecker. Emergency checks
