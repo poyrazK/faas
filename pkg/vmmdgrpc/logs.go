@@ -8,6 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm/logbuf"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -96,6 +97,23 @@ func (s *Server) Logs(req *vmmdpb.LogsRequest, stream vmmdpb.Vmmd_LogsServer) er
 	if req.Follow != nil {
 		follow = req.GetFollow()
 	}
+	// Bounded CI reads opt in through internal RPC metadata. The response
+	// version echo makes a rolling deployment fail closed on older nodes.
+	if ends := metadata.ValueFromIncomingContext(stream.Context(), wire.LogWindowEndMetadata); len(ends) != 0 {
+		if len(ends) != 1 || req.Follow == nil || follow || req.GetSinceSeq() != 0 ||
+			!req.GetSinceWrittenAt().IsValid() {
+			sendErr = status.Error(codes.InvalidArgument, "invalid bounded log window")
+			return sendErr
+		}
+		end, err := time.Parse(time.RFC3339Nano, ends[0])
+		if err != nil || !sinceTime.Before(end) || end.Sub(sinceTime) > time.Hour {
+			sendErr = status.Error(codes.InvalidArgument, "invalid log window end")
+			return sendErr
+		}
+		sendErr = streamLogWindow(stream, ring.SnapshotWindow(sinceTime, end, wire.LogWindowMaxFrames), sinceTime, end)
+		return sendErr
+	}
+
 	snapshotSince := req.GetSinceSeq()
 	if snapshotSince == 0 && (!follow || !sinceTime.IsZero()) {
 		// The one-shot API has no cursor by default, so expose the
@@ -208,6 +226,33 @@ func (s *Server) Logs(req *vmmdpb.LogsRequest, stream vmmdpb.Vmmd_LogsServer) er
 			}
 		}
 	}
+}
+
+func streamLogWindow(stream vmmdpb.Vmmd_LogsServer, snapshot logbuf.WindowSnapshot, start, end time.Time) error {
+	if err := stream.SendHeader(metadata.Pairs(wire.LogWindowProfileMetadata, wire.LogWindowProfile)); err != nil {
+		return err
+	}
+	var reason string
+	var boundary time.Time
+	switch {
+	case snapshot.Closed || snapshot.OpenedAt.IsZero() || start.Before(snapshot.OpenedAt):
+		reason, boundary = "ring_coverage_unknown", snapshot.OpenedAt
+	case end.After(snapshot.ReadAt):
+		reason, boundary = "window_not_closed", snapshot.ReadAt
+	case !snapshot.EvictedThrough.IsZero() && !snapshot.EvictedThrough.Before(start):
+		reason, boundary = "since_below_retained", snapshot.EvictedThrough
+	}
+	if reason != "" {
+		if err := stream.Send(gapResponse(boundary, reason)); err != nil {
+			return err
+		}
+	}
+	for _, line := range snapshot.Lines {
+		if err := stream.Send(lineToPb(line)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // lineToPb maps a ring Line to the proto envelope. The Seq/Stream/Line

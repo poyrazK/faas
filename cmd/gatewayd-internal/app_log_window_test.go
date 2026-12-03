@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -21,6 +24,7 @@ import (
 	basemw "github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/statetest"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 func TestAppLogWindowRequiresExactBoundedRange(t *testing.T) {
@@ -131,14 +135,14 @@ func TestAppLogWindowOIDCBoundaries(t *testing.T) {
 	now := time.Unix(1700000000, 0).UTC()
 	target := uuid.NewString()
 	otherInstance := uuid.NewString()
-	vmmd := &fakeLogsVmmd{rings: map[string][]string{target: {"expected marker"}, otherInstance: {"private sibling"}}}
+	vmmd := &logWindowTestNode{profile: wire.LogWindowProfile, frames: []*vmmdpb.LogsResponse{{WrittenAt: timestamppb.New(now), Line: "expected marker"}}}
 	logs := &AppLogsHandler{
 		Auth: authmw.New(store, nil, nil, nil, nil, basemw.NewLimiter(basemw.AuthLimitConfig{}), nil),
 		Store: statetest.NewStore(windowInstanceFixture{Store: store, rows: map[string]state.Instance{
 			target:        {ID: target, AppID: app.ID, State: "running", NodeID: "node"},
 			otherInstance: {ID: otherInstance, AppID: other.ID, State: "running", NodeID: "node"},
 		}}),
-		WindowNodes: &fakeLogsNodes{vmmd: vmmd},
+		WindowNodes: vmmd,
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/apps/{slug}/logs", &appLogsDispatcher{live: logs})
@@ -188,7 +192,7 @@ func TestAppLogWindowOIDCBoundaries(t *testing.T) {
 	}
 	req := vmmd.requests[0]
 	if req.GetInstance() != target || req.Follow == nil || req.GetFollow() ||
-		req.GetSinceSeq() != 0 || !req.GetSinceWrittenAt().AsTime().Equal(now.Add(-5*time.Second)) {
+		req.GetSinceSeq() != 0 || !req.GetSinceWrittenAt().AsTime().Equal(now.Add(-5*time.Second)) || vmmd.end != now.Add(time.Second).Format(time.RFC3339Nano) {
 		t.Fatalf("unexpected vmmd request: %+v", req)
 	}
 }
@@ -203,4 +207,59 @@ func (s windowInstanceFixture) InstanceByID(_ context.Context, id string) (state
 		return row, nil
 	}
 	return state.Instance{}, state.ErrNotFound
+}
+
+type logWindowTestNode struct {
+	vmmdpb.VmmdClient
+	requests     []*vmmdpb.LogsRequest
+	end, profile string
+	frames       []*vmmdpb.LogsResponse
+}
+
+func (n *logWindowTestNode) ClientFor(context.Context, string) (vmmdpb.VmmdClient, io.Closer, bool) {
+	return n, io.NopCloser(strings.NewReader("")), true
+}
+func (n *logWindowTestNode) Logs(ctx context.Context, req *vmmdpb.LogsRequest, _ ...grpc.CallOption) (vmmdpb.Vmmd_LogsClient, error) {
+	n.requests = append(n.requests, req)
+	if md, ok := metadata.FromOutgoingContext(ctx); ok {
+		if ends := md.Get(wire.LogWindowEndMetadata); len(ends) == 1 {
+			n.end = ends[0]
+		}
+	}
+	return &logWindowTestStream{fakeLogStream: fakeLogStream{lines: n.frames}, profile: n.profile}, nil
+}
+
+type logWindowTestStream struct {
+	fakeLogStream
+	profile string
+}
+
+func (s *logWindowTestStream) Header() (metadata.MD, error) {
+	if s.profile == "" {
+		return nil, nil
+	}
+	return metadata.Pairs(wire.LogWindowProfileMetadata, s.profile), nil
+}
+
+func TestAppLogWindowCannotTrustOldNodeEOF(t *testing.T) {
+	now := time.Now()
+	id := uuid.New()
+	window := appLogWindow{instance: id, start: now.Add(-time.Minute), end: now, limit: 10}
+	for _, tc := range []struct {
+		name, profile, want string
+		frames              []*vmmdpb.LogsResponse
+	}{
+		{name: "old node", want: "upstream_window_unsupported"},
+		{name: "replacement ring", profile: wire.LogWindowProfile, want: "ring_coverage_unknown", frames: []*vmmdpb.LogsResponse{{IsGap: true, GapReason: "ring_coverage_unknown"}}},
+		{name: "worker clock behind", profile: wire.LogWindowProfile, want: "window_not_closed", frames: []*vmmdpb.LogsResponse{{IsGap: true, GapReason: "window_not_closed"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := newLogWindowReceipt(window)
+			h := AppLogsHandler{WindowNodes: &logWindowTestNode{profile: tc.profile, frames: tc.frames}}
+			h.readLogWindow(t.Context(), state.Instance{ID: id.String(), NodeID: "node"}, window, &out)
+			if out.Complete || out.Reason != tc.want {
+				t.Fatalf("unexpected receipt: %+v", out)
+			}
+		})
+	}
 }

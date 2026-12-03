@@ -19,6 +19,8 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/fcvm/logbuf"
+	"github.com/onebox-faas/faas/pkg/wire"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -346,6 +348,67 @@ func TestLogs_TimeOnlyReplayUsesEvictedTimestamp(t *testing.T) {
 			}
 			if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
 				t.Fatalf("wanted clean EOF; got %v", err)
+			}
+		})
+	}
+}
+
+func TestLogs_BoundedWindowIgnoresLaterTraffic(t *testing.T) {
+	ring := logbuf.New(1 << 20)
+	if _, err := ring.Write("stdout", []byte("marker\n")); err != nil {
+		t.Fatal(err)
+	}
+	first := ring.HeadWrittenAt()
+	// Record the boundary on this ring, then flood the same instance outside it.
+	for i := 0; i < wire.LogWindowMaxFrames+2; i++ {
+		if _, err := ring.Write("stdout", []byte("later\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := ring.Snapshot(1)[1].WrittenAt
+	if !end.After(first) {
+		t.Fatal("test requires distinct host timestamps")
+	}
+	cl := startLogsTestClient(t, &fakeVMM{logRingFn: func(string) *logbuf.Ring { return ring }})
+	for _, tc := range []struct {
+		name       string
+		start, end time.Time
+		gap        string
+		line       bool
+	}{
+		{"covered single marker", first, end, "", true},
+		{"window predates replacement", first.Add(-time.Second), end, "ring_coverage_unknown", true},
+		{"empty window predates replacement", first.Add(-time.Second), first, "ring_coverage_unknown", false},
+		{"end beyond worker snapshot", first, time.Now().Add(time.Minute), "window_not_closed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := metadata.AppendToOutgoingContext(t.Context(), wire.LogWindowEndMetadata, tc.end.Format(time.RFC3339Nano))
+			follow := false
+			stream, err := cl.Logs(ctx, &vmmdpb.LogsRequest{Instance: "inst-1", SinceWrittenAt: timestamppb.New(tc.start), Follow: &follow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			heads, err := stream.Header()
+			if got := heads.Get(wire.LogWindowProfileMetadata); err != nil || len(got) != 1 || got[0] != wire.LogWindowProfile {
+				t.Fatalf("missing profile: %v, %v", heads, err)
+			}
+			if tc.gap != "" {
+				gap, err := stream.Recv()
+				if err != nil || !gap.GetIsGap() || gap.GetGapReason() != tc.gap {
+					t.Fatalf("gap=%+v err=%v; want %s", gap, err, tc.gap)
+				}
+			}
+			if tc.line {
+				line, err := stream.Recv()
+				if err != nil || line.GetIsGap() || line.GetLine() != "marker" {
+					t.Fatalf("line=%+v err=%v", line, err)
+				}
+			}
+			if tc.gap == "window_not_closed" {
+				return
+			} // Later lines are in this unclosed window, not a filtering case.
+			if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
+				t.Fatalf("expected clean EOF, got %v", err)
 			}
 		})
 	}

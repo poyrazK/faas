@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -19,13 +20,14 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 const (
 	logWindowMaxDuration = time.Hour
 	logWindowReadTimeout = 20 * time.Second
 	logWindowMaxLines    = 500
-	logWindowMaxFrames   = 4096
+	logWindowMaxFrames   = wire.LogWindowMaxFrames
 	logWindowMaxLineSize = 4096
 )
 
@@ -146,11 +148,27 @@ func (h *AppLogsHandler) readLogWindow(ctx context.Context, ins state.Instance, 
 	defer func() { _ = closer.Close() }()
 	// A time-only cursor avoids a sequence replay gap caused by unrelated
 	// eviction before the requested start.
+	ctx = metadata.AppendToOutgoingContext(ctx, wire.LogWindowEndMetadata, window.end.Format(time.RFC3339Nano))
 	stream, err := client.Logs(ctx, &vmmdpb.LogsRequest{
 		Instance: ins.ID, SinceWrittenAt: timestamppb.New(window.start), Follow: proto.Bool(false),
 	})
 	if err != nil {
 		out.Reason = logWindowStreamError(err)
+		return
+	}
+	headers, err := stream.Header()
+	if err != nil {
+		out.Reason = logWindowStreamError(err)
+		return
+	}
+	if profiles := headers.Get(wire.LogWindowProfileMetadata); len(profiles) != 1 || profiles[0] != wire.LogWindowProfile {
+		// Some transports deliver the initial RPC error only on Recv. Preserve
+		// it instead of labelling an absent ring as a version problem.
+		if _, err := stream.Recv(); err != nil && !errors.Is(err, io.EOF) {
+			out.Reason = logWindowStreamError(err)
+		} else {
+			out.Reason = "upstream_window_unsupported"
+		}
 		return
 	}
 	collectLogWindow(stream, window, out)
@@ -183,7 +201,12 @@ func collectLogWindow(stream logWindowStream, window appLogWindow, out *logWindo
 			return
 		}
 		if f.GetIsGap() || !f.GetWrittenAt().IsValid() {
-			out.Reason = "target_log_gap"
+			switch f.GetGapReason() {
+			case "ring_coverage_unknown", "window_not_closed":
+				out.Reason = f.GetGapReason()
+			default:
+				out.Reason = "target_log_gap"
+			}
 			continue
 		}
 		at := f.GetWrittenAt().AsTime()

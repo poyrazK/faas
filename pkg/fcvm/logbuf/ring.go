@@ -88,6 +88,7 @@ type Ring struct {
 	head           int       // index of the oldest retained line
 	size           int       // number of retained lines (0..len(lines))
 	totalBytes     int       // sum of Line.Line payload lengths
+	openedAt       time.Time // host time when this ring generation began
 	evictedThrough time.Time // greatest host timestamp evicted from this ring
 	nextSeq        int64     // monotonic per-ring; the Seq assigned to the next Write that completes a line
 	tail           []byte    // partial-line buffer for Write's bytes without a '\n'
@@ -162,6 +163,7 @@ func New(maxBytes int) *Ring {
 	}
 	return &Ring{
 		maxBytes: maxBytes,
+		openedAt: time.Now(),
 	}
 }
 
@@ -607,6 +609,27 @@ func (r *Ring) SnapshotForTimeReplay() ([]Line, time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.snapshotLocked(1), r.evictedThrough
+}
+
+// WindowSnapshot carries the retained lines and coverage evidence from the
+// same ring lock. A replacement ring can't attest to the preceding generation.
+type WindowSnapshot struct {
+	Lines                            []Line
+	OpenedAt, EvictedThrough, ReadAt time.Time
+	Closed                           bool
+}
+
+func (r *Ring) SnapshotWindow(start, end time.Time, maxLines int) WindowSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := WindowSnapshot{OpenedAt: r.openedAt, EvictedThrough: r.evictedThrough, ReadAt: time.Now(), Closed: r.closed}
+	for i := 0; i < r.size && len(out.Lines) < maxLines; i++ {
+		line := r.lines[(r.head+i)%cap(r.lines)]
+		if !line.WrittenAt.Before(start) && line.WrittenAt.Before(end) {
+			out.Lines = append(out.Lines, line)
+		}
+	}
+	return out
 }
 
 func (r *Ring) SnapshotAndSubscribe(sinceSeq int64) ([]Line, <-chan Line, func()) {

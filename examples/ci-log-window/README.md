@@ -26,12 +26,20 @@ printf 'header = "Authorization: Bearer %s"\n' "$GREGALE_TOKEN" |
     --data-urlencode "start=$START" \
     --data-urlencode "end=$END" \
     --data 'limit=100' > log-window.json
-jq -e '.complete == true' log-window.json >/dev/null
+# Log a unique marker from the acceptance request and supply it as EXPECTED_LOG.
+# Check it after the app is ready and the chosen window has closed.
+: "${EXPECTED_LOG:?set EXPECTED_LOG to the unique marker emitted by the app}"
+jq -e --arg marker "$EXPECTED_LOG" \
+  '.complete == true and any(.lines[]; .line == $marker)' log-window.json >/dev/null
 ```
 
 A gap, cap, unavailable upstream, or missing ring produces
-`complete: false` with a reason. A successfully read ring with no matching lines is complete. A parked
-instance's window does not silently
+`complete: false` with a reason. Choose `start` after the instance is ready.
+A window that starts before the current ring opened (for example, across
+a live migration) is incomplete even if some lines remain. A worker
+without bounded-window support returns incomplete until it is upgraded.
+A covered ring with no matching lines is complete, but the marker
+assertion above still fails. A parked instance's window does not silently
 fall back to the archive and is never a clean empty result. For a parked
 instance use the existing per-instance, per-day archive with its normal
 read credential, after its archive is available.
