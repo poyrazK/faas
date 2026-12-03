@@ -951,6 +951,8 @@ type Querier interface {
 	// An environment clone copies the source environment's shared secrets as it
 	// copies app secrets: the envelope is not bound to an environment.
 	CopyProjectEnvironmentSecrets(ctx context.Context, db DBTX, arg CopyProjectEnvironmentSecretsParams) (int64, error)
+	CopyPullRequestBranchPreviewSecrets(ctx context.Context, db DBTX, arg CopyPullRequestBranchPreviewSecretsParams) (int64, error)
+	CopyPullRequestBranchPreviewValues(ctx context.Context, db DBTX, arg CopyPullRequestBranchPreviewValuesParams) (int64, error)
 	CopyRetryDeploymentEnvironmentOwner(ctx context.Context, db DBTX, arg CopyRetryDeploymentEnvironmentOwnerParams) error
 	CopyRetryDeploymentWorkloadSpec(ctx context.Context, db DBTX, arg CopyRetryDeploymentWorkloadSpecParams) error
 	CountAPISandboxLibraryScenarios(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
@@ -6914,6 +6916,11 @@ type Querier interface {
 	// An older writer cannot prove the interval. Use the target's creation as a
 	// conservative bound, rather than silently accepting migrations it never saw.
 	ProjectFallbackServingEnd(ctx context.Context, db DBTX, arg ProjectFallbackServingEndParams) (pgtype.Timestamptz, error)
+	// A pull request's environment branch copies production's plain values, then
+	// each app's pr-preview values and secrets over them, and no production
+	// secret (ADR-20261113121342 amendment 2026-12-03b). value_scopes maps the
+	// clone's apps to their source scopes, as the clone's other copies use it.
+	ProjectHasEnvironmentSlug(ctx context.Context, db DBTX, arg ProjectHasEnvironmentSlugParams) (bool, error)
 	ProjectHasNamedStages(ctx context.Context, db DBTX, projectID pgtype.UUID) (bool, error)
 	ProjectMigrationAdmissionAllowed(ctx context.Context, db DBTX, arg ProjectMigrationAdmissionAllowedParams) (pgtype.Bool, error)
 	ProjectProductionScalingState(ctx context.Context, db DBTX, arg ProjectProductionScalingStateParams) error
@@ -7060,6 +7067,10 @@ type Querier interface {
 	PublishRuntimeUpgradeGatewayRoster(ctx context.Context, db DBTX, arg PublishRuntimeUpgradeGatewayRosterParams) (int64, error)
 	PublishRuntimeUpgradeOperationBuild(ctx context.Context, db DBTX, arg PublishRuntimeUpgradeOperationBuildParams) (int64, error)
 	PublishRuntimeUpgradePublicEdgeRoster(ctx context.Context, db DBTX, arg PublishRuntimeUpgradePublicEdgeRosterParams) (int64, error)
+	// What a pull request's branch copies per app: the source's plain values plus
+	// the pr-preview ones (an upper bound: an overlaid key replaces a copied one),
+	// and the pr-preview secrets that are not managed credentials.
+	PullRequestBranchCloneQuota(ctx context.Context, db DBTX, arg PullRequestBranchCloneQuotaParams) ([]PullRequestBranchCloneQuotaRow, error)
 	PurgeAccountManagedPostgresCreationReceipts(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	// Deletes up to max_rows settled deliveries fired before the cutoff, oldest
 	// first (ADR-20261029203000). A rule's newest delivery stays, because

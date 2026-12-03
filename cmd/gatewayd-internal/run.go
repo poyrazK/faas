@@ -3954,6 +3954,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// routes to the dispatcher regardless of whether
 		// ?archive=1 is present.
 		logStreams := newLogStreamSlots()
+		var windowNodes appTaskAttachNodes
+		if deps.nodeCache != nil {
+			windowNodes = deps.nodeCache.cache
+		}
 		logsMux.Handle("GET /v1/apps/{slug}/logs", &appLogsDispatcher{
 			live: &AppLogsHandler{
 				Auth: deps.authMw,
@@ -3963,6 +3967,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				// fallback); the log stream is the second fan-in
 				// consumer and resolves per-app.
 				ScheddFor:         appLogsScheddResolver{store: deps.pgStore, router: deps.scheddRouter},
+				WindowNodes:       windowNodes,
 				Store:             deps.pgStore,
 				Log:               log,
 				Ops:               nil,
