@@ -131,7 +131,7 @@ func (s *PgStore) PublishSnapshotIfRuntimeFresh(ctx context.Context, snap Snapsh
 		if err := q.InsertSnapshotRuntimeConfigReceipt(ctx, tx, sqlc.InsertSnapshotRuntimeConfigReceiptParams{
 			SnapshotID: mustPgUUID(stored.ID), Scope: inputs.Scope, BoundaryAt: gitOpsTime(inputs.Boundary),
 			Variables: variables, SecretVersions: secrets, SecretRefs: refs, SidecarSecretVersions: sidecars, AllSecrets: inputs.AllSecrets,
-			ProjectConfig: runtimeProjectConfigJSON(inputs.ProjectConfig),
+			ProjectConfig: runtimeProjectConfigJSON(inputs.ProjectConfig, inputs.InheritedSecretKeys),
 		}); err != nil {
 			return Snapshot{}, mapErr(err)
 		}

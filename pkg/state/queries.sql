@@ -13695,8 +13695,11 @@ AND d.scope = sqlc.arg(scope)::text FOR UPDATE OF i
 ON CONFLICT (instance_id) DO UPDATE SET wake_id = excluded.wake_id, scope = excluded.scope,
     boundary_at = excluded.boundary_at, variables = excluded.variables, secret_versions = excluded.secret_versions,
     all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now(),
-    project_config=CASE WHEN instance_runtime_config_receipts.wake_id=excluded.wake_id AND excluded.project_config IS NULL
-        THEN instance_runtime_config_receipts.project_config ELSE excluded.project_config END
+    project_config=CASE WHEN instance_runtime_config_receipts.wake_id=excluded.wake_id
+                             AND instance_runtime_config_receipts.project_config->>'wake_id'=excluded.wake_id::text
+        THEN coalesce(instance_runtime_config_receipts.project_config || excluded.project_config,
+                      instance_runtime_config_receipts.project_config, excluded.project_config)
+        ELSE excluded.project_config END
 WHERE instance_runtime_config_receipts.wake_id <> excluded.wake_id OR
     (instance_runtime_config_receipts.scope = excluded.scope AND instance_runtime_config_receipts.boundary_at = excluded.boundary_at
      AND instance_runtime_config_receipts.variables = excluded.variables AND instance_runtime_config_receipts.secret_versions = excluded.secret_versions
@@ -13704,7 +13707,10 @@ WHERE instance_runtime_config_receipts.wake_id <> excluded.wake_id OR
      AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions
      AND (excluded.project_config IS NULL
         OR (instance_runtime_config_receipts.project_config->>'wake_id') IS DISTINCT FROM excluded.wake_id::text
-        OR instance_runtime_config_receipts.project_config=excluded.project_config));
+        OR (instance_runtime_config_receipts.project_config - 'inherited_secret_keys' = excluded.project_config - 'inherited_secret_keys'
+            AND (NOT (instance_runtime_config_receipts.project_config ? 'inherited_secret_keys')
+                 OR NOT (excluded.project_config ? 'inherited_secret_keys')
+                 OR instance_runtime_config_receipts.project_config->'inherited_secret_keys' = excluded.project_config->'inherited_secret_keys'))));
 
 -- name: ClearInstanceRuntimeConfigReceipt :exec
 DELETE FROM instance_runtime_config_receipts WHERE instance_id = sqlc.arg(instance_id)::uuid;

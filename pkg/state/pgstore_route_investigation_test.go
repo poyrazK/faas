@@ -16,6 +16,53 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
+func TestPgRouteReleaseOverlapSurvivesRollbackPreparation(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	account, app, baseline, candidate := healthFixture(t, store)
+	from := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	until := from.Add(6 * time.Minute)
+	if _, err := pool.Exec(ctx, `
+		UPDATE deployments SET created_at=$1, rollout_started_at=$1
+		WHERE id IN ($2, $3)`, from.Add(-time.Minute), baseline.ID, candidate.ID); err != nil {
+		t.Fatal(err)
+	}
+	q := sqlc.New()
+	args := sqlc.ReadRouteReleaseOverlapParams{
+		AccountID: mustPgUUID(t, account.ID), AppID: mustPgUUID(t, app.ID),
+		BaselineID: mustPgUUID(t, baseline.ID), CandidateID: mustPgUUID(t, candidate.ID),
+		Method: "GET", Path: "/checkout", WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+	}
+	for at := from; at.Before(until); at = at.Add(time.Minute) {
+		for _, deployment := range []pgtype.UUID{args.BaselineID, args.CandidateID} {
+			if err := q.InsertRequestTelemetry(ctx, pool, sqlc.InsertRequestTelemetryParams{
+				AccountID: args.AccountID, AppID: args.AppID, DeploymentID: deployment,
+				Route: "GET /checkout", Method: "GET", Status: 200, Count: 100, LatencyMs: 100,
+				ReceivedAt: state.NewPgtypeTime(at.Add(time.Second)), UaFamily: "__unknown__", ReferrerHost: "__none__",
+				Country: "__unknown__", GuestRuntime: "__unknown__", GuestOutcome: "missing", FlagEvidenceJson: "[]",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	assertOverlap := func() {
+		t.Helper()
+		rows, err := store.ReadRouteReleaseOverlap(ctx, args)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("overlap = %+v, %v, want both deployments", rows, err)
+		}
+		for _, row := range rows {
+			if row.SharedMinutes != 6 || row.Requests != 600 {
+				t.Fatalf("overlap = %+v, want six shared minutes with 600 requests each", row)
+			}
+		}
+	}
+	assertOverlap()
+	if _, err := pool.Exec(ctx, `UPDATE deployments SET rollout_started_at=clock_timestamp() WHERE id=$1`, baseline.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertOverlap()
+}
+
 func TestPgRouteInvestigationExactWindowsWeightedExamplesAndCustomerScope(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	if err := db.MigrateUp(t.Context(), pool); err != nil {

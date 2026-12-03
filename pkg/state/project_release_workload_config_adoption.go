@@ -72,7 +72,7 @@ func comparableWorkloadConfigValues(snapshot RuntimeAppValuesSnapshot, keys []st
 	return values
 }
 
-func observeWorkloadConfigReceipt(counts *api.ProjectReleaseWorkloadConfigAdoptionCounts, current map[string]*string, receipt RuntimeConfigInputs, inherited map[string]string) {
+func observeWorkloadConfigReceipt(counts *api.ProjectReleaseWorkloadConfigAdoptionCounts, current map[string]*string, receipt RuntimeConfigInputs, inherited map[string]string, inheritedSealed []string) {
 	counts.Running++
 	if receipt.Scope == "" {
 		counts.Unknown++
@@ -87,10 +87,11 @@ func observeWorkloadConfigReceipt(counts *api.ProjectReleaseWorkloadConfigAdopti
 			continue
 		}
 		if value == nil && !ok {
-			if inherited == nil {
+			_, inheritedPlain := inherited[key]
+			ok = inheritedPlain || slices.Contains(inheritedSealed, key)
+			if !ok && (inherited == nil || inheritedSealed == nil) {
 				continue
 			}
-			_, ok = inherited[key]
 		}
 		if value == nil && ok || value != nil && observed != *value {
 			counts.Different++
@@ -154,7 +155,9 @@ func (m *MemStore) ProjectReleaseWorkloadConfigAdoption(_ context.Context, accou
 			inputs = proof.Inputs
 		}
 		var inherited map[string]string
+		var inheritedSealed []string
 		if config := inputs.ProjectConfig; config != nil && config.EnvironmentID == env.ID {
+			inheritedSealed = inputs.InheritedSecretKeys
 			var cached bool
 			inherited, cached = inheritedByVersion[config.Version]
 			if !cached {
@@ -167,7 +170,7 @@ func (m *MemStore) ProjectReleaseWorkloadConfigAdoption(_ context.Context, accou
 				inheritedByVersion[config.Version] = inherited
 			}
 		}
-		observeWorkloadConfigReceipt(&result.Workloads[pos], current[instance.DeploymentID], inputs, inherited)
+		observeWorkloadConfigReceipt(&result.Workloads[pos], current[instance.DeploymentID], inputs, inherited, inheritedSealed)
 	}
 	return result, nil
 }
@@ -220,8 +223,10 @@ CROSS JOIN LATERAL (
             WHEN desired.value IS NULL AND NOT (r.variables ? desired.key) THEN
                 CASE
                     WHEN e.id IS NULL THEN NULL
+                    WHEN (r.project_config->'inherited_secret_keys') ? desired.key OR inherited.variables ? desired.key THEN false
+                    WHEN jsonb_typeof(r.project_config->'inherited_secret_keys') IS DISTINCT FROM 'array' THEN NULL
                     WHEN r.project_config->'version' = '0'::jsonb THEN true
-                    ELSE NOT (inherited.variables ? desired.key)
+                    WHEN inherited.variables IS NOT NULL THEN true
                 END
         END AS matches
     ) observed

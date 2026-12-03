@@ -52,7 +52,7 @@ func runtimeConfigInputsFromSQL(scope string, boundary pgtype.Timestamptz, varia
 
 func runtimeInstanceConfigInputsFromSQL(row sqlc.InstanceRuntimeConfigReceipt) (RuntimeConfigInputs, error) {
 	inputs, err := runtimeConfigInputsFromSQL(row.Scope, row.BoundaryAt, row.Variables, row.SecretVersions, row.SecretRefs, row.SidecarSecretVersions, row.AllSecrets)
-	inputs.ProjectConfig = decodeRuntimeProjectConfig(row.ProjectConfig, pgUUIDString(row.WakeID))
+	inputs.ProjectConfig, inputs.InheritedSecretKeys = decodeRuntimeProjectConfig(row.ProjectConfig, pgUUIDString(row.WakeID))
 	return inputs, err
 }
 
@@ -84,7 +84,7 @@ func (s *PgStore) SnapshotRuntimeConfigReceipt(ctx context.Context, id string) (
 		return RuntimeConfigInputs{}, false, mapErr(err)
 	}
 	inputs, err := runtimeConfigInputsFromSQL(row.Scope, row.BoundaryAt, row.Variables, row.SecretVersions, row.SecretRefs, row.SidecarSecretVersions, row.AllSecrets)
-	inputs.ProjectConfig = decodeRuntimeProjectConfig(row.ProjectConfig, "")
+	inputs.ProjectConfig, inputs.InheritedSecretKeys = decodeRuntimeProjectConfig(row.ProjectConfig, "")
 	return inputs, err == nil, err
 }
 
@@ -100,7 +100,7 @@ func recordInstanceRuntimeConfigReceipt(ctx context.Context, db sqlc.DBTX, id, w
 	count, err := sqlc.New().RecordInstanceRuntimeConfigReceipt(ctx, db, sqlc.RecordInstanceRuntimeConfigReceiptParams{
 		InstanceID: mustPgUUID(id), WakeID: mustPgUUID(wakeID), Scope: inputs.Scope, BoundaryAt: gitOpsTime(inputs.Boundary),
 		Variables: variables, SecretVersions: secrets, SecretRefs: refs, SidecarSecretVersions: sidecars, AllSecrets: inputs.AllSecrets,
-		ProjectConfig: runtimeProjectConfigJSON(inputs.ProjectConfig),
+		ProjectConfig: runtimeProjectConfigJSON(inputs.ProjectConfig, inputs.InheritedSecretKeys),
 	})
 	if err != nil {
 		return mapErr(err)

@@ -7788,7 +7788,8 @@ type Querier interface {
 	// completion; both must describe the current activation of the target.
 	ReadRouteRegressionRollbackCutover(ctx context.Context, db DBTX, arg ReadRouteRegressionRollbackCutoverParams) (ReadRouteRegressionRollbackCutoverRow, error)
 	// Build the verdict from complete UTC minutes in which both cohorts had
-	// attributed requests. The staged raw slice also detects unassigned traffic.
+	// attributed requests. Deployment rollout timestamps can change on rollback.
+	// The staged raw slice also detects unassigned traffic.
 	ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg ReadRouteReleaseOverlapParams) ([]ReadRouteReleaseOverlapRow, error)
 	ReadRouteSplit(ctx context.Context, db DBTX, arg ReadRouteSplitParams) (RouteSplit, error)
 	// Counts are weighted by collapsed telemetry rows, as in request analytics.

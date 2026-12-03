@@ -47,7 +47,7 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 	boot(state.RuntimeConfigInputs{Variables: map[string]string{key: "20"}})
 	check(store.UpsertAppEnvInScope(ctx, account.ID, app.ID, scope, key, "10"))
 	boot(state.RuntimeConfigInputs{Variables: map[string]string{key: "10"}})
-	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID}})
+	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID}, InheritedSecretKeys: []string{}})
 	boot(state.RuntimeConfigInputs{Variables: map[string]string{key: "10"}, SecretVersions: map[string]int64{scope + "/" + key: 1}})
 	targets := []state.ProjectReleaseWorkloadConfigTarget{{AppID: app.ID, AppSlug: app.Slug, DeploymentID: deployment.ID, Keys: []string{key}, KeyCount: 1}}
 	read := func() api.ProjectReleaseWorkloadConfigAdoption {
@@ -82,12 +82,28 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 	inherited := publishConfig(`{"QUEUE_BATCH_SIZE":20}`)
 	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: inherited}})
 	cleared := publishConfig(`{"QUEUE_BATCH_SIZE":{"document_only":true}}`)
-	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: cleared}})
+	boot(state.RuntimeConfigInputs{
+		ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: cleared}, InheritedSecretKeys: []string{},
+	})
 	boot(state.RuntimeConfigInputs{})
 	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: cleared + 1}})
 	counts = read().Workloads[0]
 	if counts.Running != 8 || counts.Matching != 2 || counts.Different != 3 || counts.Unknown != 3 {
 		t.Fatalf("adoption after removing the shared fallback = %+v", counts)
+	}
+	_, err = store.SetProjectEnvironmentSecret(ctx, state.ProjectEnvironmentSecret{
+		AccountID: account.ID, ProjectID: project.ID, EnvironmentSlug: scope, Key: key,
+		Ciphertext: []byte("sealed-fixture"), Kid: "fixture", ValueHash: "fixture",
+	}, 10)
+	check(err)
+	boot(state.RuntimeConfigInputs{
+		ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: cleared}, InheritedSecretKeys: []string{key},
+	})
+	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: cleared}})
+	check(store.DeleteProjectEnvironmentSecret(ctx, account.ID, project.ID, scope, key))
+	counts = read().Workloads[0]
+	if counts.Running != 10 || counts.Matching != 2 || counts.Different != 4 || counts.Unknown != 4 {
+		t.Fatalf("adoption after removing a sealed fallback = %+v", counts)
 	}
 	_, err = store.PublishProjectReleaseSet(ctx, account.ID, project.ID, scope, 1800, members)
 	check(err)

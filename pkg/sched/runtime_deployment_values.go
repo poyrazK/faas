@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -209,10 +210,19 @@ func buildRuntimeDeploymentValues(app state.App, dep state.Deployment, reads run
 	}
 	// ADR-1139: an explicit secret selection is a least-privilege grant and
 	// inherits nothing; otherwise project secrets go first so vmmd lets the
-	// app's own entries win. They are not delivery candidates or receipt
-	// inputs: a change stamps the scope instead.
+	// app's own entries win. Only the inherited key names enter the receipt.
+	inheritedCount := 0
 	if len(refs) == 0 {
+		appSecretCount := len(result.MainSecrets.Entries)
 		result.MainSecrets.Entries = withInheritedProjectSecrets(snapshot.InheritedSecrets, result.MainSecrets.Entries)
+		inheritedCount = len(result.MainSecrets.Entries) - appSecretCount
+	}
+	if result.Inputs.ProjectConfig != nil {
+		result.Inputs.InheritedSecretKeys = make([]string, 0, inheritedCount)
+		for _, entry := range result.MainSecrets.Entries[:inheritedCount] {
+			result.Inputs.InheritedSecretKeys = append(result.Inputs.InheritedSecretKeys, entry.Key)
+		}
+		slices.Sort(result.Inputs.InheritedSecretKeys)
 	}
 	result.MainSecrets.Fence, err = state.NewRuntimeAppSecretFence(snapshot)
 	if err != nil {

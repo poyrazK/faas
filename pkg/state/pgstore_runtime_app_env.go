@@ -42,7 +42,8 @@ func decodeInheritedProjectEnv(snapshot RuntimeAppEnvSnapshot, raw []byte) ([]Ap
 		return nil, nil, ErrConflict
 	}
 	rows, err := inheritedProjectEnv(snapshot.AccountID, snapshot.AppID, snapshot.Scope, snapshot.Values, project.Values, project.CreatedAt.UTC())
-	return rows, decodeRuntimeProjectConfig(raw, ""), err
+	config, _ := decodeRuntimeProjectConfig(raw, "")
+	return rows, config, err
 }
 
 func decodeRuntimeAppEnvSnapshot(accountID, appID, deploymentID, scope, environmentID string, raw []byte) (RuntimeAppEnvSnapshot, error) {

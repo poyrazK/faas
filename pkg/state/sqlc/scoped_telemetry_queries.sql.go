@@ -384,8 +384,7 @@ WITH exact AS (
     AND t.received_at<$8::timestamptz AND t.count>0
 ), attributed AS (
   SELECT e.deployment_id, e.latency_ms, e.status, e.count, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$2::uuid
-  WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
-    AND (d.serving_ended_at IS NULL OR e.bucket + interval '1 minute'<=d.serving_ended_at)
+  WHERE e.bucket>=d.created_at
 ), shared AS (
   SELECT bucket FROM attributed GROUP BY bucket HAVING count(DISTINCT deployment_id)=2
 ), latencies AS (
@@ -434,7 +433,8 @@ type ReadRouteReleaseOverlapRow struct {
 }
 
 // Build the verdict from complete UTC minutes in which both cohorts had
-// attributed requests. The staged raw slice also detects unassigned traffic.
+// attributed requests. Deployment rollout timestamps can change on rollback.
+// The staged raw slice also detects unassigned traffic.
 func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg ReadRouteReleaseOverlapParams) ([]ReadRouteReleaseOverlapRow, error) {
 	rows, err := db.Query(ctx, readRouteReleaseOverlap,
 		arg.AccountID,
