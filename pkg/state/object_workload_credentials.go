@@ -68,7 +68,7 @@ func validObjectWorkloadCredential(c ObjectWorkloadCredential) bool {
 	return validUUID(c.ID) && validUUID(c.AccountID) && validUUID(c.BucketID) && validUUID(c.CallerAppID) &&
 		c.InstanceID != "" && len(c.InstanceID) <= 128 &&
 		strings.HasPrefix(c.AccessKeyID, ObjectWorkloadCredentialAccessKeyPrefix) && len(c.AccessKeyID) == 20 &&
-		len(c.SecretSealed) > 0 && c.KID != "" && len(c.KID) <= 255 &&
+		len(c.SecretSealed) > 0 && c.KID != "" && len(c.KID) <= api.AgeRecipientMaxBytes &&
 		validObjectS3Permission(c.Permission) &&
 		len(c.KeyPrefix) <= 512 && !strings.HasPrefix(c.KeyPrefix, "/") &&
 		!c.CreatedAt.IsZero() && c.ExpiresAt.After(c.CreatedAt) && !c.ExpiresAt.After(c.CreatedAt.Add(ObjectWorkloadCredentialMaxTTL+5*time.Minute))
