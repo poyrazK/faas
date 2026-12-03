@@ -10694,7 +10694,7 @@ const (
 	// EdgeWAFEmergencyMsPerAppPerSecond and EdgeWAFEmergencyMsPerAppBurst
 	// bound one app's in-path emergency checks in worker milliseconds. They
 	// are a budget of their own, with slots of their own
-	// (EdgeWAFInlineSlots per node), so emergency checks never spend what an
+	// (EdgeWAFEmergencySlots per node), so emergency checks never spend what an
 	// app's kind=waf rule needs (ADR-20261202210153 decision 5). The full
 	// 50-rule set costs about 0.06 ms a request without a body, so 250 ms/s
 	// checks a few thousand requests a second per app.
@@ -12274,6 +12274,16 @@ const (
 // EdgeWAFInlineMinSlots..EdgeWAFInlineMaxSlots (ADR-831 amendment 12).
 func EdgeWAFInlineSlots(procs int) int {
 	return min(max(procs-1, EdgeWAFInlineMinSlots), EdgeWAFInlineMaxSlots)
+}
+
+// EdgeWAFEmergencySlots is the number of in-path WAF emergency check slots
+// for a gatewayd-internal with procs processors: a quarter of the kind=waf
+// slots, at least one (ADR-20261202210153 decision 5). Emergency checks are
+// short (about 0.06 ms for the full set), so a few slots carry them, and
+// together with the kind=waf slots they never take every processor from
+// proxying.
+func EdgeWAFEmergencySlots(procs int) int {
+	return max(EdgeWAFInlineSlots(procs)/4, 1)
 }
 
 // EffectiveRetryMaxAttempts resolves a requested durable-invocation attempt

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/prometheus/client_golang/prometheus"
 	"log/slog"
 	"sort"
 	"strings"
@@ -45,6 +46,10 @@ type pgRouter struct {
 	// FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY is enabled; fixtures leave it
 	// false to exercise the authoritative snapshot path.
 	cachedHostPolicy bool
+	// wafEmergencyExclusionReadFailures counts failed reads of an app's WAF
+	// emergency exclusions, each of which fails the resolve
+	// (ADR-20261202210153); nil in fixtures.
+	wafEmergencyExclusionReadFailures prometheus.Counter
 }
 
 // snapshotStore returns the authoritative public host snapshot reader, or
@@ -1012,11 +1017,11 @@ func appsSuffix(domain string) string {
 // excluded (ADR-20261202210153). A change notifies app_changed, which drops
 // the app from the cache, so the next request reads them again.
 func (r *pgRouter) wafEmergencyExclusions(ctx context.Context, appID string) ([]string, error) {
-	reader, ok := r.store.(state.WAFEmergencyExclusionReader)
-	if !ok {
-		return nil, nil
+	out, err := wafEmergencyExclusionsFrom(ctx, r.store, appID)
+	if err != nil && r.wafEmergencyExclusionReadFailures != nil {
+		r.wafEmergencyExclusionReadFailures.Inc()
 	}
-	return wafEmergencyExclusionsFrom(ctx, reader, appID)
+	return out, err
 }
 
 // wafEmergencyExclusionsFrom reads the app's WAF emergency rule exclusions

@@ -65,8 +65,10 @@ as quickly.
    disruptive action, a wrong id or a response phase; only a rule whose
    SecLang does not compile, such as a bad regular expression, gets past
    apid and is refused by the gateways. What customers see and may exclude
-   is the newest version a gatewayd-internal reports applied, from the
-   apply receipts, not the stored value. Each gatewayd compiles the set again when
+   is the newest version a gatewayd-internal runs, from the apply receipts,
+   not the stored value (a gateway keeps one receipt per key, so a failed
+   version N is read as N-1 still running); a customer may also exclude a
+   stored rule the gateways do not run yet. Each gatewayd compiles the set again when
    it applies the new version. A set that fails to compile is not applied:
    the gateway keeps the previous set and reports a failed receipt, so a
    bad edit never leaves part of a set running or a node without rules.
@@ -75,7 +77,8 @@ as quickly.
 5. **One small engine per gateway, in the request path.** gatewayd keeps
    one compiled emergency engine, shared by every app, and checks each
    request against it before the app's own edge rules. Emergency checks
-   have check slots and a per-app time budget of their own
+   have check slots (`EdgeWAFEmergencySlots`, a quarter of the `kind=waf`
+   slots, at least one) and a per-app time budget of their own
    (`EdgeWAFEmergencyMsPerAppPerSecond`), apart from the `kind=waf` ones
    (ADR-831 amendment 21), so an active emergency rule never makes an
    app's own block rule skip more often; a check skipped over budget lets
@@ -110,7 +113,11 @@ as quickly.
    Exclusions are customer intent, owned by apid in
    `app_waf_emergency_exclusions`; a change notifies `app_changed`, each
    gateway drops the app from its cache and reads the exclusions with the
-   app. A dashboard Exclude button can follow on the same API. The block
+   app; a failed read fails the app's resolve, so the gateway serves the
+   last-known-good app within the stale window and counts
+   `gatewayd_waf_emergency_exclusion_read_failures_total`. The WAF review
+   reads the app's own rules' detections before the emergency rules', under
+   one bound, so a fleet-wide scan cannot push them out. A dashboard Exclude button can follow on the same API. The block
    response names the rule so a customer whose traffic is refused knows
    what to exclude.
 

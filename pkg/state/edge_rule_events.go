@@ -76,14 +76,19 @@ type EdgeRuleEvent struct {
 // and RequestID filter when set; BeforeAt/BeforeID continue a page
 // (exclusive).
 type EdgeRuleEventQuery struct {
-	AppID     string
-	RuleID    string
-	Outcome   string
-	RequestID string
-	Since     time.Time
-	BeforeAt  time.Time
-	BeforeID  int64
-	Limit     int
+	AppID  string
+	RuleID string
+	// RuleIDs keeps only events of these rules and ExcludeRuleIDs leaves
+	// these out; nil does not filter (ADR-20261202210153: the WAF review
+	// reads the app's own rules apart from the emergency rules).
+	RuleIDs        []string
+	ExcludeRuleIDs []string
+	Outcome        string
+	RequestID      string
+	Since          time.Time
+	BeforeAt       time.Time
+	BeforeID       int64
+	Limit          int
 }
 
 // EdgeRuleEventStore is the ADR-964 capability; apid and gatewayd
@@ -137,9 +142,15 @@ func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEve
 }
 
 func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) ([]EdgeRuleEvent, error) {
-	var ruleArg, outcomeArg, beforeArg, requestArg any
+	var ruleArg, outcomeArg, beforeArg, requestArg, ruleIDsArg, excludeArg any
 	if q.RuleID != "" {
 		ruleArg = q.RuleID
+	}
+	if q.RuleIDs != nil {
+		ruleIDsArg = q.RuleIDs
+	}
+	if len(q.ExcludeRuleIDs) > 0 {
+		excludeArg = q.ExcludeRuleIDs
 	}
 	if q.RequestID != "" {
 		requestArg = q.RequestID
@@ -160,8 +171,10 @@ func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) 
 		  and ($4::text is null or outcome = $4)
 		  and ($5::timestamptz is null or (occurred_at, id) < ($5, $6))
 		  and ($8::text is null or request_id = $8)
+		  and ($9::text[] is null or rule_id::text = any($9))
+		  and ($10::text[] is null or rule_id::text <> all($10))
 		order by occurred_at desc, id desc
-		limit $7`, q.AppID, q.Since.UTC(), ruleArg, outcomeArg, beforeArg, q.BeforeID, q.Limit, requestArg)
+		limit $7`, q.AppID, q.Since.UTC(), ruleArg, outcomeArg, beforeArg, q.BeforeID, q.Limit, requestArg, ruleIDsArg, excludeArg)
 	if err != nil {
 		return nil, fmt.Errorf("state: list edge-rule events: %w", err)
 	}
@@ -223,6 +236,8 @@ func (m *MemStore) ListEdgeRuleEvents(_ context.Context, q EdgeRuleEventQuery) (
 		switch {
 		case e.AppID != q.AppID, e.OccurredAt.Before(q.Since),
 			q.RuleID != "" && e.RuleID != q.RuleID,
+			q.RuleIDs != nil && !slices.Contains(q.RuleIDs, e.RuleID),
+			slices.Contains(q.ExcludeRuleIDs, e.RuleID),
 			q.Outcome != "" && e.Outcome != q.Outcome,
 			q.RequestID != "" && e.RequestID != q.RequestID,
 			!q.BeforeAt.IsZero() && !edgeRuleEventBefore(e, q.BeforeAt.UTC(), q.BeforeID):

@@ -2872,3 +2872,8 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+// RunningGatewayVersion exposes runningGatewayVersion (ADR-20261202210153).
+func RunningGatewayVersion(receipts []state.RuntimeConfigApplyReceipt) (int64, bool) {
+	return runningGatewayVersion(receipts)
+}

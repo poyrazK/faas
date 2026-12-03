@@ -1680,6 +1680,10 @@ func runThenClosePool(ctx context.Context, log *slog.Logger, closePool func(), b
 func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error {
 	// ADR-733 5xx capture requests; registered with gatewayOps below.
 	crashCaptureRequests := newCrashCaptureRequestCounter()
+	wafEmergencyExclusionReadFailures := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "gatewayd_waf_emergency_exclusion_read_failures_total",
+		Help: "ADR-20261202210153 failed reads of an app's WAF emergency rule exclusions; each fails the app's resolve (last-known-good is served within the stale window).",
+	})
 	cfg, err := LoadConfig(configPath)
 	if err != nil {
 		return err
@@ -1822,6 +1826,8 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		tenantSurfacesEnabled: tenantSurfacesFlag.Load,
 		fullEnvironmentClones: fullEnvironmentClonesFlag.Load,
 		cachedHostPolicy:      deps.cachedHostPolicy,
+
+		wafEmergencyExclusionReadFailures: wafEmergencyExclusionReadFailures,
 	}
 	// ADR-025 axis 4: sticky-warm affinity cache. Built first so the
 	// picker's WarmHintFunc reads from it on every Pick. The cache
@@ -2391,7 +2397,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	gatewayOps := wire.NewOpsMetrics("gatewayd")
 	wire.BootStamps(ctx, "gatewayd-internal", gatewayOps)
 	wire.RegisterDefaultOps(gatewayOps)
-	gatewayOps.Registry().MustRegister(crashCaptureRequests)
+	gatewayOps.Registry().MustRegister(crashCaptureRequests, wafEmergencyExclusionReadFailures)
 	// ADR-190 follow-up: export this pool's live statistics so the
 	// DaemonMaxConnections cap above is measurable rather than arithmetic.
 	wire.RegisterPoolMetrics(gatewayOps, pool)

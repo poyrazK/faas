@@ -3,6 +3,7 @@ package edgerules
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,11 +40,11 @@ func TestWAFEmergencyEventLabels(t *testing.T) {
 }
 
 // emergencyReviewStore serves events, the app's emergency exclusions, and
-// records which rules events were read for.
+// records the event queries it was sent.
 type emergencyReviewStore struct {
 	events   []state.EdgeRuleEvent
 	excluded []string
-	queried  []string
+	queries  []state.EdgeRuleEventQuery
 }
 
 func (s *emergencyReviewStore) RecordEdgeRuleEvents(context.Context, []state.EdgeRuleEvent) error {
@@ -55,12 +56,16 @@ func (s *emergencyReviewStore) PruneEdgeRuleEvents(context.Context, time.Time) (
 }
 
 func (s *emergencyReviewStore) ListEdgeRuleEvents(_ context.Context, q state.EdgeRuleEventQuery) ([]state.EdgeRuleEvent, error) {
-	s.queried = append(s.queried, q.RuleID)
+	s.queries = append(s.queries, q)
 	var out []state.EdgeRuleEvent
 	for _, e := range s.events {
-		if e.Outcome == q.Outcome && (q.RuleID == "" || e.RuleID == q.RuleID) {
+		if e.Outcome == q.Outcome && (q.RuleID == "" || e.RuleID == q.RuleID) &&
+			(q.RuleIDs == nil || slices.Contains(q.RuleIDs, e.RuleID)) && !slices.Contains(q.ExcludeRuleIDs, e.RuleID) {
 			out = append(out, e)
 		}
+	}
+	if q.Limit > 0 && len(out) > q.Limit {
+		out = out[:q.Limit]
 	}
 	return out, nil
 }
@@ -130,9 +135,9 @@ func TestWAFPromotionEventsSkipEmergencyMatches(t *testing.T) {
 	if err != nil || truncated || len(events) != 1 || events[0].RuleID != own {
 		t.Fatalf("events = %d truncated=%v err=%v, want the rule's one detection", len(events), truncated, err)
 	}
-	for _, id := range store.queried {
-		if id != own {
-			t.Errorf("read events for rule %q, want only %q", id, own)
+	for _, sent := range store.queries {
+		if sent.RuleID != "" || !slices.Equal(sent.RuleIDs, []string{own}) {
+			t.Errorf("read events for rule %q / %v, want only %q", sent.RuleID, sent.RuleIDs, own)
 		}
 	}
 }
@@ -185,7 +190,35 @@ func TestReviewWAFDetectionsKeepsOwnRulesFirst(t *testing.T) {
 	if !found || !review.Truncated || review.Scanned > 3*api.EdgeWAFReviewMaxEvents {
 		t.Fatalf("own group found=%v truncated=%v scanned=%d", found, review.Truncated, review.Scanned)
 	}
-	if store.queried[0] != own.ID {
-		t.Errorf("read %v first, want the app's own rule", store.queried[0])
+	if first := store.queries[0]; first.RuleIDs != nil || !slices.Contains(first.ExcludeRuleIDs, gm) {
+		t.Errorf("first read = %+v, want every rule but the emergency rules", first)
+	}
+	if n := len(store.queries); n > 6 {
+		t.Errorf("review sent %d queries, want at most two per outcome", n)
+	}
+}
+
+// adr: 20261202210153 — the review still shows a deleted own rule's
+// detections and those of an emergency rule the app excludes after the
+// operator retired it (it is no longer in the set).
+func TestReviewWAFDetectionsReadsDeletedAndRetiredRules(t *testing.T) {
+	now := time.Now().UTC()
+	deleted := "22222222-2222-4222-8222-222222222222"
+	retired := api.EdgeWAFEmergencyRuleUUID("GM-0007")
+	store := &emergencyReviewStore{excluded: []string{"GM-0007"}, events: []state.EdgeRuleEvent{
+		{ID: 1, RuleID: deleted, AppID: "a1", OccurredAt: now, Outcome: state.EdgeRuleEventDetected, ClientIP: "198.51.100.7", Path: "/a", WAFRuleIDs: []int{942100}},
+		{ID: 2, RuleID: retired, AppID: "a1", OccurredAt: now, Outcome: state.EdgeRuleEventDetected, ClientIP: "198.51.100.8", Path: "/b", WAFRuleIDs: []int{10007}},
+	}}
+	q := state.EdgeRuleEventQuery{AppID: "a1", Since: now.Add(-time.Hour), Limit: api.EdgeWAFReviewMaxEvents + 1}
+	review, err := ReviewWAFDetections(context.Background(), store, q, nil, []string{api.EdgeWAFEmergencyRuleUUID("GM-0001")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, g := range review.Groups {
+		seen[g.RuleID] = true
+	}
+	if !seen[deleted] || !seen[retired] || review.Scanned != 2 {
+		t.Fatalf("groups = %+v scanned=%d, want the deleted rule's and the retired emergency rule's", review.Groups, review.Scanned)
 	}
 }

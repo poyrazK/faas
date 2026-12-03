@@ -74,6 +74,10 @@ type Service struct {
 	// EmergencyRules returns the WAF emergency rule set the gateways run
 	// (ADR-20261202210153): what customers see and may exclude.
 	EmergencyRules func(context.Context) api.EdgeWAFEmergencyRuleSet
+	// StoredEmergencyRules returns the stored set, which gateways may not
+	// run yet; a customer may exclude its rules ahead of the rollout. nil
+	// means only EmergencyRules' rules can be excluded.
+	StoredEmergencyRules func() api.EdgeWAFEmergencyRuleSet
 
 	// RouteSplitGuard refuses a rule change that would undo a live route
 	// split (ADR-20261121170000 amendment 5). before is nil for a new rule,

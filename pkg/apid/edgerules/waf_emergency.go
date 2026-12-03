@@ -30,8 +30,7 @@ func (s *Service) ExcludeEdgeWAFEmergencyRule(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	set := s.wafEmergencyRules(r.Context())
-	if !slices.ContainsFunc(set.Rules, func(rule api.EdgeWAFEmergencyRule) bool { return rule.ID == ruleID }) {
+	if !s.knownWAFEmergencyRule(r.Context(), ruleID) {
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Unknown WAF emergency rule",
 			ruleID+" is not a current Gregale WAF emergency rule; gregale edge rule emergency list shows them"))
 		return
@@ -113,6 +112,16 @@ func (s *Service) wafEmergencyRules(ctx context.Context) api.EdgeWAFEmergencyRul
 		return api.EdgeWAFEmergencyRuleSet{}
 	}
 	return s.EmergencyRules(ctx)
+}
+
+// knownWAFEmergencyRule reports whether ruleID is in the set the gateways
+// run or the stored set: a gateway that failed to apply a newer version
+// must not stop a customer excluding a rule ahead of it.
+func (s *Service) knownWAFEmergencyRule(ctx context.Context, ruleID string) bool {
+	has := func(set api.EdgeWAFEmergencyRuleSet) bool {
+		return slices.ContainsFunc(set.Rules, func(rule api.EdgeWAFEmergencyRule) bool { return rule.ID == ruleID })
+	}
+	return has(s.wafEmergencyRules(ctx)) || s.StoredEmergencyRules != nil && has(s.StoredEmergencyRules())
 }
 
 // EmergencyRuleUUIDs are the event rule ids of set's rules, in order.

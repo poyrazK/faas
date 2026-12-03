@@ -142,17 +142,16 @@ func (s *Service) wafPromotions(ctx context.Context, acct state.Account, app sta
 	return api.SuggestEdgeWAFPromotions(candidates, wafReviewAllGroups(q.Since, events, rules, truncated), detections, now)
 }
 
-// wafPromotionEvents reads the detections of the candidate rules only,
-// under one bound for them all (wafReviewEventsForRules): the app's other
-// events, WAF emergency rule matches above all (ADR-20261202210153), must
-// neither fill the bound nor hold back an offer. A truncated read holds
-// every offer back.
+// wafPromotionEvents reads the detections of the candidate rules only, in
+// one pass (three queries): the app's other events, WAF emergency rule
+// matches above all (ADR-20261202210153), must neither fill the review's
+// bound nor hold back an offer. A truncated read holds every offer back.
 func wafPromotionEvents(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery, candidates []api.EdgeWAFPromotionRule) ([]state.EdgeRuleEvent, bool, error) {
-	ids := make([]string, 0, len(candidates))
+	q.RuleIDs = make([]string, 0, len(candidates))
 	for _, c := range candidates {
-		ids = append(ids, c.ID)
+		q.RuleIDs = append(q.RuleIDs, c.ID)
 	}
-	return wafReviewEventsForRules(ctx, store, q, ids)
+	return wafReviewEvents(ctx, store, q)
 }
 
 func pgUUID(id string) pgtype.UUID {
