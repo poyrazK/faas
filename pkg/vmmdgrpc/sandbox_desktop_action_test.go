@@ -99,7 +99,7 @@ func TestDesktopActionRefusals(t *testing.T) {
 		{"tree scope", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{Scope: "screen"}), desktopWake(), "scope"},
 		{"tree app", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{App: "-x"}), desktopWake(), "program name"},
 		{"no ref", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{ElementAction: "click"}), desktopWake(), "ref"},
-		{"ref past the tree", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{Ref: api.SandboxDesktopTreeMaxElements + 1,
+		{"ref past the tree", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{Ref: int32(api.SandboxDesktopTreeMaxElements + 1),
 			ElementAction: "click"}), desktopWake(), "ref"},
 		{"element action flag", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{Ref: 1, ElementAction: "--x"}),
 			desktopWake(), "element_action"},
