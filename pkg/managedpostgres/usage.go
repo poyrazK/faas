@@ -411,7 +411,7 @@ func (c *UsageCollector) collectUsageRounds(ctx context.Context, work []*usageCo
 			item.requests++
 			var usage Usage
 			usage, item.err = c.collectWindow(ctx, item.database, item.backend, from, from.Add(c.policy.Window), observedAt)
-			if errors.Is(item.err, ErrUsageNotReported) && c.finalWindowUnreported(item.database, from.Add(c.policy.Window)) {
+			if errors.Is(item.err, ErrUsageNotReported) && c.unreportedWindowSettles(item.database, from, from.Add(c.policy.Window)) {
 				item.err, item.unreportedFrom = nil, from
 				c.settleUnreported(ctx, item, corrections, observedAt)
 				continue
@@ -577,7 +577,7 @@ func (c *UsageCollector) recordWindow(ctx context.Context, database Database, ba
 // 2026-11-27). Without settling it the final window never completes: every
 // sweep deferred it, FaasManagedPostgresUsageCollectionStale fired, and
 // admission refused the account's new databases as stale. Earlier windows
-// and existing databases always wait for a report.
+// wait for a report, except the first (firstWindowUnreported).
 func (c *UsageCollector) finalWindowUnreported(database Database, to time.Time) bool {
 	if database.State != StateDeleted || database.DeletedAt == nil {
 		return false
@@ -586,7 +586,25 @@ func (c *UsageCollector) finalWindowUnreported(database Database, to time.Time) 
 	return !end.IsZero() && to.Equal(end) && !c.now().Before(end)
 }
 
-// settleUnreported records a waiting final window as zero once the provider
+// firstWindowUnreported reports whether an unreported window is the closed
+// one a database was created in. A database reserved just before the hour
+// ends gets its provider project after the hour has turned, and Neon reports
+// nothing for an hour a project did not exist in (production 2026-12-03: a
+// database reserved at 14:59:52 owed 14:00-15:00 forever, every sweep failed
+// and admission refused the account's new databases as stale).
+func (c *UsageCollector) firstWindowUnreported(database Database, from, to time.Time) bool {
+	return !database.CreatedAt.IsZero() && from.Equal(database.CreatedAt.UTC().Truncate(c.policy.Window)) && !c.now().Before(to)
+}
+
+// unreportedWindowSettles reports whether a window the provider reported no
+// consumption for may settle at zero once the provider has published the
+// hour: a deleted database's final window or a database's first window.
+// Every other window waits for a report.
+func (c *UsageCollector) unreportedWindowSettles(database Database, from, to time.Time) bool {
+	return c.finalWindowUnreported(database, to) || c.firstWindowUnreported(database, from, to)
+}
+
+// settleUnreported records a waiting final or first window as zero once the provider
 // has published that hour, and reports whether it acted. Neon bills from the
 // same consumption data, so an hour it published without this project is
 // zero on both sides. A provider that is merely slow or failing has published
@@ -609,7 +627,7 @@ func (c *UsageCollector) settleUnreported(ctx context.Context, item *usageCollec
 		return true
 	}
 	item.from, item.settled = to, true
-	c.logger.Info("managed postgres usage settled a deleted database's unreported final window",
+	c.logger.Info("managed postgres usage settled an unreported window at zero",
 		"database_id", item.database.ID, "window_from", from, "window_to", to)
 	return true
 }
