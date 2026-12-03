@@ -20,7 +20,10 @@ import (
 // the leaf (the operator has not set faas_env_exec_enabled) env exec stays
 // off and the route answers env_exec_unavailable.
 func (s *server) configureEnvExec(ctx context.Context, getenv func(string) string) error {
-	opener, err := envvars.DialOpener(ctx, getenv)
+	opener, err := envvars.DialOpener(ctx, envvars.DialConfig{
+		Target: getenv("FAAS_APID_SECRETD_TARGET"), CertPath: getenv("FAAS_APID_ENV_EXEC_TLS_CERT_PATH"),
+		KeyPath: getenv("FAAS_APID_ENV_EXEC_TLS_KEY_PATH"), CAPath: getenv("FAAS_APID_SECRETD_TLS_CA_PATH"),
+	})
 	if err != nil || opener == nil {
 		return err
 	}

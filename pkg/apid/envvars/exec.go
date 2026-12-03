@@ -36,12 +36,17 @@ func (o secretdOpener) OpenAppSecretsForDeveloper(ctx context.Context, appID, sc
 	return resp.GetValues(), err
 }
 
+// DialConfig is where apid reaches secretd for env exec and the
+// developer-exec leaf it presents. apid reads it from its own environment.
+type DialConfig struct {
+	Target, CertPath, KeyPath, CAPath string
+}
+
 // DialOpener dials secretd with apid's developer-exec leaf. Without the
 // leaf (the operator has not set faas_env_exec_enabled) it returns nil and
 // env exec stays off.
-func DialOpener(ctx context.Context, getenv func(string) string) (Opener, error) {
-	target, cert, key, ca := getenv("FAAS_APID_SECRETD_TARGET"), getenv("FAAS_APID_ENV_EXEC_TLS_CERT_PATH"),
-		getenv("FAAS_APID_ENV_EXEC_TLS_KEY_PATH"), getenv("FAAS_APID_SECRETD_TLS_CA_PATH")
+func DialOpener(ctx context.Context, cfg DialConfig) (Opener, error) {
+	target, cert, key, ca := cfg.Target, cfg.CertPath, cfg.KeyPath, cfg.CAPath
 	if strings.TrimSpace(target) == "" || strings.TrimSpace(cert) == "" {
 		return nil, nil
 	}
