@@ -366,7 +366,7 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 	if settings["DATA_API_READ_ONLY"] == "true" {
 		access = "read_only"
 	}
-	binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("data-api", app.ID, database, scope)), database, api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: "DATABASE_URL", Access: access})
+	binding, err := createDataAPIBinding(ctx, client, database, addResourceIdempotencyKey("data-api", app.ID, database, scope), api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: "DATABASE_URL", Access: access})
 	if err != nil {
 		return err
 	}

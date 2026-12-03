@@ -216,7 +216,7 @@ func writeDataAPIArchive(dest string, files []dataAPIArchiveFile) (err error) {
 
 // Attach the release-only migration credential to the Data API app itself.
 func attachDataAPIMigrationBinding(ctx context.Context, client *api.Client, app api.AppResponse, database, scope string) error {
-	binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("data-api-migration", app.ID, database, scope)), database, api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: dataAPIMigrationEnv, Access: "migration"})
+	binding, err := createDataAPIBinding(ctx, client, database, addResourceIdempotencyKey("data-api-migration", app.ID, database, scope), api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: dataAPIMigrationEnv, Access: "migration"})
 	if err != nil {
 		return err
 	}

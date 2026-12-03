@@ -3526,3 +3526,12 @@ func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]stri
 
 // DataAPIPgvectorHint is the generated migration's pgvector hint.
 const DataAPIPgvectorHint = dataAPIPgvectorHint
+
+// CreateDataAPIBinding is createDataAPIBinding with a test-sized retry
+// budget and delay.
+func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key string, req api.CreateManagedPostgresBindingRequest, budget, delay time.Duration) (api.ManagedPostgresBinding, error) {
+	oldBudget, oldDelay := dataAPIBindingRetryBudget, dataAPIBindingRetryDelay
+	dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = budget, delay
+	defer func() { dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = oldBudget, oldDelay }()
+	return createDataAPIBinding(ctx, client, database, key, req)
+}
