@@ -9787,7 +9787,8 @@ type statusRecorder struct {
 
 	// usage holds a monetized request's usage commit (ADR-1505): the bytes
 	// that complete the response wait until its usage is durable.
-	usage *usageCommitHolder
+	usage               *usageCommitHolder
+	upgradeUsageRefused bool
 }
 
 // Unwrap lets http.ResponseController reach the underlying server writer for
@@ -9939,13 +9940,20 @@ func (s *statusRecorder) WriteHeader(code int) {
 		writeInformationalResponse(s.ResponseWriter, code, header)
 		return
 	}
-	s.prepareResponseHeaders(code)
-	if code == http.StatusSwitchingProtocols && !s.commitUsage(s.Bytes) {
-		// ADR-1505: an upgrade completes the request; without durable
-		// usage the client gets a refusal instead of a session.
-		s.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)
-		return
+	if code == http.StatusSwitchingProtocols && !s.wroteHeader {
+		if commit := s.usage.armed(); commit != nil && commit.commit(code, s.Bytes) != nil && commit.mustAbort() {
+			// An upgrade completes the request. Publish the platform's
+			// refusal before transferring ownership of the connection.
+			s.upgradeUsageRefused = true
+			s.platformResponse = true
+			code = http.StatusServiceUnavailable
+			for _, header := range []string{"Connection", "Upgrade", "Sec-WebSocket-Accept", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
+				s.Header().Del(header)
+			}
+			s.Header().Set("Content-Length", "0")
+		}
 	}
+	s.prepareResponseHeaders(code)
 	s.ResponseWriter.WriteHeader(code)
 }
 

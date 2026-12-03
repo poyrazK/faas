@@ -271,13 +271,17 @@ func (m *MemStore) canaryWorkerTargetsLocked(appID string) []string {
 // ProjectCanaryTrafficWindow is the interval during which both project
 // release graphs could receive new production requests.
 type ProjectCanaryTrafficWindow struct {
-	StartedAt time.Time
-	EndedAt   *time.Time
-	Running   bool
+	BaselineDeploymentID string
+	StartedAt            time.Time
+	EndedAt              *time.Time
+	Running              bool
 }
 
-func (p ProjectCanaryPolicyState) trafficWindow(createdAt time.Time) ProjectCanaryTrafficWindow {
-	window := ProjectCanaryTrafficWindow{StartedAt: createdAt, EndedAt: p.SharedTrafficEndedAt, Running: p.Status == "running"}
+func (p ProjectCanaryPolicyState) trafficWindow(createdAt time.Time, baseline string) ProjectCanaryTrafficWindow {
+	window := ProjectCanaryTrafficWindow{
+		BaselineDeploymentID: baseline, StartedAt: createdAt,
+		EndedAt: p.SharedTrafficEndedAt, Running: p.Status == "running",
+	}
 	if p.SharedTrafficStartedAt != nil {
 		window.StartedAt = *p.SharedTrafficStartedAt
 	}
@@ -311,12 +315,12 @@ func (s *PgStore) ReadProjectCanaryTrafficWindow(ctx context.Context, app App, d
 	if err := json.Unmarshal(row.Policy, &policy); err != nil {
 		return ProjectCanaryTrafficWindow{}, err
 	}
-	return policy.trafficWindow(row.CreatedAt.Time), nil
+	return policy.trafficWindow(row.CreatedAt.Time, row.BaselineDeploymentID), nil
 }
 
 func (m *MemStore) ReadProjectCanaryTrafficWindow(_ context.Context, app App, deploymentID string) (ProjectCanaryTrafficWindow, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var result ProjectCanaryTrafficWindow
 	var attempt string
 	for _, record := range m.projectCanaries {
@@ -329,7 +333,7 @@ func (m *MemStore) ReadProjectCanaryTrafficWindow(_ context.Context, app App, de
 		if baseline == "" || baseline == deploymentID {
 			continue
 		}
-		window := p.trafficWindow(p.StageStartedAt)
+		window := p.trafficWindow(p.StageStartedAt, baseline)
 		if attempt == "" || window.StartedAt.After(result.StartedAt) || window.StartedAt.Equal(result.StartedAt) && record.AttemptID > attempt {
 			result, attempt = window, record.AttemptID
 		}

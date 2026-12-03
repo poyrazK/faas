@@ -182,13 +182,24 @@ func TestRouteReviewWindowUsesProjectCanaryBounds(t *testing.T) {
 				{RouteOrdinal: 1, DeploymentID: testRouteCandidate, SharedMinutes: 2, LatencySharedMinutes: 2, RouteUnknown: true},
 			},
 		},
-		window: state.ProjectCanaryTrafficWindow{StartedAt: started, EndedAt: &completed},
+		window: state.ProjectCanaryTrafficWindow{BaselineDeploymentID: testRouteBaseline, StartedAt: started, EndedAt: &completed},
 	}
 	s := &server{store: store}
 	out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
 	if problem != nil || out.Status != api.RouteReleaseWindowReady || out.BaselineDeployment != testRouteBaseline ||
 		out.From == nil || out.Until == nil || !out.From.Equal(started) || !out.Until.Equal(completed) {
 		t.Fatalf("graph canary window without deployment milestones: %+v (%v)", out, problem)
+	}
+
+	if len(store.windowReads) != 1 || store.windowReads[0].BaselineID != stringToPgUUID(testRouteBaseline) {
+		t.Fatalf("prepared window searched outside the recorded project baseline: %+v", store.windowReads)
+	}
+	target.projectCanary = &store.window
+	baseline, problem := s.routeReviewTrafficBaseline(t.Context(), state.Account{}, target,
+		requestAnalyticsWindow{From: started, Until: completed, AsOf: now})
+	if problem != nil || baseline != testRouteBaseline || len(store.windowReads) != 2 ||
+		store.windowReads[1].BaselineID != stringToPgUUID(testRouteBaseline) {
+		t.Fatalf("direct review did not use the same recorded baseline: %q (%v), reads %+v", baseline, problem, store.windowReads)
 	}
 
 	store.rows[0].LatencyRouteUnknown = true

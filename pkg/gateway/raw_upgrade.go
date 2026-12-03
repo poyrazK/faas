@@ -40,7 +40,11 @@ func rawUpgradeObserved(ctx context.Context) bool {
 // directions, including client bytes already buffered with the request head.
 func beginRawUpgrade(w http.ResponseWriter) (net.Conn, io.ReadCloser, error) {
 	writer := w
+	var recorder *statusRecorder
 	for {
+		if rec, ok := writer.(*statusRecorder); ok {
+			recorder = rec
+		}
 		if _, ok := writer.(http.Hijacker); ok {
 			break
 		}
@@ -51,6 +55,9 @@ func beginRawUpgrade(w http.ResponseWriter) (net.Conn, io.ReadCloser, error) {
 		writer = unwrapper.Unwrap()
 	}
 	w.WriteHeader(http.StatusSwitchingProtocols)
+	if recorder != nil && recorder.upgradeUsageRefused {
+		return nil, nil, errUsageNotDurable
+	}
 	conn, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		return nil, nil, err

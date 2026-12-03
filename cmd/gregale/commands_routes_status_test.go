@@ -70,6 +70,9 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 		case "/v1/apps/demo/deployments/" + serving + "/openapi":
 			main.WriteJSONTest(w, api.OpenAPIDocResponse{Doc: map[string]any{"paths": map[string]any{"/checkout": map[string]any{"post": map[string]any{"operationId": "checkout"}}}}})
 		case "/v1/apps/demo/route-health/gate":
+			if opts.graphDeploymentID != "" {
+				t.Error("project graph borrowed the app route-health gate")
+			}
 			if opts.selectedID != "" && opts.selectedID != opts.graphCandidateID {
 				t.Error("historical deployment borrowed the current canary gate")
 			}
@@ -183,7 +186,7 @@ func TestRoutesStatusCLIReportsUnavailableSections(t *testing.T) {
 
 func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
 	const graphDeploymentID = "66666666-6666-4666-8666-666666666666"
-	server := routeStatusTestServer(t, routeStatusTestOptions{graphDeploymentID: graphDeploymentID})
+	server := routeStatusTestServer(t, routeStatusTestOptions{graphDeploymentID: graphDeploymentID, canaryReportRevision: 1})
 	defer server.Close()
 	code, out := runRouteStatusCLI(t, server, "--json")
 	var status routestatus.Status
@@ -192,6 +195,9 @@ func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
 	}
 	if status.ServingDeploymentID != graphDeploymentID || status.CandidateDeployment != "" || len(status.Routes) == 0 {
 		t.Fatalf("status did not use the active graph member: %+v", status)
+	}
+	if status.Unavailable["canary"] != "project graphs use project release verification" {
+		t.Fatalf("active project graph showed an app canary gate: %+v", status)
 	}
 	if status.Summary.Rollback != 0 || status.LatestIncident != nil || status.Unavailable["production_report"] == "" {
 		t.Fatalf("status used monitor evidence from the weighted deployment: %+v", status)
@@ -217,7 +223,7 @@ func TestRoutesStatusCLIUsesProductionCanaryGraph(t *testing.T) {
 		server.Close()
 		var status routestatus.Status
 		if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil || status.CandidateDeployment != candidate ||
-			status.Unavailable["canary"] != "the app route-health gate does not apply to project canaries" {
+			status.Unavailable["canary"] != "project graphs use project release verification" {
 			t.Fatalf("graph canary status (selected=%v) exit %d, decode %v: %s", selected, code, err, out)
 		}
 	}

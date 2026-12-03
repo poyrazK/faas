@@ -257,7 +257,7 @@ func recordTrafficRetryStop(ctx context.Context, reason string) {
 
 func recordTrafficRefusal(ctx context.Context, reason string) {
 	switch reason {
-	case "deadline", "rate_limited", "rate_limit_unavailable", "security_revoked", "security_unavailable", "policy_unavailable", "capacity", "identity", "authorization", "circuit", "node_capacity", "node_admission_unavailable":
+	case "deadline", "rate_limited", "rate_limit_unavailable", "security_revoked", "security_unavailable", "policy_unavailable", "capacity", "identity", "authorization", "circuit", "node_capacity", "node_admission_unavailable", "usage_unavailable":
 	default:
 		reason = "other"
 	}
@@ -367,7 +367,7 @@ func trafficDecisionEvidence(ctx context.Context, status int, seal bool) traffic
 
 // platformRefusal reports a 5xx the gateway returned because a Gregale
 // dependency could not admit the request: node admission, traffic policy,
-// rate-limit or revocation state was unavailable. Neither deployment caused
+// rate-limit, revocation or usage state was unavailable. Neither deployment caused
 // it, so route evidence skips it (ADR-20261028110044 amendment 3). Deadlines,
 // open circuits, capacity and wake or boot failures still count: a candidate
 // can cause each of them.
@@ -376,7 +376,7 @@ func (value trafficDecisionSnapshot) platformRefusal(status int) bool {
 		return false
 	}
 	switch value.refusal {
-	case "node_admission_unavailable", "policy_unavailable", "rate_limit_unavailable", "security_unavailable":
+	case "node_admission_unavailable", "policy_unavailable", "rate_limit_unavailable", "security_unavailable", "usage_unavailable":
 		return true
 	}
 	return false

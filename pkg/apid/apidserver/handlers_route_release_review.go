@@ -61,12 +61,19 @@ func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	window, err := routeReleaseReviewWindow(r, target.candidate, time.Now().UTC().Truncate(time.Microsecond), retention)
+	if baseline == "" || !selector.Has("until") {
+		target.projectCanary, problem = s.readRouteReviewProjectCanary(r.Context(), target)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	window, err := routeReleaseReviewWindow(r, target, time.Now().UTC().Truncate(time.Microsecond), retention)
 	if err != nil {
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	out, problem := s.readAppRouteReleaseReview(r.Context(), acct, target.app, target.env, target.scope, target.candidate, baseline, window)
+	out, problem := s.readAppRouteReleaseReview(r.Context(), acct, target, baseline, window)
 	if problem == nil {
 		problem = s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env)
 	}
@@ -86,10 +93,11 @@ func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request
 }
 
 type routeReleaseReviewTarget struct {
-	app       state.App
-	env       state.ProjectEnvironment
-	scope     string
-	candidate state.Deployment
+	app           state.App
+	env           state.ProjectEnvironment
+	scope         string
+	candidate     state.Deployment
+	projectCanary *state.ProjectCanaryTrafficWindow
 }
 
 func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Request, acct state.Account, selector url.Values) (routeReleaseReviewTarget, bool) {
@@ -114,10 +122,18 @@ func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Req
 	return routeReleaseReviewTarget{app: app, env: env, scope: scope, candidate: candidate}, true
 }
 
-func routeReleaseReviewWindow(r *http.Request, candidate state.Deployment, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {
+func routeReleaseReviewWindow(r *http.Request, target routeReleaseReviewTarget, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {
 	query := r.URL.Query()
 	explicitUntil := query.Has("until")
-	if end := routeReviewRolloutEnd(candidate); !explicitUntil && end != nil && end.Before(now) {
+	end := routeReviewRolloutEnd(target.candidate)
+	var graphStart time.Time
+	if graph := target.projectCanary; graph != nil {
+		end = graph.EndedAt
+		if end != nil && !end.After(now) {
+			graphStart = graph.StartedAt
+		}
+	}
+	if !explicitUntil && end != nil && !end.After(now) {
 		r = r.Clone(r.Context())
 		query.Set("until", end.UTC().Format(time.RFC3339Nano))
 		r.URL.RawQuery = query.Encode()
@@ -128,6 +144,13 @@ func routeReleaseReviewWindow(r *http.Request, candidate state.Deployment, now t
 	}
 	if !explicitUntil {
 		window = settleRouteTrafficWindow(window)
+		// An absolute start is an explicit selection. Relative lookbacks
+		// for a closed graph canary stay within its shared traffic interval.
+		if window.From.Before(graphStart) {
+			if _, err := time.Parse(time.RFC3339Nano, window.RequestedSince); err != nil {
+				window.From = graphStart
+			}
+		}
 	}
 	// Report and sign the same whole admission minutes used by the queries.
 	window.From, window.Until = wholeRouteMinutes(window.From, window.Until)
@@ -138,7 +161,8 @@ func routeReleaseReviewWindow(r *http.Request, candidate state.Deployment, now t
 	return window, nil
 }
 
-func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment, scope string, candidate state.Deployment, baseline string, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {
+func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, baseline string, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {
+	app, env, scope, candidate := target.app, target.env, target.scope, target.candidate
 	out := api.RouteReleaseReview{AppID: app.ID, EnvironmentID: env.ID, Scope: scope, From: window.From, Until: window.Until,
 		CandidateDeployment: candidate.ID, Routes: []api.RouteReleaseReviewRow{}}
 	reader, ok := s.store.(routeReleaseReader)
@@ -149,7 +173,6 @@ func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Accou
 	defer cancel()
 	explicitBaseline := baseline != ""
 	if !explicitBaseline {
-		target := routeReleaseReviewTarget{app: app, env: env, scope: scope, candidate: candidate}
 		selected, problem := s.routeReviewTrafficBaseline(ctx, acct, target, window)
 		if problem != nil {
 			return out, problem

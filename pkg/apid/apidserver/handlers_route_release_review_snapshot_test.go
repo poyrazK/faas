@@ -56,7 +56,7 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 				}}},
 	}}
 	s := &server{store: store}
-	review, problem := s.readAppRouteReleaseReview(t.Context(), acct, target.app, target.env, target.scope, target.candidate, testRouteBaseline, window)
+	review, problem := s.readAppRouteReleaseReview(t.Context(), acct, target, testRouteBaseline, window)
 	if problem != nil || len(review.Routes) != 2 {
 		t.Fatalf("missing review: %+v %v", review, problem)
 	}

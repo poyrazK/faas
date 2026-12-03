@@ -558,7 +558,7 @@ func (q *Queries) ReadEnvironmentRouteBudgets(ctx context.Context, db DBTX, arg 
 }
 
 const readProjectCanaryForDeployment = `-- name: ReadProjectCanaryForDeployment :one
-SELECT c.policy, c.created_at
+SELECT c.policy, c.created_at, baseline.deployment_id::text AS baseline_deployment_id
 FROM project_release_canaries c
 JOIN project_release_members candidate ON candidate.release_id=(c.policy->>'candidate_release_id')::uuid
 JOIN project_release_members baseline ON baseline.release_id=(c.policy->>'baseline_release_id')::uuid
@@ -576,8 +576,9 @@ type ReadProjectCanaryForDeploymentParams struct {
 }
 
 type ReadProjectCanaryForDeploymentRow struct {
-	Policy    []byte
-	CreatedAt pgtype.Timestamptz
+	Policy               []byte
+	CreatedAt            pgtype.Timestamptz
+	BaselineDeploymentID string
 }
 
 func (q *Queries) ReadProjectCanaryForDeployment(ctx context.Context, db DBTX, arg ReadProjectCanaryForDeploymentParams) (ReadProjectCanaryForDeploymentRow, error) {
@@ -588,7 +589,7 @@ func (q *Queries) ReadProjectCanaryForDeployment(ctx context.Context, db DBTX, a
 		arg.DeploymentID,
 	)
 	var i ReadProjectCanaryForDeploymentRow
-	err := row.Scan(&i.Policy, &i.CreatedAt)
+	err := row.Scan(&i.Policy, &i.CreatedAt, &i.BaselineDeploymentID)
 	return i, err
 }
 
@@ -862,7 +863,7 @@ WITH candidate_minutes AS MATERIALIZED (
     AND t.deployment_id=$5::uuid
     AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
     AND coalesce(t.admitted_minute,t.received_at)>=greatest($3::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
-    AND coalesce(t.admitted_minute,t.received_at)<$8::timestamptz
+    AND coalesce(t.admitted_minute,t.received_at)<$9::timestamptz
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
@@ -875,7 +876,8 @@ WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
   AND d.id<>$5::uuid AND d.deleted_at IS NULL
-  AND (d.scope=$6::text OR ($6::text='production' AND d.scope='default'))
+  AND d.id=coalesce($6::uuid,d.id)
+  AND (d.scope=$7::text OR ($7::text='production' AND d.scope='default'))
   -- The baseline's traffic in the closed canary window is the serving
   -- evidence, even when its current weights or rollout timestamps changed.
   AND m.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
@@ -883,7 +885,7 @@ WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
     SELECT 1 FROM project_environment_workload_deployment_specs ds
     JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
     WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-      AND spec.environment_id=nullif($7::text,'')::uuid
+      AND spec.environment_id=nullif($8::text,'')::uuid
   ))
 GROUP BY d.id
 LIMIT 2
@@ -895,6 +897,7 @@ type ReadRouteReleaseWindowParams struct {
 	WindowFrom      pgtype.Timestamptz
 	CompletionUntil pgtype.Timestamptz
 	CandidateID     pgtype.UUID
+	BaselineID      pgtype.UUID
 	Scope           string
 	EnvironmentID   string
 	WindowUntil     pgtype.Timestamptz
@@ -916,6 +919,7 @@ func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadR
 		arg.WindowFrom,
 		arg.CompletionUntil,
 		arg.CandidateID,
+		arg.BaselineID,
 		arg.Scope,
 		arg.EnvironmentID,
 		arg.WindowUntil,

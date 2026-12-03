@@ -354,15 +354,40 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 			t.Errorf("overlap row = %+v, want %d requests, %d with weighted support, %.2f%% 5xx and p95 %dms", row, requests, supported, rate, p95)
 		}
 	}
-	bases, err := store.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
+	params := sqlc.ReadRouteReleaseWindowParams{
 		AccountID: state.NewPgtypeUUID(uuid.MustParse(acct.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
 		CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)), Scope: api.DefaultEnvScope,
 		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
 		CompletionUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
-	})
+	}
+	bases, err := store.ReadRouteReleaseWindow(ctx, params)
 	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID || bases[0].SharedMinutes != 2 ||
 		!bases[0].WindowFrom.Time.Equal(from) || !bases[0].WindowUntil.Time.Equal(until) {
 		t.Fatalf("serving baseline = %+v (%v), want %s sharing both minutes", bases, err, baseline.ID)
+	}
+	older, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: baseline.Kind, ImageDigest: baseline.ImageDigest, Scope: api.DefaultEnvScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2 WHERE id=$1", older.ID, from.Add(-time.Hour))
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+		SELECT account_id,app_id,$2,route,method,status,latency_ms,received_at,admitted_minute,count
+		FROM request_telemetry WHERE app_id=$1 AND deployment_id=$3`, app.ID, older.ID, baseline.ID)
+	bases, err = store.ReadRouteReleaseWindow(ctx, params)
+	if err != nil || len(bases) != 2 {
+		t.Fatalf("unrestricted baseline lookup did not see both deployments: %+v (%v)", bases, err)
+	}
+
+	params.BaselineID = state.NewPgtypeUUID(uuid.MustParse(baseline.ID))
+	bases, err = store.ReadRouteReleaseWindow(ctx, params)
+	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID {
+		t.Fatalf("project baseline lookup returned other deployments: %+v (%v)", bases, err)
+	}
+
+	productionMonitorExec(t, pool, "DELETE FROM request_telemetry WHERE app_id=$1 AND deployment_id=$2", app.ID, baseline.ID)
+	bases, err = store.ReadRouteReleaseWindow(ctx, params)
+	if err != nil || len(bases) != 0 {
+		t.Fatalf("missing project baseline substituted another deployment: %+v (%v)", bases, err)
 	}
 }
 

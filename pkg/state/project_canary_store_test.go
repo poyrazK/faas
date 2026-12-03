@@ -426,7 +426,8 @@ func testProjectCanaryStore(t *testing.T, factory func(*testing.T) Store) {
 				return window
 			}
 			admissions := readTrafficWindow()
-			if !admissions.Running || admissions.StartedAt.IsZero() || admissions.EndedAt == nil || !admissions.EndedAt.After(admissions.StartedAt) {
+			if !admissions.Running || admissions.StartedAt.IsZero() || admissions.EndedAt == nil || !admissions.EndedAt.After(admissions.StartedAt) ||
+				admissions.BaselineDeploymentID != releaseMemberForApp(active, f.apps[0].ID) {
 				t.Fatalf("missing initial graph canary window: %+v", admissions)
 			}
 

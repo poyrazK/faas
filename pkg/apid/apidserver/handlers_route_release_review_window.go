@@ -64,10 +64,11 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		out.Status = api.RouteReleaseWindowBudgetsUnconfigured
 		return out, nil
 	}
-	start, end, status, problem := s.routeReviewTargetCanaryBounds(ctx, target, now, retention)
+	target.projectCanary, problem = s.readRouteReviewProjectCanary(ctx, target)
 	if problem != nil {
 		return out, problem
 	}
+	start, end, status := routeReviewTargetCanaryBounds(target, now, retention)
 	out.Status = status
 	if status != api.RouteReleaseWindowReady {
 		return out, nil
@@ -167,32 +168,49 @@ func readRouteReviewServingOverlap(ctx context.Context, reader routeReleaseWindo
 	if settled := asOf.Add(-api.RequestAnalyticsSettleLag); settled.Before(completionUntil) {
 		completionUntil = settled
 	}
+	var baselineID pgtype.UUID
+	if target.projectCanary != nil {
+		baselineID = stringToPgUUID(target.projectCanary.BaselineDeploymentID)
+	}
 	return reader.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
-		AccountID: stringToPgUUID(acct.ID), AppID: stringToPgUUID(target.app.ID),
+		BaselineID: baselineID,
+		AccountID:  stringToPgUUID(acct.ID), AppID: stringToPgUUID(target.app.ID),
 		CandidateID: stringToPgUUID(target.candidate.ID), Scope: target.scope, EnvironmentID: target.env.ID,
 		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
 		CompletionUntil: pgtype.Timestamptz{Time: completionUntil, Valid: true},
 	})
 }
 
-func (s *server) routeReviewTargetCanaryBounds(ctx context.Context, target routeReleaseReviewTarget, now time.Time, retention time.Duration) (time.Time, time.Time, string, *api.Problem) {
-	if reader, ok := s.store.(interface {
+func (s *server) readRouteReviewProjectCanary(ctx context.Context, target routeReleaseReviewTarget) (*state.ProjectCanaryTrafficWindow, *api.Problem) {
+	reader, ok := s.store.(interface {
 		ReadProjectCanaryTrafficWindow(context.Context, state.App, string) (state.ProjectCanaryTrafficWindow, error)
-	}); ok && target.scope == "production" && target.app.ProjectID != "" {
-		window, err := reader.ReadProjectCanaryTrafficWindow(ctx, target.app, target.candidate.ID)
-		switch {
-		case err == nil && (target.candidate.RolloutStartedAt == nil || !target.candidate.RolloutStartedAt.After(window.StartedAt)):
-			if window.EndedAt == nil && !window.Running {
-				return time.Time{}, time.Time{}, api.RouteReleaseWindowUnavailable, nil
-			}
-			start, end, status := settledRouteReviewCanaryBounds(window.StartedAt, window.EndedAt, now, retention)
-			return start, end, status, nil
-		case err != nil && !errors.Is(err, state.ErrNotFound):
-			return time.Time{}, time.Time{}, "", routeAnalyticsProblem(err, "project canary traffic window")
-		}
+	})
+	if !ok || target.scope != "production" || target.app.ProjectID == "" {
+		return nil, nil
 	}
-	start, end, status := routeReviewCanaryBounds(target.candidate, now, retention)
-	return start, end, status, nil
+	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+	defer cancel()
+	window, err := reader.ReadProjectCanaryTrafficWindow(ctx, target.app, target.candidate.ID)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, routeAnalyticsProblem(err, "project canary traffic window")
+	case target.candidate.RolloutStartedAt != nil && target.candidate.RolloutStartedAt.After(window.StartedAt):
+		return nil, nil
+	default:
+		return &window, nil
+	}
+}
+
+func routeReviewTargetCanaryBounds(target routeReleaseReviewTarget, now time.Time, retention time.Duration) (time.Time, time.Time, string) {
+	if window := target.projectCanary; window != nil {
+		if window.EndedAt == nil && !window.Running {
+			return time.Time{}, time.Time{}, api.RouteReleaseWindowUnavailable
+		}
+		return settledRouteReviewCanaryBounds(window.StartedAt, window.EndedAt, now, retention)
+	}
+	return routeReviewCanaryBounds(target.candidate, now, retention)
 }
 
 func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.Duration) (time.Time, time.Time, string) {

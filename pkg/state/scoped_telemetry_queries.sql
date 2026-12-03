@@ -264,6 +264,7 @@ WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uui
   AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(completion_until)::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
   AND d.id<>sqlc.arg(candidate_id)::uuid AND d.deleted_at IS NULL
+  AND d.id=coalesce(sqlc.narg(baseline_id)::uuid,d.id)
   AND (d.scope=sqlc.arg(scope)::text OR (sqlc.arg(scope)::text='production' AND d.scope='default'))
   -- The baseline's traffic in the closed canary window is the serving
   -- evidence, even when its current weights or rollout timestamps changed.
@@ -424,7 +425,7 @@ WHERE account_id=sqlc.arg(account_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
 AND request_id=sqlc.arg(request_id)::uuid;
 
 -- name: ReadProjectCanaryForDeployment :one
-SELECT c.policy, c.created_at
+SELECT c.policy, c.created_at, baseline.deployment_id::text AS baseline_deployment_id
 FROM project_release_canaries c
 JOIN project_release_members candidate ON candidate.release_id=(c.policy->>'candidate_release_id')::uuid
 JOIN project_release_members baseline ON baseline.release_id=(c.policy->>'baseline_release_id')::uuid

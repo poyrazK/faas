@@ -91,9 +91,32 @@ func TestRouteReleaseReviewWindowUsesCompletedRollout(t *testing.T) {
 	completed := now.Add(-4 * time.Hour)
 	candidate := state.Deployment{RolloutCompletedAt: &completed}
 	request := httptest.NewRequest("GET", "/?since=1h", nil)
-	window, err := routeReleaseReviewWindow(request, candidate, now, 72*time.Hour)
+	window, err := routeReleaseReviewWindow(request, routeReleaseReviewTarget{candidate: candidate}, now, 72*time.Hour)
 	if err != nil || !window.Until.Equal(completed) || !window.From.Equal(completed.Add(-time.Hour)) {
 		t.Fatalf("review missed the rollout: %+v %v", window, err)
+	}
+}
+
+func TestRouteReleaseReviewWindowDefaultsToProjectCanary(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	started, ended := now.Add(-time.Hour), now.Add(-45*time.Minute)
+	target := routeReleaseReviewTarget{projectCanary: &state.ProjectCanaryTrafficWindow{
+		BaselineDeploymentID: testRouteBaseline, StartedAt: started, EndedAt: &ended,
+	}}
+	for _, tc := range []struct {
+		query       string
+		from, until time.Time
+	}{
+		{"since=24h", started, ended},
+		{"since=5m", ended.Add(-5 * time.Minute), ended},
+		{"since=2026-12-03T10:55:00Z", started.Add(-5 * time.Minute), ended},
+		{"since=10m&until=2026-12-03T11:30:00Z", now.Add(-40 * time.Minute), now.Add(-30 * time.Minute)},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)
+		window, err := routeReleaseReviewWindow(request, target, now, 72*time.Hour)
+		if err != nil || !window.From.Equal(tc.from) || !window.Until.Equal(tc.until) {
+			t.Fatalf("%s: review bounds = %+v (%v), want %v to %v", tc.query, window, err, tc.from, tc.until)
+		}
 	}
 }
 
@@ -112,7 +135,7 @@ func TestRouteReleaseReviewWindowUsesWholeAdmissionMinutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)
-			window, err := routeReleaseReviewWindow(request, state.Deployment{}, now, 24*time.Hour)
+			window, err := routeReleaseReviewWindow(request, routeReleaseReviewTarget{}, now, 24*time.Hour)
 			if tc.from.IsZero() {
 				if err == nil {
 					t.Fatal("accepted a review without a whole minute")
@@ -151,7 +174,7 @@ func TestRouteReleaseReviewDefaultBaselineRequiresUniqueTrafficOverlap(t *testin
 		{explicit: other, want: other, why: "budgets_unconfigured"},
 	} {
 		store.windowRows, store.windowReads = tc.implicitlyServing, nil
-		out, problem := s.readAppRouteReleaseReview(t.Context(), acct, app, state.ProjectEnvironment{}, api.DefaultEnvScope, candidate, tc.explicit, window)
+		out, problem := s.readAppRouteReleaseReview(t.Context(), acct, routeReleaseReviewTarget{app: app, scope: api.DefaultEnvScope, candidate: candidate}, tc.explicit, window)
 		if problem != nil || out.BaselineDeployment != tc.want || out.Reason != tc.why {
 			t.Fatalf("serving releases %+v, explicit %q: review = %+v (%v)", tc.implicitlyServing, tc.explicit, out, problem)
 		}

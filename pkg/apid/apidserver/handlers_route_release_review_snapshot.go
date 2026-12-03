@@ -101,7 +101,7 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	if retention > 0 && (!window.Until.After(window.AsOf.Add(-retention)) || window.Until.Sub(window.From) > retention) {
 		return empty, staleRouteReview()
 	}
-	current, problem := s.readAppRouteReleaseReview(ctx, acct, target.app, target.env, target.scope, target.candidate, baseline, window)
+	current, problem := s.readAppRouteReleaseReview(ctx, acct, target, baseline, window)
 	if problem != nil {
 		if problem.Status == http.StatusNotFound {
 			return empty, staleRouteReview()

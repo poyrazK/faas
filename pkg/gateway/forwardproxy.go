@@ -1194,6 +1194,10 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 					cancel()
 					<-bodyErrCh
 					wsOutcome = WSOutcomeInitFailed
+					if errors.Is(err, errUsageNotDurable) {
+						recordTrafficRefusal(r.Context(), "usage_unavailable")
+						return
+					}
 					log.Error("gateway: raw upgrade failed", "err", err)
 					w.Header().Del("Connection")
 					w.Header().Del("Upgrade")

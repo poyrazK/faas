@@ -140,6 +140,39 @@ func TestRawUpgradeRequiresSocketOwnership(t *testing.T) {
 	}
 }
 
+func TestRawUpgradeUsageRefusalStaysHTTP(t *testing.T) {
+	usage := newUsageCommitFixture(t, http.MethodGet, 1, true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(withTrafficDecision(r.Context(), false))
+		r = withRawUpgradeObservation(r, func() { t.Error("a refused upgrade was observed as accepted") })
+		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r, usage: usage.holder}
+		defer abortUnrecordedResponse(usage.holder, recorder)
+		rawStreamOnceWithEvents(recorder, r, &upgradeWireClient{}, slog.Default(), Target{Port: 3000}, nil, nil)
+		decision := trafficDecisionEvidence(r.Context(), recorder.status, false)
+		if recorder.status != http.StatusServiceUnavailable || !decision.platformRefusal(recorder.status) {
+			t.Errorf("refused upgrade was attributed to the guest: status %d, decision %+v", recorder.status, decision)
+		}
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Upgrade", "websocket")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusServiceUnavailable || response.Header.Get("Upgrade") != "" {
+		t.Fatalf("client received %d %v, want ordinary 503", response.StatusCode, response.Header)
+	}
+}
+
 type upgradeWireClient struct{ stubVmmdClient }
 
 func (*upgradeWireClient) ForwardRawStream(ctx context.Context, _ ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse], error) {

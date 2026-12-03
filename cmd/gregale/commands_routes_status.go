@@ -119,8 +119,9 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 			in.Contract, in.ContractCaptured = routestatus.OperationsFromDoc(doc.Doc), true
 		}
 	}
-	if in.CandidateDeployment != "" && in.CandidateDeployment == graphCandidateID {
-		in.Unavailable["canary"] = "the app route-health gate does not apply to project canaries"
+	usingProjectGraph := graphDeploymentID != "" && (deploymentRef == "" || target == graphDeploymentID || target == graphCandidateID)
+	if usingProjectGraph {
+		in.Unavailable["canary"] = "project graphs use project release verification"
 	} else if in.SelectedDeploymentID == "" || in.CandidateDeployment == in.SelectedDeploymentID {
 		if gate, err := client.GetRouteHealthGate(ctx, slug); err != nil {
 			unavailable("canary", err)
