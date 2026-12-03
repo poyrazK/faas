@@ -66181,10 +66181,8 @@ paths:
         - name: by
           in: query
           description: >-
-            Also group the report's allocations (ADR-20261203075738): `project`,
-            `creator` (the member who created each app) or `deployer` (the member
-            who made the deployment that ran). On an organization, `creator` and
-            `deployer` need an owner, admin or billing member (`org.view_member_usage`).
+            Also group the account's usage: `project`, `creator` (who created each
+            app) or `deployer` (who made the deployment that ran).
           schema: { type: string, enum: [project, creator, deployer] }
       responses:
         '200':
@@ -77569,10 +77567,9 @@ paths:
         - name: by
           in: query
           description: >-
-            Also group the report's allocations (ADR-20261203075738): `project`,
-            `creator` (the member who created each app) or `deployer` (the member
-            who made the deployment that ran). On an organization, `creator` and
-            `deployer` need an owner, admin or billing member (`org.view_member_usage`).
+            Also group the organization's usage: `project`, `creator` (the member
+            who created each app) or `deployer` (the member who made the deployment
+            that ran). `creator` and `deployer` need an owner, admin or billing member.
           schema: { type: string, enum: [project, creator, deployer] }
       responses:
         '200':
@@ -100384,6 +100381,7 @@ components:
         meters: { type: array, items: { $ref: '#/components/schemas/FinancialCostGroupMeter' } }
     FinancialCostGroupMeter:
       type: object
+      description: One meter's quantity and net cost within a cost group.
       required: [meter, unit, quantity, net_millicents]
       properties:
         meter: { type: string }

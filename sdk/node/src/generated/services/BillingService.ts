@@ -207,7 +207,7 @@ export class BillingService {
      */
     month?: string,
     /**
-     * Also group the report's allocations (ADR-20261203075738): `project`, `creator` (the member who created each app) or `deployer` (the member who made the deployment that ran). On an organization, `creator` and `deployer` need an owner, admin or billing member (`org.view_member_usage`).
+     * Also group the account's usage: `project`, `creator` (who created each app) or `deployer` (who made the deployment that ran).
      */
     by?: 'project' | 'creator' | 'deployer',
   }): CancelablePromise<FinancialCostsResponse> {

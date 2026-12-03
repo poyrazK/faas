@@ -11,6 +11,8 @@ T = TypeVar("T", bound="FinancialCostGroupMeter")
 
 @_attrs_define
 class FinancialCostGroupMeter:
+    """One meter's quantity and net cost within a cost group."""
+
     meter: str
     unit: str
     quantity: int

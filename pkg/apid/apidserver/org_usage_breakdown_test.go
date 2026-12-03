@@ -100,7 +100,14 @@ func TestOrgUsagePage(t *testing.T) {
 	} {
 		e, cookie := apidserver.SetupWithSessionFreshStepUpForTest(t)
 		store := *e.Store()
-		org, err := store.CreateOrg(t.Context(), state.Org{Slug: "usage-page-" + tc.name, Name: "Usage Page", Plan: api.PlanPro, ResourceOwnershipEnabled: tc.owns})
+		// The store turns resource ownership on for a Free organization (or one
+		// with its own billing identity); a Pro one without it keeps billing
+		// its members.
+		plan := api.PlanPro
+		if tc.owns {
+			plan = api.PlanFree
+		}
+		org, err := store.CreateOrg(t.Context(), state.Org{Slug: "usage-page-" + tc.name, Name: "Usage Page", Plan: plan})
 		if err != nil {
 			t.Fatal(err)
 		}
