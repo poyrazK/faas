@@ -137,6 +137,11 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	if err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, mapProjectCloneSnapshotErr(err)
 	}
+	if clone.pullRequestBranch() {
+		if clone.pullRequestOverlay, err = pullRequestBranchOverlayTx(ctx, tx, clone); err != nil {
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
+	}
 	if clone.ExpectedSourceValuesHash != "" {
 		var hash string
 		if clone.capturedValues != nil {
@@ -429,10 +434,19 @@ func checkProjectEnvironmentCloneQuota(ctx context.Context, tx pgx.Tx, clone Pro
 	if err != nil {
 		return mapErr(err)
 	}
+	copied, err := pullRequestBranchCloneQuotaTx(ctx, tx, clone)
+	if err != nil {
+		return err
+	}
 	for _, row := range rows {
 		observedSecrets := int(row.SecretCount + row.SourceSecrets)
 		if clone.ManagedBindingsPrepared {
 			observedSecrets -= int(row.SourceManaged)
+		}
+		if copied != nil {
+			// A pull request's branch copies no secret and no reference.
+			observedSecrets = int(row.SecretCount + copied[row.Slug].CopiedSecrets)
+			row.SourceEnv = copied[row.Slug].CopiedValues
 		}
 		if limits.SecretCountMax > 0 && observedSecrets > limits.SecretCountMax {
 			return &ProjectEnvironmentCloneQuotaError{WorkloadSlug: row.Slug, Resource: "secrets", Limit: limits.SecretCountMax, Observed: observedSecrets}
@@ -500,7 +514,12 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 		result.SharedResources = append(result.SharedResources, "policies")
 		return result, nil
 	}
-	if clone.capturedValues == nil {
+	if clone.pullRequestBranch() {
+		// A pull request's branch gets no shared secret and no reference.
+		if err := sqlc.New().CopyProjectEnvironmentSecretSuppressions(ctx, tx, sqlc.CopyProjectEnvironmentSecretSuppressionsParams{AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug, ValueScopes: clone.sourceValueScopesJSON}); err != nil {
+			return result, mapErr(err)
+		}
+	} else if clone.capturedValues == nil {
 		// ADR-1139. A durable clone refuses a source with shared secrets at
 		// capture until it can capture them.
 		projectSecretsCopied, err := sqlc.New().CopyProjectEnvironmentSecrets(ctx, tx, sqlc.CopyProjectEnvironmentSecretsParams{
@@ -628,6 +647,10 @@ func copyProjectEnvironmentScopedValues(ctx context.Context, tx pgx.Tx, clone Pr
 	`, clone.AccountID, clone.ProjectID, clone.sourceValueScopesJSON, clone.TargetSlug)
 	if err != nil {
 		return 0, 0, mapErr(err)
+	}
+	if clone.pullRequestBranch() {
+		values, secrets, err := copyPullRequestBranchPreviewValuesTx(ctx, tx, clone)
+		return int(envTag.RowsAffected()) + values, secrets, err
 	}
 	secretTag, err := tx.Exec(ctx, `
 		insert into app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)

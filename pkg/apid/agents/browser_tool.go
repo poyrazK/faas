@@ -314,7 +314,11 @@ type browserToolResult struct {
 	// Downloads are the files the action downloaded into the workspace
 	// (ADR-20261201180101 §2).
 	Downloads []json.RawMessage `json:"downloads,omitempty"`
-	ResultURL string            `json:"result_url,omitempty"`
+	// Challenge is the CAPTCHA the page shows, and Notice tells the model a
+	// person was asked to solve it (ADR-20261202083459 §3).
+	Challenge json.RawMessage `json:"challenge,omitempty"`
+	Notice    string          `json:"notice,omitempty"`
+	ResultURL string          `json:"result_url,omitempty"`
 	// ScreenshotURL serves the action's screenshot; ScreenshotError says
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
@@ -335,7 +339,13 @@ type browserSnapshot struct {
 	WaitMet       *bool             `json:"wait_met"`
 	PopupsBlocked int               `json:"popups_blocked"`
 	Downloads     []json.RawMessage `json:"downloads"`
+	Challenge     json.RawMessage   `json:"challenge"`
 }
+
+// browserChallengeNotice is what the model reads when its page shows a
+// CAPTCHA. Agents get no live link (ADR-20261128180713 §1).
+const browserChallengeNotice = "A CAPTCHA is on the page. Gregale does not solve CAPTCHAs; it needs a person in the live view, " +
+	"and the account is alerted. Do not try to solve it. Take a snapshot later to continue, or tell the user it is waiting."
 
 // browserEndResult reads what the action left: the snapshot when the
 // command exited 0 with its JSON, and otherwise why it failed.
@@ -351,6 +361,9 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
 		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
+		if len(snap.Challenge) > 0 && string(snap.Challenge) != "null" {
+			result.Challenge, result.Notice = snap.Challenge, browserChallengeNotice
+		}
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"
 		if end.OutcomeCode != "" {

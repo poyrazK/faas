@@ -118457,6 +118457,14 @@ components:
         ram_mb: { type: integer, description: "Reserved RAM in MB." }
         primary_ingress: { type: boolean, description: "Whether the companion receives the app's public traffic." }
 
+    StartupProbeFailure:
+      type: object
+      description: A non-2xx HTTP response observed by the deployment's startup probe. This is not a post-start readiness or liveness result.
+      required: [method, path, http_status]
+      properties:
+        method: { type: string, enum: [GET] }
+        path: { type: string, maxLength: 256, example: /readyz }
+        http_status: { type: integer, minimum: 100, maximum: 599, example: 503 }
     DeploymentResponse:
       description: "One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape is non-secret by design."
       type: object
@@ -118527,6 +118535,8 @@ components:
         error_hint:        { type: [string, "null"], description: "One-line next-action lifted catalog." }
         error_why:         { type: [string, "null"], description: "Human-readable cause with observed value." }
         error_fix:         { type: [string, "null"], description: "Prescriptive remediation (1-3 lines)." }
+        startup_probe_failure:
+          $ref: '#/components/schemas/StartupProbeFailure'
         error_relevant_logs:
           type: array
           description: "Per-line log excerpts explaining the failure (error-explanations cluster). Capped at 20 entries × 512 bytes by the CLI tripwire."

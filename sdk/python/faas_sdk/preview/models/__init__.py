@@ -7108,6 +7108,8 @@ from .start_durable_entity_retirement_response_200 import StartDurableEntityReti
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
+from .startup_probe_failure import StartupProbeFailure
+from .startup_probe_failure_method import StartupProbeFailureMethod
 from .statement_invoice_export_response import StatementInvoiceExportResponse
 from .statement_invoice_export_response_collection import StatementInvoiceExportResponseCollection
 from .statement_invoice_export_response_payment_status import StatementInvoiceExportResponsePaymentStatus
@@ -14645,6 +14647,8 @@ __all__ = (
     "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
+    "StartupProbeFailure",
+    "StartupProbeFailureMethod",
     "StatementInvoiceExportResponse",
     "StatementInvoiceExportResponseCollection",
     "StatementInvoiceExportResponsePaymentStatus",

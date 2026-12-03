@@ -35,6 +35,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/resumetimingproto"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/runtimepolicyproto"
+	"github.com/onebox-faas/faas/pkg/startupprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
@@ -7135,14 +7136,15 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 			return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, readyTimeout)
 		}
 		probeCount++
-		if status, transportErr, probeErr := healthcheckProbeResult(ctx, client, addr, healthcheckPath); probeErr == nil {
+		if status, initialStatus, transportErr, probeErr := healthcheckProbeHTTPResult(ctx, client, addr, healthcheckPath); probeErr == nil {
 			switch {
 			case status/100 == 2:
 				v.emitReadiness200(ctx, l, healthcheckPath, probeCount, readinessStartedAt)
 				return nil
-			case status > 0:
+			case initialStatus > 0:
 				seen.responses++
 				seen.lastStatus = status
+				seen.initialStatus = initialStatus
 			case isConnRefusedErr(transportErr):
 				seen.connRefused++
 			case isNonHTTPReply(transportErr):
@@ -7773,7 +7775,7 @@ func (v *JailerVMM) notReadyProblem(l Lease, healthcheckPath string, connRefused
 // bytes that are not HTTP. A transport failure is never an answer (H4-21: a
 // crashed app was reported as "answered 348 readiness probes without a 2xx").
 type readinessObservation struct {
-	responses, lastStatus, connRefused, nonHTTP int
+	responses, lastStatus, initialStatus, connRefused, nonHTTP int
 	// delay is the current wait between probes (nextProbeDelay).
 	delay time.Duration
 }
@@ -7790,11 +7792,21 @@ func isNonHTTPReply(err error) bool {
 // unhealthy status from an app that never listened and from a guest/network
 // path that never answered at all.
 func (v *JailerVMM) healthcheckNotReadyProblem(l Lease, healthcheckPath string, seen readinessObservation, readyTimeout time.Duration) *api.Problem {
+	healthcheckPath = startupprobe.DiagnosticPath(healthcheckPath)
+	if healthcheckPath == "" {
+		healthcheckPath = "<unavailable>"
+	}
 	if seen.responses > 0 {
-		return api.NewProblem(422, api.CodeAppStartupTimeout,
-			"app healthcheck did not become ready in time",
-			fmt.Sprintf("startup_phase=handler_healthcheck: guest %s answered %d readiness probes at %s without a 2xx response (last status %d) before %s",
-				l.Instance, seen.responses, healthcheckPath, seen.lastStatus, readyTimeout))
+		outcome := fmt.Sprintf("last status %d", seen.lastStatus)
+		if seen.lastStatus == 0 {
+			outcome = "no final HTTP response"
+		}
+		detail := fmt.Sprintf("startup_phase=handler_healthcheck: guest %s answered %d readiness probes at %s without a 2xx response (%s) before %s",
+			l.Instance, seen.responses, healthcheckPath, outcome, readyTimeout)
+		if seen.initialStatus != 0 {
+			detail += fmt.Sprintf("; initial probe status %d", seen.initialStatus)
+		}
+		return api.NewProblem(422, api.CodeAppStartupTimeout, "app healthcheck did not become ready in time", detail)
 	}
 	// Checked before connRefused: the refusals came before the app bound
 	// its port, so "never listened" would be false.
@@ -8045,15 +8057,34 @@ func healthcheckProbe(ctx context.Context, client *http.Client, addr, healthchec
 // healthcheckProbeResult is one readiness GET. status is 0 when no HTTP
 // response arrived, and transportErr then says why; err aborts the loop.
 func healthcheckProbeResult(ctx context.Context, client *http.Client, addr, healthcheckPath string) (status int, transportErr, err error) {
+	status, _, transportErr, err = healthcheckProbeHTTPResult(ctx, client, addr, healthcheckPath)
+	return
+}
+
+// healthcheckProbeHTTPResult keeps the final response for the existing readiness
+// decision, and the response to the original request for path/status evidence.
+// A redirect's status must not be attributed to its destination or vice versa.
+func healthcheckProbeHTTPResult(ctx context.Context, client *http.Client, addr, healthcheckPath string) (status, initialStatus int, transportErr, err error) {
 	if err := ctx.Err(); err != nil {
-		return 0, nil, err
+		return 0, 0, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+healthcheckPath, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, 0, nil, err
 	}
 	applyProbeHost(req)
-	resp, err := client.Do(req)
+	// Capture the first response before net/http follows a redirect. The call
+	// can later fail without a response, even though the original URL replied.
+	// Copy the client per call; its transport, timeout and redirect policy remain
+	// the same and concurrent readiness probes never share captured state.
+	probeClient := *client
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	recorder := startupProbeTransport{next: transport}
+	probeClient.Transport = &recorder
+	resp, err := probeClient.Do(req)
 	if err != nil {
 		// Transport error (connection refused, dial timeout,
 		// EOF) — the waitReady loop treats (false, nil) as
@@ -8063,7 +8094,7 @@ func healthcheckProbeResult(ctx context.Context, client *http.Client, addr, heal
 		// work" stance (a guest that hasn't bound its port
 		// yet looks identical to a guest whose netns blew
 		// away mid-probe — both must be retried).
-		return 0, err, nil
+		return 0, recorder.initialStatus, err, nil
 	}
 	// Drain the body (capped) before close so the app finishes its
 	// response and closes the connection itself (the readiness
@@ -8074,7 +8105,20 @@ func healthcheckProbeResult(ctx context.Context, client *http.Client, addr, heal
 	// streams a 1 GB body can't OOM the host.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
-	return resp.StatusCode, nil, nil
+	return resp.StatusCode, recorder.initialStatus, nil, nil
+}
+
+type startupProbeTransport struct {
+	next          http.RoundTripper
+	initialStatus int
+}
+
+func (p *startupProbeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := p.next.RoundTrip(req)
+	if p.initialStatus == 0 && err == nil && resp != nil {
+		p.initialStatus = resp.StatusCode
+	}
+	return resp, err
 }
 
 // healthcheckClient returns the per-VMM *http.Client used by the
