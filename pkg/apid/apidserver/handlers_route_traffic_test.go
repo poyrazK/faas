@@ -13,11 +13,11 @@ import (
 )
 
 type routeTrafficTestStore struct {
-	state.Store
-	gaps  []string
-	row   sqlc.ReadRouteTrafficRow
-	read  *sqlc.ReadRouteTrafficParams
-	reads []sqlc.ReadRouteTrafficParams
+	state.Store // teststorecheck:allow exposes the optional scoped route traffic reader
+	gaps        []string
+	row         sqlc.ReadRouteTrafficRow
+	read        *sqlc.ReadRouteTrafficParams
+	reads       []sqlc.ReadRouteTrafficParams
 }
 
 func (s *routeTrafficTestStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {

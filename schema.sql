@@ -42769,30 +42769,6 @@ CREATE TABLE public.deployment_dependency_gates (
 
 
 --
--- Name: deployment_event_subscription_intents; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.deployment_event_subscription_intents (
-    deployment_id uuid NOT NULL,
-    app_id uuid NOT NULL,
-    declared_subscription_ids uuid[] NOT NULL,
-    status text DEFAULT 'prepared'::text NOT NULL,
-    reason text DEFAULT ''::text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT deployment_event_subscription_intents_reason_check CHECK ((char_length(reason) <= 64)),
-    CONSTRAINT deployment_event_subscription_intents_status_check CHECK ((status = ANY (ARRAY['prepared'::text, 'activated'::text, 'discarded'::text])))
-);
-
-
---
--- Name: TABLE deployment_event_subscription_intents; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.deployment_event_subscription_intents IS 'Event subscriptions a production manifest deploy declares, applied when the deployment serves all production traffic; written only by apid (ADR-20261101030512).';
-
-
---
 -- Name: deployment_first_traffic; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42831,6 +42807,67 @@ CREATE TABLE public.deployment_full_traffic_intervals (
     CONSTRAINT deployment_full_traffic_intervals_check4 CHECK (((last_stage_id IS NULL) = (baseline_id IS NULL))),
     CONSTRAINT deployment_full_traffic_intervals_scope_check CHECK ((scope <> ''::text))
 );
+
+
+--
+-- Name: deployment_direct_handoff_coverage; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.deployment_direct_handoff_coverage AS
+ WITH handoffs AS (
+         SELECT d.app_id,
+            d.id AS target_id,
+            ((f.serving_before #>> '{0,deployment_id}'::text[]))::uuid AS baseline_id,
+            f.recorded_at,
+                CASE
+                    WHEN (d.scope = ANY (ARRAY[''::text, 'default'::text])) THEN 'production'::text
+                    ELSE d.scope
+                END AS scope,
+            date_trunc('minute'::text, f.recorded_at) AS baseline_until,
+            (date_trunc('minute'::text, f.recorded_at) +
+                CASE
+                    WHEN (f.recorded_at = date_trunc('minute'::text, f.recorded_at)) THEN '00:00:00'::interval
+                    ELSE '00:01:00'::interval
+                END) AS target_from
+           FROM (public.deployment_first_traffic f
+             JOIN public.deployments d ON ((d.id = f.deployment_id)))
+          WHERE (f.entered_at_full_traffic AND (jsonb_array_length(f.serving_before) = 1) AND ((f.serving_before #>> '{0,traffic_percent}'::text[]) = '100'::text))
+        )
+ SELECT app_id,
+    target_id,
+    baseline_id,
+    recorded_at,
+    (EXISTS ( SELECT 1
+           FROM public.deployment_full_traffic_intervals b
+          WHERE ((b.app_id = h.app_id) AND (b.scope = h.scope) AND (b.deployment_id = h.baseline_id) AND (b.started_at <= (h.baseline_until - '00:30:00'::interval)) AND ((b.ended_at IS NULL) OR (b.ended_at >= h.baseline_until))))) AS baseline_covered,
+    (EXISTS ( SELECT 1
+           FROM public.deployment_full_traffic_intervals t
+          WHERE ((t.app_id = h.app_id) AND (t.scope = h.scope) AND (t.deployment_id = h.target_id) AND (t.started_at <= h.target_from) AND ((t.ended_at IS NULL) OR (t.ended_at >= (h.target_from + '00:30:00'::interval)))))) AS target_covered
+   FROM handoffs h;
+
+
+--
+-- Name: deployment_event_subscription_intents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_event_subscription_intents (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    declared_subscription_ids uuid[] NOT NULL,
+    status text DEFAULT 'prepared'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_event_subscription_intents_reason_check CHECK ((char_length(reason) <= 64)),
+    CONSTRAINT deployment_event_subscription_intents_status_check CHECK ((status = ANY (ARRAY['prepared'::text, 'activated'::text, 'discarded'::text])))
+);
+
+
+--
+-- Name: TABLE deployment_event_subscription_intents; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_event_subscription_intents IS 'Event subscriptions a production manifest deploy declares, applied when the deployment serves all production traffic; written only by apid (ADR-20261101030512).';
 
 
 --
@@ -89845,6 +89882,13 @@ CREATE INDEX deployment_event_subscription_intents_prepared_idx ON public.deploy
 --
 
 CREATE INDEX deployment_first_traffic_full_handoff_idx ON public.deployment_first_traffic USING btree (recorded_at, deployment_id) WHERE entered_at_full_traffic;
+
+
+--
+-- Name: deployment_full_traffic_coverage_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_full_traffic_coverage_idx ON public.deployment_full_traffic_intervals USING btree (app_id, scope, deployment_id, started_at DESC);
 
 
 --

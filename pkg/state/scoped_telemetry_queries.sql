@@ -49,25 +49,38 @@ SELECT coalesce(sum(requests),0)::bigint AS requests,
 FROM ranked;
 
 -- name: ListRouteTrafficReleases :many
--- First-traffic receipts survive later promotions. For deployments without a
--- receipt, use the creation marker when the mutable timestamps are too recent.
+-- Weighted traffic and project graph receipts both retain the original handoff.
 WITH releases AS (
   SELECT d.id, d.scope, d.revision, d.commit_sha, d.status, d.traffic_percent,
-         coalesce(f.recorded_at,
+         coalesce(least(f.recorded_at, graph.recorded_at),
                   CASE WHEN d.rollout_started_at<sqlc.arg(window_until)::timestamptz THEN d.rollout_started_at END,
                   CASE WHEN d.promoted_at<sqlc.arg(window_until)::timestamptz THEN d.promoted_at END,
                   d.created_at)::timestamptz AS marker_at,
-         (CASE WHEN f.recorded_at IS NOT NULL THEN
+         (CASE WHEN graph.recorded_at IS NOT NULL AND (f.recorded_at IS NULL OR graph.recorded_at < f.recorded_at) THEN 'promoted'
+               WHEN f.recorded_at IS NOT NULL THEN
                  CASE WHEN f.entered_at_full_traffic THEN 'promoted' ELSE 'rollout_started' END
                WHEN d.rollout_started_at<sqlc.arg(window_until)::timestamptz THEN 'rollout_started'
                WHEN d.promoted_at<sqlc.arg(window_until)::timestamptz THEN 'promoted'
                ELSE 'created' END)::text AS marker_kind,
-         (d.id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid)) AS selected
+         (d.id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid)) AS selected,
+         EXISTS (
+           SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
+           WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
+             AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
+         ) AS graph_serving
   FROM deployments d JOIN apps a ON a.id=d.app_id
   LEFT JOIN deployment_first_traffic f ON f.deployment_id=d.id
+  LEFT JOIN project_environments e ON e.project_id=a.project_id AND e.account_id=a.account_id
+    AND e.slug=CASE WHEN sqlc.arg(scope)::text='default' THEN 'production' ELSE sqlc.arg(scope)::text END
+    AND (sqlc.arg(environment_id)::uuid IS NULL OR e.id=sqlc.arg(environment_id)::uuid)
+  LEFT JOIN LATERAL (
+    SELECT min(r.recorded_at) AS recorded_at
+    FROM project_release_activation_receipts r
+    WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
+  ) graph ON true
   WHERE a.id=sqlc.arg(app_id)::uuid AND a.account_id=sqlc.arg(account_id)::uuid AND a.status<>'deleted'
   AND d.deleted_at IS NULL
-  AND (f.deployment_id IS NOT NULL OR d.status IN ('live', 'superseded')
+  AND (f.deployment_id IS NOT NULL OR graph.recorded_at IS NOT NULL OR d.status IN ('live', 'superseded')
        OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
   AND (d.scope=sqlc.arg(scope)::text OR (sqlc.arg(scope)::text='production' AND d.scope='default'))
   AND (d.scope='default' OR EXISTS (
@@ -79,8 +92,8 @@ WITH releases AS (
 )
 SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
 FROM releases
-WHERE selected OR marker_at<sqlc.arg(window_until)::timestamptz OR (status='live' AND traffic_percent>0)
-ORDER BY selected DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
+WHERE selected OR marker_at<sqlc.arg(window_until)::timestamptz OR graph_serving OR (status='live' AND traffic_percent>0)
+ORDER BY selected DESC, graph_serving DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
 LIMIT 51;
 
 -- name: ReadRouteReleaseOverlap :many

@@ -5111,6 +5111,15 @@ type DeploymentDependencyGate struct {
 	Blocker      string
 }
 
+type DeploymentDirectHandoffCoverage struct {
+	AppID           pgtype.UUID
+	TargetID        pgtype.UUID
+	BaselineID      pgtype.UUID
+	RecordedAt      pgtype.Timestamptz
+	BaselineCovered bool
+	TargetCovered   bool
+}
+
 // Event subscriptions a production manifest deploy declares, applied when the deployment serves all production traffic; written only by apid (ADR-20261101030512).
 type DeploymentEventSubscriptionIntent struct {
 	DeploymentID            pgtype.UUID

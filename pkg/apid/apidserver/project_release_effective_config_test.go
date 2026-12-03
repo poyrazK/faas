@@ -11,7 +11,8 @@ import (
 func TestProjectReleaseEffectiveConfigComparison(t *testing.T) {
 	before := map[string]string{"REQUEST_TIMEOUT_MS": "1000", "MODE": "safe", "OLD_KEY": "old", "OPAQUE": "one"}
 	after := map[string]string{"REQUEST_TIMEOUT_MS": "2000", "MODE": "safe", "NEW_KEY": "new", "OPAQUE": "two"}
-	window := &projectReleasePlainConfigWindow{before: before, after: after, changes: api.ComparePlainVariableKeys(before, after)}
+	window := &projectReleasePlainConfigWindow{before: before, after: after, changes: api.ComparePlainVariableKeys(before, after),
+		sealed: state.ProjectEnvironmentSealedPresence{BeforeKnown: true, AfterKnown: true}}
 	identity := api.ProjectReleaseEffectiveConfigDiff{AppSlug: "worker", Coverage: api.ProjectReleaseImpactUnavailable,
 		Keys: []api.ProjectReleaseEffectiveConfigKey{}}
 	old := &state.ConfigRevision{Variables: map[string]string{"MODE": "safe"}}
@@ -45,5 +46,15 @@ func TestProjectReleaseEffectiveConfigComparison(t *testing.T) {
 	}
 	if missing := compareReleaseEffectiveConfig(identity, window, nil, current, nil); missing.Coverage != api.ProjectReleaseImpactUnavailable || len(missing.Keys) != 0 {
 		t.Fatalf("missing app snapshot = %+v", missing)
+	}
+	window.sealed.Before = map[string]bool{"REQUEST_TIMEOUT_MS": true}
+	inherited := compareReleaseEffectiveConfig(identity, window, old, current, nil)
+	if inherited.Coverage != api.ProjectReleaseImpactPartial || inherited.UnknownCount != 1 || inherited.ChangedCount != 3 {
+		t.Fatalf("inherited sealed value at baseline = %+v", inherited)
+	}
+	window.sealed.BeforeKnown = false
+	unknown := compareReleaseEffectiveConfig(identity, window, old, current, nil)
+	if unknown.Coverage != api.ProjectReleaseImpactPartial || unknown.UnknownCount != 4 {
+		t.Fatalf("unrecorded inherited inputs = %+v", unknown)
 	}
 }

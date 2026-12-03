@@ -55,6 +55,14 @@ func (s *server) projectReleaseWorkloadConfig(r *http.Request, acct state.Accoun
 			pins = nil
 		}
 	}
+	if sealedReader, ok := s.store.(state.ProjectEnvironmentSealedPresenceReader); ok && len(pins) != 0 {
+		sealed, err := sealedReader.ProjectEnvironmentSealedPresence(ctx, window.environment, diff.Activation.RecordedAt, through)
+		if err != nil {
+			logCustomerFailure(s.log, "read sealed key presence for effective config comparison", err)
+		} else {
+			window.sealed = sealed
+		}
+	}
 	savedComplete, effectiveComplete, effectiveAvailable := 0, 0, 0
 	for _, app := range apps {
 		identity := api.ProjectReleaseWorkloadConfigDiff{AppID: app.ID, AppSlug: app.Slug,

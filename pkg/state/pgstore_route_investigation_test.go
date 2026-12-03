@@ -10,12 +10,61 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/routehealth"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
+
+func TestPgRouteReleaseMarkersKeepActiveProjectGraph(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, err := store.CreateAccount(ctx, "graph-release-marker@example.com", api.PlanPro)
+	check(err)
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "graph-release-marker"})
+	check(err)
+	env, err := store.ProjectEnvironmentBySlug(ctx, account.ID, project.ID, "production")
+	check(err)
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "graph-release-marker",
+		Status: state.AppActive, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
+	check(err)
+	settings, err := state.WorkloadSettingsFromApp(app)
+	check(err)
+	_, err = store.PutProjectEnvironmentWorkloadSpec(ctx, account.ID, project.ID, env.Slug, app.ID, 0, settings)
+	check(err)
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
+		Scope: env.Slug, ImageDigest: "sha256:graph", TrafficPercentExplicit: true})
+	check(err)
+	check(store.SetDeploymentRootfs(ctx, dep.ID, "/test/rootfs", "test/"+dep.ID, 4096))
+	check(store.MarkDeploymentLiveDark(ctx, dep.ID))
+	_, err = store.PublishProjectReleaseSet(ctx, account.ID, project.ID, env.Slug, 1800,
+		[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: dep.ID}})
+	check(err)
+	events, err := store.ListProjectReleaseActivationEvents(ctx, account.ID, project.ID, env.Slug, cursor.Key{}, 1)
+	check(err)
+	if len(events) != 1 {
+		t.Fatalf("activation = %+v", events)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO deployments (app_id, revision, image_digest, status, traffic_percent, traffic_percent_explicit, rollout_state, created_at)
+		SELECT $1, n, 'sha256:dark', 'live', 0, true, 'complete', $2 FROM generate_series(2, 52) n`, app.ID, events[0].RecordedAt.Add(time.Second))
+	check(err)
+	rows, err := store.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
+		AccountID: mustPgUUID(t, account.ID), AppID: mustPgUUID(t, app.ID), EnvironmentID: mustPgUUID(t, env.ID),
+		Scope: env.Slug, WindowUntil: state.NewPgtypeTime(events[0].RecordedAt.Add(time.Minute)),
+	})
+	check(err)
+	if len(rows) != 51 || rows[0].ID != dep.ID || rows[0].MarkerKind != "promoted" || !rows[0].MarkerAt.Time.Equal(events[0].RecordedAt) {
+		t.Fatalf("first route release among %d results = %+v", len(rows), rows[:min(1, len(rows))])
+	}
+}
 
 func TestPgRouteReleaseMarkersSurviveRepromotion(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)

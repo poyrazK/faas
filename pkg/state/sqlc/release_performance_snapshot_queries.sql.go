@@ -102,41 +102,38 @@ func (q *Queries) InsertAutomaticPromotionSnapshot(ctx context.Context, db DBTX,
 const insertAutomaticReleasePerformanceSnapshot = `-- name: InsertAutomaticReleasePerformanceSnapshot :execrows
 INSERT INTO release_performance_snapshots
     (id, app_id, baseline_deployment_id, target_deployment_id, observed_at, evidence, capture_source, evidence_status)
-SELECT $1::text::uuid, d.app_id, $2::text::uuid, d.id,
-       $3::timestamptz, $4::jsonb, 'automatic_handoff', $5::text
-FROM deployment_first_traffic f
-JOIN deployments d ON d.id = f.deployment_id
-WHERE d.app_id = $6::text::uuid
-  AND d.id = $7::text::uuid
-  AND f.recorded_at = $8::timestamptz
-  AND f.entered_at_full_traffic
-  AND jsonb_array_length(f.serving_before) = 1
-  AND f.serving_before #>> '{0,traffic_percent}' = '100'
-  AND f.serving_before #>> '{0,deployment_id}' = $2::text
+SELECT $1::text::uuid, h.app_id, h.baseline_id, h.target_id,
+       $2::timestamptz, $3::jsonb, 'automatic_handoff', $4::text
+FROM deployment_direct_handoff_coverage h
+WHERE h.app_id = $5::text::uuid
+  AND h.target_id = $6::text::uuid
+  AND h.recorded_at = $7::timestamptz
+  AND h.baseline_id = $8::text::uuid
+  AND h.baseline_covered AND h.target_covered
 ON CONFLICT DO NOTHING
 `
 
 type InsertAutomaticReleasePerformanceSnapshotParams struct {
 	ID             string
-	BaselineID     string
 	ObservedAt     pgtype.Timestamptz
 	Evidence       []byte
 	EvidenceStatus string
 	AppID          string
 	TargetID       string
 	HandoffAt      pgtype.Timestamptz
+	BaselineID     string
 }
 
 func (q *Queries) InsertAutomaticReleasePerformanceSnapshot(ctx context.Context, db DBTX, arg InsertAutomaticReleasePerformanceSnapshotParams) (int64, error) {
 	result, err := db.Exec(ctx, insertAutomaticReleasePerformanceSnapshot,
 		arg.ID,
-		arg.BaselineID,
 		arg.ObservedAt,
 		arg.Evidence,
 		arg.EvidenceStatus,
 		arg.AppID,
 		arg.TargetID,
 		arg.HandoffAt,
+		arg.BaselineID,
 	)
 	if err != nil {
 		return 0, err
@@ -219,21 +216,18 @@ func (q *Queries) InsertReleasePerformanceSnapshot(ctx context.Context, db DBTX,
 }
 
 const listDueReleasePerformanceHandoffs = `-- name: ListDueReleasePerformanceHandoffs :many
-SELECT d.app_id::text AS app_id, f.deployment_id::text AS target_id, f.recorded_at,
-       COALESCE(f.serving_before #>> '{0,deployment_id}', '')::text AS baseline_id
-FROM deployment_first_traffic f
-JOIN deployments d ON d.id = f.deployment_id
-WHERE f.entered_at_full_traffic
-  AND jsonb_array_length(f.serving_before) = 1
-  AND f.serving_before #>> '{0,traffic_percent}' = '100'
-  AND f.recorded_at >= $1::timestamptz
-  AND f.recorded_at <= $2::timestamptz
-  AND (f.recorded_at, f.deployment_id) > ($3::timestamptz, $4::text::uuid)
+SELECT h.app_id::text AS app_id, h.target_id::text AS target_id, h.recorded_at,
+       COALESCE(h.baseline_id::text, '')::text AS baseline_id
+FROM deployment_direct_handoff_coverage h
+WHERE h.baseline_covered AND h.target_covered
+  AND h.recorded_at >= $1::timestamptz
+  AND h.recorded_at <= $2::timestamptz
+  AND (h.recorded_at, h.target_id) > ($3::timestamptz, $4::text::uuid)
   AND NOT EXISTS (
     SELECT 1 FROM release_performance_snapshots s
-    WHERE s.app_id = d.app_id AND s.target_deployment_id = f.deployment_id AND s.capture_source = 'automatic_handoff'
+    WHERE s.app_id = h.app_id AND s.target_deployment_id = h.target_id AND s.capture_source = 'automatic_handoff'
   )
-ORDER BY f.recorded_at, f.deployment_id
+ORDER BY h.recorded_at, h.target_id
 LIMIT $5::int
 `
 
@@ -675,6 +669,30 @@ func (q *Queries) ReadAutomaticReleasePerformanceSnapshot(ctx context.Context, d
 	row := db.QueryRow(ctx, readAutomaticReleasePerformanceSnapshot, arg.AppID, arg.TargetID)
 	var i ReadAutomaticReleasePerformanceSnapshotRow
 	err := row.Scan(&i.ID, &i.EvidenceStatus, &i.HandoffAt)
+	return i, err
+}
+
+const readDirectReleaseHandoffCoverage = `-- name: ReadDirectReleaseHandoffCoverage :one
+SELECT coalesce(baseline_covered, false)::boolean AS baseline_covered,
+       coalesce(target_covered, false)::boolean AS target_covered
+FROM deployment_direct_handoff_coverage
+WHERE app_id = $1::text::uuid AND target_id = $2::text::uuid
+`
+
+type ReadDirectReleaseHandoffCoverageParams struct {
+	AppID    string
+	TargetID string
+}
+
+type ReadDirectReleaseHandoffCoverageRow struct {
+	BaselineCovered bool
+	TargetCovered   bool
+}
+
+func (q *Queries) ReadDirectReleaseHandoffCoverage(ctx context.Context, db DBTX, arg ReadDirectReleaseHandoffCoverageParams) (ReadDirectReleaseHandoffCoverageRow, error) {
+	row := db.QueryRow(ctx, readDirectReleaseHandoffCoverage, arg.AppID, arg.TargetID)
+	var i ReadDirectReleaseHandoffCoverageRow
+	err := row.Scan(&i.BaselineCovered, &i.TargetCovered)
 	return i, err
 }
 

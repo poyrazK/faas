@@ -14,34 +14,48 @@ import (
 const listRouteTrafficReleases = `-- name: ListRouteTrafficReleases :many
 WITH releases AS (
   SELECT d.id, d.scope, d.revision, d.commit_sha, d.status, d.traffic_percent,
-         coalesce(f.recorded_at,
+         coalesce(least(f.recorded_at, graph.recorded_at),
                   CASE WHEN d.rollout_started_at<$1::timestamptz THEN d.rollout_started_at END,
                   CASE WHEN d.promoted_at<$1::timestamptz THEN d.promoted_at END,
                   d.created_at)::timestamptz AS marker_at,
-         (CASE WHEN f.recorded_at IS NOT NULL THEN
+         (CASE WHEN graph.recorded_at IS NOT NULL AND (f.recorded_at IS NULL OR graph.recorded_at < f.recorded_at) THEN 'promoted'
+               WHEN f.recorded_at IS NOT NULL THEN
                  CASE WHEN f.entered_at_full_traffic THEN 'promoted' ELSE 'rollout_started' END
                WHEN d.rollout_started_at<$1::timestamptz THEN 'rollout_started'
                WHEN d.promoted_at<$1::timestamptz THEN 'promoted'
                ELSE 'created' END)::text AS marker_kind,
-         (d.id IN ($2::uuid, $3::uuid)) AS selected
+         (d.id IN ($2::uuid, $3::uuid)) AS selected,
+         EXISTS (
+           SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
+           WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
+             AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
+         ) AS graph_serving
   FROM deployments d JOIN apps a ON a.id=d.app_id
   LEFT JOIN deployment_first_traffic f ON f.deployment_id=d.id
-  WHERE a.id=$4::uuid AND a.account_id=$5::uuid AND a.status<>'deleted'
+  LEFT JOIN project_environments e ON e.project_id=a.project_id AND e.account_id=a.account_id
+    AND e.slug=CASE WHEN $4::text='default' THEN 'production' ELSE $4::text END
+    AND ($5::uuid IS NULL OR e.id=$5::uuid)
+  LEFT JOIN LATERAL (
+    SELECT min(r.recorded_at) AS recorded_at
+    FROM project_release_activation_receipts r
+    WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
+  ) graph ON true
+  WHERE a.id=$6::uuid AND a.account_id=$7::uuid AND a.status<>'deleted'
   AND d.deleted_at IS NULL
-  AND (f.deployment_id IS NOT NULL OR d.status IN ('live', 'superseded')
+  AND (f.deployment_id IS NOT NULL OR graph.recorded_at IS NOT NULL OR d.status IN ('live', 'superseded')
        OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
-  AND (d.scope=$6::text OR ($6::text='production' AND d.scope='default'))
+  AND (d.scope=$4::text OR ($4::text='production' AND d.scope='default'))
   AND (d.scope='default' OR EXISTS (
     SELECT 1 FROM project_environment_workload_deployment_specs ds
     JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
     WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-    AND spec.environment_id=$7::uuid
+    AND spec.environment_id=$5::uuid
   ))
 )
 SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
 FROM releases
-WHERE selected OR marker_at<$1::timestamptz OR (status='live' AND traffic_percent>0)
-ORDER BY selected DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
+WHERE selected OR marker_at<$1::timestamptz OR graph_serving OR (status='live' AND traffic_percent>0)
+ORDER BY selected DESC, graph_serving DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
 LIMIT 51
 `
 
@@ -49,10 +63,10 @@ type ListRouteTrafficReleasesParams struct {
 	WindowUntil   pgtype.Timestamptz
 	BaselineID    pgtype.UUID
 	CandidateID   pgtype.UUID
-	AppID         pgtype.UUID
-	AccountID     pgtype.UUID
 	Scope         string
 	EnvironmentID pgtype.UUID
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
 }
 
 type ListRouteTrafficReleasesRow struct {
@@ -66,17 +80,16 @@ type ListRouteTrafficReleasesRow struct {
 	MarkerKind     string
 }
 
-// First-traffic receipts survive later promotions. For deployments without a
-// receipt, use the creation marker when the mutable timestamps are too recent.
+// Weighted traffic and project graph receipts both retain the original handoff.
 func (q *Queries) ListRouteTrafficReleases(ctx context.Context, db DBTX, arg ListRouteTrafficReleasesParams) ([]ListRouteTrafficReleasesRow, error) {
 	rows, err := db.Query(ctx, listRouteTrafficReleases,
 		arg.WindowUntil,
 		arg.BaselineID,
 		arg.CandidateID,
-		arg.AppID,
-		arg.AccountID,
 		arg.Scope,
 		arg.EnvironmentID,
+		arg.AppID,
+		arg.AccountID,
 	)
 	if err != nil {
 		return nil, err

@@ -15,11 +15,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-type scopedRoutesTestStore struct{ *state.MemStore }
+type scopedRoutesTestStore struct {
+	*state.MemStore // teststorecheck:allow exposes the optional scoped observed-routes reader
+}
 
 type routeComparisonHTTPStore struct {
-	*state.MemStore
-	previousUntil time.Time
+	*state.MemStore // teststorecheck:allow exposes the optional route comparison and telemetry readers
+	previousUntil   time.Time
 }
 
 func (s routeComparisonHTTPStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {

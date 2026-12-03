@@ -55,7 +55,7 @@ func (s *server) loadProjectReleaseConfigEvidence(r *http.Request, acct state.Ac
 		if beforeErr == nil && afterErr == nil {
 			net.Coverage = api.ProjectReleaseImpactComplete
 			net.Changes = api.ComparePlainVariableKeys(before, after)
-			window = &projectReleasePlainConfigWindow{before: before, after: after, changes: net.Changes}
+			window = &projectReleasePlainConfigWindow{before: before, after: after, changes: net.Changes, environment: env}
 		}
 	}
 	if page == nil {

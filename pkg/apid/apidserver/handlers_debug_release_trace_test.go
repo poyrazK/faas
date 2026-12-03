@@ -11,8 +11,8 @@ import (
 )
 
 type releaseTraceSampleStore struct {
-	state.Store
-	calls []sqlc.ListReleaseCompareTraceSamplesParams
+	state.Store // teststorecheck:allow exposes the optional release trace reader used by the handler
+	calls       []sqlc.ListReleaseCompareTraceSamplesParams
 }
 
 func (s *releaseTraceSampleStore) ListReleaseCompareTraceSamples(_ context.Context, arg sqlc.ListReleaseCompareTraceSamplesParams) ([]sqlc.ListReleaseCompareTraceSamplesRow, error) {

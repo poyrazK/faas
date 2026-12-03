@@ -19,13 +19,13 @@ import (
 // MemStore retains rule set versions. The mutation ledger used by this
 // endpoint is a PostgreSQL capability.
 type projectGatewayLedgerFixture struct {
-	*state.MemStore
-	edits         []state.EdgeRuleChange
-	last          state.ProjectReleaseGatewayEditQuery
-	prunedVersion int
-	gateways      []state.ServingGatewayControlPlaneState
-	gatewayReads  int
-	coverage      api.ProjectReleaseImpactEvidence
+	*state.MemStore // teststorecheck:allow exposes optional release history and gateway evidence readers
+	edits           []state.EdgeRuleChange
+	last            state.ProjectReleaseGatewayEditQuery
+	prunedVersion   int
+	gateways        []state.ServingGatewayControlPlaneState
+	gatewayReads    int
+	coverage        api.ProjectReleaseImpactEvidence
 }
 
 func (f *projectGatewayLedgerFixture) ListProjectReleaseGatewayEdits(_ context.Context, q state.ProjectReleaseGatewayEditQuery) (state.ProjectReleaseGatewayEditHistory, error) {

@@ -188,5 +188,14 @@ func (s *server) releasePerformanceCaptureStatus(ctx context.Context, app state.
 		return nil, err
 	}
 	capture := debugcompare.AutomaticCaptureTiming(handoff, time.Now().UTC(), days)
+	if capture.Status == api.ReleasePerformanceCaptureWaiting || capture.Status == api.ReleasePerformanceCapturePending {
+		coverage, err := automatic.ReadDirectReleaseHandoffCoverage(ctx, app.ID, targetID)
+		if err != nil {
+			return nil, err
+		}
+		if !coverage.BaselineCovered || !coverage.TargetCovered {
+			capture.Status = api.ReleasePerformanceCaptureUnavailable
+		}
+	}
 	return &capture, nil
 }

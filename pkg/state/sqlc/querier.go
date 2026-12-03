@@ -4926,8 +4926,7 @@ type Querier interface {
 	ListRouteProbeTargets(ctx context.Context, db DBTX, batchLimit int32) ([]ListRouteProbeTargetsRow, error)
 	ListRouteRegressionRollbackEvidence(ctx context.Context, db DBTX, arg ListRouteRegressionRollbackEvidenceParams) ([]ListRouteRegressionRollbackEvidenceRow, error)
 	ListRouteSplitsForApp(ctx context.Context, db DBTX, arg ListRouteSplitsForAppParams) ([]RouteSplit, error)
-	// First-traffic receipts survive later promotions. For deployments without a
-	// receipt, use the creation marker when the mutable timestamps are too recent.
+	// Weighted traffic and project graph receipts both retain the original handoff.
 	ListRouteTrafficReleases(ctx context.Context, db DBTX, arg ListRouteTrafficReleasesParams) ([]ListRouteTrafficReleasesRow, error)
 	// Rules with no webhook whose only channel is this one: deleting it would
 	// leave them no destination (ADR-20261029203000).
@@ -7349,6 +7348,7 @@ type Querier interface {
 	ReadDeploymentTrafficAccount(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (pgtype.UUID, error)
 	ReadDeploymentTrafficOwner(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (ReadDeploymentTrafficOwnerRow, error)
 	ReadDeploymentTrafficScope(ctx context.Context, db DBTX, id pgtype.UUID) (ReadDeploymentTrafficScopeRow, error)
+	ReadDirectReleaseHandoffCoverage(ctx context.Context, db DBTX, arg ReadDirectReleaseHandoffCoverageParams) (ReadDirectReleaseHandoffCoverageRow, error)
 	ReadDomainPlanBudget(ctx context.Context, db DBTX, subject string) ([]ReadDomainPlanBudgetRow, error)
 	ReadDomainPlanBudgetSubject(ctx context.Context, db DBTX, appID string) (string, error)
 	ReadDomainPlanClaim(ctx context.Context, db DBTX, domain string) ([]byte, error)

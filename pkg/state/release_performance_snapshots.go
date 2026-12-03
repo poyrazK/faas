@@ -23,10 +23,20 @@ type ReleasePerformanceHandoff struct {
 	RecordedAt                  time.Time
 }
 
+type ReleasePerformanceHandoffCoverage struct {
+	BaselineCovered, TargetCovered bool
+}
+
 type AutomaticReleasePerformanceSnapshotStore interface {
 	ListDueReleasePerformanceHandoffs(ctx context.Context, since, readyBefore time.Time, after ReleasePerformanceHandoff, limit int32) ([]ReleasePerformanceHandoff, error)
 	SaveAutomaticReleasePerformanceSnapshot(context.Context, ReleasePerformanceHandoff, api.ReleasePerformanceSnapshotSummary, []byte) error
 	ReadAutomaticReleasePerformanceSnapshot(ctx context.Context, appID, targetID string) (api.ReleasePerformanceCaptureStatus, error)
+	ReadDirectReleaseHandoffCoverage(ctx context.Context, appID, targetID string) (ReleasePerformanceHandoffCoverage, error)
+}
+
+func (s *PgStore) ReadDirectReleaseHandoffCoverage(ctx context.Context, appID, targetID string) (ReleasePerformanceHandoffCoverage, error) {
+	row, err := sqlc.New().ReadDirectReleaseHandoffCoverage(ctx, s.pool, sqlc.ReadDirectReleaseHandoffCoverageParams{AppID: appID, TargetID: targetID})
+	return ReleasePerformanceHandoffCoverage(row), routePolicyReadError(err)
 }
 
 func (s *PgStore) ListDueReleasePerformanceHandoffs(ctx context.Context, since, readyBefore time.Time, after ReleasePerformanceHandoff, limit int32) ([]ReleasePerformanceHandoff, error) {

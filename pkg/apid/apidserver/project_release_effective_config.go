@@ -12,6 +12,8 @@ import (
 type projectReleasePlainConfigWindow struct {
 	before, after map[string]string
 	changes       []api.ProjectReleaseEnvironmentConfigChange
+	environment   state.ProjectEnvironment
+	sealed        state.ProjectEnvironmentSealedPresence
 }
 
 type resolvedReleasePlainInput struct {
@@ -56,7 +58,12 @@ func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, w
 		_, sealedBefore := before.Secrets[key]
 		_, sealedAfter := after.Secrets[key]
 		_, ref := refs[key]
-		if sealedBefore || sealedAfter || ref {
+		_, ownBefore := before.Variables[key]
+		_, ownAfter := after.Variables[key]
+		inheritedOpaque := len(refs) == 0 &&
+			(!ownBefore && (!window.sealed.BeforeKnown || window.sealed.Before[key]) ||
+				!ownAfter && (!window.sealed.AfterKnown || window.sealed.After[key]))
+		if sealedBefore || sealedAfter || ref || inheritedOpaque {
 			row.Kind = api.ProjectEffectiveConfigUnknown
 			diff.UnknownCount++
 			diff.Coverage = api.ProjectReleaseImpactPartial

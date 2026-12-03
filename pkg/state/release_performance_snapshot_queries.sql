@@ -41,38 +41,38 @@ SELECT EXISTS (
 );
 
 -- name: ListDueReleasePerformanceHandoffs :many
-SELECT d.app_id::text AS app_id, f.deployment_id::text AS target_id, f.recorded_at,
-       COALESCE(f.serving_before #>> '{0,deployment_id}', '')::text AS baseline_id
-FROM deployment_first_traffic f
-JOIN deployments d ON d.id = f.deployment_id
-WHERE f.entered_at_full_traffic
-  AND jsonb_array_length(f.serving_before) = 1
-  AND f.serving_before #>> '{0,traffic_percent}' = '100'
-  AND f.recorded_at >= sqlc.arg(since)::timestamptz
-  AND f.recorded_at <= sqlc.arg(ready_before)::timestamptz
-  AND (f.recorded_at, f.deployment_id) > (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_id)::text::uuid)
+SELECT h.app_id::text AS app_id, h.target_id::text AS target_id, h.recorded_at,
+       COALESCE(h.baseline_id::text, '')::text AS baseline_id
+FROM deployment_direct_handoff_coverage h
+WHERE h.baseline_covered AND h.target_covered
+  AND h.recorded_at >= sqlc.arg(since)::timestamptz
+  AND h.recorded_at <= sqlc.arg(ready_before)::timestamptz
+  AND (h.recorded_at, h.target_id) > (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_id)::text::uuid)
   AND NOT EXISTS (
     SELECT 1 FROM release_performance_snapshots s
-    WHERE s.app_id = d.app_id AND s.target_deployment_id = f.deployment_id AND s.capture_source = 'automatic_handoff'
+    WHERE s.app_id = h.app_id AND s.target_deployment_id = h.target_id AND s.capture_source = 'automatic_handoff'
   )
-ORDER BY f.recorded_at, f.deployment_id
+ORDER BY h.recorded_at, h.target_id
 LIMIT sqlc.arg(batch_size)::int;
 
 -- name: InsertAutomaticReleasePerformanceSnapshot :execrows
 INSERT INTO release_performance_snapshots
     (id, app_id, baseline_deployment_id, target_deployment_id, observed_at, evidence, capture_source, evidence_status)
-SELECT sqlc.arg(id)::text::uuid, d.app_id, sqlc.arg(baseline_id)::text::uuid, d.id,
+SELECT sqlc.arg(id)::text::uuid, h.app_id, h.baseline_id, h.target_id,
        sqlc.arg(observed_at)::timestamptz, sqlc.arg(evidence)::jsonb, 'automatic_handoff', sqlc.arg(evidence_status)::text
-FROM deployment_first_traffic f
-JOIN deployments d ON d.id = f.deployment_id
-WHERE d.app_id = sqlc.arg(app_id)::text::uuid
-  AND d.id = sqlc.arg(target_id)::text::uuid
-  AND f.recorded_at = sqlc.arg(handoff_at)::timestamptz
-  AND f.entered_at_full_traffic
-  AND jsonb_array_length(f.serving_before) = 1
-  AND f.serving_before #>> '{0,traffic_percent}' = '100'
-  AND f.serving_before #>> '{0,deployment_id}' = sqlc.arg(baseline_id)::text
+FROM deployment_direct_handoff_coverage h
+WHERE h.app_id = sqlc.arg(app_id)::text::uuid
+  AND h.target_id = sqlc.arg(target_id)::text::uuid
+  AND h.recorded_at = sqlc.arg(handoff_at)::timestamptz
+  AND h.baseline_id = sqlc.arg(baseline_id)::text::uuid
+  AND h.baseline_covered AND h.target_covered
 ON CONFLICT DO NOTHING;
+
+-- name: ReadDirectReleaseHandoffCoverage :one
+SELECT coalesce(baseline_covered, false)::boolean AS baseline_covered,
+       coalesce(target_covered, false)::boolean AS target_covered
+FROM deployment_direct_handoff_coverage
+WHERE app_id = sqlc.arg(app_id)::text::uuid AND target_id = sqlc.arg(target_id)::text::uuid;
 
 -- name: ReadAutomaticReleasePerformanceSnapshot :one
 SELECT id::text AS id, evidence_status,
