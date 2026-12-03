@@ -226,7 +226,7 @@ var catalog = map[string]Render{
 		Title: "Function handler not found",
 		Hint:  "this app is a function, and its source has no handler file",
 		Why:   "a function app runs a handler file its runtime calls for each request (handler.js for Node, handler.py for Python); the build looked for it at the path in the detail and found no file there. A repository that starts its own HTTP server, or has a Dockerfile, is a web app rather than a function",
-		Fix:   "• if the source runs its own server or has a Dockerfile, deploy it as a new web app: choose Web app or API when creating it in the dashboard, or run `gregale deploy --app --name <new-slug>`\n• otherwise add the handler file at that path, or name yours with `--handler`",
+		Fix:   "• if the source runs its own server or has a Dockerfile, deploy it as a new web app: choose Web app or API when creating it in the dashboard, or run `gregale deploy --app --name <new-slug>`\n• otherwise add the handler file at that path, or name yours with `--handler` as a path from the source root, such as `--handler api/index.js` (a .js or .mjs file for Node, .py for Python); a value like handler.handler keeps the default file",
 	},
 	api.CodeExecutionModeConflict: {
 		Title: "Execution mode conflict",

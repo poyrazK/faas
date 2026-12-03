@@ -980,14 +980,25 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	}
 	source := filepath.Join(filepath.Dir(target), sourceName)
 	if source == target {
+		// Python's handler.py is both the source and the manifest path, so
+		// the stat above already found no customer file there.
+		if customerHandlerFile(target) {
+			return api.ErrFunctionHandlerNotFound(target)
+		}
 		return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 	}
 	if _, sourceInfo, err := lstatStaging(staging, source); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if customerHandlerFile(source) {
+				return api.ErrFunctionHandlerNotFound(source)
+			}
 			return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 		}
 		return fmt.Errorf("rootfs: stat function source %q: %w", source, err)
 	} else if sourceInfo.IsDir() {
+		if customerHandlerFile(source) {
+			return api.ErrFunctionHandlerNotFound(source)
+		}
 		return fmt.Errorf("rootfs: function source %q is a directory", source)
 	}
 	if clean == "/app/handler" {

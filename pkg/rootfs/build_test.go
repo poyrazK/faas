@@ -867,30 +867,49 @@ func TestNormalizeFunctionHandlerFrom_MissingGoServerIsNotCustomerCaused(t *test
 	}
 }
 
-// The legacy NormalizeFunctionHandler path reports a directory at a Node or
-// Python handler path with the same typed problem, and a Go one untyped.
-func TestNormalizeFunctionHandler_DirectoryAtHandlerPath(t *testing.T) {
+// The legacy NormalizeFunctionHandler path reports a missing Node or Python
+// handler file, or a directory where it should be, with the same typed
+// problem as NormalizeFunctionHandlerFrom; a Go build-output miss stays
+// untyped.
+func TestNormalizeFunctionHandler_MissingHandlerIsTypedProblem(t *testing.T) {
 	cases := []struct {
+		name      string
 		path      string
+		dir       string // created under staging; "" leaves /app empty
 		wantTyped bool
+		wantIn    string
 	}{
-		{path: "/app/node22.js", wantTyped: true},
-		{path: "/app/handler.py", wantTyped: true},
-		{path: "/app/handler", wantTyped: false},
+		{name: "node missing", path: "/app/node22.js", wantTyped: true, wantIn: "/app/handler.js"},
+		{name: "python missing", path: "/app/handler.py", wantTyped: true, wantIn: "/app/handler.py"},
+		{name: "go missing", path: "/app/handler", wantTyped: false},
+		{name: "node target is a directory", path: "/app/node22.js", dir: "/app/node22.js", wantTyped: true, wantIn: "/app/node22.js"},
+		{name: "node source is a directory", path: "/app/node22.js", dir: "/app/handler.js", wantTyped: true, wantIn: "/app/handler.js"},
+		{name: "python is a directory", path: "/app/handler.py", dir: "/app/handler.py", wantTyped: true, wantIn: "/app/handler.py"},
+		{name: "go target is a directory", path: "/app/handler", dir: "/app/handler", wantTyped: false},
+		{name: "go source is a directory", path: "/app/handler", dir: "/app/server", wantTyped: false},
 	}
 	for _, tc := range cases {
-		t.Run(tc.path, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			staging := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(staging, filepath.FromSlash(tc.path)), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(staging, "app"), 0o755); err != nil {
 				t.Fatal(err)
+			}
+			if tc.dir != "" {
+				if err := os.MkdirAll(filepath.Join(staging, filepath.FromSlash(tc.dir)), 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
 			err := NormalizeFunctionHandler(staging, tc.path)
 			if err == nil {
-				t.Fatal("directory at the handler path normalized without error")
+				t.Fatal("normalized without a handler file")
 			}
 			p := api.AsProblem(err)
-			if gotTyped := p != nil && p.Code == api.CodeFunctionHandlerNotFound; gotTyped != tc.wantTyped {
+			gotTyped := p != nil && p.Code == api.CodeFunctionHandlerNotFound
+			if gotTyped != tc.wantTyped {
 				t.Fatalf("err = %v, typed = %v, want typed = %v", err, gotTyped, tc.wantTyped)
+			}
+			if tc.wantTyped && !strings.Contains(p.Detail, tc.wantIn) {
+				t.Fatalf("detail = %q, want it to name %s", p.Detail, tc.wantIn)
 			}
 		})
 	}
