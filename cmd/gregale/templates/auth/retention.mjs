@@ -17,7 +17,7 @@ const auditStatement = `DELETE FROM auth.audit_log_entries WHERE id IN (
 // auth.users decide for themselves (ON DELETE CASCADE or not). Users are
 // deleted one at a time (sql/0030), so one an application table still
 // references is kept and passed over for a day instead of failing the batch.
-const anonymousStatement = 'SELECT * FROM gregale_auth.prune_anonymous_users($1, $2)'
+const anonymousStatement = `SELECT * FROM gregale_auth.prune_anonymous_users($1, $2)`
 
 // The organization audit log (sql/0020) follows the same retention.
 const orgAuditStatement = `DELETE FROM gregale_auth.org_audit_log WHERE id IN (
