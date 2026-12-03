@@ -1,6 +1,10 @@
 import { limits } from './config.mjs'
 import { HTTPError } from './authz.mjs'
 
+// How long a start may take between holding the user's sign-in events and
+// recording the impersonation; a hold a failed start leaves ends by itself.
+const impersonationHoldSeconds = 30
+
 // Impersonation (ADR-1190, AUTH_IMPERSONATION): the app's operator, with an
 // admin key, opens a session as a user to see what they see, for support.
 // GoTrue has no admin "sign in as": the front asks GoTrue for a magic link
@@ -72,6 +76,11 @@ export async function startImpersonation({ pool, admin, goTrueError, siteURL, ke
   // A magic link would confirm an unconfirmed address, so those are refused.
   if (!person?.email || !person.email_confirmed_at) throw new HTTPError(409, 'impersonation_needs_confirmed_email')
   if (person.banned_until && new Date(person.banned_until) > new Date()) throw new HTTPError(409, 'user_banned')
+  // The session's auth.user.signed_in event is queued by /verify, before the
+  // impersonation is recorded; the hold keeps it from being published
+  // unmarked until the record below marks and releases it (sql/0031).
+  await pool.query(`INSERT INTO gregale_auth.impersonation_holds (user_id, until) VALUES ($1, now() + make_interval(secs => $2))
+    ON CONFLICT (user_id) DO UPDATE SET until = EXCLUDED.until`, [user, impersonationHoldSeconds])
   const link = await admin('POST', '/admin/generate_link', { type: 'magiclink', email: person.email })
   if (link.status !== 200) throw goTrueError(link)
   const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
@@ -84,8 +93,10 @@ export async function startImpersonation({ pool, admin, goTrueError, siteURL, ke
       VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5)) RETURNING id, expires_at),
     -- The session's auth.user.signed_in event (sql/0003) names who opened
     -- it, so applications can tell support sessions from the user's own.
-    marked AS (UPDATE gregale_auth.event_outbox SET data = data || jsonb_build_object('impersonated_by', $3::text)
-      WHERE type = 'auth.user.signed_in' AND data->>'session_id' = $2::text)
+    -- It was held (sql/0031), so it is still queued: marked, it goes now.
+    marked AS (UPDATE gregale_auth.event_outbox SET data = data || jsonb_build_object('impersonated_by', $3::text), next_attempt_at = now()
+      WHERE type = 'auth.user.signed_in' AND data->>'session_id' = $2::text AND attempts = 0),
+    released AS (DELETE FROM gregale_auth.impersonation_holds WHERE user_id = $1)
     UPDATE auth.sessions s SET not_after = started.expires_at FROM started WHERE s.id = $2 RETURNING started.id, started.expires_at`,
   [user, session, `admin:${keyId}`, reason, minutes])
   if (!row) throw new HTTPError(503, 'auth_unavailable')

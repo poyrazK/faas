@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"os"
 	"strings"
@@ -149,12 +150,44 @@ func unreleasedStringFlag(fs *flag.FlagSet, name, usage string) *string {
 }
 
 // unreleasedStringFlagContext is unreleasedStringFlag for a caller holding a
-// context.
+// context. Registering never waits on the API: the variable or the cached
+// view registers the flag outright; otherwise the account is asked only when
+// the flag is actually passed, so a command run without it does not wait on
+// a capability read for a feature it does not use.
 func unreleasedStringFlagContext(ctx context.Context, fs *flag.FlagSet, name, usage string) *string {
-	if applicationAuthForAccountContext(ctx) {
+	if applicationAuthOffline() {
 		return fs.String(name, "", usage)
 	}
-	return new(string)
+	value := &unreleasedFlagValue{value: new(string), allowed: func() bool { return applicationAuthForAccountContext(ctx) }}
+	fs.Var(value, name, usage)
+	return value.value
+}
+
+// errUnreleasedFlag is a lazily checked Auth flag the account cannot use;
+// normalizeFlagDiagnostic reports it as the unknown flag it is for them.
+var errUnreleasedFlag = errors.New("unreleased flag")
+
+// unreleasedFlagValue is an Auth flag registered before the account's view
+// is known: setting it asks whether the account may use it. Flag
+// suggestions pass it over, so an account without Auth is not offered it.
+type unreleasedFlagValue struct {
+	value   *string
+	allowed func() bool
+}
+
+func (v *unreleasedFlagValue) String() string {
+	if v == nil || v.value == nil {
+		return ""
+	}
+	return *v.value
+}
+
+func (v *unreleasedFlagValue) Set(given string) error {
+	if !v.allowed() {
+		return errUnreleasedFlag
+	}
+	*v.value = given
+	return nil
 }
 
 // templateAvailable reports whether a template name may be materialized by

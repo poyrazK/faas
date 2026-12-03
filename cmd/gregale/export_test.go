@@ -3376,6 +3376,7 @@ var (
 	AuthNeedsEmailProvider = authNeedsEmailProvider
 	AuthEmailStep          = authEmailStep
 	AuthIssuerMoved        = authIssuerMoved
+	AuthSigningIssuer      = authSigningIssuer
 	WireAuthProject        = wireAuthProject
 	AuthNextSteps          = authNextSteps
 	DefaultAuthAppName     = defaultAuthAppName

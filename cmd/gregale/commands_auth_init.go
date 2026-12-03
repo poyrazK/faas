@@ -419,6 +419,11 @@ func planAuthInit(ctx context.Context, client *api.Client, opts authInitOptions,
 		if opts.database != "" || opts.region != "" {
 			return result, existing, printErr("Auth app exists", fmt.Errorf("%s already exists with its own database, so --database and --region do not apply; drop them, or choose another NAME", opts.name))
 		}
+		// Email settings of an existing app change through auth config,
+		// which init does not run: refuse rather than drop them.
+		if opts.emailProvider != "" {
+			return result, existing, printErr("Auth app exists", fmt.Errorf("%s already exists, so init does not change its email provider; drop the --email flags and run: printf '%%s' \"$API_KEY\" | gregale auth config %s --email-provider %s --email-from %q --email-api-key-stdin", opts.name, opts.name, opts.emailProvider, opts.emailFrom))
+		}
 		code := reuseAuthApp(ctx, app, &result, authSignInReturn(project, opts.siteURL))
 		if code != 0 {
 			return result, existing, code
@@ -476,7 +481,10 @@ func reuseAuthApp(ctx context.Context, app api.AppResponse, result *authInitResu
 	}
 	external, _ := authExternalOrigin(app)
 	result.App = authInitResource{Name: app.Slug, ID: app.ID, Action: "reuse"}
-	result.URL, result.Issuer = external, external+"/auth/v1"
+	result.URL, result.Issuer = external, authSigningIssuer(settings, external+"/auth/v1")
+	if warning := authIssuerMoved(settings, external+"/auth/v1"); warning != "" {
+		PrintWarn(osStderr, "%s", warning)
+	}
 	if !authAllowsRedirect(settings, returnURL) {
 		result.redirectStep = fmt.Sprintf("Allow %s to receive sign-ins: gregale auth config %s --redirect-urls %s", returnURL, app.Slug, strings.Join(append(append([]string{}, settings.RedirectURLs...), returnURL), ","))
 	}
@@ -563,7 +571,9 @@ func planAuthDatabase(ctx context.Context, client *api.Client, opts authInitOpti
 }
 
 // authAppRoom reports why the account cannot deploy one more app (the Auth
-// app is an ordinary deployed app), or nil.
+// app is an ordinary deployed app), or nil. Init creates the app through
+// POST /v1/apps with no organization or project, so apid counts it against
+// the personal quota, which is the count and limit Whoami reports.
 func authAppRoom(account api.AccountResponse) error {
 	limit := account.Limits.DeployedApps
 	if limit > 0 && account.AppCount >= limit {

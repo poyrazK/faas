@@ -19,6 +19,9 @@ LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   candidate uuid;
 BEGIN
+  -- A reference declared DEFERRABLE INITIALLY DEFERRED would otherwise be
+  -- checked at commit, outside the per-user block, and fail the whole run.
+  SET CONSTRAINTS ALL IMMEDIATE;
   FOR candidate IN
     SELECT u.id FROM auth.users u
     WHERE u.is_anonymous AND u.created_at < now() - make_interval(days => days)

@@ -15,7 +15,7 @@ test('role grants, invitation limits and self-service providers against PostgreS
   assert.match(new URL(database).pathname, /^\/grants_auth_[a-z0-9_]+$/, 'a dedicated disposable test database is required')
   const pool = new pg.Pool({ connectionString: database, max: 8 })
   t.after(() => pool.end())
-  await pool.query(`DROP SCHEMA IF EXISTS gregale_auth CASCADE; DROP SCHEMA IF EXISTS auth CASCADE; DROP TABLE IF EXISTS public.prune_test_carts;
+  await pool.query(`DROP SCHEMA IF EXISTS gregale_auth CASCADE; DROP SCHEMA IF EXISTS auth CASCADE; DROP TABLE IF EXISTS public.prune_test_carts, public.prune_test_deferred;
     CREATE SCHEMA auth; CREATE SCHEMA gregale_auth;
     CREATE TABLE auth.users(id uuid PRIMARY KEY,created_at timestamptz NOT NULL DEFAULT now(),email text,email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean NOT NULL DEFAULT false,is_sso_user boolean NOT NULL DEFAULT false,role varchar(255));
     CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid REFERENCES auth.users(id),not_after timestamptz,aal text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),refreshed_at timestamp);
@@ -151,5 +151,28 @@ test('role grants, invitation limits and self-service providers against PostgreS
     assert.deepEqual(left, [held, fresh].sort())
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM gregale_auth.anonymous_prune_kept WHERE user_id = $1', [held])).rows[0].n, 1)
     await pool.query('DROP TABLE public.prune_test_carts')
+  })
+
+  await t.test('a reference checked at commit keeps its user without failing the run (sql/0030)', async () => {
+    const [late, idle] = [randomUUID(), randomUUID()]
+    await pool.query(`INSERT INTO auth.users(id, is_anonymous, created_at) VALUES ($1, true, now() - interval '50 days'), ($2, true, now() - interval '45 days')`, [late, idle])
+    await pool.query('CREATE TABLE public.prune_test_deferred(user_id uuid REFERENCES auth.users(id) DEFERRABLE INITIALLY DEFERRED)')
+    await pool.query('INSERT INTO public.prune_test_deferred VALUES ($1)', [late])
+    const pruned = (await pool.query('SELECT * FROM gregale_auth.prune_anonymous_users($1, $2)', [30, 100])).rows.map(row => row.prune_anonymous_users)
+    assert.ok(pruned.includes(idle) && !pruned.includes(late), JSON.stringify(pruned))
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM auth.users WHERE id = $1', [late])).rows[0].n, 1)
+    await pool.query('DROP TABLE public.prune_test_deferred')
+  })
+
+  await t.test('an impersonation start holds the user\'s sign-in event until it is marked (sql/0031)', async () => {
+    const someone = randomUUID(), other = randomUUID()
+    const queued = async (id) => (await pool.query(`SELECT next_attempt_at > now() + interval '10 seconds' AS held FROM gregale_auth.event_outbox
+      WHERE type = 'auth.user.signed_in' AND user_id = $1`, [id])).rows[0]?.held
+    await pool.query(`INSERT INTO gregale_auth.impersonation_holds (user_id, until) VALUES ($1, now() + interval '30 seconds')`, [someone])
+    await pool.query(`INSERT INTO gregale_auth.event_outbox (type, user_id) VALUES ('auth.user.signed_in', $1), ('auth.user.signed_in', $2)`, [someone, other])
+    assert.equal(await queued(someone), true, 'held')
+    assert.equal(await queued(other), false, 'another user is not held')
+    await pool.query(`DELETE FROM gregale_auth.event_outbox WHERE user_id = ANY($1)`, [[someone, other]])
+    await pool.query('DELETE FROM gregale_auth.impersonation_holds WHERE user_id = $1', [someone])
   })
 })

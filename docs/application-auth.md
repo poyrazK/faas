@@ -1539,7 +1539,10 @@ checks `workflow:start` on `org/<org id>/workflow/<name>` and publishes an
 and `data.input`. Subscribe your workflow to that event type from the Auth
 app's source (`app.<auth app id>`). Only the Auth app can publish from that
 source, so a subscriber can trust the permission check behind it. Repeating a start with the same
-`idempotency_key` returns the original receipt.
+`idempotency_key` in the same organization returns the original receipt; the same key in another
+organization starts a run there. Auth apps deployed before keys were scoped to an organization
+used a different key, so a start retried across the redeploy that brings this change starts a
+second run: let in-flight starts finish before redeploying.
 
 ## Lifecycle events
 
