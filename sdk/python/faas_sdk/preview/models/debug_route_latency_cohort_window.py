@@ -17,7 +17,7 @@ class DebugRouteLatencyCohortWindow:
 
     request_count: int
     p95_ms: int | Unset = UNSET
-    """ Count-weighted p95. Present when the group contains at least 100 observed requests in this window. """
+    """Count-weighted p95. Present when the group contains at least 100 observed requests in this window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

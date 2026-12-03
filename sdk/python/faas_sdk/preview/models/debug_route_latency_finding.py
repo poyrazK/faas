@@ -14,9 +14,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.debug_route_latency_sample import DebugRouteLatencySample
-    from ..models.debug_route_latency_startup_breakdown import (
-        DebugRouteLatencyStartupBreakdown,
-    )
+    from ..models.debug_route_latency_startup_breakdown import DebugRouteLatencyStartupBreakdown
     from ..models.debug_route_latency_window import DebugRouteLatencyWindow
     from ..models.debug_route_selector import DebugRouteSelector
 
@@ -29,14 +27,22 @@ class DebugRouteLatencyFinding:
     """The baseline and current latency observations for one route."""
 
     route: DebugRouteSelector
+    """An HTTP method and exact normalized telemetry path."""
     baseline_basis: DebugRouteLatencyFindingBaselineBasis
     baseline: DebugRouteLatencyWindow
+    """Count-weighted latency for a route on one release and window."""
     current: DebugRouteLatencyWindow
+    """Count-weighted latency for a route on one release and window."""
     sample: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     faster_sample: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     baseline_sample: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     cold_start_sample: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     startup_breakdown: DebugRouteLatencyStartupBreakdown | Unset = UNSET
+    """Baseline and current latency grouped by startup type."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -94,9 +100,7 @@ class DebugRouteLatencyFinding:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.debug_route_latency_sample import DebugRouteLatencySample
-        from ..models.debug_route_latency_startup_breakdown import (
-            DebugRouteLatencyStartupBreakdown,
-        )
+        from ..models.debug_route_latency_startup_breakdown import DebugRouteLatencyStartupBreakdown
         from ..models.debug_route_latency_window import DebugRouteLatencyWindow
         from ..models.debug_route_selector import DebugRouteSelector
 

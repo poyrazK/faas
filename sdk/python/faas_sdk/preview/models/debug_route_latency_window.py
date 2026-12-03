@@ -20,7 +20,7 @@ class DebugRouteLatencyWindow:
     deployment_id: UUID
     request_count: int
     p95_ms: int
-    """ Weighted p95 in milliseconds. A zero request count indicates an empty window. """
+    """Weighted p95 in milliseconds. A zero request count indicates an empty window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

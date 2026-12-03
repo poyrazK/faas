@@ -23,7 +23,9 @@ class DebugRouteLatencyStartupSamples:
     """
 
     warm: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     cold_start: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -8,9 +8,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.debug_route_discovery import DebugRouteDiscovery
-from ...models.debug_route_startup_group import (
-    DebugRouteStartupGroup,
-)
+from ...models.debug_route_startup_group import DebugRouteStartupGroup
 from ...models.get_app_debug_route_discovery_method import (
     GetAppDebugRouteDiscoveryMethod,
 )

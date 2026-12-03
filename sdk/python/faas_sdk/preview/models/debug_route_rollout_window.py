@@ -22,7 +22,7 @@ class DebugRouteRolloutWindow:
     request_count: int
     server_errors: int
     deployment_id: UUID | Unset = UNSET
-    """ Release associated with the observed route window when known. """
+    """Release associated with the observed route window when known."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

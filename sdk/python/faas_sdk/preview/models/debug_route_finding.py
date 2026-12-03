@@ -6,10 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.debug_route_finding_reason import (
-    DebugRouteFindingReason,
-    check_debug_route_finding_reason,
-)
+from ..models.debug_route_finding_reason import DebugRouteFindingReason, check_debug_route_finding_reason
 
 if TYPE_CHECKING:
     from ..models.debug_route_selector import DebugRouteSelector
@@ -23,6 +20,7 @@ class DebugRouteFinding:
     """Observed route failures and their confidence classification."""
 
     route: DebugRouteSelector
+    """An HTTP method and exact normalized telemetry path."""
     request_count: int
     server_errors: int
     reason: DebugRouteFindingReason

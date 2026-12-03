@@ -8,14 +8,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.debug_route_discovery_coverage import (
-    DebugRouteDiscoveryCoverage,
-    check_debug_route_discovery_coverage,
-)
-from ..models.debug_route_startup_group import (
-    DebugRouteStartupGroup,
-    check_debug_route_startup_group,
-)
+from ..models.debug_route_discovery_coverage import DebugRouteDiscoveryCoverage, check_debug_route_discovery_coverage
+from ..models.debug_route_startup_group import DebugRouteStartupGroup, check_debug_route_startup_group
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -37,17 +31,18 @@ class DebugRouteDiscovery:
     serving_deployment_ids: list[UUID]
     coverage: DebugRouteDiscoveryCoverage
     attribution_incomplete: bool
-    """ Some observed request traffic lacks an exact route label. """
+    """Some observed request traffic lacks an exact route label."""
     findings: list[DebugRouteFinding]
     truncated: bool
-    """ More routes had findings than fit in this response. """
+    """More routes had findings than fit in this response."""
     project_id: UUID | Unset = UNSET
     environment_id: UUID | Unset = UNSET
     reason: str | Unset = UNSET
-    """ Stable explanation when coverage or attributed traffic is unavailable. """
+    """Stable explanation when coverage or attributed traffic is unavailable."""
     latency: DebugRouteLatencyFinding | Unset = UNSET
+    """The baseline and current latency observations for one route."""
     startup_group: DebugRouteStartupGroup | Unset = UNSET
-    """ Startup group selected for ranking routes by latency regression. """
+    """Startup group selected for latency samples and route ranking."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

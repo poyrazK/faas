@@ -18,7 +18,9 @@ class DebugRouteLatencyStartupBreakdown:
     """Baseline and current latency grouped by startup type."""
 
     warm: DebugRouteLatencyCohort
+    """The baseline and current measurements for one startup group."""
     cold_start: DebugRouteLatencyCohort
+    """The baseline and current measurements for one startup group."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

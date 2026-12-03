@@ -12,20 +12,13 @@ from ..models.debug_route_recovery_evidence_coverage import (
     DebugRouteRecoveryEvidenceCoverage,
     check_debug_route_recovery_evidence_coverage,
 )
-from ..models.debug_route_startup_group import (
-    DebugRouteStartupGroup,
-    check_debug_route_startup_group,
-)
+from ..models.debug_route_startup_group import DebugRouteStartupGroup, check_debug_route_startup_group
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.debug_route_latency_sample import DebugRouteLatencySample
-    from ..models.debug_route_latency_startup_samples import (
-        DebugRouteLatencyStartupSamples,
-    )
-    from ..models.debug_route_latency_startup_window import (
-        DebugRouteLatencyStartupWindow,
-    )
+    from ..models.debug_route_latency_startup_samples import DebugRouteLatencyStartupSamples
+    from ..models.debug_route_latency_startup_window import DebugRouteLatencyStartupWindow
     from ..models.debug_route_latency_window import DebugRouteLatencyWindow
     from ..models.debug_route_recovery_example import DebugRouteRecoveryExample
     from ..models.debug_route_rollout_comparison import DebugRouteRolloutComparison
@@ -43,6 +36,7 @@ class DebugRouteRecoveryEvidence:
     app_id: UUID
     scope: str
     route: DebugRouteSelector
+    """An HTTP method and exact normalized telemetry path."""
     window_start: datetime.datetime
     window_end: datetime.datetime
     serving_deployment_ids: list[UUID]
@@ -52,21 +46,27 @@ class DebugRouteRecoveryEvidence:
     project_id: UUID | Unset = UNSET
     environment_id: UUID | Unset = UNSET
     reason: str | Unset = UNSET
-    """ Stable explanation when coverage is unavailable. """
+    """Stable explanation when coverage is unavailable."""
     example: DebugRouteRecoveryExample | Unset = UNSET
+    """A retained 5xx request record from the route window."""
     failure_samples: list[DebugRouteRecoveryExample] | Unset = UNSET
     rollout_comparison: DebugRouteRolloutComparison | Unset = UNSET
-    """ Recorded rollout boundaries and available route telemetry for the adjacent full windows. """
+    """Recorded rollout boundaries and available route telemetry for the adjacent full windows."""
     successful_sample: DebugRouteSuccessfulSample | Unset = UNSET
+    """A retained 2xx request paired with a 5xx from the same release."""
     latency: DebugRouteLatencyWindow | Unset = UNSET
+    """Count-weighted latency for a route on one release and window."""
     latency_sample: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     startup_breakdown: DebugRouteLatencyStartupWindow | Unset = UNSET
+    """Warm and cold-start latency measurements in one window."""
     startup_samples: DebugRouteLatencyStartupSamples | Unset = UNSET
-    """ Individual retained requests at or above their startup group's p95 in the observed window. An empty object
-    means no eligible individual requests were retained. """
+    """Individual retained requests at or above their startup group's p95 in the observed window. An empty object
+    means no eligible individual requests were retained."""
     startup_group: DebugRouteStartupGroup | Unset = UNSET
-    """ Startup group selected for latency samples and route ranking. """
+    """Startup group selected for latency samples and route ranking."""
     startup_comparison_sample: DebugRouteLatencySample | Unset = UNSET
+    """One retained request with its deployment and measured latency."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -191,12 +191,8 @@ class DebugRouteRecoveryEvidence:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.debug_route_latency_sample import DebugRouteLatencySample
-        from ..models.debug_route_latency_startup_samples import (
-            DebugRouteLatencyStartupSamples,
-        )
-        from ..models.debug_route_latency_startup_window import (
-            DebugRouteLatencyStartupWindow,
-        )
+        from ..models.debug_route_latency_startup_samples import DebugRouteLatencyStartupSamples
+        from ..models.debug_route_latency_startup_window import DebugRouteLatencyStartupWindow
         from ..models.debug_route_latency_window import DebugRouteLatencyWindow
         from ..models.debug_route_recovery_example import DebugRouteRecoveryExample
         from ..models.debug_route_rollout_comparison import DebugRouteRolloutComparison

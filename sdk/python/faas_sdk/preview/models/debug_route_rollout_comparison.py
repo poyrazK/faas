@@ -22,12 +22,14 @@ class DebugRouteRolloutComparison:
     """Recorded rollout boundaries and available route telemetry for the adjacent full windows."""
 
     reason: str | Unset = UNSET
-    """ Stable reason a comparison window is unavailable. """
+    """Stable reason a comparison window is unavailable."""
     started_at: datetime.datetime | Unset = UNSET
     completed_at: datetime.datetime | Unset = UNSET
     deployment_id: UUID | Unset = UNSET
     before: DebugRouteRolloutWindow | Unset = UNSET
+    """Observed route request and 5xx counts on one side of a rollout."""
     after: DebugRouteRolloutWindow | Unset = UNSET
+    """Observed route request and 5xx counts on one side of a rollout."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

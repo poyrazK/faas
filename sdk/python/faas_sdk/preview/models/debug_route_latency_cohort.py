@@ -18,7 +18,9 @@ class DebugRouteLatencyCohort:
     """The baseline and current measurements for one startup group."""
 
     baseline: DebugRouteLatencyCohortWindow
+    """Request count and available p95 for one startup group and window."""
     current: DebugRouteLatencyCohortWindow
+    """Request count and available p95 for one startup group and window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,9 +41,7 @@ class DebugRouteLatencyCohort:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.debug_route_latency_cohort_window import (
-            DebugRouteLatencyCohortWindow,
-        )
+        from ..models.debug_route_latency_cohort_window import DebugRouteLatencyCohortWindow
 
         d = dict(src_dict)
         baseline = DebugRouteLatencyCohortWindow.from_dict(d.pop("baseline"))
