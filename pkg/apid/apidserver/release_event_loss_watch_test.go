@@ -183,10 +183,16 @@ func TestReleaseEventLossWatchPostgresHTTP(t *testing.T) {
 	checkNotice(1)
 }
 
+// ADR-20261129192000 applies the production subscription set at cutover.
 func TestReleaseEventSubscriptionQuotaAtPromotion(t *testing.T) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
 	ctx, acct, store := t.Context(), *e.Acct(), (*e.Store()).(*state.PgStore)
-	appID := apidserver.MustSeedApp(t, e, "release-event-quota")
+	app, err := store.CreateApp(ctx, state.App{
+		ID: uuid.NewString(), AccountID: acct.ID, Slug: "release-event-quota", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	config := &state.DeploymentEventSubscriptionConfig{}
 	for i := range api.MustLimitsFor(api.PlanHobby).EventSubscriptionsPerApp + 1 {
 		config.Subscriptions = append(config.Subscriptions, api.EventSubscriptionSpec{
@@ -194,7 +200,7 @@ func TestReleaseEventSubscriptionQuotaAtPromotion(t *testing.T) {
 		})
 	}
 	candidate, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, config), state.Deployment{
-		AppID: appID, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
+		AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
 		TrafficPercent: 0, TrafficPercentExplicit: true,
 	})
 	if err != nil {
