@@ -32,34 +32,34 @@ class ReleaseDiff:
 
     app: str
     to: ReleaseDiffSide
-    """ One of the two compared releases. """
+    """One of the two compared releases."""
     summary: str
-    """ One line, such as "new code, 2 config keys, 5 packages". """
+    """One line, such as "new code, 2 config keys, 5 packages"."""
     code: ReleaseDiffCode
-    """ How the releases' source and image differ. """
+    """How the releases' source and image differ."""
     config: ReleaseDiffConfig
-    """ How the effective startup configuration differs by key, or how the retained app configuration revisions
-    differ. """
+    """How the effective startup configuration differs by key, or how the retained app configuration revisions
+    differ."""
     dependencies: ReleaseDiffDependencies
-    """ How the builds' SBOM packages differ. Each list holds at most 100 entries. """
+    """How the builds' SBOM packages differ. Each list holds at most 100 entries."""
     runtime: list[ReleaseDiffField]
     database: ReleaseDiffDatabase
-    """ The releases' command comparison and outcome evidence for the commands that normally run database
-    migrations. """
+    """The releases' command comparison and outcome evidence for the commands that normally run database
+    migrations."""
     from_: ReleaseDiffSide | Unset = UNSET
-    """ One of the two compared releases. """
+    """One of the two compared releases."""
     baseline: ReleaseDiffBaseline | Unset = UNSET
-    """ How the baseline was chosen. A recorded split can require an explicit baseline selection. """
+    """How the baseline was chosen. A recorded split can require an explicit baseline selection."""
     retained_baseline: ReleaseDiffRetainedBaseline | Unset = UNSET
-    """ Evidence available from an activation receipt after its baseline deployment has been pruned. """
+    """Evidence available from an activation receipt after its baseline deployment has been pruned."""
     bindings: ReleaseDiffBindings | Unset = UNSET
-    """ Managed PostgreSQL bindings delivered to the primary workload and the migration task. """
+    """Managed PostgreSQL bindings delivered to the primary workload and the migration task."""
     api_contract: ReleaseDiffAPIContract | Unset = UNSET
-    """ Declared HTTP contract changes for the exact selected deployment pair. """
+    """Declared HTTP contract changes for the exact selected deployment pair."""
     route_policy: ReleaseDiffRoutePolicy | Unset = UNSET
-    """ A redacted comparison of the app-owned gateway rules captured for the selected deployments. """
+    """A redacted comparison of the app-owned gateway rules captured for the selected deployments."""
     feature_flags: ReleaseDiffFeatureFlags | Unset = UNSET
-    """ Redacted changes to the published flag bundles pinned at first traffic for the selected deployments. """
+    """Redacted changes to the published flag bundles pinned at first traffic for the selected deployments."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -197,9 +197,7 @@ class ReleaseDiff:
         if isinstance(_retained_baseline, Unset):
             retained_baseline = UNSET
         else:
-            retained_baseline = ReleaseDiffRetainedBaseline.from_dict(
-                _retained_baseline
-            )
+            retained_baseline = ReleaseDiffRetainedBaseline.from_dict(_retained_baseline)
 
         _bindings = d.pop("bindings", UNSET)
         bindings: ReleaseDiffBindings | Unset

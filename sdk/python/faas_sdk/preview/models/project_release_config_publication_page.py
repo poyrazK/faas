@@ -13,9 +13,7 @@ from ..models.project_release_config_publication_page_coverage import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.project_release_config_publication import (
-        ProjectReleaseConfigPublication,
-    )
+    from ..models.project_release_config_publication import ProjectReleaseConfigPublication
 
 
 T = TypeVar("T", bound="ProjectReleaseConfigPublicationPage")
@@ -28,7 +26,7 @@ class ProjectReleaseConfigPublicationPage:
     coverage: ProjectReleaseConfigPublicationPageCoverage
     items: list[ProjectReleaseConfigPublication]
     next_before: int | Unset = UNSET
-    """ Pass as config_before for the next page with the same selected activation pair. """
+    """Pass as config_before for the next page with the same selected activation pair."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,14 +54,10 @@ class ProjectReleaseConfigPublicationPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.project_release_config_publication import (
-            ProjectReleaseConfigPublication,
-        )
+        from ..models.project_release_config_publication import ProjectReleaseConfigPublication
 
         d = dict(src_dict)
-        coverage = check_project_release_config_publication_page_coverage(
-            d.pop("coverage")
-        )
+        coverage = check_project_release_config_publication_page_coverage(d.pop("coverage"))
 
         items = []
         _items = d.pop("items")

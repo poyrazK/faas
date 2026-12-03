@@ -34,16 +34,16 @@ class ReleasePerformanceSnapshot:
     observed_at: datetime.datetime
     saved_at: datetime.datetime
     comparison: DebugCompareResponse
-    """ POST response from /v1/apps/{slug}/debug/compare. """
+    """POST response from /v1/apps/{slug}/debug/compare."""
     trace_breakdowns: list[DebugCompareTraceBreakdown]
     rollout_stage_id: UUID | Unset = UNSET
-    """ Recorded stage ID for an automatic canary-stage snapshot. """
+    """Recorded stage ID for an automatic canary-stage snapshot."""
     promotion_id: UUID | Unset = UNSET
-    """ Recorded promotion ID for an automatic 100% traffic snapshot. """
+    """Recorded promotion ID for an automatic 100% traffic snapshot."""
     capture_source: ReleasePerformanceCaptureSource | Unset = UNSET
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
     minimum_requests: int | Unset = UNSET
-    """ Minimum request count per side for a route in an automatic capture. """
+    """Minimum request count per side for a route in an automatic capture."""
     baseline_evidence_expires_at: datetime.datetime | Unset = UNSET
     target_evidence_expires_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

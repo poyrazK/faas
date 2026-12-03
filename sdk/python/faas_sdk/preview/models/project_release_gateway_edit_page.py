@@ -15,9 +15,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.project_release_gateway_edit import ProjectReleaseGatewayEdit
-    from ..models.project_release_gateway_edit_batch import (
-        ProjectReleaseGatewayEditBatch,
-    )
+    from ..models.project_release_gateway_edit_batch import ProjectReleaseGatewayEditBatch
 
 
 T = TypeVar("T", bound="ProjectReleaseGatewayEditPage")
@@ -33,12 +31,11 @@ class ProjectReleaseGatewayEditPage:
     coverage: ProjectReleaseGatewayEditPageCoverage
     items: list[ProjectReleaseGatewayEdit]
     next_before: str | Unset = UNSET
-    """ Pass as gateway_before for the next page with the same selected activation pair. """
+    """Pass as gateway_before for the next page with the same selected activation pair."""
     retention_cutoff: datetime.datetime | Unset = UNSET
-    """ The start of the expected retention window when the baseline is older. Earlier rows may have been pruned.
-    """
+    """The start of the expected retention window when the baseline is older. Earlier rows may have been pruned."""
     policy_batches: list[ProjectReleaseGatewayEditBatch] | Unset = UNSET
-    """ Redacted net changes for committed rule-set versions referenced by edits on this page. """
+    """Redacted net changes for committed rule-set versions referenced by edits on this page."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,9 +79,7 @@ class ProjectReleaseGatewayEditPage:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.project_release_gateway_edit import ProjectReleaseGatewayEdit
-        from ..models.project_release_gateway_edit_batch import (
-            ProjectReleaseGatewayEditBatch,
-        )
+        from ..models.project_release_gateway_edit_batch import ProjectReleaseGatewayEditBatch
 
         d = dict(src_dict)
         coverage = check_project_release_gateway_edit_page_coverage(d.pop("coverage"))
@@ -110,9 +105,7 @@ class ProjectReleaseGatewayEditPage:
         if _policy_batches is not UNSET:
             policy_batches = []
             for policy_batches_item_data in _policy_batches:
-                policy_batches_item = ProjectReleaseGatewayEditBatch.from_dict(
-                    policy_batches_item_data
-                )
+                policy_batches_item = ProjectReleaseGatewayEditBatch.from_dict(policy_batches_item_data)
 
                 policy_batches.append(policy_batches_item)
 

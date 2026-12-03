@@ -3682,7 +3682,7 @@ export class ProjectsService {
      */
     changeTimeline?: boolean,
     /**
-     * Review plain configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
+     * Review project and workload configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
      */
     sinceActivation?: boolean,
     /**
@@ -3690,7 +3690,7 @@ export class ProjectsService {
      */
     changeThrough?: string,
     /**
-     * Limit the unified timeline to this kind before pagination. Requires change_timeline.
+     * Limit the unified timeline to this kind before pagination. Requires change_timeline. The workload_config kind also requires since_activation.
      */
     changeKind?: ProjectReleaseChangeKind,
     /**
@@ -6678,7 +6678,7 @@ export class ProjectsService {
      */
     changeTimeline?: boolean,
     /**
-     * Review plain configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
+     * Review project and workload configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
      */
     sinceActivation?: boolean,
     /**
@@ -6686,7 +6686,7 @@ export class ProjectsService {
      */
     changeThrough?: string,
     /**
-     * Limit the unified timeline to this kind before pagination. Requires change_timeline.
+     * Limit the unified timeline to this kind before pagination. Requires change_timeline. The workload_config kind also requires since_activation.
      */
     changeKind?: ProjectReleaseChangeKind,
     /**

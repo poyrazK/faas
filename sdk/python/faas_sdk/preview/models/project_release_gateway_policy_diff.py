@@ -24,7 +24,7 @@ class ProjectReleaseGatewayPolicyDiff:
 
     coverage: ProjectReleaseGatewayPolicyDiffCoverage
     workloads: list[ProjectReleaseGatewayPolicyWorkload]
-    """ Workloads with policy changes or incomplete comparison evidence. """
+    """Workloads with policy changes or incomplete comparison evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

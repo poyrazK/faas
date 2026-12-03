@@ -21,7 +21,7 @@ class ReleaseDiffActivationPage:
     target: ReleaseDiffActivationSide
     items: list[ReleaseDiffActivationItem]
     next_after: str | Unset = UNSET
-    """ Cursor for the next page when more receipts exist. """
+    """Cursor for the next page when more receipts exist."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

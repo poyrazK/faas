@@ -15,7 +15,7 @@ T = TypeVar("T", bound="ProjectReleaseConfigVersion")
 @_attrs_define
 class ProjectReleaseConfigVersion:
     version: int
-    """ Version zero is the implicit initial empty configuration. """
+    """Version zero is the implicit initial empty configuration."""
     published_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

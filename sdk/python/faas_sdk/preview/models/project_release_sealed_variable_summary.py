@@ -26,9 +26,9 @@ class ProjectReleaseSealedVariableSummary:
 
     coverage: ProjectReleaseSealedVariableSummaryCoverage
     key_count: int
-    """ Total distinct keys with recorded activity in the window. """
+    """Total distinct keys with recorded activity in the window."""
     items: list[ProjectReleaseSealedVariableActivity]
-    """ Up to 100 keys ordered by latest recorded change, newest first, then by key. """
+    """Up to 100 keys ordered by latest recorded change, newest first, then by key."""
     recording_started_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

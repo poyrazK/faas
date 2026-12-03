@@ -1,12 +1,8 @@
 from typing import Literal
 
-ProjectReleaseImpactTimelineTransitionMembership = Literal[
-    "complete", "partial", "unavailable"
-]
+ProjectReleaseImpactTimelineTransitionMembership = Literal["complete", "partial", "unavailable"]
 
-PROJECT_RELEASE_IMPACT_TIMELINE_TRANSITION_MEMBERSHIP_VALUES: set[
-    ProjectReleaseImpactTimelineTransitionMembership
-] = {
+PROJECT_RELEASE_IMPACT_TIMELINE_TRANSITION_MEMBERSHIP_VALUES: set[ProjectReleaseImpactTimelineTransitionMembership] = {
     "complete",
     "partial",
     "unavailable",

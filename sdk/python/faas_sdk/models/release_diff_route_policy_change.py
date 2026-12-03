@@ -25,11 +25,11 @@ class ReleaseDiffRoutePolicyChange:
     change: ReleaseDiffRoutePolicyChangeChange
     changed_fields: list[str] | Unset = UNSET
     before: ReleaseDiffRouteRule | Unset = UNSET
-    """ Rule metadata and the captured numeric rate for throttle rules. Hostnames, header conditions, and raw
-    actions are excluded. """
+    """Rule metadata and the captured numeric rate for throttle rules. Hostnames, header conditions, and raw
+    actions are excluded."""
     after: ReleaseDiffRouteRule | Unset = UNSET
-    """ Rule metadata and the captured numeric rate for throttle rules. Hostnames, header conditions, and raw
-    actions are excluded. """
+    """Rule metadata and the captured numeric rate for throttle rules. Hostnames, header conditions, and raw
+    actions are excluded."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

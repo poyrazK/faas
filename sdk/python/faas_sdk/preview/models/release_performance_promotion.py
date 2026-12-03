@@ -26,7 +26,7 @@ class ReleasePerformancePromotion:
     full_traffic_ended_at: datetime.datetime | Unset = UNSET
     rollout_started_at: datetime.datetime | Unset = UNSET
     baseline_full_started_at: datetime.datetime | Unset = UNSET
-    """ Start of verified continuous 100% stable traffic before the canary. """
+    """Start of verified continuous 100% stable traffic before the canary."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

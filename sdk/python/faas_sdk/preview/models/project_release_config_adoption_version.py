@@ -12,7 +12,7 @@ T = TypeVar("T", bound="ProjectReleaseConfigAdoptionVersion")
 @_attrs_define
 class ProjectReleaseConfigAdoptionVersion:
     version: int
-    """ Version zero means the implicit empty project configuration. """
+    """Version zero means the implicit empty project configuration."""
     instances: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

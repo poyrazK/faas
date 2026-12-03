@@ -14,9 +14,7 @@ ProjectReleaseImpactWorkloadReleaseTaskStatus = Literal[
     "unavailable",
 ]
 
-PROJECT_RELEASE_IMPACT_WORKLOAD_RELEASE_TASK_STATUS_VALUES: set[
-    ProjectReleaseImpactWorkloadReleaseTaskStatus
-] = {
+PROJECT_RELEASE_IMPACT_WORKLOAD_RELEASE_TASK_STATUS_VALUES: set[ProjectReleaseImpactWorkloadReleaseTaskStatus] = {
     "cancelled",
     "failed",
     "not_configured",

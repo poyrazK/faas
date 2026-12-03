@@ -28,7 +28,7 @@ T = TypeVar("T", bound="ReleasePerformancePromotionCapture")
 @_attrs_define
 class ReleasePerformancePromotionCapture:
     promotion: ReleasePerformancePromotion
-    """ A committed change from split canary traffic to a single release at 100%. """
+    """A committed change from split canary traffic to a single release at 100%."""
     status: ReleasePerformancePromotionCaptureStatus
     ready_at: datetime.datetime | Unset = UNSET
     snapshot_id: UUID | Unset = UNSET

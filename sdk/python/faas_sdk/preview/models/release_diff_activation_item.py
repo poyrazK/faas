@@ -25,14 +25,14 @@ T = TypeVar("T", bound="ReleaseDiffActivationItem")
 @_attrs_define
 class ReleaseDiffActivationItem:
     activation: ReleaseDiffProjectActivation
-    """ A committed switch of the default project release graph for the target workload. """
+    """A committed switch of the default project release graph for the target workload."""
     recorded_at: datetime.datetime
     baseline_status: ReleaseDiffActivationItemBaselineStatus
     reactivation: bool
-    """ The deployment had served before based on recorded routing evidence. """
+    """The deployment had served before based on recorded routing evidence."""
     baseline: ReleaseDiffActivationSide | Unset = UNSET
     baseline_retained: bool | Unset = UNSET
-    """ A partial comparison can be reopened using retained baseline evidence. """
+    """A partial comparison can be reopened using retained baseline evidence."""
     serving_before: list[ReleaseDiffServingRelease] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -80,9 +80,7 @@ class ReleaseDiffActivationItem:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.release_diff_activation_side import ReleaseDiffActivationSide
-        from ..models.release_diff_project_activation import (
-            ReleaseDiffProjectActivation,
-        )
+        from ..models.release_diff_project_activation import ReleaseDiffProjectActivation
         from ..models.release_diff_serving_release import ReleaseDiffServingRelease
 
         d = dict(src_dict)
@@ -90,9 +88,7 @@ class ReleaseDiffActivationItem:
 
         recorded_at = datetime.datetime.fromisoformat(d.pop("recorded_at"))
 
-        baseline_status = check_release_diff_activation_item_baseline_status(
-            d.pop("baseline_status")
-        )
+        baseline_status = check_release_diff_activation_item_baseline_status(d.pop("baseline_status"))
 
         reactivation = d.pop("reactivation")
 
@@ -110,9 +106,7 @@ class ReleaseDiffActivationItem:
         if _serving_before is not UNSET:
             serving_before = []
             for serving_before_item_data in _serving_before:
-                serving_before_item = ReleaseDiffServingRelease.from_dict(
-                    serving_before_item_data
-                )
+                serving_before_item = ReleaseDiffServingRelease.from_dict(serving_before_item_data)
 
                 serving_before.append(serving_before_item)
 

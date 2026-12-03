@@ -28,7 +28,7 @@ class DebugCompareBeforeAfter:
     baseline_window: DebugCompareWindow
     target_window: DebugCompareWindow
     cutover_at: datetime.datetime | Unset = UNSET
-    """Recorded full traffic handoff for automatic windows."""
+    """Recorded full traffic handoff or promotion for automatic windows."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

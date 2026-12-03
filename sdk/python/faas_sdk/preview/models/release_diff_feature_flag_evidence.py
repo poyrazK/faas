@@ -15,7 +15,7 @@ T = TypeVar("T", bound="ReleaseDiffFeatureFlagEvidence")
 @_attrs_define
 class ReleaseDiffFeatureFlagEvidence:
     version: int | Unset = UNSET
-    """ Version pinned at first traffic. Zero records a known empty bundle. """
+    """Version pinned at first traffic. Zero records a known empty bundle."""
     captured_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

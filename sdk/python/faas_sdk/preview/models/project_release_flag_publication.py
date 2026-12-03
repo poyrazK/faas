@@ -23,7 +23,7 @@ class ProjectReleaseFlagPublication:
     version: int
     published_at: datetime.datetime
     diff: ReleaseDiffFeatureFlags
-    """ Redacted changes to the published flag bundles pinned at first traffic for the selected deployments. """
+    """Redacted changes to the published flag bundles pinned at first traffic for the selected deployments."""
     restored_from: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

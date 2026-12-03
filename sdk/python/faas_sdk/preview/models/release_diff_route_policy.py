@@ -29,11 +29,11 @@ class ReleaseDiffRoutePolicy:
     target: ReleaseDiffRoutePolicyEvidence
     changes: list[ReleaseDiffRoutePolicyChange]
     change_count: int
-    """ Total changed rules including omitted entries. """
+    """Total changed rules including omitted entries."""
     unknown_count: int
-    """ Rules whose settings could only be partially compared. """
+    """Rules whose settings could only be partially compared."""
     truncated: bool | Unset = UNSET
-    """ Only the first 100 rule changes are included. """
+    """Only the first 100 rule changes are included."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

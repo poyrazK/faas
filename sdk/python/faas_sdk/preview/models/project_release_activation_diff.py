@@ -14,20 +14,12 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.project_release_activation import ProjectReleaseActivation
-    from ..models.project_release_activation_change import (
-        ProjectReleaseActivationChange,
-    )
-    from ..models.project_release_activation_impact import (
-        ProjectReleaseActivationImpact,
-    )
+    from ..models.project_release_activation_change import ProjectReleaseActivationChange
+    from ..models.project_release_activation_impact import ProjectReleaseActivationImpact
     from ..models.project_release_activation_page import ProjectReleaseActivationPage
-    from ..models.project_release_activation_restored_workload import (
-        ProjectReleaseActivationRestoredWorkload,
-    )
+    from ..models.project_release_activation_restored_workload import ProjectReleaseActivationRestoredWorkload
     from ..models.project_release_change_timeline import ProjectReleaseChangeTimeline
-    from ..models.project_release_environment_config_diff import (
-        ProjectReleaseEnvironmentConfigDiff,
-    )
+    from ..models.project_release_environment_config_diff import ProjectReleaseEnvironmentConfigDiff
     from ..models.project_release_gateway_policy_diff import ProjectReleaseGatewayPolicyDiff
     from ..models.project_release_impact_timeline import ProjectReleaseImpactTimeline
     from ..models.project_release_sealed_variable_summary import ProjectReleaseSealedVariableSummary
@@ -42,30 +34,30 @@ class ProjectReleaseActivationDiff:
     project: str
     environment: str
     activation: ProjectReleaseActivation
-    """ A committed switch of the project release graph. """
+    """A committed switch of the project release graph."""
     membership: ProjectReleaseActivationDiffMembership
-    """ Partial coverage represents recorded workload switches from older activations. """
+    """Partial coverage represents recorded workload switches from older activations."""
     workloads: list[ProjectReleaseActivationChange]
     against_activation: ProjectReleaseActivation | Unset = UNSET
-    """ A committed switch of the project release graph. """
+    """A committed switch of the project release graph."""
     intervening: ProjectReleaseActivationPage | Unset = UNSET
     restored_workloads: list[ProjectReleaseActivationRestoredWorkload] | Unset = UNSET
-    """ Workloads whose deployment returned to the baseline after a verified intermediate membership change. """
+    """Workloads whose deployment returned to the baseline after a verified intermediate membership change."""
     unchanged_count: int | Unset = UNSET
-    """ Count of unchanged workloads when membership is complete. """
+    """Count of unchanged workloads when membership is complete."""
     impact: ProjectReleaseActivationImpact | Unset = UNSET
-    """ Observed review findings for the selected comparison and coverage of the underlying workload evidence. """
+    """Observed review findings for the selected comparison and coverage of the underlying workload evidence."""
     impact_timeline: ProjectReleaseImpactTimeline | Unset = UNSET
-    """ Review of the target and intervening activations, newest first. Continuation pages exclude the target. """
+    """Review of the target and intervening activations, newest first. Continuation pages exclude the target."""
     change_timeline: ProjectReleaseChangeTimeline | Unset = UNSET
-    """ Recorded changes in the selected activation window, newest first. """
+    """Recorded changes in the selected activation window, newest first."""
     feature_flags: ReleaseDiffFeatureFlags | Unset = UNSET
-    """ Redacted changes to the published flag bundles pinned at first traffic for the selected deployments. """
+    """Redacted changes to the published flag bundles pinned at first traffic for the selected deployments."""
     environment_config: ProjectReleaseEnvironmentConfigDiff | Unset = UNSET
     gateway_policy: ProjectReleaseGatewayPolicyDiff | Unset = UNSET
-    """ Gateway policy comparison for authorized workloads in the captured activation. """
+    """Gateway policy comparison for authorized workloads in the captured activation."""
     sealed_variables: ProjectReleaseSealedVariableSummary | Unset = UNSET
-    """ Sealed variable activity across the pinned activation window. Contains only journal metadata. """
+    """Sealed variable activity across the pinned activation window. Contains only journal metadata."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -166,28 +158,14 @@ class ProjectReleaseActivationDiff:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.project_release_activation import ProjectReleaseActivation
-        from ..models.project_release_activation_change import (
-            ProjectReleaseActivationChange,
-        )
-        from ..models.project_release_activation_impact import (
-            ProjectReleaseActivationImpact,
-        )
-        from ..models.project_release_activation_page import (
-            ProjectReleaseActivationPage,
-        )
-        from ..models.project_release_activation_restored_workload import (
-            ProjectReleaseActivationRestoredWorkload,
-        )
-        from ..models.project_release_change_timeline import (
-            ProjectReleaseChangeTimeline,
-        )
-        from ..models.project_release_environment_config_diff import (
-            ProjectReleaseEnvironmentConfigDiff,
-        )
+        from ..models.project_release_activation_change import ProjectReleaseActivationChange
+        from ..models.project_release_activation_impact import ProjectReleaseActivationImpact
+        from ..models.project_release_activation_page import ProjectReleaseActivationPage
+        from ..models.project_release_activation_restored_workload import ProjectReleaseActivationRestoredWorkload
+        from ..models.project_release_change_timeline import ProjectReleaseChangeTimeline
+        from ..models.project_release_environment_config_diff import ProjectReleaseEnvironmentConfigDiff
         from ..models.project_release_gateway_policy_diff import ProjectReleaseGatewayPolicyDiff
-        from ..models.project_release_impact_timeline import (
-            ProjectReleaseImpactTimeline,
-        )
+        from ..models.project_release_impact_timeline import ProjectReleaseImpactTimeline
         from ..models.project_release_sealed_variable_summary import ProjectReleaseSealedVariableSummary
         from ..models.release_diff_feature_flags import ReleaseDiffFeatureFlags
 
@@ -198,16 +176,12 @@ class ProjectReleaseActivationDiff:
 
         activation = ProjectReleaseActivation.from_dict(d.pop("activation"))
 
-        membership = check_project_release_activation_diff_membership(
-            d.pop("membership")
-        )
+        membership = check_project_release_activation_diff_membership(d.pop("membership"))
 
         workloads = []
         _workloads = d.pop("workloads")
         for workloads_item_data in _workloads:
-            workloads_item = ProjectReleaseActivationChange.from_dict(
-                workloads_item_data
-            )
+            workloads_item = ProjectReleaseActivationChange.from_dict(workloads_item_data)
 
             workloads.append(workloads_item)
 
@@ -226,16 +200,12 @@ class ProjectReleaseActivationDiff:
             intervening = ProjectReleaseActivationPage.from_dict(_intervening)
 
         _restored_workloads = d.pop("restored_workloads", UNSET)
-        restored_workloads: list[ProjectReleaseActivationRestoredWorkload] | Unset = (
-            UNSET
-        )
+        restored_workloads: list[ProjectReleaseActivationRestoredWorkload] | Unset = UNSET
         if _restored_workloads is not UNSET:
             restored_workloads = []
             for restored_workloads_item_data in _restored_workloads:
-                restored_workloads_item = (
-                    ProjectReleaseActivationRestoredWorkload.from_dict(
-                        restored_workloads_item_data
-                    )
+                restored_workloads_item = ProjectReleaseActivationRestoredWorkload.from_dict(
+                    restored_workloads_item_data
                 )
 
                 restored_workloads.append(restored_workloads_item)
@@ -275,9 +245,7 @@ class ProjectReleaseActivationDiff:
         if isinstance(_environment_config, Unset):
             environment_config = UNSET
         else:
-            environment_config = ProjectReleaseEnvironmentConfigDiff.from_dict(
-                _environment_config
-            )
+            environment_config = ProjectReleaseEnvironmentConfigDiff.from_dict(_environment_config)
 
         _gateway_policy = d.pop("gateway_policy", UNSET)
         gateway_policy: ProjectReleaseGatewayPolicyDiff | Unset

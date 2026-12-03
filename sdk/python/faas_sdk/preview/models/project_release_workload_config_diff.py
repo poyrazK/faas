@@ -24,12 +24,12 @@ class ProjectReleaseWorkloadConfigDiff:
     app_id: UUID
     app_slug: str
     coverage: ProjectReleaseImpactEvidence
-    """ Availability and applicability of the captured evidence for an individual check. """
+    """Availability and applicability of the captured evidence for an individual check."""
     change_count: int
-    """ Total changed keys including keys omitted from changes. """
+    """Total changed keys including keys omitted from changes."""
     changes: list[ProjectReleaseEnvironmentConfigChange]
     scope: str | Unset = UNSET
-    """ Configuration scope of the captured deployment. """
+    """Configuration scope of the captured deployment."""
     from_revision: int | Unset = UNSET
     to_revision: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

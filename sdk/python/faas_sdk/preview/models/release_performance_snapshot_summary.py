@@ -29,9 +29,9 @@ class ReleasePerformanceSnapshotSummary:
     observed_at: datetime.datetime
     saved_at: datetime.datetime
     rollout_stage_id: UUID | Unset = UNSET
-    """ Recorded stage ID for an automatic canary-stage snapshot. """
+    """Recorded stage ID for an automatic canary-stage snapshot."""
     promotion_id: UUID | Unset = UNSET
-    """ Recorded promotion ID for an automatic 100% traffic snapshot. """
+    """Recorded promotion ID for an automatic 100% traffic snapshot."""
     capture_source: ReleasePerformanceCaptureSource | Unset = UNSET
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

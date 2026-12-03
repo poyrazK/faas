@@ -7,14 +7,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.project_release_change_kind import (
-    ProjectReleaseChangeKind,
-    check_project_release_change_kind,
-)
-from ..models.project_release_impact_evidence import (
-    ProjectReleaseImpactEvidence,
-    check_project_release_impact_evidence,
-)
+from ..models.project_release_change_kind import ProjectReleaseChangeKind, check_project_release_change_kind
+from ..models.project_release_impact_evidence import ProjectReleaseImpactEvidence, check_project_release_impact_evidence
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ProjectReleaseChangeSource")
@@ -24,9 +18,9 @@ T = TypeVar("T", bound="ProjectReleaseChangeSource")
 class ProjectReleaseChangeSource:
     kind: ProjectReleaseChangeKind
     coverage: ProjectReleaseImpactEvidence
-    """ Availability and applicability of the captured evidence for an individual check. """
+    """Availability and applicability of the captured evidence for an individual check."""
     available_from: datetime.datetime | Unset = UNSET
-    """ Earliest covered time when the source has a known recording or retention boundary. """
+    """Earliest covered time when the source has a known recording or retention boundary."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

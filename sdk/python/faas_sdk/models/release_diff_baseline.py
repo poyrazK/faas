@@ -25,9 +25,9 @@ class ReleaseDiffBaseline:
     source: ReleaseDiffBaselineSource
     recorded_at: datetime.datetime | Unset = UNSET
     serving_before: list[ReleaseDiffServingRelease] | Unset = UNSET
-    """ Releases and their weights before the target first received traffic. """
+    """Releases and their weights before the target first received traffic."""
     project_activation: ReleaseDiffProjectActivation | Unset = UNSET
-    """ A committed switch of the default project release graph for the target workload. """
+    """A committed switch of the default project release graph for the target workload."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

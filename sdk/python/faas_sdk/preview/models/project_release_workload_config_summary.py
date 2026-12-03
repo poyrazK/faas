@@ -20,7 +20,7 @@ class ProjectReleaseWorkloadConfigSummary:
     """Net changes to saved plain workload overrides for the captured graph."""
 
     coverage: ProjectReleaseImpactEvidence
-    """ Availability and applicability of the captured evidence for an individual check. """
+    """Availability and applicability of the captured evidence for an individual check."""
     workloads: list[ProjectReleaseWorkloadConfigDiff]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

@@ -23,9 +23,9 @@ class ProjectReleaseImpactPostgresSwitch:
     scope: ProjectReleaseImpactPostgresSwitchScope
     key: str
     from_: ReleaseDiffPostgresRef
-    """ Public metadata of a delivered PostgreSQL binding. """
+    """Public metadata of a delivered PostgreSQL binding."""
     to: ReleaseDiffPostgresRef
-    """ Public metadata of a delivered PostgreSQL binding. """
+    """Public metadata of a delivered PostgreSQL binding."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -26,7 +26,7 @@ class ProjectReleaseFlagPublicationPage:
     coverage: ProjectReleaseFlagPublicationPageCoverage
     items: list[ProjectReleaseFlagPublication]
     next_before: int | Unset = UNSET
-    """ Pass as flag_before for the next page of flag publications for the same activation pair. """
+    """Pass as flag_before for the next page of flag publications for the same activation pair."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -54,14 +54,10 @@ class ProjectReleaseFlagPublicationPage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.project_release_flag_publication import (
-            ProjectReleaseFlagPublication,
-        )
+        from ..models.project_release_flag_publication import ProjectReleaseFlagPublication
 
         d = dict(src_dict)
-        coverage = check_project_release_flag_publication_page_coverage(
-            d.pop("coverage")
-        )
+        coverage = check_project_release_flag_publication_page_coverage(d.pop("coverage"))
 
         items = []
         _items = d.pop("items")

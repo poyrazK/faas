@@ -14,9 +14,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.project_release_config_version import ProjectReleaseConfigVersion
-    from ..models.project_release_environment_config_change import (
-        ProjectReleaseEnvironmentConfigChange,
-    )
+    from ..models.project_release_environment_config_change import ProjectReleaseEnvironmentConfigChange
 
 
 T = TypeVar("T", bound="ProjectReleaseEnvironmentConfigDiff")
@@ -64,21 +62,15 @@ class ProjectReleaseEnvironmentConfigDiff:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.project_release_config_version import ProjectReleaseConfigVersion
-        from ..models.project_release_environment_config_change import (
-            ProjectReleaseEnvironmentConfigChange,
-        )
+        from ..models.project_release_environment_config_change import ProjectReleaseEnvironmentConfigChange
 
         d = dict(src_dict)
-        coverage = check_project_release_environment_config_diff_coverage(
-            d.pop("coverage")
-        )
+        coverage = check_project_release_environment_config_diff_coverage(d.pop("coverage"))
 
         changes = []
         _changes = d.pop("changes")
         for changes_item_data in _changes:
-            changes_item = ProjectReleaseEnvironmentConfigChange.from_dict(
-                changes_item_data
-            )
+            changes_item = ProjectReleaseEnvironmentConfigChange.from_dict(changes_item_data)
 
             changes.append(changes_item)
 

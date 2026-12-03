@@ -24,13 +24,13 @@ class ReleasePerformanceSnapshotList:
     snapshots: list[ReleasePerformanceSnapshotSummary]
     next_before: UUID | Unset = UNSET
     automatic_capture: ReleasePerformanceCaptureStatus | Unset = UNSET
-    """ Automatic capture state for a verified full traffic handoff. """
+    """Automatic capture state for a verified full traffic handoff."""
     rollout_stages: list[ReleasePerformanceRolloutStageCapture] | Unset = UNSET
-    """ Present in the rollout_stages view. Ordered by recorded start time. """
+    """Present in the rollout_stages view. Ordered by recorded start time."""
     promotions: list[ReleasePerformancePromotionCapture] | Unset = UNSET
-    """ Recorded 100% promotions on this rollout history page. """
+    """Recorded 100% promotions on this rollout history page."""
     next_after: UUID | Unset = UNSET
-    """ Cursor for the next rollout history page. """
+    """Cursor for the next rollout history page."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

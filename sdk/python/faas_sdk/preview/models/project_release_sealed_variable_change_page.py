@@ -14,9 +14,7 @@ from ..models.project_release_sealed_variable_change_page_coverage import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.project_release_sealed_variable_change import (
-        ProjectReleaseSealedVariableChange,
-    )
+    from ..models.project_release_sealed_variable_change import ProjectReleaseSealedVariableChange
 
 
 T = TypeVar("T", bound="ProjectReleaseSealedVariableChangePage")
@@ -29,9 +27,9 @@ class ProjectReleaseSealedVariableChangePage:
     coverage: ProjectReleaseSealedVariableChangePageCoverage
     items: list[ProjectReleaseSealedVariableChange]
     recording_started_at: datetime.datetime | Unset = UNSET
-    """ Earliest time covered by the journal for this environment. """
+    """Earliest time covered by the journal for this environment."""
     next_before: str | Unset = UNSET
-    """ Pass as sealed_before for the next page with the same selected activation pair. """
+    """Pass as sealed_before for the next page with the same selected activation pair."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,14 +63,10 @@ class ProjectReleaseSealedVariableChangePage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.project_release_sealed_variable_change import (
-            ProjectReleaseSealedVariableChange,
-        )
+        from ..models.project_release_sealed_variable_change import ProjectReleaseSealedVariableChange
 
         d = dict(src_dict)
-        coverage = check_project_release_sealed_variable_change_page_coverage(
-            d.pop("coverage")
-        )
+        coverage = check_project_release_sealed_variable_change_page_coverage(d.pop("coverage"))
 
         items = []
         _items = d.pop("items")
@@ -86,9 +80,7 @@ class ProjectReleaseSealedVariableChangePage:
         if isinstance(_recording_started_at, Unset):
             recording_started_at = UNSET
         else:
-            recording_started_at = datetime.datetime.fromisoformat(
-                _recording_started_at
-            )
+            recording_started_at = datetime.datetime.fromisoformat(_recording_started_at)
 
         next_before = d.pop("next_before", UNSET)
 

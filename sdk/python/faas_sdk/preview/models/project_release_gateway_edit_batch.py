@@ -27,7 +27,7 @@ class ProjectReleaseGatewayEditBatch:
     app_id: UUID
     after_version: int
     diff: ReleaseDiffRoutePolicy
-    """ A redacted comparison of the app-owned gateway rules captured for the selected deployments. """
+    """A redacted comparison of the app-owned gateway rules captured for the selected deployments."""
     before_version: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

@@ -30,16 +30,16 @@ class ProjectReleaseChangeEvent:
     kind: ProjectReleaseChangeKind
     recorded_at: datetime.datetime
     activation: ProjectReleaseImpactTimelineTransition | Unset = UNSET
-    """ Changes from the graph immediately before this activation to the graph after it. """
+    """Changes from the graph immediately before this activation to the graph after it."""
     config: ProjectReleaseConfigPublication | Unset = UNSET
     flag: ProjectReleaseFlagPublication | Unset = UNSET
-    """ Environment flag publication and its redacted comparison with the previous version. """
+    """Environment flag publication and its redacted comparison with the previous version."""
     gateway: ProjectReleaseGatewayEdit | Unset = UNSET
-    """ Metadata from a recorded app-owned rule mutation. """
+    """Metadata from a recorded app-owned rule mutation."""
     sealed: ProjectReleaseSealedVariableChange | Unset = UNSET
-    """ Metadata about a committed shared sealed variable change. """
+    """Metadata about a committed shared sealed variable change."""
     workload_config: ProjectReleaseWorkloadConfigDiff | Unset = UNSET
-    """ Changes to plain workload variable keys. Values and secret metadata are omitted. """
+    """Changes to plain workload variable keys. Values and secret metadata are omitted."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -16,15 +16,15 @@ class ProjectReleaseWorkloadConfigAdoptionCounts:
     app_slug: str
     keys: list[str]
     key_count: int
-    """ Total distinct keys found in retained edits for the workload. """
+    """Total distinct keys found in retained edits for the workload."""
     checked_key_count: int
     running: int
     matching: int
-    """ Instances with evidence matching every checked key. """
+    """Instances with evidence matching every checked key."""
     different: int
-    """ Instances with evidence of at least one different checked key. """
+    """Instances with evidence of at least one different checked key."""
     unknown: int
-    """ Instances lacking sufficient comparable evidence. """
+    """Instances lacking sufficient comparable evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

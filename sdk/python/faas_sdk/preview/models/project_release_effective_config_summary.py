@@ -20,7 +20,7 @@ class ProjectReleaseEffectiveConfigSummary:
     """Net plain-input comparisons for authorized workloads in the captured graph."""
 
     coverage: ProjectReleaseImpactEvidence
-    """ Availability and applicability of the captured evidence for an individual check. """
+    """Availability and applicability of the captured evidence for an individual check."""
     workloads: list[ProjectReleaseEffectiveConfigDiff]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

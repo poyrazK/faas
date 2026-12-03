@@ -5870,21 +5870,13 @@ from .project_public_build_ur_ls import ProjectPublicBuildURLs
 from .project_public_build_ur_ls_additional_property import ProjectPublicBuildURLsAdditionalProperty
 from .project_release_activation import ProjectReleaseActivation
 from .project_release_activation_change import ProjectReleaseActivationChange
-from .project_release_activation_change_change import (
-    ProjectReleaseActivationChangeChange,
-)
+from .project_release_activation_change_change import ProjectReleaseActivationChangeChange
 from .project_release_activation_diff import ProjectReleaseActivationDiff
-from .project_release_activation_diff_membership import (
-    ProjectReleaseActivationDiffMembership,
-)
+from .project_release_activation_diff_membership import ProjectReleaseActivationDiffMembership
 from .project_release_activation_impact import ProjectReleaseActivationImpact
-from .project_release_activation_impact_coverage import (
-    ProjectReleaseActivationImpactCoverage,
-)
+from .project_release_activation_impact_coverage import ProjectReleaseActivationImpactCoverage
 from .project_release_activation_page import ProjectReleaseActivationPage
-from .project_release_activation_restored_workload import (
-    ProjectReleaseActivationRestoredWorkload,
-)
+from .project_release_activation_restored_workload import ProjectReleaseActivationRestoredWorkload
 from .project_release_addition import ProjectReleaseAddition
 from .project_release_change_event import ProjectReleaseChangeEvent
 from .project_release_change_kind import ProjectReleaseChangeKind
@@ -5898,17 +5890,11 @@ from .project_release_config_adoption_diff import ProjectReleaseConfigAdoptionDi
 from .project_release_config_adoption_diff_coverage import ProjectReleaseConfigAdoptionDiffCoverage
 from .project_release_config_adoption_status import ProjectReleaseConfigAdoptionStatus
 from .project_release_config_adoption_version import ProjectReleaseConfigAdoptionVersion
-from .project_release_config_adoption_workload import (
-    ProjectReleaseConfigAdoptionWorkload,
-)
+from .project_release_config_adoption_workload import ProjectReleaseConfigAdoptionWorkload
 from .project_release_config_publication import ProjectReleaseConfigPublication
-from .project_release_config_publication_coverage import (
-    ProjectReleaseConfigPublicationCoverage,
-)
+from .project_release_config_publication_coverage import ProjectReleaseConfigPublicationCoverage
 from .project_release_config_publication_page import ProjectReleaseConfigPublicationPage
-from .project_release_config_publication_page_coverage import (
-    ProjectReleaseConfigPublicationPageCoverage,
-)
+from .project_release_config_publication_page_coverage import ProjectReleaseConfigPublicationPageCoverage
 from .project_release_config_version import ProjectReleaseConfigVersion
 from .project_release_configuration import ProjectReleaseConfiguration
 from .project_release_control import ProjectReleaseControl
@@ -5922,28 +5908,18 @@ from .project_release_effective_config_key_from_origin import ProjectReleaseEffe
 from .project_release_effective_config_key_kind import ProjectReleaseEffectiveConfigKeyKind
 from .project_release_effective_config_key_to_origin import ProjectReleaseEffectiveConfigKeyToOrigin
 from .project_release_effective_config_summary import ProjectReleaseEffectiveConfigSummary
-from .project_release_environment_config_change import (
-    ProjectReleaseEnvironmentConfigChange,
-)
-from .project_release_environment_config_change_kind import (
-    ProjectReleaseEnvironmentConfigChangeKind,
-)
+from .project_release_environment_config_change import ProjectReleaseEnvironmentConfigChange
+from .project_release_environment_config_change_kind import ProjectReleaseEnvironmentConfigChangeKind
 from .project_release_environment_config_diff import ProjectReleaseEnvironmentConfigDiff
-from .project_release_environment_config_diff_coverage import (
-    ProjectReleaseEnvironmentConfigDiffCoverage,
-)
+from .project_release_environment_config_diff_coverage import ProjectReleaseEnvironmentConfigDiffCoverage
 from .project_release_flag_publication import ProjectReleaseFlagPublication
 from .project_release_flag_publication_page import ProjectReleaseFlagPublicationPage
-from .project_release_flag_publication_page_coverage import (
-    ProjectReleaseFlagPublicationPageCoverage,
-)
+from .project_release_flag_publication_page_coverage import ProjectReleaseFlagPublicationPageCoverage
 from .project_release_gateway_edit import ProjectReleaseGatewayEdit
 from .project_release_gateway_edit_batch import ProjectReleaseGatewayEditBatch
 from .project_release_gateway_edit_operation import ProjectReleaseGatewayEditOperation
 from .project_release_gateway_edit_page import ProjectReleaseGatewayEditPage
-from .project_release_gateway_edit_page_coverage import (
-    ProjectReleaseGatewayEditPageCoverage,
-)
+from .project_release_gateway_edit_page_coverage import ProjectReleaseGatewayEditPageCoverage
 from .project_release_gateway_policy_diff import ProjectReleaseGatewayPolicyDiff
 from .project_release_gateway_policy_diff_coverage import ProjectReleaseGatewayPolicyDiffCoverage
 from .project_release_gateway_policy_workload import ProjectReleaseGatewayPolicyWorkload
@@ -5953,23 +5929,13 @@ from .project_release_impact_breaking_change import ProjectReleaseImpactBreaking
 from .project_release_impact_coverage import ProjectReleaseImpactCoverage
 from .project_release_impact_evidence import ProjectReleaseImpactEvidence
 from .project_release_impact_postgres_switch import ProjectReleaseImpactPostgresSwitch
-from .project_release_impact_postgres_switch_scope import (
-    ProjectReleaseImpactPostgresSwitchScope,
-)
+from .project_release_impact_postgres_switch_scope import ProjectReleaseImpactPostgresSwitchScope
 from .project_release_impact_timeline import ProjectReleaseImpactTimeline
-from .project_release_impact_timeline_baseline_membership import (
-    ProjectReleaseImpactTimelineBaselineMembership,
-)
-from .project_release_impact_timeline_transition import (
-    ProjectReleaseImpactTimelineTransition,
-)
-from .project_release_impact_timeline_transition_membership import (
-    ProjectReleaseImpactTimelineTransitionMembership,
-)
+from .project_release_impact_timeline_baseline_membership import ProjectReleaseImpactTimelineBaselineMembership
+from .project_release_impact_timeline_transition import ProjectReleaseImpactTimelineTransition
+from .project_release_impact_timeline_transition_membership import ProjectReleaseImpactTimelineTransitionMembership
 from .project_release_impact_workload import ProjectReleaseImpactWorkload
-from .project_release_impact_workload_release_task_status import (
-    ProjectReleaseImpactWorkloadReleaseTaskStatus,
-)
+from .project_release_impact_workload_release_task_status import ProjectReleaseImpactWorkloadReleaseTaskStatus
 from .project_release_probe import ProjectReleaseProbe
 from .project_release_probe_evidence import ProjectReleaseProbeEvidence
 from .project_release_sealed_variable_activity import ProjectReleaseSealedVariableActivity
@@ -5978,15 +5944,9 @@ from .project_release_sealed_variable_activity_latest_operation import (
 )
 from .project_release_sealed_variable_activity_lifecycle import ProjectReleaseSealedVariableActivityLifecycle
 from .project_release_sealed_variable_change import ProjectReleaseSealedVariableChange
-from .project_release_sealed_variable_change_operation import (
-    ProjectReleaseSealedVariableChangeOperation,
-)
-from .project_release_sealed_variable_change_page import (
-    ProjectReleaseSealedVariableChangePage,
-)
-from .project_release_sealed_variable_change_page_coverage import (
-    ProjectReleaseSealedVariableChangePageCoverage,
-)
+from .project_release_sealed_variable_change_operation import ProjectReleaseSealedVariableChangeOperation
+from .project_release_sealed_variable_change_page import ProjectReleaseSealedVariableChangePage
+from .project_release_sealed_variable_change_page_coverage import ProjectReleaseSealedVariableChangePageCoverage
 from .project_release_sealed_variable_summary import ProjectReleaseSealedVariableSummary
 from .project_release_sealed_variable_summary_coverage import ProjectReleaseSealedVariableSummaryCoverage
 from .project_release_secret_configuration import ProjectReleaseSecretConfiguration
@@ -6378,8 +6338,16 @@ from .release_diff_database import ReleaseDiffDatabase
 from .release_diff_database_run import ReleaseDiffDatabaseRun
 from .release_diff_database_run_status import ReleaseDiffDatabaseRunStatus
 from .release_diff_dependencies import ReleaseDiffDependencies
+from .release_diff_feature_flag import ReleaseDiffFeatureFlag
+from .release_diff_feature_flag_change import ReleaseDiffFeatureFlagChange
+from .release_diff_feature_flag_change_change import ReleaseDiffFeatureFlagChangeChange
+from .release_diff_feature_flag_evidence import ReleaseDiffFeatureFlagEvidence
+from .release_diff_feature_flag_type import ReleaseDiffFeatureFlagType
+from .release_diff_feature_flags import ReleaseDiffFeatureFlags
+from .release_diff_feature_flags_status import ReleaseDiffFeatureFlagsStatus
 from .release_diff_field import ReleaseDiffField
 from .release_diff_field_field import ReleaseDiffFieldField
+from .release_diff_flag_rollout import ReleaseDiffFlagRollout
 from .release_diff_key import ReleaseDiffKey
 from .release_diff_key_change import ReleaseDiffKeyChange
 from .release_diff_package import ReleaseDiffPackage
@@ -6390,6 +6358,13 @@ from .release_diff_postgres_change_credential_change import ReleaseDiffPostgresC
 from .release_diff_postgres_ref import ReleaseDiffPostgresRef
 from .release_diff_project_activation import ReleaseDiffProjectActivation
 from .release_diff_retained_baseline import ReleaseDiffRetainedBaseline
+from .release_diff_route_policy import ReleaseDiffRoutePolicy
+from .release_diff_route_policy_change import ReleaseDiffRoutePolicyChange
+from .release_diff_route_policy_change_change import ReleaseDiffRoutePolicyChangeChange
+from .release_diff_route_policy_evidence import ReleaseDiffRoutePolicyEvidence
+from .release_diff_route_policy_status import ReleaseDiffRoutePolicyStatus
+from .release_diff_route_rule import ReleaseDiffRouteRule
+from .release_diff_route_rule_validation_mode import ReleaseDiffRouteRuleValidationMode
 from .release_diff_serving_release import ReleaseDiffServingRelease
 from .release_diff_side import ReleaseDiffSide
 from .release_efficiency_measurements import ReleaseEfficiencyMeasurements
@@ -10677,9 +10652,9 @@ __all__ = (
     "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
     "GetAppRouteReleasesScope",
+    "GetAppRoutesScope",
     "GetAppRouteTrafficCompare",
     "GetAppRouteTrafficScope",
-    "GetAppRoutesScope",
     "GetAppSLOWindow",
     "GetAppsMetricsRange",
     "GetAppWakeTimelinePagination",
@@ -13645,8 +13620,8 @@ __all__ = (
     "ProjectReleaseConfigPublicationCoverage",
     "ProjectReleaseConfigPublicationPage",
     "ProjectReleaseConfigPublicationPageCoverage",
-    "ProjectReleaseConfigVersion",
     "ProjectReleaseConfiguration",
+    "ProjectReleaseConfigVersion",
     "ProjectReleaseControl",
     "ProjectReleaseControlAction",
     "ProjectReleaseControlRequest",
@@ -14054,13 +14029,13 @@ __all__ = (
     "ReleaseApprovalStatusState",
     "ReleaseDatabaseRef",
     "ReleaseDiff",
-    "ReleaseDiffAPIContract",
-    "ReleaseDiffAPIContractRequestStatus",
-    "ReleaseDiffAPIContractStatus",
     "ReleaseDiffActivationItem",
     "ReleaseDiffActivationItemBaselineStatus",
     "ReleaseDiffActivationPage",
     "ReleaseDiffActivationSide",
+    "ReleaseDiffAPIContract",
+    "ReleaseDiffAPIContractRequestStatus",
+    "ReleaseDiffAPIContractStatus",
     "ReleaseDiffBaseline",
     "ReleaseDiffBaselineSource",
     "ReleaseDiffBindings",
@@ -14082,12 +14057,12 @@ __all__ = (
     "ReleaseDiffFeatureFlagChange",
     "ReleaseDiffFeatureFlagChangeChange",
     "ReleaseDiffFeatureFlagEvidence",
-    "ReleaseDiffFeatureFlagType",
     "ReleaseDiffFeatureFlags",
     "ReleaseDiffFeatureFlagsStatus",
-    "ReleaseDiffFlagRollout",
+    "ReleaseDiffFeatureFlagType",
     "ReleaseDiffField",
     "ReleaseDiffFieldField",
+    "ReleaseDiffFlagRollout",
     "ReleaseDiffKey",
     "ReleaseDiffKeyChange",
     "ReleaseDiffPackage",
@@ -14098,7 +14073,6 @@ __all__ = (
     "ReleaseDiffPostgresRef",
     "ReleaseDiffProjectActivation",
     "ReleaseDiffRetainedBaseline",
-    "ReleaseDiffServingRelease",
     "ReleaseDiffRoutePolicy",
     "ReleaseDiffRoutePolicyChange",
     "ReleaseDiffRoutePolicyChangeChange",
@@ -14106,6 +14080,7 @@ __all__ = (
     "ReleaseDiffRoutePolicyStatus",
     "ReleaseDiffRouteRule",
     "ReleaseDiffRouteRuleValidationMode",
+    "ReleaseDiffServingRelease",
     "ReleaseDiffSide",
     "ReleaseEfficiencyMeasurements",
     "ReleaseEfficiencyResponse",
@@ -14555,13 +14530,13 @@ __all__ = (
     "RouteSplitKind",
     "RouteSplitPhase",
     "RouteSplitsResponse",
+    "RouteThrottleRequirement",
+    "RouteThrottleRequirementKeyBy",
+    "RouteThrottleRequirementMissingKeyPolicy",
     "RouteTraffic",
     "RouteTrafficRelease",
     "RouteTrafficReleaseMarkerKind",
     "RouteTrafficWindow",
-    "RouteThrottleRequirement",
-    "RouteThrottleRequirementKeyBy",
-    "RouteThrottleRequirementMissingKeyPolicy",
     "RunArtifactDelivery",
     "RunArtifactDeliveryStatus",
     "RunArtifactObject",
@@ -14613,7 +14588,6 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
-    "SaveReleasePerformanceSnapshotRequest",
     "SavedInsight",
     "SavedInsightAlert",
     "SavedInsightAlertComparison",
@@ -14627,6 +14601,7 @@ __all__ = (
     "SavedRouteRequirements",
     "SaveProfileDeploymentPolicyRequest",
     "SaveProfileInvestigationRequest",
+    "SaveReleasePerformanceSnapshotRequest",
     "SaveRouteRequirementsRequest",
     "SaveStoredWorkflowDraftRequest",
     "SaveStoredWorkflowLiveSuiteRequest",

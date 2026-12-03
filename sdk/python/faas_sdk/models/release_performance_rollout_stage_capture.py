@@ -31,7 +31,7 @@ class ReleasePerformanceRolloutStageCapture:
     baseline_deployment_id: UUID
     status: ReleasePerformanceRolloutStageCaptureStatus
     ready_at: datetime.datetime | Unset = UNSET
-    """ Earliest capture time for a closed stage. """
+    """Earliest capture time for a closed stage."""
     snapshot_id: UUID | Unset = UNSET
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

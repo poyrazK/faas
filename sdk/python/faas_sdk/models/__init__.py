@@ -2672,8 +2672,16 @@ from .release_diff_database import ReleaseDiffDatabase
 from .release_diff_database_run import ReleaseDiffDatabaseRun
 from .release_diff_database_run_status import ReleaseDiffDatabaseRunStatus
 from .release_diff_dependencies import ReleaseDiffDependencies
+from .release_diff_feature_flag import ReleaseDiffFeatureFlag
+from .release_diff_feature_flag_change import ReleaseDiffFeatureFlagChange
+from .release_diff_feature_flag_change_change import ReleaseDiffFeatureFlagChangeChange
+from .release_diff_feature_flag_evidence import ReleaseDiffFeatureFlagEvidence
+from .release_diff_feature_flag_type import ReleaseDiffFeatureFlagType
+from .release_diff_feature_flags import ReleaseDiffFeatureFlags
+from .release_diff_feature_flags_status import ReleaseDiffFeatureFlagsStatus
 from .release_diff_field import ReleaseDiffField
 from .release_diff_field_field import ReleaseDiffFieldField
+from .release_diff_flag_rollout import ReleaseDiffFlagRollout
 from .release_diff_key import ReleaseDiffKey
 from .release_diff_key_change import ReleaseDiffKeyChange
 from .release_diff_package import ReleaseDiffPackage
@@ -2684,6 +2692,13 @@ from .release_diff_postgres_change_credential_change import ReleaseDiffPostgresC
 from .release_diff_postgres_ref import ReleaseDiffPostgresRef
 from .release_diff_project_activation import ReleaseDiffProjectActivation
 from .release_diff_retained_baseline import ReleaseDiffRetainedBaseline
+from .release_diff_route_policy import ReleaseDiffRoutePolicy
+from .release_diff_route_policy_change import ReleaseDiffRoutePolicyChange
+from .release_diff_route_policy_change_change import ReleaseDiffRoutePolicyChangeChange
+from .release_diff_route_policy_evidence import ReleaseDiffRoutePolicyEvidence
+from .release_diff_route_policy_status import ReleaseDiffRoutePolicyStatus
+from .release_diff_route_rule import ReleaseDiffRouteRule
+from .release_diff_route_rule_validation_mode import ReleaseDiffRouteRuleValidationMode
 from .release_diff_serving_release import ReleaseDiffServingRelease
 from .release_diff_side import ReleaseDiffSide
 from .release_efficiency_measurements import ReleaseEfficiencyMeasurements
@@ -6006,13 +6021,13 @@ __all__ = (
     "ReleaseApprovalStatusState",
     "ReleaseDatabaseRef",
     "ReleaseDiff",
-    "ReleaseDiffAPIContract",
-    "ReleaseDiffAPIContractRequestStatus",
-    "ReleaseDiffAPIContractStatus",
     "ReleaseDiffActivationItem",
     "ReleaseDiffActivationItemBaselineStatus",
     "ReleaseDiffActivationPage",
     "ReleaseDiffActivationSide",
+    "ReleaseDiffAPIContract",
+    "ReleaseDiffAPIContractRequestStatus",
+    "ReleaseDiffAPIContractStatus",
     "ReleaseDiffBaseline",
     "ReleaseDiffBaselineSource",
     "ReleaseDiffBindings",
@@ -6034,12 +6049,12 @@ __all__ = (
     "ReleaseDiffFeatureFlagChange",
     "ReleaseDiffFeatureFlagChangeChange",
     "ReleaseDiffFeatureFlagEvidence",
-    "ReleaseDiffFeatureFlagType",
     "ReleaseDiffFeatureFlags",
     "ReleaseDiffFeatureFlagsStatus",
-    "ReleaseDiffFlagRollout",
+    "ReleaseDiffFeatureFlagType",
     "ReleaseDiffField",
     "ReleaseDiffFieldField",
+    "ReleaseDiffFlagRollout",
     "ReleaseDiffKey",
     "ReleaseDiffKeyChange",
     "ReleaseDiffPackage",
@@ -6050,7 +6065,6 @@ __all__ = (
     "ReleaseDiffPostgresRef",
     "ReleaseDiffProjectActivation",
     "ReleaseDiffRetainedBaseline",
-    "ReleaseDiffServingRelease",
     "ReleaseDiffRoutePolicy",
     "ReleaseDiffRoutePolicyChange",
     "ReleaseDiffRoutePolicyChangeChange",
@@ -6058,6 +6072,7 @@ __all__ = (
     "ReleaseDiffRoutePolicyStatus",
     "ReleaseDiffRouteRule",
     "ReleaseDiffRouteRuleValidationMode",
+    "ReleaseDiffServingRelease",
     "ReleaseDiffSide",
     "ReleaseEfficiencyMeasurements",
     "ReleaseEfficiencyResponse",

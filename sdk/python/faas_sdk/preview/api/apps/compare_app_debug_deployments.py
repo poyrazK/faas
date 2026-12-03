@@ -98,7 +98,9 @@ def sync_detailed(
     """Per-route latency compare.
 
      Compares two deployments' per-route latency distributions and returns
-    p50/p95/p99, represented request counts, and 5xx counts for the same samples.
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
     The default is a shared one-hour window.
     Set an empty before_after object to compare the 30 minutes on each side
     of a verified full traffic handoff. Set both before_after end timestamps
@@ -151,7 +153,9 @@ def sync(
     """Per-route latency compare.
 
      Compares two deployments' per-route latency distributions and returns
-    p50/p95/p99, represented request counts, and 5xx counts for the same samples.
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
     The default is a shared one-hour window.
     Set an empty before_after object to compare the 30 minutes on each side
     of a verified full traffic handoff. Set both before_after end timestamps
@@ -199,7 +203,9 @@ async def asyncio_detailed(
     """Per-route latency compare.
 
      Compares two deployments' per-route latency distributions and returns
-    p50/p95/p99, represented request counts, and 5xx counts for the same samples.
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
     The default is a shared one-hour window.
     Set an empty before_after object to compare the 30 minutes on each side
     of a verified full traffic handoff. Set both before_after end timestamps
@@ -250,7 +256,9 @@ async def asyncio(
     """Per-route latency compare.
 
      Compares two deployments' per-route latency distributions and returns
-    p50/p95/p99, represented request counts, and 5xx counts for the same samples.
+    p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+    Request trace_breakdown with one exact route label to inspect a bounded
+    sample for database and outbound HTTP patterns on retained critical paths.
     The default is a shared one-hour window.
     Set an empty before_after object to compare the 30 minutes on each side
     of a verified full traffic handoff. Set both before_after end timestamps

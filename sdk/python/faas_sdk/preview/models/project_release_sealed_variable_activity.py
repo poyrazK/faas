@@ -29,7 +29,7 @@ class ProjectReleaseSealedVariableActivity:
     latest_operation: ProjectReleaseSealedVariableActivityLatestOperation
     latest_recorded_at: datetime.datetime
     lifecycle: ProjectReleaseSealedVariableActivityLifecycle | Unset = UNSET
-    """ Key lifecycle confirmed by the journal across the full comparison window. """
+    """Key lifecycle confirmed by the journal across the full comparison window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

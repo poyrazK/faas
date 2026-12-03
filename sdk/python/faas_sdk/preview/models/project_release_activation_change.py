@@ -25,7 +25,7 @@ class ProjectReleaseActivationChange:
     app_id: UUID
     change: ProjectReleaseActivationChangeChange
     diff_available: bool
-    """ The workload's target still has a deployment diff at this activation ID. """
+    """The workload's target still has a deployment diff at this activation ID."""
     app_slug: str | Unset = UNSET
     from_: ReleaseDiffActivationSide | Unset = UNSET
     to: ReleaseDiffActivationSide | Unset = UNSET

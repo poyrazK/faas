@@ -12240,7 +12240,6 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
-
   /v1/deployments/{id}/timeline:
     parameters:
       - $ref: '#/components/parameters/Id32'

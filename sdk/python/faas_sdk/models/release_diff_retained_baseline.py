@@ -18,11 +18,11 @@ class ReleaseDiffRetainedBaseline:
     """Evidence available from an activation receipt after its baseline deployment has been pruned."""
 
     release: ReleaseDiffSide
-    """ One of the two compared releases. """
+    """One of the two compared releases."""
     runtime_fields: list[str]
-    """ Runtime fields covered by this comparison, including fields that are unchanged. """
+    """Runtime fields covered by this comparison, including fields that are unchanged."""
     unavailable_sections: list[str]
-    """ Diff sections for which evidence could not be compared. """
+    """Diff sections for which evidence could not be compared."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

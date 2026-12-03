@@ -21,15 +21,15 @@ class ProjectReleaseEffectiveConfigDiff:
     app_id: UUID
     app_slug: str
     coverage: ProjectReleaseImpactEvidence
-    """ Availability and applicability of the captured evidence for an individual check. """
+    """Availability and applicability of the captured evidence for an individual check."""
     changed_count: int
-    """ Added, removed, or changed resolved values. """
+    """Added, removed, or changed resolved values."""
     source_change_count: int
-    """ Keys with equal resolved value and a different source. """
+    """Keys with equal resolved value and a different source."""
     masked_count: int
-    """ Shared changes masked by unchanged workload overrides. """
+    """Shared changes masked by unchanged workload overrides."""
     unknown_count: int
-    """ Known candidate keys with insufficient plain evidence. """
+    """Known candidate keys with insufficient plain evidence."""
     keys: list[ProjectReleaseEffectiveConfigKey]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

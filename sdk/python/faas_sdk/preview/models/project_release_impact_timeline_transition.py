@@ -14,15 +14,9 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.project_release_activation import ProjectReleaseActivation
-    from ..models.project_release_activation_change import (
-        ProjectReleaseActivationChange,
-    )
-    from ..models.project_release_activation_impact import (
-        ProjectReleaseActivationImpact,
-    )
-    from ..models.project_release_activation_restored_workload import (
-        ProjectReleaseActivationRestoredWorkload,
-    )
+    from ..models.project_release_activation_change import ProjectReleaseActivationChange
+    from ..models.project_release_activation_impact import ProjectReleaseActivationImpact
+    from ..models.project_release_activation_restored_workload import ProjectReleaseActivationRestoredWorkload
 
 
 T = TypeVar("T", bound="ProjectReleaseImpactTimelineTransition")
@@ -33,14 +27,14 @@ class ProjectReleaseImpactTimelineTransition:
     """Changes from the graph immediately before this activation to the graph after it."""
 
     activation: ProjectReleaseActivation
-    """ A committed switch of the project release graph. """
+    """A committed switch of the project release graph."""
     membership: ProjectReleaseImpactTimelineTransitionMembership
-    """ Availability of the membership evidence for this transition. """
+    """Availability of the membership evidence for this transition."""
     workloads: list[ProjectReleaseActivationChange]
     impact: ProjectReleaseActivationImpact
-    """ Observed review findings for the selected comparison and coverage of the underlying workload evidence. """
+    """Observed review findings for the selected comparison and coverage of the underlying workload evidence."""
     restored_workloads: list[ProjectReleaseActivationRestoredWorkload] | Unset = UNSET
-    """ Workloads that returned to their deployment from the selected baseline at this activation. """
+    """Workloads that returned to their deployment from the selected baseline at this activation."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,45 +74,31 @@ class ProjectReleaseImpactTimelineTransition:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.project_release_activation import ProjectReleaseActivation
-        from ..models.project_release_activation_change import (
-            ProjectReleaseActivationChange,
-        )
-        from ..models.project_release_activation_impact import (
-            ProjectReleaseActivationImpact,
-        )
-        from ..models.project_release_activation_restored_workload import (
-            ProjectReleaseActivationRestoredWorkload,
-        )
+        from ..models.project_release_activation_change import ProjectReleaseActivationChange
+        from ..models.project_release_activation_impact import ProjectReleaseActivationImpact
+        from ..models.project_release_activation_restored_workload import ProjectReleaseActivationRestoredWorkload
 
         d = dict(src_dict)
         activation = ProjectReleaseActivation.from_dict(d.pop("activation"))
 
-        membership = check_project_release_impact_timeline_transition_membership(
-            d.pop("membership")
-        )
+        membership = check_project_release_impact_timeline_transition_membership(d.pop("membership"))
 
         workloads = []
         _workloads = d.pop("workloads")
         for workloads_item_data in _workloads:
-            workloads_item = ProjectReleaseActivationChange.from_dict(
-                workloads_item_data
-            )
+            workloads_item = ProjectReleaseActivationChange.from_dict(workloads_item_data)
 
             workloads.append(workloads_item)
 
         impact = ProjectReleaseActivationImpact.from_dict(d.pop("impact"))
 
         _restored_workloads = d.pop("restored_workloads", UNSET)
-        restored_workloads: list[ProjectReleaseActivationRestoredWorkload] | Unset = (
-            UNSET
-        )
+        restored_workloads: list[ProjectReleaseActivationRestoredWorkload] | Unset = UNSET
         if _restored_workloads is not UNSET:
             restored_workloads = []
             for restored_workloads_item_data in _restored_workloads:
-                restored_workloads_item = (
-                    ProjectReleaseActivationRestoredWorkload.from_dict(
-                        restored_workloads_item_data
-                    )
+                restored_workloads_item = ProjectReleaseActivationRestoredWorkload.from_dict(
+                    restored_workloads_item_data
                 )
 
                 restored_workloads.append(restored_workloads_item)

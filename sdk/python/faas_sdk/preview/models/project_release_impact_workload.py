@@ -14,13 +14,9 @@ from ..models.project_release_impact_workload_release_task_status import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.project_release_impact_breaking_change import (
-        ProjectReleaseImpactBreakingChange,
-    )
+    from ..models.project_release_impact_breaking_change import ProjectReleaseImpactBreakingChange
     from ..models.project_release_impact_coverage import ProjectReleaseImpactCoverage
-    from ..models.project_release_impact_postgres_switch import (
-        ProjectReleaseImpactPostgresSwitch,
-    )
+    from ..models.project_release_impact_postgres_switch import ProjectReleaseImpactPostgresSwitch
 
 
 T = TypeVar("T", bound="ProjectReleaseImpactWorkload")
@@ -31,11 +27,11 @@ class ProjectReleaseImpactWorkload:
     app_id: UUID
     coverage: ProjectReleaseImpactCoverage
     api_breaking_count: int
-    """ Total verified breaking changes. The list of examples may be capped. """
+    """Total verified breaking changes. The list of examples may be capped."""
     api_breaking: list[ProjectReleaseImpactBreakingChange] | Unset = UNSET
     postgres_switches: list[ProjectReleaseImpactPostgresSwitch] | Unset = UNSET
     release_task_status: ProjectReleaseImpactWorkloadReleaseTaskStatus | Unset = UNSET
-    """ Observed outcome of the target deployment's release task. """
+    """Observed outcome of the target deployment's release task."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -83,15 +79,9 @@ class ProjectReleaseImpactWorkload:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.project_release_impact_breaking_change import (
-            ProjectReleaseImpactBreakingChange,
-        )
-        from ..models.project_release_impact_coverage import (
-            ProjectReleaseImpactCoverage,
-        )
-        from ..models.project_release_impact_postgres_switch import (
-            ProjectReleaseImpactPostgresSwitch,
-        )
+        from ..models.project_release_impact_breaking_change import ProjectReleaseImpactBreakingChange
+        from ..models.project_release_impact_coverage import ProjectReleaseImpactCoverage
+        from ..models.project_release_impact_postgres_switch import ProjectReleaseImpactPostgresSwitch
 
         d = dict(src_dict)
         app_id = UUID(d.pop("app_id"))
@@ -105,9 +95,7 @@ class ProjectReleaseImpactWorkload:
         if _api_breaking is not UNSET:
             api_breaking = []
             for api_breaking_item_data in _api_breaking:
-                api_breaking_item = ProjectReleaseImpactBreakingChange.from_dict(
-                    api_breaking_item_data
-                )
+                api_breaking_item = ProjectReleaseImpactBreakingChange.from_dict(api_breaking_item_data)
 
                 api_breaking.append(api_breaking_item)
 
@@ -116,9 +104,7 @@ class ProjectReleaseImpactWorkload:
         if _postgres_switches is not UNSET:
             postgres_switches = []
             for postgres_switches_item_data in _postgres_switches:
-                postgres_switches_item = ProjectReleaseImpactPostgresSwitch.from_dict(
-                    postgres_switches_item_data
-                )
+                postgres_switches_item = ProjectReleaseImpactPostgresSwitch.from_dict(postgres_switches_item_data)
 
                 postgres_switches.append(postgres_switches_item)
 
@@ -127,11 +113,7 @@ class ProjectReleaseImpactWorkload:
         if isinstance(_release_task_status, Unset):
             release_task_status = UNSET
         else:
-            release_task_status = (
-                check_project_release_impact_workload_release_task_status(
-                    _release_task_status
-                )
-            )
+            release_task_status = check_project_release_impact_workload_release_task_status(_release_task_status)
 
         project_release_impact_workload = cls(
             app_id=app_id,

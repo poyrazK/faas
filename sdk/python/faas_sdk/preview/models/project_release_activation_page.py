@@ -19,7 +19,7 @@ T = TypeVar("T", bound="ProjectReleaseActivationPage")
 class ProjectReleaseActivationPage:
     items: list[ProjectReleaseActivation]
     next_before: str | Unset = UNSET
-    """ Opaque cursor for the next older page. """
+    """Opaque cursor for the next older page."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

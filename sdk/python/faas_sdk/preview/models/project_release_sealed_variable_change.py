@@ -55,9 +55,7 @@ class ProjectReleaseSealedVariableChange:
 
         key = d.pop("key")
 
-        operation = check_project_release_sealed_variable_change_operation(
-            d.pop("operation")
-        )
+        operation = check_project_release_sealed_variable_change_operation(d.pop("operation"))
 
         recorded_at = datetime.datetime.fromisoformat(d.pop("recorded_at"))
 

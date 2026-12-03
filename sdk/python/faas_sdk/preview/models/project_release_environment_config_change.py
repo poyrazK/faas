@@ -17,7 +17,7 @@ T = TypeVar("T", bound="ProjectReleaseEnvironmentConfigChange")
 @_attrs_define
 class ProjectReleaseEnvironmentConfigChange:
     key: str
-    """ Plain environment variable name. """
+    """Plain environment variable name."""
     kind: ProjectReleaseEnvironmentConfigChangeKind
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

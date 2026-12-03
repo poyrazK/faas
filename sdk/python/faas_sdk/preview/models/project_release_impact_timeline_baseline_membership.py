@@ -2,9 +2,7 @@ from typing import Literal
 
 ProjectReleaseImpactTimelineBaselineMembership = Literal["complete", "unavailable"]
 
-PROJECT_RELEASE_IMPACT_TIMELINE_BASELINE_MEMBERSHIP_VALUES: set[
-    ProjectReleaseImpactTimelineBaselineMembership
-] = {
+PROJECT_RELEASE_IMPACT_TIMELINE_BASELINE_MEMBERSHIP_VALUES: set[ProjectReleaseImpactTimelineBaselineMembership] = {
     "complete",
     "unavailable",
 }

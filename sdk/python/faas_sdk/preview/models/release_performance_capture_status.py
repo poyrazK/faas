@@ -28,9 +28,9 @@ class ReleasePerformanceCaptureStatus:
     status: ReleasePerformanceCaptureStatusStatus
     handoff_at: datetime.datetime | Unset = UNSET
     ready_at: datetime.datetime | Unset = UNSET
-    """ Earliest capture time after the target window settles. """
+    """Earliest capture time after the target window settles."""
     snapshot_id: UUID | Unset = UNSET
-    """ Saved snapshot ID when captured. """
+    """Saved snapshot ID when captured."""
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

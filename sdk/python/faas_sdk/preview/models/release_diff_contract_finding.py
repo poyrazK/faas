@@ -18,12 +18,12 @@ T = TypeVar("T", bound="ReleaseDiffContractFinding")
 @_attrs_define
 class ReleaseDiffContractFinding:
     kind: str
-    """ Machine-readable compatibility change or evidence gap. """
+    """Machine-readable compatibility change or evidence gap."""
     path: str | Unset = UNSET
     method: str | Unset = UNSET
     response_status: str | Unset = UNSET
     location: str | Unset = UNSET
-    """ JSON pointer into a request or dotted path into a response schema. """
+    """JSON pointer into a request or dotted path into a response schema."""
     side: ReleaseDiffContractFindingSide | Unset = UNSET
     before: bool | str | Unset = UNSET
     after: bool | str | Unset = UNSET

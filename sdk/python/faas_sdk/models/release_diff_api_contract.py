@@ -39,8 +39,7 @@ class ReleaseDiffAPIContract:
     addition_count: int
     unknown_count: int
     truncated: bool | Unset = UNSET
-    """ At least one list shows only its first 100 findings. Counts include the findings omitted from these lists.
-    """
+    """At least one list shows only its first 100 findings. Counts include the findings omitted from these lists."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -23,9 +23,9 @@ class ProjectReleaseActivationImpact:
     """Observed review findings for the selected comparison and coverage of the underlying workload evidence."""
 
     coverage: ProjectReleaseActivationImpactCoverage
-    """ Overall coverage of the reported checks, including project membership evidence. """
+    """Overall coverage of the reported checks, including project membership evidence."""
     finding_count: int
-    """ Total confirmed breaking API changes, PostgreSQL switches, and failed or timed-out target release tasks. """
+    """Total confirmed breaking API changes, PostgreSQL switches, and failed or timed-out target release tasks."""
     workloads: list[ProjectReleaseImpactWorkload]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -53,9 +53,7 @@ class ProjectReleaseActivationImpact:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.project_release_impact_workload import (
-            ProjectReleaseImpactWorkload,
-        )
+        from ..models.project_release_impact_workload import ProjectReleaseImpactWorkload
 
         d = dict(src_dict)
         coverage = check_project_release_activation_impact_coverage(d.pop("coverage"))

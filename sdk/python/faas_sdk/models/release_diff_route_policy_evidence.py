@@ -15,7 +15,7 @@ T = TypeVar("T", bound="ReleaseDiffRoutePolicyEvidence")
 @_attrs_define
 class ReleaseDiffRoutePolicyEvidence:
     captured_at: datetime.datetime | Unset = UNSET
-    """ Capture time when a usable deployment snapshot is available. """
+    """Capture time when a usable deployment snapshot is available."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -29,20 +29,19 @@ class ProjectReleaseChangeTimeline:
     items: list[ProjectReleaseChangeEvent]
     sources: list[ProjectReleaseChangeSource]
     through: datetime.datetime | Unset = UNSET
-    """ Inclusive cutoff for changes since the selected activation. Pass as change_through to reopen this window.
-    """
+    """Inclusive cutoff for changes since the selected activation. Pass as change_through to reopen this window."""
     gateway_policies: list[ProjectReleaseGatewayEditBatch] | Unset = UNSET
-    """ Policy evidence for gateway edits on this page, matched by policy_batch_id. """
+    """Policy evidence for gateway edits on this page, matched by policy_batch_id."""
     runtime_config_adoption: ProjectReleaseConfigAdoption | Unset = UNSET
-    """ Plain configuration versions observed on currently running instances of the selected target graph. """
+    """Plain configuration versions observed on currently running instances of the selected target graph."""
     effective_config: ProjectReleaseEffectiveConfigSummary | Unset = UNSET
-    """ Net plain-input comparisons for authorized workloads in the captured graph. """
+    """Net plain-input comparisons for authorized workloads in the captured graph."""
     workload_config_adoption: ProjectReleaseWorkloadConfigAdoption | Unset = UNSET
-    """ Current observations for the active graph, using the keys recorded in the pinned review window. """
+    """Current observations for the active graph, using the keys recorded in the pinned review window."""
     workload_config: ProjectReleaseWorkloadConfigSummary | Unset = UNSET
-    """ Net changes to saved plain workload overrides for the captured graph. """
+    """Net changes to saved plain workload overrides for the captured graph."""
     next_before: str | Unset = UNSET
-    """ Pass as change_before with the same activation window and change kind. """
+    """Pass as change_before with the same activation window and change kind."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

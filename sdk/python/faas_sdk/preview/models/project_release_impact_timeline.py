@@ -13,19 +13,11 @@ from ..models.project_release_impact_timeline_baseline_membership import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.project_release_config_publication_page import (
-        ProjectReleaseConfigPublicationPage,
-    )
-    from ..models.project_release_flag_publication_page import (
-        ProjectReleaseFlagPublicationPage,
-    )
+    from ..models.project_release_config_publication_page import ProjectReleaseConfigPublicationPage
+    from ..models.project_release_flag_publication_page import ProjectReleaseFlagPublicationPage
     from ..models.project_release_gateway_edit_page import ProjectReleaseGatewayEditPage
-    from ..models.project_release_impact_timeline_transition import (
-        ProjectReleaseImpactTimelineTransition,
-    )
-    from ..models.project_release_sealed_variable_change_page import (
-        ProjectReleaseSealedVariableChangePage,
-    )
+    from ..models.project_release_impact_timeline_transition import ProjectReleaseImpactTimelineTransition
+    from ..models.project_release_sealed_variable_change_page import ProjectReleaseSealedVariableChangePage
 
 
 T = TypeVar("T", bound="ProjectReleaseImpactTimeline")
@@ -36,19 +28,19 @@ class ProjectReleaseImpactTimeline:
     """Review of the target and intervening activations, newest first. Continuation pages exclude the target."""
 
     baseline_membership: ProjectReleaseImpactTimelineBaselineMembership
-    """ Availability of full post-activation membership at the selected baseline for restoration checks. """
+    """Availability of full post-activation membership at the selected baseline for restoration checks."""
     items: list[ProjectReleaseImpactTimelineTransition]
     next_before: str | Unset = UNSET
-    """ Pass this cursor as intervening_before for the next page with the same selected activation pair. """
+    """Pass this cursor as intervening_before for the next page with the same selected activation pair."""
     flag_publications: ProjectReleaseFlagPublicationPage | Unset = UNSET
-    """ Recorded flag version publications within the selected interval, newest version first. """
+    """Recorded flag version publications within the selected interval, newest version first."""
     gateway_edits: ProjectReleaseGatewayEditPage | Unset = UNSET
-    """ Retained edits to app-owned gateway rules for authorized workloads in the selected environment at the time
-    of the edit. """
+    """Retained edits to app-owned gateway rules for authorized workloads in the selected environment at the time
+    of the edit."""
     config_publications: ProjectReleaseConfigPublicationPage | Unset = UNSET
-    """ Configuration versions recorded after the baseline through the target, in descending version order. """
+    """Configuration versions recorded after the baseline through the target, in descending version order."""
     sealed_variable_changes: ProjectReleaseSealedVariableChangePage | Unset = UNSET
-    """ Recorded shared sealed variable changes after the baseline through the target, newest first. """
+    """Recorded shared sealed variable changes after the baseline through the target, newest first."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,33 +92,19 @@ class ProjectReleaseImpactTimeline:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.project_release_config_publication_page import (
-            ProjectReleaseConfigPublicationPage,
-        )
-        from ..models.project_release_flag_publication_page import (
-            ProjectReleaseFlagPublicationPage,
-        )
-        from ..models.project_release_gateway_edit_page import (
-            ProjectReleaseGatewayEditPage,
-        )
-        from ..models.project_release_impact_timeline_transition import (
-            ProjectReleaseImpactTimelineTransition,
-        )
-        from ..models.project_release_sealed_variable_change_page import (
-            ProjectReleaseSealedVariableChangePage,
-        )
+        from ..models.project_release_config_publication_page import ProjectReleaseConfigPublicationPage
+        from ..models.project_release_flag_publication_page import ProjectReleaseFlagPublicationPage
+        from ..models.project_release_gateway_edit_page import ProjectReleaseGatewayEditPage
+        from ..models.project_release_impact_timeline_transition import ProjectReleaseImpactTimelineTransition
+        from ..models.project_release_sealed_variable_change_page import ProjectReleaseSealedVariableChangePage
 
         d = dict(src_dict)
-        baseline_membership = check_project_release_impact_timeline_baseline_membership(
-            d.pop("baseline_membership")
-        )
+        baseline_membership = check_project_release_impact_timeline_baseline_membership(d.pop("baseline_membership"))
 
         items = []
         _items = d.pop("items")
         for items_item_data in _items:
-            items_item = ProjectReleaseImpactTimelineTransition.from_dict(
-                items_item_data
-            )
+            items_item = ProjectReleaseImpactTimelineTransition.from_dict(items_item_data)
 
             items.append(items_item)
 
@@ -137,9 +115,7 @@ class ProjectReleaseImpactTimeline:
         if isinstance(_flag_publications, Unset):
             flag_publications = UNSET
         else:
-            flag_publications = ProjectReleaseFlagPublicationPage.from_dict(
-                _flag_publications
-            )
+            flag_publications = ProjectReleaseFlagPublicationPage.from_dict(_flag_publications)
 
         _gateway_edits = d.pop("gateway_edits", UNSET)
         gateway_edits: ProjectReleaseGatewayEditPage | Unset
@@ -153,18 +129,14 @@ class ProjectReleaseImpactTimeline:
         if isinstance(_config_publications, Unset):
             config_publications = UNSET
         else:
-            config_publications = ProjectReleaseConfigPublicationPage.from_dict(
-                _config_publications
-            )
+            config_publications = ProjectReleaseConfigPublicationPage.from_dict(_config_publications)
 
         _sealed_variable_changes = d.pop("sealed_variable_changes", UNSET)
         sealed_variable_changes: ProjectReleaseSealedVariableChangePage | Unset
         if isinstance(_sealed_variable_changes, Unset):
             sealed_variable_changes = UNSET
         else:
-            sealed_variable_changes = ProjectReleaseSealedVariableChangePage.from_dict(
-                _sealed_variable_changes
-            )
+            sealed_variable_changes = ProjectReleaseSealedVariableChangePage.from_dict(_sealed_variable_changes)
 
         project_release_impact_timeline = cls(
             baseline_membership=baseline_membership,
