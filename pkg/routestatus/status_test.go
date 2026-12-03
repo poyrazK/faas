@@ -99,7 +99,7 @@ func TestBuildAmbiguousShapeAndUnavailableSections(t *testing.T) {
 			usage("GET", "/items/{id}", 10, 1),
 			usage("GET", "/items/{slug}", 10, 1),
 		}},
-		Unavailable: map[string]string{"monitor": "request telemetry is not included in this plan"},
+		Unavailable: map[string]string{"production_report": "the monitor report covers a different deployment"},
 	}
 	s := Build(in)
 	if len(s.Routes) != 3 {
@@ -112,9 +112,12 @@ func TestBuildAmbiguousShapeAndUnavailableSections(t *testing.T) {
 		if r.Path != "/items/{itemId}" && (r.InContract || r.ContractPath != "") {
 			t.Errorf("observed row joined an ambiguous contract operation: %+v", r)
 		}
+		if r.Requests > 0 && (r.Protection != "unknown" || !hasGap(r, GapProtectionUnknown) || hasGap(r, GapUnprotected)) {
+			t.Errorf("missing monitor evidence was classified as absent protection: %+v", r)
+		}
 	}
-	if s.Unavailable["monitor"] == "" {
-		t.Error("unavailable section was dropped")
+	if s.Unavailable["production_report"] == "" || s.Summary.Protected != 0 || s.Summary.Unprotected != 0 {
+		t.Errorf("unavailable monitor contaminated the protection summary: %+v", s)
 	}
 	if empty := Build(Inputs{App: "api"}); empty.Routes == nil || len(empty.Routes) != 0 || empty.Summary.Routes != 0 {
 		t.Errorf("empty build = %+v", empty)

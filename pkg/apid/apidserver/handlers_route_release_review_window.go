@@ -87,6 +87,10 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		out.Status = api.RouteReleaseWindowMissingBaseline
 	case 1:
 		row := rows[0]
+		if row.SharedMinutes < api.RouteHealthWindows {
+			out.Status = api.RouteReleaseWindowInsufficientOverlap
+			return out, nil
+		}
 		out.BaselineDeployment = row.BaselineID
 		out.From, out.Until = new(row.WindowFrom.Time.UTC()), new(row.WindowUntil.Time.UTC())
 	default:

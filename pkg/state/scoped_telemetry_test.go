@@ -254,43 +254,51 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 	from := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 	until := from.Add(2 * time.Minute)
 	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$3 WHERE id IN ($1,$2)", baseline.ID, candidate.ID, from)
-	for i, path := range []string{"/same", "/worse"} {
+	for i, path := range []string{"/same", "/worse", "/sparse-minute"} {
 		for _, sample := range []struct {
 			deployment string
 			minute     int
-			requests   int
-			errors     [2]int
+			requests   [3]int
+			errors     [3]int
 		}{
-			{baseline.ID, 0, 900, [2]int{0, 90}}, {candidate.ID, 0, 100, [2]int{0, 12}},
-			{baseline.ID, 1, 500, [2]int{50, 0}}, {candidate.ID, 1, 500, [2]int{50, 10}},
+			{baseline.ID, 0, [3]int{900, 900, 100}, [3]int{0, 90, 0}},
+			{candidate.ID, 0, [3]int{100, 100, 1}, [3]int{0, 12, 1}},
+			{baseline.ID, 1, [3]int{500, 500, 500}, [3]int{50, 0, 0}},
+			{candidate.ID, 1, [3]int{500, 500, 500}, [3]int{50, 10, 0}},
 		} {
 			at := from.Add(time.Duration(sample.minute) * time.Minute)
 			productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,count)
 				SELECT $1,$2,$3,$4,'GET',status,latency,$5,requests
 				FROM (VALUES (200,20,$6::int),(500,300,$7::int)) AS sample(status,latency,requests)
 				WHERE requests>0`,
-				acct.ID, app.ID, sample.deployment, path, at, sample.requests-sample.errors[i], sample.errors[i])
+				acct.ID, app.ID, sample.deployment, path, at, sample.requests[i]-sample.errors[i], sample.errors[i])
 		}
 	}
 	rows, err := store.ReadRouteReleaseOverlap(ctx, sqlc.ReadRouteReleaseOverlapParams{
 		AccountID: state.NewPgtypeUUID(uuid.MustParse(acct.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
 		BaselineID: state.NewPgtypeUUID(uuid.MustParse(baseline.ID)), CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)),
 		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
-		Methods: []string{"GET", "GET"}, Paths: []string{"/same", "/worse"},
+		Methods: []string{"GET", "GET", "GET"}, Paths: []string{"/same", "/worse", "/sparse-minute"},
 	})
-	if err != nil || len(rows) != 4 {
+	if err != nil || len(rows) != 6 {
 		t.Fatalf("overlap rows = %+v (%v)", rows, err)
 	}
 	for _, row := range rows {
-		requests, rate, p95 := int64(1400), 5.0, int32(20)
+		requests, supported, rate, p95 := int64(1400), int64(1000), 5.0, int32(20)
+		if row.RouteOrdinal == 3 {
+			requests, supported, rate = 600, 550, 0
+		}
 		if row.DeploymentID == candidate.ID {
-			requests = 600
+			requests, supported = 600, 200
 			if row.RouteOrdinal == 2 {
 				rate, p95 = 7, 300
 			}
+			if row.RouteOrdinal == 3 {
+				requests, supported, rate, p95 = 501, 10, 9.173478655767, 300
+			}
 		}
-		if row.Requests != requests || row.ServerErrorRatePct != rate || row.P95Ms != p95 || row.SharedMinutes != 2 {
-			t.Errorf("overlap row = %+v, want %d requests, %.1f%% 5xx and p95 %dms", row, requests, rate, p95)
+		if row.Requests != requests || row.WeightedSampleRequests != supported || row.ServerErrorRatePct != rate || row.P95Ms != p95 || row.SharedMinutes != 2 {
+			t.Errorf("overlap row = %+v, want %d requests, %d with weighted support, %.2f%% 5xx and p95 %dms", row, requests, supported, rate, p95)
 		}
 	}
 	bases, err := store.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
@@ -298,7 +306,7 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 		CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)), Scope: api.DefaultEnvScope,
 		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
 	})
-	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID ||
+	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID || bases[0].SharedMinutes != 2 ||
 		!bases[0].WindowFrom.Time.Equal(from) || !bases[0].WindowUntil.Time.Equal(until) {
 		t.Fatalf("serving baseline = %+v (%v), want %s sharing both minutes", bases, err, baseline.ID)
 	}

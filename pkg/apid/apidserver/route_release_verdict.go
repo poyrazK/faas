@@ -177,6 +177,10 @@ func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, ca
 		signal.Reason = "insufficient_requests"
 		return
 	}
+	if min(baseline.WeightedSampleRequests, candidate.WeightedSampleRequests) < signal.MinimumRequests {
+		signal.Reason = "insufficient_weighted_support"
+		return
+	}
 	left, right := routeReleaseSignalValues(signal.Metric, baseline, candidate)
 	delta := right - left
 	signal.Baseline, signal.Candidate, signal.Delta = &left, &right, &delta

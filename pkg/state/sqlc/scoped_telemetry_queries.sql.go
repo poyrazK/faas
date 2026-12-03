@@ -582,16 +582,17 @@ WITH routes AS (
 ), weighted AS (
   -- Give both releases the same combined traffic mix across shared minutes.
   -- Keep the original counts for minimum sample checks.
-  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.bucket, a.count::numeric * s.minute_requests
-    / sum(a.count) OVER (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id) AS weight
+  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.bucket, s.minute_requests
+    / sum(a.count) OVER (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id) AS request_weight
   FROM attributed a JOIN shared s USING (route_ordinal,bucket)
 ), latencies AS (
   SELECT route_ordinal,deployment_id,latency_ms,sum(count)::bigint AS requests,
-         sum(weight) AS weighted_requests,
-         coalesce(sum(weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors
+         sum(count * request_weight) AS weighted_requests,
+         coalesce(sum(count * request_weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors,
+         max(request_weight) AS max_request_weight
   FROM weighted GROUP BY route_ordinal,deployment_id,latency_ms
 ), ranked AS (
-  SELECT route_ordinal, deployment_id, latency_ms, requests, weighted_requests, weighted_errors, sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
+  SELECT route_ordinal, deployment_id, latency_ms, requests, weighted_requests, weighted_errors, max_request_weight, sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
             sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
   FROM latencies
 ), coverage AS (
@@ -603,6 +604,8 @@ WITH routes AS (
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
        sum(requests)::bigint AS requests,
+       -- Count how many requests would be needed if each carried the largest weight.
+       floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
        round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
        min(latency_ms) FILTER (WHERE round(cumulative / total,12) >= 0.95)::int AS p95_ms,
        shared_minutes,shared_from,shared_until,unattributed
@@ -622,15 +625,16 @@ type ReadRouteReleaseOverlapParams struct {
 }
 
 type ReadRouteReleaseOverlapRow struct {
-	RouteOrdinal       int64
-	DeploymentID       string
-	Requests           int64
-	ServerErrorRatePct float64
-	P95Ms              int32
-	SharedMinutes      int64
-	SharedFrom         pgtype.Timestamptz
-	SharedUntil        pgtype.Timestamptz
-	Unattributed       bool
+	RouteOrdinal           int64
+	DeploymentID           string
+	Requests               int64
+	WeightedSampleRequests int64
+	ServerErrorRatePct     float64
+	P95Ms                  int32
+	SharedMinutes          int64
+	SharedFrom             pgtype.Timestamptz
+	SharedUntil            pgtype.Timestamptz
+	Unattributed           bool
 }
 
 // Each requested route has its own shared UTC minutes. Keep route identity
@@ -658,6 +662,7 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 			&i.RouteOrdinal,
 			&i.DeploymentID,
 			&i.Requests,
+			&i.WeightedSampleRequests,
 			&i.ServerErrorRatePct,
 			&i.P95Ms,
 			&i.SharedMinutes,
@@ -734,7 +739,8 @@ WITH candidate_minutes AS MATERIALIZED (
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
-       (max(m.bucket) + interval '1 minute')::timestamptz AS window_until
+       (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
+       count(DISTINCT m.bucket)::bigint AS shared_minutes
 FROM request_telemetry t
 JOIN candidate_minutes m ON m.bucket=date_bin('1 minute', t.received_at, 'epoch'::timestamptz)
 JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
@@ -767,9 +773,10 @@ type ReadRouteReleaseWindowParams struct {
 }
 
 type ReadRouteReleaseWindowRow struct {
-	BaselineID  string
-	WindowFrom  pgtype.Timestamptz
-	WindowUntil pgtype.Timestamptz
+	BaselineID    string
+	WindowFrom    pgtype.Timestamptz
+	WindowUntil   pgtype.Timestamptz
+	SharedMinutes int64
 }
 
 // Use whole minutes of ordinary traffic attributed to both releases. Two
@@ -791,7 +798,12 @@ func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadR
 	items := []ReadRouteReleaseWindowRow{}
 	for rows.Next() {
 		var i ReadRouteReleaseWindowRow
-		if err := rows.Scan(&i.BaselineID, &i.WindowFrom, &i.WindowUntil); err != nil {
+		if err := rows.Scan(
+			&i.BaselineID,
+			&i.WindowFrom,
+			&i.WindowUntil,
+			&i.SharedMinutes,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

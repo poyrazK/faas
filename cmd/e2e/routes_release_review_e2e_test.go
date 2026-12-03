@@ -37,7 +37,8 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 	f.respond("/sparse", http.StatusOK, "sparse:stable")
 	f.vmmd.SetResponseForPath(canary.candidateInstance, "/sparse", e2etest.FakeResponse{Status: http.StatusOK, Body: []byte("sparse:candidate")})
 
-	measuredSamples := int(api.RouteHealthMinRequests)/api.RouteHealthWindows + 2
+	// Keep enough samples in each minute even if its traffic weight dominates.
+	measuredSamples := int(api.RouteHealthMinRequests)
 	routes := []struct {
 		path, status, reason string
 		candidateStatus      int

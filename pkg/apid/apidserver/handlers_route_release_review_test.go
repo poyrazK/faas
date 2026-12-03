@@ -47,8 +47,8 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 					{Method: "GET", Path: "/orders", Max5xxRateBPS: &threshold},
 				}}},
 		rows: []sqlc.ReadRouteReleaseOverlapRow{
-			{RouteOrdinal: 2, DeploymentID: testRouteBaseline, Requests: 100, ServerErrorRatePct: 1, P95Ms: 80, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
-			{RouteOrdinal: 2, DeploymentID: testRouteCandidate, Requests: 100, ServerErrorRatePct: 9, P95Ms: 110, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
+			{RouteOrdinal: 2, DeploymentID: testRouteBaseline, Requests: 100, WeightedSampleRequests: 100, ServerErrorRatePct: 1, P95Ms: 80, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
+			{RouteOrdinal: 2, DeploymentID: testRouteCandidate, Requests: 100, WeightedSampleRequests: 100, ServerErrorRatePct: 9, P95Ms: 110, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
 		},
 	}
 	s := &server{store: store}

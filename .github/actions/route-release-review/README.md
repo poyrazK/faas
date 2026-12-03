@@ -3,7 +3,7 @@
 Add these steps after a deploy step with `id: deploy` in a workflow whose
 candidate serves traffic alongside a baseline. The runner needs Python 3
 and a trusted Gregale CLI that supports `api route reviews prepare` and
-`api route compare --budgeted --save-review`.
+`api route compare --budgeted --save-review --evidence-sha256`.
 
 ```yaml
 - name: Prepare Routes review window
@@ -37,23 +37,25 @@ Either step accepts an optional `api-base` for a trusted alternate API and
 Preparation waits up to five minutes for the candidate's rollout to close
 and its telemetry to settle. It requires complete retained coverage of the
 full rollout, then returns the bounds of the whole minutes in which one
-baseline and the candidate both served traffic. If the window is still open,
-unavailable, missing a baseline, or ambiguous, the step fails with the
-corresponding `status`.
+baseline and the candidate both served traffic. Preparation requires at least
+two shared whole minutes. When the window is open, unavailable, missing a
+baseline, ambiguous, or too short, the step fails with the corresponding `status`.
 To make an explicit comparison, supply the deployment IDs and RFC3339
 bounds directly to the review step.
 
 The check polls for up to five minutes for the exact requested window to
-settle and any pending telemetry to arrive. If the evidence changes during
-a save, the check reads the same window again within that time limit. It
-saves the review on the candidate release before applying the selected gate.
+settle and any pending telemetry to arrive. It pins the save to the digest
+from the polling read. If the evidence changes during a save, the check
+reads the same window again within that time limit. It saves the review on
+the candidate release before applying the selected gate.
 The job summary shows the mode, release link, and each route's verdict and
 reasons.
 
 For each route, both releases' error rates and p95 use the same traffic mix.
 The combined request volume of both releases determines each shared minute's
-weight. Evidence thresholds and reported request counts use the actual
-number of requests observed for each release.
+weight. The displayed request counts reflect the requests observed for each
+release. Each signal also requires enough weighted sample support to keep a
+few heavily weighted requests from dominating its verdict.
 
 | Mode | Release behavior |
 | --- | --- |

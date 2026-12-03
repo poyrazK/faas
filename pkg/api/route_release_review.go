@@ -12,11 +12,12 @@ type RouteReleaseReviewOptions struct {
 }
 
 const (
-	RouteReleaseWindowReady             = "ready"
-	RouteReleaseWindowOpen              = "open_window"
-	RouteReleaseWindowUnavailable       = "window_unavailable"
-	RouteReleaseWindowMissingBaseline   = "missing_baseline"
-	RouteReleaseWindowAmbiguousBaseline = "ambiguous_baseline"
+	RouteReleaseWindowReady               = "ready"
+	RouteReleaseWindowOpen                = "open_window"
+	RouteReleaseWindowUnavailable         = "window_unavailable"
+	RouteReleaseWindowMissingBaseline     = "missing_baseline"
+	RouteReleaseWindowAmbiguousBaseline   = "ambiguous_baseline"
+	RouteReleaseWindowInsufficientOverlap = "insufficient_shared_minutes"
 )
 
 // RouteReleaseReviewWindow identifies a closed comparison derived from retained canary traffic.

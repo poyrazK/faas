@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -60,17 +61,28 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 	store := &routeReleaseTestStore{}
 	s := &server{store: store}
 	for _, tc := range []struct {
-		gaps []string
-		want string
+		gaps          []string
+		want          string
+		sharedMinutes int64
 	}{
 		{gaps: []string{"telemetry_ingestion_pending", "telemetry_coverage_unknown"}, want: api.RouteReleaseWindowOpen},
 		{gaps: []string{"telemetry_ingestion_pending", "telemetry_window_incomplete"}, want: api.RouteReleaseWindowUnavailable},
 		{want: api.RouteReleaseWindowMissingBaseline},
+		{sharedMinutes: 1, want: api.RouteReleaseWindowInsufficientOverlap},
+		{sharedMinutes: 2, want: api.RouteReleaseWindowReady},
 	} {
 		store.gaps = tc.gaps
+		store.windowRows = nil
+		if tc.sharedMinutes != 0 {
+			store.windowRows = []sqlc.ReadRouteReleaseWindowRow{{BaselineID: testRouteBaseline, SharedMinutes: tc.sharedMinutes,
+				WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: started.Add(time.Duration(tc.sharedMinutes) * time.Minute), Valid: true}}}
+		}
 		out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
 		if problem != nil || out.Status != tc.want {
 			t.Fatalf("gaps %v produced %q (%v), want %q", tc.gaps, out.Status, problem, tc.want)
+		}
+		if out.Status == api.RouteReleaseWindowInsufficientOverlap && (out.BaselineDeployment != "" || out.From != nil || out.Until != nil) {
+			t.Fatalf("short overlap advertised a ready review: %+v", out)
 		}
 	}
 }

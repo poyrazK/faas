@@ -126,6 +126,7 @@ type TrafficEvidence struct {
 // Gap identifiers are stable for JSON clients.
 const (
 	GapUnprotected        = "traffic_without_protection"
+	GapProtectionUnknown  = "route_protection_unknown"
 	GapOutsideContract    = "traffic_outside_contract"
 	GapNoTraffic          = "contract_route_without_traffic"
 	GapRollbackNoErrorCap = "rollback_needs_error_budget"
@@ -258,7 +259,7 @@ func Build(in Inputs) Status {
 	for _, r := range s.Routes {
 		s.Summary.Routes++
 		// Saved requirements check policy, not release health.
-		if r.Protection != "none" && r.Protection != "policy_only" {
+		if r.Protection != "none" && r.Protection != "policy_only" && r.Protection != "unknown" {
 			s.Summary.Protected++
 		}
 		if r.Protection == "rollback" {
@@ -304,6 +305,8 @@ func classify(r *Route, in Inputs) {
 	if in.Usage != nil && !in.Usage.RoutesTruncated {
 		r.TrafficKnown = true
 	}
+	productionUnknown := in.Monitor == nil && (in.Unavailable["production"] != "" || in.Unavailable["production_report"] != "")
+	canaryUnknown := in.HealthGate == nil && in.Unavailable["canary"] != ""
 	switch {
 	case r.Production != nil && r.Production.OnViolation == "rollback" && r.Production.Max5xxRateBPS != nil:
 		r.Protection = "rollback"
@@ -311,13 +314,19 @@ func classify(r *Route, in Inputs) {
 		r.Protection = "enforced"
 	case r.Canary != nil || r.Production != nil:
 		r.Protection = "monitored"
+	case productionUnknown || canaryUnknown:
+		r.Protection = "unknown"
 	case r.Requirements:
 		r.Protection = "policy_only"
 	default:
 		r.Protection = "none"
 	}
 	if r.Requests > 0 && r.Canary == nil && r.Production == nil {
-		r.Gaps = append(r.Gaps, GapUnprotected)
+		if r.Protection == "unknown" {
+			r.Gaps = append(r.Gaps, GapProtectionUnknown)
+		} else {
+			r.Gaps = append(r.Gaps, GapUnprotected)
+		}
 	}
 	if in.ContractCaptured && r.Requests > 0 && !r.InContract {
 		r.Gaps = append(r.Gaps, GapOutsideContract)

@@ -145,4 +145,8 @@ func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
 	if status.Summary.Rollback != 0 || status.LatestIncident != nil || status.Unavailable["production_report"] == "" {
 		t.Fatalf("status used monitor evidence from the weighted deployment: %+v", status)
 	}
+	if status.Summary.Unprotected != 0 || status.Summary.Protected != 0 || status.Routes[0].Protection != "unknown" ||
+		!slices.Contains(status.Routes[0].Gaps, routestatus.GapProtectionUnknown) {
+		t.Fatalf("unavailable monitor evidence was classified as absent protection: %+v", status)
+	}
 }

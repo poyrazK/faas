@@ -292,6 +292,7 @@ def prepare():
         "window_unavailable": "The candidate needs a closed rollout window with whole minutes and complete retained telemetry.",
         "missing_baseline": "No baseline served alongside the candidate in the retained window.",
         "ambiguous_baseline": "Multiple releases served alongside the candidate. Supply an explicit baseline and window.",
+        "insufficient_shared_minutes": "The candidate and baseline shared too few whole minutes for a route verdict. Let both releases serve traffic together for longer.",
     }
     if isinstance(status, str) and status in reasons:
         write_outputs(status=status)
@@ -380,7 +381,12 @@ def run():
         ):
             try:
                 snapshot, exit_code = cli_json(
-                    [*command, "--save-review", *gate_flags],
+                    [
+                        *command,
+                        "--save-review",
+                        "--evidence-sha256", report["evidence_sha256"],
+                        *gate_flags,
+                    ],
                     min(CLI_TIMEOUT, remaining),
                     "save the review",
                     token,
@@ -401,7 +407,7 @@ def run():
 
     digest = snapshot.get("evidence_sha256")
     if (
-        not valid_digest(digest)
+        digest != report["evidence_sha256"]
         or not isinstance(evidence, dict)
         or evidence.get("version") != 1
         or evidence.get("app_id") != report["app_id"]

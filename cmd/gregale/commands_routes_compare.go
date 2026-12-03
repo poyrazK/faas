@@ -28,6 +28,7 @@ func cmdRoutesCompare(args []string) int {
 	failOnIncomplete := fs.Bool("fail-on-incomplete", false, "exit 1 when the release review lacks comparison evidence")
 	saveVerdict := fs.Bool("save-verdict", false, "save the exact verdict and emit the saved artifact with --json")
 	saveReview := fs.Bool("save-review", false, "save the budgeted route review and emit the saved artifact with --json")
+	evidenceDigest := fs.String("evidence-sha256", "", "pin --save-review to a digest from an exact window and release pair")
 	budgeted := fs.Bool("budgeted", false, "review all routes with a budget for one candidate release")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -43,6 +44,9 @@ func cmdRoutesCompare(args []string) int {
 		(opts.Environment != "" && !api.ValidProjectEnvironmentSlug(opts.Environment)) {
 		return printErr("Invalid route comparison scope", errors.New("use --environment with a registered environment slug or --scope default"))
 	}
+	if *evidenceDigest != "" && (!*budgeted || !*saveReview || !validSavedRouteReviewDigest(*evidenceDigest)) {
+		return printErr("Invalid review digest", errors.New("provide a lowercase SHA256 digest with --budgeted --save-review"))
+	}
 	if *budgeted {
 		if *route != "" || *saveVerdict {
 			return printErr("Invalid route release review", errors.New("--route and --save-verdict apply to single-route comparisons"))
@@ -54,7 +58,7 @@ func cmdRoutesCompare(args []string) int {
 		}
 		return cmdRouteReleaseReview(positional[0], *candidate, api.RouteReleaseReviewOptions{
 			Scope: opts.Scope, Environment: opts.Environment, Since: opts.Since, Until: opts.Until, BaselineDeployment: *baseline,
-		}, checks, *saveReview)
+		}, checks, *saveReview, *evidenceDigest)
 	}
 	if *saveReview {
 		return printErr("Invalid route release review", errors.New("--save-review requires --budgeted"))
@@ -244,6 +248,11 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 			_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s, baseline %s of %d requests, candidate %s of %d requests). Inspect a window with larger samples.\n",
 				label, signal.Threshold, unit, comparisonMetric(true, verdict.BaselineRequests, "%d"), signal.MinimumRequests,
 				comparisonMetric(true, verdict.CandidateRequests, "%d"), signal.MinimumRequests)
+			continue
+		}
+		if signal.Reason == "insufficient_weighted_support" {
+			_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s). Collect more samples from both releases in the busiest shared minutes.\n",
+				label, signal.Threshold, unit)
 			continue
 		}
 		format := "%.2f" + strings.ReplaceAll(unit, "%", "%%")

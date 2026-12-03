@@ -112,7 +112,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertEqual(calls[0], calls[1])
         self.assertEqual(
             calls[1]
-            + ["--save-review", "--fail-on-regression", "--fail-on-incomplete"],
+            + ["--save-review", "--evidence-sha256", DIGEST, "--fail-on-regression", "--fail-on-incomplete"],
             calls[2],
         )
         self.assertEqual(calls[0][calls[0].index("--until") + 1], UNTIL)
@@ -170,7 +170,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
                 with patch.dict(review.os.environ, {"REVIEW_MODE": mode}):
                     self.assertEqual(review.main(), code)
                 read, save = [call.args[0] for call in self.cli.call_args_list]
-                self.assertEqual(save, read + ["--save-review", *flags])
+                self.assertEqual(save, read + ["--save-review", "--evidence-sha256", DIGEST, *flags])
                 outputs = dict(
                     line.split("=", 1) for line in self.outputs.read_text().splitlines()
                 )
@@ -199,14 +199,17 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
     def test_reloads_the_fixed_window_after_a_stale_save(self):
         problem = {"status": 409, "code": "conflict", "title": "Route review evidence changed"}
         conflict = subprocess.CompletedProcess([], 5, b"", json.dumps(problem).encode())
+        refreshed_digest = "d" * 64
         self.cli.side_effect = [
-            self.reply(self.ready), conflict, self.reply(self.ready), self.reply(self.snapshot)
+            self.reply(self.ready), conflict,
+            self.reply(dict(self.ready, evidence_sha256=refreshed_digest)),
+            self.reply(dict(self.snapshot, evidence_sha256=refreshed_digest)),
         ]
         self.assertEqual(review.main(), 0)
         self.sleep.assert_called_once()
         read, save, read_again, save_again = [call.args[0] for call in self.cli.call_args_list]
         self.assertEqual(read, read_again)
-        self.assertEqual(save, save_again)
+        self.assertEqual(save_again, [refreshed_digest if arg == DIGEST else arg for arg in save])
         self.assertIn("status=passed", self.outputs.read_text())
 
     def test_does_not_retry_an_unrelated_save_conflict(self):
@@ -265,6 +268,12 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
             evidence=dict(self.evidence, until="2026-12-01T11:04:00.000000122Z"),
         )
         self.cli.side_effect = [self.reply(self.ready), self.reply(wrong, 1)]
+        self.assertEqual(review.main(), 1)
+        self.assertIn("status=failed", self.outputs.read_text())
+        self.assertFalse(list(self.temp.glob("*/route-review.json")))
+
+    def test_rejects_a_receipt_for_a_different_digest(self):
+        self.cli.side_effect = [self.reply(self.ready), self.reply(dict(self.snapshot, evidence_sha256="d" * 64))]
         self.assertEqual(review.main(), 1)
         self.assertIn("status=failed", self.outputs.read_text())
         self.assertFalse(list(self.temp.glob("*/route-review.json")))
@@ -343,7 +352,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         )
 
     def test_preparation_reports_unavailable_or_ambiguous_windows_without_inputs(self):
-        for status in ("window_unavailable", "missing_baseline", "ambiguous_baseline"):
+        for status in ("window_unavailable", "missing_baseline", "ambiguous_baseline", "insufficient_shared_minutes"):
             with self.subTest(status=status):
                 self.outputs.write_text("")
                 self.cli.reset_mock()

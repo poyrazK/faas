@@ -29,7 +29,7 @@ inputs:
     required: false
     default: "https://api.gregale.dev"
   cli:
-    description: "Path to a trusted installed Gregale CLI with --save-review support"
+    description: "Path to a trusted installed Gregale CLI with --save-review and --evidence-sha256 support"
     required: false
     default: "gregale"
   mode:

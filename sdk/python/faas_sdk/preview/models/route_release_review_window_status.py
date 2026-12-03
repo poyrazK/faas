@@ -1,11 +1,17 @@
 from typing import Literal
 
 RouteReleaseReviewWindowStatus = Literal[
-    "ambiguous_baseline", "missing_baseline", "open_window", "ready", "window_unavailable"
+    "ambiguous_baseline",
+    "insufficient_shared_minutes",
+    "missing_baseline",
+    "open_window",
+    "ready",
+    "window_unavailable",
 ]
 
 ROUTE_RELEASE_REVIEW_WINDOW_STATUS_VALUES: set[RouteReleaseReviewWindowStatus] = {
     "ambiguous_baseline",
+    "insufficient_shared_minutes",
     "missing_baseline",
     "open_window",
     "ready",

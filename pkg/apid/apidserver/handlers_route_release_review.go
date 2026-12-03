@@ -238,7 +238,7 @@ func routeReleaseReviewRow(route api.RouteMonitorRoute, verdict api.RouteRelease
 	if baseline.DeploymentID != baselineID {
 		baseline, candidate = candidate, baseline
 	}
-	requests := min(baseline.Requests, candidate.Requests)
+	requests := min(baseline.Requests, candidate.Requests, baseline.WeightedSampleRequests, candidate.WeightedSampleRequests)
 	if requests >= api.RouteHealthMinRequests {
 		left, right := routeReleaseSignalValues("server_error_rate_pct", baseline, candidate)
 		review.ErrorRateDeltaPP = new(right - left)

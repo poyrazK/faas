@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,5 +181,65 @@ func TestRouteReleaseReviewCLIExportsTheScopedReport(t *testing.T) {
 		review.Routes[0].Verdict.Status != "regressed" || review.Routes[1].Verdict.Status != "unknown" ||
 		review.Routes[0].Verdict.MinimumSharedMinutes != 2 || len(review.Routes[1].Verdict.TelemetryGaps) != 2 {
 		t.Fatalf("review JSON and exit status: %d %s", code, &output)
+	}
+}
+
+func TestRouteReleaseReviewCLISavesOnlyPinnedEvidence(t *testing.T) {
+	const baseline = "11111111-1111-4111-8111-111111111111"
+	const candidate = "22222222-2222-4222-8222-222222222222"
+	digest := strings.Repeat("c", 64)
+	from := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	until := from.Add(time.Hour)
+	evidence := api.RouteReleaseReviewEvidence{Version: 1, AppID: "app-id", Scope: "staging", EnvironmentID: "stage-id",
+		BaselineDeployment: baseline, CandidateDeployment: candidate, From: from, Until: until,
+		Routes: []api.RouteReleaseReviewRow{{Method: "GET", Path: "/orders", Verdict: api.RouteReleaseVerdict{Status: "regressed"}}}}
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{name: "saved gate still blocks", want: 1},
+		{name: "stale evidence reaches the polling caller", want: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				q := r.URL.Query()
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/demo/deployments/"+candidate+"/route-review" ||
+					q.Get("environment") != "staging" || q.Get("baseline") != baseline ||
+					q.Get("since") != from.Format(time.RFC3339Nano) || q.Get("until") != until.Format(time.RFC3339Nano) {
+					t.Errorf("unexpected pinned save request: %s %s", r.Method, r.URL)
+				}
+				var request api.SaveRouteReleaseReviewRequest
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.EvidenceSHA256 != digest {
+					t.Errorf("save digest = %q (%v), want %s", request.EvidenceSHA256, err, digest)
+				}
+				if tc.want == 5 {
+					api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Route review evidence changed", "Refresh the release route review before saving"))
+					return
+				}
+				main.WriteJSONTest(w, api.RouteReleaseReviewSnapshot{EvidenceSHA256: digest, SavedAt: until.Add(time.Hour), Evidence: evidence})
+			}))
+			defer server.Close()
+			main.SetPreviewTestAuth(t)
+			t.Setenv("FAAS_API", server.URL)
+			var output bytes.Buffer
+			old := *main.OsStdout
+			*main.OsStdout = &output
+			t.Cleanup(func() { *main.OsStdout = old })
+			main.ResetJSONOut(t)
+			code := main.Run([]string{"api", "route", "compare", "demo", "--budgeted", "--candidate", candidate, "--baseline", baseline,
+				"--environment", "staging", "--since", from.Format(time.RFC3339Nano), "--until", until.Format(time.RFC3339Nano),
+				"--save-review", "--evidence-sha256", digest, "--fail-on-regression", "--json"})
+			if code != tc.want || reads.Load() != 1 {
+				t.Fatalf("pinned review exit = %d, requests = %d, output = %s", code, reads.Load(), &output)
+			}
+			if tc.want == 1 {
+				var snapshot api.RouteReleaseReviewSnapshot
+				if err := json.Unmarshal(output.Bytes(), &snapshot); err != nil || snapshot.EvidenceSHA256 != digest {
+					t.Fatalf("blocked gate did not emit the pinned artifact: %s (%v)", &output, err)
+				}
+			}
+		})
 	}
 }
