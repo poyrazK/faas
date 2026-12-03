@@ -17,8 +17,9 @@ type event struct {
 }
 
 type builder struct {
-	in     Inputs
-	events []event
+	eventRoutingHold string
+	in               Inputs
+	events           []event
 }
 
 func (b *builder) add(at time.Time, kind, summary, actor string, traffic *int, decision *api.RolloutDecision) {
@@ -168,8 +169,17 @@ func (b *builder) audit() {
 			data.Decision = nil
 		}
 		if row.Kind == "deploy.rollout_held" {
+			if data.Action == api.ReleaseEventHandlerRoutingDrift && data.FromPercent != nil {
+				b.eventRoutingHold = data.Reason
+				b.add(row.At, api.ReleaseEventHeld, fmt.Sprintf("Promotion held at %d%%. %s", *data.FromPercent, data.Reason),
+					"Gregale", data.FromPercent, nil)
+				continue
+			}
 			b.hold(row, data)
 			continue
+		}
+		if row.Kind == "deploy.traffic_changed" && data.ToPercent != nil && *data.ToPercent > 0 {
+			b.eventRoutingHold = ""
 		}
 		kind, summary, traffic := b.describe(row.Kind, data)
 		b.add(row.At, kind, summary, b.actor(row.Actor), traffic, data.Decision)

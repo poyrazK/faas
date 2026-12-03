@@ -304,7 +304,7 @@ preflight a project and prepare the first developer environment
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -397,6 +397,11 @@ RAM/CPU: use --size SIZE (--profile SIZE after the command is deprecated). Conne
 | `--preview` | preview local app defaults; no login needed |  |
 | `--plan` | alias of --preview |  |
 | `--dry-run` | check against remote state without deploying |  |
+| `--event-fixtures <PATH>` | compare active and proposed event routing for a single-app source dry run |  |
+| `--event-history-from <RFC3339>` | inclusive acceptance timestamp for retained-event routing impact |  |
+| `--event-history-until <RFC3339>` | exclusive acceptance timestamp for retained-event routing impact |  |
+| `--event-history-limit <N>` | bound the retained-event scan (default 50, maximum 100) |  |
+| `--max-event-loss <N>` | require a nonempty, untruncated history scan with at most N lost events, including with --lenient |  |
 | `--yes` | skip the apply confirmation prompt |  |
 | `--strict` | fail on schema/quota/env breaks (default with --dry-run, --diff, or --server-diff) |  |
 | `--lenient` | allow diff breaks; requires --dry-run, --diff, or --server-diff; excludes --strict |  |
@@ -1704,6 +1709,75 @@ gregale release timeline v42 --app my-api
 gregale release timeline v42 --app my-api --json
 ```
 
+### release event-check
+
+Verify declared event handler fixtures before promotion
+
+#### release event-check start
+
+Start a contained event handler check
+
+`gregale release event-check start [--app <SLUG>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug for a vN revision |  |
+
+#### release event-check status
+
+Show fixture results for a release event handler check
+
+`gregale release event-check status [--app <SLUG>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug for a vN revision |  |
+
+### release event-recovery
+
+Recover missed deliveries or failed handlers after a rollback
+
+#### release event-recovery list
+
+Preview recoverable receipts for a rolled-back release
+
+`gregale release event-recovery list [--app <SLUG>] [--subscription-id <UUID>] [--executions] [--limit <N>] [--cursor <CURSOR>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--subscription-id <UUID>` | restored subscription to check |  |
+| `--executions` | preview confirmed terminal handler failures |  |
+| `--limit <N>` | receipts to examine per page (default 50, maximum 100) |  |
+| `--cursor <CURSOR>` | continuation cursor from the preview (also --after) |  |
+
+#### release event-recovery apply
+
+Approve recovery for the deliveries in a preview selection
+
+`gregale release event-recovery apply [--app <SLUG>] --selection <TOKEN> --yes [--executions] [--idempotency-key <KEY>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--selection <TOKEN>` | selection from the preview | required |
+| `--yes` | approve the selected recovery | required |
+| `--executions` | replay the selected confirmed terminal handler failures |  |
+| `--idempotency-key <KEY>` | key for a separate approval of the same selection |  |
+
+#### release event-recovery items
+
+Show individual outcomes for a release handler recovery job
+
+`gregale release event-recovery items [--app <SLUG>] --job <ID> [--after <POSITION>] [--limit <N>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--job <ID>` | handler recovery job ID | required |
+| `--after <POSITION>` | return items after this position |  |
+| `--limit <N>` | items per page (maximum 100) |  |
+
 ### release hide
 
 Hide one deployment from the list
@@ -1947,7 +2021,7 @@ gregale release traffic set --app my-api --release v7 --percent 30
 
 Promote a live deployment to 100% production traffic
 
-`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
+`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--max-event-loss <N>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1956,6 +2030,10 @@ Promote a live deployment to 100% production traffic
 | `--at <WHEN>` | start the release&#39;s rollout at this time instead of now: +2h, 09:00, &#34;2026-10-22 09:00&#34; (local) or RFC 3339 |  |
 | `--release-notify <CHANNEL,...>` | Slack or email channels told when the scheduled release starts or cannot start (with --at) |  |
 | `--if-serving <ID>` | require this deployment id or vN revision to remain at 100% traffic |  |
+| `--max-event-loss <N>` | enforce an event loss budget at immediate production cutover |  |
+| `--event-history-from <RFC3339>` | inclusive acceptance timestamp for the cutover check |  |
+| `--event-history-until <RFC3339>` | exclusive acceptance timestamp for the cutover check |  |
+| `--event-history-limit <N>` | bound the retained-event scan (default 50, maximum 100) |  |
 | `--require-bindings` | enforce a bindings check at the server&#39;s traffic write |  |
 | `--max-verification-age <DURATION>` | maximum probe age (default 10m); requires --require-bindings |  |
 | `--allow-unsupported` | waive unsupported queue/outbound probes; requires --require-bindings |  |
@@ -14447,6 +14525,23 @@ Preview schema version coverage and validate payload samples
 | `--from <RFC3339>` | retained acceptance start |  |
 | `--until <RFC3339>` | exclusive retained acceptance end |  |
 | `--retained-limit <N>` | 1..100 matching payloads; default 100 |  |
+
+### event test
+
+Test local event subscriptions against JSON fixtures offline
+
+`gregale event test --fixtures <PATH> [--manifest <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--fixtures <PATH>` | JSON file of named events and their expected routing outcomes | required |
+| `--manifest <PATH>` | manifest path (defaults to gregale.yaml, gregale.yml or gregale.toml in the current directory) |  |
+
+Examples:
+
+```sh
+gregale event test --fixtures fixtures/events.json
+```
 
 ### event retention
 

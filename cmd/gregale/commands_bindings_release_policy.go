@@ -84,7 +84,7 @@ func cmdBindingsReleasePolicy(args []string) int {
 		p, err = client.GetBindingReleasePolicy(ctx, positional[0], *scope)
 	}
 	if err != nil {
-		return printBindingPromotionError(err)
+		return printTrafficPromotionError(err)
 	}
 	if err := validateBindingReleasePolicyResult(p, *scope); err != nil {
 		return printErr("Invalid release policy response", err)

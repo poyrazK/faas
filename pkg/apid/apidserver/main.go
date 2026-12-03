@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
+	"github.com/onebox-faas/faas/pkg/apid/releaserouting"
 	"log/slog"
 	"net"
 	"net/http"
@@ -844,6 +845,17 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runRollbackOn5xxWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runConfigGuardWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostReleaseWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventLossWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingReceiptWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRecoveryNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingDeferredRetryWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryHandlerNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetryProtectionWarningWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runDatabaseSwitchWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.plainRollbacks().Run(ctx) })
@@ -1694,6 +1706,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// expiries; the domain doctor records them, nothing else can see them.
 	if expiryStore, ok := srv.store.(state.CustomDomainCertExpiryStore); ok {
 		ops.Registry().MustRegister(certexpiry.New(expiryStore, time.Now, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetrySlotReleaseWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetrySlotReleaseWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryCapacityChangeWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryCapacityChangeWakeHealthCollectors(wakeHealth, srv.log)...)
 	}
 
 	srv.customMetricHistoryEnabled = deps.getenv("FAAS_CUSTOM_METRIC_HISTORY_ENABLED") == "1"

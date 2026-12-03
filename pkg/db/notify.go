@@ -737,6 +737,11 @@ const (
 	// NotifyEventSubscriptionChanged wakes event-routing workers after a
 	// manifest deploy creates or compensates a durable subscription row.
 	NotifyEventSubscriptionChanged = "event_subscription_changed"
+	// NotifyReleaseEventRoutingChanged wakes the release routing revision watcher.
+	NotifyReleaseEventRoutingChanged = "release_event_routing_changed"
+
+	// NotifyReleaseEventRoutingHandlerRetryReady wakes the handler retry worker when delivery capacity becomes available.
+	NotifyReleaseEventRoutingHandlerRetryReady = "release_event_routing_handler_retry_ready"
 	// NotifyEventPublished carries a small wake marker for the scheduler's
 	// durable fanout outbox. The payload is not the event envelope.
 	NotifyEventPublished = "event_published"

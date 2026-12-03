@@ -51,11 +51,11 @@ class EventRecoveryJob:
     paused_at: datetime.datetime | Unset = UNSET
     """Start time of the current pause; present only while paused."""
     execution: EventRecoveryExecutionSummary | Unset = UNSET
-    """Observations of admitted execution- or workflow-mode items. Both modes prefer the first saved terminal
-    result, then live evidence of the exact admitted generation. Later native resumes report superseded only without
-    an earlier saved terminal result. Missing evidence without a saved result is unknown. Native failed/dead runs
-    count as failed. Counts sum to tracked_count and are separate from job admission state. Omitted for routing
-    recovery. Saved results in both modes share recovery job retention."""
+    """Observations of admitted execution- and workflow-mode recovery and release recovery backfill items. Both
+    modes prefer the first saved terminal result, then live evidence of the exact admitted generation. Later native
+    resumes report superseded only without an earlier saved terminal result. Missing evidence without a saved result
+    is unknown. Native failed/dead runs count as failed. Counts sum to tracked_count and are separate from job
+    admission state. Omitted for routing recovery. Saved results in both modes share recovery job retention."""
     completed_at: datetime.datetime | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:

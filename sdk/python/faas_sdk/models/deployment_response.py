@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
     from ..models.dev_patch_preview import DevPatchPreview
     from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
+    from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.log_excerpt import LogExcerpt
     from ..models.rollback_operation import RollbackOperation
     from ..models.rollout_decision import RolloutDecision
@@ -94,6 +95,7 @@ class DeploymentResponse:
     kind: str
     status: str
     created_at: datetime.datetime
+    event_loss_promotion: EventLossPromotionReport | Unset = UNSET
     configuration: DeploymentConfigurationStatus | Unset = UNSET
     """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
     configuration_complete. Reads never create builds or modify schedules."""
@@ -287,11 +289,11 @@ class DeploymentResponse:
     rollout_aborted_reason: str | Unset = UNSET
     """Operator or orchestrator reason recorded when the rollout is aborted."""
     rollout_decision: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     rollout_hold: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     release: DeploymentRelease | Unset = UNSET
     """A deployment's release command run."""
     rollback_operation: RollbackOperation | Unset = UNSET
@@ -323,6 +325,10 @@ class DeploymentResponse:
         status = self.status
 
         created_at = self.created_at.isoformat()
+
+        event_loss_promotion: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_promotion, Unset):
+            event_loss_promotion = self.event_loss_promotion.to_dict()
 
         configuration: dict[str, Any] | Unset = UNSET
         if not isinstance(self.configuration, Unset):
@@ -680,6 +686,8 @@ class DeploymentResponse:
                 "created_at": created_at,
             }
         )
+        if event_loss_promotion is not UNSET:
+            field_dict["event_loss_promotion"] = event_loss_promotion
         if configuration is not UNSET:
             field_dict["configuration"] = configuration
         if staged_review is not UNSET:
@@ -837,6 +845,7 @@ class DeploymentResponse:
         from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
         from ..models.dev_patch_preview import DevPatchPreview
         from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
+        from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.log_excerpt import LogExcerpt
         from ..models.rollback_operation import RollbackOperation
         from ..models.rollout_decision import RolloutDecision
@@ -859,6 +868,13 @@ class DeploymentResponse:
         status = d.pop("status")
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
+        event_loss_promotion: EventLossPromotionReport | Unset
+        if isinstance(_event_loss_promotion, Unset):
+            event_loss_promotion = UNSET
+        else:
+            event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
 
         _configuration = d.pop("configuration", UNSET)
         configuration: DeploymentConfigurationStatus | Unset
@@ -1490,6 +1506,7 @@ class DeploymentResponse:
             kind=kind,
             status=status,
             created_at=created_at,
+            event_loss_promotion=event_loss_promotion,
             configuration=configuration,
             staged_review=staged_review,
             worker_drain=worker_drain,

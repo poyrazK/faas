@@ -97,6 +97,10 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 	if errors.Is(err, state.ErrCheckedRollbackChanged) {
 		return "failed", "rollback_deployment_changed", nil, nil
 	}
+	var refused *state.ReleaseEventLossRollbackRefusal
+	if errors.As(err, &refused) {
+		return "failed", refused.Code, nil, nil
+	}
 	if errors.Is(err, state.ErrServiceRolloutNotReady) {
 		return "blocked", "service_rollout_not_ready", []api.BindingCheckFinding{{Code: "service_rollout_not_ready", DeploymentID: target.ID, Message: "The rollback target needs ready service capacity before traffic can move."}}, nil
 	}

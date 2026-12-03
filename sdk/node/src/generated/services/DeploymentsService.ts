@@ -34,6 +34,10 @@ import type { DeploymentStagingRequest } from '../models/DeploymentStagingReques
 import type { DeploymentStagingSnapshot } from '../models/DeploymentStagingSnapshot.js';
 import type { DeploymentSubmissionReceipt } from '../models/DeploymentSubmissionReceipt.js';
 import type { DeploymentSummaryResponse } from '../models/DeploymentSummaryResponse.js';
+import type { EventRecoveryItems } from '../models/EventRecoveryItems.js';
+import type { EventRecoveryJob } from '../models/EventRecoveryJob.js';
+import type { EventReplayBackfillJobResponse } from '../models/EventReplayBackfillJobResponse.js';
+import type { EventReplayBackfillRetryResponse } from '../models/EventReplayBackfillRetryResponse.js';
 import type { LatestDeploymentsByAppResponse } from '../models/LatestDeploymentsByAppResponse.js';
 import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditResponse.js';
 import type { ListReleaseApprovalsResponse } from '../models/ListReleaseApprovalsResponse.js';
@@ -45,6 +49,26 @@ import type { RecoverRolloutRequest } from '../models/RecoverRolloutRequest.js';
 import type { ReleaseApprovalPolicy } from '../models/ReleaseApprovalPolicy.js';
 import type { ReleaseApprovalStatus } from '../models/ReleaseApprovalStatus.js';
 import type { ReleaseDiff } from '../models/ReleaseDiff.js';
+import type { ReleaseEventExecutionRecoveryPreview } from '../models/ReleaseEventExecutionRecoveryPreview.js';
+import type { ReleaseEventHandlerCheck } from '../models/ReleaseEventHandlerCheck.js';
+import type { ReleaseEventRecoveryPreview } from '../models/ReleaseEventRecoveryPreview.js';
+import type { ReleaseEventRecoveryRequest } from '../models/ReleaseEventRecoveryRequest.js';
+import type { ReleaseEventRoutingHandlerFollowupPreview } from '../models/ReleaseEventRoutingHandlerFollowupPreview.js';
+import type { ReleaseEventRoutingHandlerFollowupRequest } from '../models/ReleaseEventRoutingHandlerFollowupRequest.js';
+import type { ReleaseEventRoutingHandlerRetrySelection } from '../models/ReleaseEventRoutingHandlerRetrySelection.js';
+import type { ReleaseEventRoutingHandlerRetrySelectionPage } from '../models/ReleaseEventRoutingHandlerRetrySelectionPage.js';
+import type { ReleaseEventRoutingHandlerRetrySelectionRequest } from '../models/ReleaseEventRoutingHandlerRetrySelectionRequest.js';
+import type { ReleaseEventRoutingImpact } from '../models/ReleaseEventRoutingImpact.js';
+import type { ReleaseEventRoutingReceiptEvidence } from '../models/ReleaseEventRoutingReceiptEvidence.js';
+import type { ReleaseEventRoutingReceiptWatch } from '../models/ReleaseEventRoutingReceiptWatch.js';
+import type { ReleaseEventRoutingReceiptWatchRequest } from '../models/ReleaseEventRoutingReceiptWatchRequest.js';
+import type { ReleaseEventRoutingRecoveryPreview } from '../models/ReleaseEventRoutingRecoveryPreview.js';
+import type { ReleaseEventRoutingRecoveryRetryRequest } from '../models/ReleaseEventRoutingRecoveryRetryRequest.js';
+import type { ReleaseEventRoutingRecoveryStatus } from '../models/ReleaseEventRoutingRecoveryStatus.js';
+import type { ReleaseEventRoutingRetryBatch } from '../models/ReleaseEventRoutingRetryBatch.js';
+import type { ReleaseEventRoutingRetryBatchHandlerRequest } from '../models/ReleaseEventRoutingRetryBatchHandlerRequest.js';
+import type { ReleaseEventRoutingRetryBatchPage } from '../models/ReleaseEventRoutingRetryBatchPage.js';
+import type { ReleaseEventRoutingRetryBatchRequest } from '../models/ReleaseEventRoutingRetryBatchRequest.js';
 import type { ReleaseFreeze } from '../models/ReleaseFreeze.js';
 import type { ReleaseFreezeStatus } from '../models/ReleaseFreezeStatus.js';
 import type { ReleaseGate } from '../models/ReleaseGate.js';
@@ -2499,6 +2523,1233 @@ export class DeploymentsService {
     });
   }
   /**
+   * Read the delivery impact of a release routing incident.
+   * Reads retained receipts published by the release's app and compares them with tested subscription declarations. Reports original delivery proof, receipt links, and coverage limits. Requires the same MFA and read scope as the event receipt API.
+   * @returns ReleaseEventRoutingImpact Delivery impact and receipt coverage.
+   * @throws ApiError
+   */
+  public static getReleaseEventRoutingImpact({
+    id,
+    incidentId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+  }): CancelablePromise<ReleaseEventRoutingImpact> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/impact',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview confirmed misses from a restored routing incident.
+   * Pages through the restored incident window from newest to oldest. Lists retained receipts that omitted the tested subscriber or have a confirmed pre-enqueue routing failure. Reports evidence coverage for the page. Requires read access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingRecoveryPreview Confirmed misses and their approval selections.
+   * @throws ApiError
+   */
+  public static previewReleaseEventRoutingRecovery({
+    id,
+    incidentId,
+    after,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    /**
+     * Continuation cursor returned by the previous page for this incident window.
+     */
+    after?: string,
+  }): CancelablePromise<ReleaseEventRoutingRecoveryPreview> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      query: {
+        'after': after,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Approve selected misses from a restored routing incident.
+   * Rechecks the tested route and the selected receipts before staging. Approving the same receipt selection again returns the original job.
+   * @returns EventReplayBackfillJobResponse The targeted backfill job.
+   * @throws ApiError
+   */
+  public static applyReleaseEventRoutingRecovery({
+    id,
+    incidentId,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    requestBody: ReleaseEventRecoveryRequest,
+  }): CancelablePromise<EventReplayBackfillJobResponse> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read approved recovery items for a routing incident.
+   * Pages through retained approved items in descending acceptance order, including unwatched receipts. Reads live routing state and exact handler evidence. Requires read access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingRecoveryStatus Current recovery progress for the approved items on this page.
+   * @throws ApiError
+   */
+  public static getReleaseEventRoutingRecoveryStatus({
+    id,
+    incidentId,
+    after,
+    limit = 50,
+    retryableOnly = false,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    /**
+     * Continuation cursor for the same incident and filter.
+     */
+    after?: string,
+    limit?: number,
+    /**
+     * Return failures with a retained routing retry path and deferred retries waiting for capacity.
+     */
+    retryableOnly?: boolean,
+  }): CancelablePromise<ReleaseEventRoutingRecoveryStatus> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/status',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      query: {
+        'after': after,
+        'limit': limit,
+        'retryable_only': retryableOnly,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Retry routing for one approved recovery item.
+   * Requeues the observed failed attempt in its original backfill. With defer_on_capacity, Gregale saves eligible attempts that hit the active backfill limit for processing when capacity opens. Gregale rechecks the original acceptance, failed routing generation, and current tested route before requeuing. Requires deploy access to the publisher and tested subscriber.
+   * @returns EventReplayBackfillRetryResponse The selected item was returned to pending routing or saved to wait for backfill capacity.
+   * @throws ApiError
+   */
+  public static retryReleaseEventRoutingRecoveryItem({
+    id,
+    incidentId,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    requestBody: ReleaseEventRoutingRecoveryRetryRequest,
+  }): CancelablePromise<EventReplayBackfillRetryResponse> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List handler retry selections across a routing incident.
+   * Returns up to 20 selections per page, newest first, with each selection's batch_id. Requires read access to the publisher and tested subscriber. A filtered page may contain no matches and still have a next_cursor for older selections.
+   * @returns ReleaseEventRoutingHandlerRetrySelectionPage Selection summaries with batch IDs, progress, final counts when available, and links to saved results.
+   * @throws ApiError
+   */
+  public static listReleaseEventRoutingIncidentHandlerRetrySelections({
+    id,
+    incidentId,
+    filter,
+    after,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    /**
+     * Match selections with at least one item in the requested outcome. The needs_attention filter matches historical failures without a confirmed follow-up success, including failures with a follow-up still pending. Omit to list all selections.
+     */
+    filter?: 'in_progress' | 'failed' | 'unavailable' | 'needs_attention',
+    /**
+     * The next_cursor from the previous page for this incident. Keep the same filter when continuing.
+     */
+    after?: string,
+  }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelectionPage> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      query: {
+        'filter': filter,
+        'after': after,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List saved routing recovery retry batches for an incident.
+   * Returns the newest batches first. Requires read access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingRetryBatchPage A page of saved retry batches and current progress counts.
+   * @throws ApiError
+   */
+  public static listReleaseEventRoutingRetryBatches({
+    id,
+    incidentId,
+    after,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    /**
+     * Continuation cursor from a previous batch page for the same incident.
+     */
+    after?: string,
+  }): CancelablePromise<ReleaseEventRoutingRetryBatchPage> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      query: {
+        'after': after,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Save a batch of approved routing recovery retries.
+   * Records the full selection in one transaction. The worker checks each attempt independently and waits for backfill capacity when needed. Repeating the same selection with the same key returns the saved batch. Requires deploy access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingRetryBatch The whole batch is saved. The Location header identifies its status endpoint.
+   * @throws ApiError
+   */
+  public static createReleaseEventRoutingRetryBatch({
+    id,
+    incidentId,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    requestBody: ReleaseEventRoutingRetryBatchRequest,
+  }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read a saved routing recovery retry batch.
+   * Returns an outcome for every submitted item. Requires read access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingRetryBatch Current batch progress and saved item results.
+   * @throws ApiError
+   */
+  public static getReleaseEventRoutingRetryBatch({
+    id,
+    incidentId,
+    batchId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+  }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Cancel remaining items in a saved routing recovery retry batch.
+   * Cancels pending and capacity-waiting retries and saves the cancelling actor. Already queued retries are counted in the response. Repeating cancellation returns the saved results. Requires deploy access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingRetryBatch Current batch progress and the saved cancellation, when at least one item was cancelled.
+   * @throws ApiError
+   */
+  public static cancelReleaseEventRoutingRetryBatch({
+    id,
+    incidentId,
+    batchId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+  }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/cancel',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Replay the failed subscriber invocation for one routing retry batch item.
+   * Submit the handler_retry object from the batch result. Gregale verifies the retained receipt and the exact failed or dead-lettered invocation generation. Concurrent requests reuse the same execution replay. Requires deploy access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingRetryBatch Current batch results, including the linked handler replay alongside the original delivery outcome.
+   * @throws ApiError
+   */
+  public static retryReleaseEventRoutingBatchHandler({
+    id,
+    incidentId,
+    batchId,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+    requestBody: ReleaseEventRoutingRetryBatchHandlerRequest,
+  }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handler',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List saved handler retry selections for a routing retry batch.
+   * Returns up to 20 selections per page, newest first. Requires read access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingHandlerRetrySelectionPage Selection summaries with progress, final counts when available, and links to exact results.
+   * @throws ApiError
+   */
+  public static listReleaseEventRoutingHandlerRetrySelections({
+    id,
+    incidentId,
+    batchId,
+    after,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+    /**
+     * The next_cursor from the previous page for this batch.
+     */
+    after?: string,
+  }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelectionPage> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+      },
+      query: {
+        'after': after,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Save a selection of failed subscriber handlers to replay.
+   * Submit the handler_retry objects from this batch. Gregale checks each receipt, invocation generation, and authority before replaying it. Requires deploy access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingHandlerRetrySelection The saved selection and its current per-item results. Reusing the key with the same items returns the same selection.
+   * @throws ApiError
+   */
+  public static createReleaseEventRoutingHandlerRetrySelection({
+    id,
+    incidentId,
+    batchId,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+    requestBody: ReleaseEventRoutingHandlerRetrySelectionRequest,
+  }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read the saved results for a selection of handler retries.
+   * Requires read access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingHandlerRetrySelection The saved selection and its current per-item results.
+   * @throws ApiError
+   */
+  public static getReleaseEventRoutingHandlerRetrySelection({
+    id,
+    incidentId,
+    batchId,
+    selectionId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+    selectionId: string,
+  }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+        'selection_id': selectionId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Preview follow-up retries from a saved handler selection.
+   * Shows the serving subscriber release, eligible failed or dead-lettered replays, and a reason for each ineligible item. Requires read access to the publisher and subscriber.
+   * @returns ReleaseEventRoutingHandlerFollowupPreview Follow-up retry preview.
+   * @throws ApiError
+   */
+  public static previewReleaseEventRoutingHandlerFollowup({
+    id,
+    incidentId,
+    batchId,
+    selectionId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+    selectionId: string,
+  }): CancelablePromise<ReleaseEventRoutingHandlerFollowupPreview> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+        'selection_id': selectionId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Save a follow-up selection for previewed failed replays.
+   * Requires deploy access to both apps. The worker rechecks the receipt, replay identity, and reviewed subscriber release before queueing each item. Reuse the same request key and inputs after an uncertain response.
+   * @returns ReleaseEventRoutingHandlerRetrySelection Saved follow-up selection.
+   * @throws ApiError
+   */
+  public static createReleaseEventRoutingHandlerFollowup({
+    id,
+    incidentId,
+    batchId,
+    selectionId,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+    selectionId: string,
+    requestBody: ReleaseEventRoutingHandlerFollowupRequest,
+  }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+        'selection_id': selectionId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Cancel pending and waiting handler retries in a saved selection.
+   * Requires deploy access to the publisher and tested subscriber. The first cancellation that stops work records the actor and time. Repeated requests return the saved result.
+   * @returns ReleaseEventRoutingHandlerRetrySelection The selection with cancelled items and any replays that were already linked.
+   * @throws ApiError
+   */
+  public static cancelReleaseEventRoutingHandlerRetrySelection({
+    id,
+    incidentId,
+    batchId,
+    selectionId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    batchId: string,
+    selectionId: string,
+  }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/cancel',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'batch_id': batchId,
+        'selection_id': selectionId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Recheck delivery evidence for one routing incident receipt.
+   * Reads the retained receipt scoped to the incident publisher and window. A currently eligible receipt can return a selection for separate approval. Requires read access to the publisher and tested subscriber.
+   * @returns ReleaseEventRoutingReceiptEvidence Current delivery evidence for the receipt.
+   * @throws ApiError
+   */
+  public static recheckReleaseEventRoutingReceipt({
+    id,
+    incidentId,
+    source,
+    eventId,
+    expectedAcceptedAt,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    source: string,
+    eventId: string,
+    /**
+     * Acceptance timestamp from the previously reviewed receipt.
+     */
+    expectedAcceptedAt?: string,
+  }): CancelablePromise<ReleaseEventRoutingReceiptEvidence> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      query: {
+        'source': source,
+        'event_id': eventId,
+        'expected_accepted_at': expectedAcceptedAt,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Watch one unresolved receipt in a restored routing incident.
+   * Tracks the exact receipt acceptance until delivery is verified, recovery becomes eligible, or the receipt expires or becomes unavailable. Repeating the request returns the existing watch. Requires deploy access to the publisher and tested subscriber apps.
+   * @returns ReleaseEventRoutingReceiptWatch The persisted watch and its latest recorded state.
+   * @throws ApiError
+   */
+  public static startReleaseEventRoutingReceiptWatch({
+    id,
+    incidentId,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    requestBody: ReleaseEventRoutingReceiptWatchRequest,
+  }): CancelablePromise<ReleaseEventRoutingReceiptWatch> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Recheck the exact receipt from an eligible routing watch.
+   * Reads current evidence using the original receipt identity stored by the watch. An approved backfill returns its exact item and available handler evidence. An eligible receipt awaiting approval returns a one-receipt selection. Requires read access to the publisher and tested subscriber apps.
+   * @returns ReleaseEventRoutingReceiptEvidence Current evidence for the watched receipt.
+   * @throws ApiError
+   */
+  public static reviewReleaseEventRoutingReceiptWatch({
+    id,
+    incidentId,
+    watchId,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    incidentId: string,
+    watchId: string,
+  }): CancelablePromise<ReleaseEventRoutingReceiptEvidence> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review',
+      path: {
+        'id': id,
+        'incident_id': incidentId,
+        'watch_id': watchId,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read the candidate's isolated event handler check.
+   * @returns ReleaseEventHandlerCheck Release and fixture revision evidence with individual fixture outcomes.
+   * @throws ApiError
+   */
+  public static getReleaseEventHandlerCheck({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<ReleaseEventHandlerCheck> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-handler-check',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Start declared fixtures on the staged release in a contained app.
+   * Repeated starts return the existing check for this deployment. Promotion requires a passing check for the same artifact.
+   * @returns ReleaseEventHandlerCheck The check already exists for this deployment.
+   * @throws ApiError
+   */
+  public static startReleaseEventHandlerCheck({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<ReleaseEventHandlerCheck> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-handler-check',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Preview missed deliveries from a rolled-back release.
+   * Scans retained receipts accepted between recorded subscription cutover and rollback. The predecessor's subscription set must still be serving.
+   * @returns ReleaseEventRecoveryPreview Confirmed receipts, skipped counts, and a selection for this page.
+   * @throws ApiError
+   */
+  public static previewReleaseEventRecovery({
+    id,
+    subscriptionId,
+    after,
+    limit = 50,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * Restored subscription to check. When one is eligible it is selected automatically.
+     */
+    subscriptionId?: string,
+    /**
+     * Continuation cursor for the same window and subscription revision.
+     */
+    after?: string,
+    limit?: number,
+  }): CancelablePromise<ReleaseEventRecoveryPreview> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-recovery',
+      path: {
+        'id': id,
+      },
+      query: {
+        'subscription_id': subscriptionId,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Approve a selected set of receipts for release recovery.
+   * Creates an ordinary event backfill for the approved receipts after rechecking the rollback, subscription, existing deliveries and age limits.
+   * @returns EventReplayBackfillJobResponse Backfill queued.
+   * @throws ApiError
+   */
+  public static applyReleaseEventRecovery({
+    id,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody: ReleaseEventRecoveryRequest,
+  }): CancelablePromise<EventReplayBackfillJobResponse> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-recovery',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview confirmed terminal handler failures from a rolled-back release.
+   * Reads retained original deliveries with terminal attempts attributed to the watched release. The verified rollback must still serve the exact restored release window.
+   * @returns ReleaseEventExecutionRecoveryPreview Confirmed failed executions and an approval selection for this page.
+   * @throws ApiError
+   */
+  public static previewReleaseEventExecutionRecovery({
+    id,
+    after,
+    limit = 50,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * Continuation cursor for the same release window.
+     */
+    after?: string,
+    limit?: number,
+  }): CancelablePromise<ReleaseEventExecutionRecoveryPreview> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-recovery/executions',
+      path: {
+        'id': id,
+      },
+      query: {
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Approve replay of selected confirmed terminal handler failures.
+   * Creates a durable execution recovery job after rechecking proof and the restored release. Repeated approval of the same selection returns the same retained job.
+   * @returns EventRecoveryJob Execution recovery job queued.
+   * @throws ApiError
+   */
+  public static applyReleaseEventExecutionRecovery({
+    id,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody: {
+      selection: string;
+    },
+  }): CancelablePromise<EventRecoveryJob> {
+    return __request(OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/event-recovery/executions',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Show the individual outcomes of an approved release handler recovery.
+   * @returns EventRecoveryItems Retained delivery and execution outcomes for the requested release recovery job.
+   * @throws ApiError
+   */
+  public static listReleaseEventExecutionRecoveryItems({
+    id,
+    jobId,
+    after,
+    limit,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    jobId: string,
+    /**
+     * Return items after this position.
+     */
+    after?: number,
+    limit?: number,
+  }): CancelablePromise<EventRecoveryItems> {
+    return __request(OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/event-recovery/executions/{jobID}/items',
+      path: {
+        'id': id,
+        'jobID': jobId,
+      },
+      query: {
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
    * Show a release's schedule.
    * The release's newest schedule: pending, or how it ended. 404 `scheduled_release_not_found` when the release was never scheduled.
    * @returns ScheduledRelease The schedule.
@@ -2616,6 +3867,8 @@ export class DeploymentsService {
    * other rollout gates still apply. Worker-only opt-in profiling rollback
    * atomically aborts the candidate and restores the exact stable predecessor
    * after lease, stage, policy, evidence and binding checks.
+   * A saved event loss policy can hold the final production stage with
+   * HTTP 409 and retained-event evidence in `event_loss_promotion`.
    *
    * @returns CanaryAdvanceResponse The atomically advanced deployment and audit row id.
    * @throws ApiError
@@ -2643,7 +3896,7 @@ export class DeploymentsService {
         401: `code: unauthorized`,
         403: `Plan tier gate tripped (Hobby / Free).`,
         404: `code: not_found`,
-        409: `Stale canary step, invalid rollout state, traffic sum conflict or enforced route gate blocked.`,
+        409: `Stale canary step, invalid rollout state, traffic sum conflict or a blocked rollout gate.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

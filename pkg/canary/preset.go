@@ -44,6 +44,10 @@ type Store interface {
 	ListCanaryInFlight(ctx context.Context) ([]CanaryRow, error)
 }
 
+type eventLossSampler interface {
+	SampleCanaryEventLoss(context.Context, string) error
+}
+
 // MirrorSummary is the aggregate signal used by a mirror_clean stage
 // condition. It deliberately mirrors only the fields needed by the
 // progression decision so pkg/canary stays independent of pkg/state.
@@ -217,7 +221,13 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 		return stats, nil
 	}
 	now := p.now()
+	sampler, _ := p.Store.(eventLossSampler)
 	for _, row := range rows {
+		if sampler != nil {
+			if err := sampler.SampleCanaryEventLoss(ctx, row.ID); err != nil {
+				p.Log.Warn("canary: sample event loss", "deployment_id", row.ID, "err", err)
+			}
+		}
 		// SAFE-RELEASES production-leveling Stream F: when
 		// CanaryPreset == "custom", the per-row stages live on
 		// the deployment row's canary_stages jsonb column. The
@@ -280,6 +290,9 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 			stats.SkippedOutOfBounds++
 			continue
 		}
+		if nextStage.Percent == 100 && p.recoverEventLossHold(ctx, row, now, &stats) {
+			continue
+		}
 		// Wall-clock boundary: only advance when the current step's
 		// Duration has elapsed since canary_step_started_at. Migration
 		// 00517 (SAFE-RELEASES code-review hardening) locked the
@@ -340,6 +353,10 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 				// ADR-20261020085706: apid recorded why the release waits,
 				// and aborts it at the approval timeout.
 				stats.SkippedAwaitingApproval++
+				continue
+			case api.CodeEventLossBudgetExceeded, api.CodeEventLossScanEmpty, api.CodeEventLossScanTruncated,
+				api.CodeEventLossMinimumSamples, api.CodeEventLossObservationStale:
+				stats.SkippedEventLoss++
 				continue
 			}
 			p.Log.Warn("canary: advance failed",
@@ -809,4 +826,5 @@ type Stats struct {
 	// SkippedAwaitingApproval counts releases waiting for people
 	// (ADR-20261020085706).
 	SkippedAwaitingApproval int
+	SkippedEventLoss        int
 }

@@ -47,6 +47,7 @@ type contractTestStore interface {
 	state.EventReceiptScopeStore
 	state.EventReceiptStore
 	state.EventReplayPreviewStore
+	state.EventRoutingImpactStore
 	state.EventStorageUsageStore
 	state.EventSubscriptionControlStore
 	state.EventSubscriptionStore

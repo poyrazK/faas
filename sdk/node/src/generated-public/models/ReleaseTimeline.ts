@@ -3,6 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
+import type { ReleaseEventExecutionWatch } from './ReleaseEventExecutionWatch.js';
+import type { ReleaseEventHandlerCheck } from './ReleaseEventHandlerCheck.js';
+import type { ReleaseEventLossWatch } from './ReleaseEventLossWatch.js';
+import type { ReleaseEventRecoveryStatus } from './ReleaseEventRecoveryStatus.js';
 import type { ReleaseGateResult } from './ReleaseGateResult.js';
 import type { ReleaseTimelineEvent } from './ReleaseTimelineEvent.js';
 import type { ScheduledRelease } from './ScheduledRelease.js';
@@ -52,6 +56,10 @@ export type ReleaseTimeline = {
    * When the post-release watch stops judging the release.
    */
   watch_until?: string;
+  event_loss_watch?: ReleaseEventLossWatch;
+  event_execution_watch?: ReleaseEventExecutionWatch;
+  event_handler_check?: ReleaseEventHandlerCheck;
+  event_recovery?: ReleaseEventRecoveryStatus;
   approval?: ReleaseApprovalStatus;
   schedule?: ScheduledRelease;
   /**

@@ -16,6 +16,7 @@ import type { DeploymentStageState } from './DeploymentStageState.js';
 import type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 import type { DevPatchPreview } from './DevPatchPreview.js';
 import type { DurableEntityValidatorDeploymentInfo } from './DurableEntityValidatorDeploymentInfo.js';
+import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { RollbackOperation } from './RollbackOperation.js';
 import type { RolloutDecision } from './RolloutDecision.js';
@@ -29,6 +30,10 @@ import type { WorkloadDependency } from './WorkloadDependency.js';
  * One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape is non-secret by design.
  */
 export type DeploymentResponse = {
+  /**
+   * Retained-event comparison performed for this guarded traffic update.
+   */
+  event_loss_promotion?: EventLossPromotionReport;
   /**
    * Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
    */

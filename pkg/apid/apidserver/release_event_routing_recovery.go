@@ -1,0 +1,243 @@
+package apidserver
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+const releaseRoutingRetryRoute = "POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry"
+
+type releaseRoutingRecoveryScope struct {
+	store      state.ReleaseEventRoutingRecoveryStore
+	deployment state.Deployment
+	incident   string
+	subscriber state.App
+}
+
+func (s *server) loadReleaseEventRoutingRecovery(w http.ResponseWriter, r *http.Request, acct state.Account) (releaseRoutingRecoveryScope, bool) {
+	var scope releaseRoutingRecoveryScope
+	store, d, ok := releaseEventRecoveryStore[state.ReleaseEventRoutingRecoveryStore](s, w, r, acct)
+	if !ok {
+		return scope, false
+	}
+	incident, err := uuid.Parse(r.PathValue("incident_id"))
+	if err != nil {
+		s.notFound(w, "no such routing incident")
+		return scope, false
+	}
+	targetID, err := store.ReleaseEventRoutingRecoverySubscriber(r.Context(), acct.ID, d.AppID, d.ID, incident.String())
+	if err != nil {
+		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		return scope, false
+	}
+	target, err := s.store.AppByID(r.Context(), targetID)
+	if err != nil || target.AccountID != acct.ID {
+		if err == nil {
+			err = state.ErrNotFound
+		}
+		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		return scope, false
+	}
+	if problem := s.authorizeNamedApp(r, acct, target); problem != nil {
+		api.WriteProblem(w, problem)
+		return scope, false
+	}
+	return releaseRoutingRecoveryScope{store: store, deployment: d, incident: incident.String(), subscriber: target}, true
+}
+
+func (s *server) handleReleaseEventRoutingRecovery(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+	if !ok {
+		return
+	}
+	d := scope.deployment
+	if r.Method == http.MethodGet {
+		preview, err := scope.store.PreviewReleaseEventRoutingRecovery(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, r.URL.Query().Get("after"))
+		if err != nil {
+			s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+		return
+	}
+	var req api.ReleaseEventRecoveryRequest
+	if err := httpkit.DecodeJSONSized(r, &req, 8<<10); err != nil || req.Selection == "" {
+		api.WriteProblem(w, api.ErrValidation("Supply a selection from the routing incident recovery preview."))
+		return
+	}
+	job, err := scope.store.ApplyReleaseEventRoutingRecovery(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, req.Selection)
+	if err != nil {
+		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/v1/event-replays/"+job.ID)
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (s *server) recheckReleaseEventRoutingReceipt(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+	if !ok {
+		return
+	}
+	d := scope.deployment
+	query := r.URL.Query()
+	guard, err := api.ParseAppEventAcceptanceGuard(query.Get("expected_accepted_at"))
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	result, err := scope.store.RecheckReleaseEventRoutingReceipt(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, api.ReleaseEventRoutingReceiptQuery{
+		EventSource: query.Get("source"), EventID: query.Get("event_id"), ExpectedAcceptedAt: guard.ExpectedAcceptedAt,
+	})
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		s.notFound(w, "no such receipt in this routing incident")
+	case errors.Is(err, state.ErrRoutingIncidentReceiptReplaced):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "event_acceptance_replaced", "Event acceptance replaced", err.Error()))
+	case err != nil:
+		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+	default:
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+func (s *server) getReleaseEventRoutingRecoveryStatus(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	options := api.ReleaseEventRoutingRecoveryStatusOptions{After: query.Get("after")}
+	if raw := query.Get("limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > api.EventReplayPreviewPageMax {
+			api.WriteProblem(w, api.ErrValidation("limit must be between 1 and 100"))
+			return
+		}
+		options.Limit = limit
+	}
+	if raw := query.Get("retryable_only"); raw != "" {
+		retryable, err := strconv.ParseBool(raw)
+		if err != nil {
+			api.WriteProblem(w, api.ErrValidation("retryable_only must be true or false"))
+			return
+		}
+		options.RetryableOnly = retryable
+	}
+	d := scope.deployment
+	out, err := scope.store.ReadReleaseEventRoutingRecoveryStatus(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, options)
+	if err != nil {
+		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		return
+	}
+	for _, item := range out.Items {
+		if item.Retry != nil {
+			if !s.canRetryReleaseRoutingRecovery(r, acct, scope) {
+				for i := range out.Items {
+					out.Items[i].Retry = nil
+				}
+			}
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) canRetryReleaseRoutingRecovery(r *http.Request, acct state.Account, scope releaseRoutingRecoveryScope) bool {
+	if !middleware.HasScope(r, api.ScopesDeployWriteSurface...) {
+		return false
+	}
+	publisher, err := s.store.AppByID(r.Context(), scope.deployment.AppID)
+	if err != nil {
+		return false
+	}
+	actor := actorAccount(r, acct)
+	for _, app := range []state.App{publisher, scope.subscriber} {
+		probe := r.Clone(r.Context())
+		probe.Method = http.MethodPost
+		probe.URL.Path = "/v1/deployments/" + scope.deployment.ID + "/event-routing-incidents/" + scope.incident + "/recovery/retry"
+		if _, problem := appaccess.AuthorizeRoute(probe, s.store, nil, actor, app, releaseRoutingRetryRoute); problem != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *server) retryReleaseEventRoutingRecoveryItem(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+	if !ok {
+		return
+	}
+	var request api.ReleaseEventRoutingRecoveryRetryRequest
+	if err := httpkit.DecodeJSONSized(r, &request, 2<<10); err != nil {
+		api.WriteProblem(w, api.ErrValidation("Supply the retry details from an approved routing recovery item."))
+		return
+	}
+	d := scope.deployment
+	out, err := scope.store.RetryReleaseEventRoutingRecoveryItem(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, request)
+	if request.DeferOnCapacity && errors.Is(err, state.ErrEventReplayBackfillQuota) {
+		out, err = scope.store.DeferReleaseEventRoutingRecoveryRetry(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, request,
+			routingRecoveryRetryAuthorization(r, acct, scope.subscriber.OrgID))
+	}
+	switch {
+	case errors.Is(err, state.ErrReleaseEventRecoveryQuery):
+		api.WriteProblem(w, api.ErrValidation("Supply the retry details from an approved routing recovery item."))
+	case errors.Is(err, state.ErrEventReplayGenerationChanged):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseEventRecoveryChanged, "Routing attempt changed", "Another retry changed this routing attempt. Review its current status."))
+	case errors.Is(err, state.ErrEventReplayBackfillState), errors.Is(err, state.ErrReleaseEventRecoveryChanged):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseEventRecoveryChanged, "Routing attempt changed", "This routing attempt is no longer retryable. Review its current status."))
+	case errors.Is(err, state.ErrRoutingReceiptReviewExpired):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseEventRecoveryUnavailable, "Receipt unavailable", "The original receipt is no longer available for this backfill item."))
+	case errors.Is(err, state.ErrEventReplayAcceptanceChanged):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseEventRecoveryChanged, "Event acceptance changed", "Review the item to verify the receipt you want to retry."))
+	case errors.Is(err, state.ErrEventDeliveryExpired):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseEventRecoveryUnavailable, "Delivery expired", "The delivery deadline for this receipt has passed."))
+	case errors.Is(err, state.ErrNotFound):
+		s.notFound(w, "no such approved recovery item in this routing incident")
+	case errors.Is(err, state.ErrOrgAccessRevoked):
+		api.WriteProblem(w, api.ErrOrgRoleForbidden("retry this routing recovery item"))
+	case err != nil:
+		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+	default:
+		kind := "deployment.event_routing_recovery.item_retried"
+		if out.WaitingForCapacity {
+			kind = "deployment.event_routing_recovery.retry_waiting"
+		}
+		s.audit.Emit(r.Context(), kind, &acct.ID, map[string]any{
+			"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident, "backfill_job_id": out.Job.ID,
+			"acceptance_id": request.AcceptanceID, "routing_generation": request.ExpectedGeneration,
+		})
+		writeJSON(w, http.StatusAccepted, out)
+	}
+}
+
+func routingRecoveryRetryAuthorization(r *http.Request, acct state.Account, orgID string) state.RoutingRecoveryRetryAuthorization {
+	if grant, ok := appaccess.From(r); ok {
+		return state.RoutingRecoveryRetryAuthorization{AppOrgID: orgID, Actor: grant.Fence}
+	}
+	actor, key, ok := middleware.AccountFromContext(r)
+	if !ok {
+		actor = acct
+	}
+	fence := state.OrgAccessFence{AccountID: actor.ID}
+	if key != nil {
+		fence.CredentialID, fence.CredentialOrgID, fence.AppID = key.ID, key.OrgID, key.AppID
+	}
+	return state.RoutingRecoveryRetryAuthorization{AppOrgID: orgID, Actor: fence}
+}
+
+func (s *server) writeReleaseEventRoutingRecoveryProblem(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, state.ErrNotFound) {
+		s.notFound(w, "no such routing incident")
+		return
+	}
+	s.writeReleaseEventRecoveryProblem(w, r, err)
+}

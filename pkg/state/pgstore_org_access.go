@@ -115,9 +115,18 @@ func lockOrgAccess(ctx context.Context, tx pgx.Tx, f OrgAccessFence) error {
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.AccessRevision != f.Revision {
 		return rejectOrgAccess(ctx)
 	}
-	if err != nil || f.CredentialID == "" {
+	if err != nil {
 		return err
 	}
+	return lockOrgAccessCredential(ctx, tx, f)
+}
+
+func lockOrgAccessCredential(ctx context.Context, tx pgx.Tx, f OrgAccessFence) error {
+	if f.CredentialID == "" {
+		return nil
+	}
+	q := accesssql.New()
+	var err error
 	if f.AppID != "" {
 		_, err = q.LockDeployToken(ctx, tx, accesssql.LockDeployTokenParams{ID: mustPgUUID(f.CredentialID), AccountID: mustPgUUID(f.AccountID), AppID: mustPgUUID(f.AppID)})
 	} else if f.CredentialOrgID == "" {

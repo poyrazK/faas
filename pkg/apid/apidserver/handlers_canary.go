@@ -106,6 +106,11 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	var healthDecision api.RouteHealthDecision
 	var updated state.Deployment
 	var auditID int64
+	var eventLoss *api.EventLossPromotionReport
+	if profileIntent == 100 && state.IsProductionScope(d.Scope) {
+		ctx, report := state.WithStoredEventLossPromotion(r.Context(), acct.ID, d.ID)
+		r, eventLoss = r.WithContext(ctx), report
+	}
 	gateProblem, err := s.withBindingReleaseTraffic(r, acct, app, d, profileIntent, func(ctx context.Context) error {
 		var writeErr error
 		updated, auditID, writeErr = advancer.AdvanceCanary(state.WithRouteGuardRelease(ctx, guards), d.ID, state.CanaryAdvanceParams{
@@ -126,6 +131,10 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, gateProblem)
 		return
 	}
+	if problem := eventLossPromotionProblem(err, eventLoss); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if requireWorkerLease && err != nil {
 		s.abortRouteHealthHoldPastDeadline(r.Context(), err, app, d)
 	}
@@ -136,6 +145,8 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	response := api.CanaryAdvanceResponse{
 		Deployment: s.deploymentResponse(r.Context(), updated, app), AuditID: int64ToAuditIDString(auditID), RouteGate: &gateDecision, RouteHealth: &healthDecision, ProfileGate: &profileDecision,
 	}
+	response.Deployment.EventLossPromotion = eventLossPromotionReceipt(eventLoss)
+	s.recordEventLossPromotion(r.Context(), acct, app, eventLoss)
 	// An unreleased guard made no decision; the response does not name it.
 	if !guards.Requirements {
 		response.RouteGate = nil

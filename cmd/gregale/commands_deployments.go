@@ -369,6 +369,10 @@ func cmdDeployment(args []string) int {
 		return cmdDeploymentDiff(args[1:])
 	case "timeline":
 		return cmdDeploymentTimeline(args[1:])
+	case "event-recovery":
+		return cmdReleaseEventRecovery(args[1:])
+	case "event-check":
+		return cmdReleaseEventHandlerCheck(args[1:])
 	case "wait":
 		return cmdDeploymentWait(args[1:])
 	case subStatus:

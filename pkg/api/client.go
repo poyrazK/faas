@@ -2743,6 +2743,15 @@ func (c *Client) PatchDeploymentTrafficIfServingWithMCPAccess(ctx context.Contex
 	return out, err
 }
 
+// PromoteDeploymentWithEventLoss applies a server-side event loss budget at cutover.
+func (c *Client) PromoteDeploymentWithEventLoss(ctx context.Context, id string, servingID *string, policy EventLossPromotionPolicy) (DeploymentResponse, error) {
+	var out DeploymentResponse
+	err := c.do(ctx, "PATCH", "/v1/deployments/"+url.PathEscape(id)+"/traffic", UpdateDeploymentTrafficRequest{
+		TrafficPercent: 100, ExpectedServingDeploymentID: servingID, EventLossPolicy: &policy,
+	}, &out)
+	return out, err
+}
+
 // AdvanceCanary advances exactly one persisted canary step. APID resolves
 // the next percentage from the deployment's stored preset and performs the
 // expected-step compare-and-swap together with traffic, rollout state, and

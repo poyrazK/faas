@@ -114,6 +114,8 @@ def sync_detailed(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
 
     Args:
         id (str):
@@ -166,6 +168,8 @@ def sync(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
 
     Args:
         id (str):
@@ -213,6 +217,8 @@ async def asyncio_detailed(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
 
     Args:
         id (str):
@@ -263,6 +269,8 @@ async def asyncio(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
 
     Args:
         id (str):

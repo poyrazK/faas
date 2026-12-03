@@ -86,7 +86,7 @@ func (s *PgStore) productionDeadLetterRead(ctx context.Context, accountID, appID
 	return deadLetterEventFromSQLC(row), mapErr(err)
 }
 
-func (s *PgStore) productionDeadLetterReplay(ctx context.Context, accountID, appID, eventID string) (DeadLetterEvent, error) {
+func (s *PgStore) productionDeadLetterReplay(ctx context.Context, accountID, appID, eventID string, target *DeadLetterInvocationReplayTarget) (DeadLetterEvent, error) {
 	args, err := productionDeadLetterScope(accountID, appID, eventID)
 	if err != nil {
 		return DeadLetterEvent{}, err
@@ -104,7 +104,14 @@ func (s *PgStore) productionDeadLetterReplay(ctx context.Context, accountID, app
 		return DeadLetterEvent{}, mapErr(err)
 	}
 	ev := deadLetterEventFromSQLC(row)
-	now, err := replayDeadLetterEventTx(ctx, tx, accountID, ev.AppID, ev)
+	var generation pgtype.Int8
+	if target != nil {
+		if ev.Source != "invocation" || ev.SourceID != target.InvocationID {
+			return DeadLetterEvent{}, ErrConflict
+		}
+		generation = pgtype.Int8{Int64: target.ReplayGeneration, Valid: true}
+	}
+	now, err := replayDeadLetterEventTx(ctx, tx, accountID, ev.AppID, ev, generation)
 	if err != nil {
 		return DeadLetterEvent{}, err
 	}
@@ -138,7 +145,7 @@ func (s *PgStore) productionDeadLetterReplayMany(ctx context.Context, accountID,
 	var capped error
 	for _, row := range rows {
 		ev := deadLetterEventFromSQLC(row)
-		if _, err := replayDeadLetterEventTx(ctx, tx, accountID, ev.AppID, ev); err != nil {
+		if _, err := replayDeadLetterEventTx(ctx, tx, accountID, ev.AppID, ev, pgtype.Int8{}); err != nil {
 			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrKeyedReplayExpired) {
 				continue
 			}

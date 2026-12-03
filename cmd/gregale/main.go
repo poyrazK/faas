@@ -235,8 +235,12 @@ func run(args []string) (status int) {
 		return printErr("Invalid app target", err)
 	}
 	args = rewritten
-	// Help and version must remain available when saved configuration is broken.
+	// Local operations can run before checking connection settings.
 	switch args[0] {
+	case "events":
+		if len(args) > 1 && args[1] == "test" {
+			return cmdEvents(args[1:])
+		}
 	case "version", "--version", "-v":
 		// `gregale version --help` prints usage + docs link; bare
 		// `gregale version foo` still prints the version string (POSIX

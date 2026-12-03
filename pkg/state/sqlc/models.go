@@ -2479,6 +2479,20 @@ type BuilderVmCleanup struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type CanaryEventLossObservation struct {
+	DeploymentID   pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	ActiveMatchers []byte
+	Progress       []byte
+	StaleReason    string
+}
+
+type CanaryEventLossPending struct {
+	DeploymentID pgtype.UUID
+	OutboxID     int64
+}
+
 type CanaryRouteGate struct {
 	AppID     pgtype.UUID
 	AccountID pgtype.UUID
@@ -4092,6 +4106,7 @@ type DeploymentEventSubscriptionIntent struct {
 	Reason                  string
 	CreatedAt               pgtype.Timestamptz
 	UpdatedAt               pgtype.Timestamptz
+	ReleaseConfig           []byte
 }
 
 type DeploymentImagePreparation struct {
@@ -5342,14 +5357,15 @@ type EventExecutionOutcome struct {
 }
 
 type EventExecutionRoot struct {
-	RootInvocationID pgtype.UUID
-	RootCreatedAt    pgtype.Timestamptz
-	SubscriptionID   pgtype.UUID
-	AccountID        pgtype.UUID
-	AppID            pgtype.UUID
-	AcceptedAt       pgtype.Timestamptz
-	OutboxID         int64
-	RetentionSeconds int32
+	RootInvocationID    pgtype.UUID
+	RootCreatedAt       pgtype.Timestamptz
+	SubscriptionID      pgtype.UUID
+	AccountID           pgtype.UUID
+	AppID               pgtype.UUID
+	AcceptedAt          pgtype.Timestamptz
+	OutboxID            int64
+	RetentionSeconds    int32
+	ReleaseEventWatchID pgtype.UUID
 }
 
 type EventFanoutAttemptHistory struct {
@@ -5370,6 +5386,7 @@ type EventFanoutAttemptHistory struct {
 	RetryStopReason   string
 	FilterReason      string
 	HistoryBytes      int64
+	FilterReasonCode  string
 }
 
 type EventFanoutHistorySummary struct {
@@ -5519,6 +5536,7 @@ type EventRecoveryJob struct {
 	ExecutionAttentionNextAt      pgtype.Timestamptz
 	FailureCount                  int32
 	LastFailure                   string
+	ReleaseEventWindowID          pgtype.UUID
 }
 
 type EventRecoveryWorkflowResult struct {
@@ -5563,23 +5581,25 @@ type EventReplayJob struct {
 	FailureCount          int32
 	NextAttemptAt         pgtype.Timestamptz
 	LastFailure           string
+	ReleaseEventWindowID  pgtype.UUID
 }
 
 type EventReplayJobItem struct {
-	JobID         pgtype.UUID
-	OutboxID      int64
-	AcceptedAt    pgtype.Timestamptz
-	EventSource   string
-	EventID       string
-	EventType     string
-	SchemaVersion string
-	State         string
-	Attempts      int32
-	FailureCode   string
-	LastError     string
-	Retryable     bool
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	JobID                   pgtype.UUID
+	OutboxID                int64
+	AcceptedAt              pgtype.Timestamptz
+	EventSource             string
+	EventID                 string
+	EventType               string
+	SchemaVersion           string
+	State                   string
+	Attempts                int32
+	FailureCode             string
+	LastError               string
+	Retryable               bool
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	RoutingFailureHistoryID pgtype.Int8
 }
 
 type EventRoutingBacklog struct {
@@ -7060,20 +7080,21 @@ type Invocation struct {
 }
 
 type InvocationAttemptHistory struct {
-	ID               int64
-	InvocationID     pgtype.UUID
-	AccountID        pgtype.UUID
-	AppID            pgtype.UUID
-	RootInvocationID pgtype.UUID
-	RootCreatedAt    pgtype.Timestamptz
-	ReplayGeneration int64
-	Attempt          int32
-	StartedAt        pgtype.Timestamptz
-	FinishedAt       pgtype.Timestamptz
-	Outcome          string
-	ErrorDetail      string
-	NextAttemptAt    pgtype.Timestamptz
-	RetainUntil      pgtype.Timestamptz
+	ID                     int64
+	InvocationID           pgtype.UUID
+	AccountID              pgtype.UUID
+	AppID                  pgtype.UUID
+	RootInvocationID       pgtype.UUID
+	RootCreatedAt          pgtype.Timestamptz
+	ReplayGeneration       int64
+	Attempt                int32
+	StartedAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	Outcome                string
+	ErrorDetail            string
+	NextAttemptAt          pgtype.Timestamptz
+	RetainUntil            pgtype.Timestamptz
+	AnsweredByDeploymentID pgtype.UUID
 }
 
 type InvocationBacklogCounter struct {
@@ -13709,6 +13730,391 @@ type ReleaseDatabaseSwitch struct {
 	UpdatedAt           pgtype.Timestamptz
 }
 
+type ReleaseEventExecutionReplayGuard struct {
+	InvocationID     pgtype.UUID
+	ReplayGeneration int64
+	RestoredWindowID pgtype.UUID
+}
+
+type ReleaseEventExecutionWatch struct {
+	WindowID                pgtype.UUID
+	DeadlineAt              pgtype.Timestamptz
+	MinEvents               int32
+	MaxFailedEvents         int32
+	Progress                []byte
+	NextCheckAt             pgtype.Timestamptz
+	FinishedAt              pgtype.Timestamptz
+	MaxTerminalFailedEvents pgtype.Int4
+	RollbackDueAt           pgtype.Timestamptz
+	RollbackBlockedAt       pgtype.Timestamptz
+	RollbackBlockedCode     string
+}
+
+type ReleaseEventHandlerCheck struct {
+	DeploymentID        pgtype.UUID
+	Policy              []byte
+	FixturesSha256      string
+	Artifact            []byte
+	SandboxAppID        pgtype.UUID
+	SandboxDeploymentID pgtype.UUID
+	Status              string
+	Code                string
+	StartedAt           pgtype.Timestamptz
+	DeadlineAt          pgtype.Timestamptz
+	NextCheckAt         pgtype.Timestamptz
+	FinishedAt          pgtype.Timestamptz
+	Results             []byte
+}
+
+type ReleaseEventHandlerCheckFixture struct {
+	InvocationID   pgtype.UUID
+	DeploymentID   pgtype.UUID
+	Ordinal        int32
+	Name           string
+	ExpectedResult []byte
+	RequireAck     bool
+}
+
+type ReleaseEventHandlerCheckHop struct {
+	FixtureInvocationID pgtype.UUID
+	InvocationID        pgtype.UUID
+	CapturedEventID     pgtype.UUID
+	SubscriptionSha256  string
+	RoutingEnvelope     []byte
+}
+
+type ReleaseEventHandlerCheckSubscriber struct {
+	DeploymentID            pgtype.UUID
+	SourceDeploymentID      pgtype.UUID
+	SandboxAppID            pgtype.UUID
+	SandboxDeploymentID     pgtype.UUID
+	Artifact                []byte
+	PublisherSubscriptions  []byte
+	SubscriberSubscriptions []byte
+}
+
+type ReleaseEventLossWatch struct {
+	WindowID            pgtype.UUID
+	DeadlineAt          pgtype.Timestamptz
+	MinEvents           int32
+	MaxEventLoss        int32
+	Baseline            []byte
+	Progress            []byte
+	CursorAt            pgtype.Timestamptz
+	CursorID            int64
+	NextCheckAt         pgtype.Timestamptz
+	FinishedAt          pgtype.Timestamptz
+	RollbackEnabled     bool
+	RollbackDueAt       pgtype.Timestamptz
+	RollbackOperationID pgtype.UUID
+	RollbackBlockedAt   pgtype.Timestamptz
+	RollbackBlockedCode string
+}
+
+type ReleaseEventRecoveryExecution struct {
+	JobID               pgtype.UUID
+	OutboxID            int64
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    int64
+	TerminalState       pgtype.Text
+	Attempts            pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingDeferredRetry struct {
+	JobID           pgtype.UUID
+	OutboxID        int64
+	Generation      int64
+	AcceptedAt      pgtype.Timestamptz
+	ConfirmedAccess []byte
+	State           string
+	Reason          string
+	NextAttemptAt   pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingFence struct {
+	AccountID pgtype.UUID
+	Revision  int64
+}
+
+type ReleaseEventRoutingHandlerFollowupReplay struct {
+	SelectionID         pgtype.UUID
+	Position            int32
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    int64
+	TerminalState       pgtype.Text
+	TerminalAttempts    pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryConsumerIncreaseMatch struct {
+	WakeID                int64
+	IncreasedAt           pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	CapacityWaitStartedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryConsumerIncreaseWake struct {
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	SubscriptionID string
+	IncreaseXid    pgtype.Uint64
+	IncreasedAt    pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryConsumerWake struct {
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	SubscriptionID string
+	ReleaseXid     pgtype.Uint64
+	ReleasedAt     pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryPlanWake struct {
+	AccountID     pgtype.UUID
+	Plan          string
+	UpgradeXid    pgtype.Uint64
+	UpgradedAt    pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+	AccountLimit  int32
+	AppLimit      int32
+	ConsumerLimit int32
+	AccountSlots  int64
+	AppSlots      []byte
+	ConsumerSlots []byte
+}
+
+type ReleaseEventRoutingHandlerRetryPlanWakeMatch struct {
+	AccountID             pgtype.UUID
+	UpgradedAt            pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	InvocationID          pgtype.UUID
+	CapacityWaitStartedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySelection struct {
+	ID                           pgtype.UUID
+	BatchID                      pgtype.UUID
+	AccountID                    pgtype.UUID
+	ActorAccountID               pgtype.UUID
+	IdempotencyKey               pgtype.UUID
+	SelectionSha256              string
+	ConfirmedAccess              []byte
+	CreatedAt                    pgtype.Timestamptz
+	CancelledAt                  pgtype.Timestamptz
+	CancelledByAccountID         pgtype.UUID
+	ParentSelectionID            pgtype.UUID
+	TargetWindowID               pgtype.UUID
+	TargetDeploymentID           pgtype.UUID
+	ReceiptProtectionUntil       pgtype.Timestamptz
+	ProtectionWarningProcessedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySelectionItem struct {
+	SelectionID                pgtype.UUID
+	Position                   int32
+	AcceptedAt                 pgtype.Timestamptz
+	RoutingGeneration          int64
+	InvocationID               pgtype.UUID
+	InvocationCreatedAt        pgtype.Timestamptz
+	ReplayGeneration           int64
+	State                      string
+	Reason                     string
+	ReplayInvocationID         pgtype.UUID
+	NextAttemptAt              pgtype.Timestamptz
+	CancelledByOperator        bool
+	FollowupDueAt              pgtype.Timestamptz
+	ProtectedOutboxID          pgtype.Int8
+	WaitReason                 string
+	CapacityWaitAccountID      pgtype.UUID
+	CapacityWaitAppID          pgtype.UUID
+	CapacityWaitSubscriptionID pgtype.Text
+	CapacityWaitStartedAt      pgtype.Timestamptz
+	CapacityWaitSnapshot       interface{}
+	PendingWakeTrigger         pgtype.Text
+	PendingWakeAt              pgtype.Timestamptz
+	LastAttemptTrigger         pgtype.Text
+	LastAttemptAt              pgtype.Timestamptz
+	PendingWakeRecordedAt      pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySelectionNotice struct {
+	SelectionID    pgtype.UUID
+	PublisherOrgID pgtype.UUID
+	NextCheckAt    pgtype.Timestamptz
+	ProcessedAt    pgtype.Timestamptz
+	FollowupDueAt  pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySlotReleaseMatch struct {
+	WakeID                int64
+	ReleasedAt            pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	CapacityWaitStartedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySlotReleaseWaitMatch struct {
+	WakeID                int64
+	ReleasedAt            pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	CapacityWaitStartedAt pgtype.Timestamptz
+	FollowupDueAt         pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingIncident struct {
+	ID             pgtype.UUID
+	WindowID       pgtype.UUID
+	OpenedAt       pgtype.Timestamptz
+	ResolvedAt     pgtype.Timestamptz
+	Code           string
+	Fixture        string
+	App            string
+	SubscriptionID string
+	LastHealthyAt  pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingReceiptWatch struct {
+	ID          pgtype.UUID
+	IncidentID  pgtype.UUID
+	AccountID   pgtype.UUID
+	OutboxID    int64
+	EventSource string
+	EventID     string
+	AcceptedAt  pgtype.Timestamptz
+	StartedAt   pgtype.Timestamptz
+	NextCheckAt pgtype.Timestamptz
+	Status      string
+	FinishedAt  pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRecovery struct {
+	JobID           pgtype.UUID
+	IncidentID      pgtype.UUID
+	SelectionSha256 string
+}
+
+type ReleaseEventRoutingRecoveryNotice struct {
+	JobID    pgtype.UUID
+	OutboxID int64
+	WatchID  pgtype.UUID
+	QueuedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRecoveryOutcome struct {
+	JobID         pgtype.UUID
+	OutboxID      int64
+	WatchID       pgtype.UUID
+	Stage         string
+	Outcome       string
+	RoutingReason string
+	Attempts      int32
+	CompletedAt   pgtype.Timestamptz
+	RecordedAt    pgtype.Timestamptz
+	ProcessedAt   pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryBatch struct {
+	ID                   pgtype.UUID
+	IncidentID           pgtype.UUID
+	ActorAccountID       pgtype.UUID
+	IdempotencyKey       pgtype.UUID
+	SelectionSha256      string
+	ConfirmedAccess      []byte
+	CreatedAt            pgtype.Timestamptz
+	CancelledAt          pgtype.Timestamptz
+	CancelledByAccountID pgtype.UUID
+}
+
+type ReleaseEventRoutingRetryBatchDelivery struct {
+	BatchID             pgtype.UUID
+	Position            int32
+	JobID               pgtype.UUID
+	OutboxID            int64
+	AcceptedAt          pgtype.Timestamptz
+	RoutingGeneration   int64
+	RoutingState        string
+	RoutingReason       string
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    pgtype.Int8
+	TerminalState       pgtype.Text
+	TerminalAttempts    pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryBatchHandlerReplay struct {
+	BatchID             pgtype.UUID
+	Position            int32
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    int64
+	TerminalState       pgtype.Text
+	TerminalAttempts    pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryBatchItem struct {
+	BatchID       pgtype.UUID
+	Position      int32
+	JobID         pgtype.UUID
+	OutboxID      int64
+	Generation    int64
+	AcceptedAt    pgtype.Timestamptz
+	EventSource   pgtype.Text
+	EventID       pgtype.Text
+	State         string
+	Reason        string
+	NextAttemptAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryBatchNotice struct {
+	BatchID        pgtype.UUID
+	AccountID      pgtype.UUID
+	PublisherOrgID pgtype.UUID
+	NextCheckAt    pgtype.Timestamptz
+	ProcessedAt    pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryHandlerNotice struct {
+	BatchID        pgtype.UUID
+	Position       int32
+	AccountID      pgtype.UUID
+	PublisherOrgID pgtype.UUID
+	QueuedAt       pgtype.Timestamptz
+	ProcessedAt    pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingWatch struct {
+	WindowID         pgtype.UUID
+	CheckedRevision  int64
+	CheckedAt        pgtype.Timestamptz
+	HealthyCheckedAt pgtype.Timestamptz
+}
+
+type ReleaseEventWindow struct {
+	ID                      pgtype.UUID
+	AppID                   pgtype.UUID
+	DeploymentID            pgtype.UUID
+	PreviousDeploymentID    pgtype.UUID
+	OpenedAt                pgtype.Timestamptz
+	ClosedAt                pgtype.Timestamptz
+	ReplacementDeploymentID pgtype.UUID
+}
+
 type ReleaseFreeze struct {
 	ID                    pgtype.UUID
 	AccountID             pgtype.UUID
@@ -14604,17 +15010,19 @@ type SavedRouteRequirement struct {
 }
 
 type ScenarioCapturedEvent struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	RunID         string
-	AppID         pgtype.UUID
-	Source        string
-	Type          string
-	SchemaVersion string
-	Data          []byte
-	Oversized     bool
-	CreatedAt     pgtype.Timestamptz
-	EventID       pgtype.Text
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	RunID               string
+	AppID               pgtype.UUID
+	Source              string
+	Type                string
+	SchemaVersion       string
+	Data                []byte
+	Oversized           bool
+	CreatedAt           pgtype.Timestamptz
+	EventID             pgtype.Text
+	FixtureInvocationID pgtype.UUID
+	EventTime           pgtype.Text
 }
 
 type ScenarioCapturedPlatformCall struct {
@@ -14901,6 +15309,16 @@ type ServiceRecovery struct {
 	Failures      int32
 	NextAttemptAt pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+}
+
+type ServingReleaseEventRoutingWindow struct {
+	WindowID        pgtype.UUID
+	DeploymentID    pgtype.UUID
+	AppID           pgtype.UUID
+	AccountID       pgtype.UUID
+	Slug            string
+	Revision        int32
+	RoutingRevision int64
 }
 
 type Session struct {

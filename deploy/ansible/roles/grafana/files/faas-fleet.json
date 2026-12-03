@@ -3299,6 +3299,194 @@
       ],
       "fieldConfig": {"defaults": {"unit": "percentunit", "decimals": 3, "noValue": "no eligible events", "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 0.99}]}}, "overrides": []},
       "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"}
+    },
+    {
+      "id": 436,
+      "type": "row",
+      "title": "Event delivery health",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 340},
+      "panels": []
+    },
+    {
+      "id": 437,
+      "type": "timeseries",
+      "title": "Handler retry wake-to-claim p95 (5m)",
+      "description": "Time from the recorded capacity wake to the retry claim. Durable wakes include any time spent waiting for registration or worker restart.",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 341},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (trigger, le) (rate(apid_event_handler_retry_wake_to_claim_seconds_bucket[5m])))",
+          "legendFormat": "{{trigger}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
+    },
+    {
+      "id": 438,
+      "type": "timeseries",
+      "title": "Scheduled share of capacity retries (5m)",
+      "description": "Share of committed retry attempts that started in a delivery capacity wait and ran on a scheduled check.",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 341},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(apid_event_handler_retry_capacity_attempts_total{trigger=\"scheduled_check\"}[5m])) / sum(rate(apid_event_handler_retry_capacity_attempts_total[5m]))",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}
+    },
+    {
+      "id": 439,
+      "type": "timeseries",
+      "title": "Capacity retry queueing rate by trigger (5m)",
+      "description": "Share of committed capacity retry outcomes that queued a replay, grouped by event trigger or scheduled check.",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 349},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (trigger) (rate(apid_event_handler_retry_capacity_outcomes_total{outcome=\"queued\"}[5m])) / sum by (trigger) (rate(apid_event_handler_retry_capacity_outcomes_total[5m]))",
+          "legendFormat": "{{trigger}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}
+    },
+    {
+      "id": 440,
+      "type": "timeseries",
+      "title": "Capacity retry outcomes by trigger (5m)",
+      "description": "Committed capacity retry attempts over five minutes, grouped by trigger and outcome.",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 349},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (trigger, outcome) (increase(apid_event_handler_retry_capacity_outcomes_total[5m]))",
+          "legendFormat": "{{trigger}} · {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+    },
+    {
+      "id": 441,
+      "type": "timeseries",
+      "title": "Ready handler retry wake backlog",
+      "description": "Event-triggered capacity retries awaiting a committed attempt. The fleet maximum avoids adding observations of the same database across apid instances.",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 357},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "max(apid_event_handler_retry_ready_wakes)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+    },
+    {
+      "id": 442,
+      "type": "timeseries",
+      "title": "Oldest ready handler retry wake",
+      "description": "Time since the oldest pending event trigger made a capacity retry ready. The alert threshold is two retry polling intervals.",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 357},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "max(apid_event_handler_retry_oldest_ready_wake_seconds)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
+    },
+    {
+      "id": 443,
+      "type": "timeseries",
+      "title": "Slot release wakeups awaiting reconciliation",
+      "description": "Unexpired slot releases with an eligible committed retry wait. Each release counts once.",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 365},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "max(apid_event_handler_retry_slot_release_wakes_awaiting_reconciliation)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+    },
+    {
+      "id": 444,
+      "type": "timeseries",
+      "title": "Oldest slot release wake awaiting reconciliation",
+      "description": "Time since the oldest eligible unconsumed slot release was recorded.",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 365},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "max(apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
+    },
+    {
+      "id": 445,
+      "type": "timeseries",
+      "title": "Scheduled capacity retries with a pending slot release (5m)",
+      "description": "Share of committed scheduled capacity retries that found an unexpired slot release matching their wait at claim time.",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 373},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(apid_event_handler_retry_scheduled_with_pending_slot_release_total[5m])) / (sum(rate(apid_event_handler_retry_capacity_attempts_total{trigger=\"scheduled_check\"}[5m])) > 0)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}
+    },
+    {
+      "id": 446,
+      "type": "timeseries",
+      "title": "Capacity change wakeups awaiting reconciliation",
+      "description": "Unexpired consumer limit increases and account plan upgrades with an eligible committed wait. Each wake counts once.",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 381},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "max(apid_event_handler_retry_consumer_limit_increase_wakes_awaiting_reconciliation)",
+          "legendFormat": "Consumer limit increase",
+          "refId": "A"
+        },
+        {
+          "expr": "max(apid_event_handler_retry_account_plan_upgrade_wakes_awaiting_reconciliation)",
+          "legendFormat": "Account plan upgrade",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {"defaults": {"decimals": 0, "min": 0}, "overrides": []}
+    },
+    {
+      "id": 447,
+      "type": "timeseries",
+      "title": "Oldest capacity change wake awaiting reconciliation",
+      "description": "Time since the oldest eligible consumer limit increase or account plan upgrade was recorded, by source.",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 381},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "max(apid_event_handler_retry_oldest_consumer_limit_increase_wake_awaiting_reconciliation_seconds)",
+          "legendFormat": "Consumer limit increase",
+          "refId": "A"
+        },
+        {
+          "expr": "max(apid_event_handler_retry_oldest_account_plan_upgrade_wake_awaiting_reconciliation_seconds)",
+          "legendFormat": "Account plan upgrade",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}
     }
   ],
   "refresh": "30s",

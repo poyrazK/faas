@@ -2327,6 +2327,12 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact named environment at 100% traffic and a serving guard"))
 		return
 	}
+	guardCtx, eventLoss, problem := s.prepareEventLossPromotion(guardCtx, acct.ID, d, req.TrafficPercent, req.EventLossPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	r = r.WithContext(guardCtx)
 	// Each serving release needs its own instance; refuse a split the app
 	// could not run whole.
 	releaseLimit := api.TrafficSplitMaxReleases(app.MaxConcurrency, acct.Plan)
@@ -2347,6 +2353,11 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		}
 		return writeErr
 	})
+	s.recordEventLossPromotion(guardCtx, acct, app, eventLoss)
+	if problem := eventLossPromotionProblem(err, eventLoss); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if gateProblem != nil {
 		api.WriteProblem(w, gateProblem)
 		return
@@ -2389,6 +2400,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			api.WriteProblem(w, api.ErrTrafficSplitReleaseLimit(limitErr.Limit, limitErr.Requested))
 		case errors.Is(err, state.ErrMCPTaskCompatibilityGate):
 			api.WriteProblem(w, api.ErrMCPTaskCompatibilityGate(err.Error()))
+		case errors.Is(err, state.ErrReleaseEventHandlerCheckRequired):
+			api.WriteProblem(w, trafficproblem.Policy(err, nil))
 		default:
 			writeCustomerInternalProblem(w, r, s.log, "update deployment traffic split",
 				"Gregale could not update this deployment's traffic split.",
@@ -2421,7 +2434,9 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			s.log.Warn("apid: notify deployment_changed (traffic) failed", "err", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, s.deploymentResponse(guardCtx, updated, app))
+	resp := s.deploymentResponse(guardCtx, updated, app)
+	resp.EventLossPromotion = eventLossPromotionReceipt(eventLoss)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // planMaxFor resolves the per-plan MaxMinInstances cap for the

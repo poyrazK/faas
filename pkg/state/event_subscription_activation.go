@@ -6,6 +6,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -54,32 +55,51 @@ type EventSubscriptionActivationStore interface {
 type memEventSubscriptionIntent struct {
 	AppID    string
 	Declared []string
+	Config   *DeploymentEventSubscriptionConfig
 	Status   string
 	Reason   string
 	Updated  time.Time
 }
 
-func recordDeploymentEventSubscriptionIntentTx(ctx context.Context, tx pgx.Tx, d Deployment, declared []string) error {
-	ids := make([]pgtype.UUID, 0, len(declared))
-	for _, id := range declared {
-		ids = append(ids, mustPgUUID(id))
+func recordDeploymentEventSubscriptionIntentTx(ctx context.Context, tx pgx.Tx, d Deployment, declared *[]string, config *DeploymentEventSubscriptionConfig) error {
+	ids := []pgtype.UUID{}
+	if declared != nil {
+		for _, id := range *declared {
+			ids = append(ids, mustPgUUID(id))
+		}
+	}
+	var encoded []byte
+	if config != nil {
+		var err error
+		encoded, err = json.Marshal(config)
+		if err != nil {
+			return fmt.Errorf("state: encode deployment event subscriptions: %w", err)
+		}
 	}
 	if err := sqlc.New().InsertDeploymentEventSubscriptionIntent(ctx, tx, sqlc.InsertDeploymentEventSubscriptionIntentParams{
-		DeploymentID: mustPgUUID(d.ID), AppID: mustPgUUID(d.AppID), DeclaredSubscriptionIds: ids,
+		DeploymentID: mustPgUUID(d.ID), AppID: mustPgUUID(d.AppID), DeclaredSubscriptionIds: ids, ReleaseConfig: encoded,
 	}); err != nil {
 		return fmt.Errorf("state: record deployment event subscription intent: %w", err)
 	}
 	return nil
 }
 
-func (m *MemStore) recordDeploymentEventSubscriptionIntentLocked(d Deployment, declared []string) {
+func (m *MemStore) recordDeploymentEventSubscriptionIntentLocked(d Deployment, declared *[]string, config *DeploymentEventSubscriptionConfig) {
 	if m.eventSubscriptionIntents == nil {
 		m.eventSubscriptionIntents = map[string]memEventSubscriptionIntent{}
 	}
 	if _, exists := m.eventSubscriptionIntents[d.ID]; exists {
 		return
 	}
-	m.eventSubscriptionIntents[d.ID] = memEventSubscriptionIntent{AppID: d.AppID, Declared: append([]string{}, declared...), Status: "prepared", Updated: time.Now().UTC()}
+	var ids []string
+	if declared != nil {
+		ids = append([]string{}, (*declared)...)
+	}
+	status := "prepared"
+	if config != nil {
+		status = "staged"
+	}
+	m.eventSubscriptionIntents[d.ID] = memEventSubscriptionIntent{AppID: d.AppID, Declared: ids, Config: config, Status: status, Updated: time.Now().UTC()}
 }
 
 // ReconcileEventSubscriptionActivations implements
@@ -176,7 +196,7 @@ func (m *MemStore) ReconcileEventSubscriptionActivations(_ context.Context) ([]E
 	defer m.mu.Unlock()
 	ids := make([]string, 0, len(m.eventSubscriptionIntents))
 	for id, intent := range m.eventSubscriptionIntents {
-		if intent.Status == "prepared" {
+		if intent.Status == "prepared" && intent.Config == nil {
 			ids = append(ids, id)
 		}
 	}
@@ -250,7 +270,7 @@ func (m *MemStore) applyEventSubscriptionIntentLocked(intent memEventSubscriptio
 			continue
 		}
 		subscription.Enabled, subscription.UpdatedAt = want, now
-		m.eventSubscriptions[key] = subscription
+		m.putEventSubscriptionLocked(key, subscription)
 		if want {
 			change.Enabled = append(change.Enabled, subscription.ID)
 		} else {

@@ -97,8 +97,10 @@ func renderRolloutDecisions(w io.Writer, d api.DeploymentResponse) {
 		nonEmptyProgressState(d.RolloutState, d.Status), d.TrafficPercent, min(d.CanaryStep+1, d.CanaryTotalSteps), d.CanaryTotalSteps)
 	if d.RolloutHold != nil {
 		_, _ = fmt.Fprintf(w, "  held since %s: %s\n", d.RolloutHold.DecidedAt, describeRolloutDecision(d.RolloutHold))
+		renderTrafficEventLoss(w, d.RolloutHold.EventLossPromotion)
 	}
 	if d.RolloutDecision != nil {
 		_, _ = fmt.Fprintf(w, "  last decision (%s, %s): %s\n", d.RolloutDecision.Rule, d.RolloutDecision.DecidedAt, describeRolloutDecision(d.RolloutDecision))
+		renderTrafficEventLoss(w, d.RolloutDecision.EventLossPromotion)
 	}
 }

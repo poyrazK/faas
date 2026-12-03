@@ -41,10 +41,10 @@ type rehearsalPlatformCall struct {
 type rehearsalPlatformRoute func(http.ResponseWriter, *http.Request, rehearsalPlatformCall)
 
 // WithRehearsalPlatformAPI serves a contained rehearsal guest's platform API
-// calls at api.svc.gregale on the guest service listener. Each call is
-// validated like the public API and captured as run evidence, never
-// performed. Every other request, including one from a caller outside a
-// contained run, reaches next unchanged.
+// calls at api.svc.gregale on the guest service listener. Platform actions
+// are captured as run evidence. Fixture acknowledgments can settle only
+// the contained caller's own fixture invocation. Every other request
+// reaches next unchanged.
 func WithRehearsalPlatformAPI(next http.Handler, resolve ServiceProxyCallerResolver, store RehearsalPlatformAPIStore) http.Handler {
 	if resolve == nil || store == nil {
 		return next
@@ -130,6 +130,9 @@ func rehearsalPlatformAPIRoute(r *http.Request) (rehearsalPlatformRoute, bool) {
 		return queueCaptureRoute(api.ScenarioQueueKindAsyncInvoke, slug), true
 	case "inbox":
 		return queueCaptureRoute(rehearsalInboxKind, slug), true
+	}
+	if rest, ok := strings.CutPrefix(route, "event-deliveries/"); ok {
+		return releaseEventHandlerAcknowledgmentRoute(slug, rest)
 	}
 	if rest, ok := strings.CutPrefix(route, "realtime/"); ok {
 		return realtimeRoute(slug, rest)

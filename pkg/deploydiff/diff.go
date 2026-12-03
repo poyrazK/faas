@@ -45,6 +45,7 @@ type Plan = api.Plan
 // from SDK reads; the apid handler (PR-1) fills it from
 // [pkg/state.PgStore] reads. Both paths produce the same shape.
 type Baseline struct {
+	EventSubscriptions []api.EventSubscriptionSpec
 	// App is the current [api.AppResponse] for the slug. nil when
 	// the app does not exist yet (a fresh deploy that would
 	// create-app).
@@ -92,6 +93,7 @@ type Baseline struct {
 // nil = "don't touch", non-nil = "set to this value". Slice fields
 // are full-replacement semantics — an empty slice means "clear".
 type Pending struct {
+	EventSubscriptions *[]api.EventSubscriptionSpec
 	// AppConfig mirrors [api.UpdateAppRequest]. Every field is a
 	// pointer; the diff only emits a [Change] for non-nil fields.
 	AppConfig AppConfigPatch

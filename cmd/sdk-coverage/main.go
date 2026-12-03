@@ -2221,6 +2221,14 @@ var methodRouteMap = map[string]string{
 
 	// ADR-645: historical subscription replay is a metadata-only preview.
 	"GET /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview": "PreviewEventReplay",
+	"POST /v1/apps/{slug}/event-subscriptions/impact-preview":                 "PreviewEventRoutingImpact",
+	"GET /v1/deployments/{id}/event-recovery":                                 "PreviewReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-handler-check":                            "GetReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-handler-check":                           "StartReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-recovery":                                "ApplyReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions":                      "PreviewReleaseEventExecutionRecovery",
+	"POST /v1/deployments/{id}/event-recovery/executions":                     "ApplyReleaseEventExecutionRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions/{jobID}/items":        "ListReleaseEventExecutionRecoveryItems",
 	// ADR-639: historical subscription replay is a bounded durable backfill.
 	"POST /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replays": "CreateEventReplayBackfill",
 	"GET /v1/event-replays/{jobID}":                                     "GetEventReplayBackfill",

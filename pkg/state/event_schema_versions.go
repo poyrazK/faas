@@ -97,7 +97,7 @@ func (m *MemStore) SetEventSubscriptionSchemaVersions(ctx context.Context, accou
 		row.UpdatedAt = time.Now().UTC()
 		for key, v := range m.eventSubscriptions {
 			if sameMemUUID(v.ID, id) {
-				m.eventSubscriptions[key] = *row
+				m.putEventSubscriptionLocked(key, *row)
 				break
 			}
 		}

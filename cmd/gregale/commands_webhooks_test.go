@@ -21,8 +21,8 @@ import (
 const webhookTestID = "0123456789abcdef0123456789abcdef"
 
 // ADR-076: only producer-backed webhook events may be selected locally.
-func TestWebhookEventVocab_RolloutOutcomes(t *testing.T) {
-	for _, event := range []string{"rollout.completed", "rollout.aborted", "job.finished", "app.health.changed"} {
+func TestWebhookEventVocab_ProducerBackedEvents(t *testing.T) {
+	for _, event := range []string{"rollout.completed", "rollout.aborted", "job.finished", "app.health.changed", api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook} {
 		if !main.ValidAppWebhookEvent(event) {
 			t.Errorf("producer-backed event %q rejected by CLI", event)
 		}

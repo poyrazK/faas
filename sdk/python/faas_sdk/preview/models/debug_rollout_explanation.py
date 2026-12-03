@@ -39,8 +39,8 @@ class DebugRolloutExplanation:
     deployment_id: UUID | Unset = UNSET
     stable_deployment_id: UUID | Unset = UNSET
     decision: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     aborted_reason: str | Unset = UNSET
     """Reason recorded by an abort that has no safe-release decision (route monitor, alert rollback, profile gate)."""
     window_start: datetime.datetime | Unset = UNSET

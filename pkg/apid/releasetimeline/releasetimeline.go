@@ -43,11 +43,17 @@ type Inputs struct {
 	AutoRollbackReason string
 	// Watched means the post-release watch judges the release after its
 	// rollout completes (ADR-1445).
-	Watched     bool
-	WatchWindow time.Duration
-	Stable      *Release
-	ReplacedBy  *Release
-	Audit       []AuditRow
+	Watched                    bool
+	WatchWindow                time.Duration
+	EventLossWatch             *api.ReleaseEventLossWatch
+	EventExecutionWatch        *api.ReleaseEventExecutionWatch
+	EventHandlerCheck          *api.ReleaseEventHandlerCheck
+	EventRoutingIncidents      []api.ReleaseEventRoutingIncident
+	EventRoutingReceiptWatches []api.ReleaseEventRoutingReceiptWatch
+	EventRecovery              *api.ReleaseEventRecoveryStatus
+	Stable                     *Release
+	ReplacedBy                 *Release
+	Audit                      []AuditRow
 	// AuditTruncated means older audit rows were not read.
 	AuditTruncated bool
 	Approval       *api.ReleaseApprovalStatus
@@ -76,12 +82,35 @@ func Build(in Inputs) api.ReleaseTimeline {
 	if watched {
 		out.WatchUntil = watchUntil.Format(time.RFC3339)
 	}
+	out.EventLossWatch = in.EventLossWatch
+	out.EventExecutionWatch = in.EventExecutionWatch
+	out.EventHandlerCheck = in.EventHandlerCheck
+	out.EventRecovery = in.EventRecovery
 	out.Phase, out.Summary = phase(in, out.Approval, watchUntil, watched)
 	b := builder{in: in}
 	b.created()
 	b.schedule(d.ScheduledRelease)
 	b.approval(out.Approval)
 	b.audit()
+	if b.eventRoutingHold != "" && d.TrafficPercent == 0 && d.Status == "live" &&
+		out.Phase == api.ReleasePhaseReleased {
+		out.Phase, out.Summary = api.ReleasePhaseHeld, "Last promotion held. "+b.eventRoutingHold
+	}
+	b.eventLossWatch(in.EventLossWatch)
+	b.eventExecutionWatch(in.EventExecutionWatch)
+	b.eventHandlerCheck(in.EventHandlerCheck)
+	for _, incident := range in.EventRoutingIncidents {
+		if !incident.OpenedAt.IsZero() {
+			b.add(incident.OpenedAt, api.ReleaseEventRoutingDriftDetected, "Production event routing changed. "+incident.Reason, "Gregale", nil, nil)
+			b.events[len(b.events)-1].RoutingIncidentID = incident.ID
+		}
+		if incident.ResolvedAt != nil {
+			b.add(*incident.ResolvedAt, api.ReleaseEventRoutingRestored, "Production event routing returned to the tested route", "Gregale", nil, nil)
+			b.events[len(b.events)-1].RoutingIncidentID = incident.ID
+		}
+	}
+	b.routingReceiptWatches(in.EventRoutingReceiptWatches)
+	b.eventRecovery(in.EventRecovery)
 	if kept := regressionKept(d); kept != nil {
 		at, _ := time.Parse(time.RFC3339Nano, kept.DecidedAt)
 		b.add(at, api.ReleaseEventWatchRegressed, regressionKeptText(kept), "", nil, kept)
@@ -97,6 +126,121 @@ func Build(in Inputs) api.ReleaseTimeline {
 	}
 	out.Gates = latestGates(b.events, d)
 	return out
+}
+
+func (b *builder) routingReceiptWatches(watches []api.ReleaseEventRoutingReceiptWatch) {
+	for _, watch := range watches {
+		if watch.StartedAt.IsZero() {
+			continue
+		}
+		receipt := watch.Receipt.EventSource + "/" + watch.Receipt.EventID
+		b.add(watch.StartedAt, api.ReleaseEventRoutingReceiptWatchStarted, "Watching event receipt "+receipt, "Gregale", nil, nil)
+		b.events[len(b.events)-1].RoutingIncidentID = watch.IncidentID
+		if watch.FinishedAt != nil && !watch.FinishedAt.IsZero() {
+			var summary string
+			switch watch.Status {
+			case api.ReleaseEventRoutingReceiptVerified:
+				summary = "Verified original delivery for "
+			case api.ReleaseEventRoutingReceiptEligible:
+				summary = "Recovery became eligible for "
+			case api.ReleaseEventRoutingReceiptExpired:
+				summary = "Receipt aged out of retention for "
+			default:
+				summary = "Receipt became unavailable for "
+			}
+			b.add(*watch.FinishedAt, api.ReleaseEventRoutingReceiptWatchFinished, summary+receipt, "Gregale", nil, nil)
+			b.events[len(b.events)-1].RoutingIncidentID = watch.IncidentID
+		}
+		b.events[len(b.events)-1].RoutingReceiptWatch = &watch
+	}
+}
+
+func (b *builder) eventLossWatch(watch *api.ReleaseEventLossWatch) {
+	if watch == nil {
+		return
+	}
+	if watch.AlertedAt != nil {
+		b.add(*watch.AlertedAt, api.ReleaseEventEventLossDetected, "Event loss after cutover exceeded the release budget", "Gregale", nil, nil)
+	}
+	b.eventWatchRollback(watch.Rollback, api.ReleaseEventLossRollbackTrigger, "event loss",
+		api.ReleaseEventEventLossRollbackBlocked, api.ReleaseEventEventLossRollbackFailed)
+}
+
+func (b *builder) eventExecutionWatch(watch *api.ReleaseEventExecutionWatch) {
+	if watch == nil {
+		return
+	}
+	if watch.AlertedAt != nil {
+		b.add(*watch.AlertedAt, api.ReleaseEventEventExecutionFailed, "Event handler failures after cutover exceeded the release budget", "Gregale", nil, nil)
+	}
+	b.eventWatchRollback(watch.Rollback, api.ReleaseEventExecutionRollbackTrigger, "terminal event handler failures",
+		api.ReleaseEventEventExecutionRollbackBlocked, api.ReleaseEventEventExecutionRollbackFailed)
+}
+
+func (b *builder) eventWatchRollback(r *api.ReleaseEventLossRollback, trigger, reason, blockedKind, failedKind string) {
+	if r == nil || (r.Trigger != "" && r.Trigger != trigger) {
+		return
+	}
+	if r.RequestedAt != nil {
+		b.add(*r.RequestedAt, api.ReleaseEventRollbackRequested, "Requested checked rollback for post-cutover "+reason, "Gregale", nil, nil)
+	}
+	if r.ResolvedAt == nil {
+		return
+	}
+	switch r.Status {
+	case api.ReleaseEventLossRollbackVerified:
+		b.add(*r.ResolvedAt, api.ReleaseEventRolledBack, "Verified the predecessor was restored after post-cutover "+reason, "Gregale", nil, nil)
+	case api.ReleaseEventLossRollbackBlocked:
+		b.add(*r.ResolvedAt, blockedKind, "Rollback blocked for "+reason+" ("+r.Code+")", "Gregale", nil, nil)
+	case api.ReleaseEventLossRollbackFailed:
+		b.add(*r.ResolvedAt, failedKind, "Rollback failed for "+reason+" ("+r.Code+")", "Gregale", nil, nil)
+	}
+}
+
+func (b *builder) eventHandlerCheck(check *api.ReleaseEventHandlerCheck) {
+	if check == nil {
+		return
+	}
+	if check.StartedAt != nil {
+		b.add(*check.StartedAt, api.ReleaseEventHandlerCheckStarted, "Started isolated event handler check", "Gregale", nil, nil)
+	}
+	if check.FinishedAt != nil {
+		text := "Event handler check " + strings.ReplaceAll(check.Status, "_", " ")
+		if check.Code != "" {
+			text += " (" + check.Code + ")"
+		}
+		b.add(*check.FinishedAt, api.ReleaseEventHandlerCheckFinished, text, "Gregale", nil, nil)
+	}
+}
+
+func (b *builder) eventRecovery(status *api.ReleaseEventRecoveryStatus) {
+	if status == nil {
+		return
+	}
+	for _, job := range status.Jobs {
+		approved := fmt.Sprintf("Approved event recovery backfill %s for %d receipts", job.JobID, job.SelectedCount)
+		if job.RoutingIncidentID != "" {
+			approved += " from routing incident " + job.RoutingIncidentID
+		}
+		b.add(job.CreatedAt, api.ReleaseEventEventRecoveryBackfillApproved, approved, "", nil, nil)
+		if job.VerifiedAt != nil {
+			b.add(*job.VerifiedAt, api.ReleaseEventEventRecoveryBackfillVerified,
+				fmt.Sprintf("Verified handler success for all %d receipts in backfill %s", job.SelectedCount, job.JobID), "Gregale", nil, nil)
+		}
+	}
+	for _, job := range status.ExecutionJobs {
+		b.add(job.CreatedAt, api.ReleaseEventEventRecoveryExecutionApproved,
+			fmt.Sprintf("Approved handler recovery %s for %d deliveries", job.ID, job.SelectedCount), "", nil, nil)
+		finished := job.ExecutionFinishedAt
+		if job.QueuedCount == 0 {
+			finished = job.CompletedAt
+		}
+		if finished != nil && job.Execution != nil {
+			b.add(*finished, api.ReleaseEventEventRecoveryExecutionFinished,
+				fmt.Sprintf("Handler recovery %s finished with %d succeeded, %d skipped, %d cancelled and %d other outcomes",
+					job.ID, job.Execution.Succeeded, job.SkippedCount, job.CancelledCount, job.QueuedCount-job.Execution.Succeeded), "Gregale", nil, nil)
+		}
+	}
 }
 
 // watchEnd is when the post-release watch stops judging the release: at the
@@ -145,6 +289,13 @@ func phase(in Inputs, approval *api.ReleaseApprovalStatus, watchUntil time.Time,
 	case "cancelled":
 		return api.ReleasePhaseCancelled, "Cancelled before release"
 	}
+	if watch := in.EventExecutionWatch; watch != nil && watch.Rollback != nil &&
+		watch.Rollback.Status == api.ReleaseEventLossRollbackVerified && watch.Rollback.Trigger != api.ReleaseEventLossRollbackTrigger {
+		return api.ReleasePhaseRolledBack, "Predecessor restored after post-cutover terminal event handler failures"
+	}
+	if watch := in.EventLossWatch; watch != nil && watch.Rollback != nil && watch.Rollback.Status == api.ReleaseEventLossRollbackVerified {
+		return api.ReleasePhaseRolledBack, "Predecessor restored after post-cutover event loss"
+	}
 	// A regression kept serving, including after an automatic rollback that
 	// failed, is not a rollback (ADR-1445 amendment 4).
 	if kept := regressionKept(d); kept != nil {
@@ -164,6 +315,9 @@ func phase(in Inputs, approval *api.ReleaseApprovalStatus, watchUntil time.Time,
 			return api.ReleasePhaseSuperseded, "Replaced by " + revisionName(in.ReplacedBy.Revision, in.ReplacedBy.ID)
 		}
 		return api.ReleasePhaseSuperseded, "Replaced by a newer release"
+	}
+	if check := in.EventHandlerCheck; check != nil && d.Status == "live" && d.TrafficPercent == 0 && check.Status != "passed" {
+		return api.ReleasePhaseHeld, "Waiting for the event handler check to pass"
 	}
 	if inFlight(d) {
 		where := fmt.Sprintf("step %s, %d%% of traffic", stepOf(d.CanaryStep, d.CanaryTotalSteps), d.TrafficPercent)

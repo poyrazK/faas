@@ -5,10 +5,15 @@ package api
 // ObservedAt is when that evidence was read, so a reader knows how fresh
 // the conditions are.
 type ResourceStatus struct {
-	Kind       string      `json:"kind"`
-	Name       string      `json:"name"`
-	ObservedAt string      `json:"observed_at"`
-	Conditions []Condition `json:"conditions"`
+	Kind                string                      `json:"kind"`
+	Name                string                      `json:"name"`
+	ObservedAt          string                      `json:"observed_at"`
+	Conditions          []Condition                 `json:"conditions"`
+	EventLossPromotion  *EventLossPromotionReport   `json:"event_loss_promotion,omitempty"`
+	EventLossWatch      *ReleaseEventLossWatch      `json:"event_loss_watch,omitempty"`
+	EventExecutionWatch *ReleaseEventExecutionWatch `json:"event_execution_watch,omitempty"`
+	EventHandlerCheck   *ReleaseEventHandlerCheck   `json:"event_handler_check,omitempty"`
+	EventRecovery       *ReleaseEventRecoveryStatus `json:"event_recovery,omitempty"`
 }
 
 // Condition is one named aspect of a resource's state, in the shape of a

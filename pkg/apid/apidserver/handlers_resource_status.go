@@ -37,7 +37,40 @@ func (s *server) getDeploymentStatus(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, conditions.Deployment(s.deploymentResponse(r.Context(), d, app), time.Now()))
+	if problem := s.authorizeNamedApp(r, acct, app); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	resp := s.withRolloutHold(r.Context(), s.deploymentResponse(r.Context(), d, app))
+	status := conditions.Deployment(resp, time.Now())
+	if resp.RolloutHold != nil {
+		status.EventLossPromotion = resp.RolloutHold.EventLossPromotion
+	} else if resp.RolloutDecision != nil && (resp.RolloutState == "complete" || resp.RolloutState == "aborted") {
+		status.EventLossPromotion = resp.RolloutDecision.EventLossPromotion
+	}
+	if resp.RolloutState == "rolling_out" || resp.RolloutState == "pending" {
+		status.EventLossPromotion = s.withCanaryEventLossReport(r.Context(), resp.ID, status.EventLossPromotion)
+	}
+	status.EventLossWatch = s.releaseEventLossWatch(r.Context(), d.ID)
+	status.EventExecutionWatch = s.releaseEventExecutionWatch(r.Context(), d.ID)
+	status.EventHandlerCheck = s.releaseEventHandlerCheck(r.Context(), d.ID)
+	status.EventRecovery = s.releaseEventRecoveryStatus(r.Context(), app, d.ID)
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *server) withCanaryEventLossReport(ctx context.Context, id string, fallback *api.EventLossPromotionReport) *api.EventLossPromotionReport {
+	reader, ok := s.store.(state.CanaryEventLossStore)
+	if !ok {
+		return fallback
+	}
+	report, err := reader.CanaryEventLossReport(ctx, id)
+	if err != nil {
+		s.log.Warn("apid: read canary event loss observation", "deployment", id, "err", err)
+	}
+	if report == nil {
+		return fallback
+	}
+	return report
 }
 
 // getDatabaseStatus is GET /v1/postgres/databases/{id}/status: the managed

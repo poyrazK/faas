@@ -1,13 +1,25 @@
 package wire
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"slices"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
 
 type eventDeliveryMetrics struct {
-	deferrals *prometheus.CounterVec
-	waiting   prometheus.Gauge
-	oldest    prometheus.Gauge
-	outcomes  *prometheus.CounterVec
+	deferrals                    *prometheus.CounterVec
+	waiting                      prometheus.Gauge
+	oldest                       prometheus.Gauge
+	outcomes                     *prometheus.CounterVec
+	handlerRetryCapacityAttempts *prometheus.CounterVec
+	handlerRetryCapacityOutcomes *prometheus.CounterVec
+	handlerRetryWakeToClaim      *prometheus.HistogramVec
+
+	handlerRetryScheduledWithPendingSlotRelease prometheus.Counter
 }
+
+var handlerRetryCapacityOutcomes = []string{"queued", "capacity_blocked", "retry_backoff", "already_linked", "skipped"}
 
 // EventRoutingOutcome labels schedd_event_routing_outcomes_total. A routing
 // pass that fails every claim still completes, so the sweep counter alone
@@ -26,6 +38,23 @@ func newEventDeliveryMetrics(prefix string) *eventDeliveryMetrics {
 		waiting:   prometheus.NewGauge(prometheus.GaugeOpts{Name: prefix + "_event_delivery_capacity_waiting", Help: "Captured event recipients currently waiting for delivery capacity."}),
 		oldest:    prometheus.NewGauge(prometheus.GaugeOpts{Name: prefix + "_event_routing_oldest_pending_seconds", Help: "Age since acceptance of the oldest unsettled captured event recipient; zero when empty."}),
 		outcomes:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: prefix + "_event_routing_outcomes_total", Help: "Event routing results: each recipient routed, waiting for capacity, retried or failed, and each claim the pass could not make."}, []string{"outcome"}),
+		handlerRetryCapacityAttempts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_event_handler_retry_capacity_attempts_total",
+			Help: "Committed release event handler retry attempts that started in a delivery capacity wait.",
+		}, []string{"trigger"}),
+		handlerRetryCapacityOutcomes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_event_handler_retry_capacity_outcomes_total",
+			Help: "Outcomes of committed release event handler retry attempts that started in a delivery capacity wait.",
+		}, []string{"trigger", "outcome"}),
+		handlerRetryWakeToClaim: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    prefix + "_event_handler_retry_wake_to_claim_seconds",
+			Help:    "Time from a recorded capacity wake to the claim of a committed release event handler retry attempt.",
+			Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300},
+		}, []string{"trigger"}),
+		handlerRetryScheduledWithPendingSlotRelease: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: prefix + "_event_handler_retry_scheduled_with_pending_slot_release_total",
+			Help: "Committed scheduled capacity retry attempts that found a matching unexpired slot release at claim time.",
+		}),
 	}
 	for _, scope := range []string{"consumer", "app", "account"} {
 		m.deferrals.WithLabelValues(scope).Add(0)
@@ -33,7 +62,38 @@ func newEventDeliveryMetrics(prefix string) *eventDeliveryMetrics {
 	for _, outcome := range []string{EventRoutingRouted, EventRoutingWaiting, EventRoutingRetry, EventRoutingFailed, EventRoutingClaimError} {
 		m.outcomes.WithLabelValues(outcome).Add(0)
 	}
+	for _, trigger := range []string{"slot_release", "consumer_limit_increase", "account_plan_upgrade", "scheduled_check"} {
+		m.handlerRetryCapacityAttempts.WithLabelValues(trigger)
+		for _, outcome := range handlerRetryCapacityOutcomes {
+			m.handlerRetryCapacityOutcomes.WithLabelValues(trigger, outcome)
+		}
+		if trigger != "scheduled_check" {
+			m.handlerRetryWakeToClaim.WithLabelValues(trigger)
+		}
+	}
 	return m
+}
+
+// ObserveEventHandlerRetryCapacityAttempt records a committed capacity recheck.
+// Only event-triggered attempts have a wake timestamp.
+func (m *OpsMetrics) ObserveEventHandlerRetryCapacityAttempt(trigger, outcome string, wakeToClaim time.Duration, pendingSlotRelease bool) {
+	if m == nil || m.eventDelivery == nil {
+		return
+	}
+	switch trigger {
+	case "slot_release", "consumer_limit_increase", "account_plan_upgrade":
+		m.eventDelivery.handlerRetryWakeToClaim.WithLabelValues(trigger).Observe(max(0, wakeToClaim.Seconds()))
+	case "scheduled_check":
+		if pendingSlotRelease {
+			m.eventDelivery.handlerRetryScheduledWithPendingSlotRelease.Inc()
+		}
+	default:
+		return
+	}
+	m.eventDelivery.handlerRetryCapacityAttempts.WithLabelValues(trigger).Inc()
+	if slices.Contains(handlerRetryCapacityOutcomes, outcome) {
+		m.eventDelivery.handlerRetryCapacityOutcomes.WithLabelValues(trigger, outcome).Inc()
+	}
 }
 
 // ObserveEventRoutingOutcome counts one routing result; unknown outcomes are

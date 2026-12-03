@@ -1226,6 +1226,7 @@ const (
 	AutomationRecoveryPreviewMaxLimit      = 25
 	EventReplayPreviewPageDefault          = 50
 	EventReplayPreviewPageMax              = 100
+	EventRoutingImpactExampleMax           = 5
 	EventReplayPreviewCursorMaxBytes       = 4096
 	EventReplayPreviewReadTimeout          = 5 * time.Second
 )
@@ -1243,6 +1244,7 @@ const (
 	EventReplayBackfillItemsPageMax        = 100
 	EventReplayBackfillItemsCursorMaxBytes = 4096
 	EventReplayBackfillRequestTimeout      = 5 * time.Second
+	ReleaseEventRecoveryRecentJobsMax      = 10
 )
 
 // Invocation retention (ADR-20261029012000). Each minute's pass reaps,
@@ -1387,6 +1389,8 @@ const PostReleaseWatchWindow = 30 * time.Minute
 const PostReleaseWatchBaseline = 30 * time.Minute
 const PostReleaseWatchCheckIntervalSeconds = 15
 const PostReleaseWatchBatchSize = 100
+
+const ReleaseEventRoutingReceiptWatchMaxActive = 100
 
 // Guarded, reversible config changes (ADR-1451). Each customer write to an
 // app scope's variables or secrets records a revision; apid keeps the newest
@@ -15902,6 +15906,17 @@ const EventDeliveryHealthSLOPercentageMax = 100.0
 const EventExecutionLedgerRetention = 30 * 24 * time.Hour
 const EventExecutionLedgerPruneBatchDefault = 500
 const EventExecutionLedgerPruneBatchMax = 5000
+
+const ReleaseEventExecutionWatchMaxDeliveries = 1000
+const ReleaseEventExecutionWatchMaxAttempts = 5000
+
+const (
+	ReleaseEventHandlerCheckMaxFixtures           = 10
+	ReleaseEventHandlerCheckJSONMaxBytes          = 16 << 10
+	ReleaseEventHandlerCheckTimeoutDefault        = 180
+	ReleaseEventHandlerCheckTimeoutMax            = 900
+	ReleaseEventHandlerCheckAcknowledgmentSeconds = 30
+)
 
 // Native recovery execution monitoring is advisory (ADR-1006).
 const (

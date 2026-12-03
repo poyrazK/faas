@@ -65,6 +65,7 @@ type eventAdmissionLookup interface {
 }
 
 type eventAdmissionPlan struct {
+	routingRecovery  bool
 	filterReason     eventcontract.MatchReason
 	deliveryDeadline time.Time
 	claim            PublishedEventRoutingClaim
@@ -82,11 +83,10 @@ type eventAdmissionPlan struct {
 }
 
 // unsubscribe settles a recipient whose subscription was disabled or removed
-// after the event was accepted as filtered: it is not delivered and not
-// retried (ADR-20261031130000). It carries no filter reason, because the
-// routing history's filter_reason column admits none for it.
+// after the event was accepted as filtered (ADR-20261031130000).
 func (p *eventAdmissionPlan) unsubscribe() {
 	p.matched = false
+	p.filterReason = api.EventRoutingFilterReasonSubscriptionDisabledOrRemoved
 }
 
 // eventAdmissionChecksSubscription reports whether admission must confirm the
@@ -289,6 +289,10 @@ func eventAdmissionProgress(p eventAdmissionPlan, attempts int) PublishedEventRe
 		return EventSchemaVersionFilteredProgress(PublishedEventRecipientProgress{}, max(0, attempts-1), time.Now().UTC())
 	}
 	progress := PublishedEventRecipientProgress{State: state, Attempts: attempts, UpdatedAt: time.Now().UTC()}
+	switch p.filterReason {
+	case eventcontract.MatchReasonFilterMismatch, api.EventRoutingFilterReasonSubscriptionDisabledOrRemoved:
+		progress.FilterReasonCode = string(p.filterReason)
+	}
 	if p.reaccepted && p.matched {
 		progress.DeliveryID = p.invocation.ID
 	}

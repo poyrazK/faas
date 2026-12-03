@@ -3,10 +3,15 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AppReleaseReview } from './AppReleaseReview.js';
+import type { EventLossPromotionPolicy } from './EventLossPromotionPolicy.js';
 /**
  * Body for PATCH /v1/deployments/{id}/traffic. Optionally require a particular live sibling to remain the sole 100% serving deployment when the update commits.
  */
 export type UpdateDeploymentTrafficRequest = {
+  /**
+   * Optional retained-event loss check for a 100% production promotion.
+   */
+  event_loss_policy?: EventLossPromotionPolicy;
   /**
    * Atomically require this named-environment review at promotion. Requires 100% traffic and expected_serving_deployment_id; protected targets cannot use manual promotion.
    */

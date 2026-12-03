@@ -1,0 +1,184 @@
+//go:build !no_pg
+
+package apidserver_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestReleaseEventLossWatchPostgresHTTP(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanPro)
+	store := (*e.Store()).(*state.PgStore)
+	pool, ctx, account := *e.Pool(), t.Context(), *e.Acct()
+	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, Slug: "invoice-watch", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := store.CreateAppWebhook(ctx, state.AppWebhook{AccountID: account.ID, AppID: app.ID, Enabled: true,
+		TargetURL: "https://release-notice.example.test/", SecretSealed: []byte("test-sealed"),
+		EventFilter: []string{api.ReleaseEventLossWebhookEvent}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createRelease := func(threshold int, watched bool) state.Deployment {
+		t.Helper()
+		content := fmt.Sprintf(`event_triggers:
+  - source: billing.*
+    type: invoice.paid
+    filter: '{"data":{"amount":{"$gt":%d}}}'
+`, threshold)
+		if watched {
+			content += "event_loss_watch:\n  min_events: 2\n  max_event_loss: 0\n"
+		}
+		m, err := gregalemanifest.ParseBytes([]byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending,
+			ImageDigest: fmt.Sprintf("sha256:%d", threshold), TrafficPercent: 100, TrafficPercentExplicit: true}
+		if watched {
+			release.TrafficPercent = 0
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/deployments", nil)
+		staged, problem := (*e.S()).StageSourceDeploymentManifest(req, account, app, m, release, true)
+		intent := apidserver.SourceRefManifestEventIntent(staged)
+		if problem != nil || intent == nil || (intent.EventLossWatch != nil) != watched {
+			t.Fatalf("stage declaration = %+v, %v", intent, problem)
+		}
+		release, err = store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, intent), release)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(ctx, release.ID); err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	publish := func(id string, amount int) {
+		t.Helper()
+		rec := e.Do(t, http.MethodPost, "/v1/events:publish", api.PublishEventRequest{
+			ID: id, Source: "billing.us", Type: "invoice.paid", Data: fmt.Appendf(nil, `{"amount":%d}`, amount),
+		}, nil)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("publish %s = %d %s", id, rec.Code, rec.Body)
+		}
+	}
+	sample := func() *api.ReleaseEventLossWatch {
+		t.Helper()
+		watches, err := store.DueReleaseEventLossWatches(ctx, 10)
+		if err != nil || len(watches) != 1 {
+			t.Fatalf("due watches: %v, %v", watches, err)
+		}
+		report, err := store.SampleReleaseEventLossWatch(ctx, watches[0])
+		if err != nil || report == nil {
+			t.Fatalf("sample watch: %+v, %v", report, err)
+		}
+		return report
+	}
+	forceDue := func(deploymentID string, expired bool) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `UPDATE release_event_loss_watches w
+ SET next_check_at = clock_timestamp(), deadline_at = CASE WHEN $2 THEN clock_timestamp() ELSE w.deadline_at END
+ FROM release_event_windows r WHERE r.id = w.window_id AND r.deployment_id = $1::uuid`, deploymentID, expired)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkNotice := func(wanted int) {
+		t.Helper()
+		var count int
+		var containsHook bool
+		if err := pool.QueryRow(ctx, `SELECT count(*),coalesce(bool_or($3::uuid=ANY(recipient_webhook_ids)),false)
+ FROM app_webhook_event_outbox WHERE app_id=$1::uuid AND event=$2`, app.ID, api.ReleaseEventLossWebhookEvent, hook.ID).Scan(&count, &containsHook); err != nil || count != wanted || containsHook != (wanted > 0) {
+			t.Fatalf("app notices count=%d recipient=%t err=%v", count, containsHook, err)
+		}
+	}
+
+	stable, candidate := createRelease(100, false), createRelease(200, true)
+	if report, err := store.ReadReleaseEventLossWatch(ctx, candidate.ID); err != nil || report != nil {
+		t.Fatalf("dark release watch = %+v, %v", report, err)
+	}
+	publish("before-cutover", 150)
+	if _, err := store.UpdateDeploymentTraffic(ctx, candidate.ID, 100, stable.ID); err != nil {
+		t.Fatal(err)
+	}
+	publish("invoice-150", 150)
+	if r := sample(); r.Status != api.ReleaseEventLossWatchObserving || r.ExaminedCount != 1 || r.LostEventCount != 1 || r.AlertedAt != nil {
+		t.Fatalf("first sample before minimum = %+v", r)
+	}
+	checkNotice(0)
+	publish("invoice-250", 250)
+	publish("invoice-50", 50)
+	forceDue(candidate.ID, false)
+	if r := sample(); r.Status != api.ReleaseEventLossWatchExceeded || r.MatchedCount != 2 || r.ExaminedCount != 3 ||
+		len(r.Examples) != 1 || r.Examples[0].ReceiptURL != api.EventReceiptURL("billing.us", "invoice-150") || r.AlertedAt == nil {
+		t.Fatalf("breached watch = %+v", r)
+	}
+	checkNotice(1)
+	if d, err := store.DeploymentByID(ctx, candidate.ID); err != nil || d.TrafficPercent != 100 {
+		t.Fatalf("alert changed traffic = %d%%, %v", d.TrafficPercent, err)
+	}
+	path := "/v1/deployments/" + candidate.ID
+	var status api.ResourceStatus
+	res := e.Do(t, http.MethodGet, path+"/status", nil, nil)
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &status) != nil ||
+		status.EventLossWatch == nil || status.EventLossWatch.LostEventCount != 1 || status.EventLossWatch.RecoveryURL != "" {
+		t.Fatalf("serving status = %d %s", res.Code, res.Body)
+	}
+	if err := store.RestoreDeploymentTrafficIfCurrent(ctx, app.ID, stable.ID, candidate.ID); err != nil {
+		t.Fatal(err)
+	}
+	publish("after-rollback", 150)
+	forceDue(candidate.ID, false)
+	if r := sample(); r.Status != api.ReleaseEventLossWatchExceeded || r.ExaminedCount != 3 || r.FinishedAt == nil {
+		t.Fatalf("finished watch = %+v", r)
+	}
+	checkNotice(1)
+	var timeline api.ReleaseTimeline
+	res = e.Do(t, http.MethodGet, path+"/timeline", nil, nil)
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &timeline) != nil ||
+		timeline.EventLossWatch == nil || timeline.EventLossWatch.RecoveryURL != path+"/event-recovery" {
+		t.Fatalf("restored timeline = %d %s", res.Code, res.Body)
+	}
+	if _, ok := timelineEvent(timeline, api.ReleaseEventEventLossDetected); !ok {
+		t.Fatalf("timeline missing event loss alert: %+v", timeline.Events)
+	}
+
+	quiet := createRelease(201, true)
+	if _, err := store.UpdateDeploymentTraffic(ctx, quiet.ID, 100, stable.ID); err != nil {
+		t.Fatal(err)
+	}
+	forceDue(quiet.ID, true)
+	if r := sample(); r.Status != api.ReleaseEventLossWatchInconclusive || r.Reason != "insufficient_sample" || r.AlertedAt != nil {
+		t.Fatalf("quiet watch = %+v", r)
+	}
+	checkNotice(1)
+
+	incomplete := createRelease(202, true)
+	if _, err := store.UpdateDeploymentTraffic(ctx, incomplete.ID, 100, quiet.ID); err != nil {
+		t.Fatal(err)
+	}
+	publish("unknown-250", 250)
+	publish("known-251", 251)
+	publish("known-252", 252)
+	if _, err := pool.Exec(ctx, `UPDATE event_fanout_outbox SET recipient_snapshot=NULL
+ WHERE account_id=$1::uuid AND event_id='unknown-250'`, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	forceDue(incomplete.ID, true)
+	if r := sample(); r.Status != api.ReleaseEventLossWatchInconclusive || r.Reason != "incomplete_evidence" ||
+		!r.Incomplete || r.UnknownCount != 1 || r.MatchedCount != 2 || r.AlertedAt != nil {
+		t.Fatalf("incomplete watch = %+v", r)
+	}
+	checkNotice(1)
+}

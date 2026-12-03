@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.binding_check_report import BindingCheckReport
+    from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
     from ..models.release_approval_status import ReleaseApprovalStatus
@@ -54,6 +55,7 @@ class Problem:
     status: int
     code: str
     """Stable machine-readable error code. See StatusForCode."""
+    event_loss_promotion: EventLossPromotionReport | Unset = UNSET
     current_sequence: int | Unset = UNSET
     """Observed channel head on realtime_sequence_conflict."""
     condition_field: str | Unset = UNSET
@@ -172,6 +174,10 @@ class Problem:
         status = self.status
 
         code = self.code
+
+        event_loss_promotion: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_promotion, Unset):
+            event_loss_promotion = self.event_loss_promotion.to_dict()
 
         current_sequence = self.current_sequence
 
@@ -302,6 +308,8 @@ class Problem:
                 "code": code,
             }
         )
+        if event_loss_promotion is not UNSET:
+            field_dict["event_loss_promotion"] = event_loss_promotion
         if current_sequence is not UNSET:
             field_dict["current_sequence"] = current_sequence
         if condition_field is not UNSET:
@@ -378,6 +386,7 @@ class Problem:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.binding_check_report import BindingCheckReport
+        from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
         from ..models.release_approval_status import ReleaseApprovalStatus
@@ -392,6 +401,13 @@ class Problem:
         status = d.pop("status")
 
         code = d.pop("code")
+
+        _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
+        event_loss_promotion: EventLossPromotionReport | Unset
+        if isinstance(_event_loss_promotion, Unset):
+            event_loss_promotion = UNSET
+        else:
+            event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
 
         current_sequence = d.pop("current_sequence", UNSET)
 
@@ -547,6 +563,7 @@ class Problem:
             title=title,
             status=status,
             code=code,
+            event_loss_promotion=event_loss_promotion,
             current_sequence=current_sequence,
             condition_field=condition_field,
             condition_index=condition_index,

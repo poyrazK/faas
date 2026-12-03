@@ -274,18 +274,26 @@ func (q *Queries) QueueCanarySnapshotView(ctx context.Context, db DBTX, arg Queu
 const readInvocationDispatchAuthority = `-- name: ReadInvocationDispatchAuthority :one
 SELECT coalesce(i.environment_id::text,'')::text AS environment_id, i.app_id, i.account_id,
  coalesce(i.queue_binding_id::text,'')::text AS queue_binding_id,i.queue_name,i.deployment_scope,
- EXISTS(SELECT 1 FROM queue_binding_canaries c WHERE c.id=i.id)::boolean AS queue_canary
-FROM invocations i WHERE i.id=$1::uuid
+ EXISTS(SELECT 1 FROM queue_binding_canaries c WHERE c.id=i.id)::boolean AS queue_canary,
+ g.restored_window_id, i.replay_generation,
+ (EXISTS(SELECT 1 FROM release_event_handler_check_fixtures f WHERE f.invocation_id=i.id)
+  OR EXISTS(SELECT 1 FROM release_event_handler_check_hops h WHERE h.invocation_id=i.id))::bool AS handler_fixture
+FROM invocations i LEFT JOIN release_event_execution_replay_guards g
+  ON g.invocation_id=i.id AND g.replay_generation=i.replay_generation
+WHERE i.id=$1::uuid
 `
 
 type ReadInvocationDispatchAuthorityRow struct {
-	EnvironmentID   string
-	AppID           pgtype.UUID
-	AccountID       pgtype.UUID
-	QueueBindingID  string
-	QueueName       string
-	DeploymentScope string
-	QueueCanary     bool
+	EnvironmentID    string
+	AppID            pgtype.UUID
+	AccountID        pgtype.UUID
+	QueueBindingID   string
+	QueueName        string
+	DeploymentScope  string
+	QueueCanary      bool
+	RestoredWindowID pgtype.UUID
+	ReplayGeneration int64
+	HandlerFixture   bool
 }
 
 func (q *Queries) ReadInvocationDispatchAuthority(ctx context.Context, db DBTX, invocationID pgtype.UUID) (ReadInvocationDispatchAuthorityRow, error) {
@@ -299,6 +307,9 @@ func (q *Queries) ReadInvocationDispatchAuthority(ctx context.Context, db DBTX, 
 		&i.QueueName,
 		&i.DeploymentScope,
 		&i.QueueCanary,
+		&i.RestoredWindowID,
+		&i.ReplayGeneration,
+		&i.HandlerFixture,
 	)
 	return i, err
 }

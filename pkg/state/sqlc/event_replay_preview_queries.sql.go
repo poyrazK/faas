@@ -11,6 +11,60 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const canaryEventLossPendingReceipts = `-- name: CanaryEventLossPendingReceipts :many
+SELECT p.outbox_id, o.created_at, o.payload
+FROM canary_event_loss_pending p
+LEFT JOIN event_fanout_outbox o ON o.id = p.outbox_id
+WHERE p.deployment_id = $1
+ORDER BY p.outbox_id LIMIT $2::integer
+`
+
+type CanaryEventLossPendingReceiptsParams struct {
+	DeploymentID pgtype.UUID
+	PageLimit    int32
+}
+
+type CanaryEventLossPendingReceiptsRow struct {
+	OutboxID  int64
+	CreatedAt pgtype.Timestamptz
+	Payload   []byte
+}
+
+func (q *Queries) CanaryEventLossPendingReceipts(ctx context.Context, db DBTX, arg CanaryEventLossPendingReceiptsParams) ([]CanaryEventLossPendingReceiptsRow, error) {
+	rows, err := db.Query(ctx, canaryEventLossPendingReceipts, arg.DeploymentID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CanaryEventLossPendingReceiptsRow{}
+	for rows.Next() {
+		var i CanaryEventLossPendingReceiptsRow
+		if err := rows.Scan(&i.OutboxID, &i.CreatedAt, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteCanaryEventLossSampledReceipts = `-- name: DeleteCanaryEventLossSampledReceipts :exec
+DELETE FROM canary_event_loss_pending
+WHERE deployment_id = $1 AND outbox_id = ANY($2::bigint[])
+`
+
+type DeleteCanaryEventLossSampledReceiptsParams struct {
+	DeploymentID pgtype.UUID
+	OutboxIds    []int64
+}
+
+func (q *Queries) DeleteCanaryEventLossSampledReceipts(ctx context.Context, db DBTX, arg DeleteCanaryEventLossSampledReceiptsParams) error {
+	_, err := db.Exec(ctx, deleteCanaryEventLossSampledReceipts, arg.DeploymentID, arg.OutboxIds)
+	return err
+}
+
 const eventReplayPreviewCandidates = `-- name: EventReplayPreviewCandidates :many
 SELECT o.id, o.created_at, o.payload,
        CASE WHEN o.recipient_snapshot IS NULL THEN 'unknown'
@@ -141,6 +195,244 @@ func (q *Queries) EventReplayPreviewTarget(ctx context.Context, db DBTX, arg Eve
 		&i.WorkBound,
 	)
 	return i, err
+}
+
+const eventRoutingImpactCandidates = `-- name: EventRoutingImpactCandidates :many
+SELECT id, created_at, payload
+FROM event_fanout_outbox
+WHERE account_id=$1::uuid
+  AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
+  AND event_app_in_producer_reach(account_id, payload->>'producer', $4::text)
+ORDER BY created_at, id LIMIT $5::integer
+`
+
+type EventRoutingImpactCandidatesParams struct {
+	AccountID pgtype.UUID
+	FromAt    pgtype.Timestamptz
+	CutoffAt  pgtype.Timestamptz
+	AppID     string
+	PageLimit int32
+}
+
+type EventRoutingImpactCandidatesRow struct {
+	ID        int64
+	CreatedAt pgtype.Timestamptz
+	Payload   []byte
+}
+
+func (q *Queries) EventRoutingImpactCandidates(ctx context.Context, db DBTX, arg EventRoutingImpactCandidatesParams) ([]EventRoutingImpactCandidatesRow, error) {
+	rows, err := db.Query(ctx, eventRoutingImpactCandidates,
+		arg.AccountID,
+		arg.FromAt,
+		arg.CutoffAt,
+		arg.AppID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EventRoutingImpactCandidatesRow{}
+	for rows.Next() {
+		var i EventRoutingImpactCandidatesRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCanaryEventLossAcceptances = `-- name: LockCanaryEventLossAcceptances :exec
+SELECT pg_advisory_xact_lock(hashtextextended('canary-event-loss:' || $1::uuid::text, 0))
+`
+
+func (q *Queries) LockCanaryEventLossAcceptances(ctx context.Context, db DBTX, accountID pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockCanaryEventLossAcceptances, accountID)
+	return err
+}
+
+const lockCanaryEventLossObservation = `-- name: LockCanaryEventLossObservation :one
+SELECT o.active_matchers, o.progress, o.stale_reason, i.release_config, o.account_id
+FROM canary_event_loss_observations o
+JOIN deployment_event_subscription_intents i ON i.deployment_id = o.deployment_id
+WHERE o.deployment_id = $1
+FOR NO KEY UPDATE OF o
+`
+
+type LockCanaryEventLossObservationRow struct {
+	ActiveMatchers []byte
+	Progress       []byte
+	StaleReason    string
+	ReleaseConfig  []byte
+	AccountID      pgtype.UUID
+}
+
+func (q *Queries) LockCanaryEventLossObservation(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (LockCanaryEventLossObservationRow, error) {
+	row := db.QueryRow(ctx, lockCanaryEventLossObservation, deploymentID)
+	var i LockCanaryEventLossObservationRow
+	err := row.Scan(
+		&i.ActiveMatchers,
+		&i.Progress,
+		&i.StaleReason,
+		&i.ReleaseConfig,
+		&i.AccountID,
+	)
+	return i, err
+}
+
+const lockCumulativeEventLossRelease = `-- name: LockCumulativeEventLossRelease :one
+SELECT release_config FROM deployment_event_subscription_intents
+WHERE deployment_id = $1 AND status = 'staged'
+  AND release_config->'event_loss_policy'->>'mode' = 'cumulative'
+FOR UPDATE
+`
+
+func (q *Queries) LockCumulativeEventLossRelease(ctx context.Context, db DBTX, deploymentID pgtype.UUID) ([]byte, error) {
+	row := db.QueryRow(ctx, lockCumulativeEventLossRelease, deploymentID)
+	var release_config []byte
+	err := row.Scan(&release_config)
+	return release_config, err
+}
+
+const lockEventLossPromotionRelease = `-- name: LockEventLossPromotionRelease :one
+SELECT i.release_config,
+       (d.scope IN ('', 'default', 'production')
+        AND ($1::boolean OR d.canary_total_steps = 0 OR d.rollout_state = 'complete')
+        AND i.status IN ('staged', 'activated')
+        AND (d.scope = 'production' OR NOT EXISTS (
+            SELECT 1 FROM deployments p WHERE p.app_id = d.app_id AND p.scope IN ('', 'default', 'production') AND p.scope <> d.scope
+            AND p.status = 'live' AND p.deleted_at IS NULL AND p.traffic_percent > 0)))::boolean AS eligible
+FROM deployment_event_subscription_intents i
+JOIN deployments d ON d.id = i.deployment_id AND d.app_id = i.app_id
+JOIN apps a ON a.id = d.app_id
+WHERE d.id = $2::uuid AND a.account_id = $3::uuid
+  AND i.release_config IS NOT NULL
+  AND ($4::boolean OR i.release_config->'event_loss_policy' IS NOT NULL)
+FOR UPDATE OF i
+`
+
+type LockEventLossPromotionReleaseParams struct {
+	FinalCanary    bool
+	DeploymentID   pgtype.UUID
+	AccountID      pgtype.UUID
+	ExplicitPolicy bool
+}
+
+type LockEventLossPromotionReleaseRow struct {
+	ReleaseConfig []byte
+	Eligible      bool
+}
+
+func (q *Queries) LockEventLossPromotionRelease(ctx context.Context, db DBTX, arg LockEventLossPromotionReleaseParams) (LockEventLossPromotionReleaseRow, error) {
+	row := db.QueryRow(ctx, lockEventLossPromotionRelease,
+		arg.FinalCanary,
+		arg.DeploymentID,
+		arg.AccountID,
+		arg.ExplicitPolicy,
+	)
+	var i LockEventLossPromotionReleaseRow
+	err := row.Scan(&i.ReleaseConfig, &i.Eligible)
+	return i, err
+}
+
+const lockEventLossPromotionSubscriptions = `-- name: LockEventLossPromotionSubscriptions :many
+SELECT id, account_id, app_id, source, type, filter, enabled, created_at, updated_at, routing_retry_policy, schema_versions, acknowledgment_lease_seconds FROM event_subscriptions WHERE app_id = $1 ORDER BY id FOR UPDATE
+`
+
+func (q *Queries) LockEventLossPromotionSubscriptions(ctx context.Context, db DBTX, appID pgtype.UUID) ([]EventSubscription, error) {
+	rows, err := db.Query(ctx, lockEventLossPromotionSubscriptions, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EventSubscription{}
+	for rows.Next() {
+		var i EventSubscription
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AppID,
+			&i.Source,
+			&i.Type,
+			&i.Filter,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RoutingRetryPolicy,
+			&i.SchemaVersions,
+			&i.AcknowledgmentLeaseSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readCanaryEventLossObservation = `-- name: ReadCanaryEventLossObservation :one
+SELECT o.progress, o.stale_reason,
+       EXISTS (SELECT 1 FROM canary_event_loss_pending p WHERE p.deployment_id = o.deployment_id) AS pending
+FROM canary_event_loss_observations o WHERE o.deployment_id = $1
+`
+
+type ReadCanaryEventLossObservationRow struct {
+	Progress    []byte
+	StaleReason string
+	Pending     bool
+}
+
+func (q *Queries) ReadCanaryEventLossObservation(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (ReadCanaryEventLossObservationRow, error) {
+	row := db.QueryRow(ctx, readCanaryEventLossObservation, deploymentID)
+	var i ReadCanaryEventLossObservationRow
+	err := row.Scan(&i.Progress, &i.StaleReason, &i.Pending)
+	return i, err
+}
+
+const saveCanaryEventLossObservation = `-- name: SaveCanaryEventLossObservation :exec
+UPDATE canary_event_loss_observations SET progress = $2, stale_reason = $3 WHERE deployment_id = $1
+`
+
+type SaveCanaryEventLossObservationParams struct {
+	DeploymentID pgtype.UUID
+	Progress     []byte
+	StaleReason  string
+}
+
+func (q *Queries) SaveCanaryEventLossObservation(ctx context.Context, db DBTX, arg SaveCanaryEventLossObservationParams) error {
+	_, err := db.Exec(ctx, saveCanaryEventLossObservation, arg.DeploymentID, arg.Progress, arg.StaleReason)
+	return err
+}
+
+const startCanaryEventLossObservation = `-- name: StartCanaryEventLossObservation :exec
+INSERT INTO canary_event_loss_observations (deployment_id, account_id, app_id, active_matchers, progress)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type StartCanaryEventLossObservationParams struct {
+	DeploymentID   pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	ActiveMatchers []byte
+	Progress       []byte
+}
+
+func (q *Queries) StartCanaryEventLossObservation(ctx context.Context, db DBTX, arg StartCanaryEventLossObservationParams) error {
+	_, err := db.Exec(ctx, startCanaryEventLossObservation,
+		arg.DeploymentID,
+		arg.AccountID,
+		arg.AppID,
+		arg.ActiveMatchers,
+		arg.Progress,
+	)
+	return err
 }
 
 const workflowEventReplayPreviewApp = `-- name: WorkflowEventReplayPreviewApp :one

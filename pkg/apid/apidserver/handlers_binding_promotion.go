@@ -45,14 +45,23 @@ func (s *server) promoteDeploymentWithBindingPolicy(w http.ResponseWriter, r *ht
 		return
 	}
 	req.RequireApplicationAck = req.RequireApplicationAck || requireAck
-	result, report, problem := s.executeBindingPromotion(r, acct, app, deployment, req, age)
+	ctx, eventLoss, problem := s.prepareEventLossPromotion(ctx, acct.ID, deployment, 100, req.EventLossPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	r = r.WithContext(ctx)
+	result, report, problem := s.executeBindingPromotion(r, acct, app, deployment, req, age, eventLoss)
+	s.recordEventLossPromotion(ctx, acct, app, eventLoss)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
 	s.emitBindingPromotion(r, acct, app, result, report)
+	resp := s.deploymentResponse(ctx, result.Deployment, app)
+	resp.EventLossPromotion = eventLossPromotionReceipt(eventLoss)
 	writeJSON(w, http.StatusOK, api.BindingPromotionResponse{
-		Deployment: s.deploymentResponse(ctx, result.Deployment, app), FromPercent: result.FromPercent,
+		Deployment: resp, FromPercent: result.FromPercent,
 		ToPercent: 100, AlreadyPromoted: result.FromPercent == 100, BindingsCheck: &report,
 	})
 }
@@ -234,7 +243,7 @@ func bindingPromotionDeadline(report api.BindingCheckReport, inventory api.AppBi
 	return deadline, expiration
 }
 
-func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, app state.App, deployment state.Deployment, req api.BindingPromotionRequest, age time.Duration) (state.BindingPromotionResult, api.BindingCheckReport, *api.Problem) {
+func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, app state.App, deployment state.Deployment, req api.BindingPromotionRequest, age time.Duration, eventLoss *api.EventLossPromotionReport) (state.BindingPromotionResult, api.BindingCheckReport, *api.Problem) {
 	contractCtx, contractProblem := s.contractTrafficContext(r.Context(), app, deployment)
 	if contractProblem != nil {
 		return state.BindingPromotionResult{}, api.BindingCheckReport{}, contractProblem
@@ -256,6 +265,9 @@ func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, ap
 		return err
 	})
 	if err != nil {
+		if problem := eventLossPromotionProblem(err, eventLoss); problem != nil {
+			return result, observation.report, problem
+		}
 		return result, observation.report, bindingPromotionWriteProblem(err, observation.report, observation.expiration)
 	}
 	observation.report.CheckedAt = result.CheckedAt

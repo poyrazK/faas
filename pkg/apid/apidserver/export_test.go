@@ -1491,8 +1491,12 @@ func (r *server) RollbackProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 
 
 // SourceRefManifestEventIntent is the declared subscription set a
 // production deploy records for go-live (ADR-20261101030512); nil records none.
-func SourceRefManifestEventIntent(staged sourceRefManifestStaged) []string {
+func SourceRefManifestEventIntent(staged sourceRefManifestStaged) *state.DeploymentEventSubscriptionConfig {
 	return staged.eventSubscriptionIntent
+}
+
+func (r *server) StageSourceDeploymentManifest(req *http.Request, acct state.Account, app state.App, m *gregalemanifest.Manifest, rollout state.Deployment, applyTriggers bool) (sourceRefManifestStaged, *api.Problem) {
+	return r.stageSourceDeploymentManifest(req, acct, app, m, rollout, applyTriggers)
 }
 
 // WithEventSubscriptionReconcile marks ctx as a production deploy whose
@@ -2152,3 +2156,7 @@ func (l *loginFailureLimiter) RetryAfter(key string) time.Duration {
 
 // RouteProbeAccountQueues exposes the per-account probe ordering (H79).
 var RouteProbeAccountQueues = routeProbeAccountQueues
+
+func (r *server) SweepReleaseEventWatchRollbacks(ctx context.Context) {
+	r.sweepReleaseEventWatchRollbacks(ctx)
+}

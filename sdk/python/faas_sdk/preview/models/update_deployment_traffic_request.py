@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.app_release_review import AppReleaseReview
+    from ..models.event_loss_promotion_policy import EventLossPromotionPolicy
     from ..models.update_deployment_traffic_request_expected_mcp_access_policy import (
         UpdateDeploymentTrafficRequestExpectedMcpAccessPolicy,
     )
@@ -27,6 +28,9 @@ class UpdateDeploymentTrafficRequest:
 
     traffic_percent: int
     """Per-deployment traffic-split weight. 0 = no traffic (used during rollback). 100 = sole live deployment."""
+    event_loss_policy: EventLossPromotionPolicy | Unset = UNSET
+    """Opt-in retained-event check at the production traffic write. The proposed subscription set comes from the
+    target deployment."""
     expected_review: AppReleaseReview | Unset = UNSET
     """Atomic app configuration and serving-deployment identities used to fence release admission."""
     expected_serving_deployment_id: str | Unset = UNSET
@@ -43,6 +47,10 @@ class UpdateDeploymentTrafficRequest:
 
     def to_dict(self) -> dict[str, Any]:
         traffic_percent = self.traffic_percent
+
+        event_loss_policy: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_policy, Unset):
+            event_loss_policy = self.event_loss_policy.to_dict()
 
         expected_review: dict[str, Any] | Unset = UNSET
         if not isinstance(self.expected_review, Unset):
@@ -61,6 +69,8 @@ class UpdateDeploymentTrafficRequest:
                 "traffic_percent": traffic_percent,
             }
         )
+        if event_loss_policy is not UNSET:
+            field_dict["event_loss_policy"] = event_loss_policy
         if expected_review is not UNSET:
             field_dict["expected_review"] = expected_review
         if expected_serving_deployment_id is not UNSET:
@@ -73,12 +83,20 @@ class UpdateDeploymentTrafficRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.app_release_review import AppReleaseReview
+        from ..models.event_loss_promotion_policy import EventLossPromotionPolicy
         from ..models.update_deployment_traffic_request_expected_mcp_access_policy import (
             UpdateDeploymentTrafficRequestExpectedMcpAccessPolicy,
         )
 
         d = dict(src_dict)
         traffic_percent = d.pop("traffic_percent")
+
+        _event_loss_policy = d.pop("event_loss_policy", UNSET)
+        event_loss_policy: EventLossPromotionPolicy | Unset
+        if isinstance(_event_loss_policy, Unset):
+            event_loss_policy = UNSET
+        else:
+            event_loss_policy = EventLossPromotionPolicy.from_dict(_event_loss_policy)
 
         _expected_review = d.pop("expected_review", UNSET)
         expected_review: AppReleaseReview | Unset
@@ -100,6 +118,7 @@ class UpdateDeploymentTrafficRequest:
 
         update_deployment_traffic_request = cls(
             traffic_percent=traffic_percent,
+            event_loss_policy=event_loss_policy,
             expected_review=expected_review,
             expected_serving_deployment_id=expected_serving_deployment_id,
             expected_mcp_access_policy=expected_mcp_access_policy,

@@ -253,6 +253,10 @@ func scheduleStartRefusal(err error) (string, bool) {
 	if errors.Is(err, state.ErrMCPTaskCompatibilityGate) {
 		return api.ErrMCPTaskCompatibilityGate(err.Error()).Detail, true
 	}
+	var drift *state.ReleaseEventHandlerRoutingDriftError
+	if errors.As(err, &drift) {
+		return drift.Error(), true
+	}
 	var removal *state.RouteRemovalBlockedError
 	if errors.As(err, &removal) {
 		return "the route removal guard refused it: " + removal.Error(), true

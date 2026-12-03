@@ -131,6 +131,26 @@ func (t EventTrigger) EffectiveWorkAction() string {
 	return t.WorkAction
 }
 
+// SubscriptionSpec normalizes a declaration for release staging and preview.
+func (t EventTrigger) SubscriptionSpec() (api.EventSubscriptionSpec, error) {
+	if err := t.Validate(0); err != nil {
+		return api.EventSubscriptionSpec{}, err
+	}
+	retry, _ := t.RoutingRetryPolicy()
+	if t.Ordered && retry != nil && retry.MaxDeliveryAgeMS > 0 {
+		return api.EventSubscriptionSpec{}, errors.New("ordered event delivery cannot set a maximum delivery age")
+	}
+	versions, _ := api.NormalizeEventSchemaVersions(t.SchemaVersions)
+	filter := t.FilterJSON()
+	if len(filter) == 0 || bytes.Equal(bytes.TrimSpace(filter), []byte("null")) {
+		filter = json.RawMessage(`{}`)
+	}
+	return api.EventSubscriptionSpec{
+		Source: t.Source, Type: t.Type, Filter: filter, SchemaVersions: versions, RoutingRetryPolicy: retry,
+		WorkPolicy: t.WorkPolicy, WorkKey: t.WorkKey, WorkFairnessKey: t.WorkFairnessKey, WorkAction: t.EffectiveWorkAction(), Ordered: t.Ordered,
+	}, nil
+}
+
 // WorkPolicy declares one named app policy shared by async invocations and
 // event subscriptions. Durations use whole milliseconds on the wire.
 type WorkPolicy struct {
@@ -1445,7 +1465,7 @@ func (d BucketDependency) EffectiveLabel() string {
 // Manifest is the parsed `gregale.yaml` or event-enabled `gregale.toml` root.
 // The supported top-level declarations are `schema_version`, `hosting`, `build`,
 // `function`, `release`, `lifecycle`, `scaling`, `retry_policy`, `queue_bindings`,
-// `triggers`, `event_triggers`, `async_routes`, `routes`, `companions`, `main_depends_on`,
+// `triggers`, `event_triggers`, `event_loss_policy`, `event_loss_watch`, `event_execution_watch`, `async_routes`, `routes`, `companions`, `main_depends_on`,
 // `exclusive_operations`, `extensions`, `workflows`, `databases`, `buckets`,
 // `labels`, and the local-only `dev`
 // profile; other keys are validated strictly (yaml.Decoder.KnownFields(true))
@@ -1478,9 +1498,13 @@ type Manifest struct {
 	// [[triggers.event]] in gregale.toml. YAML trigger entries remain in
 	// Triggers for backward compatibility; the separate slice keeps event
 	// subscriptions from changing that wire shape.
-	EventTriggers       []EventTrigger             `yaml:"event_triggers,omitempty"`
-	WorkPolicies        []WorkPolicy               `yaml:"work_policies,omitempty"`
-	ExclusiveOperations *ExclusiveOperationsConfig `yaml:"exclusive_operations,omitempty"`
+	EventTriggers       []EventTrigger                        `yaml:"event_triggers,omitempty"`
+	EventLossPolicy     *api.EventLossCanaryPolicy            `yaml:"event_loss_policy,omitempty"`
+	EventLossWatch      *api.ReleaseEventLossWatchPolicy      `yaml:"event_loss_watch,omitempty"`
+	EventExecutionWatch *api.ReleaseEventExecutionWatchPolicy `yaml:"event_execution_watch,omitempty"`
+	EventHandlerCheck   *api.ReleaseEventHandlerCheckPolicy   `yaml:"event_handler_check,omitempty"`
+	WorkPolicies        []WorkPolicy                          `yaml:"work_policies,omitempty"`
+	ExclusiveOperations *ExclusiveOperationsConfig            `yaml:"exclusive_operations,omitempty"`
 	// AsyncRoutes are manifest-owned async edge rules. A nil slice leaves
 	// existing managed routes unchanged; an explicit empty list clears them.
 	Operations         []Operation                   `yaml:"operations,omitempty"`
@@ -2126,17 +2150,21 @@ func editDistance(a, b string) int {
 }
 
 type tomlManifest struct {
-	Profiling           *api.ProfilingConfig       `toml:"profiling"`
-	Tracing             *api.TracingConfig         `toml:"tracing"`
-	Operations          []Operation                `toml:"operations"`
-	SchemaVersion       int                        `toml:"schema_version"`
-	Triggers            tomlTriggers               `toml:"triggers"`
-	WorkPolicies        []WorkPolicy               `toml:"work_policies"`
-	ExclusiveOperations *ExclusiveOperationsConfig `toml:"exclusive_operations"`
-	Companions          []CompanionSpec            `toml:"companions"`
-	MainDependsOn       []ExtensionDependency      `toml:"main_depends_on"`
-	Extensions          []ExtensionSpec            `toml:"extensions"`
-	Labels              map[string]string          `toml:"labels"`
+	Profiling           *api.ProfilingConfig                  `toml:"profiling"`
+	Tracing             *api.TracingConfig                    `toml:"tracing"`
+	Operations          []Operation                           `toml:"operations"`
+	SchemaVersion       int                                   `toml:"schema_version"`
+	Triggers            tomlTriggers                          `toml:"triggers"`
+	EventLossPolicy     *api.EventLossCanaryPolicy            `toml:"event_loss_policy"`
+	EventLossWatch      *api.ReleaseEventLossWatchPolicy      `toml:"event_loss_watch"`
+	EventExecutionWatch *api.ReleaseEventExecutionWatchPolicy `toml:"event_execution_watch"`
+	EventHandlerCheck   *api.ReleaseEventHandlerCheckPolicy   `toml:"event_handler_check"`
+	WorkPolicies        []WorkPolicy                          `toml:"work_policies"`
+	ExclusiveOperations *ExclusiveOperationsConfig            `toml:"exclusive_operations"`
+	Companions          []CompanionSpec                       `toml:"companions"`
+	MainDependsOn       []ExtensionDependency                 `toml:"main_depends_on"`
+	Extensions          []ExtensionSpec                       `toml:"extensions"`
+	Labels              map[string]string                     `toml:"labels"`
 }
 
 type tomlTriggers struct {
@@ -2160,6 +2188,10 @@ func parseTOMLManifest(b []byte) (*Manifest, error) {
 		Operations:          raw.Operations,
 		SchemaVersion:       raw.SchemaVersion,
 		EventTriggers:       raw.Triggers.Event,
+		EventLossPolicy:     raw.EventLossPolicy,
+		EventLossWatch:      raw.EventLossWatch,
+		EventExecutionWatch: raw.EventExecutionWatch,
+		EventHandlerCheck:   raw.EventHandlerCheck,
 		Profiling:           raw.Profiling,
 		Tracing:             raw.Tracing,
 		WorkPolicies:        raw.WorkPolicies,
@@ -2493,6 +2525,38 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 				i, t.App, t.Kind, t.Slug)
 		}
 		seen[k] = struct{}{}
+	}
+	if m.EventLossPolicy != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_loss_policy requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventLossPolicy.Validate(); err != nil {
+			return fmt.Errorf("event_loss_policy: %w", err)
+		}
+	}
+	if m.EventLossWatch != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_loss_watch requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventLossWatch.Validate(); err != nil {
+			return fmt.Errorf("event_loss_watch: %w", err)
+		}
+	}
+	if m.EventHandlerCheck != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_handler_check requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventHandlerCheck.Validate(); err != nil {
+			return fmt.Errorf("event_handler_check: %w", err)
+		}
+	}
+	if m.EventExecutionWatch != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_execution_watch requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventExecutionWatch.Validate(); err != nil {
+			return fmt.Errorf("event_execution_watch: %w", err)
+		}
 	}
 	seenEvents := make(map[string]struct{}, len(m.EventTriggers))
 	for i, trigger := range m.EventTriggers {

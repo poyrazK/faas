@@ -1030,11 +1030,29 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// context so the internal bridge can preserve platform-owned headers.
 	//nolint:contextcheck // gateway.WithSyntheticInvocation inherits req.Context.
 	req = req.WithContext(gateway.WithSyntheticInvocation(req.Context()))
+	recordAnswer, watchExecution := a.store.(state.ReleaseEventExecutionAnswerStore)
+	var answeredBy func() string
+	if watchExecution && inv.Source == state.InvocationAsyncInvoke && inv.Attempts > 0 &&
+		inv.ReplayGeneration == 0 && req.Header.Get("X-Gregale-Event-Subscription-Id") != "" {
+		observed, deployment := gateway.ObserveGuestResponse(req.Context())
+		req = req.WithContext(observed)
+		answeredBy = deployment
+	}
 
 	rec := httptest.NewRecorder()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
 		return inv, 0, nil, err
+	}
+	if answeredBy != nil {
+		if deployment := answeredBy(); deployment != "" && ctx.Err() == nil {
+			bounded, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			err := recordAnswer.RecordReleaseEventExecutionAnswer(bounded, inv, deployment)
+			cancel()
+			if err != nil && a.log != nil {
+				a.log.Warn("record release event handler response", "invocation", inv.ID, "err", err)
+			}
+		}
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK

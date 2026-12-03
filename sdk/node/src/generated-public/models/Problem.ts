@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BindingCheckReport } from './BindingCheckReport.js';
+import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
@@ -32,6 +33,10 @@ import type { SecretFinding } from './SecretFinding.js';
  *
  */
 export type Problem = {
+  /**
+   * Retained-event evidence for a rejected guarded promotion.
+   */
+  event_loss_promotion?: EventLossPromotionReport;
   /**
    * Observed channel head on realtime_sequence_conflict.
    */

@@ -70,7 +70,11 @@ func (s *PgStore) AdmitPublishedEventRecipient(ctx context.Context, claim Publis
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if claim.BackfillJobID != "" {
-		if _, err := q.EventReplayBackfillLockJob(ctx, tx, mustPgUUID(claim.BackfillJobID)); err != nil {
+		job, err := q.EventReplayBackfillLockJob(ctx, tx, mustPgUUID(claim.BackfillJobID))
+		if err != nil {
+			return PublishedEventRoutingResult{}, err
+		}
+		if err := authorizeRoutingRecoveryAdmission(ctx, q, tx, job, receipt, &plan); err != nil {
 			return PublishedEventRoutingResult{}, err
 		}
 	}
@@ -120,6 +124,20 @@ func admitEventRecipientTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, clai
 	receipt, err := routingReceiptFromSQL(row)
 	if err != nil {
 		return PublishedEventRoutingResult{}, err
+	}
+	if p.routingRecovery {
+		unique, err := q.ReleaseEventRoutingRecoveryReceiptStillUnique(ctx, tx, sqlc.ReleaseEventRoutingRecoveryReceiptStillUniqueParams{
+			OutboxID: claim.OutboxID, AppID: mustPgUUID(p.recipient.AppID), JobID: mustPgUUID(claim.BackfillJobID),
+		})
+		if err != nil {
+			return PublishedEventRoutingResult{}, err
+		}
+		if !unique.Valid || !unique.Bool {
+			return PublishedEventRoutingResult{}, admissionError(EventFanoutFailureCodeTargetUnavailable, false, ErrReleaseEventRecoveryChanged)
+		}
+		if err := verifyRoutingRecoveryFailureAdmission(ctx, q, tx, row, receipt, p); err != nil {
+			return PublishedEventRoutingResult{}, err
+		}
 	}
 	if claim.BackfillJobID != "" {
 		receipt.replayRecipients = map[string]PublishedEventRecipient{claim.SubscriptionID: p.recipient}
@@ -172,6 +190,7 @@ func admitEventRecipientTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, clai
 			return PublishedEventRoutingResult{}, err
 		}
 	}
+	var admitted Invocation
 	var created bool
 	controlReason := ""
 	var controlNext time.Time
@@ -182,7 +201,7 @@ func admitEventRecipientTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, clai
 		}
 	}
 	if scope == "" && controlReason == "" {
-		created, err = performEventAdmissionTx(ctx, tx, receipt, p)
+		admitted, created, err = performEventAdmissionTx(ctx, tx, receipt, p)
 		if err == nil && p.matched && !p.cancel {
 			err = associateEventExecutionRootTx(ctx, q, tx, receipt, p)
 		}
@@ -202,6 +221,30 @@ func admitEventRecipientTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, clai
 		progress = eventSubscriptionControlProgress(previous, attempts, controlReason, controlNext)
 	}
 	if created {
+		if claim.BackfillJobID == "" {
+			if err := q.TrackReleaseEventExecutionRoot(ctx, tx, sqlc.TrackReleaseEventExecutionRootParams{
+				InvocationID: mustPgUUID(p.invocation.ID), OutboxID: claim.OutboxID,
+				AccountID: mustPgUUID(p.recipient.AccountID), AppID: mustPgUUID(p.recipient.AppID),
+			}); err != nil {
+				return PublishedEventRoutingResult{}, err
+			}
+		}
+		if claim.BackfillJobID != "" {
+			if err := q.TrackReleaseEventRecoveryExecution(ctx, tx, sqlc.TrackReleaseEventRecoveryExecutionParams{
+				JobID: mustPgUUID(claim.BackfillJobID), OutboxID: claim.OutboxID, InvocationID: mustPgUUID(p.invocation.ID),
+			}); err != nil {
+				return PublishedEventRoutingResult{}, err
+			}
+		}
+		if p.routingRecovery {
+			if err := q.TrackReleaseEventRoutingRetryBatchInvocation(ctx, tx, sqlc.TrackReleaseEventRoutingRetryBatchInvocationParams{
+				InvocationID: mustPgUUID(admitted.ID), InvocationCreatedAt: pgtypeFromTime(admitted.CreatedAt),
+				JobID: mustPgUUID(claim.BackfillJobID), OutboxID: claim.OutboxID,
+				AcceptedAt: pgtypeFromTime(receipt.CreatedAt), RoutingGeneration: claim.Generation,
+			}); err != nil {
+				return PublishedEventRoutingResult{}, err
+			}
+		}
 		if err := q.EventDeliveryInsertSlot(ctx, tx, sqlc.EventDeliveryInsertSlotParams{InvocationID: mustPgUUID(p.invocation.ID),
 			AccountID: mustPgUUID(p.recipient.AccountID), AppID: mustPgUUID(p.recipient.AppID), SubscriptionID: p.recipient.ID}); err != nil {
 			return PublishedEventRoutingResult{}, err
@@ -254,29 +297,29 @@ func validateEventRoutingClaim(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, 
 	return nil
 }
 
-func performEventAdmissionTx(ctx context.Context, tx pgx.Tx, receipt *PublishedEventWork, p eventAdmissionPlan) (bool, error) {
+func performEventAdmissionTx(ctx context.Context, tx pgx.Tx, receipt *PublishedEventWork, p eventAdmissionPlan) (Invocation, bool, error) {
 	if !p.matched || p.prior {
-		return false, nil
+		return Invocation{}, false, nil
 	}
 	if !p.deliveryDeadline.IsZero() && !p.deliveryDeadline.After(time.Now().UTC()) {
-		return false, ErrEventDeliveryExpired
+		return Invocation{}, false, ErrEventDeliveryExpired
 	}
 	if p.cancel {
 		cancellation, err := cancelPendingKeyedInvocationsTx(ctx, tx, p.invocation.AppID, p.invocation.WorkPolicyName, p.invocation.WorkKeyDigest, p.invocation.ID)
 		if err == nil && cancellation.CreatedAt.Before(receipt.CreatedAt) {
-			return false, ErrConflict
+			return Invocation{}, false, ErrConflict
 		}
-		return false, err
+		return Invocation{}, false, err
 	}
 	if p.invocation.WorkPolicyName != "" {
 		inv, created, err := enqueueKeyedInvocationTx(ctx, tx, p.invocation, p.policy)
 		if err == nil && !created && !priorEventInvocationMatches(receipt, p, inv) {
-			return false, ErrConflict
+			return Invocation{}, false, ErrConflict
 		}
-		return created, err
+		return inv, created, err
 	}
-	_, err := enqueueInvocationRow(ctx, tx, p.invocation)
-	return err == nil, err
+	inv, err := enqueueInvocationRow(ctx, tx, p.invocation)
+	return inv, err == nil, err
 }
 
 func priorEventInvocationMatches(receipt *PublishedEventWork, p eventAdmissionPlan, inv Invocation) bool {

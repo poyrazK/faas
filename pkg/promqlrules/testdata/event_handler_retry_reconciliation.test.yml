@@ -1,0 +1,52 @@
+rule_files:
+- ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+evaluation_interval: 5s
+tests:
+# The release was recorded at 9s. A scrape sees it at 15s and the rule
+# fires at 20s, ahead of the earliest 24s scheduled check. The next scrape
+# sees the empty backlog after the worker resumes.
+- name: slot release stalls before its scheduled fallback and clears on recovery
+  interval: 15s
+  input_series:
+  - series: 'apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds{job="apid",instance="a"}'
+    values: '0 6 0'
+  - series: 'apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds{job="apid",instance="b"}'
+    values: '0 6 0'
+  - series: 'apid_event_handler_retry_oldest_ready_wake_seconds{job="apid",instance="a"}'
+    values: '0 0 0'
+  alert_rule_test:
+  - eval_time: 15s
+    alertname: FaasEventHandlerRetrySlotReleaseReconciliationStalled
+    exp_alerts: []
+  - eval_time: 20s
+    alertname: FaasEventHandlerRetrySlotReleaseReconciliationStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warn
+        component: apid
+        family: event_routing
+        public_status: internal
+      exp_annotations:
+        summary: "A handler retry slot release is awaiting reconciliation"
+        description: "An eligible slot-release wake is more than five seconds old and has remained visible for five seconds. Check apid slot-release reconciliation and PostgreSQL latency."
+        runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+  - eval_time: 20s
+    alertname: FaasEventHandlerRetryWakeStalled
+    exp_alerts: []
+  - eval_time: 30s
+    alertname: FaasEventHandlerRetrySlotReleaseReconciliationStalled
+    exp_alerts: []
+- name: duplicate fresh samples and missing samples keep reconciliation quiet
+  interval: 15s
+  input_series:
+  - series: 'apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds{job="apid",instance="a"}'
+    values: '0 5 stale'
+  - series: 'apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds{job="apid",instance="b"}'
+    values: '0 5 stale'
+  alert_rule_test:
+  - eval_time: 20s
+    alertname: FaasEventHandlerRetrySlotReleaseReconciliationStalled
+    exp_alerts: []
+  - eval_time: 35s
+    alertname: FaasEventHandlerRetrySlotReleaseReconciliationStalled
+    exp_alerts: []

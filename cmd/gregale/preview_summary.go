@@ -6,22 +6,27 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/deploydiff"
 )
 
 // Shared, additive CLI metadata. The underlying plans retain their own
 // schemas and validation guarantees, including saved scale-plan checks.
 type cliPreviewSummary struct {
-	Verification      string `json:"verification"`
-	Profile           string `json:"profile"`
-	ProfileSource     string `json:"profile_source"`
-	App               string `json:"app"`
-	AppSource         string `json:"app_source,omitempty"`
-	Environment       string `json:"environment"`
-	EnvironmentSource string `json:"environment_source,omitempty"`
-	Source            string `json:"source,omitempty"`
-	LocalChanges      string `json:"local_changes,omitempty"`
-	Limits            string `json:"limits"`
+	EventSubscriptions *[]api.EventSubscriptionSpec    `json:"event_subscriptions,omitempty"`
+	EventRouting       *deployEventRoutingPreview      `json:"event_routing,omitempty"`
+	EventHistory       *api.EventRoutingImpactResponse `json:"event_history,omitempty"`
+	EventLossGate      *api.EventLossGate              `json:"event_loss_gate,omitempty"`
+	Verification       string                          `json:"verification"`
+	Profile            string                          `json:"profile"`
+	ProfileSource      string                          `json:"profile_source"`
+	App                string                          `json:"app"`
+	AppSource          string                          `json:"app_source,omitempty"`
+	Environment        string                          `json:"environment"`
+	EnvironmentSource  string                          `json:"environment_source,omitempty"`
+	Source             string                          `json:"source,omitempty"`
+	LocalChanges       string                          `json:"local_changes,omitempty"`
+	Limits             string                          `json:"limits"`
 }
 
 func newCLIPreview(verification, app, environment, source, changes, limits string) *cliPreviewSummary {
@@ -76,6 +81,10 @@ func renderCLIPreview(w io.Writer, preview *cliPreviewSummary) {
 		_, _ = fmt.Fprintf(w, "  Local changes: %s\n", preview.LocalChanges)
 	}
 	_, _ = fmt.Fprintf(w, "  Limits: %s\n", preview.Limits)
+	renderDeployEventHistory(w, preview.EventHistory)
+	if gate := preview.EventLossGate; gate != nil {
+		_, _ = fmt.Fprintf(w, "Event loss gate %s (%d lost, budget %d)\n", gate.Status, gate.LostEventCount, gate.MaxEventLoss)
+	}
 }
 
 func withPreviewSource(value, source string) string {
