@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Identifies the saved check and expected version the caller reviewed.
+ */
 export type CacheSavedCheckVersionConfirmation = {
   check_id: string;
   /**

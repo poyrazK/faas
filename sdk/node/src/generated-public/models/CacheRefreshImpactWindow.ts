@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Request and wake counts for one complete comparison window.
+ */
 export type CacheRefreshImpactWindow = {
   from: string;
   until: string;

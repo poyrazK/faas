@@ -54,8 +54,12 @@ func (e *Evaluator) observeCacheRefreshWakes(ctx context.Context, rule state.Ale
 	if !ok {
 		return 0, false, skipDegraded
 	}
-	query := fmt.Sprintf(`sum(increase(gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome="refresh_wake"}[%s]))`,
-		edge.AppID, edge.ID, window)
+	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome="refresh_wake"}`, edge.AppID, edge.ID)
+	// A counter first scraped during the window may already include a wake.
+	// Use its observed total when there is no pre-window baseline, and keep
+	// the reset-aware increase for counters with a baseline or a reset.
+	query := fmt.Sprintf(`sum((max_over_time(%[1]s[%[2]s]) unless count_over_time(%[1]s[5m] offset %[2]s) unless (resets(%[1]s[%[2]s]) > 0)) or increase(%[1]s[%[2]s]))`,
+		series, window)
 	samples, err := client.QueryVectorStrictAt(ctx, query, now)
 	if err != nil {
 		e.log.Warn("alerts: read cache refresh wake counts", "rule", rule.ID, "err", err)

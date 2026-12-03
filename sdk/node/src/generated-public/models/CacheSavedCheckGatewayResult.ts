@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CacheInspectResult } from './CacheInspectResult.js';
+/**
+ * The response from one gateway or its unavailable status.
+ */
 export type CacheSavedCheckGatewayResult = {
   /**
    * When Gregale recorded this gateway observation.

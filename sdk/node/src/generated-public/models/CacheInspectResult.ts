@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Cache state and metadata from a gateway’s anonymous GET variant.
+ */
 export type CacheInspectResult = {
   state: 'fresh' | 'stale' | 'missing' | 'unavailable';
   /**

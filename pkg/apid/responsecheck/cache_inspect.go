@@ -40,7 +40,7 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 	for range min(maxParallel, count) {
 		workers.Go(func() {
 			for index := range jobs {
-				route, gateway := index%len(inputs), index/len(inputs)
+				route, gateway := index/len(targets), index%len(targets)
 				probeCtx, cancel := context.WithTimeout(ctx, gatewayTimeout)
 				result, responded := inspectCache(probeCtx, targets[gateway], slug, inputs[route])
 				cancel()
@@ -50,11 +50,29 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 			}
 		})
 	}
+	// Send each route to all gateways before starting the next route.
+	// A slow gateway only occupies one worker in the first pass.
+dispatch:
 	for index := range count {
-		jobs <- index
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case jobs <- index:
+		}
 	}
 	close(jobs)
 	workers.Wait()
+	checkedAt := time.Now().UTC()
+	for i, observations := range results {
+		for j, result := range observations {
+			if result.CheckedAt.IsZero() {
+				results[i][j] = api.CacheSavedCheckGatewayResult{
+					CheckedAt: checkedAt,
+					Result:    api.CacheInspectResult{State: "unavailable", Reason: "gateway_unavailable"},
+				}
+			}
+		}
+	}
 	return results
 }
 

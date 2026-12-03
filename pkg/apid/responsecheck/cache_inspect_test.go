@@ -1,10 +1,12 @@
 package responsecheck
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -55,6 +57,43 @@ func TestInspectCacheGatewaysKeepsPartialResults(t *testing.T) {
 		if observation.CheckedAt.IsZero() {
 			t.Fatalf("missing observation timestamp: %+v", observation)
 		}
+	}
+}
+
+func TestInspectCacheGatewayBatchChecksHealthyGatewayBeforeSlowGatewaysConsumeBudget(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var input api.CacheInspectControlRequest
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input api.CacheInspectControlRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+			AppID: input.AppID, RuleID: input.RuleID,
+			Result: api.CacheInspectResult{State: "missing", Tier: "local"},
+		})
+	}))
+	defer healthy.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	inputs := make([]api.CacheInspectControlRequest, api.CacheRefreshMaxRoutes)
+	for i := range inputs {
+		inputs[i] = api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
+	}
+	results := InspectCacheGatewayBatch(ctx, []string{slow.URL, slow.URL, healthy.URL}, "shop", inputs)
+	if !results[0][2].Responded {
+		t.Fatalf("slow gateways prevented the healthy gateway from responding: %+v", results[0])
+	}
+	last := results[len(inputs)-1][2]
+	if last.Responded || last.CheckedAt.IsZero() || last.Result.Reason != "gateway_unavailable" {
+		t.Fatalf("missing status for the probe skipped at the deadline: %+v", last)
 	}
 }
 

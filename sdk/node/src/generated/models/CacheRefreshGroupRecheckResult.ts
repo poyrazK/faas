@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CacheRefreshRouteRecheckResult } from './CacheRefreshRouteRecheckResult.js';
+/**
+ * Cache observations for every route on a grouped refresh receipt.
+ */
 export type CacheRefreshGroupRecheckResult = {
   receipt_id: string;
   host: string;

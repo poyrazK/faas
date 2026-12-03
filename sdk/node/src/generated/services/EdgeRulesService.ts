@@ -691,6 +691,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * ID of the saved check to run.
+     */
     checkId: string,
     /**
      * Inspect the URL across serving gateways.
@@ -740,6 +743,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * ID of the saved check to update or delete.
+     */
     checkId: string,
     requestBody: CacheSavedCheckVersionRequest,
   }): CancelablePromise<CacheSavedCheck> {
@@ -784,6 +790,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * ID of the saved check to update or delete.
+     */
     checkId: string,
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -1424,6 +1433,9 @@ export class EdgeRulesService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the confirmed receipt containing this route.
+     */
     receiptId: string,
     requestBody: CacheRefreshRecheckRequest,
   }): CancelablePromise<CacheRefreshRecheckResult> {
@@ -1477,6 +1489,9 @@ export class EdgeRulesService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the grouped refresh receipt to recheck.
+     */
     receiptId: string,
   }): CancelablePromise<CacheRefreshGroupRecheckResult> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -1493,7 +1508,7 @@ export class EdgeRulesService {
         402: `The account plan does not include declarative response caching.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The receipt lacks a confirmed, verified publish.`,
+        409: `The grouped receipt has no verified version from a confirmed publish.`,
         422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -1529,6 +1544,9 @@ export class EdgeRulesService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the verified publish used to create the saved check.
+     */
     receiptId: string,
     requestBody: CacheRefreshSaveCheckRequest,
   }): CancelablePromise<CacheRefreshSaveCheckResult> {
@@ -1545,7 +1563,7 @@ export class EdgeRulesService {
       errors: {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
         401: `code: unauthorized`,
-        402: `The account plan does not include declarative response caching.`,
+        402: `Saving a published route requires a plan with declarative response caching.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `The receipt lacks a confirmed version or the app has reached its saved check limit.`,

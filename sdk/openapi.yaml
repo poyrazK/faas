@@ -18588,6 +18588,7 @@ paths:
       - name: check_id
         in: path
         required: true
+        description: "ID of the saved check to run."
         schema: {type: string, format: uuid}
     post:
       tags: [edge_rules]
@@ -18618,6 +18619,7 @@ paths:
       - name: check_id
         in: path
         required: true
+        description: "ID of the saved check to update or delete."
         schema: {type: string, format: uuid}
     patch:
       tags: [edge_rules]
@@ -18989,6 +18991,7 @@ paths:
       - name: receipt_id
         in: path
         required: true
+        description: "ID of the confirmed receipt containing this route."
         schema: {type: string, format: uuid}
     post:
       tags: [edge_rules]
@@ -19026,6 +19029,7 @@ paths:
       - name: receipt_id
         in: path
         required: true
+        description: "ID of the grouped refresh receipt to recheck."
         schema: {type: string, format: uuid}
     post:
       tags: [edge_rules]
@@ -19049,7 +19053,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409':
-          description: The receipt lacks a confirmed, verified publish.
+          description: The grouped receipt has no verified version from a confirmed publish.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -19063,6 +19067,7 @@ paths:
       - name: receipt_id
         in: path
         required: true
+        description: "ID of the verified publish used to create the saved check."
         schema: {type: string, format: uuid}
     post:
       tags: [edge_rules]
@@ -19084,7 +19089,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '402':
-          description: The account plan does not include declarative response caching.
+          description: Saving a published route requires a plan with declarative response caching.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -51792,7 +51797,7 @@ components:
         edge_rule_id:
           type: string
           format: uuid
-          description: 'Edge rule selector. Required for cache_refresh_wakes and must reference a cache rule on the app. Edge-rule hit metrics may omit it to count all app rules.'
+          description: 'For cache refresh wake alerts, choose a cache rule on this app. Omit the selector on an edge-rule hit alert to cover all rules on the app.'
         post_deploy_rollback_window_seconds:
           type: integer
           minimum: 0
@@ -52559,6 +52564,7 @@ components:
         before: {$ref: '#/components/schemas/CacheRefreshImpactWindow'}
         after: {$ref: '#/components/schemas/CacheRefreshImpactWindow'}
     CacheRefreshImpactChange:
+      description: "The recorded change to the cache rule’s refresh mode."
       type: object
       required: [changed_at, before_only_when_awake, after_only_when_awake]
       properties:
@@ -52566,6 +52572,7 @@ components:
         before_only_when_awake: {type: boolean}
         after_only_when_awake: {type: boolean}
     CacheRefreshImpactWindow:
+      description: "Request and wake counts for one complete comparison window."
       type: object
       required: [from, until, eligible_gets, refresh_wakes, request_wakes]
       properties:
@@ -53633,6 +53640,7 @@ components:
         fresh_hits: {type: integer, format: int64, minimum: 0}
         app_wakes: {type: integer, format: int64, minimum: 0}
     CacheRefreshGroupRecheckResult:
+      description: "Cache observations for every route on a grouped refresh receipt."
       type: object
       required: [receipt_id, host, expected_content_version, checked_at, routes]
       properties:
@@ -53649,6 +53657,7 @@ components:
           maxItems: 5
           items: {$ref: '#/components/schemas/CacheRefreshRouteRecheckResult'}
     CacheRefreshRouteRecheckResult:
+      description: "Gateway observations or a validation problem for one route in the group."
       type: object
       required: [path]
       properties:
@@ -53662,6 +53671,7 @@ components:
           type: string
           description: Why Gregale could not check this route when gateway observations are absent.
     CacheRefreshRecheckRequest:
+      description: "Selection of a single route to inspect from a confirmed refresh receipt."
       type: object
       required: [path]
       properties:
@@ -53671,6 +53681,7 @@ components:
           maxLength: 4096
           description: One exact route recorded in the receipt.
     CacheRefreshRecheckResult:
+      description: "Gateway observations for a single route on a refresh receipt."
       type: object
       required: [receipt_id, host, path, expected_content_version, checked_at, gateways]
       properties:
@@ -53680,7 +53691,7 @@ components:
         expected_content_version:
           type: string
           maxLength: 128
-          description: The version the receipt verified.
+          description: The expected version for this single-route inspection.
         checked_at: {type: string, format: date-time}
         gateways:
           type: array
@@ -53688,6 +53699,7 @@ components:
           maxItems: 4096
           items: {$ref: '#/components/schemas/CacheSavedCheckGatewayResult'}
     CacheRefreshSaveCheckRequest:
+      description: "Selection and optional version confirmation for saving a published route."
       type: object
       required: [path]
       properties:
@@ -53695,9 +53707,10 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
-          description: One exact route recorded in the receipt.
+          description: The exact path from the receipt to store as a saved check.
         confirm_update: {$ref: '#/components/schemas/CacheSavedCheckVersionConfirmation'}
     CacheRefreshSaveCheckResult:
+      description: "The saved check and whether updating its expected version requires confirmation."
       type: object
       required: [check, confirmation_required]
       properties:
@@ -53706,6 +53719,7 @@ components:
           type: boolean
           description: When true, compare and explicitly confirm an update to the returned check.
     CacheSavedCheckVersionConfirmation:
+      description: "Identifies the saved check and expected version the caller reviewed."
       type: object
       required: [check_id, expected_content_version]
       properties:
@@ -53836,6 +53850,7 @@ components:
           minimum: 0
           description: The age of a confirmed cached response when available.
     CacheInspectRequest:
+      description: "The public URL to inspect without contacting the application."
       type: object
       required: [path]
       properties:
@@ -53849,6 +53864,7 @@ components:
           maxLength: 4096
           description: Exact escaped request path and optional query.
     CacheInspectResult:
+      description: "Cache state and metadata from a gateway’s anonymous GET variant."
       type: object
       required: [state]
       properties:
@@ -53867,12 +53883,14 @@ components:
           maxLength: 128
           description: A valid X-Content-Version header from the observed cached copy, when available.
     CacheSavedCheckRequest:
+      description: "An active cache rule and concrete URL to save for later inspection."
       type: object
       required: [rule_id, inspection]
       properties:
         rule_id: {type: string, description: The app's active cache rule for this URL.}
         inspection: {$ref: '#/components/schemas/CacheInspectRequest'}
     CacheSavedCheckVersionRequest:
+      description: "A replacement expected version for an existing cache check."
       type: object
       required: [expected_content_version]
       properties:
@@ -53881,6 +53899,7 @@ components:
           maxLength: 128
           description: Case-sensitive X-Content-Version value. Use visible ASCII without commas or spaces. An empty string clears the expectation.
     CacheSavedCheck:
+      description: "A saved cache inspection and its most recent recorded observation."
       type: object
       required: [id, rule_id, inspection]
       properties:
@@ -53893,6 +53912,7 @@ components:
           maxLength: 128
           description: The version to verify in future runs, when configured.
     CacheSavedCheckRun:
+      description: "The result of one inspection of a saved URL, including its expected version."
       type: object
       required: [checked_at]
       properties:
@@ -53910,6 +53930,7 @@ components:
           maxLength: 128
           description: The expected version when this inspection started, when configured.
     CacheSavedCheckGatewayResult:
+      description: "The response from one gateway or its unavailable status."
       type: object
       required: [checked_at, responded, result]
       properties:

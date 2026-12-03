@@ -71,9 +71,10 @@ func cacheInspectionPublicApp(app App) bool {
 func (h *Handler) cacheInspectionBlocked(r *http.Request) bool {
 	ctx, host, path, method := r.Context(), r.Host, r.URL.Path, r.Method
 	rules := h.edgeRules
+	headers := rules.MatchHeaders(ctx, host, path, method)
 	return forkRequested(r) || rules.MatchRoute(ctx, host, path, method) != nil ||
 		rules.MatchRedirect(ctx, host, path, method) != nil || rules.MatchRewrite(ctx, host, path, method) != nil ||
-		rules.MatchHeaders(ctx, host, path, method) != nil || rules.MatchMaintenance(ctx, host, path, method) != nil ||
+		(headers != nil && len(headers.RequestHeaders) > 0) || rules.MatchMaintenance(ctx, host, path, method) != nil ||
 		rules.MatchJWT(ctx, host, path, method) != nil || rules.MatchIP(ctx, host, path, method) != nil ||
 		rules.MatchGeo(ctx, host, path, method) != nil || rules.MatchRespond(ctx, host, path, method) != nil ||
 		h.matchAsyncRoute(r, "") != nil

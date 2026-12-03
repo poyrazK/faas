@@ -16,6 +16,15 @@ func (*failedInspectionSharedCache) Get(CacheKey) (*cacheEntry, error) {
 	return nil, errors.New("shared cache is unavailable")
 }
 
+type cacheInspectionHeaderMatcher struct {
+	EdgeRuleMatcher
+	headers EdgeRuleHeadersResolved
+}
+
+func (m *cacheInspectionHeaderMatcher) MatchHeaders(context.Context, string, string, string) *EdgeRuleHeadersResolved {
+	return &m.headers
+}
+
 func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 	h, backend, _ := newTestHandler(t)
 	rule := EdgeRuleCacheResolved{ID: "pricing", PathGlob: "/api/pricing", MaxAgeSeconds: 60}
@@ -55,6 +64,21 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 		*out.AgeSeconds != 10 || out.FreshForSeconds == nil || *out.FreshForSeconds != 50 || out.ContentVersion != "pricing-42" {
 		t.Fatalf("local fresh metadata = %+v", out)
 	}
+	matcher := &cacheInspectionHeaderMatcher{
+		EdgeRuleMatcher: h.edgeRules,
+		headers: EdgeRuleHeadersResolved{
+			ResponseHeaders: []EdgeRuleHeaderOp{{Name: "Strict-Transport-Security", Value: "max-age=31536000", Action: "set"}},
+		},
+	}
+	h.edgeRules = matcher
+	if out := inspect(); out.State != "fresh" || out.ContentVersion != "pricing-42" {
+		t.Fatalf("response-only headers hid the cached copy: %+v", out)
+	}
+	matcher.headers.RequestHeaders = []EdgeRuleHeaderOp{{Name: "Accept-Language", Value: "en", Action: "set"}}
+	if out := inspect(); out.State != "unavailable" || out.Reason != "request_policy" {
+		t.Fatalf("inspection ignored a request header rewrite: %+v", out)
+	}
+	h.edgeRules = matcher.EdgeRuleMatcher
 	stageID = "committed-stage"
 	if out := inspect(); out.State != "unavailable" || out.Reason != "prepared_cache_unavailable" || out.ContentVersion != "" {
 		t.Fatalf("ordinary cache copy masked the committed stage: %+v", out)

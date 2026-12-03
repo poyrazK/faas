@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { CacheInspectResult } from './CacheInspectResult.js';
 import type { CacheSavedCheckGatewayResult } from './CacheSavedCheckGatewayResult.js';
+/**
+ * The result of one inspection of a saved URL, including its expected version.
+ */
 export type CacheSavedCheckRun = {
   /**
    * When the inspection started.

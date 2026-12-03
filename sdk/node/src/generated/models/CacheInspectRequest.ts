@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The public URL to inspect without contacting the application.
+ */
 export type CacheInspectRequest = {
   /**
    * The app hostname or a verified production custom domain. Defaults to the app hostname.

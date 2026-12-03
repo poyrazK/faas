@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CacheSavedCheck } from './CacheSavedCheck.js';
+/**
+ * The saved check and whether updating its expected version requires confirmation.
+ */
 export type CacheRefreshSaveCheckResult = {
   check: CacheSavedCheck;
   /**

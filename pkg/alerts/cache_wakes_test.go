@@ -85,7 +85,8 @@ func TestEvaluatorCacheWakeAlertFiresAndResolves(t *testing.T) {
 	if result := run(); result.Fired != 1 || len(channels.sent) != 1 || dispatch.callCount() != 1 {
 		t.Fatalf("first evaluation = %+v, channel messages = %d, webhooks = %d", result, len(channels.sent), dispatch.callCount())
 	}
-	wantQuery := fmt.Sprintf(`sum(increase(gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome="refresh_wake"}[1h]))`, base.AppID, edge.ID)
+	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome="refresh_wake"}`, base.AppID, edge.ID)
+	wantQuery := fmt.Sprintf(`sum((max_over_time(%[1]s[1h]) unless count_over_time(%[1]s[5m] offset 1h) unless (resets(%[1]s[1h]) > 0)) or increase(%[1]s[1h]))`, series)
 	if prom.query != wantQuery || !prom.at.Equal(now) {
 		t.Fatalf("query = %q at %v", prom.query, prom.at)
 	}

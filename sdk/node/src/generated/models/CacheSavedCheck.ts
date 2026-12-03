@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { CacheInspectRequest } from './CacheInspectRequest.js';
 import type { CacheSavedCheckRun } from './CacheSavedCheckRun.js';
+/**
+ * A saved cache inspection and its most recent recorded observation.
+ */
 export type CacheSavedCheck = {
   id: string;
   /**

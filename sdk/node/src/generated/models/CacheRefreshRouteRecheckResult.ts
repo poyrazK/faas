@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CacheSavedCheckGatewayResult } from './CacheSavedCheckGatewayResult.js';
+/**
+ * Gateway observations or a validation problem for one route in the group.
+ */
 export type CacheRefreshRouteRecheckResult = {
   path: string;
   gateways?: Array<CacheSavedCheckGatewayResult>;

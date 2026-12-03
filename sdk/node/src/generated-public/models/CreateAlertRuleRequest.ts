@@ -35,7 +35,7 @@ export type CreateAlertRuleRequest = {
    */
   event_subscription_id?: string;
   /**
-   * Edge rule selector. Required for cache_refresh_wakes and must reference a cache rule on the app. Edge-rule hit metrics may omit it to count all app rules.
+   * For cache refresh wake alerts, choose a cache rule on this app. Omit the selector on an edge-rule hit alert to cover all rules on the app.
    */
   edge_rule_id?: string;
   /**

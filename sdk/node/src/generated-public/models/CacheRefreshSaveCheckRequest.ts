@@ -3,9 +3,12 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CacheSavedCheckVersionConfirmation } from './CacheSavedCheckVersionConfirmation.js';
+/**
+ * Selection and optional version confirmation for saving a published route.
+ */
 export type CacheRefreshSaveCheckRequest = {
   /**
-   * One exact route recorded in the receipt.
+   * The exact path from the receipt to store as a saved check.
    */
   path: string;
   confirm_update?: CacheSavedCheckVersionConfirmation;
