@@ -66,7 +66,7 @@ type desktopArguments struct {
 	// ElementAction is element's action on Ref (amendment 9).
 	ElementAction string `json:"element_action"`
 	Screenshot    *bool  `json:"screenshot"`
-	SettleMS   *int     `json:"settle_ms"`
+	SettleMS      *int   `json:"settle_ms"`
 }
 
 func desktopTool() rapTool {

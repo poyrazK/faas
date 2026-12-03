@@ -87,22 +87,22 @@ type screenshotSandboxDesktopArgs struct {
 }
 
 type actSandboxDesktopArgs struct {
-	SandboxID string   `json:"sandbox_id" jsonschema:"Session started with preset desktop"`
-	Action    string   `json:"action" jsonschema:"click, double_click, right_click, middle_click, move, drag, mouse_down, mouse_up, scroll, type, key, launch or open"`
-	X         *int     `json:"x,omitempty" jsonschema:"Screen x in pixels from the left, for click kinds, move and drag's start; scroll moves there first when given"`
-	Y         *int     `json:"y,omitempty" jsonschema:"Screen y in pixels from the top, with x"`
-	ToX       *int     `json:"to_x,omitempty" jsonschema:"drag's end x"`
-	ToY       *int     `json:"to_y,omitempty" jsonschema:"drag's end y"`
-	Button    string   `json:"button,omitempty" jsonschema:"mouse_down's and mouse_up's button: left (default), right or middle"`
-	Direction string   `json:"direction,omitempty" jsonschema:"scroll's direction: up, down, left or right"`
-	Amount    int      `json:"amount,omitempty" jsonschema:"scroll's wheel clicks, 1 to 50; default 3"`
-	Text      string   `json:"text,omitempty" jsonschema:"type's text, at most 4096 characters, entered as keystrokes; or element's set_text text"`
-	Keys      []string `json:"keys,omitempty" jsonschema:"key's keys or chords pressed in order, e.g. [\"ctrl+l\"], [\"Return\"]; names like enter, esc, tab, backspace, up and ctrl, alt, shift, super work"`
-	App       string   `json:"app,omitempty" jsonschema:"launch's program, e.g. firefox, chromium, xfce4-terminal, mousepad"`
-	Args      []string `json:"args,omitempty" jsonschema:"launch's program arguments, at most 16 of at most 1024 bytes each"`
-	Target    string   `json:"target,omitempty" jsonschema:"open's file path or URL (at most 2048 bytes), opened with the desktop's default application"`
-	Ref           int    `json:"ref,omitempty" jsonschema:"element's [ref] from the last tree (gregale_screenshot_sandbox_desktop with tree); it holds until the next tree"`
-	ElementAction string `json:"element_action,omitempty" jsonschema:"element's action: click (its own click, or the mouse at its centre), mouse_click, focus, set_text (replaces its text with text) or one of its actions= from the tree, such as press or toggle"`
+	SandboxID     string   `json:"sandbox_id" jsonschema:"Session started with preset desktop"`
+	Action        string   `json:"action" jsonschema:"click, double_click, right_click, middle_click, move, drag, mouse_down, mouse_up, scroll, type, key, launch or open"`
+	X             *int     `json:"x,omitempty" jsonschema:"Screen x in pixels from the left, for click kinds, move and drag's start; scroll moves there first when given"`
+	Y             *int     `json:"y,omitempty" jsonschema:"Screen y in pixels from the top, with x"`
+	ToX           *int     `json:"to_x,omitempty" jsonschema:"drag's end x"`
+	ToY           *int     `json:"to_y,omitempty" jsonschema:"drag's end y"`
+	Button        string   `json:"button,omitempty" jsonschema:"mouse_down's and mouse_up's button: left (default), right or middle"`
+	Direction     string   `json:"direction,omitempty" jsonschema:"scroll's direction: up, down, left or right"`
+	Amount        int      `json:"amount,omitempty" jsonschema:"scroll's wheel clicks, 1 to 50; default 3"`
+	Text          string   `json:"text,omitempty" jsonschema:"type's text, at most 4096 characters, entered as keystrokes; or element's set_text text"`
+	Keys          []string `json:"keys,omitempty" jsonschema:"key's keys or chords pressed in order, e.g. [\"ctrl+l\"], [\"Return\"]; names like enter, esc, tab, backspace, up and ctrl, alt, shift, super work"`
+	App           string   `json:"app,omitempty" jsonschema:"launch's program, e.g. firefox, chromium, xfce4-terminal, mousepad"`
+	Args          []string `json:"args,omitempty" jsonschema:"launch's program arguments, at most 16 of at most 1024 bytes each"`
+	Target        string   `json:"target,omitempty" jsonschema:"open's file path or URL (at most 2048 bytes), opened with the desktop's default application"`
+	Ref           int      `json:"ref,omitempty" jsonschema:"element's [ref] from the last tree (gregale_screenshot_sandbox_desktop with tree); it holds until the next tree"`
+	ElementAction string   `json:"element_action,omitempty" jsonschema:"element's action: click (its own click, or the mouse at its centre), mouse_click, focus, set_text (replaces its text with text) or one of its actions= from the tree, such as press or toggle"`
 	// Screenshot is a pointer so its default can be true.
 	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"Answer with the screen after the action; default true"`
 	SettleMS   *int   `json:"settle_ms,omitempty" jsonschema:"Milliseconds to wait after the action before the screenshot, 0 to 5000; default 500"`
