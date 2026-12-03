@@ -1723,6 +1723,7 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/deployments/{id}/schedule":                               "CancelDeploymentSchedule",
 	"GET /v1/apps/{slug}/database-switches":                              "ListDatabaseSwitches",
 	"POST /v1/apps/{slug}/database-switches":                             "CreateDatabaseSwitch",
+	"GET /v1/apps/{slug}/database-switches/rollback-preview":             "PreviewRollbackDatabaseRestore",
 	"GET /v1/apps/{slug}/database-switches/migration":                    "ListMigrationDatabaseSwitches",
 	"POST /v1/apps/{slug}/database-switches/migration":                   "ActivateManagedPostgresMigration",
 	"GET /v1/apps/{slug}/database-switches/migration/{id}":               "GetMigrationDatabaseSwitch",
@@ -3176,6 +3177,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/debug/regressions":               "ListAppDebugRegressions",
 	"POST /v1/apps/{slug}/debug/compare":                  "CompareAppDebugDeployments",
 	"POST /v1/apps/{slug}/debug/requests/{req_id}/replay": "ReplayAppDebugRequest",
+
+	"GET /v1/apps/{slug}/release-performance-snapshots":      "ListAppReleasePerformanceSnapshots",
+	"GET /v1/apps/{slug}/release-performance-snapshots/{id}": "GetAppReleasePerformanceSnapshot",
+	"POST /v1/apps/{slug}/release-performance-snapshots":     "SaveAppReleasePerformanceSnapshot",
 
 	// Issue #393 — account-scoped list endpoints. Distinct from the
 	// per-app counterparts (ListInstances / ListSecrets / GetAppMetrics)

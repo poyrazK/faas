@@ -1,6 +1,11 @@
 package api
 
-import "time"
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"time"
+)
 
 const (
 	ReleasePerformanceCaptureManual              = "manual"
@@ -57,6 +62,43 @@ type ReleasePerformanceSnapshotList struct {
 	RolloutStages    *[]ReleasePerformanceRolloutStageCapture `json:"rollout_stages,omitempty"`
 	Promotions       []ReleasePerformancePromotionCapture     `json:"promotions,omitempty"`
 	NextAfter        string                                   `json:"next_after,omitempty"`
+}
+
+type ListReleasePerformanceSnapshotsOptions struct {
+	Before        string // NextBefore from the previous snapshot page.
+	RolloutStages bool   // Select recorded canary stages and promotions.
+	After         string // NextAfter from the previous rollout stages page.
+}
+
+// ListAppReleasePerformanceSnapshots lists saved comparisons or rollout stages for a release.
+func (c *Client) ListAppReleasePerformanceSnapshots(ctx context.Context, slug, deploymentID string, opts ListReleasePerformanceSnapshotsOptions) (ReleasePerformanceSnapshotList, error) {
+	query := url.Values{"deployment_id": {deploymentID}}
+	if opts.Before != "" {
+		query.Set("before", opts.Before)
+	}
+	if opts.RolloutStages {
+		query.Set("view", "rollout_stages")
+	}
+	if opts.After != "" {
+		query.Set("after", opts.After)
+	}
+	var out ReleasePerformanceSnapshotList
+	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/release-performance-snapshots?"+query.Encode(), nil, &out)
+	return out, err
+}
+
+// GetAppReleasePerformanceSnapshot reads a saved release comparison and its evidence.
+func (c *Client) GetAppReleasePerformanceSnapshot(ctx context.Context, slug, id string) (ReleasePerformanceSnapshot, error) {
+	var out ReleasePerformanceSnapshot
+	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/release-performance-snapshots/"+url.PathEscape(id), nil, &out)
+	return out, err
+}
+
+// SaveAppReleasePerformanceSnapshot saves a comparison or returns the existing snapshot for identical evidence.
+func (c *Client) SaveAppReleasePerformanceSnapshot(ctx context.Context, slug string, req SaveReleasePerformanceSnapshotRequest) (ReleasePerformanceSnapshot, error) {
+	var out ReleasePerformanceSnapshot
+	err := c.do(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/release-performance-snapshots", req, &out)
+	return out, err
 }
 
 type ReleasePerformancePromotion struct {

@@ -3,6 +3,7 @@ package apidserver_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +55,22 @@ func newSwitchFixture(t *testing.T) switchFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bindingService := *(*env.Srv()).ManagedPostgresBindings()
+	bindings, err := bindingService.List(ctx, *env.AcctID(), prepare.SourceDatabaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationIndex := slices.IndexFunc(bindings, func(binding managedpostgres.Binding) bool {
+		return binding.Access == managedpostgres.CredentialMigration
+	})
+	if migrationIndex < 0 {
+		t.Fatal("fixture has no migration binding")
+	}
+	migration := bindings[migrationIndex]
+	migrationEvidence := state.ReleasePostgresBindings{migration.EnvironmentKey: {
+		DatabaseID: prepare.SourceDatabaseID, DatabaseName: "orders", BindingID: migration.ID,
+		Access: string(migration.Access), CredentialGeneration: migration.CredentialGeneration,
+	}}
 	deploy := func(command []string) state.Deployment {
 		t.Helper()
 		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
@@ -70,11 +87,7 @@ func newSwitchFixture(t *testing.T) switchFixture {
 			t.Fatal(err)
 		}
 		if len(command) > 0 {
-			bindings := state.ReleasePostgresBindings{"DATABASE_MIGRATION_URL": {
-				DatabaseID: prepare.SourceDatabaseID, DatabaseName: "orders", BindingID: uuid.NewString(),
-				Access: "migration", CredentialGeneration: 1,
-			}}
-			runRelease(state.WithReleaseTaskPostgresBindings(ctx, bindings), t, store, *env.AcctID(), app.ID, d.ID)
+			runRelease(state.WithReleaseTaskPostgresBindings(ctx, migrationEvidence), t, store, *env.AcctID(), app.ID, d.ID)
 		}
 		if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
 			t.Fatal(err)
@@ -375,8 +388,13 @@ func TestDatabaseSwitchRollbackRejectsAReboundMigrationDatabase(t *testing.T) {
 		t.Fatalf("historical diff = %d %s", w.Code, w.Body)
 	}
 	record := diff.Bindings.Migration
-	if record.FromKnown || !record.ToKnown || len(record.Items) != 1 || record.Items[0].Change != "unknown" ||
-		record.Items[0].To == nil || record.Items[0].To.DatabaseID != f.sourceID || record.Items[0].To.DatabaseName != "orders" {
+	if !record.FromKnown || !record.ToKnown || len(record.Items) != 1 {
+		t.Fatalf("historical migration = %+v", record)
+	}
+	evidence := record.Items[0]
+	if evidence.Key != migration.EnvironmentKey || evidence.Change != "unchanged" ||
+		evidence.From == nil || evidence.From.DatabaseID != f.sourceID ||
+		evidence.To == nil || evidence.To.DatabaseID != f.sourceID || evidence.To.DatabaseName != "orders" {
 		t.Fatalf("historical migration = %+v", record)
 	}
 
@@ -411,10 +429,13 @@ func TestDatabaseSwitchRollbackChecksSchemaTaskBindings(t *testing.T) {
 			ctx := t.Context()
 			store := *f.env.Store()
 			now := time.Now().UTC()
+			tokenDigest := sha256.Sum256([]byte("test schema task attach token"))
 			task, err := store.CreateAppTask(ctx, state.CreateAppTaskParams{
 				AccountID: *f.env.AcctID(), AppID: *f.env.AppID(), DeploymentID: f.v3.ID,
-				Kind: state.AppTaskKindSchema, Command: api.AppTaskSQLCommandFor("OTHER_MIGRATION_URL", []byte("SELECT 1")),
-				CreatedAt: now,
+				Kind:        state.AppTaskKindSchema,
+				Command:     api.AppTaskSQLCommandFor("OTHER_MIGRATION_URL", []byte("SELECT 1")),
+				Interactive: &state.AppTaskInteractive{TokenSHA256: tokenDigest[:]},
+				CreatedAt:   now,
 			})
 			if err != nil {
 				t.Fatal(err)

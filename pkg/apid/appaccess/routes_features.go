@@ -230,9 +230,10 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/data-repair/sources/{id}/plans/{plan}/verify": authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/data-repair/{asset}":                           authz.OrgActionReadAppLogs,
 	// database-switches
-	"GET /v1/apps/{slug}/database-switches":              authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/database-switches/{id}":         authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/database-switches/{id}/cancel": authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/database-switches":                  authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/database-switches/rollback-preview": authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/database-switches/{id}":             authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/database-switches/{id}/cancel":     authz.OrgActionDeployApp,
 	// A managed Postgres migration activation switches the app's database
 	// like a database switch.
 	"GET /v1/apps/{slug}/database-switches/migration":              authz.OrgActionReadApp,
@@ -915,6 +916,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/route-requirements/gate":                                   authz.OrgActionManageAppSecurity,
 	// routes
 	"GET /v1/apps/{slug}/routes":                    authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/routes/traffic":            authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/routes/releases":           authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/routes/advice":             authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/routes/awake":              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/routes/insights":           authz.OrgActionReadApp,
