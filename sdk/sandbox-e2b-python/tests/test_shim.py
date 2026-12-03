@@ -69,6 +69,7 @@ class FakeGregale:
         self.files: Dict[str, bytes] = {}
         self.ports: List[Dict[str, Any]] = []
         self.tcp_answer: Optional[str] = None
+        self.keep_tcp = False  # an apid of the previous release answers the address even to tcp=False
         self.background: Dict[str, Dict[str, Any]] = {}
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
@@ -143,7 +144,7 @@ class FakeGregale:
                 view = {"port": req["port"], "url": f"https://{req['port']}-{ID}.preview.test"}
                 if req["visibility"] == "private":
                     view["preview_token"] = "sbxp1.tok"
-                tcp = (self.tcp_answer if self.tcp_answer is not None else f"tcp.test:{50000 + req['port']}") if req.get("tcp") is True else ""
+                tcp = (self.tcp_answer if self.tcp_answer is not None else f"tcp.test:{50000 + req['port']}") if req.get("tcp") is True or (req.get("tcp") is False and self.keep_tcp) else ""
                 if tcp:
                     view["tcp_public_port"] = int(tcp.rsplit(":", 1)[1])
                     view["tcp_address"] = tcp
@@ -397,12 +398,12 @@ class ShimTest(unittest.TestCase):
     # set: left out, the server keeps the port's public TCP port.
     def test_public_tcp_ports(self) -> None:
         sbx = Sandbox.create(**self.opts)
-        with self.assertRaisesRegex(UnsupportedException, "tcp=True"):
+        with self.assertRaisesRegex(SandboxException, "tcp=True"):
             sbx.get_tcp_address(5432)
         self.assertEqual(sbx.expose_port(5432, tcp=True), f"5432-{ID}.preview.test")
         self.assertEqual(sbx.get_tcp_address(5432), "tcp.test:55432")
         sbx.expose_port(5432, tcp=False)
-        with self.assertRaises(UnsupportedException):
+        with self.assertRaises(SandboxException):
             sbx.get_tcp_address(5432)
         sbx.expose_port(3000)
         self.assertEqual(self.fake.ports, [
@@ -411,8 +412,18 @@ class ShimTest(unittest.TestCase):
             {"port": 3000, "visibility": "private"},
         ])
         self.fake.tcp_answer = ""
-        with self.assertRaisesRegex(SandboxException, "no public TCP port"):
+        with self.assertRaisesRegex(SandboxException, "stays exposed"):
             sbx.expose_port(6379, tcp=True)
+        # An apid that ignores tcp=False still answers the address.
+        self.fake.tcp_answer = None
+        sbx.expose_port(5432, tcp=True)
+        self.fake.keep_tcp = True
+        with self.assertRaisesRegex(SandboxException, "did not give up"):
+            sbx.expose_port(5432, tcp=False)
+        # A killed session's addresses may go to another session.
+        sbx.kill()
+        with self.assertRaises(SandboxException):
+            sbx.get_tcp_address(5432)
 
     def test_unsupported_calls_name_the_call_and_the_alternative(self) -> None:
         sbx = Sandbox.create(**self.opts)

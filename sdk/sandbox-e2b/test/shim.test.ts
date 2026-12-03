@@ -39,6 +39,8 @@ class FakeGregale {
   files = new Map<string, Uint8Array>();
   ports: Record<string, unknown>[] = [];
   tcpAnswer: string | undefined;
+  /** An apid of the previous release answers the address even to tcp: false. */
+  keepTcp = false;
   background = new Map<string, { out: string; polls: number; finishAfter: number; exit: number; killed?: boolean }>();
   inputs: { handle: string; data?: string; eof?: boolean; rows?: number; cols?: number }[] = [];
   sessionEnv?: Record<string, string>;
@@ -91,7 +93,7 @@ class FakeGregale {
       if (method === 'POST' && path === `${base}/ports`) {
         const req = JSON.parse(text);
         this.ports.push(req);
-        const tcp = req.tcp === true ? (this.tcpAnswer ?? `tcp.test:${50000 + req.port}`) : '';
+        const tcp = req.tcp === true || (req.tcp === false && this.keepTcp) ? (this.tcpAnswer ?? `tcp.test:${50000 + req.port}`) : '';
         return json(201, {
           port: req.port,
           url: `https://${req.port}-${ID}.preview.test`,
@@ -353,11 +355,11 @@ test('connect, list, setTimeout and kill', async () => {
 test('public TCP ports', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create(opts);
-  assert.throws(() => sbx.getTcpAddress(5432), (err) => err instanceof UnsupportedError && /tcp: true/.test(err.message));
+  assert.throws(() => sbx.getTcpAddress(5432), (err) => err instanceof SandboxError && /tcp: true/.test(err.message));
   assert.equal(await sbx.exposePort(5432, { tcp: true }), `5432-${ID}.preview.test`);
   assert.equal(sbx.getTcpAddress(5432), 'tcp.test:55432');
   await sbx.exposePort(5432, { tcp: false });
-  assert.throws(() => sbx.getTcpAddress(5432), UnsupportedError);
+  assert.throws(() => sbx.getTcpAddress(5432), SandboxError);
   await sbx.exposePort(3000);
   assert.deepEqual(fake.ports, [
     { port: 5432, visibility: 'private', tcp: true },
@@ -365,7 +367,15 @@ test('public TCP ports', async () => {
     { port: 3000, visibility: 'private' },
   ]);
   fake.tcpAnswer = '';
-  await assert.rejects(sbx.exposePort(6379, { tcp: true }), (err) => err instanceof SandboxError && /no public TCP port/.test(err.message));
+  await assert.rejects(sbx.exposePort(6379, { tcp: true }), (err) => err instanceof SandboxError && /stays exposed/.test(err.message));
+  // An apid that ignores tcp: false still answers the address.
+  fake.tcpAnswer = undefined;
+  await sbx.exposePort(5432, { tcp: true });
+  fake.keepTcp = true;
+  await assert.rejects(sbx.exposePort(5432, { tcp: false }), (err) => err instanceof SandboxError && /did not give up/.test(err.message));
+  // A killed session's addresses may go to another session.
+  await sbx.kill();
+  assert.throws(() => sbx.getTcpAddress(5432), SandboxError);
 });
 
 test('unsupported calls name the call and the alternative', async () => {

@@ -349,9 +349,13 @@ export class Sandbox {
   async kill(): Promise<boolean> {
     try {
       await this.#conn.control('DELETE', '');
+      this.#ports.clear();
       return true;
     } catch (err) {
-      if (err instanceof NotFoundError) return false;
+      if (err instanceof NotFoundError) {
+        this.#ports.clear();
+        return false;
+      }
       throw err;
     }
   }
@@ -422,20 +426,25 @@ export class Sandbox {
     if (opts.tcp !== undefined) json.tcp = opts.tcp;
     const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
-    if (opts.tcp && !view.tcp_address) {
-      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port`);
+    if (opts.tcp === true && !view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`);
+    }
+    if (opts.tcp === false && view.tcp_address) {
+      // An apid that ignores tcp keeps the port open to anyone.
+      throw new SandboxError(`this Gregale did not give up sandbox port ${port}'s public TCP port ${view.tcp_address}`);
     }
     return new URL(view.url).host;
   }
 
   /**
    * The public TCP address (host:port) of a port exposed with `tcp: true`.
-   * An IPv6 host comes in brackets.
+   * An IPv6 host comes in brackets. It is valid while the session runs: once
+   * it ends, the public port may go to another session.
    */
   getTcpAddress(port: number): string {
     const address = this.#ports.get(port)?.tcp_address;
     if (!address) {
-      throw new UnsupportedError(`getTcpAddress(${port}) before the port has a public TCP port`, `await sandbox.exposePort(${port}, { tcp: true })`);
+      throw new SandboxError(`sandbox port ${port} has no public TCP port: await sandbox.exposePort(${port}, { tcp: true }) first`);
     }
     return address;
   }
