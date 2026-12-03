@@ -238,9 +238,6 @@ func loadRuntimeSealDomain(getenv func(string) string, log *slog.Logger) error {
 			return fmt.Errorf("apid: %s=domain needs %s", envSealDomainRuntimeWrites, envSealDomainRuntimeRecipient)
 		}
 	}
-	if err := checkRuntimeRecipient(); err != nil {
-		return err
-	}
 	if runtimeSecretsBound, err = loadRuntimeSecretBinding(getenv); err != nil {
 		return err
 	}
@@ -508,24 +505,6 @@ func runtimeSecretRecipient() *agekey.Recipient {
 		return recipientOrNil(runtimeDomainRecipient)
 	}
 	return hostSecretRecipient()
-}
-
-// checkRuntimeRecipient fails the boot when runtimeSecretRecipient is one
-// secretbox cannot seal to (ADR-20261203090749 §2), rather than every
-// runtime secret write. Runtime writers seal to that one recipient through
-// secretbox, never through sealdomain.Recipients, so the other domains'
-// BootError check does not reach them. A missing fleet recipient is not an
-// error here: secret writes answer 503 then. Run it after the fleet
-// recipient is loaded.
-func checkRuntimeRecipient() error {
-	mode := sealdomain.WriteFleet
-	if runtimeWriteMode == sealdomain.WriteDomain {
-		mode = sealdomain.WriteDomain
-	}
-	if _, err := sealdomain.Recipients(mode, recipientOrNil(runtimeDomainRecipient), hostSecretRecipient()); sealdomain.IsKindError(err) {
-		return fmt.Errorf("apid: runtime seal domain: %w", err)
-	}
-	return nil
 }
 
 // errRuntimeSealDomainOwnsRekey stops apid's rekey runner once runtime

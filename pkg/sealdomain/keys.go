@@ -100,24 +100,7 @@ func ParseWriteMode(s string) (WriteMode, error) {
 
 // Recipients returns the recipients a writer seals to under mode. fleet is
 // the shared fleet recipient; domain is nil until the domain is staged.
-// Until ADR-20261203090749 slice 2 widens the storage limits, a post-quantum
-// recipient among them is refused with secretbox.ErrHybridSealing, so a
-// writer configured with one fails its boot (BootError) rather than every
-// write.
 func Recipients(mode WriteMode, domain, fleet *agekey.Recipient) ([]*agekey.Recipient, error) {
-	out, err := recipients(mode, domain, fleet)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range out {
-		if r.Kind() == agekey.Hybrid {
-			return nil, fmt.Errorf("sealdomain: write mode %q: %w", mode, secretbox.ErrHybridSealing)
-		}
-	}
-	return out, nil
-}
-
-func recipients(mode WriteMode, domain, fleet *agekey.Recipient) ([]*agekey.Recipient, error) {
 	switch mode {
 	case WriteDomain:
 		if domain == nil {
@@ -174,10 +157,9 @@ func BootError(mode WriteMode, err error) error {
 
 // IsKindError reports whether err from Recipients is about the recipients'
 // kinds rather than a missing recipient: a domain and fleet recipient of
-// different kinds, which age refuses to seal one value to, or a post-quantum
-// recipient before slice 2.
+// different kinds, which age refuses to seal one value to.
 func IsKindError(err error) bool {
-	return errors.Is(err, agekey.ErrMixedKinds) || errors.Is(err, secretbox.ErrHybridSealing)
+	return errors.Is(err, agekey.ErrMixedKinds)
 }
 
 // KeyID is the key id stored beside a value sealed to recipients, for a
