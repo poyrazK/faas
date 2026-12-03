@@ -266,7 +266,7 @@ func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID strin
 		return err
 	}
 	th, err := s.BrowserSessionThread(ctx, accountID, sessionID)
-	if err == nil && th.Actions >= maxActions && !slices.Contains([]string{"closed", "expired", "failed"}, th.State) {
+	if err == nil && th.Actions >= api.SessionActionsCap(maxActions, th.MaxActions) && !slices.Contains([]string{"closed", "expired", "failed"}, th.State) {
 		return ErrSandboxActionsFull
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -456,6 +456,23 @@ type SandboxThread struct {
 	// Desktop: the session is a gregale_desktop session, not a browser
 	// (ADR-20261124075005 amendment 4).
 	Desktop bool
+	// MaxActions is the session's own action cap, 0 for the plan's
+	// (ADR-20261203195815 §4).
+	MaxActions int
+}
+
+// BrowserOpen is what a gregale_browser open asks for (ADR-20261117065818
+// §3): the page, how much of it the snapshot keeps, whether the session is
+// recorded (ADR-20261201081510 §2), the account's egress proxy it leaves
+// through (ADR-20261202083459 §1), and the session's own lifetime and
+// action cap (ADR-20261203195815 §4; 0 is the plan's).
+type BrowserOpen struct {
+	URL         string
+	MaxChars    int
+	Record      bool
+	EgressProxy string
+	LifetimeS   int
+	MaxActions  int
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -471,7 +488,8 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 	if err != nil {
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
-	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record, Desktop: row.Desktop}, nil
+	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record, Desktop: row.Desktop,
+		MaxActions: int(row.MaxActions)}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

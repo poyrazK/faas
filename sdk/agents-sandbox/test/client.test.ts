@@ -291,6 +291,18 @@ test('create waits for the VM and materializes the manifest', async () => {
   await client.create({ manifest: new Manifest({ entries: {} }), options: { egressProxy: 'office' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
   await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', egressProxy: 'office' } }), TypeError);
+  // adr: 20261203195815 §2, §4 — an organization's profile and an action cap.
+  await client.create({
+    manifest: new Manifest({ entries: {} }),
+    options: { network: 'web', browser: true, browserProfile: { name: 'crm', org: 'acme' }, maxActions: 40 },
+  });
+  assert.deepEqual(fake.created, {
+    preset: 'codex',
+    network: { mode: 'web' },
+    browser: true,
+    browser_profile: { name: 'crm', org: 'acme' },
+    max_actions: 40,
+  });
   assert.equal(fake.hydrated.length, 1);
   const archive = new TextDecoder('latin1').decode(gunzipSync(fake.hydrated[0]!));
   for (const name of ['README.md', 'hello', 'docs/', 'docs/notes.txt', 'local notes']) assert.ok(archive.includes(name), name);

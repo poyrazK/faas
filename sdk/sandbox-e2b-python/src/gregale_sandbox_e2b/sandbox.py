@@ -192,7 +192,9 @@ class Sandbox:
         browser: bool = False,
         browser_profile: Optional[str] = None,
         browser_profile_mode: Optional[str] = None,
+        browser_profile_org: Optional[str] = None,
         record: bool = False,
+        max_actions: Optional[int] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -218,8 +220,17 @@ class Sandbox:
             resolution=resolution,
         )
         body["browser"] = True if browser else None
-        body["browser_profile"] = {"name": browser_profile, **({"mode": browser_profile_mode} if browser_profile_mode else {})} if browser_profile else None
+        body["browser_profile"] = (
+            {
+                "name": browser_profile,
+                **({"mode": browser_profile_mode} if browser_profile_mode else {}),
+                **({"org": browser_profile_org} if browser_profile_org else {}),
+            }
+            if browser_profile
+            else None
+        )
         body["record"] = True if record else None
+        body["max_actions"] = max_actions or None
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)

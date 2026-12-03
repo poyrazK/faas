@@ -19,7 +19,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -70,6 +70,13 @@ func cmdSandboxSessionCreate(args []string) int {
 	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
 	network := fs.String("network", "", "egress: none, registries (default) or web")
 	egressProxy := fs.String("egress-proxy", "", "a web session leaves through this egress proxy")
+	browser := fs.Bool("browser", false, "boot the sandbox browser in the session")
+	record := fs.Bool("record", false, "record the browser session")
+	maxActions := fs.Int("max-actions", 0, "the most browser actions the session runs (default: the plan's)")
+	lifetime := fs.Duration("lifetime", 0, "end the session after this long (default: the plan's longest)")
+	profile := fs.String("profile", "", "start the browser with this saved browser profile")
+	profileOrg := fs.String("profile-org", "", "the organization that owns --profile")
+	profileMode := fs.String("profile-mode", "", "read_write (default) or read_only")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {
@@ -86,12 +93,20 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "--egress-proxy needs --network web\n")
 		return 1
 	}
+	if problem := sandboxBrowserFlagsProblem(*browser, *record, *maxActions, *profile, *profileOrg, *profileMode, *lifetime); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		return 1
+	}
 	labels, err := sandboxSessionLabels(labelArgs)
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
-	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels}
+	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels,
+		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second)}
+	if *profile != "" {
+		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}
+	}
 	if *network != "" {
 		req.Network = &api.SandboxNetwork{Mode: *network, EgressProxy: *egressProxy}
 	}
@@ -129,6 +144,22 @@ func cmdSandboxSessionCreate(args []string) int {
 }
 
 // sandboxSessionLabels parses repeated K=V flags.
+// sandboxBrowserFlagsProblem refuses browser flags without --browser and a
+// negative cap; apid checks them against the plan.
+func sandboxBrowserFlagsProblem(browser, record bool, maxActions int, profile, profileOrg, profileMode string, lifetime time.Duration) string {
+	switch {
+	case !browser && (record || profile != ""):
+		return "--record and --profile need --browser"
+	case maxActions < 0:
+		return "--max-actions must be at least 1"
+	case lifetime < 0:
+		return "--lifetime must be positive"
+	case profile == "" && (profileOrg != "" || profileMode != ""):
+		return "--profile-org and --profile-mode go with --profile"
+	}
+	return ""
+}
+
 func sandboxSessionLabels(args []string) (map[string]string, error) {
 	if len(args) == 0 {
 		return nil, nil

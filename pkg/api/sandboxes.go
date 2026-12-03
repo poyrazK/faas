@@ -364,6 +364,10 @@ type CreateSandboxRequest struct {
 	// its actions, kept for the plan's SandboxBrowserRecordingRetentionDays.
 	// It needs Browser or preset desktop.
 	Record bool `json:"record,omitempty"`
+	// MaxActions caps the actions the session runs below the plan's
+	// SandboxBrowserActionsMax (ADR-20261203195815 §4); 0 is the plan's.
+	// It needs Browser or preset desktop.
+	MaxActions int `json:"max_actions,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -1062,6 +1066,9 @@ type SandboxActionRequest struct {
 type SandboxBrowserProfileRef struct {
 	Name string `json:"name"`
 	Mode string `json:"mode,omitempty"`
+	// Org is the slug of the organization that owns the profile
+	// (ADR-20261203195815 §2); empty is the caller's own.
+	Org string `json:"org,omitempty"`
 }
 
 // Browser profile modes.

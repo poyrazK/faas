@@ -269,6 +269,11 @@ type ObjectBucket struct {
 	State     string
 }
 
+type Org struct {
+	ID   pgtype.UUID
+	Plan string
+}
+
 type OutboundIntegration struct {
 	ID         pgtype.UUID
 	AccountID  pgtype.UUID
@@ -475,6 +480,7 @@ type SandboxSession struct {
 	ForkedFrom          pgtype.UUID
 	ResumeNotBefore     pgtype.Timestamptz
 	EgressProxyID       pgtype.UUID
+	MaxActions          pgtype.Int4
 }
 
 type SandboxSessionCapture struct {

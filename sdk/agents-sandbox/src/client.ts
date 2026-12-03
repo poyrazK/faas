@@ -53,7 +53,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * and when a person hands back control in the live view; one live session
    * at a time may hold a profile read_write.
    */
-  browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
+  browserProfile?: {
+    name: string;
+    mode?: 'read_write' | 'read_only';
+    /** The organization that owns the profile, by slug; yours when omitted. */
+    org?: string;
+  };
   /**
    * Record the browser session (needs browser), or the desktop of a preset
    * desktop session: its frames, paused while a person holds control, and a
@@ -61,6 +66,11 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * session.recording() reads it.
    */
   record?: boolean;
+  /**
+   * The most browser or desktop actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -312,6 +322,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     vcpu: options.vcpu,
     browser_profile: options.browserProfile,
     record: options.record || undefined,
+    max_actions: options.maxActions || undefined,
   };
 }
 
