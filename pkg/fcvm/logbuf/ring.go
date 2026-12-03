@@ -83,14 +83,15 @@ type Ring struct {
 	// total (SetBudget).
 	budget *Budget
 
-	mu         sync.Mutex
-	lines      []Line // ring slot array, oldest at head
-	head       int    // index of the oldest retained line
-	size       int    // number of retained lines (0..len(lines))
-	totalBytes int    // sum of Line.Line payload lengths
-	nextSeq    int64  // monotonic per-ring; the Seq assigned to the next Write that completes a line
-	tail       []byte // partial-line buffer for Write's bytes without a '\n'
-	subs       []chan Line
+	mu             sync.Mutex
+	lines          []Line    // ring slot array, oldest at head
+	head           int       // index of the oldest retained line
+	size           int       // number of retained lines (0..len(lines))
+	totalBytes     int       // sum of Line.Line payload lengths
+	evictedThrough time.Time // greatest host timestamp evicted from this ring
+	nextSeq        int64     // monotonic per-ring; the Seq assigned to the next Write that completes a line
+	tail           []byte    // partial-line buffer for Write's bytes without a '\n'
+	subs           []chan Line
 
 	// hourlyAllowance bounds the line bytes the ring accepts per UTC hour
 	// (ADR-20261104085150); 0 is unbounded. Past it, lines are dropped
@@ -404,6 +405,9 @@ func (r *Ring) acceptLocked(stream, line string, now time.Time) {
 	before := r.totalBytes
 	for r.totalBytes+len(line) > limit && r.size > 0 {
 		evicted := r.lines[r.head]
+		if evicted.WrittenAt.After(r.evictedThrough) {
+			r.evictedThrough = evicted.WrittenAt
+		}
 		r.totalBytes -= len(evicted.Line)
 		r.head = (r.head + 1) % cap(r.lines)
 		r.size--
@@ -595,6 +599,14 @@ func (r *Ring) snapshotLocked(sinceSeq int64) []Line {
 		out[k] = r.lines[(r.head+start+k)%cap(r.lines)]
 	}
 	return out
+}
+
+// SnapshotForTimeReplay takes the retained lines and eviction watermark
+// under the same lock so a concurrent eviction cannot hide a replay gap.
+func (r *Ring) SnapshotForTimeReplay() ([]Line, time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapshotLocked(1), r.evictedThrough
 }
 
 func (r *Ring) SnapshotAndSubscribe(sinceSeq int64) ([]Line, <-chan Line, func()) {

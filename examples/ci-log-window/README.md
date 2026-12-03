@@ -29,22 +29,25 @@ printf 'header = "Authorization: Bearer %s"\n' "$GREGALE_TOKEN" |
 jq -e '.complete == true' log-window.json >/dev/null
 ```
 
-A gap, cap, unavailable upstream, or unobserved instance produces
-`complete: false` with a reason. A parked instance's window does not silently
+A gap, cap, unavailable upstream, or missing ring produces
+`complete: false` with a reason. A successfully read ring with no matching lines is complete. A parked
+instance's window does not silently
 fall back to the archive and is never a clean empty result. For a parked
 instance use the existing per-instance, per-day archive with its normal
 read credential, after its archive is available.
 
 ## GitHub OIDC pilot
 
-For the short-lived credential, a platform operator must configure the
-account's **explicit GitHub trust policy** with audience `gregale-ci-logs`
-and an exact `required_claims.workflow_ref`, such as
-`owner/repo/.github/workflows/acceptance.yml@refs/heads/main`. This is not
-enabled by automatically created deployment trust. Keep existing policy
-restrictions and any existing audiences when making an additive change.
-The app must already be bound to this repository, and the ref must be an
-app deploy branch. Only push, scheduled, and manually triggered branch runs
+For the short-lived credential, a platform operator must opt an existing
+GitHub trust policy in by setting
+`required_claims.gregale_log_window_workflow_ref` to an exact workflow ref,
+such as `owner/repo/.github/workflows/acceptance.yml@refs/heads/main`.
+Roll out the API version supporting this setting before configuring it.
+Do not add the log audience or change `workflow_ref` on the base policy.
+The reserved setting is enforced as the signed `workflow_ref` only during
+log exchanges; deployment exchanges retain their existing policy. The app
+must already be bound to this repository and the ref must be an app deploy
+branch. Only push, scheduled, and manually triggered branch runs
 are admitted; PR and PR-target jobs cannot request the credential.
 
 Request an IdP token for the dedicated audience in that workflow

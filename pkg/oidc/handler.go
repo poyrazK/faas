@@ -301,12 +301,17 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 	// named, so a GitHub token minted for another relying party (Sigstore,
 	// PyPI, AWS) could create or satisfy it. Those policies take Gregale's
 	// audience only; a customer's explicit policy keeps its own (H68).
-	if (createPolicy || policy.AuditLogin == autoPolicyLogin) && !PlatformAudience(req.Audience) {
+	if req.Capability != CapabilityLogWindowRead && (createPolicy || policy.AuditLogin == autoPolicyLogin) && !PlatformAudience(req.Audience) {
 		api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized,
 			"Invalid audience", "aud must be \""+DefaultAudience+"\" unless the account's trust policy names another"))
 		return
 	}
-	verifyPolicy, err := h.withRepositoryIDs(r.Context(), policy, acct.ID, issuerURL, subject)
+	profile, problem := logWindowVerificationPolicy(policy, req, issuerURL, createPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	verifyPolicy, err := h.withRepositoryIDs(r.Context(), profile, acct.ID, issuerURL, subject)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("repository binding lookup failed"))
 		return
@@ -335,7 +340,7 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 	// policy is written, so a refused first use creates nothing.
 	var boundAppID string
 	if req.Capability == CapabilityLogWindowRead {
-		appID, problem := h.logWindowTarget(r.Context(), acct.ID, issuerURL, subject, req, policy, claims, createPolicy)
+		appID, problem := h.logWindowTarget(r.Context(), acct.ID, issuerURL, subject, req, profile, claims)
 		if problem != nil {
 			api.WriteProblem(w, problem)
 			return

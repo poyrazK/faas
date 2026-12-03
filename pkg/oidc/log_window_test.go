@@ -19,7 +19,8 @@ func TestServeHTTP_LogWindowProfile(t *testing.T) {
 		auto, noPin, deploy, extraAudience bool
 	}{
 		{name: "bound and opted in", app: "web", want: 200},
-		{name: "automatic policy", app: "web", auto: true, want: 401},
+		{name: "automatic policy without opt in", app: "web", auto: true, noPin: true, want: 403},
+		{name: "automatic deploy policy explicitly opted in", app: "web", auto: true, want: 200},
 		{name: "workflow not pinned", app: "web", noPin: true, want: 403},
 		{name: "PR target refuses even on main", app: "web", event: "pull_request_target", want: 403},
 		{name: "wrong repository app", app: "other", want: 403},
@@ -38,11 +39,11 @@ func TestServeHTTP_LogWindowProfile(t *testing.T) {
 			}
 			policy := &OIDCTrustPolicy{
 				AccountID: testAcctID, IssuerURL: logWindowGitHubIssuer, JWKSURL: logWindowGitHubIssuer + "/.well-known/jwks",
-				Audience: []string{LogWindowAudience}, SubjectPattern: "^" + regexp.QuoteMeta(testSub) + "$",
+				Audience: []string{DefaultAudience}, SubjectPattern: "^" + regexp.QuoteMeta(testSub) + "$",
 				Algorithms: []string{"RS256"}, AuditLogin: "owner@example.test",
 			}
 			if !tc.noPin {
-				policy.RequiredClaims = map[string]string{"workflow_ref": "octocat/example/.github/workflows/accept.yml@" + ref}
+				policy.RequiredClaims = map[string]string{logWindowWorkflowSetting: "octocat/example/.github/workflows/accept.yml@" + ref}
 			}
 			if tc.auto {
 				policy.AuditLogin = autoPolicyLogin
@@ -61,8 +62,9 @@ func TestServeHTTP_LogWindowProfile(t *testing.T) {
 				aud = append(aud, DefaultAudience)
 			}
 			exp := time.Now().Add(45 * time.Second)
+			verifier := &fakeVerifier{claims: &Claims{Subject: testSub, Issuer: logWindowGitHubIssuer, Ref: ref, EventName: event, Aud: aud, Exp: exp}}
 			h := NewHandler(HandlerDeps{
-				Verifier: &fakeVerifier{claims: &Claims{Subject: testSub, Issuer: logWindowGitHubIssuer, Ref: ref, EventName: event, Aud: aud, Exp: exp}},
+				Verifier: verifier,
 				Policies: policies, Lookups: lookup, Tokens: tokens,
 			})
 			cap := CapabilityLogWindowRead
@@ -92,5 +94,34 @@ func TestServeHTTP_LogWindowProfile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLogWindowPinLeavesDeployVerificationPolicyUnchanged(t *testing.T) {
+	const legacyWorkflow = "octocat/example/.github/workflows/deploy.yml@refs/heads/main"
+	const logsWorkflow = "octocat/example/.github/workflows/logs.yml@refs/heads/main"
+	base := &OIDCTrustPolicy{
+		Audience: []string{DefaultAudience}, AuditLogin: autoPolicyLogin,
+		RequiredClaims: map[string]string{logWindowWorkflowSetting: logsWorkflow, "environment": "ci"},
+	}
+	deploy, problem := logWindowVerificationPolicy(base, ExchangeRequest{}, logWindowGitHubIssuer, false)
+	if problem != nil || len(deploy.Audience) != 1 || deploy.Audience[0] != DefaultAudience ||
+		len(deploy.RequiredClaims) != 1 || deploy.RequiredClaims["environment"] != "ci" || deploy.AuditLogin != autoPolicyLogin {
+		t.Fatalf("deploy policy changed: %+v, problem=%v", deploy, problem)
+	}
+	req := ExchangeRequest{Provider: "github", Capability: CapabilityLogWindowRead, Audience: LogWindowAudience}
+	logs, problem := logWindowVerificationPolicy(base, req, logWindowGitHubIssuer, false)
+	if problem != nil || len(logs.Audience) != 1 || logs.Audience[0] != LogWindowAudience ||
+		logs.RequiredClaims["workflow_ref"] != logsWorkflow || logs.RequiredClaims["environment"] != "ci" ||
+		base.RequiredClaims[logWindowWorkflowSetting] != logsWorkflow || base.Audience[0] != DefaultAudience {
+		t.Fatalf("incorrect log verification policy: %+v, problem=%v", logs, problem)
+	}
+	base.RequiredClaims["workflow_ref"] = legacyWorkflow
+	deploy, problem = logWindowVerificationPolicy(base, ExchangeRequest{}, logWindowGitHubIssuer, false)
+	if problem != nil || deploy.RequiredClaims["workflow_ref"] != legacyWorkflow {
+		t.Fatalf("deploy policy dropped an existing workflow pin: %+v, problem=%v", deploy, problem)
+	}
+	if _, problem := logWindowVerificationPolicy(base, req, logWindowGitHubIssuer, false); problem == nil {
+		t.Fatal("log profile bypassed the existing workflow restriction")
 	}
 }

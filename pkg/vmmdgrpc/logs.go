@@ -106,6 +106,29 @@ func (s *Server) Logs(req *vmmdpb.LogsRequest, stream vmmdpb.Vmmd_LogsServer) er
 		// ignore --since.
 		snapshotSince = 1
 	}
+	// A time-only one-shot read does not register a live subscriber.
+	// Match retention against what was actually evicted, not against the
+	// timestamp of the first surviving line (there can be a quiet period).
+	if !follow && req.GetSinceSeq() == 0 && !sinceTime.IsZero() {
+		snapshot, evictedThrough := ring.SnapshotForTimeReplay()
+		if !evictedThrough.IsZero() && !evictedThrough.Before(sinceTime) {
+			if err := stream.Send(gapResponse(evictedThrough, "since_below_retained")); err != nil {
+				sendErr = err
+				return err
+			}
+		}
+		for _, line := range snapshot {
+			if line.WrittenAt.Before(sinceTime) {
+				continue
+			}
+			if err := stream.Send(lineToPb(line)); err != nil {
+				sendErr = err
+				return err
+			}
+		}
+		return nil
+	}
+
 	// Gap-frame synthesis (issue #517 / PR-B acceptance #4). When
 	// since_seq sits below the oldest line the ring currently
 	// retains, the producer surfaces an explicit gap frame BEFORE

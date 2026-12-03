@@ -99,11 +99,12 @@ type logStreamerResolver interface {
 //   - *wire.OpsMetrics — per-frame `apid_logs_emitted_total`
 //     counter; nil-safe so unit tests don't need a registry.
 type AppLogsHandler struct {
-	Auth      *mwauth.Middleware
-	ScheddFor logStreamerResolver
-	Store     state.Store
-	Log       *slog.Logger
-	Ops       *wire.OpsMetrics
+	Auth        *mwauth.Middleware
+	ScheddFor   logStreamerResolver
+	WindowNodes appTaskAttachNodes
+	Store       state.Store
+	Log         *slog.Logger
+	Ops         *wire.OpsMetrics
 	// Traffic enrolls the stream under the app's security scopes
 	// (admitPlatformTraffic); nil only in legacy fixtures.
 	Traffic *trafficrevocation.Registry

@@ -11,11 +11,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	basemw "github.com/onebox-faas/faas/pkg/middleware"
-	"github.com/onebox-faas/faas/pkg/scheddgrpc"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestAppLogWindowRequiresExactBoundedRange(t *testing.T) {
@@ -56,28 +61,27 @@ func TestAppLogWindowReturnsOnlyTargetAndHalfOpenInterval(t *testing.T) {
 	start := time.Now().Add(-time.Minute).UTC()
 	id := uuid.New()
 	window := appLogWindow{instance: id, start: start, end: start.Add(30 * time.Second), limit: 2}
-	rows := []scheddgrpc.LogFrame{
-		{InstanceID: id.String(), WrittenAt: start.Add(-time.Nanosecond), Line: "before"},
-		{InstanceID: id.String(), WrittenAt: start, Line: "start", Level: "error"},
-		{InstanceID: uuid.NewString(), WrittenAt: start, Line: "other"},
-		{InstanceID: id.String(), WrittenAt: start.Add(time.Second), Line: "inside"},
-		{InstanceID: id.String(), WrittenAt: window.end, Line: "end"},
+	rows := []*vmmdpb.LogsResponse{
+		{WrittenAt: timestamppb.New(start.Add(-time.Nanosecond)), Line: "before"},
+		{WrittenAt: timestamppb.New(start), Line: "start", Level: "error"},
+		{WrittenAt: timestamppb.New(start.Add(time.Second)), Line: "inside"},
+		{WrittenAt: timestamppb.New(window.end), Line: "end"},
 	}
 	for _, tc := range []struct {
 		name, reason string
 		limit, count int
-		add          []scheddgrpc.LogFrame
+		add          []*vmmdpb.LogsResponse
 		complete     bool
 	}{
 		{"exact", "retained_snapshot_read", 2, 2, nil, true},
 		{"truncated", "line_limit", 1, 1, nil, false},
-		{"gap", "target_log_gap", 2, 2, []scheddgrpc.LogFrame{{InstanceID: id.String(), IsGap: true}}, false},
+		{"gap", "target_log_gap", 2, 2, []*vmmdpb.LogsResponse{{IsGap: true}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := window
 			w.limit = tc.limit
 			out := newLogWindowReceipt(w)
-			collectLogWindow(&replayLogStream{frames: append(append([]scheddgrpc.LogFrame{}, rows...), tc.add...)}, w, &out)
+			collectLogWindow(&fakeLogStream{lines: append(append([]*vmmdpb.LogsResponse{}, rows...), tc.add...)}, w, &out)
 			if out.Complete != tc.complete || out.Reason != tc.reason || len(out.Lines) != tc.count ||
 				out.Lines[0].Message != "start" || out.Counts["error"] != 1 {
 				t.Fatalf("unexpected receipt: %+v", out)
@@ -88,9 +92,14 @@ func TestAppLogWindowReturnsOnlyTargetAndHalfOpenInterval(t *testing.T) {
 		})
 	}
 	out := newLogWindowReceipt(window)
-	collectLogWindow(&replayLogStream{}, window, &out)
+	collectLogWindow(&fakeLogStream{}, window, &out)
+	if !out.Complete || len(out.Lines) != 0 {
+		t.Fatalf("empty ring was not complete: %+v", out)
+	}
+	out = newLogWindowReceipt(window)
+	collectLogWindow(&fakeLogStream{end: status.Error(codes.NotFound, "missing ring")}, window, &out)
 	if out.Complete || out.Reason != "target_coverage_unknown" {
-		t.Fatalf("unknown coverage reported as complete: %+v", out)
+		t.Fatalf("missing ring reported as complete: %+v", out)
 	}
 }
 
@@ -119,21 +128,17 @@ func TestAppLogWindowOIDCBoundaries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
+	now := time.Unix(1700000000, 0).UTC()
 	target := uuid.NewString()
 	otherInstance := uuid.NewString()
+	vmmd := &fakeLogsVmmd{rings: map[string][]string{target: {"expected marker"}, otherInstance: {"private sibling"}}}
 	logs := &AppLogsHandler{
 		Auth: authmw.New(store, nil, nil, nil, nil, basemw.NewLimiter(basemw.AuthLimitConfig{}), nil),
-		Store: windowInstanceFixture{Store: store, rows: map[string]state.Instance{
+		Store: statetest.NewStore(windowInstanceFixture{Store: store, rows: map[string]state.Instance{
 			target:        {ID: target, AppID: app.ID, State: "running", NodeID: "node"},
 			otherInstance: {ID: otherInstance, AppID: other.ID, State: "running", NodeID: "node"},
-		}},
-		ScheddFor: &fixedScheddResolver{c: &controllableScheddClient{stream: &replayLogStream{
-			frames: []scheddgrpc.LogFrame{
-				{InstanceID: otherInstance, WrittenAt: now.Add(-3 * time.Second), Line: "private sibling"},
-				{InstanceID: target, WrittenAt: now.Add(-3 * time.Second), Line: "expected marker"},
-			},
-		}}},
+		}}),
+		WindowNodes: &fakeLogsNodes{vmmd: vmmd},
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/apps/{slug}/logs", &appLogsDispatcher{live: logs})
@@ -157,7 +162,7 @@ func TestAppLogWindowOIDCBoundaries(t *testing.T) {
 			if tc.instance != "" {
 				q := url.Values{"window": {"1"}, "instance": {tc.instance},
 					"start": {now.Add(-5 * time.Second).Format(time.RFC3339Nano)},
-					"end":   {now.Add(-time.Second).Format(time.RFC3339Nano)}}
+					"end":   {now.Add(time.Second).Format(time.RFC3339Nano)}}
 				path = "/v1/apps/" + tc.slug + "/logs?" + q.Encode() + tc.suffix
 			} else if tc.method == http.MethodPost {
 				path = "/v1/apps/" + tc.slug + "/deployments"
@@ -178,11 +183,19 @@ func TestAppLogWindowOIDCBoundaries(t *testing.T) {
 			}
 		})
 	}
+	if len(vmmd.requests) != 1 {
+		t.Fatalf("expected one vmmd read for the authorized instance, got %d", len(vmmd.requests))
+	}
+	req := vmmd.requests[0]
+	if req.GetInstance() != target || req.Follow == nil || req.GetFollow() ||
+		req.GetSinceSeq() != 0 || !req.GetSinceWrittenAt().AsTime().Equal(now.Add(-5*time.Second)) {
+		t.Fatalf("unexpected vmmd request: %+v", req)
+	}
 }
 
 type windowInstanceFixture struct {
-	state.Store
-	rows map[string]state.Instance
+	Store state.Store
+	rows  map[string]state.Instance
 }
 
 func (s windowInstanceFixture) InstanceByID(_ context.Context, id string) (state.Instance, error) {

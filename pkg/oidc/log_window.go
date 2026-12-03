@@ -2,6 +2,7 @@ package oidc
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -10,20 +11,51 @@ import (
 
 const logWindowGitHubIssuer = "https://token.actions.githubusercontent.com"
 
-func (h Handler) logWindowTarget(ctx context.Context, accountID, issuer, subject string, req ExchangeRequest,
-	policy *OIDCTrustPolicy, claims *Claims, createPolicy bool) (string, *api.Problem) {
-	refuse := func(detail string) *api.Problem {
-		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Log window not allowed from this workflow", detail)
+// This reserved policy setting is never treated as a signed JWT claim.
+// It opts a configured account into logs only, without altering the deploy
+// audience, equivalent subjects, repository binding checks or deploy scopes.
+const logWindowWorkflowSetting = "gregale_log_window_workflow_ref"
+
+func logWindowRefusal(detail string) *api.Problem {
+	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Log window not allowed from this workflow", detail)
+}
+
+func logWindowVerificationPolicy(policy *OIDCTrustPolicy, req ExchangeRequest, issuer string, createPolicy bool) (*OIDCTrustPolicy, *api.Problem) {
+	if issuer != logWindowGitHubIssuer {
+		if req.Capability == CapabilityLogWindowRead {
+			return nil, logWindowRefusal("only GitHub Actions can request log windows")
+		}
+		return policy, nil
 	}
-	if req.Provider != "github" || issuer != logWindowGitHubIssuer ||
-		req.Audience != LogWindowAudience || len(claims.Aud) != 1 || claims.Aud[0] != LogWindowAudience {
+	pin, configured := policy.RequiredClaims[logWindowWorkflowSetting]
+	if req.Capability != CapabilityLogWindowRead && !configured {
+		return policy, nil
+	}
+	profile := *policy
+	profile.RequiredClaims = maps.Clone(policy.RequiredClaims)
+	delete(profile.RequiredClaims, logWindowWorkflowSetting)
+	if req.Capability != CapabilityLogWindowRead {
+		return &profile, nil
+	}
+	if req.Provider != "github" || req.Audience != LogWindowAudience || createPolicy || strings.TrimSpace(pin) == "" {
+		return nil, logWindowRefusal("configure a log-only workflow pin and request the " + LogWindowAudience + " audience")
+	}
+	if required := profile.RequiredClaims["workflow_ref"]; required != "" && required != pin {
+		return nil, logWindowRefusal("the log workflow must also satisfy the existing trust policy")
+	}
+	profile.RequiredClaims["workflow_ref"] = pin
+	profile.Audience = []string{LogWindowAudience}
+	return &profile, nil
+}
+
+func (h Handler) logWindowTarget(ctx context.Context, accountID, issuer, subject string, req ExchangeRequest,
+	profile *OIDCTrustPolicy, claims *Claims) (string, *api.Problem) {
+	refuse := logWindowRefusal
+	if len(claims.Aud) != 1 || claims.Aud[0] != LogWindowAudience {
 		return "", refuse("use a GitHub assertion issued exclusively for the " + LogWindowAudience + " audience")
 	}
-	if createPolicy || policy.AuditLogin == autoPolicyLogin || !containsAudience(policy.Audience, LogWindowAudience) {
-		return "", refuse("an explicitly configured trust policy must opt in to the log audience")
-	}
 	if !strings.HasPrefix(claims.Ref, "refs/heads/") ||
-		!strings.HasSuffix(policy.RequiredClaims["workflow_ref"], "@"+claims.Ref) {
+		!strings.HasSuffix(profile.RequiredClaims["workflow_ref"], "@"+claims.Ref) {
 		return "", refuse("pin the signed workflow_ref to a workflow on the deploy branch in the trust policy")
 	}
 	switch claims.EventName {

@@ -11,8 +11,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/scheddgrpc"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -119,75 +124,88 @@ func (h *AppLogsHandler) window(w http.ResponseWriter, r *http.Request, acct sta
 	case !state.IsLive(ins.State) || ins.NodeID == "":
 		out.Reason = "instance_not_live"
 	default:
-		h.readLogWindow(ctx, app.ID, ins, window, &out)
+		h.readLogWindow(ctx, ins, window, &out)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func (h *AppLogsHandler) readLogWindow(ctx context.Context, appID string, ins state.Instance, window appLogWindow, out *logWindowReceipt) {
-	scheduler, err := h.ScheddFor.ScheddForApp(ctx, appID)
-	if err != nil {
+// Use the same per-node vmmd transport as job task logs. This is a
+// single authorized instance lookup, not the app-wide scheduler fanout.
+func (h *AppLogsHandler) readLogWindow(ctx context.Context, ins state.Instance, window appLogWindow, out *logWindowReceipt) {
+	if h.WindowNodes == nil {
 		out.Reason = "upstream_unavailable"
 		return
 	}
-	stream, err := scheduler.StreamAppLogs(ctx, appID, 1, window.start, false, ins.DeploymentID, "", "")
-	if err != nil {
+	client, closer, ok := h.WindowNodes.ClientFor(ctx, ins.NodeID)
+	if !ok {
 		out.Reason = "upstream_unavailable"
+		return
+	}
+	defer func() { _ = closer.Close() }()
+	// A time-only cursor avoids a sequence replay gap caused by unrelated
+	// eviction before the requested start.
+	stream, err := client.Logs(ctx, &vmmdpb.LogsRequest{
+		Instance: ins.ID, SinceWrittenAt: timestamppb.New(window.start), Follow: proto.Bool(false),
+	})
+	if err != nil {
+		out.Reason = logWindowStreamError(err)
 		return
 	}
 	collectLogWindow(stream, window, out)
 }
 
-func collectLogWindow(stream scheddgrpc.LogStream, window appLogWindow, out *logWindowReceipt) {
-	observed := false
+type logWindowStream interface {
+	Recv() (*vmmdpb.LogsResponse, error)
+}
+
+func logWindowStreamError(err error) string {
+	if status.Code(err) == codes.NotFound {
+		return "target_coverage_unknown"
+	}
+	return "upstream_incomplete"
+}
+
+func collectLogWindow(stream logWindowStream, window appLogWindow, out *logWindowReceipt) {
 	for i := 0; i < logWindowMaxFrames; i++ {
 		f, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
+			// A clean completion is authoritative even for an empty ring:
+			// vmmd returns NotFound if this particular ring is absent.
 			if out.Reason == "" {
-				if observed {
-					out.Complete, out.Reason = true, "retained_snapshot_read"
-				} else {
-					// An older scheduler can return other instances' EOFs
-					// even when the target disappeared between lookup and replay.
-					out.Reason = "target_coverage_unknown"
-				}
+				out.Complete, out.Reason = true, "retained_snapshot_read"
 			}
 			return
 		}
 		if err != nil {
-			out.Reason = "upstream_incomplete"
+			out.Reason = logWindowStreamError(err)
 			return
 		}
-		id, err := uuid.Parse(f.InstanceID)
-		if err != nil || id != window.instance {
-			continue
-		}
-		observed = true
-		if f.IsGap || f.WrittenAt.IsZero() {
+		if f.GetIsGap() || !f.GetWrittenAt().IsValid() {
 			out.Reason = "target_log_gap"
 			continue
 		}
-		if f.WrittenAt.Before(window.start) || !f.WrittenAt.Before(window.end) {
+		at := f.GetWrittenAt().AsTime()
+		if at.Before(window.start) || !at.Before(window.end) {
 			continue
 		}
 		if len(out.Lines) == window.limit {
 			out.Reason = "line_limit"
 			return
 		}
-		level := strings.ToLower(f.Level)
+		level := strings.ToLower(f.GetLevel())
 		if !api.IsValidLogLevel(level) {
 			level = "unknown"
 		}
-		msg := f.Line
+		msg := f.GetLine()
 		if len(msg) > logWindowMaxLineSize {
 			msg = strings.ToValidUTF8(msg[:logWindowMaxLineSize], "")
 			if out.Reason == "" {
 				out.Reason = "line_shortened"
 			}
 		}
-		out.Lines = append(out.Lines, logWindowLine{At: f.WrittenAt.UTC(), Level: level, Message: msg})
+		out.Lines = append(out.Lines, logWindowLine{At: at.UTC(), Level: level, Message: msg})
 		out.Counts[level]++
 	}
 	out.Reason = "scan_limit"
