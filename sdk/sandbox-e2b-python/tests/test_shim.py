@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
     CommandExitException,
+    InvalidArgumentException,
     NotFoundException,
     PtySize,
     Sandbox,
@@ -287,6 +288,13 @@ class ShimTest(unittest.TestCase):
         custom = Sandbox("my-template", **self.opts)
         self.assertEqual(custom.sandbox_id, ID)
         self.assertEqual(self.fake.created, {"template": "my-template"})
+
+    def test_create_names_an_egress_proxy_on_a_web_session(self) -> None:
+        # adr: 20261202083459 §1 — an egress proxy implies network web.
+        Sandbox.create("base", egress_proxy="office", **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web", "egress_proxy": "office"}})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="none", egress_proxy="office", **self.opts)
 
     def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
         # adr: 20261201180101 §1 — browser() starts Chromium once and hands

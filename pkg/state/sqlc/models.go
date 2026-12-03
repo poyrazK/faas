@@ -17737,18 +17737,27 @@ type SandboxAction struct {
 
 // ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
 type SandboxBrowserChallenge struct {
-	ID          pgtype.UUID
-	AccountID   pgtype.UUID
-	SandboxID   pgtype.UUID
-	Provider    string
-	PageOrigin  string
-	State       string
-	Attempts    int32
-	AvailableAt pgtype.Timestamptz
-	LeaseUntil  pgtype.Timestamptz
-	FinishedAt  pgtype.Timestamptz
-	LastError   pgtype.Text
-	CreatedAt   pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	SandboxID          pgtype.UUID
+	Provider           string
+	PageOrigin         string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
+}
+
+// ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.
+type SandboxBrowserChallengeChannel struct {
+	AccountID pgtype.UUID
+	ChannelID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
 }
 
 // ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.

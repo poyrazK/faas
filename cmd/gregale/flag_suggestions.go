@@ -26,7 +26,7 @@ func suggestUnknownFlag(diagnostic string, fs *flag.FlagSet) string {
 	if ok && fs != nil {
 		bare, _, _ := strings.Cut(name, "=")
 		for _, candidate := range flagSynonyms[bare] {
-			if fs.Lookup(candidate) != nil {
+			if f := fs.Lookup(candidate); f != nil && !isUnreleasedFlag(f) {
 				return candidate
 			}
 		}
@@ -45,7 +45,7 @@ func suggestUnknownFlag(diagnostic string, fs *flag.FlagSet) string {
 	}
 	best, tied, suggestion := limit+1, false, ""
 	fs.VisitAll(func(candidate *flag.Flag) {
-		if len(candidate.Name) < 4 || len(candidate.Name) > 64 {
+		if len(candidate.Name) < 4 || len(candidate.Name) > 64 || isUnreleasedFlag(candidate) {
 			return
 		}
 		distance := editDistance(name, candidate.Name)
@@ -59,4 +59,11 @@ func suggestUnknownFlag(diagnostic string, fs *flag.FlagSet) string {
 		return ""
 	}
 	return suggestion
+}
+
+// isUnreleasedFlag is an Auth flag whose availability is decided only when
+// it is set (unreleasedFlagValue): never a suggestion.
+func isUnreleasedFlag(f *flag.Flag) bool {
+	_, ok := f.Value.(*unreleasedFlagValue)
+	return ok
 }

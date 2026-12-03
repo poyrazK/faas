@@ -121,7 +121,8 @@ func (c *vsockConn) Read(p []byte) (int, error) {
 func (c *vsockConn) Write(p []byte) (int, error) {
 	written := 0
 	for written < len(p) {
-		n, err := unix.Write(c.fd, p[written:])
+		// At most vsockWriteMax per write (vsock_write.go).
+		n, err := unix.Write(c.fd, p[written:min(len(p), written+vsockWriteMax)])
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}

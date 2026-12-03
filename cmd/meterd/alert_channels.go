@@ -145,18 +145,21 @@ func startFlagNotifications(ctx context.Context, store any, channels flagnotify.
 }
 
 // startSandboxChallengeNotifications emails accounts whose sandbox browser
-// reached a CAPTCHA, with how to open the live view (ADR-20261202083459 §3).
-// Without a mail transport the rows wait.
+// reached a CAPTCHA, with how to open the live view, and sends it to the
+// channels they bound (ADR-20261202083459 §3). Without a mail transport
+// only channels are told; with neither the rows wait.
 func startSandboxChallengeNotifications(ctx context.Context, challenges sandboxchallengenotify.Challenges, store any, m mail.Sender,
-	reg prometheus.Registerer, log *slog.Logger) {
+	channels sandboxchallengenotify.ChannelSender, reg prometheus.Registerer, log *slog.Logger) {
 	accounts, ok := store.(sandboxchallengenotify.Accounts)
-	if !ok || m == nil {
-		log.Info("meterd: sandbox browser challenge notifications off", "store", ok, "mail", m != nil)
+	lister, listOK := store.(sandboxchallengenotify.ChannelLister)
+	hasChannels := listOK && channels != nil
+	if !ok || (m == nil && !hasChannels) {
+		log.Info("meterd: sandbox browser challenge notifications off", "store", ok, "mail", m != nil, "channels", hasChannels)
 		return
 	}
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "meterd_sandbox_browser_challenge_notifications_total",
-		Help: "Sandbox browser CAPTCHA notifications by outcome: sent, skipped (no verified email or the account is gone) or failed. ADR-20261202083459.",
+		Help: "Sandbox browser CAPTCHA notifications by outcome: sent (by email or to a bound channel), skipped (no verified email, no channel took it, or the account is gone) or failed. ADR-20261202083459.",
 	}, []string{"outcome"})
 	for _, o := range []string{sandboxchallengenotify.OutcomeSent, sandboxchallengenotify.OutcomeSkipped, sandboxchallengenotify.OutcomeFailed} {
 		c.WithLabelValues(o).Add(0)
@@ -164,7 +167,13 @@ func startSandboxChallengeNotifications(ctx context.Context, challenges sandboxc
 	if reg != nil {
 		reg.MustRegister(c)
 	}
-	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Accounts: accounts, Mail: meterdChannelMailer{m}, Log: log,
+	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Accounts: accounts, Log: log,
 		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
+	if m != nil {
+		n.Mail = meterdChannelMailer{m}
+	}
+	if hasChannels {
+		n.ChannelList, n.Channels = lister, channels
+	}
 	go n.Run(ctx)
 }
