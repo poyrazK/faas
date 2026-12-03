@@ -1464,25 +1464,31 @@ gregale release timeline v42 --app my-api
 gregale release timeline v42 --app my-api --json
 ```
 
-### release event-check
+### release event
 
 Verify declared event handler fixtures before promotion
 
-#### release event-check start
+#### release event check
+
+Verify declared event handler fixtures before promotion
+
+`gregale release event check <start|status>`
+
+##### release event check start
 
 Start a contained event handler check
 
-`gregale release event-check start [--app <SLUG>] <id|vN>`
+`gregale release event check start [--app <SLUG>] <id|vN>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug for a vN revision |  |
 
-#### release event-check status
+##### release event check status
 
 Show fixture results for a release event handler check
 
-`gregale release event-check status [--app <SLUG>] <id|vN>`
+`gregale release event check status [--app <SLUG>] <id|vN>`
 
 | Flag | Meaning | |
 |---|---|---|
