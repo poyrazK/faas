@@ -50,9 +50,10 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
   /**
-   * Record the browser session (needs browser): its frames, paused while a
-   * person holds control, and a timeline of its actions, kept for the
-   * plan's retention days. session.recording() reads it.
+   * Record the browser session (needs browser), or the desktop of a preset
+   * desktop session: its frames, paused while a person holds control, and a
+   * timeline of its actions, kept for the plan's retention days.
+   * session.recording() reads it.
    */
   record?: boolean;
   /** Visibility of ports resolveExposedPort exposes; private by default. */

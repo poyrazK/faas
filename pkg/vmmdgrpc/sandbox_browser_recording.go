@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 const (
@@ -57,9 +58,20 @@ type recordingTake struct {
 	Segments  []recordingSegmentMeta `json:"segments"`
 }
 
+// recorderCmd is the guest command that records the session: a desktop
+// records its screen with gregale-desktop (ADR-20261124075005 amendment 7),
+// any other session its browser with gregale-browser. Both keep the same
+// commands and recording area.
+func recorderCmd(wake fcvm.SandboxWakeRequest) string {
+	if storagekey.IsSandboxDesktopBase(wake.BaseKey) {
+		return sandboxDesktopCmd
+	}
+	return sandboxBrowserCmd
+}
+
 // recordOnArgs is the record-on command for a start's recording.
-func recordOnArgs(r *vmmdpb.RunSandboxRecording) []string {
-	argv := []string{sandboxBrowserCmd, "record-on", "--max-bytes", strconv.FormatInt(max(0, r.GetMaxBytes()), 10),
+func recordOnArgs(cmd string, r *vmmdpb.RunSandboxRecording) []string {
+	argv := []string{cmd, "record-on", "--max-bytes", strconv.FormatInt(max(0, r.GetMaxBytes()), 10),
 		"--fps", strconv.Itoa(api.SandboxBrowserRecordingFPS), "--segment-sec", strconv.Itoa(api.SandboxBrowserRecordingSegmentSec)}
 	if n := r.GetFirstSegment(); n > 1 {
 		argv = append(argv, "--first-segment", strconv.Itoa(int(n)))
@@ -77,19 +89,19 @@ func (s *Server) startBrowserRecording(ctx context.Context, runner sandboxTaskRu
 	unavailable := func(detail string) *api.Problem {
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxUnsupported, "Browser recording unavailable", detail)
 	}
-	if s.sandboxStorage == nil || runner == nil || !wake.Browser {
-		return unavailable("this node cannot record browser sessions")
+	if s.sandboxStorage == nil || runner == nil || (!wake.Browser && !storagekey.IsSandboxDesktopBase(wake.BaseKey)) {
+		return unavailable("this node cannot record this session")
 	}
 	s.beginActivity(wake.Instance)
 	defer s.endActivity(wake.Instance)
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return unavailable("the session's VM is not running")
 	}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, recordOnArgs(r), browserRecordingCommandTimeout, browserProfileCommandOutput)
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, recordOnArgs(recorderCmd(wake), r), browserRecordingCommandTimeout, browserProfileCommandOutput)
 	if err != nil || res.ExitCode != 0 {
 		s.log.Warn("sandbox: browser recording start failed", "instance", wake.Instance, "exit", res.ExitCode, "err", err,
 			"output", string(res.Output))
-		return unavailable("the browser recorder did not start; this session's VM image may be too old to record, start a new session")
+		return unavailable("the session recorder did not start; this session's VM image may be too old to record, start a new session")
 	}
 	return nil
 }
@@ -106,7 +118,7 @@ func (s *Server) uploadRecording(ctx context.Context, runner sandboxTaskRunner, 
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return fmt.Errorf("prepare guest: %w", err)
 	}
-	argv := []string{sandboxBrowserCmd, "recording-take"}
+	argv := []string{recorderCmd(wake), "recording-take"}
 	if final {
 		argv = append(argv, "--final")
 	}
@@ -131,7 +143,7 @@ func (s *Server) uploadRecording(ctx context.Context, runner sandboxTaskRunner, 
 		}
 	}
 	if len(done) > 0 {
-		ack := append([]string{sandboxBrowserCmd, "recording-ack"}, done...)
+		ack := append([]string{recorderCmd(wake), "recording-ack"}, done...)
 		if res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, ack, browserRecordingCommandTimeout,
 			browserProfileCommandOutput); err != nil || res.ExitCode != 0 {
 			s.log.Warn("sandbox: recording-ack failed", "instance", wake.Instance, "exit", res.ExitCode, "err", err)
@@ -212,4 +224,18 @@ func (s *Server) watchRecording(ctx context.Context, wake fcvm.SandboxWakeReques
 		cancel()
 		act.end(time.Now())
 	}
+}
+
+// withActionID adds --action-id to an action's command where its recorder
+// reads it: after "gregale-desktop act" on a desktop, after
+// "gregale-browser act KIND" on a browser.
+func withActionID(argv []string, actionID string, desktop bool) []string {
+	at := 3
+	if desktop {
+		at = 2
+	}
+	if len(argv) < at {
+		return argv
+	}
+	return append(argv[:at:at], append([]string{"--action-id", actionID}, argv[at:]...)...)
 }
