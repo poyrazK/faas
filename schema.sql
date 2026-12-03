@@ -65500,6 +65500,7 @@ CREATE TABLE public.sandbox_browser_challenges (
     last_error text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     channels_notified_at timestamp with time zone,
+    channels_delivered boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_browser_challenges_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
     CONSTRAINT sandbox_browser_challenges_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
     CONSTRAINT sandbox_browser_challenges_last_error_check CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
