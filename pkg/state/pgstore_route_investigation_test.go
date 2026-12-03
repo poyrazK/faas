@@ -76,7 +76,10 @@ func TestPgRouteReleaseMarkersSurviveRepromotion(t *testing.T) {
 	checkMarker(after, legacy.ID, "created", created)
 
 	if _, err := pool.Exec(ctx, `UPDATE deployments
-		SET status='failed', promoted_at=NULL, rollout_started_at=NULL WHERE id=$1`, recorded.ID); err != nil {
+		SET status='failed', traffic_percent=0, rollout_state='aborted',
+		    rollout_aborted_at=clock_timestamp(), stage_state='{}',
+		    promoted_at=NULL, rollout_started_at=NULL
+		WHERE id=$1`, recorded.ID); err != nil {
 		t.Fatal(err)
 	}
 	checkMarker(readMarkers(), recorded.ID, "promoted", firstTraffic)
