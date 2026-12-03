@@ -114,9 +114,9 @@ tests:
   - series: 'up{job="gatewayd",instance="local"}'
     values: '1x180'
   - series: 'faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"}'
-    values: '2x180'
+    values: '2x129 stale _x48 2'
   - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
-    values: '1x60 0.5x118 1'
+    values: '1x60 0.5x68 stale _x48 1'
   promql_expr_test:
   - expr: 'round(%s)'
     eval_time: 60m
@@ -125,6 +125,9 @@ tests:
       value: 1
   - expr: '%s'
     eval_time: 120m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 125m
     exp_samples: []
   - expr: '%s'
     eval_time: 150m
@@ -136,9 +139,9 @@ tests:
       value: 0
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="127.0.0.1:9090",app="app",rule="rule",outcome="refresh_wake"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="127.0.0.1:9090",gateway_topology="single-box",app="app",rule="rule",outcome="refresh_wake"}'
     values: '0x15 1x44 stale'
-  - series: 'up{job="gatewayd-internal",instance="127.0.0.1:9090"}'
+  - series: 'up{job="gatewayd-internal",instance="127.0.0.1:9090",gateway_topology="single-box"}'
     values: '1x60 stale'
   - series: 'up{job="gatewayd",instance="127.0.0.1:9092"}'
     values: '1x70'
@@ -151,6 +154,6 @@ tests:
   - expr: '%s'
     eval_time: 65m
     exp_samples: []
-`, queryAt(60), queryAt(120), queryAt(150), queryAt(180), queryAt(60), queryAt(65))
+`, queryAt(60), queryAt(120), queryAt(125), queryAt(150), queryAt(180), queryAt(60), queryAt(65))
 	testCacheActivityPromQL(t, fixture)
 }

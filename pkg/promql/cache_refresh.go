@@ -14,10 +14,12 @@ func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) stri
 }
 
 // CacheRefreshWakeAlertQuery returns the wake total while the internal
-// gateways have scrape coverage. Split fleets also check discovery coverage.
+// gateways have scrape coverage. Split fleets require discovery coverage.
 func CacheRefreshWakeAlertQuery(appID, ruleID, window string, from time.Time) string {
-	const coverage = `(min(up{job="gatewayd-internal"}) == 1 unless on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} < 1))`
-	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() " + coverage
+	const splitTargets = `up{job="gatewayd-internal",gateway_topology!="single-box"}`
+	const split = `(min(` + splitTargets + `) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))`
+	const singleBox = `(min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() ` + splitTargets + `)`
+	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() (" + split + " or on() " + singleBox + ")"
 }
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.

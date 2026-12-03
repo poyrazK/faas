@@ -60,6 +60,30 @@ func TestInspectCacheGatewaysKeepsPartialResults(t *testing.T) {
 	}
 }
 
+func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
+	input := api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		age, remaining := int64(59), int64(1)
+		result := api.CacheInspectResult{
+			State: "fresh", Tier: "local", ContentVersion: "v1",
+			AgeSeconds: &age, FreshForSeconds: &remaining,
+		}
+		// The response arrives after the observed freshness has elapsed.
+		time.Sleep(1100 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+			AppID: input.AppID, RuleID: input.RuleID, Result: result,
+		})
+	}))
+	defer gateway.Close()
+
+	observation := InspectCacheGateways(t.Context(), []string{gateway.URL}, "shop", input)[0]
+	result := observation.Result
+	if !observation.Responded || result.ContentVersion != "v1" ||
+		result.FreshForSeconds == nil || *result.FreshForSeconds != 0 {
+		t.Fatalf("unexpected observation after freshness elapsed: %+v", observation)
+	}
+}
+
 func TestInspectCacheGatewayBatchChecksHealthyGatewayBeforeSlowGatewaysConsumeBudget(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var input api.CacheInspectControlRequest

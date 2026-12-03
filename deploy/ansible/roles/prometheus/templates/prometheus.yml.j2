@@ -61,6 +61,9 @@ scrape_configs:
       - targets: ["{{ tgt.host }}:{{ tgt.port }}"]
         labels:
           job: "{{ tgt.job }}"
+{% if tgt.job == 'gatewayd-internal' %}
+          gateway_topology: "single-box"
+{% endif %}
 {% if tgt.metrics_path is defined %}
     metrics_path: "{{ tgt.metrics_path }}"
 {% endif %}

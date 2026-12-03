@@ -546,8 +546,9 @@ with unknown remaining freshness yields an incomplete observation.
 
 The JSON report includes the hostname, expected version, and available route
 and gateway results. With a threshold, `min_fresh_for_seconds` records the
-requirement and each gateway's `result.fresh_for_seconds` shows its observed
-remaining freshness when available. Version mismatches take precedence over
+requirement and each gateway's `result.fresh_for_seconds` shows a conservative
+estimate of remaining freshness that accounts for the probe's duration.
+Version mismatches take precedence over
 freshness failures, followed by incomplete checks. The individual gateway
 statuses are available even when outcomes differ. Command and API errors such
 as expired credentials use the standard CLI diagnostics.

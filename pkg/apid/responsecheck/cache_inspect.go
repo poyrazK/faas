@@ -50,11 +50,20 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 		workers.Go(func() {
 			for index := range jobs {
 				route, gateway := index/len(targets), index%len(targets)
+				startedAt := time.Now()
 				probeCtx, cancel := context.WithTimeout(ctx, gatewayTimeout)
 				result, responded := inspectCache(probeCtx, targets[gateway], slug, inputs[route])
+				checkedAt := time.Now()
 				cancel()
+				if result.FreshForSeconds != nil {
+					// The gateway measured freshness during the probe. The
+					// full probe duration bounds the time since that reading.
+					elapsed := int64((checkedAt.Sub(startedAt) + time.Second - 1) / time.Second)
+					remaining := max(0, *result.FreshForSeconds-elapsed)
+					result.FreshForSeconds = &remaining
+				}
 				results[route][gateway] = api.CacheSavedCheckGatewayResult{
-					CheckedAt: time.Now().UTC(), Responded: responded, Result: result,
+					CheckedAt: checkedAt.UTC(), Responded: responded, Result: result,
 				}
 			}
 		})

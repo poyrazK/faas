@@ -89,7 +89,8 @@ func TestEvaluatorCacheWakeAlertFiresAndResolves(t *testing.T) {
 	created := fmt.Sprintf(`gateway_response_cache_rule_activity_created_timestamp_seconds{app=%q,rule=%q}`, base.AppID, edge.ID)
 	wantQuery := fmt.Sprintf(`sum((max_over_time(%[1]s[1h]) and ignoring(outcome) (last_over_time(%[2]s[1h]) > %[3]f) unless (resets(%[1]s[1h]) > 0)) or increase(%[1]s[1h]))`,
 		series, created, float64(now.Add(-time.Hour).Unix()))
-	wantQuery += ` and on() (min(up{job="gatewayd-internal"}) == 1 unless on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} < 1))`
+	wantQuery += ` and on() ((min(up{job="gatewayd-internal",gateway_topology!="single-box"}) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))` +
+		` or on() (min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() up{job="gatewayd-internal",gateway_topology!="single-box"}))`
 	if prom.query != wantQuery || !prom.at.Equal(now) {
 		t.Fatalf("query = %q at %v", prom.query, prom.at)
 	}
