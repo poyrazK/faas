@@ -309,7 +309,7 @@ func (match debugPinnedVerification) selectionError(label, fingerprint string) e
 	return fmt.Errorf("no readable %s with SHA-256 %s in this incident", label, fingerprint)
 }
 
-func finishDebugVerificationReport(report debugVerificationReport, directory *debugIncidentDirectory, output, next string, offline bool, followUp *debugVerificationFollowUpTarget, afterSave func(string) *debugVerificationEvidenceCollection, guard func() error, render func(debugVerificationReport, bool) int) int {
+func finishDebugVerificationReport(report debugVerificationReport, directory *debugIncidentDirectory, output string, next func(savedPath string) string, offline bool, followUp *debugVerificationFollowUpTarget, afterSave func(string) *debugVerificationEvidenceCollection, guard func() error, render func(debugVerificationReport, bool) int) int {
 	report.VerificationTarget = report.verificationTarget()
 	report.FollowUpProgress = nil
 	if directory != nil || output != "" {
@@ -338,7 +338,10 @@ func finishDebugVerificationReport(report debugVerificationReport, directory *de
 			report.EvidenceCollection = afterSave(output)
 		}
 	}
-	report.NextCommand = next
+	report.NextCommand = ""
+	if next != nil {
+		report.NextCommand = next(output)
+	}
 	return render(report, offline)
 }
 

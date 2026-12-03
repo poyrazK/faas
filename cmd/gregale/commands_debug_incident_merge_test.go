@@ -104,6 +104,18 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	skewedStepID := debugVerificationIncidentDigest(futureStep)
+	t.Run("progress follows an opening recorded on a faster clock", func(t *testing.T) {
+		work := clone(output.dir)
+		progress := save(work, debugIncidentNote{Kind: "test_result", ForFollowUp: skewedStepID, Text: "Ran the proxy check"})
+		handoff, err := archive(work).handoff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := debugFollowUpArchiveRows(handoff, debugFollowUpActivityWindow{Since: &progress.RecordedAt}, "shift.incident.json")
+		if len(rows) != 1 || rows[0].Status != "open" || rows[0].EventCount != 2 || rows[0].LatestEvent.NoteID != progress.NoteID {
+			t.Fatalf("expected progress after its opening: %+v", rows)
+		}
+	})
 	futureCompletion, err := json.Marshal(debugIncidentNote{
 		Kind: "test_result", Text: "Proxy responding", Completes: skewedStepID,
 		SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, RecordedAt: future,

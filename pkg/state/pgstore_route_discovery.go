@@ -32,6 +32,10 @@ func (s *PgStore) ReadDebugRouteDiscovery(ctx context.Context, accountID, appID,
 	if out.Reason != "" {
 		return out, nil
 	}
+	if !window.servingPeriodConfirmed(out.WindowStart) {
+		out.Reason = "serving_period_unconfirmed"
+		return out, nil
+	}
 
 	var observed int64
 	var raw []byte

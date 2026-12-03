@@ -163,7 +163,7 @@ func routeCoverageFailure(reason string) (string, string) {
 	case "telemetry_incomplete":
 		return "route_telemetry_incomplete", "Request telemetry has a known coverage gap in the route window."
 	case "serving_period_unconfirmed":
-		return reason, "Wait for a full request window after the release returned to full traffic."
+		return reason, "Wait for the routing handoff and a full request window at the confirmed traffic weights."
 	default:
 		return "route_evidence_unavailable", "Fresh request counts for the affected route are unavailable."
 	}

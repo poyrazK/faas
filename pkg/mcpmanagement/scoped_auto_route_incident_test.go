@@ -20,6 +20,8 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 		healthReads, errorReads, latencyReads           int32
 	}{
 		{"confirmed errors take priority", "failing", "", "errors", "selected", "highest_observed_5xx", 1, 1, 0},
+		{"discovery waits for routing", "split_pending", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
+		{"routing changes before exact capture", "split_at_capture", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
 		{"confirmed latency after clear 5xx", "clear", "regressed", "latency", "selected", "largest_p95_increase", 1, 1, 1},
 		{"confirmed latency after sparse 5xx", "sparse", "regressed", "latency", "selected", "largest_p95_increase", 1, 1, 1},
 		{"both clear", "clear", "no_latency_regression", "", "no_confirmed_regression", "no_confirmed_regression", 1, 1, 1},
@@ -63,7 +65,9 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 						case "denied":
 							w.WriteHeader(http.StatusForbidden)
 							return
-						case "failing":
+						case "split_pending":
+							native.Coverage, native.Reason = "unavailable", "serving_period_unconfirmed"
+						case "failing", "split_at_capture":
 							native.Findings = []api.DebugRouteFinding{{Route: route, RequestCount: 100, ServerErrors: 20, Reason: "http_5xx_threshold_met"}}
 						case "sparse":
 							native.Findings = []api.DebugRouteFinding{{Route: route, RequestCount: 10, ServerErrors: 5, Reason: "insufficient_traffic"}}
@@ -99,9 +103,14 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 						q.Get("environment") != health.Scope {
 						t.Errorf("capture changed the selected route or window: %s", r.URL)
 					}
-					_ = enc.Encode(api.DebugRouteRecoveryEvidence{AppID: health.AppID, ProjectID: health.ProjectID, EnvironmentID: health.EnvironmentID,
+					evidence := api.DebugRouteRecoveryEvidence{AppID: health.AppID, ProjectID: health.ProjectID, EnvironmentID: health.EnvironmentID,
 						Scope: health.Scope, Route: route, WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end,
-						ServingDeploymentIDs: []string{release}, Coverage: "observed_only", RequestCount: 100, ServerErrors: 20})
+						ServingDeploymentIDs: []string{release}, Coverage: "observed_only", RequestCount: 100, ServerErrors: 20}
+					if tc.errors == "split_at_capture" {
+						evidence.Coverage, evidence.Reason = "unavailable", "serving_period_unconfirmed"
+						evidence.RequestCount, evidence.ServerErrors = 0, 0
+					}
+					_ = enc.Encode(evidence)
 				default:
 					t.Errorf("unexpected read %s", r.URL)
 					http.NotFound(w, r)
@@ -129,7 +138,7 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 			if selection == nil || selection.RequestedSignal != "auto" || selection.Signal != tc.selected ||
 				selection.Status != tc.status || selection.Reason != tc.reason || len(selection.Checks) != 1+int(tc.latencyReads) ||
 				healthReads.Load() != tc.healthReads || errorsReads.Load() != tc.errorReads || latencyReads.Load() != tc.latencyReads ||
-				(captureReads.Load() == 1) != (tc.selected == "errors") ||
+				(captureReads.Load() == 1) != (tc.selected == "errors" || tc.errors == "split_at_capture") ||
 				(bundle.VerificationBaseline != nil) != (tc.selected != "") {
 				t.Fatalf("unexpected selection or reads: health=%d errors=%d latency=%d capture=%d %s",
 					healthReads.Load(), errorsReads.Load(), latencyReads.Load(), captureReads.Load(), raw)
@@ -142,6 +151,11 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 				(selection.Checks[0].Reason != "route_samples_insufficient" || selection.Checks[1].Reason != tc.latency ||
 					!strings.Contains(selection.Summary, selection.Checks[0].Summary) || !strings.Contains(selection.Summary, selection.Checks[1].Summary)) {
 				t.Fatalf("incomplete evidence lost a signal outcome: %s", raw)
+			}
+			if tc.reason == "serving_period_unconfirmed" &&
+				(selection.Checks[0].Reason != tc.reason || selection.Checks[0].Status != "insufficient_evidence" ||
+					selection.Finding != nil || selection.WindowEnd == nil || selection.WindowEnd.Unix() != errorWindow.Load()) {
+				t.Fatalf("routing guard did not preserve a retryable capture: %s", raw)
 			}
 		})
 	}

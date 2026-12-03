@@ -78,7 +78,10 @@ func (report *debugIncidentFollowUpActivitySummary) appendIncident(notes []debug
 			})
 		}
 		row := &report.FollowUps[index]
-		if event.transitionAt.After(row.LatestEvent.transitionAt) {
+		// Every update references the opening, including progress notes
+		// recorded on a peer whose clock was behind the opener's.
+		if event.Kind != "opened" &&
+			(row.LatestEvent.Kind == "opened" || event.transitionAt.After(row.LatestEvent.transitionAt)) {
 			row.LatestEvent = event
 		}
 		row.EventCount++

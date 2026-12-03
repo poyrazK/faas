@@ -51,12 +51,17 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 	}
 
 	errorCheck := TopRouteSignalCheck{Signal: "errors", Status: report.Status, Reason: cmp.Or(report.Reason, report.Status), Summary: report.Summary}
-	if report.Status == "failing_routes" || report.Reason == "route_access_denied" || report.Reason == "scoped_health_unavailable" {
+	if report.Status == "failing_routes" || report.Reason == "serving_period_unconfirmed" ||
+		report.Reason == "route_access_denied" || report.Reason == "scoped_health_unavailable" {
 		requestRead := m.captureTopErrorFinding(ctx, out, args.Environment, report)
-		out.RouteSelection.RequestedSignal = "auto"
-		out.RouteSelection.Checks = []TopRouteSignalCheck{errorCheck}
-		if out.RouteSelection.Status == "selected" {
-			out.RouteSelection.Signal = "errors"
+		selection := out.RouteSelection
+		selection.RequestedSignal = "auto"
+		if selection.Reason == "serving_period_unconfirmed" {
+			errorCheck.Status, errorCheck.Reason, errorCheck.Summary = selection.Status, selection.Reason, selection.Summary
+		}
+		selection.Checks = []TopRouteSignalCheck{errorCheck}
+		if selection.Status == "selected" {
+			selection.Signal = "errors"
 		}
 		return requestRead
 	}
@@ -104,6 +109,10 @@ func (m *management) captureTopErrorFinding(ctx context.Context, out *scopedInci
 		finding := &RouteFindingWindow{WindowEnd: out.Triage.ObservedAt,
 			ServingDeploymentIDs: report.ServingDeploymentIDs, EnvironmentID: out.EnvironmentID}
 		m.captureRouteIncident(ctx, out, environment, row.Route, *report.WindowEnd, finding)
+		if out.Route.Reason == "serving_period_unconfirmed" {
+			selection.Status, selection.Reason, selection.Summary = "insufficient_evidence", out.Route.Reason, out.Route.Summary
+			selection.Finding = nil
+		}
 		break
 	}
 	// Discovery itself returned scoped telemetry, even if capture failed.

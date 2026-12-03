@@ -53,7 +53,7 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			next := api.DebugRouteClientWindowEnd(time.Now()).Add(time.Minute + api.DebugRouteClientWindowDelay)
 			ctx, cancel := context.WithDeadline(context.Background(), next.Add(time.Second))
 			defer cancel()
-			newer := json.RawMessage(`{"route_selection":{"requested_signal":"auto","status":"insufficient_evidence","checks":[{"reason":"latency_samples_insufficient"}]}}`)
+			newer := json.RawMessage(`{"route_selection":{"requested_signal":"auto","status":"insufficient_evidence","checks":[{"reason":"serving_period_unconfirmed"}]}}`)
 			calls := 0
 			got, err := waitDebugAutoCapture(ctx, func(context.Context) (json.RawMessage, error) {
 				calls++

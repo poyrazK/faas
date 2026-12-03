@@ -78,8 +78,11 @@ func (m *management) discoverDebugRoutesAt(ctx context.Context, args appArgs, he
 	}
 	if n.Coverage != "observed_only" {
 		out.Reason, out.Summary = routeCoverageFailure(n.Reason)
-		if n.Reason == "serving_releases_unavailable" {
+		switch n.Reason {
+		case "serving_releases_unavailable":
 			out.Reason, out.Summary = n.Reason, "No confirmed serving releases are available for route discovery."
+		case "serving_period_unconfirmed":
+			out.WindowEnd = &n.WindowEnd
 		}
 		return out
 	}

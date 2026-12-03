@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -23,7 +24,7 @@ const debugVerifyPollInterval = 30 * time.Second
 const debugVerifyFollowUpHelp = "record verification as progress on an open follow-up in --incident-dir"
 const debugVerifyUsage = "usage: gregale debug verify --from PATH [--after RFC3339 | --rollback-operation UUID] [--startup-group warm|cold-start] [--wait DURATION] [--output PATH]\n" +
 	"       gregale debug verify --from PATH --resume REPORT [--wait DURATION] [--output PATH]\n" +
-	"       gregale debug verify --incident-dir DIR [--resume-latest] [--wait DURATION] [--save-on-failure] [--for-follow-up NOTE_ID]\n" +
+	"       gregale debug verify --incident-dir DIR [--resume REPORT | --resume-latest] [--wait DURATION] [--save-on-failure] [--for-follow-up NOTE_ID]\n" +
 	"       gregale debug verify --report PATH [--against PATH]\n" +
 	"       gregale debug verify (--incident-dir DIR | --archive PATH) --verification-sha256 SHA256 [--against-sha256 SHA256]"
 
@@ -262,10 +263,6 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 	replacementOf := input.replacementOf
 	var previous debugVerificationReport
 	var retryAt *time.Time
-	retryReport := input.resume
-	if output != "" {
-		retryReport = output
-	}
 	if resumeSet {
 		if input.resumeLatest {
 			previous, err = dir.latestReport(digest)
@@ -287,9 +284,14 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		retryAt = previous.RetryAt
 	}
 	guard := input.beforeCheck.guard(digest, previous.artifactFingerprint)
-	retryCommand := func() string {
+	retryCommand := func(savedPath string) string {
 		if dir != nil {
-			command := deployRecoveryCLI() + " debug verify --incident-dir " + recoveryArgument(dir.path) + " --resume-latest"
+			command := deployRecoveryCLI() + " debug verify --incident-dir " + recoveryArgument(dir.path)
+			if input.resume != "" {
+				command += " --resume " + recoveryArgument(savedPath)
+			} else {
+				command += " --resume-latest"
+			}
 			if wait > 0 {
 				command += " --wait " + recoveryArgument(wait.String())
 			}
@@ -301,7 +303,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			}
 			return command
 		}
-		return debugVerificationResumeCommand(from, retryReport, wait)
+		return debugVerificationResumeCommand(from, cmp.Or(savedPath, input.resume), wait)
 	}
 	signalCtx := context.Background()
 	if wait > 0 || input.saveOnFailure {
@@ -313,7 +315,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool) int {
 		if out == nil && resumeSet && previous.Reason != debugVerifyWaitExpired {
 			previous.WaitTimedOut = timedOut
-			return finishDebugVerificationReport(previous, dir, output, retryCommand(), true, nil, nil, guard, render)
+			return finishDebugVerificationReport(previous, dir, output, retryCommand, true, nil, nil, guard, render)
 		}
 		report := newDebugVerificationReport(out, timedOut, options.StartupGroup)
 		report.IncidentSHA256 = digest
@@ -323,18 +325,19 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if report.Verdict == "inconclusive" {
 			report.Resume = newDebugVerificationResume(digest, options, out)
 		}
-		next := debugVerificationNextCommand(out, from, options, wait)
-		if (resumeSet || dir != nil) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery" {
-			next = retryCommand()
-		}
-		if ((dir != nil || output != "") && report.shouldResumeRollout()) ||
-			(dir != nil && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
-			next = retryCommand()
-		}
-		if dir != nil {
-			if replacement := debugIncidentReplacementAction(dir.path, report.Reason, report.replacement(), wait); replacement.Command != "" {
-				next = replacement.Command
+		next := func(savedPath string) string {
+			if dir != nil {
+				if replacement := debugIncidentReplacementAction(dir.path, report.Reason, report.replacement(), wait); replacement.Command != "" {
+					return replacement.Command
+				}
 			}
+			next := debugVerificationNextCommand(out, from, options, wait)
+			if ((resumeSet || dir != nil) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
+				((dir != nil || output != "") && report.shouldResumeRollout()) ||
+				(dir != nil && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
+				return retryCommand(savedPath)
+			}
+			return next
 		}
 		var afterSave func(string) *debugVerificationEvidenceCollection
 		if input.saveOnFailure && dir != nil && report.failedReplacementDiff("gregale") != nil {
@@ -366,9 +369,9 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStderr, "Next eligible check at %s. Use --wait to wait for it.\n", retryAt.Format(time.RFC3339Nano))
 		}
-		next := ""
-		if previous.shouldResumeRollout() {
-			next = retryCommand()
+		var next func(string) string
+		if previous.shouldResumeRollout() || (dir != nil && input.resume != "") {
+			next = retryCommand
 		}
 		return finishDebugVerificationReport(previous, dir, output, next, true, nil, nil, guard, render)
 	}

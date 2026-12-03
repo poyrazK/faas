@@ -660,6 +660,12 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 			(!tc.confirmed && (out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0)) {
 			t.Fatalf("route evidence used the wrong window for a service traffic split (%s): %+v", tc.phase, out)
 		}
+		discovery := discover()
+		if len(discovery.ServingDeploymentIDs) != 2 ||
+			(tc.confirmed && (discovery.Coverage != "observed_only" || len(discovery.Findings) == 0)) ||
+			(!tc.confirmed && (discovery.Reason != "serving_period_unconfirmed" || len(discovery.Findings) != 0)) {
+			t.Fatalf("route discovery used the wrong window for a service traffic split (%s): %+v", tc.phase, discovery)
+		}
 	}
 	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET traffic_percent=100 WHERE id=$1`, serving.ID); err != nil {
 		t.Fatal(err)

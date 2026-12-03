@@ -43,7 +43,7 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 	if out.Reason != "" {
 		return out, nil
 	}
-	if window.servingPeriodUnconfirmed {
+	if window.servingPeriodUnconfirmed || duration <= api.AppHealthMetricsWindow && !window.servingPeriodConfirmed(out.WindowStart) {
 		out.Reason = "serving_period_unconfirmed"
 		return out, nil
 	}
@@ -51,9 +51,6 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 		if err := checkExtendedRouteRecoveryWindow(ctx, tx, accountID, &out); err != nil || out.Reason != "" {
 			return out, err
 		}
-	} else if window.servingSince.After(out.WindowStart) {
-		out.Reason = "serving_period_unconfirmed"
-		return out, nil
 	}
 	if opts.Signal == "latency" {
 		err := readDebugRouteLatencyRecovery(ctx, tx, accountID, opts.StartupGroup, &out)
@@ -133,6 +130,10 @@ type debugRouteWindow struct {
 	reason                   string
 	servingSince             time.Time
 	servingPeriodUnconfirmed bool
+}
+
+func (window debugRouteWindow) servingPeriodConfirmed(start time.Time) bool {
+	return !window.servingPeriodUnconfirmed && !window.servingSince.After(start)
 }
 
 func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scope string, start, end time.Time) (debugRouteWindow, error) {

@@ -325,10 +325,48 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		if err != nil || len(names) != 2 {
 			t.Fatalf("expected both reports: %v %v", names, err)
 		}
-		for _, name := range names {
-			if name != filepath.Base(peerPath) && !strings.HasSuffix(receipt.Next.Command, " --resume "+recoveryArgument(filepath.Join(secondPath, name))) {
-				t.Fatalf("the receipt did not pin the retry to the report just saved: %+v", receipt.Next)
+		current := names[0]
+		if current == filepath.Base(peerPath) {
+			current = names[1]
+		}
+		if !strings.HasSuffix(receipt.Next.Command, " --resume "+recoveryArgument(filepath.Join(secondPath, current))) {
+			t.Fatalf("the receipt did not pin the retry to the report just saved: %+v", receipt.Next)
+		}
+
+		// Make the first retry eligible while the observed request window is
+		// still incomplete. The generated retry can then run before eligibility.
+		eligible, err := second.readReport(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eligible.RetryAt = nil
+		retryPath, err := second.appendReport(eligible)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, filepath.Base(retryPath))
+		for _, live := range []bool{true, false} {
+			priorReads := reads.Load()
+			out.Reset()
+			code = Run([]string{"--json", "debug", "verify", "--incident-dir", secondPath, "--resume", retryPath})
+			var retry debugVerificationReport
+			if err := json.Unmarshal(out.Bytes(), &retry); code != 2 || err != nil || retry.Reason != "post_change_window_pending" ||
+				(reads.Load() > priorReads) != live {
+				t.Fatalf("explicit retry (live=%t) exit=%d decode=%v stdout=%s", live, code, err, &out)
 			}
+			saved, err := second.reportNames()
+			if err != nil || len(saved) != len(names)+1 {
+				t.Fatalf("expected one new exact retry report: %v %v", saved, err)
+			}
+			for _, name := range saved {
+				if !slices.Contains(names, name) {
+					retryPath = filepath.Join(secondPath, name)
+				}
+			}
+			if !strings.HasSuffix(retry.NextCommand, " --resume "+recoveryArgument(retryPath)) {
+				t.Fatalf("retry lost the path to the report just saved: %q", retry.NextCommand)
+			}
+			names = saved
 		}
 	})
 	t.Run("recheck during publication", func(t *testing.T) {
