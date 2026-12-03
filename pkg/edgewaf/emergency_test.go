@@ -125,6 +125,12 @@ func TestEmergencyFrameRefusals(t *testing.T) {
 	}}); err == nil {
 		t.Error("an off rule with deny compiled")
 	}
+	// Coraza takes quoted action values, so the frame does too.
+	if _, err := CompileEmergency(api.EdgeWAFEmergencyRuleSet{Rules: []api.EdgeWAFEmergencyRule{
+		emergencyRule("GM-0001", api.EdgeWAFEmergencyModeObserve, `SecRule ARGS "@rx x" "id:'10001',phase:'1'"`),
+	}}); err != nil {
+		t.Errorf("quoted id and phase refused: %v", err)
+	}
 }
 
 // adr: 20261202210153 — the set's shape.
@@ -226,15 +232,39 @@ func TestCheckEmergency(t *testing.T) {
 		t.Errorf("no rules = %+v, want clean", res)
 	}
 
+	// Emergency checks have their own slots and budget: kind=waf checks
+	// that hold every inline slot and spent the app's inline budget do not
+	// stop them, and they spend nothing kind=waf checks need.
+	inlineFull, _ := newClockedInspector(&recordingObserver{})
+	inlineFull.WithEmergencyRules(rules)
+	fillInlineSlots(inlineFull)
+	for inlineFull.admitInline(attack.AppID, estimateInline(0)) {
+	}
+	if res := inlineFull.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineDetected {
+		t.Errorf("inline slots and budget spent = %+v, want detected", res)
+	}
+	fresh, _ := newClockedInspector(&recordingObserver{})
+	fresh.WithEmergencyRules(rules)
+	for range 100 {
+		fresh.CheckEmergency(attack, nil)
+	}
+	if !fresh.admitInline(attack.AppID, estimateInline(0)) {
+		t.Error("emergency checks spent the app's inline budget")
+	}
+
 	busy := New(&recordingObserver{}, nil).WithEmergencyRules(rules)
-	fillInlineSlots(busy)
+	for {
+		if ok, _ := busy.emergencySlots.acquire("test-filler", 0); !ok {
+			break
+		}
+	}
 	if res := busy.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBusy {
 		t.Errorf("no slot = %+v, want skipped (busy)", res)
 	}
 
 	broke, _ := newClockedInspector(&recordingObserver{})
 	broke.WithEmergencyRules(rules)
-	for broke.admitInline(attack.AppID, estimateInline(0)) {
+	for broke.admitEmergency(attack.AppID, estimateEmergency(0)) {
 	}
 	if res := broke.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBudget {
 		t.Errorf("budget spent = %+v, want skipped (budget)", res)

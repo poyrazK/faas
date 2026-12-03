@@ -43,9 +43,13 @@ shows the status.
 
 ## Cost
 
-The rules share the in-path WAF check slots and each app's check budget. A
-check that cannot get a slot or budget lets the request through and counts
-`gateway_waf_emergency_checks_total{outcome="skipped"}`.
+Emergency checks have their own check slots on each gateway and their own
+budget per app (250 ms of checking a second), apart from the slots and budget
+of apps' `kind=waf` rules, so an active rule never makes an app's own WAF rule
+skip more often. A check that cannot get a slot or budget lets the request
+through and counts `gateway_waf_emergency_checks_total{outcome="skipped"}`;
+`gateway_waf_emergency_skips_total{app,reason}` says why (`budget`, `busy` or
+`account_share`).
 `gateway_waf_emergency_check_seconds` is the latency the check adds (50
 rules: about 60 µs on an M3 Pro). `FAAS_EDGE_WAF_INLINE_DISABLED=1` on a
 gateway turns these checks off with the other in-path WAF checks.

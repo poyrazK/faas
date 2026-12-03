@@ -65,6 +65,9 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 		outcome = "matched"
 	}
 	h.metrics.ObserveWAFEmergencyCheck(outcome, res.Seconds)
+	if res.Outcome == WAFInlineSkipped {
+		h.metrics.ObserveWAFEmergencySkip(app.ID, res.SkipReason)
+	}
 	var block *WAFEmergencyMatch
 	for i, m := range res.Matches {
 		action, event := "observed", EdgeRuleEventDetected

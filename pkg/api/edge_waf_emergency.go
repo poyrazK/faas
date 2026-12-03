@@ -125,17 +125,20 @@ func (s EdgeWAFEmergencyRuleSet) Validate() *Problem {
 		default:
 			return ErrValidation(fmt.Sprintf("%s: mode must be observe, block or off (got %q)", r.ID, r.Mode))
 		}
-		if strings.TrimSpace(r.Title) == "" || len(r.Title) > 200 {
-			return ErrValidation(r.ID + ": title is required, at most 200 characters")
+		if strings.TrimSpace(r.Title) == "" || len(r.Title) > EdgeWAFEmergencyTitleMaxBytes {
+			return ErrValidation(fmt.Sprintf("%s: title is required, at most %d characters", r.ID, EdgeWAFEmergencyTitleMaxBytes))
 		}
-		if strings.TrimSpace(r.Reference) == "" || len(r.Reference) > 500 {
-			return ErrValidation(r.ID + ": reference (CVE or advisory) is required, at most 500 characters")
+		if strings.TrimSpace(r.Reference) == "" || len(r.Reference) > EdgeWAFEmergencyReferenceMaxBytes {
+			return ErrValidation(fmt.Sprintf("%s: reference (CVE or advisory) is required, at most %d characters", r.ID, EdgeWAFEmergencyReferenceMaxBytes))
 		}
 		if strings.TrimSpace(r.Rule) == "" {
 			return ErrValidation(r.ID + ": rule is required")
 		}
 		if len(r.Rule) > EdgeWAFEmergencyRuleBytes {
 			return ErrValidation(fmt.Sprintf("%s: rule is %d bytes, at most %d", r.ID, len(r.Rule), EdgeWAFEmergencyRuleBytes))
+		}
+		if _, err := EdgeWAFEmergencyRuleFrame(r); err != nil {
+			return ErrValidation(fmt.Sprintf("%s: %v", r.ID, err))
 		}
 	}
 	return nil

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type fakeWAFEmergency struct {
@@ -93,6 +94,26 @@ func TestApplyWAFEmergency(t *testing.T) {
 				t.Errorf("event = %+v", ev)
 			}
 		})
+	}
+}
+
+// A skipped check is counted by reason, so operators can tell an app's spent
+// budget from a node short of check slots.
+func TestApplyWAFEmergencyCountsSkipReason(t *testing.T) {
+	for _, reason := range []string{WAFInlineSkipBudget, WAFInlineSkipBusy, WAFInlineSkipAccountShare} {
+		m := NewMetrics()
+		checker := &fakeWAFEmergency{active: true, result: WAFEmergencyResult{Outcome: WAFInlineSkipped, SkipReason: reason}}
+		h := (&Handler{metrics: m}).WithWAFEmergencyChecker(checker)
+		r := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil)
+		if h.applyWAFEmergency(httptest.NewRecorder(), r, App{ID: "app-1"}, &wafInlineBody{}) {
+			t.Fatalf("%s: skipped check refused the request", reason)
+		}
+		if got := testutil.ToFloat64(m.wafEmergencySkips.WithLabelValues("app-1", reason)); got != 1 {
+			t.Errorf("%s: skips = %v, want 1", reason, got)
+		}
+		if got := testutil.ToFloat64(m.wafEmergencyChecks.WithLabelValues(WAFInlineSkipped)); got != 1 {
+			t.Errorf("%s: skipped checks = %v, want 1", reason, got)
+		}
 	}
 }
 

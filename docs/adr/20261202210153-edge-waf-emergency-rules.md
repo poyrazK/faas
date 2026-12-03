@@ -58,8 +58,13 @@ as quickly.
    recorded, like other runtime config.
 
 4. **Validated before it reaches traffic, applied all or nothing.**
-   `gregalectl` compiles the whole set with `pkg/edgewaf` before it writes
-   (apid does not link Coraza). Each gatewayd compiles the set again when
+   `gregalectl` compiles the whole set with `pkg/edgewaf` before it writes.
+   apid does not link Coraza, but it parses each rule's frame
+   (`api.EdgeWAFEmergencyRuleFrame`) and refuses a value outside it, so a
+   rule written another way (`gregalectl config set`) cannot store a
+   disruptive action, a wrong id or a response phase; only a rule whose
+   SecLang does not compile, such as a bad regular expression, gets past
+   apid and is refused by the gateways. Each gatewayd compiles the set again when
    it applies the new version. A set that fails to compile is not applied:
    the gateway keeps the previous set and reports a failed receipt, so a
    bad edit never leaves part of a set running or a node without rules.
@@ -67,10 +72,12 @@ as quickly.
 
 5. **One small engine per gateway, in the request path.** gatewayd keeps
    one compiled emergency engine, shared by every app, and checks each
-   request against it before the app's own edge rules. It shares the
-   in-path check's slots and per-app time budget (ADR-831 amendment 21);
-   a check skipped over budget lets the request through and is counted,
-   as for `kind=waf` block. The latency gate is measured before rollout:
+   request against it before the app's own edge rules. Emergency checks
+   have check slots and a per-app time budget of their own
+   (`EdgeWAFEmergencyMsPerAppPerSecond`), apart from the `kind=waf` ones
+   (ADR-831 amendment 21), so an active emergency rule never makes an
+   app's own block rule skip more often; a check skipped over budget lets
+   the request through and is counted by reason, as for `kind=waf` block. The latency gate is measured before rollout:
    with the full 50-rule set, the added p95 must stay under 0.3 ms at 500
    req/s on the reference test box. With no rule in observe or block the
    check is skipped entirely. A body is read (the same in-path prefix
@@ -78,6 +85,7 @@ as quickly.
    phase 2. `FAAS_EDGE_WAF_INLINE_DISABLED=1` turns emergency checks off
    with the other in-path checks. Signals:
    `gateway_waf_emergency_checks_total{outcome}`,
+   `gateway_waf_emergency_skips_total{app,reason}`,
    `gateway_waf_emergency_matches_total{app,rule,action}` and
    `gateway_waf_emergency_check_seconds`.
 

@@ -45,7 +45,7 @@ func (s *Service) ExcludeEdgeWAFEmergencyRule(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, api.ErrEdgeWAFEmergencyExclusionLimit(observed))
 		return
 	case err != nil:
-		api.WriteProblem(w, api.ErrCapacity("could not save the exclusion"))
+		s.writeWAFEmergencyStoreError(w, app, ruleID, "exclude", err)
 		return
 	}
 	if added {
@@ -62,7 +62,7 @@ func (s *Service) IncludeEdgeWAFEmergencyRule(w http.ResponseWriter, r *http.Req
 	}
 	removed, err := store.RemoveAppWAFEmergencyExclusion(r.Context(), app.ID, ruleID)
 	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not remove the exclusion"))
+		s.writeWAFEmergencyStoreError(w, app, ruleID, "include", err)
 		return
 	}
 	if removed {
@@ -111,4 +111,15 @@ func (s *Service) wafEmergencyRules() api.EdgeWAFEmergencyRuleSet {
 		return api.EdgeWAFEmergencyRuleSet{}
 	}
 	return s.EmergencyRules()
+}
+
+// writeWAFEmergencyStoreError answers a failed exclusion write: 404 when the
+// app went away meanwhile, otherwise a logged 503.
+func (s *Service) writeWAFEmergencyStoreError(w http.ResponseWriter, app state.App, ruleID, op string, err error) {
+	if errors.Is(err, state.ErrNotFound) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found", "the app was deleted"))
+		return
+	}
+	s.Host.Logger().Error("edge waf emergency: "+op+" rule", "app_id", app.ID, "rule", ruleID, "err", err)
+	api.WriteProblem(w, api.ErrCapacity("could not save the WAF emergency rule exclusion"))
 }

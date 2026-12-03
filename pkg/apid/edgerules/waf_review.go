@@ -61,7 +61,34 @@ func ReviewWAFDetections(ctx context.Context, store state.EdgeRuleEventStore, qu
 	if err != nil {
 		return api.EdgeWAFReviewResponse{}, err
 	}
+	rules, err = withEmergencyExclusions(ctx, store, query.AppID, rules)
+	if err != nil {
+		return api.EdgeWAFReviewResponse{}, err
+	}
 	return WAFReview(query.Since, events, rules, truncated), nil
+}
+
+// withEmergencyExclusions adds, for each WAF emergency rule the app
+// excludes (ADR-20261202210153 decision 6), a stand-in rule under the
+// emergency rule's UUID that excludes its SecLang id, so the review names
+// the group and marks it excluded like a CRS exclusion.
+func withEmergencyExclusions(ctx context.Context, store state.EdgeRuleEventStore, appID string, rules []state.EdgeRule) ([]state.EdgeRule, error) {
+	es, ok := store.(state.WAFEmergencyExclusionStore)
+	if !ok || appID == "" {
+		return rules, nil
+	}
+	excl, err := es.ListAppWAFEmergencyExclusions(ctx, appID)
+	if err != nil {
+		return nil, fmt.Errorf("edgerules: read waf emergency exclusions: %w", err)
+	}
+	out := slices.Clip(rules)
+	for _, x := range excl {
+		out = append(out, state.EdgeRule{
+			ID: api.EdgeWAFEmergencyRuleUUID(x.RuleID), Name: api.EdgeWAFEmergencyRuleLabel(x.RuleID), Kind: state.EdgeRuleKindWAF,
+			Action: state.EdgeRuleAction{WAF: &state.EdgeRuleWAFAction{ExcludeRuleIDs: []int{api.EdgeWAFEmergencyRule{ID: x.RuleID}.SecLangID()}}},
+		})
+	}
+	return out, nil
 }
 
 // WAFReviewQuery validates the review's query string (rule, since) against
@@ -322,6 +349,9 @@ func (a *wafReviewAcc) finish() api.EdgeWAFReviewGroup {
 // excluding a signature an attacker is hitting (ADR-831 amendment 21). A
 // spread group stays for review, and its reason says it is spread.
 func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
+	if id, ok := api.EdgeWAFEmergencyRuleIDForUUID(g.RuleID); ok {
+		return assessWAFEmergencyGroup(g, id)
+	}
 	switch {
 	case g.Excluded:
 		return api.EdgeWAFReviewExcluded, fmt.Sprintf("the rule excludes CRS %d now; these detections came before the exclusion", g.CRSRuleID)
@@ -342,6 +372,25 @@ func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
 			"open the example requests, then exclude it with %s if they are legitimate", g.Clients, excludeCommand(g))
 	}
 	return api.EdgeWAFReviewUndecided, "too few clients to tell; open the example requests"
+}
+
+// assessWAFEmergencyGroup labels a group of WAF emergency rule matches
+// (ADR-20261202210153). The rule is not the app's and its "CRS rule" is the
+// emergency rule's SecLang id, so the way out is excluding the emergency
+// rule for the app, never a CRS exclusion. An emergency rule targets one
+// published exploit, so the review never calls its matches a likely false
+// positive.
+func assessWAFEmergencyGroup(g api.EdgeWAFReviewGroup, id string) (string, string) {
+	switch {
+	case g.Excluded:
+		return api.EdgeWAFReviewExcluded, fmt.Sprintf("this app excludes %s now; these matches came before the exclusion", api.EdgeWAFEmergencyRuleLabel(id))
+	case g.ScannerPercent >= 50:
+		return api.EdgeWAFReviewLikelyAttack, fmt.Sprintf("%d%% of these matches came from clients flagged on %d or more paths, as scanners are",
+			g.ScannerPercent, api.EdgeWAFReviewScannerPaths)
+	}
+	return api.EdgeWAFReviewUndecided, fmt.Sprintf("%s targets a published exploit, so its matches are usually attacks; "+
+		"open the example requests, then turn it off for this app with `gregale edge rule emergency disable %s --app <app>` if they are legitimate",
+		api.EdgeWAFEmergencyRuleLabel(id), id)
 }
 
 // excludeCommand is the CLI command that excludes g's CRS rule: the review
