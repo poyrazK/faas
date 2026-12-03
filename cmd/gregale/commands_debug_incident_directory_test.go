@@ -536,11 +536,13 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	replaced.Store(true)
 	multipleReplacements.Store(true)
 	out.Reset()
-	code = Run(latestArgs)
+	saveLatestArgs := append(slices.Clone(latestArgs), "--save-on-failure")
+	code = Run(saveLatestArgs)
 	var stopped debugVerificationReport
 	if err := json.Unmarshal(out.Bytes(), &stopped); err != nil || code != 2 || stopped.Reason != "saved_rollout_not_serving" ||
 		stopped.RolloutReplacement == nil || stopped.RolloutReplacement.PreviousDeploymentID != rolloutID ||
-		!slices.Equal(stopped.RolloutReplacement.CandidateDeploymentIDs, []string{replacementID, otherID}) {
+		!slices.Equal(stopped.RolloutReplacement.CandidateDeploymentIDs, []string{replacementID, otherID}) ||
+		!strings.HasSuffix(stopped.NextCommand, ` --follow-replacement "$DEPLOYMENT_ID" --save-on-failure`) {
 		t.Fatalf("verification lost its replacement candidates: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	out.Reset()
@@ -553,9 +555,10 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	}
 	checksBefore = reads.Load()
 	out.Reset()
-	code = Run(continueArgs)
+	code = Run(append(slices.Clone(continueArgs), "--save-on-failure"))
 	var manual debugIncidentContinuation
-	if err := json.Unmarshal(out.Bytes(), &manual); err != nil || code != 0 || manual.ActionTaken != "none" || reads.Load() != checksBefore {
+	if err := json.Unmarshal(out.Bytes(), &manual); err != nil || code != 0 || manual.ActionTaken != "none" || reads.Load() != checksBefore ||
+		manual.Next.Kind != "choose_replacement" || !strings.HasSuffix(manual.Next.Command, ` --follow-replacement "$DEPLOYMENT_ID" --save-on-failure`) {
 		t.Fatalf("continue selected a replacement without an explicit ID: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	out.Reset()
@@ -568,11 +571,11 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	}
 	multipleReplacements.Store(false)
 	out.Reset()
-	code = Run(latestArgs)
+	code = Run(saveLatestArgs)
 	stopped = debugVerificationReport{}
 	if err := json.Unmarshal(out.Bytes(), &stopped); err != nil || code != 2 || stopped.RolloutReplacement == nil ||
 		!slices.Equal(stopped.RolloutReplacement.CandidateDeploymentIDs, []string{replacementID}) ||
-		!strings.HasSuffix(stopped.NextCommand, " --follow-replacement "+replacementID) {
+		!strings.HasSuffix(stopped.NextCommand, " --follow-replacement "+replacementID+" --save-on-failure") {
 		t.Fatalf("verification did not recommend the exact replacement: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	checksBefore = reads.Load()

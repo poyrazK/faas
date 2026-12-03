@@ -52,6 +52,10 @@ func assessRequests(out *api.AppHealthResponse, e Evidence) {
 		return
 	}
 	if e.Metrics.Source != appmetrics.SourcePrometheus {
+		if e.Metrics.Reason == "serving_period_unconfirmed" {
+			requestCheck(out, Unknown, e.Metrics.Reason, "Refresh app health to confirm the request window still matches the serving releases and traffic weights.", "deployments")
+			return
+		}
 		reason, detail := "request_evidence_unavailable", "Scoped request telemetry could not be read. Zero values are not treated as successful requests."
 		switch e.Metrics.Reason {
 		case "request_scope_unavailable":

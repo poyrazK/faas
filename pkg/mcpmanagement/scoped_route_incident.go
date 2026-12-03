@@ -36,6 +36,7 @@ type TopRouteSignalCheck struct {
 
 const routeServingReleasesChanged = "serving_releases_changed"
 const routeServingReleasesChangedSummary = "The serving releases changed during capture. Retry with a fresh route discovery window."
+const routeHealthTemporarilyUnavailable = "scoped_health_temporarily_unavailable"
 
 func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedIncidentBundle, args appArgs, automatic bool) bool {
 	out.Status, out.Evidence.Status = "partial", "unavailable"
@@ -47,7 +48,12 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 	if m.requestReadAllowed(out.App, out.AppID) {
 		health = m.readScopedIncidentHealth(ctx, out, args.Environment)
 		until = api.DebugRouteClientWindowEnd(time.Now())
-		report = m.discoverDebugRoutesAt(ctx, args, health, until)
+		if automatic && out.Health.retryable {
+			report = DebugRouteFindings{Status: "insufficient_evidence", Reason: routeHealthTemporarilyUnavailable,
+				Summary: "Current scoped health is temporarily unavailable. Retry with a fresh health assessment.", WindowEnd: &until}
+		} else {
+			report = m.discoverDebugRoutesAt(ctx, args, health, until)
+		}
 	}
 	if !automatic {
 		return m.captureTopErrorFinding(ctx, out, args.Environment, report)
@@ -55,7 +61,7 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 
 	errorCheck := TopRouteSignalCheck{Signal: "errors", Status: report.Status, Reason: cmp.Or(report.Reason, report.Status), Summary: report.Summary}
 	if report.Status == "failing_routes" || report.Reason == "serving_period_unconfirmed" || report.Reason == routeServingReleasesChanged ||
-		report.Reason == "route_access_denied" || report.Reason == "scoped_health_unavailable" {
+		report.Reason == "route_access_denied" || report.Reason == "scoped_health_unavailable" || report.Reason == routeHealthTemporarilyUnavailable {
 		requestRead := m.captureTopErrorFinding(ctx, out, args.Environment, report)
 		selection := out.RouteSelection
 		selection.RequestedSignal = "auto"

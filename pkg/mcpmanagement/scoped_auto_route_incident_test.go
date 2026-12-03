@@ -21,6 +21,8 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 	}{
 		{"confirmed errors take priority", "failing", "", "errors", "selected", "highest_observed_5xx", 1, 1, 0},
 		{"discovery waits for routing", "split_pending", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
+		{"temporary health outage is retryable", "health_unavailable", "", "", "insufficient_evidence", "scoped_health_temporarily_unavailable", 1, 0, 0},
+		{"health access denied is terminal", "health_denied", "", "", "insufficient_evidence", "scoped_health_unavailable", 1, 0, 0},
 		{"serving releases change before error discovery", "new_releases_at_discovery", "", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 0},
 		{"routing changes before exact capture", "split_at_capture", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
 		{"serving releases change before exact capture", "new_releases_at_capture", "", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 0},
@@ -50,6 +52,14 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 					_ = enc.Encode(api.ProjectEnvironmentResponse{ID: health.EnvironmentID, ProjectID: health.ProjectID, Slug: health.Scope})
 				case "/v1/apps/" + app + "/health":
 					healthReads.Add(1)
+					switch tc.errors {
+					case "health_unavailable":
+						http.Error(w, "health temporarily unavailable", http.StatusServiceUnavailable)
+						return
+					case "health_denied":
+						http.Error(w, "health access denied", http.StatusForbidden)
+						return
+					}
 					_ = enc.Encode(health)
 				case "/v1/apps/" + app + "/debug/requests/route-discovery":
 					q := r.URL.Query()
@@ -164,6 +174,10 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 				t.Fatalf("incomplete evidence lost a signal outcome: %s", raw)
 			}
 			switch tc.reason {
+			case "scoped_health_temporarily_unavailable":
+				if selection.Checks[0].Reason != tc.reason || selection.WindowEnd == nil || selection.Finding != nil {
+					t.Fatalf("capture did not preserve a window for retrying scoped health: %s", raw)
+				}
 			case "serving_period_unconfirmed", "serving_releases_changed", "route_scope_unconfirmed":
 				check := selection.Checks[len(selection.Checks)-1]
 				if check.Reason != tc.reason || check.Status != "insufficient_evidence" ||

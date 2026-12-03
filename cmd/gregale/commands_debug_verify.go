@@ -328,6 +328,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		next := func(savedPath string) string {
 			if dir != nil {
 				if replacement := debugIncidentReplacementAction(dir.path, report.Reason, report.replacement(), wait); replacement.Command != "" {
+					preserveDebugVerificationEvidenceOption(&replacement, input.saveOnFailure)
 					return replacement.Command
 				}
 			}

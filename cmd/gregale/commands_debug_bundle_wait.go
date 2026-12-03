@@ -111,7 +111,8 @@ func debugAutoCaptureWaitReason(selection *mcpmanagement.TopRouteSelection) stri
 		case "route_access_denied", "route_scope_unconfirmed":
 			return ""
 		case "post_rollout_window_pending", "no_observed_routes", "route_samples_insufficient", "latency_samples_insufficient",
-			"route_telemetry_incomplete", "route_attribution_incomplete", "split_traffic", "serving_period_unconfirmed", "serving_releases_changed":
+			"route_telemetry_incomplete", "route_attribution_incomplete", "split_traffic", "serving_period_unconfirmed", "serving_releases_changed",
+			"scoped_health_temporarily_unavailable":
 			if pending == "" {
 				pending = check.Reason
 			}

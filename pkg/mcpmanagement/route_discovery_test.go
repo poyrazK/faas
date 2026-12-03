@@ -21,7 +21,7 @@ func TestHealthRouteDiscovery(t *testing.T) {
 		{mode: "sparse", status: "insufficient_evidence", reason: "route_samples_insufficient", findings: 1},
 		{mode: "coverage gap", status: "insufficient_evidence", reason: "route_telemetry_incomplete"},
 		{mode: "other environment", status: "insufficient_evidence", reason: "route_scope_unconfirmed"},
-		{mode: "another serving set", status: "insufficient_evidence", reason: "route_scope_unconfirmed"},
+		{mode: "another serving set", status: "insufficient_evidence", reason: "serving_releases_changed"},
 		{mode: "permission denied", status: "insufficient_evidence", reason: "route_access_denied"},
 		{mode: "quiet", status: "insufficient_evidence", reason: "no_observed_routes"},
 		{mode: "none failing", status: "no_failing_routes"},
@@ -106,6 +106,9 @@ func TestHealthRouteDiscovery(t *testing.T) {
 			}
 			if (tc.mode == "permission denied") != (routeReads.Load() == 0) {
 				t.Fatalf("unexpected number of native route reads: %d", routeReads.Load())
+			}
+			if tc.mode == "another serving set" && routes.WindowEnd == nil {
+				t.Fatalf("missing the window of the changed serving set: %s", out["routes"])
 			}
 			if strings.Contains(string(out["routes"]), "fixture-secret") {
 				t.Fatalf("route result leaked a credential-like label: %s", out["routes"])

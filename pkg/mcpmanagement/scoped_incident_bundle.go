@@ -464,6 +464,7 @@ func (m *management) readScopedIncidentSection(ctx context.Context, source strin
 	out.ReadFinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if err != nil {
 		out.Result, out.Error = nil, m.diagnosticReadError(err)
+		out.retryable = api.TransientReadError(err)
 	} else {
 		out.Status = "ok"
 	}
