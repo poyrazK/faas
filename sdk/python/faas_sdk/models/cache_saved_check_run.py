@@ -19,9 +19,12 @@ T = TypeVar("T", bound="CacheSavedCheckRun")
 
 @_attrs_define
 class CacheSavedCheckRun:
+    """The result of one inspection of a saved URL, including its expected version."""
+
     checked_at: datetime.datetime
     """When the inspection started."""
     result: CacheInspectResult | Unset = UNSET
+    """Cache state and metadata from a gateway’s anonymous GET variant."""
     needs_update: bool | Unset = UNSET
     """The saved hostname or rule is no longer valid."""
     detail: str | Unset = UNSET

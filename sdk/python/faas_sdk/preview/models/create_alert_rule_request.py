@@ -76,8 +76,8 @@ class CreateAlertRuleRequest:
     """Event subscription id in the create alert rule request: immutable subscription selector. Required only for
     event consumer metrics; webhook action and windows up to 24h are required."""
     edge_rule_id: UUID | Unset = UNSET
-    """Edge rule selector. Required for cache_refresh_wakes and must reference a cache rule on the app. Edge-rule
-    hit metrics may omit it to count all app rules."""
+    """For cache refresh wake alerts, choose a cache rule on this app. Omit the selector on an edge-rule hit alert
+    to cover all rules on the app."""
     post_deploy_rollback_window_seconds: int | Unset = UNSET
     """Enable completed-release rollback for this many seconds after cutover; 0 disables it. Requires
     action=rollback. Only deployment-specific error_rate_pct or boot_failures breaches with gt or gte comparisons

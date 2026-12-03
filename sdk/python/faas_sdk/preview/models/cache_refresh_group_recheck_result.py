@@ -17,6 +17,8 @@ T = TypeVar("T", bound="CacheRefreshGroupRecheckResult")
 
 @_attrs_define
 class CacheRefreshGroupRecheckResult:
+    """Cache observations for every route on a grouped refresh receipt."""
+
     receipt_id: UUID
     host: str
     expected_content_version: str

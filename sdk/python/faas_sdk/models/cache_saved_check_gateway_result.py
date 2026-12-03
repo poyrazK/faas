@@ -16,11 +16,14 @@ T = TypeVar("T", bound="CacheSavedCheckGatewayResult")
 
 @_attrs_define
 class CacheSavedCheckGatewayResult:
+    """The response from one gateway or its unavailable status."""
+
     checked_at: datetime.datetime
     """When Gregale recorded this gateway observation."""
     responded: bool
     """Whether the gateway returned a valid inspection response."""
     result: CacheInspectResult
+    """Cache state and metadata from a gateway’s anonymous GET variant."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -11,6 +11,8 @@ T = TypeVar("T", bound="CacheRefreshRecheckRequest")
 
 @_attrs_define
 class CacheRefreshRecheckRequest:
+    """Selection of a single route to inspect from a confirmed refresh receipt."""
+
     path: str
     """One exact route recorded in the receipt."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

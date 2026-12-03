@@ -19,11 +19,15 @@ T = TypeVar("T", bound="CacheSavedCheck")
 
 @_attrs_define
 class CacheSavedCheck:
+    """A saved cache inspection and its most recent recorded observation."""
+
     id: UUID
     rule_id: str
     """The app's cache rule selected when the check was saved."""
     inspection: CacheInspectRequest
+    """The public URL to inspect without contacting the application."""
     last_run: CacheSavedCheckRun | Unset = UNSET
+    """The result of one inspection of a saved URL, including its expected version."""
     expected_content_version: str | Unset = UNSET
     """The version to verify in future runs, when configured."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

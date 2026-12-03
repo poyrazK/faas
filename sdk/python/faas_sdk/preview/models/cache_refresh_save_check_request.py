@@ -17,9 +17,12 @@ T = TypeVar("T", bound="CacheRefreshSaveCheckRequest")
 
 @_attrs_define
 class CacheRefreshSaveCheckRequest:
+    """Selection and optional version confirmation for saving a published route."""
+
     path: str
-    """One exact route recorded in the receipt."""
+    """The exact path from the receipt to store as a saved check."""
     confirm_update: CacheSavedCheckVersionConfirmation | Unset = UNSET
+    """Identifies the saved check and expected version the caller reviewed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

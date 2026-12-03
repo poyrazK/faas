@@ -16,6 +16,8 @@ T = TypeVar("T", bound="CacheInspectResult")
 
 @_attrs_define
 class CacheInspectResult:
+    """Cache state and metadata from a gateway’s anonymous GET variant."""
+
     state: CacheInspectResultState
     tier: CacheInspectResultTier | Unset = UNSET
     """The tier with the entry or the last tier checked."""

@@ -17,11 +17,13 @@ T = TypeVar("T", bound="CacheRefreshRecheckResult")
 
 @_attrs_define
 class CacheRefreshRecheckResult:
+    """Gateway observations for a single route on a refresh receipt."""
+
     receipt_id: UUID
     host: str
     path: str
     expected_content_version: str
-    """The version the receipt verified."""
+    """The expected version for this single-route inspection."""
     checked_at: datetime.datetime
     gateways: list[CacheSavedCheckGatewayResult]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

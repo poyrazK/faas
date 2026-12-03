@@ -15,9 +15,12 @@ T = TypeVar("T", bound="CacheSavedCheckRequest")
 
 @_attrs_define
 class CacheSavedCheckRequest:
+    """An active cache rule and concrete URL to save for later inspection."""
+
     rule_id: str
     """The app's active cache rule for this URL."""
     inspection: CacheInspectRequest
+    """The public URL to inspect without contacting the application."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

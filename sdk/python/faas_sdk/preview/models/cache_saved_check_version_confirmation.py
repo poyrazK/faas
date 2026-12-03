@@ -12,6 +12,8 @@ T = TypeVar("T", bound="CacheSavedCheckVersionConfirmation")
 
 @_attrs_define
 class CacheSavedCheckVersionConfirmation:
+    """Identifies the saved check and expected version the caller reviewed."""
+
     check_id: UUID
     expected_content_version: str
     """The expected version shown on the existing check. An empty value represents an unset version."""

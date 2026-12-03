@@ -17,6 +17,8 @@ T = TypeVar("T", bound="CacheRefreshRouteRecheckResult")
 
 @_attrs_define
 class CacheRefreshRouteRecheckResult:
+    """Gateway observations or a validation problem for one route in the group."""
+
     path: str
     gateways: list[CacheSavedCheckGatewayResult] | Unset = UNSET
     detail: str | Unset = UNSET

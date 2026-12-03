@@ -23,8 +23,11 @@ class CacheRefreshImpact:
 
     state: CacheRefreshImpactState
     change: CacheRefreshImpactChange | Unset = UNSET
+    """The recorded change to the cache rule’s refresh mode."""
     before: CacheRefreshImpactWindow | Unset = UNSET
+    """Request and wake counts for one complete comparison window."""
     after: CacheRefreshImpactWindow | Unset = UNSET
+    """Request and wake counts for one complete comparison window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

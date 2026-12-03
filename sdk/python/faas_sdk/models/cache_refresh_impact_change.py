@@ -12,6 +12,8 @@ T = TypeVar("T", bound="CacheRefreshImpactChange")
 
 @_attrs_define
 class CacheRefreshImpactChange:
+    """The recorded change to the cache rule’s refresh mode."""
+
     changed_at: datetime.datetime
     before_only_when_awake: bool
     after_only_when_awake: bool

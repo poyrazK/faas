@@ -121,7 +121,8 @@ def sync_detailed(
         slug (str):
         id (str):
         receipt_id (UUID):
-        body (CacheRefreshRecheckRequest):
+        body (CacheRefreshRecheckRequest): Selection of a single route to inspect from a confirmed
+            refresh receipt.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -162,7 +163,8 @@ def sync(
         slug (str):
         id (str):
         receipt_id (UUID):
-        body (CacheRefreshRecheckRequest):
+        body (CacheRefreshRecheckRequest): Selection of a single route to inspect from a confirmed
+            refresh receipt.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -198,7 +200,8 @@ async def asyncio_detailed(
         slug (str):
         id (str):
         receipt_id (UUID):
-        body (CacheRefreshRecheckRequest):
+        body (CacheRefreshRecheckRequest): Selection of a single route to inspect from a confirmed
+            refresh receipt.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -237,7 +240,8 @@ async def asyncio(
         slug (str):
         id (str):
         receipt_id (UUID):
-        body (CacheRefreshRecheckRequest):
+        body (CacheRefreshRecheckRequest): Selection of a single route to inspect from a confirmed
+            refresh receipt.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

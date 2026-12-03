@@ -13,6 +13,8 @@ T = TypeVar("T", bound="CacheInspectRequest")
 
 @_attrs_define
 class CacheInspectRequest:
+    """The public URL to inspect without contacting the application."""
+
     path: str
     """Exact escaped request path and optional query."""
     host: str | Unset = UNSET

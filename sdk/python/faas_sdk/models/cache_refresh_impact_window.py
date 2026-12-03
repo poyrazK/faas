@@ -12,6 +12,8 @@ T = TypeVar("T", bound="CacheRefreshImpactWindow")
 
 @_attrs_define
 class CacheRefreshImpactWindow:
+    """Request and wake counts for one complete comparison window."""
+
     from_: datetime.datetime
     until: datetime.datetime
     eligible_gets: int

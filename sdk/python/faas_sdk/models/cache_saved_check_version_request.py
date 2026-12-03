@@ -11,6 +11,8 @@ T = TypeVar("T", bound="CacheSavedCheckVersionRequest")
 
 @_attrs_define
 class CacheSavedCheckVersionRequest:
+    """A replacement expected version for an existing cache check."""
+
     expected_content_version: str
     """Case-sensitive X-Content-Version value. Use visible ASCII without commas or spaces. An empty string clears
     the expectation."""

@@ -15,7 +15,10 @@ T = TypeVar("T", bound="CacheRefreshSaveCheckResult")
 
 @_attrs_define
 class CacheRefreshSaveCheckResult:
+    """The saved check and whether updating its expected version requires confirmation."""
+
     check: CacheSavedCheck
+    """A saved cache inspection and its most recent recorded observation."""
     confirmation_required: bool
     """When true, compare and explicitly confirm an update to the returned check."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
