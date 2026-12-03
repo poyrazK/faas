@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -41,11 +42,11 @@ func (s *server) undoAppSecret(w http.ResponseWriter, r *http.Request, acct stat
 		Source: state.ConfigSourceRollback, RestoredRevision: restored},
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Secrets: []state.ConfigGuardSecret{pick.GuardSecret()}}
-	if err := s.restoreOneKindPerKey(r.Context(), app, scope, &restore, variables, secrets, nil); err != nil {
+	if err := envvars.RestoreOneKindPerKey(r.Context(), s.store, app, scope, &restore, variables, secrets, nil); err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
 	}
-	if problem := s.restoreSecretQuota(r.Context(), acct, app, restore, secrets); problem != nil {
+	if problem := envvars.RestoreSecretQuota(r.Context(), s.store, acct, app, restore, secrets); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -65,28 +66,7 @@ func (s *server) secretUndoTarget(r *http.Request, store state.ConfigRevisionSto
 	if !ok {
 		return nil, 0, api.ErrCapacity("secret history is unavailable")
 	}
-	list, err := versions.ListAppSecretVersions(r.Context(), acct.ID, app.ID, scope, key)
-	if err != nil {
-		return nil, 0, api.ErrCapacity("could not read retained secret versions")
-	}
-	revisions, err := store.ListConfigRevisions(r.Context(), app.ID, scope, api.ConfigRevisionsRetained)
-	if err != nil {
-		return nil, 0, api.ErrCapacity("could not read config history")
-	}
-	// Newest first: the first differing value that a retained revision
-	// recorded wins, so an older value still restores when the newest one's
-	// revision has aged out of the window.
-	for i := range list {
-		if list[i].ValueHash == "" || list[i].ValueHash == current {
-			continue
-		}
-		for _, rev := range revisions {
-			if rev.Secrets[key].ValueHash == list[i].ValueHash {
-				return &list[i], rev.Revision, nil
-			}
-		}
-	}
-	return nil, 0, api.ErrSecretVersionNotRetained(key)
+	return envvars.UndoTarget(r.Context(), versions, store, acct.ID, app.ID, scope, key, current)
 }
 
 // purgeSecretHistory serves DELETE …/secrets/{key}?purge_history=true after a

@@ -61,4 +61,12 @@ func TestDesktopActionFrames(t *testing.T) {
 	if d.GetHasPoint() || d.GetAmount() != 4 || int(d.GetSettleMs()) != api.SandboxDesktopSettleDefaultMS {
 		t.Fatalf("scroll frame = %+v", d)
 	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_element", Args: agentstore.SandboxActionArgs{Ref: 7, ElementAction: "set_text", Text: "x"}})
+	if d.GetRef() != 7 || d.GetElementAction() != "set_text" {
+		t.Fatalf("element frame = %+v", d)
+	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_tree", Args: agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}})
+	if d.GetScope() != "all" || d.GetApp() != "chromium" {
+		t.Fatalf("tree frame = %+v", d)
+	}
 }

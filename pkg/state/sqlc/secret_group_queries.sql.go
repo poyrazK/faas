@@ -34,6 +34,37 @@ func (q *Queries) CompareAndSwapSecretGroupEnvelope(ctx context.Context, db DBTX
 	return result.RowsAffected(), nil
 }
 
+const copyProjectEnvironmentSecretGroupLinks = `-- name: CopyProjectEnvironmentSecretGroupLinks :execrows
+INSERT INTO secret_group_links (group_id, account_id, target_kind, project_id, environment_slug)
+SELECT l.group_id, l.account_id, 'environment', l.project_id, $1::text
+FROM secret_group_links l
+WHERE l.account_id = $2::uuid AND l.target_kind = 'environment'
+  AND l.project_id = $3::uuid AND l.environment_slug = $4::text
+ON CONFLICT DO NOTHING
+`
+
+type CopyProjectEnvironmentSecretGroupLinksParams struct {
+	TargetSlug string
+	AccountID  pgtype.UUID
+	ProjectID  pgtype.UUID
+	SourceSlug string
+}
+
+// A clone without a checkpoint links the stage to its source's groups, as it
+// copies the source's shared secrets.
+func (q *Queries) CopyProjectEnvironmentSecretGroupLinks(ctx context.Context, db DBTX, arg CopyProjectEnvironmentSecretGroupLinksParams) (int64, error) {
+	result, err := db.Exec(ctx, copyProjectEnvironmentSecretGroupLinks,
+		arg.TargetSlug,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.SourceSlug,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countSecretGroupLinks = `-- name: CountSecretGroupLinks :one
 SELECT count(*)::bigint FROM secret_group_links l
 LEFT JOIN apps a ON a.id = l.app_id
@@ -187,6 +218,36 @@ func (q *Queries) GetSecretGroup(ctx context.Context, db DBTX, arg GetSecretGrou
 		&i.KeyCount,
 	)
 	return i, err
+}
+
+const insertProjectEnvironmentCloneSecretGroupLink = `-- name: InsertProjectEnvironmentCloneSecretGroupLink :execrows
+INSERT INTO secret_group_links (group_id, account_id, target_kind, project_id, environment_slug)
+SELECT g.id, g.account_id, 'environment', $1::uuid, $2::text
+FROM secret_groups g
+WHERE g.id = $3::uuid AND g.account_id = $4::uuid
+ON CONFLICT DO NOTHING
+`
+
+type InsertProjectEnvironmentCloneSecretGroupLinkParams struct {
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+	GroupID         pgtype.UUID
+	AccountID       pgtype.UUID
+}
+
+// Links a clone's target environment to one captured group, if the group
+// still exists in the account.
+func (q *Queries) InsertProjectEnvironmentCloneSecretGroupLink(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSecretGroupLinkParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneSecretGroupLink,
+		arg.ProjectID,
+		arg.EnvironmentSlug,
+		arg.GroupID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertSecretGroup = `-- name: InsertSecretGroup :one
@@ -577,6 +638,41 @@ func (q *Queries) PurgeSecretGroupValueVersions(ctx context.Context, db DBTX, ar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const readProjectEnvironmentCloneSecretGroupLinks = `-- name: ReadProjectEnvironmentCloneSecretGroupLinks :many
+SELECT l.group_id FROM secret_group_links l
+WHERE l.account_id = $1::uuid AND l.target_kind = 'environment'
+  AND l.project_id = $2::uuid AND l.environment_slug = $3::text
+ORDER BY l.group_id
+`
+
+type ReadProjectEnvironmentCloneSecretGroupLinksParams struct {
+	AccountID       pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+}
+
+// An environment clone links the stage to the groups linked to its source
+// (ADR-20261130214124 amendment 1).
+func (q *Queries) ReadProjectEnvironmentCloneSecretGroupLinks(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneSecretGroupLinksParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneSecretGroupLinks, arg.AccountID, arg.ProjectID, arg.EnvironmentSlug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var group_id pgtype.UUID
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const secretGroupAppTarget = `-- name: SecretGroupAppTarget :one

@@ -142,9 +142,9 @@ func DefaultGitHubDeployPolicy(projectID, accountID string) GitHubDeployPolicy {
 // requests previewed as environment branches of production. It is kept on
 // the project (projects.default_preview_mode), not in a policy row, whose
 // insert would bump every service-binding app's revision in the account. A
-// project made before reads app: a branch preview runs the pull request
-// with production's secrets, which app previews never get, so only a new
-// project starts on it. Where the platform or account has no environment
+// project made before reads app: it was set up when a branch preview ran the
+// pull request with production's secrets (before amendment 2026-12-03b), so
+// only a new project starts on it. Where the platform or account has no environment
 // branches, apid answers githubd with no branch and no reason and the pull
 // request gets an app preview.
 const NewProjectPreviewMode = PreviewModeBranch
