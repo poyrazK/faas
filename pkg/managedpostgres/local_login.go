@@ -300,3 +300,15 @@ func (s *LocalLoginService) revokeAtProvider(ctx context.Context, login LocalLog
 	}
 	return nil
 }
+
+// LocalLogins builds the local-login service on this binding service's
+// registry and stores, whose binding store also keeps local logins.
+func (s *BindingService) LocalLogins(log *slog.Logger) (*LocalLoginService, error) {
+	logins, ok := s.bindings.(LocalLoginStore)
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	return NewLocalLoginService(s.registry, s.databases, logins, LocalLoginServiceOptions{
+		ProviderTimeout: s.providerTimeout, NewID: s.newID, Log: log,
+	})
+}

@@ -27514,6 +27514,64 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/dev/sessions/{project}/postgres/local-logins:
+    parameters:
+      - name: project
+        in: path
+        required: true
+        description: Local project label of the developer session, as for PUT /v1/dev/sessions/{project}.
+        schema: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', minLength: 3, maxLength: 40 }
+    post:
+      tags: [dev]
+      operationId: issueDevPostgresLocalLogin
+      summary: Issue a local login for the developer session's database.
+      description: Creates a read_write login and a migration login on the session's own developer database, for `gregale dev --local` (ADR-20261203140817). The connection URLs are returned once and never stored. A login expires at the session lease end or after 12 hours, whichever comes first; a session holds at most 4 open logins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DevPostgresLocalLoginRequest' }
+      responses:
+        '201':
+          description: The login's connection URLs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevPostgresLocalLoginResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/dev/sessions/{project}/postgres/local-logins/{id}:
+    parameters:
+      - name: project
+        in: path
+        required: true
+        description: Local project label of the developer session, as for PUT /v1/dev/sessions/{project}.
+        schema: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', minLength: 3, maxLength: 40 }
+      - name: id
+        in: path
+        required: true
+        description: The local login's ID.
+        schema: { type: string, minLength: 1, maxLength: 64 }
+      - name: workspace_id
+        in: query
+        required: true
+        description: Workspace ID of the developer session.
+        schema: { type: string, pattern: '^[a-f0-9]{32}$' }
+    delete:
+      tags: [dev]
+      operationId: revokeDevPostgresLocalLogin
+      summary: Revoke a local login.
+      description: Drops both logins of a local login on the developer database.
+      responses:
+        '204': { description: Revoked. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/dev/sessions/{project}/seed:
     parameters:
       - name: project
@@ -116049,6 +116107,24 @@ components:
         status: { type: string, enum: [completed, failed, in_progress] }
         duration_ms: { type: integer, minimum: 0, maximum: 3600000 }
         reason: { type: string, maxLength: 512 }
+
+    DevPostgresLocalLoginRequest:
+      description: Selects the developer session whose database gets a local login.
+      type: object
+      required: [workspace_id]
+      properties:
+        workspace_id: { type: string, pattern: '^[a-f0-9]{32}$' }
+
+    DevPostgresLocalLoginResponse:
+      description: A local login on a developer database. The URLs are returned once.
+      type: object
+      required: [id, database_id, expires_at, database_url, migration_database_url]
+      properties:
+        id: { type: string }
+        database_id: { type: string }
+        expires_at: { type: string, format: date-time }
+        database_url: { type: string, description: A read_write login, as the session app's DATABASE_URL. }
+        migration_database_url: { type: string, description: A login that can change the schema, as the session app's MIGRATION_DATABASE_URL. }
 
     RecordDevSyncRequest:
       description: Redacted edit-to-live receipt written by the developer CLI.

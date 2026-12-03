@@ -61,8 +61,9 @@ apid for a new S3 credential on the session app and revokes it on exit.
    - A login expires at the earlier of the session's lease end and
      `api.DevPostgresLocalLoginMaxTTL` (12 hours). A session holds at most
      `api.DevPostgresLocalLoginsPerSession` (4) open logins; a fifth request
-     is refused with both numbers and a docs link. Issuing a login renews
-     the session lease, as a sync does.
+     is refused with both numbers and a docs link. Issuing a login does not
+     renew the session lease (a read of the session never does); the
+     login ends with the lease, which `gregale dev --postgres` renews.
    - Passwords and URLs are never stored or logged. The new table
      `managed_postgres_local_logins` keeps the account, database, session
      app, workspace, the provider identity keys, access, actor, `expires_at`

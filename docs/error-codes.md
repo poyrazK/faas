@@ -818,6 +818,18 @@ HTTP 409 Conflict · A database variable is already set in this developer enviro
 
 See [`gregale dev`](gregale-dev.md).
 
+### `dev_postgres_local_login_limit`
+
+HTTP 409 Conflict · Local database login limit reached
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_postgres_not_provisioned`
+
+HTTP 404 Not Found · No developer database
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
 ### `dev_session_tearing_down`
 
 HTTP 409 Conflict · Developer environment is being removed
