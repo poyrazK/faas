@@ -435,6 +435,9 @@ const (
 	// stored key (ADR-20261102203228). It is not in validScopes: no API key
 	// carries it.
 	ScopePreviewsRead = "previews:read"
+	// ScopeLogsWindowRead is issued only to an app-bound OIDC bearer. It
+	// permits one bounded runtime-log query, never tails or other read APIs.
+	ScopeLogsWindowRead = "logs_window:read"
 	// Reserved for synthetic principals backed by platform_tenant_access_tokens.
 	// They are deliberately excluded from validScopes and cannot be minted as
 	// account-wide API-key scopes.

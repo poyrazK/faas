@@ -796,6 +796,11 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 				// A bearer exchanged under a trust policy Gregale created is
 				// bound to one app and confined like a per-app deploy token
 				// (ADR-20261101100000).
+				if slices.Contains(key.Scopes, api.ScopeLogsWindowRead) && (key.AppID == "" || !isOIDCLogWindowRequest(r)) {
+					api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+						"Log window scope is app-bound", "this token may only read its app’s bounded log window"))
+					return
+				}
 				if key.AppID != "" && m.appBoundCredentialRefused(w, r, key, "OIDC token scope is app-bound") {
 					return
 				}
@@ -1852,6 +1857,11 @@ func IsUploadSessionPath(path string) bool {
 	}
 	id, tail, _ := strings.Cut(rest, "/")
 	return id != "" && (tail == "" || tail == "commit")
+}
+
+func isOIDCLogWindowRequest(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.Pattern == "GET /v1/apps/{slug}/logs" &&
+		r.URL.Query().Get("window") == "1"
 }
 
 // appBoundCredentialRefused confines a credential bound to one app (a per-app
