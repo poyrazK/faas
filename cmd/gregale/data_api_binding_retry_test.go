@@ -15,13 +15,19 @@ import (
 
 // A database that is still starting answers its first credential issue with
 // 503 managed_postgres_unavailable; the create is repeated with the same
-// idempotency key until the binding exists, and other errors are not retried.
+// idempotency key until the binding exists. A conflict after that 503 means
+// apid's background retry still holds the binding; other errors, and a
+// conflict on the first attempt, are not retried.
 func TestCreateDataAPIBindingRetriesWhileTheDatabaseStarts(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		failures  int32
-		code      string
-		status    int
+		name     string
+		failures int32
+		code     string
+		status   int
+		// then answers these attempts after the first failure with 409
+		// managed_postgres_conflict, as apid does while the binding waits
+		// for its background retry.
+		then      int32
 		budget    time.Duration
 		wantCalls int32
 		wantErr   bool
@@ -40,7 +46,14 @@ func TestCreateDataAPIBindingRetriesWhileTheDatabaseStarts(t *testing.T) {
 					return
 				}
 				keys <- r.Header.Get("Idempotency-Key")
-				if calls.Add(1) <= tc.failures {
+				n := calls.Add(1)
+				if n > tc.failures && n <= tc.failures+tc.then {
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"type":"about:blank","title":"x","status":409,"code":"managed_postgres_conflict"}`))
+					return
+				}
+				if n <= tc.failures {
 					w.Header().Set("Content-Type", "application/problem+json")
 					w.WriteHeader(tc.status)
 					_, _ = w.Write([]byte(`{"type":"about:blank","title":"x","status":` + strconv.Itoa(tc.status) + `,"code":"` + tc.code + `"}`))
