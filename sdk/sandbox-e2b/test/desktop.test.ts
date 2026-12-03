@@ -98,6 +98,13 @@ test('Desktop.create asks for preset desktop at its resolution', async () => {
   assert.deepEqual(fake.created, { preset: 'desktop', resolution: '1280x800' });
 });
 
+// adr: 20261124075005 amendment 7 — record: true records the desktop.
+test('Desktop.create with record asks for a recording', async () => {
+  const fake = new FakeDesktop();
+  await Desktop.create({ apiKey: 'key-1', apiBase: API, fetch: fake.fetch as typeof fetch, record: true });
+  assert.deepEqual(fake.created, { preset: 'desktop', record: true });
+});
+
 test('actions run gregale-desktop as an argv with DISPLAY', async () => {
   const { fake, d } = await desktop();
   await d.leftClick(10, 20);
