@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -85,10 +86,12 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 		if !near(size, api.SandboxWorkspaceMaxMB[api.PlanPro.PlanIndex()]) {
 			t.Fatalf("pro workspace = %d bytes, want about %d MB", size, api.SandboxWorkspaceMaxMB[api.PlanPro.PlanIndex()])
 		}
-		out, code := userExec(t, m, req.Instance, req.Instance+"-session",
+		out, code, err := tryExec(m, req.Instance, req.Instance+"-session", "user",
 			"dd if=/dev/zero of=/workspace/big bs=1M count=1536 conv=fsync status=none && du -m /workspace/big | cut -f1")
-		if code != 0 || strings.TrimSpace(out) != "1536" {
-			t.Fatalf("writing 1.5 GB: %q exit %d", out, code)
+		if err != nil || code != 0 || strings.TrimSpace(out) != "1536" {
+			diag, _, derr := tryExec(m, req.Instance, req.Instance+"-session", "root",
+				"df -k /workspace /; ls -la /workspace; dmesg | tail -40")
+			t.Fatalf("writing 1.5 GB: %q exit %d err %v\nafter:\n%s (diag err %v)", out, code, err, diag, derr)
 		}
 	})
 
@@ -127,4 +130,25 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 			t.Fatalf("a refused session left %d VMs", m.LiveCount())
 		}
 	})
+}
+
+// tryExec runs script in the session as user and returns an error instead of
+// failing the test, so a failure can still be diagnosed.
+func tryExec(m *Manager, instance, sandboxID, user, script string) (string, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	defer cancel()
+	conn, err := m.DialSandboxSession(ctx, instance, sandboxID)
+	if err != nil {
+		return "", -1, err
+	}
+	defer func() { _ = conn.Close() }()
+	var out strings.Builder
+	var result sandboxproto.ExecResult
+	req := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", script}, RunAs: user,
+		TimeoutMillis: 120_000, MaxOutputBytes: 1 << 20}
+	err = sandboxproto.Do(ctx, conn, req, func(_ uint32, body []byte) error {
+		out.Write(body)
+		return nil
+	}, &result)
+	return out.String(), result.ExitCode, err
 }
