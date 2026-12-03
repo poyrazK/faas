@@ -33,9 +33,14 @@ func (s *server) issueDevPostgresLocalLogin(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	expiresAt := time.Now().UTC().Add(api.DevPostgresLocalLoginMaxTTL)
+	now := time.Now().UTC()
+	expiresAt := now.Add(api.DevPostgresLocalLoginMaxTTL)
 	if app.PreviewExpiresAt != nil && app.PreviewExpiresAt.Before(expiresAt) {
 		expiresAt = app.PreviewExpiresAt.UTC()
+	}
+	if !expiresAt.After(now) {
+		api.WriteProblem(w, api.ErrDevSessionLeaseEnded(app.Slug))
+		return
 	}
 	issued, err := logins.Issue(r.Context(), managedpostgres.IssueLocalLoginRequest{
 		AccountID: acct.ID, DatabaseID: database, AppID: app.ID, WorkspaceID: req.WorkspaceID,
@@ -77,10 +82,7 @@ func (s *server) revokeDevPostgresLocalLogin(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	id := r.PathValue("id")
-	login, err := logins.Revoke(r.Context(), acct.ID, id)
-	if err == nil && login.AppID != app.ID {
-		err = managedpostgres.ErrNotFound
-	}
+	login, err := logins.RevokeSessionLogin(r.Context(), acct.ID, app.ID, id)
 	if errors.Is(err, managedpostgres.ErrNotFound) {
 		s.notFound(w, "no such local database login")
 		return
@@ -138,10 +140,11 @@ func (s *server) devLocalLoginDatabase(w http.ResponseWriter, r *http.Request, a
 }
 
 func writeDevPostgresLocalLoginError(w http.ResponseWriter, app state.App, err error) {
+	var limit managedpostgres.LocalLoginLimitError
 	switch {
-	case errors.Is(err, managedpostgres.ErrQuotaExceeded):
-		api.WriteProblem(w, api.ErrDevPostgresLocalLoginLimit(api.DevPostgresLocalLoginsPerSession))
-	case errors.Is(err, managedpostgres.ErrUnsupported), errors.Is(err, managedpostgres.ErrNotFound):
+	case errors.As(err, &limit):
+		api.WriteProblem(w, api.ErrDevPostgresLocalLoginLimit(limit.Live))
+	case errors.Is(err, managedpostgres.ErrLocalLoginNotDevelopment), errors.Is(err, managedpostgres.ErrNotFound):
 		api.WriteProblem(w, api.ErrDevPostgresNotProvisioned(app.Slug))
 	default:
 		managedPostgresProblem(w, err)
@@ -166,20 +169,28 @@ func (s *server) devPostgresLocalLogins() *managedpostgres.LocalLoginService {
 }
 
 // revokeDevPostgresLocalLogins marks a developer session's local logins for
-// revocation before its database goes; the reaper drops them.
+// revocation before its database goes. Deleting the database drops them at
+// the provider and the reaper closes the rows (a deleted database counts as
+// revoked), so destroying a session makes no provider calls for them.
 func (s *server) revokeDevPostgresLocalLogins(ctx context.Context, app state.App) error {
 	logins := s.devPostgresLocalLogins()
 	if logins == nil {
 		return nil
 	}
-	if err := logins.RevokeForApp(ctx, app.AccountID, app.ID); err != nil {
-		return err
+	return logins.RevokeForApp(ctx, app.AccountID, app.ID)
+}
+
+// extendDevPostgresLocalLogins moves a renewed session's open local logins
+// to its new lease end, at most DevPostgresLocalLoginMaxTTL after each was
+// issued, so renewing the session keeps a running `dev --local` connected.
+func (s *server) extendDevPostgresLocalLogins(ctx context.Context, app state.App) {
+	logins := s.devPostgresLocalLogins()
+	if logins == nil || app.PreviewExpiresAt == nil {
+		return
 	}
-	// The reaper retries whatever this pass cannot drop.
-	if _, err := logins.Reap(ctx, 100); err != nil {
-		s.log.WarnContext(ctx, "managed postgres local logins: reap on session destroy", "app", app.ID, "err", err)
+	if err := logins.ExtendForApp(ctx, app.AccountID, app.ID, *app.PreviewExpiresAt, api.DevPostgresLocalLoginMaxTTL); err != nil {
+		s.log.WarnContext(ctx, "managed postgres local logins: extend on session renewal", "app", app.ID, "err", err)
 	}
-	return nil
 }
 
 // runDevPostgresLocalLoginReaper revokes expired, abandoned and

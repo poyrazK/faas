@@ -72,6 +72,10 @@ func TestDevPostgresLocalLogins(t *testing.T) {
 	if got := e.Do(t, http.MethodDelete, logins+"/"+issued[0].ID+"?workspace_id="+other, nil, nil); got.Code != http.StatusNotFound {
 		t.Fatalf("revoke from another session: %d %s", got.Code, got.Body.String())
 	}
+	// The refused revoke left the login open: the session is still full.
+	if got := e.Do(t, http.MethodPost, logins, api.DevPostgresLocalLoginRequest{WorkspaceID: workspace}, nil); got.Code != http.StatusConflict {
+		t.Fatalf("issue after a refused foreign revoke: %d %s", got.Code, got.Body.String())
+	}
 
 	if got := e.Do(t, http.MethodDelete, logins+"/"+issued[0].ID+"?workspace_id="+workspace, nil, nil); got.Code != http.StatusNoContent {
 		t.Fatalf("revoke: %d %s", got.Code, got.Body.String())

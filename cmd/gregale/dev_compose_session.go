@@ -14,13 +14,14 @@ import (
 )
 
 // devComposeDataOnlyConflicts are the flags that need a deployed session app.
-func devComposeDataOnlyConflicts(debug, watch bool, watchCommand, goCommand, postgresSeed string, once bool) error {
+func devComposeDataOnlyConflicts(debug, watch bool, watchCommand, goCommand, postgresSeed string, once bool, envFile, serviceOverrideFile string) error {
 	for _, c := range []struct {
 		set  bool
 		flag string
 	}{
 		{debug, "--debug"}, {watch || watchCommand != "", "--watch"}, {goCommand != "", "--go-command"},
 		{postgresSeed != "", "--postgres-seed"}, {once, "--once"},
+		{envFile != "", "--env-file (dev.env_file)"}, {serviceOverrideFile != "", "--service-override-file"},
 	} {
 		if c.set {
 			return fmt.Errorf("%s needs a deployed app; in a Compose project gregale dev only keeps the session's database and buckets for gregale dev --local", c.flag)

@@ -1,18 +1,28 @@
 -- ADR-20261203140817: developer-database local logins.
 
--- name: InsertManagedPostgresLocalLogin :execrows
--- Inserts unless the app already holds @max_live live logins. The app row
--- is locked first, so two concurrent issues cannot both pass the count.
-WITH app AS (
-    SELECT id FROM apps WHERE id = @app_id AND account_id = @account_id FOR UPDATE
-)
+-- name: LockAppForManagedPostgresLocalLogin :one
+-- Locks the app row in its own statement, so the count that follows in the
+-- same transaction sees every login a concurrent issue committed.
+SELECT id FROM apps WHERE id = @app_id AND account_id = @account_id FOR UPDATE;
+
+-- name: CountLiveManagedPostgresLocalLogins :one
+SELECT count(*)::int FROM managed_postgres_local_logins
+WHERE account_id = @account_id AND app_id = @app_id
+  AND state <> 'revoked' AND expires_at > @now;
+
+-- name: InsertManagedPostgresLocalLogin :exec
 INSERT INTO managed_postgres_local_logins
     (id, account_id, database_id, app_id, workspace_id, actor_user_id, state, expires_at, retry_at, created_at)
-SELECT @id, @account_id, @database_id, app.id, @workspace_id, sqlc.narg(actor_user_id), 'issuing', @expires_at, @created_at, @created_at
-FROM app
-WHERE (SELECT count(*) FROM managed_postgres_local_logins l
-       WHERE l.account_id = @account_id AND l.app_id = @app_id
-         AND l.state <> 'revoked' AND l.expires_at > @created_at) < @max_live::int;
+VALUES (@id, @account_id, @database_id, @app_id, @workspace_id, sqlc.narg(actor_user_id), 'issuing', @expires_at, @created_at, @created_at);
+
+-- name: ExtendAppManagedPostgresLocalLogins :exec
+-- Moves the expiry of an app's live logins to its renewed lease, never past
+-- each login's own maximum lifetime.
+UPDATE managed_postgres_local_logins
+SET expires_at = LEAST(created_at + make_interval(secs => @max_ttl_seconds::float8), @lease_end::timestamptz)
+WHERE account_id = @account_id AND app_id = @app_id
+  AND state IN ('issuing', 'open') AND expires_at > @now
+  AND LEAST(created_at + make_interval(secs => @max_ttl_seconds::float8), @lease_end::timestamptz) > created_at;
 
 -- name: OpenManagedPostgresLocalLogin :execrows
 UPDATE managed_postgres_local_logins SET state = 'open'

@@ -163,28 +163,50 @@ func (r *devLocalRemote) attachPostgresLocalLogin(ctx context.Context, client *a
 		r.note("Postgres %s: not connected (%v)", pg.Name, errors.Join(err, migrationErr))
 		return true
 	}
-	relayLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	pgCtx, stop := context.WithCancel(ctx)
+	var listeners []net.Listener
+	closeRelays := func() {
+		stop()
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
+	}
+	// One relay per database host: a backend may give the migration login a
+	// direct host and the read_write login a pooled one. The relay carries
+	// each connection's own startup message, so logins on one host share it.
+	relays := map[string]int{}
+	relayFor := func(target postgresConnectTarget) (int, error) {
+		if port, ok := relays[target.hostPort]; ok {
+			return port, nil
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		listeners = append(listeners, ln)
+		go pgRelay{upstream: target.hostPort, host: target.host, sslMode: target.sslMode}.serve(pgCtx, ln)
+		port := ln.Addr().(*net.TCPAddr).Port
+		relays[target.hostPort] = port
+		return port, nil
+	}
+	readWritePort, err := relayFor(readWrite)
+	migrationPort, migrationErr := relayFor(migration)
+	if err != nil || migrationErr != nil {
+		closeRelays()
 		revoke()
-		r.note("Postgres %s: not connected (%v)", pg.Name, err)
+		r.note("Postgres %s: not connected (%v)", pg.Name, errors.Join(err, migrationErr))
 		return true
 	}
-	pgCtx, stop := context.WithCancel(ctx)
-	// Both logins reach the same host; the relay carries each connection's
-	// own startup message, so one listener serves both URLs.
-	go pgRelay{upstream: readWrite.hostPort, host: readWrite.host, sslMode: readWrite.sslMode}.serve(pgCtx, relayLn)
 	r.cleanup = append(r.cleanup, func() {
-		stop()
-		_ = relayLn.Close()
+		closeRelays()
 		revoke()
 	})
-	port := relayLn.Addr().(*net.TCPAddr).Port
 	key := pg.EnvironmentKey
 	if key == "" {
 		key = "DATABASE_URL"
 	}
-	r.Env[key] = localPostgresURL(readWrite, port)
-	r.Env["MIGRATION_DATABASE_URL"] = localPostgresURL(migration, port)
+	r.Env[key] = localPostgresURL(readWrite, readWritePort)
+	r.Env["MIGRATION_DATABASE_URL"] = localPostgresURL(migration, migrationPort)
 	r.postgresKey = key
 	r.note("Postgres %s: %s and MIGRATION_DATABASE_URL use a login for this session, revoked when you stop (TLS to the database is verified)", pg.Name, key)
 	return true

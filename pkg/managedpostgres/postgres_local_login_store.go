@@ -26,12 +26,12 @@ func localLoginFromRow(row sqlc.ManagedPostgresLocalLogin) LocalLogin {
 	}
 }
 
-func (s *PostgresStore) InsertLocalLogin(ctx context.Context, login LocalLogin, maxLive int) (bool, error) {
+func (s *PostgresStore) InsertLocalLogin(ctx context.Context, login LocalLogin, maxLive int) (int, bool, error) {
 	var parsed [4]pgtype.UUID
 	for i, value := range []string{login.ID, login.AccountID, login.DatabaseID, login.AppID} {
 		var err error
 		if parsed[i], err = postgresUUID(value); err != nil {
-			return false, err
+			return 0, false, err
 		}
 	}
 	id, account, database, app := parsed[0], parsed[1], parsed[2], parsed[3]
@@ -39,18 +39,58 @@ func (s *PostgresStore) InsertLocalLogin(ctx context.Context, login LocalLogin, 
 	if login.ActorUserID != "" {
 		parsedActor, err := postgresUUID(login.ActorUserID)
 		if err != nil {
-			return false, err
+			return 0, false, err
 		}
 		actor = parsedActor
 	}
-	rows, err := sqlc.New().InsertManagedPostgresLocalLogin(ctx, s.catalog, sqlc.InsertManagedPostgresLocalLoginParams{
-		ID: id, AccountID: account, DatabaseID: database, AppID: app, WorkspaceID: login.WorkspaceID, ActorUserID: actor,
-		ExpiresAt: postgresTime(login.ExpiresAt), CreatedAt: postgresTime(login.CreatedAt), MaxLive: int32(maxLive), //nolint:gosec // a small plan limit
-	})
+	tx, err := s.catalog.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("managed postgres: insert local login: %w", err)
+		return 0, false, fmt.Errorf("managed postgres: insert local login: %w", err)
 	}
-	return rows == 1, nil
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := sqlc.New()
+	// The app row is locked by its own statement, so the count below (a new
+	// snapshot under READ COMMITTED) sees every concurrent issue that won.
+	if _, err := q.LockAppForManagedPostgresLocalLogin(ctx, tx, sqlc.LockAppForManagedPostgresLocalLoginParams{AppID: app, AccountID: account}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, ErrNotFound
+		}
+		return 0, false, fmt.Errorf("managed postgres: lock app for local login: %w", err)
+	}
+	live, err := q.CountLiveManagedPostgresLocalLogins(ctx, tx, sqlc.CountLiveManagedPostgresLocalLoginsParams{AccountID: account, AppID: app, Now: postgresTime(login.CreatedAt)})
+	if err != nil {
+		return 0, false, fmt.Errorf("managed postgres: count local logins: %w", err)
+	}
+	if int(live) >= maxLive {
+		return int(live), false, nil
+	}
+	if err := q.InsertManagedPostgresLocalLogin(ctx, tx, sqlc.InsertManagedPostgresLocalLoginParams{
+		ID: id, AccountID: account, DatabaseID: database, AppID: app, WorkspaceID: login.WorkspaceID, ActorUserID: actor,
+		ExpiresAt: postgresTime(login.ExpiresAt), CreatedAt: postgresTime(login.CreatedAt),
+	}); err != nil {
+		return 0, false, fmt.Errorf("managed postgres: insert local login: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, fmt.Errorf("managed postgres: insert local login: %w", err)
+	}
+	return int(live), true, nil
+}
+
+func (s *PostgresStore) ExtendAppLocalLogins(ctx context.Context, accountID, appID string, leaseEnd, now time.Time, maxTTL time.Duration) error {
+	account, err := postgresUUID(accountID)
+	if err != nil {
+		return err
+	}
+	app, err := postgresUUID(appID)
+	if err != nil {
+		return err
+	}
+	if err := sqlc.New().ExtendAppManagedPostgresLocalLogins(ctx, s.catalog, sqlc.ExtendAppManagedPostgresLocalLoginsParams{
+		MaxTtlSeconds: maxTTL.Seconds(), LeaseEnd: postgresTime(leaseEnd), AccountID: account, AppID: app, Now: postgresTime(now),
+	}); err != nil {
+		return fmt.Errorf("managed postgres: extend local logins: %w", err)
+	}
+	return nil
 }
 
 func (s *PostgresStore) OpenLocalLogin(ctx context.Context, id string) error {

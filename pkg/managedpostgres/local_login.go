@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 )
@@ -30,6 +31,19 @@ const (
 	// LocalLoginRevoked logins no longer exist at the provider.
 	LocalLoginRevoked LocalLoginState = "revoked"
 )
+
+// ErrLocalLoginNotDevelopment refuses a local login on a database that is
+// not a development-class developer database.
+var ErrLocalLoginNotDevelopment = fmt.Errorf("%w: local logins are for development-class databases only", ErrUnsupported)
+
+// LocalLoginLimitError is ErrQuotaExceeded with the app's live logins.
+type LocalLoginLimitError struct{ Live, Max int }
+
+func (e LocalLoginLimitError) Error() string {
+	return fmt.Sprintf("%v: %d of %d local logins open", ErrQuotaExceeded, e.Live, e.Max)
+}
+
+func (e LocalLoginLimitError) Is(target error) bool { return target == ErrQuotaExceeded }
 
 // localLoginIssuingGrace is how long a login may stay issuing before the
 // reaper treats its issue as abandoned and revokes what it may have made.
@@ -66,7 +80,11 @@ var localLoginAccesses = []CredentialAccess{CredentialReadWrite, CredentialMigra
 type LocalLoginStore interface {
 	// InsertLocalLogin records an issuing login unless the app already has
 	// maxLive unexpired logins that are not revoked; then it reports false.
-	InsertLocalLogin(ctx context.Context, login LocalLogin, maxLive int) (bool, error)
+	// It returns the app's live logins before the insert.
+	InsertLocalLogin(ctx context.Context, login LocalLogin, maxLive int) (int, bool, error)
+	// ExtendAppLocalLogins moves the expiry of an app's live logins to
+	// leaseEnd, at most maxTTL after each login was created.
+	ExtendAppLocalLogins(ctx context.Context, accountID, appID string, leaseEnd, now time.Time, maxTTL time.Duration) error
 	// OpenLocalLogin moves an issuing login to open.
 	OpenLocalLogin(ctx context.Context, id string) error
 	GetLocalLogin(ctx context.Context, accountID, id string) (LocalLogin, error)
@@ -153,7 +171,7 @@ func (s *LocalLoginService) Issue(ctx context.Context, request IssueLocalLoginRe
 		return IssuedLocalLogin{}, err
 	}
 	if database.Spec.Class != ClassDevelopment {
-		return IssuedLocalLogin{}, ErrUnsupported
+		return IssuedLocalLogin{}, ErrLocalLoginNotDevelopment
 	}
 	if database.State != StateReady || database.ProviderResourceID == "" {
 		return IssuedLocalLogin{}, ErrConflict
@@ -170,12 +188,12 @@ func (s *LocalLoginService) Issue(ctx context.Context, request IssueLocalLoginRe
 	login := LocalLogin{ID: s.newID(), AccountID: request.AccountID, DatabaseID: request.DatabaseID, AppID: request.AppID,
 		WorkspaceID: request.WorkspaceID, ActorUserID: request.ActorUserID, State: LocalLoginIssuing,
 		ExpiresAt: request.ExpiresAt.UTC(), RetryAt: now, CreatedAt: now}
-	inserted, err := s.logins.InsertLocalLogin(ctx, login, request.MaxLive)
+	live, inserted, err := s.logins.InsertLocalLogin(ctx, login, request.MaxLive)
 	if err != nil {
 		return IssuedLocalLogin{}, err
 	}
 	if !inserted {
-		return IssuedLocalLogin{}, ErrQuotaExceeded
+		return IssuedLocalLogin{}, LocalLoginLimitError{Live: live, Max: request.MaxLive}
 	}
 	issued := IssuedLocalLogin{Login: login}
 	for _, access := range localLoginAccesses {
@@ -231,6 +249,26 @@ func (s *LocalLoginService) Revoke(ctx context.Context, accountID, id string) (L
 		return login, err
 	}
 	return s.revokeNow(ctx, login), nil
+}
+
+// RevokeSessionLogin revokes a login only when it belongs to appID, so one
+// developer session cannot drop another's login; another app's login is
+// ErrNotFound and is left untouched.
+func (s *LocalLoginService) RevokeSessionLogin(ctx context.Context, accountID, appID, id string) (LocalLogin, error) {
+	login, err := s.logins.GetLocalLogin(ctx, accountID, id)
+	if err != nil {
+		return LocalLogin{}, err
+	}
+	if login.AppID != appID {
+		return LocalLogin{}, ErrNotFound
+	}
+	return s.Revoke(ctx, accountID, id)
+}
+
+// ExtendForApp moves an app's live logins to its renewed lease end, at
+// most maxTTL after each was issued.
+func (s *LocalLoginService) ExtendForApp(ctx context.Context, accountID, appID string, leaseEnd time.Time, maxTTL time.Duration) error {
+	return s.logins.ExtendAppLocalLogins(ctx, accountID, appID, leaseEnd.UTC(), s.now().UTC(), maxTTL)
 }
 
 // RevokeForApp marks every live local login of an app for revocation, as

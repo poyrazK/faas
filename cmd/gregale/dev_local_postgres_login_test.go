@@ -81,13 +81,16 @@ func TestDevLocalPostgresLocalLogin(t *testing.T) {
 }
 
 func TestDevComposeDataOnlyRefusesDeployFlags(t *testing.T) {
-	if err := main.DevComposeDataOnlyConflictsForTest(false, false, "", "", "", false); err != nil {
+	if err := main.DevComposeDataOnlyConflictsForTest(false, false, "", "", "", false, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := main.DevComposeDataOnlyConflictsForTest(false, true, "", "", "", false); err == nil || !strings.Contains(err.Error(), "--watch") {
+	if err := main.DevComposeDataOnlyConflictsForTest(false, true, "", "", "", false, "", ""); err == nil || !strings.Contains(err.Error(), "--watch") {
 		t.Fatalf("--watch = %v", err)
 	}
-	if err := main.DevComposeDataOnlyConflictsForTest(false, false, "", "", "npm run seed", false); err == nil || !strings.Contains(err.Error(), "--postgres-seed") {
+	if err := main.DevComposeDataOnlyConflictsForTest(false, false, "", "", "npm run seed", false, "", ""); err == nil || !strings.Contains(err.Error(), "--postgres-seed") {
 		t.Fatalf("--postgres-seed = %v", err)
+	}
+	if err := main.DevComposeDataOnlyConflictsForTest(false, false, "", "", "", false, "/src/.env", ""); err == nil || !strings.Contains(err.Error(), "--env-file") {
+		t.Fatalf("--env-file = %v", err)
 	}
 }

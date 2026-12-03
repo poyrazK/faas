@@ -48,6 +48,19 @@ func ErrDevPostgresLocalLoginLimit(observed int) *Problem {
 		WithDocs(docsBase + "/dev#the-sessions-data-for-a-compose-project")
 }
 
+// CodeDevSessionLeaseEnded is returned for a developer session whose lease
+// has ended and that is waiting to be torn down.
+const CodeDevSessionLeaseEnded = "dev_session_lease_ended"
+
+// ErrDevSessionLeaseEnded is the 409 for a local login on a session whose
+// lease has ended.
+func ErrDevSessionLeaseEnded(app string) *Problem {
+	return NewProblem(http.StatusConflict, CodeDevSessionLeaseEnded,
+		"Developer session expired",
+		fmt.Sprintf("Developer session %s has passed the end of its lease. Run `gregale dev --postgres` in this directory to renew it.", app)).
+		WithDocs(docsBase + "/dev#the-sessions-data-for-a-compose-project")
+}
+
 // ErrDevPostgresNotProvisioned is the 404 for a session without a ready
 // developer database.
 func ErrDevPostgresNotProvisioned(app string) *Problem {
@@ -58,26 +71,16 @@ func ErrDevPostgresNotProvisioned(app string) *Problem {
 }
 
 // IssueDevPostgresLocalLogin asks for a local login on the developer
-// session's database (ADR-20261203140817).
+// session's database (POST /v1/dev/sessions/{project}/postgres/local-logins).
 func (c *Client) IssueDevPostgresLocalLogin(ctx context.Context, project, workspaceID string) (DevPostgresLocalLoginResponse, error) {
-	return c.PostDevSessionsProjectPostgresLocalLogins(ctx, project, DevPostgresLocalLoginRequest{WorkspaceID: workspaceID})
-}
-
-// RevokeDevPostgresLocalLogin drops a local login.
-func (c *Client) RevokeDevPostgresLocalLogin(ctx context.Context, project, workspaceID, id string) error {
-	return c.DeleteDevSessionsProjectPostgresLocalLoginsID(ctx, project, id, workspaceID)
-}
-
-// PostDevSessionsProjectPostgresLocalLogins is the path-shaped SDK method for
-// POST /v1/dev/sessions/{project}/postgres/local-logins.
-func (c *Client) PostDevSessionsProjectPostgresLocalLogins(ctx context.Context, project string, req DevPostgresLocalLoginRequest) (DevPostgresLocalLoginResponse, error) {
 	var out DevPostgresLocalLoginResponse
+	req := DevPostgresLocalLoginRequest{WorkspaceID: workspaceID}
 	return out, c.do(ctx, http.MethodPost, "/v1/dev/sessions/"+url.PathEscape(project)+"/postgres/local-logins", req, &out)
 }
 
-// DeleteDevSessionsProjectPostgresLocalLoginsID is the path-shaped SDK method
-// for DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}.
-func (c *Client) DeleteDevSessionsProjectPostgresLocalLoginsID(ctx context.Context, project, id, workspaceID string) error {
+// RevokeDevPostgresLocalLogin drops a local login
+// (DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}).
+func (c *Client) RevokeDevPostgresLocalLogin(ctx context.Context, project, workspaceID, id string) error {
 	path := "/v1/dev/sessions/" + url.PathEscape(project) + "/postgres/local-logins/" + url.PathEscape(id) +
 		"?" + url.Values{"workspace_id": {workspaceID}}.Encode()
 	return c.do(ctx, http.MethodDelete, path, nil, nil)

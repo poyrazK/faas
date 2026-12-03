@@ -830,6 +830,12 @@ HTTP 404 Not Found · No developer database
 
 See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
 
+### `dev_session_lease_ended`
+
+HTTP 409 Conflict · Developer session expired
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
 ### `dev_session_tearing_down`
 
 HTTP 409 Conflict · Developer environment is being removed

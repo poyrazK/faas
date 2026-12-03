@@ -995,6 +995,7 @@ type Querier interface {
 	// ADR-20261110120000: the plan's PostgresBindingsPerAppMax counts every
 	// binding of the app that is not deleted.
 	CountLiveManagedPostgresBindingsForApp(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
+	CountLiveManagedPostgresLocalLogins(ctx context.Context, db DBTX, arg CountLiveManagedPostgresLocalLoginsParams) (int32, error)
 	CountLiveOperationSchedules(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	CountLiveUnclaimedAccounts(ctx context.Context, db DBTX, now pgtype.Timestamptz) (int32, error)
 	CountMCPOAuthRetirements(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
@@ -2249,6 +2250,9 @@ type Querier interface {
 	// comes from. A lease on the message's last attempt dead-letters when it
 	// lapses instead of waiting, pending, for a lease call that may never come.
 	ExpiredQueueLeases(ctx context.Context, db DBTX, arg ExpiredQueueLeasesParams) ([]ExpiredQueueLeasesRow, error)
+	// Moves the expiry of an app's live logins to its renewed lease, never past
+	// each login's own maximum lifetime.
+	ExtendAppManagedPostgresLocalLogins(ctx context.Context, db DBTX, arg ExtendAppManagedPostgresLocalLoginsParams) error
 	ExtendEnvironmentGitOpsEffectTargets(ctx context.Context, db DBTX, arg ExtendEnvironmentGitOpsEffectTargetsParams) (EnvironmentGitopsEffect, error)
 	ExtendQueueLeaseInvocation(ctx context.Context, db DBTX, arg ExtendQueueLeaseInvocationParams) (pgtype.Timestamptz, error)
 	ExtendQueueLeaseReceipt(ctx context.Context, db DBTX, arg ExtendQueueLeaseReceiptParams) error
@@ -3454,10 +3458,7 @@ type Querier interface {
 	InsertManagedPostgresDrainPlan(ctx context.Context, db DBTX, arg InsertManagedPostgresDrainPlanParams) (ManagedPostgresCutoverDrainPlan, error)
 	InsertManagedPostgresDrainPlanMember(ctx context.Context, db DBTX, arg InsertManagedPostgresDrainPlanMemberParams) error
 	InsertManagedPostgresLifecycleDatabase(ctx context.Context, db DBTX, arg InsertManagedPostgresLifecycleDatabaseParams) (ManagedPostgresDatabase, error)
-	// ADR-20261203140817: developer-database local logins.
-	// Inserts unless the app already holds @max_live live logins. The app row
-	// is locked first, so two concurrent issues cannot both pass the count.
-	InsertManagedPostgresLocalLogin(ctx context.Context, db DBTX, arg InsertManagedPostgresLocalLoginParams) (int64, error)
+	InsertManagedPostgresLocalLogin(ctx context.Context, db DBTX, arg InsertManagedPostgresLocalLoginParams) error
 	// ADR-581: only a validated new reservation can prove provider I/O has not begun.
 	InsertManagedPostgresReservation(ctx context.Context, db DBTX, arg InsertManagedPostgresReservationParams) (ManagedPostgresDatabase, error)
 	InsertManagedPostgresResize(ctx context.Context, db DBTX, arg InsertManagedPostgresResizeParams) (ManagedPostgresResize, error)
@@ -5123,6 +5124,10 @@ type Querier interface {
 	// Serializes revision numbering and guard bookkeeping for one app scope.
 	LockAppConfigScope(ctx context.Context, db DBTX, arg LockAppConfigScopeParams) error
 	LockAppEnvironmentSecretReferenceScope(ctx context.Context, db DBTX, arg LockAppEnvironmentSecretReferenceScopeParams) (LockAppEnvironmentSecretReferenceScopeRow, error)
+	// ADR-20261203140817: developer-database local logins.
+	// Locks the app row in its own statement, so the count that follows in the
+	// same transaction sees every login a concurrent issue committed.
+	LockAppForManagedPostgresLocalLogin(ctx context.Context, db DBTX, arg LockAppForManagedPostgresLocalLoginParams) (pgtype.UUID, error)
 	// FinishAppHealth takes the resource namespace first, before history inserts
 	// reach the app and namespace rows through their foreign keys, in the same
 	// order as ApplyProjectPlan.

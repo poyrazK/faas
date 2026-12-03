@@ -12,14 +12,14 @@ func localLoginLive(login LocalLogin, now time.Time) bool {
 	return login.State != LocalLoginRevoked && login.ExpiresAt.After(now)
 }
 
-func (s *MemoryStore) InsertLocalLogin(_ context.Context, login LocalLogin, maxLive int) (bool, error) {
+func (s *MemoryStore) InsertLocalLogin(_ context.Context, login LocalLogin, maxLive int) (int, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.localLogins == nil {
 		s.localLogins = map[string]LocalLogin{}
 	}
 	if _, exists := s.localLogins[login.ID]; exists {
-		return false, ErrConflict
+		return 0, false, ErrConflict
 	}
 	live := 0
 	for _, existing := range s.localLogins {
@@ -28,10 +28,30 @@ func (s *MemoryStore) InsertLocalLogin(_ context.Context, login LocalLogin, maxL
 		}
 	}
 	if live >= maxLive {
-		return false, nil
+		return live, false, nil
 	}
 	s.localLogins[login.ID] = login
-	return true, nil
+	return live, true, nil
+}
+
+func (s *MemoryStore) ExtendAppLocalLogins(_ context.Context, accountID, appID string, leaseEnd, now time.Time, maxTTL time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, login := range s.localLogins {
+		if login.AccountID != accountID || login.AppID != appID || !login.ExpiresAt.After(now) ||
+			(login.State != LocalLoginIssuing && login.State != LocalLoginOpen) {
+			continue
+		}
+		expires := login.CreatedAt.Add(maxTTL)
+		if leaseEnd.Before(expires) {
+			expires = leaseEnd
+		}
+		if expires.After(login.CreatedAt) {
+			login.ExpiresAt = expires
+			s.localLogins[id] = login
+		}
+	}
+	return nil
 }
 
 func (s *MemoryStore) OpenLocalLogin(_ context.Context, id string) error {

@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countLiveManagedPostgresLocalLogins = `-- name: CountLiveManagedPostgresLocalLogins :one
+SELECT count(*)::int FROM managed_postgres_local_logins
+WHERE account_id = $1 AND app_id = $2
+  AND state <> 'revoked' AND expires_at > $3
+`
+
+type CountLiveManagedPostgresLocalLoginsParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Now       pgtype.Timestamptz
+}
+
+func (q *Queries) CountLiveManagedPostgresLocalLogins(ctx context.Context, db DBTX, arg CountLiveManagedPostgresLocalLoginsParams) (int32, error) {
+	row := db.QueryRow(ctx, countLiveManagedPostgresLocalLogins, arg.AccountID, arg.AppID, arg.Now)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const dueManagedPostgresLocalLogins = `-- name: DueManagedPostgresLocalLogins :many
 SELECT id, account_id, database_id, app_id, workspace_id, actor_user_id, state, expires_at, revoked_at, retry_at, created_at FROM managed_postgres_local_logins
 WHERE state <> 'revoked' AND retry_at <= $1
@@ -59,6 +78,35 @@ func (q *Queries) DueManagedPostgresLocalLogins(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const extendAppManagedPostgresLocalLogins = `-- name: ExtendAppManagedPostgresLocalLogins :exec
+UPDATE managed_postgres_local_logins
+SET expires_at = LEAST(created_at + make_interval(secs => $1::float8), $2::timestamptz)
+WHERE account_id = $3 AND app_id = $4
+  AND state IN ('issuing', 'open') AND expires_at > $5
+  AND LEAST(created_at + make_interval(secs => $1::float8), $2::timestamptz) > created_at
+`
+
+type ExtendAppManagedPostgresLocalLoginsParams struct {
+	MaxTtlSeconds float64
+	LeaseEnd      pgtype.Timestamptz
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	Now           pgtype.Timestamptz
+}
+
+// Moves the expiry of an app's live logins to its renewed lease, never past
+// each login's own maximum lifetime.
+func (q *Queries) ExtendAppManagedPostgresLocalLogins(ctx context.Context, db DBTX, arg ExtendAppManagedPostgresLocalLoginsParams) error {
+	_, err := db.Exec(ctx, extendAppManagedPostgresLocalLogins,
+		arg.MaxTtlSeconds,
+		arg.LeaseEnd,
+		arg.AccountID,
+		arg.AppID,
+		arg.Now,
+	)
+	return err
+}
+
 const getManagedPostgresLocalLogin = `-- name: GetManagedPostgresLocalLogin :one
 SELECT id, account_id, database_id, app_id, workspace_id, actor_user_id, state, expires_at, revoked_at, retry_at, created_at FROM managed_postgres_local_logins WHERE account_id = $1 AND id = $2
 `
@@ -87,51 +135,55 @@ func (q *Queries) GetManagedPostgresLocalLogin(ctx context.Context, db DBTX, arg
 	return i, err
 }
 
-const insertManagedPostgresLocalLogin = `-- name: InsertManagedPostgresLocalLogin :execrows
-
-WITH app AS (
-    SELECT id FROM apps WHERE id = $8 AND account_id = $2 FOR UPDATE
-)
+const insertManagedPostgresLocalLogin = `-- name: InsertManagedPostgresLocalLogin :exec
 INSERT INTO managed_postgres_local_logins
     (id, account_id, database_id, app_id, workspace_id, actor_user_id, state, expires_at, retry_at, created_at)
-SELECT $1, $2, $3, app.id, $4, $5, 'issuing', $6, $7, $7
-FROM app
-WHERE (SELECT count(*) FROM managed_postgres_local_logins l
-       WHERE l.account_id = $2 AND l.app_id = $8
-         AND l.state <> 'revoked' AND l.expires_at > $7) < $9::int
+VALUES ($1, $2, $3, $4, $5, $6, 'issuing', $7, $8, $8)
 `
 
 type InsertManagedPostgresLocalLoginParams struct {
 	ID          pgtype.UUID
 	AccountID   pgtype.UUID
 	DatabaseID  pgtype.UUID
+	AppID       pgtype.UUID
 	WorkspaceID string
 	ActorUserID pgtype.UUID
 	ExpiresAt   pgtype.Timestamptz
 	CreatedAt   pgtype.Timestamptz
-	AppID       pgtype.UUID
-	MaxLive     int32
 }
 
-// ADR-20261203140817: developer-database local logins.
-// Inserts unless the app already holds @max_live live logins. The app row
-// is locked first, so two concurrent issues cannot both pass the count.
-func (q *Queries) InsertManagedPostgresLocalLogin(ctx context.Context, db DBTX, arg InsertManagedPostgresLocalLoginParams) (int64, error) {
-	result, err := db.Exec(ctx, insertManagedPostgresLocalLogin,
+func (q *Queries) InsertManagedPostgresLocalLogin(ctx context.Context, db DBTX, arg InsertManagedPostgresLocalLoginParams) error {
+	_, err := db.Exec(ctx, insertManagedPostgresLocalLogin,
 		arg.ID,
 		arg.AccountID,
 		arg.DatabaseID,
+		arg.AppID,
 		arg.WorkspaceID,
 		arg.ActorUserID,
 		arg.ExpiresAt,
 		arg.CreatedAt,
-		arg.AppID,
-		arg.MaxLive,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
+}
+
+const lockAppForManagedPostgresLocalLogin = `-- name: LockAppForManagedPostgresLocalLogin :one
+
+SELECT id FROM apps WHERE id = $1 AND account_id = $2 FOR UPDATE
+`
+
+type LockAppForManagedPostgresLocalLoginParams struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// ADR-20261203140817: developer-database local logins.
+// Locks the app row in its own statement, so the count that follows in the
+// same transaction sees every login a concurrent issue committed.
+func (q *Queries) LockAppForManagedPostgresLocalLogin(ctx context.Context, db DBTX, arg LockAppForManagedPostgresLocalLoginParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockAppForManagedPostgresLocalLogin, arg.AppID, arg.AccountID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const markManagedPostgresLocalLoginRevoked = `-- name: MarkManagedPostgresLocalLoginRevoked :execrows

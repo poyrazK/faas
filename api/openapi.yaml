@@ -27525,7 +27525,7 @@ paths:
       tags: [dev]
       operationId: issueDevPostgresLocalLogin
       summary: Issue a local login for the developer session's database.
-      description: Creates a read_write login and a migration login on the session's own developer database, for `gregale dev --local` (ADR-20261203140817). The connection URLs are returned once and never stored. A login expires at the session lease end or after 12 hours, whichever comes first; a session holds at most 4 open logins.
+      description: Creates a read_write login and a migration login on the session's own developer database, for `gregale dev --local`. The connection URLs are returned once and never stored. A login expires at the session lease end or after 12 hours, whichever comes first; a session holds at most 4 open logins.
       requestBody:
         required: true
         content:

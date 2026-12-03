@@ -123,7 +123,7 @@ func TestLocalLoginReap(t *testing.T) {
 	// An abandoned issue: the row stayed issuing.
 	abandoned := LocalLogin{ID: "login-abandoned", AccountID: "account-a", DatabaseID: database.ID, AppID: "app-dev", WorkspaceID: "ws-1",
 		State: LocalLoginIssuing, ExpiresAt: now.Add(time.Hour), RetryAt: *now, CreatedAt: *now}
-	if ok, err := store.InsertLocalLogin(context.Background(), abandoned, 4); err != nil || !ok {
+	if _, ok, err := store.InsertLocalLogin(context.Background(), abandoned, 4); err != nil || !ok {
 		t.Fatalf("insert abandoned: %v %v", ok, err)
 	}
 	if n, err := service.Reap(context.Background(), 10); err != nil || n != 0 {
@@ -165,5 +165,55 @@ func TestLocalLoginRevokeForApp(t *testing.T) {
 	}
 	if login, _ := store.GetLocalLogin(context.Background(), "account-a", issued.Login.ID); login.State != LocalLoginRevoked {
 		t.Fatalf("login = %+v", login)
+	}
+}
+
+// A session revokes only its own logins: another app's login is not found
+// and stays open.
+func TestLocalLoginRevokeSessionLoginIsScopedToItsApp(t *testing.T) {
+	service, provider, store, database, now := localLoginFixture(t, ClassDevelopment)
+	issued, err := service.Issue(context.Background(), localLoginRequest(database, *now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.RevokeSessionLogin(context.Background(), "account-a", "app-other", issued.Login.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoke from another app = %v, want ErrNotFound", err)
+	}
+	if login, _ := store.GetLocalLogin(context.Background(), "account-a", issued.Login.ID); login.State != LocalLoginOpen || provider.revokeCalls != 0 {
+		t.Fatalf("login after a foreign revoke = %s, provider revokes %d", login.State, provider.revokeCalls)
+	}
+	if login, err := service.RevokeSessionLogin(context.Background(), "account-a", "app-dev", issued.Login.ID); err != nil || login.State != LocalLoginRevoked {
+		t.Fatalf("revoke from its app = %+v %v", login, err)
+	}
+}
+
+// Renewing the session moves its logins to the new lease end, never past
+// the login's own maximum lifetime; the limit error carries the live count.
+func TestLocalLoginExtendForAppAndLimitCount(t *testing.T) {
+	service, _, store, database, now := localLoginFixture(t, ClassDevelopment)
+	issued, err := service.Issue(context.Background(), localLoginRequest(database, *now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ExtendForApp(context.Background(), "account-a", "app-dev", now.Add(5*time.Hour), 3*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	login, _ := store.GetLocalLogin(context.Background(), "account-a", issued.Login.ID)
+	if want := now.Add(3 * time.Hour); !login.ExpiresAt.Equal(want) {
+		t.Fatalf("expires = %s, want the 3h cap %s", login.ExpiresAt, want)
+	}
+	if err := service.ExtendForApp(context.Background(), "account-a", "app-dev", now.Add(2*time.Hour), 3*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if login, _ := store.GetLocalLogin(context.Background(), "account-a", issued.Login.ID); !login.ExpiresAt.Equal(now.Add(2 * time.Hour)) {
+		t.Fatalf("expires = %s, want the renewed lease end", login.ExpiresAt)
+	}
+	if _, err := service.Issue(context.Background(), localLoginRequest(database, *now)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.Issue(context.Background(), localLoginRequest(database, *now))
+	var limit LocalLoginLimitError
+	if !errors.As(err, &limit) || !errors.Is(err, ErrQuotaExceeded) || limit.Live != 2 || limit.Max != 2 {
+		t.Fatalf("third issue = %v (%+v), want the limit with 2 live", err, limit)
 	}
 }
