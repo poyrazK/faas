@@ -2319,7 +2319,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		deps.awaitingResponseMax = new(atomic.Int64)
 		deps.awaitingResponseMax.Store(api.GatewayAwaitingResponseMax)
 		deps.wafEmergencyRules = edgewaf.NewEmergencyRules(log)
-		wafEmergency := wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
+		wafEmergency := &wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
 			disabled: os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") == "1", log: log}
 		keys, apply := runtimeconfig.WithPlatformFlags(
 			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),

@@ -102,7 +102,11 @@ func checkEmergencyOperator(op string) error {
 	if !strings.HasPrefix(op, "@") {
 		return nil // an implicit @rx
 	}
-	name := strings.ToLower(strings.Fields(op[1:] + " ")[0])
+	fields := strings.Fields(op[1:])
+	if len(fields) == 0 {
+		return errors.New("the operator name after @ is missing")
+	}
+	name := strings.ToLower(fields[0])
 	if !emergencyOperators[name] {
 		return fmt.Errorf("operator @%s is not allowed", name)
 	}

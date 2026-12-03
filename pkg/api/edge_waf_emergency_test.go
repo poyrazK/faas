@@ -38,6 +38,8 @@ func TestEdgeWAFEmergencyRuleFrameContinuations(t *testing.T) {
 	}{
 		"continued rule":                   {"SecRule ARGS \"@rx x\" \\\n  \"id:10001,phase:1,t:none\"", true},
 		"comment between rules of a chain": {"SecRule ARGS \"@rx x\" \"id:10001,phase:1,chain\"\n# second\nSecRule ARGS \"@rx y\" \"t:none\"", true},
+		"empty operator":                   {`SecRule ARGS "@" "id:10001,phase:1"`, false},
+		"empty negated operator":           {`SecRule ARGS "!@" "id:10001,phase:1"`, false},
 		"continuation over a blank line":   {`SecRule ARGS "@rx x" "id:10001,phase:1,chain,tag:x"\` + "\n\n" + `SecRule ARGS "@rx ,ctl:ruleRemoveById=10002,tag:" "t:none"`, false},
 		"continuation over a comment line": {`SecRule ARGS "@rx x" "id:10001,phase:1,chain,tag:x"\` + "\n# note\n" + `SecRule ARGS "@rx ,ctl:ruleRemoveById=10002,tag:" "t:none"`, false},
 		"backticks":                        {"SecRule ARGS \"@rx x\" `\n\"id:10001,phase:1\"\n`", false},

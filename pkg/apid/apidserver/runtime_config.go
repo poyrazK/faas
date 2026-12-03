@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/edgerules"
 	"github.com/onebox-faas/faas/pkg/builderslots"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/httpsec"
@@ -741,92 +742,22 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 	return nil
 }
 
-// gatewayReceiptDaemon is the daemon name gatewayd-internal reports
-// runtime config apply receipts under (ADR-1700).
-const gatewayReceiptDaemon = "gatewayd-internal"
-
 // wafEmergencyRuleSet is the WAF emergency rule set the gateways run
-// (ADR-20261202210153): the newest version of edge_waf_emergency_rules a
-// gatewayd-internal reported applied. apid checks a value's frame but cannot
-// compile its SecLang, and a gateway keeps its previous set when a value
-// does not compile, so the stored value alone could show customers a rule
-// nothing runs. Each gateway's receipt names the version it runs
-// (runningGatewayVersion). Without gateway receipts (no gateway reports
-// them, or they cannot be read) it is the stored value.
+// (edgerules.GatewayWAFEmergencyRuleSet, ADR-20261202210153).
 func (s *server) wafEmergencyRuleSet(ctx context.Context) api.EdgeWAFEmergencyRuleSet {
-	current := s.configuredWAFEmergencyRuleSet()
+	stored := s.configuredWAFEmergencyRuleSet()
 	if s.runtimeConfig == nil || s.store == nil {
-		return current
+		return stored
 	}
-	receipts, err := s.store.ListRuntimeConfigApplyReceipts(ctx, []string{api.EdgeWAFEmergencyRulesKey})
-	if err != nil {
-		s.log.Warn("waf emergency rules: read gateway receipts", "err", err)
-		return current
-	}
-	running, ok := runningGatewayVersion(receipts)
-	switch {
-	case !ok:
-		return current
-	case running <= 0:
-		// No gateway runs a stored version: they run the default, no rules.
-		return api.EdgeWAFEmergencyRuleSet{}
-	case running == s.runtimeConfig.version(api.EdgeWAFEmergencyRulesKey):
-		return current
-	}
-	rev, err := s.store.GetRuntimeConfigRevision(ctx, api.EdgeWAFEmergencyRulesKey, state.RuntimeConfigScopeGlobal, "", running)
-	if err != nil {
-		s.log.Warn("waf emergency rules: read applied version", "version", running, "err", err)
-		return current
-	}
-	set, err := api.ParseEdgeWAFEmergencyRuleSet(rev.NewValue)
-	if err != nil {
-		return api.EdgeWAFEmergencyRuleSet{}
-	}
-	return set
+	return edgerules.GatewayWAFEmergencyRuleSet(ctx, s.store, stored, s.runtimeConfig.version(api.EdgeWAFEmergencyRulesKey), s.log)
 }
 
-// runningGatewayVersion is the newest version a gatewayd-internal runs,
-// from its global-scope receipts. A gateway keeps one receipt per key: an
-// applied receipt names the version it runs; a failed one names it in its
-// error (api.EdgeWAFEmergencyReceiptRunning: the previous set, an earlier
-// version a restarted gateway fell back to, or v0 for none). A failed
-// receipt from a gateway too old to name it reads as the version before.
-// ok is false without gateway receipts.
-func runningGatewayVersion(receipts []state.RuntimeConfigApplyReceipt) (int64, bool) {
-	reported, running := false, int64(-1)
-	for _, rc := range receipts {
-		if rc.Daemon != gatewayReceiptDaemon || rc.Scope != state.RuntimeConfigScopeGlobal {
-			continue
-		}
-		reported = true
-		v := rc.Version
-		if rc.Status != state.RuntimeConfigReceiptApplied {
-			if named, ok := api.EdgeWAFEmergencyReceiptRunning(rc.Error); ok {
-				v = named
-			} else {
-				v = rc.Version - 1
-			}
-		}
-		running = max(running, v)
-	}
-	return running, reported
-}
-
-// configuredWAFEmergencyRuleSet is the stored edge_waf_emergency_rules
-// value; a value that does not parse reads as no rules.
+// configuredWAFEmergencyRuleSet is the stored edge_waf_emergency_rules value.
 func (s *server) configuredWAFEmergencyRuleSet() api.EdgeWAFEmergencyRuleSet {
 	if s.runtimeConfig == nil {
 		return api.EdgeWAFEmergencyRuleSet{}
 	}
-	raw := s.runtimeConfig.Value(api.EdgeWAFEmergencyRulesKey)
-	if len(raw) == 0 {
-		return api.EdgeWAFEmergencyRuleSet{}
-	}
-	set, err := api.ParseEdgeWAFEmergencyRuleSet(raw)
-	if err != nil {
-		return api.EdgeWAFEmergencyRuleSet{}
-	}
-	return set
+	return edgerules.StoredWAFEmergencyRuleSet(s.runtimeConfig.Value(api.EdgeWAFEmergencyRulesKey))
 }
 
 // validateIntSetting checks an integer setting against its bounds and shape.

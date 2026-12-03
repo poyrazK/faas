@@ -90,7 +90,7 @@ func TestInlineSlotModel(t *testing.T) {
 			t.Errorf("2 slots, no wait, %.0f req/s: model skips %.2f%%, measured range %.1f-%.1f%%", tc.rate, 100*got, 100*tc.min, 100*tc.max)
 		}
 	}
-	slots := api.EdgeWAFInlineSlots(4) // gregale-compute-2's processors
+	slots := api.EdgeWAFInlineRuleSlots(4) // gregale-compute-2's processors, less the emergency slot
 	for _, rate := range []float64{100, 250, 500, 1000} {
 		got := slotModel(rate, slots, api.EdgeWAFInlineSlotWait, 120, 1)
 		t.Logf("%d slots, %v wait, %.0f req/s: %.3f%% skipped", slots, api.EdgeWAFInlineSlotWait, rate, 100*got)

@@ -39,7 +39,7 @@ func TestWAFEmergencyApplier(t *testing.T) {
 	ctx := context.Background()
 
 	rules := edgewaf.NewEmergencyRules(nil)
-	a := wafEmergencyApplier{rules: rules, revisions: revs, log: discardLogger()}
+	a := &wafEmergencyApplier{rules: rules, revisions: revs, log: discardLogger()}
 	err := a.apply(ctx, bad, 5)
 	if running, ok := receiptRunning(err); !ok || running != 3 {
 		t.Fatalf("restart on a bad value: err = %v, want a receipt naming v3", err)
@@ -55,18 +55,55 @@ func TestWAFEmergencyApplier(t *testing.T) {
 		t.Fatalf("bad v7 on a running gateway names v%d, want v6", running)
 	}
 
-	none := wafEmergencyApplier{rules: edgewaf.NewEmergencyRules(nil), revisions: wafEmergencyRevisions{{Version: 1, NewValue: bad}}, log: discardLogger()}
+	none := &wafEmergencyApplier{rules: edgewaf.NewEmergencyRules(nil), revisions: wafEmergencyRevisions{{Version: 1, NewValue: bad}}, log: discardLogger()}
 	if running, ok := receiptRunning(none.apply(ctx, bad, 2)); !ok || running != 0 {
 		t.Fatalf("no earlier version compiles: names v%d, want v0", running)
 	}
 
-	off := wafEmergencyApplier{rules: edgewaf.NewEmergencyRules(nil), disabled: true, log: discardLogger()}
+	off := &wafEmergencyApplier{rules: edgewaf.NewEmergencyRules(nil), disabled: true, log: discardLogger()}
 	err = off.apply(ctx, good, 2)
 	if running, ok := receiptRunning(err); !ok || running != 0 || !strings.Contains(err.Error(), "FAAS_EDGE_WAF_INLINE_DISABLED") {
 		t.Fatalf("disabled gateway: err = %v, want a failed receipt running v0", err)
 	}
 	if _, loaded := off.rules.Running(); loaded {
 		t.Error("disabled gateway loaded rules")
+	}
+}
+
+// countingRevisions counts how often the fallback lists revisions.
+type countingRevisions struct {
+	wafEmergencyRevisions
+	calls int
+}
+
+func (c *countingRevisions) ListRuntimeConfigRevisions(ctx context.Context, key string, scope state.RuntimeConfigScope, scopeID string, limit int) ([]state.RuntimeConfigRevision, error) {
+	c.calls++
+	return c.wafEmergencyRevisions.ListRuntimeConfigRevisions(ctx, key, scope, scopeID, limit)
+}
+
+// adr: 20261202210153 — the watcher retries a failed version every
+// interval; the applier answers from the last failure instead of compiling
+// it and listing revisions again. A null version (rules cleared) is a valid
+// fallback, never skipped for an older set with rules.
+func TestWAFEmergencyApplierRetriesAndNull(t *testing.T) {
+	ctx := context.Background()
+	good := wafEmergencyValue(t, `SecRule REQUEST_HEADERS "@contains ${jndi:" "id:10001,phase:1"`)
+	bad := wafEmergencyValue(t, `SecRule ARGS "@rx (" "id:10001,phase:1"`)
+	revs := &countingRevisions{wafEmergencyRevisions: wafEmergencyRevisions{{Version: 5, NewValue: bad}, {Version: 4, NewValue: json.RawMessage("null")}, {Version: 3, NewValue: good}}}
+	a := &wafEmergencyApplier{rules: edgewaf.NewEmergencyRules(nil), revisions: revs, log: discardLogger()}
+	for range 3 {
+		if running, ok := receiptRunning(a.apply(ctx, bad, 5)); !ok || running != 4 {
+			t.Fatalf("names v%d, want v4 (the null version)", running)
+		}
+	}
+	if revs.calls != 1 {
+		t.Errorf("listed revisions %d times, want once", revs.calls)
+	}
+	if v, _ := a.rules.Running(); v != 4 {
+		t.Errorf("running v%d, want v4", v)
+	}
+	if err := a.apply(ctx, good, 6); err != nil {
+		t.Fatal(err)
 	}
 }
 

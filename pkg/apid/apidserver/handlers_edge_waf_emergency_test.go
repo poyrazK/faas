@@ -2,7 +2,6 @@ package apidserver_test
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -98,44 +97,4 @@ func TestEdgeWAFEmergencyExclusionsAPI(t *testing.T) {
 		t.Fatalf("exclude a stored rule the gateways do not run yet = %+v", got)
 	}
 	view("PUT", base+"/GM-0042/exclusion", http.StatusNotFound)
-}
-
-// adr: 20261202210153 — a gateway keeps one receipt per key, so a failed
-// receipt names the version the gateway runs instead ("[running vK]"); one
-// from an older gateway that does not reads as N-1. The view is the newest
-// version any gateway runs.
-func TestRunningGatewayVersion(t *testing.T) {
-	rc := func(instance string, version int64, status state.RuntimeConfigApplyReceiptStatus) state.RuntimeConfigApplyReceipt {
-		return state.RuntimeConfigApplyReceipt{Key: api.EdgeWAFEmergencyRulesKey, Scope: state.RuntimeConfigScopeGlobal,
-			Daemon: "gatewayd-internal", Instance: instance, Version: version, Status: status}
-	}
-	named := func(instance string, version, running int64) state.RuntimeConfigApplyReceipt {
-		r := rc(instance, version, state.RuntimeConfigReceiptFailed)
-		r.Error = api.EdgeWAFEmergencyReceiptError(running, errors.New("compile WAF emergency rules: bad regex"))
-		return r
-	}
-	applied, failed := state.RuntimeConfigReceiptApplied, state.RuntimeConfigReceiptFailed
-	for _, tc := range []struct {
-		name     string
-		receipts []state.RuntimeConfigApplyReceipt
-		want     int64
-		ok       bool
-	}{
-		{"no receipts", nil, -1, false},
-		{"applied", []state.RuntimeConfigApplyReceipt{rc("gw-1", 3, applied)}, 3, true},
-		{"every gateway failed v5", []state.RuntimeConfigApplyReceipt{rc("gw-1", 5, failed), rc("gw-2", 5, failed)}, 4, true},
-		{"failed first version", []state.RuntimeConfigApplyReceipt{rc("gw-1", 1, failed)}, 0, true},
-		{"one gateway applied v5", []state.RuntimeConfigApplyReceipt{rc("gw-1", 5, applied), rc("gw-2", 5, failed)}, 5, true},
-		{"older failure, newer applied", []state.RuntimeConfigApplyReceipt{rc("gw-1", 2, failed), rc("gw-2", 4, applied)}, 4, true},
-		{"failed v6 and v7", []state.RuntimeConfigApplyReceipt{rc("gw-1", 7, failed), rc("gw-2", 6, failed), rc("gw-3", 3, applied)}, 6, true},
-		{"restarted gateway fell back to v2", []state.RuntimeConfigApplyReceipt{named("gw-1", 5, 2)}, 2, true},
-		{"restarted gateway runs none", []state.RuntimeConfigApplyReceipt{named("gw-1", 5, 0)}, 0, true},
-		{"one gateway runs none, another v4", []state.RuntimeConfigApplyReceipt{named("gw-1", 5, 0), named("gw-2", 5, 4)}, 4, true},
-		{"other daemon", []state.RuntimeConfigApplyReceipt{{Key: api.EdgeWAFEmergencyRulesKey, Scope: state.RuntimeConfigScopeGlobal,
-			Daemon: "apid", Instance: "a", Version: 9, Status: applied}}, -1, false},
-	} {
-		if got, ok := apidserver.RunningGatewayVersion(tc.receipts); got != tc.want || ok != tc.ok {
-			t.Errorf("%s: running = %d, %v; want %d, %v", tc.name, got, ok, tc.want, tc.ok)
-		}
-	}
 }

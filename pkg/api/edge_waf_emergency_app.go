@@ -55,10 +55,14 @@ func EdgeWAFEmergencyAppView(appID string, set EdgeWAFEmergencyRuleSet, exclusio
 // EdgeWAFEmergencyRuleLabel is how events and reviews name an emergency rule.
 func EdgeWAFEmergencyRuleLabel(id string) string { return "Gregale emergency rule " + id }
 
+// CodeEdgeWAFEmergencyExclusionLimit: the app already excludes
+// EdgeWAFEmergencyRulesMax WAF emergency rules.
+const CodeEdgeWAFEmergencyExclusionLimit = "edge_waf_emergency_exclusion_limit"
+
 // ErrEdgeWAFEmergencyExclusionLimit is the refusal of an exclusion past the
 // per-app limit.
 func ErrEdgeWAFEmergencyExclusionLimit(observed int) *Problem {
-	return NewProblem(http.StatusConflict, CodeValidation, "WAF emergency rule exclusion limit reached",
+	return NewProblem(http.StatusConflict, CodeEdgeWAFEmergencyExclusionLimit, "WAF emergency rule exclusion limit reached",
 		fmt.Sprintf("an app can exclude at most %d WAF emergency rules; this app excludes %d. Include one again first.", EdgeWAFEmergencyRulesMax, observed)).
 		WithLimit(int64(EdgeWAFEmergencyRulesMax), int64(observed)).
 		WithDocs(docsBase + "/security#gregale-emergency-rules")
