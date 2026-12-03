@@ -32,6 +32,7 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
 
 - Synchronous only: `Sandbox`, not `AsyncSandbox`. Times are in seconds, as in E2B's Python SDK.
 - `get_host(port)` answers only for exposed ports: pass `ports=` to `create`, or call `sandbox.expose_port(port)`.
+- `sandbox.expose_port(5432, tcp=True)` also gives the port a public TCP port (Gregale only); `sandbox.get_tcp_address(5432)` answers its `host:port`.
 - Files inside `/workspace` use Gregale's files API; other paths go through commands and are capped at 256 KB.
 - The default network mode is `registries`; `allow_internet_access=False` is `none`.
 - A background command's `on_stdout`/`on_stderr` run while you `wait()` on it or iterate it.

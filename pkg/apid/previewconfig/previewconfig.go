@@ -1,5 +1,7 @@
 // Package previewconfig gives a PR preview the values and secrets its
-// production app keeps in the pr-preview scope (ADR-20261028090000).
+// production app keeps in the pr-preview scope (ADR-20261028090000), and a
+// pull request's environment branch the same (ADR-20261113121342 amendment
+// 2026-12-03b).
 package previewconfig
 
 import (
@@ -63,6 +65,23 @@ func Sync(ctx context.Context, store Store, parent, preview state.App) (Result, 
 		preview.PreviewOfSlug == "" || preview.PreviewOfSlug != parent.Slug {
 		return Result{}, ErrNotPreview
 	}
+	return syncInto(ctx, store, parent, preview.ID, api.DefaultEnvScope)
+}
+
+// SyncBranch adds app's pr-preview values and secrets to scope, the scope of
+// a pull request's environment branch of app's project, and updates the ones
+// that differ, so a pr-preview change made after the branch reaches the
+// pull request's next build. The branch got them when it was made; it never
+// gets production's secrets. Like Sync it removes nothing.
+func SyncBranch(ctx context.Context, store Store, app state.App, scope string) (Result, error) {
+	if app.ID == "" || app.ProjectID == "" || app.PreviewOfSlug != "" ||
+		scope == "" || scope == api.DefaultEnvScope || scope == api.PreviewEnvScope || scope == "production" {
+		return Result{}, ErrNotPreview
+	}
+	return syncInto(ctx, store, app, app.ID, scope)
+}
+
+func syncInto(ctx context.Context, store Store, parent state.App, targetAppID, targetScope string) (Result, error) {
 	if parent.ProjectID != "" {
 		_, err := store.ProjectEnvironmentBySlug(ctx, parent.AccountID, parent.ProjectID, api.PreviewEnvScope)
 		if err == nil {
@@ -72,18 +91,18 @@ func Sync(ctx context.Context, store Store, parent, preview state.App) (Result, 
 			return Result{}, fmt.Errorf("previewconfig: check reserved environment: %w", err)
 		}
 	}
-	values, err := syncValues(ctx, store, parent, preview)
+	values, err := syncValues(ctx, store, parent, targetAppID, targetScope)
 	if err != nil {
 		return Result{}, err
 	}
-	secrets, err := syncSecrets(ctx, store, parent, preview)
+	secrets, err := syncSecrets(ctx, store, parent, targetAppID, targetScope)
 	if err != nil {
 		return Result{Values: values}, err
 	}
 	return Result{Values: values, Secrets: secrets}, nil
 }
 
-func syncValues(ctx context.Context, store Store, parent, preview state.App) (int, error) {
+func syncValues(ctx context.Context, store Store, parent state.App, targetAppID, targetScope string) (int, error) {
 	source, err := store.ListAppEnvInScope(ctx, parent.AccountID, parent.ID, api.PreviewEnvScope)
 	if err != nil {
 		return 0, fmt.Errorf("previewconfig: read preview values: %w", err)
@@ -91,7 +110,7 @@ func syncValues(ctx context.Context, store Store, parent, preview state.App) (in
 	if len(source) == 0 {
 		return 0, nil
 	}
-	current, err := store.ListAppEnvInScope(ctx, preview.AccountID, preview.ID, api.DefaultEnvScope)
+	current, err := store.ListAppEnvInScope(ctx, parent.AccountID, targetAppID, targetScope)
 	if err != nil {
 		return 0, fmt.Errorf("previewconfig: read preview app values: %w", err)
 	}
@@ -104,7 +123,7 @@ func syncValues(ctx context.Context, store Store, parent, preview state.App) (in
 		if value, ok := have[row.Key]; ok && value == row.Value {
 			continue
 		}
-		if err := store.UpsertAppEnvInScope(ctx, preview.AccountID, preview.ID, api.DefaultEnvScope, row.Key, row.Value); err != nil {
+		if err := store.UpsertAppEnvInScope(ctx, parent.AccountID, targetAppID, targetScope, row.Key, row.Value); err != nil {
 			return written, fmt.Errorf("previewconfig: write value %s: %w", row.Key, err)
 		}
 		written++
@@ -112,7 +131,7 @@ func syncValues(ctx context.Context, store Store, parent, preview state.App) (in
 	return written, nil
 }
 
-func syncSecrets(ctx context.Context, store Store, parent, preview state.App) (int, error) {
+func syncSecrets(ctx context.Context, store Store, parent state.App, targetAppID, targetScope string) (int, error) {
 	source, err := store.ListAppSecretsInScope(ctx, parent.AccountID, parent.ID, api.PreviewEnvScope)
 	if err != nil {
 		return 0, fmt.Errorf("previewconfig: read preview secrets: %w", err)
@@ -120,7 +139,7 @@ func syncSecrets(ctx context.Context, store Store, parent, preview state.App) (i
 	if len(source) == 0 {
 		return 0, nil
 	}
-	current, err := store.ListAppSecretsInScope(ctx, preview.AccountID, preview.ID, api.DefaultEnvScope)
+	current, err := store.ListAppSecretsInScope(ctx, parent.AccountID, targetAppID, targetScope)
 	if err != nil {
 		return 0, fmt.Errorf("previewconfig: read preview app secrets: %w", err)
 	}
@@ -138,7 +157,7 @@ func syncSecrets(ctx context.Context, store Store, parent, preview state.App) (i
 				continue
 			}
 		}
-		if err := store.UpsertAppSecretWithClassInScope(ctx, preview.AccountID, preview.ID, api.DefaultEnvScope,
+		if err := store.UpsertAppSecretWithClassInScope(ctx, parent.AccountID, targetAppID, targetScope,
 			secret.Key, secret.Kid, secret.ValueHash, secret.SecretClass, secret.Ciphertext); err != nil {
 			return written, fmt.Errorf("previewconfig: write secret %s: %w", secret.Key, err)
 		}

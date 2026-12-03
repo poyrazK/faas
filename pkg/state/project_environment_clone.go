@@ -56,6 +56,9 @@ type ProjectEnvironmentClone struct {
 	// databases and overlays the buckets, so they leave the branch's data
 	// pending instead of refusing it.
 	branchManagedPostgres int
+	// pullRequestOverlay is set on a pull request's branch whose apps'
+	// pr-preview values and secrets it gets (project_environment_clone_pr_branch.go).
+	pullRequestOverlay bool
 }
 
 // ProjectEnvironmentCloneResult contains non-secret copy counts.
@@ -292,7 +295,9 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 	if managed > 0 && !clone.ShareResources && !clone.ManagedBindingsPrepared {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, &ProjectEnvironmentCloneManagedBindingsError{ManagedSecretCount: managed}
 	}
-	if err := m.checkProjectCloneQuotaLocked(apps, valueScopes, clone.ManagedBindingsPrepared, limits, clone.capturedValues); err != nil {
+	pullRequest := clone.pullRequestBranch()
+	overlay := pullRequest && m.pullRequestBranchOverlayLocked(clone.ProjectID)
+	if err := m.checkProjectCloneQuotaLocked(apps, valueScopes, clone.ManagedBindingsPrepared, limits, clone.capturedValues, pullRequest, overlay); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
 	if err := m.validateProjectCloneTrafficPoliciesLocked(apps, clone.SourceSlug, clone.TargetSlug); err != nil {
@@ -414,11 +419,22 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 		result.VariablesCopied, result.SecretsCopied = m.copyCapturedCloneValuesLocked(clone, created.CreatedAt)
 	} else {
 		result.VariablesCopied = m.copyProjectEnvironmentVariablesLocked(apps, valueScopes, clone.TargetSlug, created.CreatedAt)
-		result.SecretsCopied = m.copyProjectEnvironmentSecretsLocked(apps, valueScopes, clone.TargetSlug, created.CreatedAt)
+		switch {
+		case overlay:
+			// A pull request's branch: pr-preview values over production's,
+			// and pr-preview secrets in place of production's.
+			preview := previewValueScopes(apps)
+			result.VariablesCopied += m.copyProjectEnvironmentVariablesLocked(apps, preview, clone.TargetSlug, created.CreatedAt)
+			result.SecretsCopied = m.copyProjectEnvironmentSecretsLocked(apps, preview, clone.TargetSlug, created.CreatedAt)
+		case !pullRequest:
+			result.SecretsCopied = m.copyProjectEnvironmentSecretsLocked(apps, valueScopes, clone.TargetSlug, created.CreatedAt)
+		}
 	}
 	if clone.capturedValues == nil {
-		result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created.CreatedAt)
-		result.SecretReferencesCopied = m.copyProjectEnvironmentSecretReferencesLocked(apps, source.ID, created, now)
+		if !pullRequest {
+			result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created.CreatedAt)
+			result.SecretReferencesCopied = m.copyProjectEnvironmentSecretReferencesLocked(apps, source.ID, created, now)
+		}
 		m.copyProjectEnvironmentSecretSuppressionsLocked(apps, source.ID, created, now)
 	} else if len(capturedRecords) > 0 {
 		// A durable clone writes the shared secrets it captured
@@ -525,7 +541,7 @@ func (m *MemStore) projectCloneManagedSecretCountLocked(apps map[string]string, 
 	return count
 }
 
-func (m *MemStore) checkProjectCloneQuotaLocked(apps map[string]string, scopes map[string]string, managedBindingsPrepared bool, limits api.Limits, captured map[string]projectCloneWorkloadValues) error {
+func (m *MemStore) checkProjectCloneQuotaLocked(apps map[string]string, scopes map[string]string, managedBindingsPrepared bool, limits api.Limits, captured map[string]projectCloneWorkloadValues, pullRequest, overlay bool) error {
 	for appID, slug := range apps {
 		source := scopes[appID]
 		secretCount, sourceSecrets, envCount, sourceEnv := 0, 0, 0, 0
@@ -559,8 +575,12 @@ func (m *MemStore) checkProjectCloneQuotaLocked(apps map[string]string, scopes m
 			}
 			continue
 		}
+		if pullRequest {
+			// A pull request's branch copies no secret and no reference.
+			sourceSecrets, sourceEnv = m.pullRequestBranchQuotaLocked(appID, source, overlay)
+		}
 		observedSecrets := secretCount + sourceSecrets
-		if managedBindingsPrepared {
+		if managedBindingsPrepared && !pullRequest {
 			for _, secret := range m.secrets {
 				if secret.AppID == appID && secret.Scope == source && (secret.ManagedPostgresBindingID != "" || secret.ManagedObjectStorageCredentialID != "") {
 					observedSecrets--
