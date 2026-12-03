@@ -383,6 +383,10 @@ func localImagesAtomicRequest(t *testing.T, e apidserver.TestEnv, path string, s
 		req.URL.RawQuery = "plan_token=" + url.QueryEscape(token)
 	}
 	req.Header.Set(api.ProjectSafeReleaseHeader, "atomic")
+	if strings.HasSuffix(path, "/safe-deploy") {
+		// An atomic apply is a durable submission attempt.
+		req.Header.Set(api.DeploymentAttemptHeader, strings.Repeat("a", 32))
+	}
 	rec := httptest.NewRecorder()
 	(*e.H()).ServeHTTP(rec, req)
 	return rec
@@ -464,7 +468,7 @@ func TestProjectLocalImages_JoinAnAtomicRelease(t *testing.T) {
 			t.Fatalf("workload %s image_source = %q, want local_upload", w.Name, w.ImageSource)
 		}
 	}
-	apply := localImagesAtomicRequest(t, e, "/v1/projects", source, map[string]string{
+	apply := localImagesAtomicRequest(t, e, "/v1/projects/safe-deploy", source, map[string]string{
 		"project_slug": "shop", "plan_token": plan.PlanToken, "local_images": localImagesField(t, uploads),
 	})
 	var applied api.ApplyResponse
