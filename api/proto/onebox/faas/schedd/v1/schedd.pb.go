@@ -3790,8 +3790,12 @@ type SandboxRunStart struct {
 	BrowserProfile *SandboxBrowserProfile `protobuf:"bytes,28,opt,name=browser_profile,json=browserProfile,proto3" json:"browser_profile,omitempty"`
 	// browser_recording records the session's browser (ADR-20261201081510 §1).
 	BrowserRecording *SandboxBrowserRecording `protobuf:"bytes,29,opt,name=browser_recording,json=browserRecording,proto3" json:"browser_recording,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// egress_proxy_id and egress_proxy_sealed are a web session's customer
+	// egress proxy, passed through to vmmd (ADR-20261202083459 §1).
+	EgressProxyId     string `protobuf:"bytes,30,opt,name=egress_proxy_id,json=egressProxyId,proto3" json:"egress_proxy_id,omitempty"`
+	EgressProxySealed []byte `protobuf:"bytes,31,opt,name=egress_proxy_sealed,json=egressProxySealed,proto3" json:"egress_proxy_sealed,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4027,6 +4031,20 @@ func (x *SandboxRunStart) GetBrowserRecording() *SandboxBrowserRecording {
 	return nil
 }
 
+func (x *SandboxRunStart) GetEgressProxyId() string {
+	if x != nil {
+		return x.EgressProxyId
+	}
+	return ""
+}
+
+func (x *SandboxRunStart) GetEgressProxySealed() []byte {
+	if x != nil {
+		return x.EgressProxySealed
+	}
+	return nil
+}
+
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
 type SandboxRunTask struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -4144,7 +4162,12 @@ type SandboxRunAction struct {
 	Tab     int32    `protobuf:"varint,17,opt,name=tab,proto3" json:"tab,omitempty"`
 	// desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4);
 	// its text is type's, its direction scroll's.
-	Desktop       *SandboxRunDesktopAction `protobuf:"bytes,18,opt,name=desktop,proto3" json:"desktop,omitempty"`
+	Desktop *SandboxRunDesktopAction `protobuf:"bytes,18,opt,name=desktop,proto3" json:"desktop,omitempty"`
+	// mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4): the tool and its arguments as JSON object
+	// text. vmmd validates them.
+	McpTool       string `protobuf:"bytes,19,opt,name=mcp_tool,json=mcpTool,proto3" json:"mcp_tool,omitempty"`
+	McpArguments  string `protobuf:"bytes,20,opt,name=mcp_arguments,json=mcpArguments,proto3" json:"mcp_arguments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4303,6 +4326,20 @@ func (x *SandboxRunAction) GetDesktop() *SandboxRunDesktopAction {
 		return x.Desktop
 	}
 	return nil
+}
+
+func (x *SandboxRunAction) GetMcpTool() string {
+	if x != nil {
+		return x.McpTool
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetMcpArguments() string {
+	if x != nil {
+		return x.McpArguments
+	}
+	return ""
 }
 
 // SandboxRunDesktopAction is a desktop action's fields, as vmmd's
@@ -7068,7 +7105,11 @@ type AgentRunBooted struct {
 	EgressPolicy bool `protobuf:"varint,4,opt,name=egress_policy,json=egressPolicy,proto3" json:"egress_policy,omitempty"`
 	// base echoes SandboxRunStart.base for the session schedd booted
 	// (ADR-20261128180407 amendment 2).
-	Base          string `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
+	Base string `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
+	// egress_proxy relays vmmd's RunSandboxBooted.egress_proxy
+	// (ADR-20261202083459 §1); agentd closes a session with a proxy that
+	// boots without it.
+	EgressProxy   bool `protobuf:"varint,7,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7143,6 +7184,13 @@ func (x *AgentRunBooted) GetBase() string {
 		return x.Base
 	}
 	return ""
+}
+
+func (x *AgentRunBooted) GetEgressProxy() bool {
+	if x != nil {
+		return x.EgressProxy
+	}
+	return false
 }
 
 type AgentRunOutput struct {
@@ -11895,7 +11943,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\frequire_node\x18\x06 \x01(\bR\vrequireNode\x12\x12\n" +
 	"\x04fork\x18\a \x01(\bR\x04fork\x12\x1f\n" +
 	"\vforked_from\x18\b \x01(\tR\n" +
-	"forkedFrom\"\xc5\t\n" +
+	"forkedFrom\"\x9d\n" +
+	"\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -11931,14 +11980,16 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\breattach\x18\x1a \x01(\v2).onebox.faas.schedd.v1.SandboxRunReattachR\breattach\x12\x12\n" +
 	"\x04base\x18\x1b \x01(\tR\x04base\x12U\n" +
 	"\x0fbrowser_profile\x18\x1c \x01(\v2,.onebox.faas.schedd.v1.SandboxBrowserProfileR\x0ebrowserProfile\x12[\n" +
-	"\x11browser_recording\x18\x1d \x01(\v2..onebox.faas.schedd.v1.SandboxBrowserRecordingR\x10browserRecording\"\x9c\x01\n" +
+	"\x11browser_recording\x18\x1d \x01(\v2..onebox.faas.schedd.v1.SandboxBrowserRecordingR\x10browserRecording\x12&\n" +
+	"\x0fegress_proxy_id\x18\x1e \x01(\tR\regressProxyId\x12.\n" +
+	"\x13egress_proxy_sealed\x18\x1f \x01(\fR\x11egressProxySealed\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1b\n" +
 	"\tmax_chars\x18\x03 \x01(\x05R\bmaxChars\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\x03R\ttimeoutMs\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\x87\x04\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xc7\x04\n" +
 	"\x10SandboxRunAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -11961,7 +12012,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\await_ms\x18\x0f \x01(\x03R\x06waitMs\x12\x14\n" +
 	"\x05paths\x18\x10 \x03(\tR\x05paths\x12\x10\n" +
 	"\x03tab\x18\x11 \x01(\x05R\x03tab\x12H\n" +
-	"\adesktop\x18\x12 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\"\xb6\x02\n" +
+	"\adesktop\x18\x12 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\x12\x19\n" +
+	"\bmcp_tool\x18\x13 \x01(\tR\amcpTool\x12#\n" +
+	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\"\xb6\x02\n" +
 	"\x17SandboxRunDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +
@@ -12170,7 +12223,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xb4\x01\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xd7\x01\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -12179,7 +12232,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"reattached\x12\x18\n" +
 	"\aactions\x18\x03 \x01(\bR\aactions\x12#\n" +
 	"\regress_policy\x18\x04 \x01(\bR\fegressPolicy\x12\x12\n" +
-	"\x04base\x18\x06 \x01(\tR\x04base\">\n" +
+	"\x04base\x18\x06 \x01(\tR\x04base\x12!\n" +
+	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +

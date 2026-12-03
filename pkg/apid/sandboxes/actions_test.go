@@ -239,3 +239,41 @@ func TestActionResultWaits(t *testing.T) {
 }
 
 func decode(b []byte, out any) error { return json.Unmarshal(b, out) }
+
+// adr: 20261202083459 §4 — an mcp action records its Playwright MCP tool
+// and canonical arguments, so a retry with the same call is the same action;
+// the screenshot tool always keeps the viewport; other kinds take neither.
+func TestCreateActionRecordsMCPCalls(t *testing.T) {
+	f := actionsFixture(t)
+	body := `{"kind":"mcp","tool":"browser_click","arguments":{ "target":"e12", "doubleClick":true },"max_chars":20000}`
+	w, a := f.act(t, "sbx-web", body, "k-mcp")
+	if w.Code != http.StatusAccepted || a.Kind != api.SandboxBrowserActionMCP {
+		t.Fatalf("create = %d %s", w.Code, w.Body.String())
+	}
+	got := f.store.apiActions[0].args
+	if got.Tool != "browser_click" || got.Arguments != `{"doubleClick":true,"target":"e12"}` || got.MaxChars != 20000 || got.Screenshot {
+		t.Fatalf("recorded %+v", got)
+	}
+	reordered := `{"kind":"mcp","tool":"browser_click","arguments":{"doubleClick":true,"target":"e12"},"max_chars":20000}`
+	if w, again := f.act(t, "sbx-web", reordered, "k-mcp"); w.Code != http.StatusAccepted || !again.Existing {
+		t.Fatalf("a retry with the arguments reordered = %d %+v", w.Code, again)
+	}
+	if w, _ := f.act(t, "sbx-web", `{"kind":"mcp","tool":"browser_take_screenshot"}`, ""); w.Code != http.StatusAccepted ||
+		!f.store.apiActions[1].args.Screenshot || f.store.apiActions[1].args.Arguments != "{}" {
+		t.Fatalf("screenshot = %d %+v", w.Code, f.store.apiActions[1].args)
+	}
+	for _, tc := range []struct{ name, body, detail string }{
+		{"a code-running tool", `{"kind":"mcp","tool":"browser_evaluate","arguments":{"function":"() => document.cookie"}}`, "tool must be one of"},
+		{"a file-writing argument", `{"kind":"mcp","tool":"browser_snapshot","arguments":{"filename":"/workspace/x"}}`, "takes only"},
+		{"arguments that are not an object", `{"kind":"mcp","tool":"browser_snapshot","arguments":[1]}`, "JSON object"},
+		{"a private url", `{"kind":"mcp","tool":"browser_navigate","arguments":{"url":"http://10.0.0.1/"}}`, "public host"},
+		{"a tool on another kind", `{"kind":"snapshot","tool":"browser_snapshot"}`, "go with kind mcp"},
+	} {
+		if w, _ := f.act(t, "sbx-web", tc.body, ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.detail) {
+			t.Errorf("%s: %d %s", tc.name, w.Code, w.Body.String())
+		}
+	}
+	if len(f.store.apiActions) != 2 {
+		t.Fatalf("a refused mcp action was recorded: %+v", f.store.apiActions)
+	}
+}

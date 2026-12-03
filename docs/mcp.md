@@ -411,7 +411,7 @@ turn. `--tools` lists only the selected toolsets, comma-separated
 | `build-tools` | Local authoring, opt-in hosted Node/Go/Python publication and original-key read-only Task recovery inspection |
 | `registry` | Search durable published versions and describe exact tools; personal hosted connections require exact owner-created tool grants |
 | `invoke` | Invoke exact registered versions, read durable status/results and request cancellation; hosted calls require separate invocation consent and exact owner grants |
-| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports; see and use a desktop session's screen (see [Sandbox sessions](#sandbox-sessions)) |
+| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports; see and use a desktop session's screen; drive a browser session with Playwright MCP's tools (see [Sandbox sessions](#sandbox-sessions)) |
 | `all` | Every tool allowed by the server operator (explicit opt-in) |
 
 For example, `gregale mcp serve --transport stdio --tools core,diagnose`.
@@ -692,6 +692,39 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
 its noVNC preview port (6080 to use it, 6081 to watch).
+
+### Browsers
+
+An agent that knows Playwright MCP can drive a browser session (Hobby and
+higher) with the same tools. Create one with `gregale_create_sandbox`,
+`browser: true` and a `codex`, `opencode` or `claude-code` preset with
+`ram_mb` 1024 or more; give `network: web` to reach the web, and
+`egress_proxy` to leave through one of the account's egress proxies
+(`/v1/sandbox-egress-proxies`). Then:
+
+| Tool | Playwright MCP tool |
+|---|---|
+| `gregale_sandbox_browser_navigate` | `browser_navigate` |
+| `gregale_sandbox_browser_snapshot` | `browser_snapshot` |
+| `gregale_sandbox_browser_click` | `browser_click` |
+| `gregale_sandbox_browser_type` | `browser_type` |
+| `gregale_sandbox_browser_press_key` | `browser_press_key` |
+| `gregale_sandbox_browser_select_option` | `browser_select_option` |
+| `gregale_sandbox_browser_hover` | `browser_hover` |
+| `gregale_sandbox_browser_wait_for` | `browser_wait_for` |
+| `gregale_sandbox_browser_screenshot` | `browser_take_screenshot` (answers with a JPEG image) |
+| `gregale_sandbox_browser_tabs` | `browser_tabs` |
+| `gregale_sandbox_browser_file_upload` | `browser_file_upload` (files under `/workspace`) |
+
+Snapshot refs such as `e12` stay valid from one call to the next. Each call
+is a browser action: it counts against the session's actions, is recorded on
+its timeline, waits while a person holds control in the live view, and
+answers with `challenge` and a notice when the page shows a CAPTCHA, which a
+person solves in the live view. Text answers keep 20,000 characters unless
+`max_chars` asks for up to 100,000. Playwright MCP's code-running tools
+(`browser_evaluate`, `browser_run_code_unsafe`) are not offered; run code
+with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
+`POST /v1/sandboxes/{id}/actions`, with `tool` and `arguments`.
 
 ## Build and publish tools
 

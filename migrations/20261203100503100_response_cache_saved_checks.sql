@@ -1,4 +1,4 @@
--- filename: 20261203074819100_response_cache_saved_checks.sql
+-- filename: 20261203100503100_response_cache_saved_checks.sql
 -- migration-compat: expand
 
 -- +goose Up

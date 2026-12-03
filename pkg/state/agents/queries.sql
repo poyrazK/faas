@@ -488,13 +488,13 @@ SELECT count(*)::integer FROM sandbox_sessions WHERE account_id=sqlc.arg(account
 
 -- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution)
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
   sqlc.narg(template_id)::text::uuid,sqlc.arg(browser)::boolean,sqlc.narg(task_kind)::text,sqlc.narg(task_url)::text,
   sqlc.narg(task_max_chars)::integer,sqlc.narg(egress_allow)::text[],sqlc.narg(egress_deny)::text[],
-  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer,sqlc.narg(desktop_resolution)::text)
+  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer,sqlc.narg(desktop_resolution)::text,sqlc.narg(egress_proxy_id)::text::uuid)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -633,8 +633,11 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.fork_capture_id::text, '')::text AS fork_capture_id,
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
-  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded
+  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
+  coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
+  coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
    OR (sb.fork_capture_id IS NULL AND cap.session_id=sb.id AND cap.state='live' AND cap.purpose='pause')
  LEFT JOIN sandbox_volumes vol ON vol.session_id=sb.id
@@ -1085,10 +1088,11 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- A fork is a new session with its source's machine, network, image and
 -- volume size, queued until its capture is uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id)
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
-  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid
+  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
+  src.egress_proxy_id
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
 
@@ -1823,3 +1827,67 @@ SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.bytes, r.f
 -- name: RequestSandboxBrowserRecordingDelete :execrows
 UPDATE sandbox_browser_recordings SET delete_requested_at=now()
  WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL;
+
+-- name: RecordSandboxBrowserChallenge :execrows
+-- agentd asks a person to solve a CAPTCHA a session's action reached
+-- (ADR-20261202083459 §3), under the session's lease and at most once per
+-- interval per session.
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin)
+SELECT sb.account_id, sb.id, sqlc.arg(provider)::text, sqlc.arg(page_origin)::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+
+-- name: ClaimSandboxBrowserChallenges :many
+-- meterd leases due challenge notifications.
+UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs => sqlc.arg(lease_sec)::integer)
+ WHERE c.id IN (SELECT d.id FROM sandbox_browser_challenges d
+                 WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
+                 ORDER BY d.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at;
+
+-- name: FinishSandboxBrowserChallenge :execrows
+UPDATE sandbox_browser_challenges SET state=sqlc.arg(state)::text, finished_at=now(), lease_until=NULL,
+  last_error=sqlc.narg(last_error)::text
+ WHERE id=sqlc.arg(id)::text::uuid AND state='pending';
+
+-- name: RetrySandboxBrowserChallenge :execrows
+-- A failed delivery waits and is tried again, until max_attempts fail.
+UPDATE sandbox_browser_challenges SET attempts=attempts + 1, lease_until=NULL, last_error=sqlc.arg(last_error)::text,
+  available_at=now() + make_interval(secs => sqlc.arg(delay_sec)::integer),
+  state=CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN 'failed' ELSE 'pending' END,
+  finished_at=CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN now() ELSE NULL END
+ WHERE id=sqlc.arg(id)::text::uuid AND state='pending';
+
+-- name: CreateSandboxEgressProxy :one
+-- apid registers an account's egress proxy (ADR-20261202083459 §1), within
+-- the plan's count, in one statement under the account's lock.
+INSERT INTO sandbox_egress_proxies (id, account_id, name, host, port, scheme, sealed_url, aup_accepted_by, aup_accepted_at)
+VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(host)::text,
+  sqlc.arg(port)::integer, sqlc.arg(scheme)::text, sqlc.arg(sealed_url)::bytea, sqlc.arg(aup_accepted_by)::text::uuid, now())
+RETURNING id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at;
+
+-- name: CountSandboxEgressProxies :one
+SELECT count(*)::bigint FROM sandbox_egress_proxies WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxEgressProxies :many
+SELECT id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at
+  FROM sandbox_egress_proxies WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY name;
+
+-- name: SandboxEgressProxyIDByName :one
+SELECT id::text AS id FROM sandbox_egress_proxies
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: DeleteSandboxEgressProxy :execrows
+-- A proxy that a session not yet ended names stays: deleting it would end
+-- that session's egress at its next start.
+DELETE FROM sandbox_egress_proxies ep
+ WHERE ep.account_id=sqlc.arg(account_id)::text::uuid AND ep.name=sqlc.arg(name)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.egress_proxy_id=ep.id
+                    AND sb.state NOT IN ('closed','failed','expired'));
+
+-- name: SandboxEgressProxyInUse :one
+SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies ep JOIN sandbox_sessions sb ON sb.egress_proxy_id=ep.id
+  WHERE ep.account_id=sqlc.arg(account_id)::text::uuid AND ep.name=sqlc.arg(name)::text
+    AND sb.state NOT IN ('closed','failed','expired'))::boolean AS in_use;

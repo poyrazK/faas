@@ -127,10 +127,35 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 	if body.Kind == "type" && body.Text == nil {
 		return args, api.ErrValidation("type needs a ref from the last snapshot and the text to enter")
 	}
+	if p := mcpActionArgs(body, &args); p != nil {
+		return args, p
+	}
 	if refusal := agentstore.ValidateSandboxAction(body.Kind, args, networkMode, timeoutSec); refusal != "" {
 		return args, api.ErrValidation(refusal)
 	}
 	return args, nil
+}
+
+// mcpActionArgs records an mcp action's Playwright MCP call
+// (ADR-20261202083459 §4): its tool and its arguments as canonical JSON.
+// Its screenshot tool always keeps the viewport as the action's screenshot.
+// Other kinds take neither field.
+func mcpActionArgs(body api.SandboxActionRequest, args *agentstore.SandboxActionArgs) *api.Problem {
+	if body.Kind != api.SandboxBrowserActionMCP {
+		if body.Tool != "" || len(body.Arguments) > 0 {
+			return api.ErrValidation("tool and arguments go with kind mcp")
+		}
+		return nil
+	}
+	canonical, err := api.CanonicalSandboxBrowserMCPArguments(body.Arguments)
+	if err != nil {
+		return api.ErrValidation(err.Error())
+	}
+	args.Tool, args.Arguments = body.Tool, canonical
+	if body.Tool == api.SandboxBrowserMCPScreenshotTool {
+		args.Screenshot = true
+	}
+	return nil
 }
 
 // actionIdempotencyKey is the request's Idempotency-Key, or a fresh one
@@ -204,7 +229,7 @@ func (h *Handler) ListActions(w http.ResponseWriter, r *http.Request, acct state
 	out := api.SandboxActionList{Actions: make([]api.SandboxActionSummary, 0, len(rows))}
 	for _, a := range rows {
 		out.Actions = append(out.Actions, api.SandboxActionSummary{Seq: a.Seq, Kind: a.Kind, URL: a.Args.URL, Ref: a.Args.Ref, Tab: a.Args.Tab,
-			State: a.State, ExitCode: a.ExitCode, CreatedAt: a.CreatedAt, FinishedAt: a.FinishedAt, HasScreenshot: a.ScreenshotBytes > 0})
+			Tool: a.Args.Tool, State: a.State, ExitCode: a.ExitCode, CreatedAt: a.CreatedAt, FinishedAt: a.FinishedAt, HasScreenshot: a.ScreenshotBytes > 0})
 	}
 	if len(rows) == limit && rows[len(rows)-1].Seq > 1 {
 		out.NextBefore = rows[len(rows)-1].Seq

@@ -1,4 +1,4 @@
--- filename: 20261203074819300_alert_rules_cache_refresh_wakes.sql
+-- filename: 20261203100503300_alert_rules_cache_refresh_wakes.sql
 -- migration-compat: contract
 -- Validate widened checks before swapping them in, so writes stay available
 -- during validation and the old metric vocabulary is admitted throughout.

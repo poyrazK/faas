@@ -63,7 +63,7 @@
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { accessSync, appendFileSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
@@ -189,6 +189,34 @@ function profileDir() {
   return process.env.GREGALE_BROWSER_PROFILE || '/tmp/gregale-browser';
 }
 
+// desktopUserAgent is the user agent desktop Chrome on Linux sends, for the
+// Chromium whose --version printed text: Chromium otherwise says
+// HeadlessChrome, which sites refuse or degrade (ADR-20261202083459 §2). It
+// disguises nothing else. Without a version it answers ''.
+export function desktopUserAgent(text) {
+  const m = /(\d+)\.\d+\.\d+\.\d+/.exec(String(text));
+  return m ? `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${m[1]}.0.0.0 Safari/537.36` : '';
+}
+
+let userAgent;
+
+// browserIdentityArgs are the flags that make the browser an ordinary
+// desktop Chrome: its user agent, and no navigator.webdriver.
+export function browserIdentityArgs(ua) {
+  return [...(ua ? [`--user-agent=${ua}`] : []), '--disable-blink-features=AutomationControlled'];
+}
+
+function chromiumUserAgent(path) {
+  if (userAgent === undefined) {
+    try {
+      userAgent = desktopUserAgent(execFileSync(path, ['--version'], { encoding: 'utf8', timeout: 10_000 }));
+    } catch {
+      userAgent = '';
+    }
+  }
+  return userAgent;
+}
+
 // launch starts Chromium with CDP on CDP_PORT.
 function launch(profile, extra) {
   mkdirSync(profile, { recursive: true });
@@ -198,7 +226,7 @@ function launch(profile, extra) {
   const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
     '--no-default-browser-check', '--window-size=1280,800', '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
-    '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...extra, 'about:blank'];
+    '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())), ...extra, 'about:blank'];
   return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'] });
 }
 
@@ -407,11 +435,81 @@ export async function fetchPage(port, { url, maxChars, timeout }) {
     await Promise.race([load, new Promise((r) => setTimeout(r, wait))]);
     const { result } = await cdp.send('Runtime.evaluate', { expression: PAGE_TEXT, returnByValue: true });
     const page = result.value || {};
-    return pageResult(url, page.url, status, page.title, page.text, maxChars);
+    const out = pageResult(url, page.url, status, page.title, page.text, maxChars);
+    const challenge = await detectChallenge(async () => {
+      const signals = await cdp.send('Runtime.evaluate', { expression: CHALLENGE_SIGNALS, returnByValue: true });
+      return signals.result && signals.result.value;
+    });
+    if (challenge) {
+      out.challenge = challenge;
+    }
+    return out;
   } finally {
     ws.close();
     http.get({ host: '127.0.0.1', port, path: `/json/close/${target.id}` }).on('error', () => {});
   }
+}
+
+// ---- Challenge pages (ADR-20261202083459 §3) -------------------------------
+//
+// A page that puts a CAPTCHA in front of its content is reported, never
+// touched: a person solves it in the live view. CHALLENGE_SIGNALS reads only
+// markers: the title, the visible frames' and challenge widgets' origins.
+// Scripts alone do not count, since invisible score-based CAPTCHAs load on
+// ordinary pages.
+export const CHALLENGE_SIGNALS = `(() => {
+  const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+  const frames = Array.from(document.querySelectorAll('iframe[src]')).filter(seen).map((f) => f.src).slice(0, 50);
+  const marks = [];
+  for (const [sel, provider] of [['#challenge-form,#cf-challenge-running,.cf-turnstile', 'cloudflare'], ['.g-recaptcha', 'recaptcha'],
+    ['.h-captcha', 'hcaptcha'], ['#px-captcha', 'perimeterx']]) {
+    if (Array.from(document.querySelectorAll(sel)).some(seen)) marks.push(provider);
+  }
+  return { title: document.title, frames, marks };
+})()`;
+
+const CHALLENGE_FRAMES = [
+  [/^https:\/\/challenges\.cloudflare\.com\//, 'cloudflare'],
+  [/^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/.*\/(anchor|bframe)/, 'recaptcha'],
+  [/^https:\/\/([a-z0-9-]+\.)*hcaptcha\.com\//, 'hcaptcha'],
+  [/^https:\/\/([a-z0-9-]+\.)*(arkoselabs\.com|funcaptcha\.com)\//, 'arkose'],
+  [/^https:\/\/([a-z0-9-]+\.)*captcha-delivery\.com\//, 'datadome'],
+  [/^https:\/\/([a-z0-9-]+\.)*(px-cdn\.net|perimeterx\.net|px-cloud\.net)\//, 'perimeterx'],
+];
+
+// detectChallenge reads the page's challenge signals with read. A page that
+// navigates while they are read (a challenge page often reloads itself)
+// counts as no challenge: the action or fetch it follows still succeeds.
+export async function detectChallenge(read) {
+  try {
+    return classifyChallenge(await read());
+  } catch {
+    return undefined;
+  }
+}
+
+// classifyChallenge answers {kind: 'captcha', provider} when the signals show
+// a challenge, else undefined.
+export function classifyChallenge(signals) {
+  if (!signals || typeof signals !== 'object') {
+    return undefined;
+  }
+  const title = String(signals.title || '');
+  if (/^just a moment\.\.\.$/i.test(title.trim()) || /^attention required! \| cloudflare$/i.test(title.trim())) {
+    return { kind: 'captcha', provider: 'cloudflare' };
+  }
+  for (const src of Array.isArray(signals.frames) ? signals.frames : []) {
+    if (/[?&]size=invisible\b/.test(String(src))) {
+      continue;
+    }
+    for (const [re, provider] of CHALLENGE_FRAMES) {
+      if (re.test(String(src))) {
+        return { kind: 'captcha', provider };
+      }
+    }
+  }
+  const marks = Array.isArray(signals.marks) ? signals.marks : [];
+  return marks.length > 0 ? { kind: 'captcha', provider: String(marks[0]) } : undefined;
 }
 
 // fetchMain runs a browse task: it uses the session's Chromium, starting one
@@ -454,7 +552,12 @@ async function fetchMain(argv) {
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
 // keys press may press, with their CDP key event fields.
 export const ACT_KINDS = ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
-  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close'];
+  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp'];
+// MCP_TOOLS are the Playwright MCP tools act mcp calls (ADR-20261202083459
+// §4), as api.SandboxBrowserMCPTools lists them; vmmd checked their
+// arguments.
+export const MCP_TOOLS = ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_press_key',
+  'browser_select_option', 'browser_hover', 'browser_wait_for', 'browser_take_screenshot', 'browser_tabs', 'browser_file_upload'];
 // WAIT_FOR are the conditions wait takes (ADR-20261128180713 §3).
 export const WAIT_FOR = ['text', 'ref_gone', 'url_contains', 'load', 'ms'];
 // TABS_MAX is the most tabs a session keeps; a page's popups past it are
@@ -526,6 +629,13 @@ export function actArgs(argv) {
       out.direction = raw;
       continue;
     }
+    if (flag === '--tool') {
+      if (!MCP_TOOLS.includes(raw)) {
+        throw new Error(`gregale-browser act: --tool must be one of ${MCP_TOOLS.join(', ')}`);
+      }
+      out.tool = raw;
+      continue;
+    }
     if (flag === '--action-id') {
       // The action's ID, for the session recording's timeline only.
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
@@ -582,11 +692,22 @@ export function actArgs(argv) {
     tab_open: url,
     tab_switch: () => out.tab,
     tab_close: () => out.tab,
+    mcp: () => {
+      if (!out.tool) {
+        return false;
+      }
+      try {
+        out.arguments = JSON.parse(out.value ?? '{}');
+      } catch {
+        return false;
+      }
+      return out.arguments !== null && typeof out.arguments === 'object' && !Array.isArray(out.arguments);
+    },
   };
   if (!need[kind]()) {
     throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref; ` +
       'type: --ref and -- <text>; select: --ref and -- <values>; upload: --ref and -- <paths under /workspace>; press: --key; ' +
-      'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab)');
+      'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab; mcp: --tool and -- <JSON object>)');
   }
   return out;
 }
@@ -1086,6 +1207,10 @@ export async function actOn(port, args) {
     if (waitMet !== undefined) {
       page.wait_met = waitMet;
     }
+    const challenge = await detectChallenge(() => evaluate(CHALLENGE_SIGNALS));
+    if (challenge) {
+      page.challenge = challenge;
+    }
     if (args.screenshot) {
       const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
       const image = Buffer.from(shot.data, 'base64');
@@ -1096,6 +1221,255 @@ export async function actOn(port, args) {
   } finally {
     ws.close();
   }
+}
+
+// ---- Playwright MCP (ADR-20261202083459 §4) --------------------------------
+//
+// act mcp calls one Playwright MCP tool. The first call starts one
+// long-lived playwright-mcp on 127.0.0.1:MCP_PORT, attached to the
+// session's browser over CDP; every call reuses one MCP session, whose ID is
+// kept in the state directory, so the refs of a snapshot stay valid for the
+// next call. Images never reach the action's output: browser_take_screenshot's
+// image becomes the action's screenshot file, which vmmd stores.
+
+export const MCP_PORT = Number(process.env.GREGALE_BROWSER_MCP_PORT || 8931);
+const MCP_PROTOCOL = '2025-06-18';
+const MCP_START_SECONDS = 20;
+
+// mcpServerArgs are playwright-mcp's flags. It checks each request's Host
+// against --allowed-hosts (its default is localhost:<port>), and act
+// speaks to 127.0.0.1.
+export function mcpServerArgs(cdpPort, port, dir) {
+  return ['--cdp-endpoint', `http://127.0.0.1:${cdpPort}`, '--host', '127.0.0.1', '--port', String(port),
+    '--allowed-hosts', `127.0.0.1:${port}`, '--image-responses', 'allow', '--output-dir', join(dir, 'mcp-output')];
+}
+
+function mcpSessionFile(dir = stateDir()) {
+  return join(dir, 'mcp-session.json');
+}
+
+function portOpen(port) {
+  return new Promise((resolve) => {
+    const s = net.connect({ host: '127.0.0.1', port });
+    s.once('connect', () => {
+      s.destroy();
+      resolve(true);
+    });
+    s.once('error', () => resolve(false));
+  });
+}
+
+// ensureMCPServer starts playwright-mcp unless it already answers.
+async function ensureMCPServer(cdpPort, deadline) {
+  if (await portOpen(MCP_PORT)) {
+    return false;
+  }
+  const dir = stateDir();
+  mkdirSync(join(dir, 'mcp-output'), { recursive: true, mode: 0o700 });
+  rmSync(mcpSessionFile(dir), { force: true });
+  const bin = process.env.GREGALE_PLAYWRIGHT_MCP || 'playwright-mcp';
+  // Playwright MCP reads files (browser_file_upload) only under its
+  // working directory or its output directory: the session's workspace.
+  const cwd = existsSync('/workspace') ? '/workspace' : process.cwd();
+  const child = spawn(bin, mcpServerArgs(cdpPort, MCP_PORT, dir), { cwd, detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+  const until = Math.min(deadline, Date.now() + MCP_START_SECONDS * 1000);
+  while (Date.now() < until) {
+    if (await portOpen(MCP_PORT)) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('Playwright MCP did not start');
+}
+
+// mcpMessages reads a Streamable HTTP answer: one JSON message, or a
+// stream of server-sent events whose data lines are messages.
+export function mcpMessages(contentType, body) {
+  if (!/text\/event-stream/i.test(contentType || '')) {
+    return body.trim() ? [JSON.parse(body)] : [];
+  }
+  const out = [];
+  for (const event of body.split(/\r?\n\r?\n/)) {
+    const data = event.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
+    if (data) {
+      try {
+        out.push(JSON.parse(data));
+      } catch {
+        // A line that is not a message is skipped.
+      }
+    }
+  }
+  return out;
+}
+
+async function mcpPost(session, message, deadline) {
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  if (session) {
+    headers['mcp-session-id'] = session.id;
+    headers['mcp-protocol-version'] = session.protocol;
+  }
+  const res = await fetch(`http://127.0.0.1:${MCP_PORT}/mcp`, { method: 'POST', headers, body: JSON.stringify(message),
+    signal: AbortSignal.timeout(Math.max(1000, deadline - Date.now())) });
+  const body = await res.text();
+  // A refusal (an unknown session is 404 "Session not found") is text.
+  const messages = res.ok ? mcpMessages(res.headers.get('content-type'), body) : [];
+  return { status: res.status, sessionID: res.headers.get('mcp-session-id'), messages };
+}
+
+function mcpAnswer(r, id) {
+  const m = r.messages.find((x) => x.id === id);
+  if (!m) {
+    throw new Error(`Playwright MCP answered HTTP ${r.status} without a result`);
+  }
+  if (m.error) {
+    throw new Error(`Playwright MCP: ${m.error.message || 'error'}`);
+  }
+  return m.result;
+}
+
+async function mcpOpenSession(deadline) {
+  const r = await mcpPost(null, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: MCP_PROTOCOL,
+    capabilities: {}, clientInfo: { name: 'gregale-browser', version: '1' } } }, deadline);
+  const result = mcpAnswer(r, 1);
+  if (!r.sessionID) {
+    throw new Error('Playwright MCP gave no session');
+  }
+  const session = { id: r.sessionID, protocol: result.protocolVersion || MCP_PROTOCOL };
+  await mcpPost(session, { jsonrpc: '2.0', method: 'notifications/initialized' }, deadline);
+  const dir = stateDir();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(mcpSessionFile(dir), JSON.stringify(session), { mode: 0o600 });
+  return session;
+}
+
+function mcpKeptSession() {
+  try {
+    const s = JSON.parse(readFileSync(mcpSessionFile(), 'utf8'));
+    return typeof s.id === 'string' && typeof s.protocol === 'string' ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+// mcpCallTool calls tool on the kept session, opening a new one when there
+// is none or the server no longer knows it.
+async function mcpCallTool(tool, args, deadline) {
+  let session = mcpKeptSession() || (await mcpOpenSession(deadline));
+  const call = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tool, arguments: args } };
+  let r = await mcpPost(session, call, deadline);
+  if (r.status === 404 || r.status === 400) {
+    session = await mcpOpenSession(deadline);
+    r = await mcpPost(session, call, deadline);
+  }
+  return mcpAnswer(r, 2);
+}
+
+// mcpResult is a tool result as act prints it: its text, cut to maxChars,
+// and how many images it left out.
+export function mcpResult(tool, result, maxChars) {
+  const content = Array.isArray(result?.content) ? result.content : [];
+  const text = content.filter((c) => c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n');
+  const chars = Array.from(text);
+  const out = { tool, is_error: result?.isError === true, text: chars.slice(0, maxChars).join(''), truncated: chars.length > maxChars };
+  const images = content.filter((c) => c.type === 'image').length;
+  if (images > 0) {
+    out.images_omitted = images;
+  }
+  return out;
+}
+
+// mcpImage is the first image of a tool result, decoded.
+export function mcpImage(result) {
+  const img = (Array.isArray(result?.content) ? result.content : []).find((c) => c.type === 'image' && typeof c.data === 'string');
+  return img ? Buffer.from(img.data, 'base64') : null;
+}
+
+// mcpInlineSnapshot puts the page snapshot a call wrote into its text.
+// Playwright MCP writes an action's snapshot to a page-*.yml file in its
+// output directory and answers only a link to it; act empties that
+// directory after each call, so the newest such file is this call's.
+export function mcpInlineSnapshot(text, dir = stateDir(), max = 1 << 20) {
+  if (!/- \[Snapshot\]\([^)]*\)/.test(text)) {
+    return text;
+  }
+  let names = [];
+  try {
+    names = readdirSync(join(dir, 'mcp-output')).filter((n) => /^page-.*\.yml$/.test(n)).sort();
+  } catch {
+    return text;
+  }
+  if (names.length === 0) {
+    return text;
+  }
+  const file = join(dir, 'mcp-output', names[names.length - 1]);
+  let snapshot;
+  try {
+    snapshot = statSync(file).size <= max ? readFileSync(file, 'utf8') : '';
+  } catch {
+    return text;
+  }
+  return text.replace(/- \[Snapshot\]\([^)]*\)/, () => '```yaml\n' + snapshot.replace(/\n$/, '') + '\n```');
+}
+
+function clearMCPOutput(dir = stateDir()) {
+  const out = join(dir, 'mcp-output');
+  try {
+    for (const name of readdirSync(out)) {
+      rmSync(join(out, name), { recursive: true, force: true });
+    }
+  } catch {
+    // Nothing written yet.
+  }
+}
+
+export async function mcpAct(port, args, deadline) {
+  const started = await ensureMCPServer(port, deadline);
+  const screenshot = args.tool === 'browser_take_screenshot';
+  const callArgs = screenshot ? { type: 'jpeg' } : args.arguments;
+  let result;
+  try {
+    result = await mcpCallTool(args.tool, callArgs, deadline);
+    for (const c of Array.isArray(result?.content) ? result.content : []) {
+      if (c.type === 'text' && typeof c.text === 'string') {
+        c.text = mcpInlineSnapshot(c.text);
+      }
+    }
+  } finally {
+    clearMCPOutput();
+  }
+  const out = mcpResult(args.tool, result, args.maxChars);
+  if (started) {
+    out.started = true;
+  }
+  if (screenshot) {
+    const image = mcpImage(result);
+    if (image && args.screenshot) {
+      writeFileSync(args.screenshot, image, { mode: 0o600 });
+      out.screenshot_bytes = image.length;
+    }
+    delete out.images_omitted;
+  }
+  // The page a person may need to look at: the most recently active one.
+  const pages = await pageTargets(port).catch(() => []);
+  if (pages.length > 0) {
+    out.url = pages[0].url;
+    const ws = await connect(pages[0]).catch(() => null);
+    if (ws) {
+      try {
+        const cdp = cdpSession(ws);
+        const challenge = await detectChallenge(async () => (await cdp.send('Runtime.evaluate', { expression: CHALLENGE_SIGNALS,
+          returnByValue: true })).result.value);
+        if (challenge) {
+          out.challenge = challenge;
+        }
+      } finally {
+        ws.close();
+      }
+    }
+  }
+  return out;
 }
 
 // ---- Live view and takeover (ADR-20261128180713 §1) ----------------------
@@ -1634,7 +2008,10 @@ async function actMain(argv) {
     });
     recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
-    const page = await Promise.race([actOn(CDP_PORT, args), late]);
+    const page = await Promise.race([args.kind === 'mcp' ? mcpAct(CDP_PORT, args, deadline) : actOn(CDP_PORT, args), late]);
+    if (page.challenge) {
+      recordEvent('challenge', { action_id: args.actionId, url: page.url, ...page.challenge });
+    }
     const downloads = await actionDownloads(deadline);
     if (downloads.length > 0) {
       page.downloads = downloads;
