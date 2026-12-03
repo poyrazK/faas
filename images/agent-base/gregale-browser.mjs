@@ -1265,7 +1265,10 @@ async function ensureMCPServer(cdpPort, deadline) {
   mkdirSync(join(dir, 'mcp-output'), { recursive: true, mode: 0o700 });
   rmSync(mcpSessionFile(dir), { force: true });
   const bin = process.env.GREGALE_PLAYWRIGHT_MCP || 'playwright-mcp';
-  const child = spawn(bin, mcpServerArgs(cdpPort, MCP_PORT, dir), { detached: true, stdio: 'ignore' });
+  // Playwright MCP reads files (browser_file_upload) only under its
+  // working directory or its output directory: the session's workspace.
+  const cwd = existsSync('/workspace') ? '/workspace' : process.cwd();
+  const child = spawn(bin, mcpServerArgs(cdpPort, MCP_PORT, dir), { cwd, detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();
   const until = Math.min(deadline, Date.now() + MCP_START_SECONDS * 1000);
