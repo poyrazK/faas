@@ -34,6 +34,9 @@ func deployBootFlagProblem(localImageName string, localImages, boot, createOnly 
 	if createOnly {
 		return errors.New("--boot checks an image before it is uploaded, and --create-only uploads nothing")
 	}
+	if explicit["dry-run"] || explicit["diff"] {
+		return errors.New("--boot runs the built images, and a --dry-run or --diff preview builds nothing; run `gregale doctor --boot` in the Compose directory instead")
+	}
 	return nil
 }
 

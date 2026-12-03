@@ -109,6 +109,35 @@ that app on its own.
   below the Scale plan's 2 GB image cap. This limit already applies to
   `--local-image`.
 
+## Amendment 1 (2026-12-03): atomic releases, previews and image commands
+
+The first version refused three things the user decided to allow:
+
+- **Atomic project releases.** `--local-images` now combines with
+  `--atomic`, `--safe`, `--verify`, `--migrate`, `--workers`, `--stabilize`
+  and `--progressive`. The atomic path hands the staged uploads to the same
+  release loop, so each local-image service is staged dark
+  (`traffic_percent_explicit`, 0%) and cut over with the rest of the project.
+  A release command runs in the uploaded image, as it would in a built one.
+  The plan token still binds both the safe-release ID and the local-image
+  list.
+- **Previews.** `--dry-run` and `--diff` scan with the local-image names and
+  show the plan, marking each such service, but do not run
+  `docker compose build` and upload nothing. A preview fails, as a deploy
+  does, when the server does not mark every named service. `--boot` is
+  refused with a preview, because nothing is built.
+- **Compose `command:` and `entrypoint:` on `image:` services.** apid keeps
+  the Compose command and process on the uploaded-image deployment and
+  freezes them into its profile (`image_command`, ADR-686/1337). imaged's
+  local-OCI path applies them to the uploaded image's config with the same
+  rules as a pulled image: a command replaces CMD, and an entrypoint replaces
+  ENTRYPOINT and drops the image CMD.
+
+Release order: apid and imaged ship in the same control-plane step. While
+apid is new and imaged is not, an older imaged ignores the frozen command and
+starts the image's own. The whole path stays behind the `local_image_deploys`
+flag, which is off for customers until the release is out.
+
 ## Slices
 
 1. apid and API: project-staged uploads, the scan marker, `local_images` on
