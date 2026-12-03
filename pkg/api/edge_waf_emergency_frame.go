@@ -46,24 +46,23 @@ func EdgeWAFEmergencyRuleFrame(r EdgeWAFEmergencyRule) (phase int, err error) {
 		if i > 0 && !chained {
 			return 0, errors.New("one SecRule per emergency rule: a second rule must be chained to the first")
 		}
-		args, err := seclangArgs(d)
+		// Split the directive exactly as Coraza does (seclang
+		// evaluateLine and parseActionOperator), so the actions checked
+		// here are the actions Coraza runs.
+		name, opts, _ := strings.Cut(d, " ")
+		if !strings.EqualFold(name, "SecRule") {
+			return 0, fmt.Errorf("only SecRule is allowed, not %q", firstWord(d))
+		}
+		op, rawActions, err := seclangRuleParts(opts)
 		if err != nil {
 			return 0, err
 		}
-		if len(args) == 0 || !strings.EqualFold(args[0], "SecRule") {
-			return 0, fmt.Errorf("only SecRule is allowed, not %q", firstWord(d))
-		}
-		if len(args) < 3 || len(args) > 4 {
-			return 0, errors.New("SecRule takes variables, an operator and actions")
-		}
-		if err := checkEmergencyOperator(args[2]); err != nil {
+		if err := checkEmergencyOperator(op); err != nil {
 			return 0, err
 		}
-		actions := map[string]string{}
-		if len(args) == 4 {
-			if actions, err = seclangActions(args[3]); err != nil {
-				return 0, err
-			}
+		actions, err := seclangActions(rawActions)
+		if err != nil {
+			return 0, err
 		}
 		for name := range actions {
 			if !emergencyActions[name] {
@@ -135,44 +134,76 @@ func seclangDirectives(text string) ([]string, error) {
 	return out, nil
 }
 
-// seclangArgs splits a directive into its arguments: whitespace separates
-// them, double quotes group them, and a backslash escapes the next byte
-// inside quotes.
-func seclangArgs(d string) ([]string, error) {
-	var out []string
-	var cur strings.Builder
-	inQuote, inArg := false, false
-	for i := 0; i < len(d); i++ {
-		c := d[i]
-		switch {
-		case inQuote && c == '\\' && i+1 < len(d):
-			cur.WriteByte(c)
-			cur.WriteByte(d[i+1])
-			i++
-		case c == '"':
-			inQuote, inArg = !inQuote, true
-		case !inQuote && (c == ' ' || c == '\t'):
-			if inArg {
-				out = append(out, cur.String())
-				cur.Reset()
-				inArg = false
+// seclangRuleParts splits a SecRule's options (the text after "SecRule ")
+// into its operator and action list the way Coraza's parseActionOperator
+// does. Anything Coraza would read differently from a plain
+// `VARS "operator" "actions"` is refused rather than interpreted: quoted
+// variables (Coraza strips every leading and trailing quote of such a
+// line), text after the action list, and backslashes or a leading quote in
+// the action list, where Coraza's escape rules decide which commas separate
+// actions.
+func seclangRuleParts(opts string) (op, actions string, err error) {
+	data := strings.Trim(opts, " ")
+	if strings.HasPrefix(data, `"`) {
+		return "", "", errors.New("SecRule variables must not be quoted")
+	}
+	vars, rest, ok := strings.Cut(data, " ")
+	if !ok || vars == "" {
+		return "", "", errors.New("SecRule takes variables, an operator and actions")
+	}
+	rest = strings.TrimLeft(rest, " ")
+	if !strings.HasPrefix(rest, `"`) {
+		return "", "", errors.New("the SecRule operator must be in double quotes")
+	}
+	quoted, rest, err := seclangCutQuoted(rest)
+	if err != nil {
+		return "", "", err
+	}
+	op = quoted[1 : len(quoted)-1]
+	rest = strings.TrimLeft(rest, " ")
+	if rest == "" {
+		return op, "", nil
+	}
+	if len(rest) < 2 || rest[0] != '"' || rest[len(rest)-1] != '"' {
+		return "", "", errors.New("the SecRule actions must be one double-quoted list")
+	}
+	actions = rest[1 : len(rest)-1]
+	if strings.ContainsAny(actions, "\\\"") {
+		return "", "", errors.New("the SecRule action list must not contain a backslash or a double quote")
+	}
+	if strings.HasPrefix(strings.TrimSpace(actions), "'") {
+		return "", "", errors.New("the SecRule action list must start with an action name")
+	}
+	return op, actions, nil
+}
+
+// seclangCutQuoted is Coraza's cutQuotedString: s starts with a double
+// quote, and the string ends at the first double quote not escaped by an
+// odd run of backslashes.
+func seclangCutQuoted(s string) (quoted, rest string, err error) {
+	backslashes := 0
+	for i := 1; i < len(s); i++ {
+		if s[i] != '"' {
+			if s[i] == '\\' {
+				backslashes++
+			} else {
+				backslashes = 0
 			}
-		default:
-			cur.WriteByte(c)
-			inArg = true
+			continue
 		}
+		if backslashes%2 == 1 {
+			backslashes = 0
+			continue
+		}
+		return s[:i+1], s[i+1:], nil
 	}
-	if inQuote {
-		return nil, errors.New("unterminated quote")
-	}
-	if inArg {
-		out = append(out, cur.String())
-	}
-	return out, nil
+	return "", "", errors.New("unterminated quote")
 }
 
 // seclangActions parses a SecRule's action list into lowercased names and
-// raw values; commas inside single quotes do not separate actions.
+// raw values; commas inside single quotes do not separate actions. The list
+// holds no backslash (seclangRuleParts), so this agrees with Coraza's
+// parseActions.
 func seclangActions(s string) (map[string]string, error) {
 	out := map[string]string{}
 	var cur strings.Builder
@@ -199,10 +230,6 @@ func seclangActions(s string) (map[string]string, error) {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
-		case c == '\\' && i+1 < len(s):
-			cur.WriteByte(c)
-			cur.WriteByte(s[i+1])
-			i++
 		case c == '\'':
 			inQuote = !inQuote
 			cur.WriteByte(c)

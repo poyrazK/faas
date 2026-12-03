@@ -145,7 +145,9 @@ func (s *Service) wafPromotions(ctx context.Context, acct state.Account, app sta
 // wafPromotionEvents reads the detections of the candidate rules only, each
 // rule to the review's bound: the app's other events, WAF emergency rule
 // matches above all (ADR-20261202210153), must neither fill the bound nor
-// hold back an offer.
+// hold back an offer. All candidates together read at most what one review
+// does (the bound per outcome); past it the read stops and says it was
+// truncated, which holds every offer back.
 func wafPromotionEvents(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery, candidates []api.EdgeWAFPromotionRule) ([]state.EdgeRuleEvent, bool, error) {
 	var all []state.EdgeRuleEvent
 	truncated := false
@@ -156,6 +158,9 @@ func wafPromotionEvents(ctx context.Context, store state.EdgeRuleEventStore, q s
 			return nil, false, err
 		}
 		all, truncated = append(all, events...), truncated || cut
+		if len(all) >= 3*api.EdgeWAFReviewMaxEvents {
+			return all, true, nil
+		}
 	}
 	return all, truncated, nil
 }

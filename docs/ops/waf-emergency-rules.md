@@ -13,14 +13,24 @@ One SecLang `SecRule` per rule (a chain counts as one):
 - `phase:1` (headers, URI) or `phase:2` (also the first 2 KiB of the body);
 - metadata, transforms and `chain` only. No `deny`, `block`, `ctl`,
   `setvar`, `nolog` or file operators: the rule's mode decides what a match
-  does.
+  does;
+- variables unquoted, the operator and the action list each in double
+  quotes, and no backslash or double quote inside the action list (Coraza
+  and the frame check read escapes there differently, so they are refused).
+
+A phase-2 rule sees the body only for accounts where `edge_waf_inline_body`
+is released, and only for apps that have not excluded it.
 
 ```
 SecRule REQUEST_HEADERS|REQUEST_URI|ARGS "@rx (?i)\$\{jndi:" \
   "id:10001,phase:2,t:none,t:urlDecodeUni,t:lowercase,msg:'JNDI lookup'"
 ```
 
-Check it compiles before writing anything:
+Write rules with `gregalectl waf-emergency`, never `gregalectl config set`:
+apid checks each rule's frame but cannot compile SecLang, so a set with a
+bad regular expression written another way is stored, every gateway refuses
+it, and customers see a rule that does not run. Check it compiles before
+writing anything:
 
 ```
 gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf

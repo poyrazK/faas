@@ -111,7 +111,6 @@ const (
 	estimateInlineMsPerBodyByte = 0.006
 )
 
-// estimateInline is an in-path check's admission estimate.
 // estimateEmergency is what an emergency check is charged on admission: the
 // full 50-rule set measured about 0.06 ms without a body, and a body costs
 // at most what it costs a kind=waf check per byte. settle trues it up.
@@ -119,6 +118,7 @@ func estimateEmergency(bodyBytes int) float64 {
 	return 0.1 + estimateInlineMsPerBodyByte*float64(bodyBytes)
 }
 
+// estimateInline is an in-path check's admission estimate.
 func estimateInline(bodyBytes int) float64 {
 	return estimateInlineMs + estimateInlineMsPerBodyByte*float64(bodyBytes)
 }

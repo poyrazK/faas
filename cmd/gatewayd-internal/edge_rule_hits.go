@@ -32,6 +32,12 @@ const (
 	// budget of their own. A box is rare outside a flood, so the budget
 	// keeps them all then and bounds them in one.
 	edgeRulePenaltyEventsPerRule = 10
+	// ADR-20261202210153: WAF emergency rule matches are sampled per rule
+	// and app, and all of them together take at most a quarter of the
+	// queue, so a fleet-wide scan for one exploit cannot crowd out the
+	// events of customers' own rules.
+	edgeRuleEmergencyEventsPerRuleApp = 10
+	edgeRuleEmergencyEventsMax        = edgeRuleEventMaxQueued / 4
 )
 
 type edgeRuleHitCount struct {
@@ -58,6 +64,8 @@ type edgeRuleHitCounter struct {
 	droppedEvents int64          // guarded by eventsMu
 	detections    map[string]int // detection events sampled per rule this interval; guarded by eventsMu
 	penalties     map[string]int // penalty box events sampled per rule this interval; guarded by eventsMu
+	emergency     map[string]int // WAF emergency events sampled per rule and app this interval; guarded by eventsMu
+	emergencyAll  int            // WAF emergency events sampled this interval; guarded by eventsMu
 }
 
 func newEdgeRuleHitCounter() *edgeRuleHitCounter {
@@ -167,6 +175,23 @@ func (c *edgeRuleHitCounter) SampleEdgePenaltyBox(ruleID string) bool {
 	return sampleRuleBudget(&c.penalties, ruleID, edgeRulePenaltyEventsPerRule)
 }
 
+// SampleWAFEmergencyEvent implements gateway.WAFEmergencyEventRecorder: it
+// admits the first edgeRuleEmergencyEventsPerRuleApp matches of an
+// emergency rule on one app per interval, and at most
+// edgeRuleEmergencyEventsMax emergency events in all.
+func (c *edgeRuleHitCounter) SampleWAFEmergencyEvent(ruleID, appID string) bool {
+	c.eventsMu.Lock()
+	defer c.eventsMu.Unlock()
+	if c.emergencyAll >= edgeRuleEmergencyEventsMax {
+		return false
+	}
+	if !sampleRuleBudget(&c.emergency, ruleID+"/"+appID, edgeRuleEmergencyEventsPerRuleApp) {
+		return false
+	}
+	c.emergencyAll++
+	return true
+}
+
 // sampleRuleBudget counts one event against ruleID's budget of perRule in
 // *counts, which it creates on first use, and reports whether it fits. Past
 // edgeRuleHitMaxRules rules a new rule gets nothing. Callers hold eventsMu.
@@ -197,7 +222,7 @@ func (c *edgeRuleHitCounter) RecordEdgeRuleEvent(ev gateway.EdgeRuleEvent) {
 func (c *edgeRuleHitCounter) drainEvents() ([]state.EdgeRuleEvent, int64) {
 	c.eventsMu.Lock()
 	queued, dropped := c.events, c.droppedEvents
-	c.events, c.droppedEvents, c.detections, c.penalties = nil, 0, nil, nil
+	c.events, c.droppedEvents, c.detections, c.penalties, c.emergency, c.emergencyAll = nil, 0, nil, nil, nil, 0
 	c.eventsMu.Unlock()
 	out := make([]state.EdgeRuleEvent, 0, len(queued))
 	for _, ev := range queued {

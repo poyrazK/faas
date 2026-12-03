@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
 // WAFEmergencyMatch is one emergency rule a request matched.
@@ -34,8 +35,16 @@ type WAFEmergencyResult struct {
 // gateway builds no sample. Body reports whether an active rule reads the
 // request body (phase 2), so the gateway reads the body prefix only then.
 type WAFEmergencyChecker interface {
-	EmergencyRulesActive() (active, body bool)
+	EmergencyRulesActive(exclude []string) (active, body bool)
 	CheckEmergency(s WAFSample, exclude []string) WAFEmergencyResult
+}
+
+// WAFEmergencyEventRecorder samples WAF emergency rule events apart from
+// the per-rule budgets of customers' own rules: per rule and app, under a
+// cap on all emergency events, so one exploit scan across many apps cannot
+// fill the gateway's event queue.
+type WAFEmergencyEventRecorder interface {
+	SampleWAFEmergencyEvent(ruleID, appID string) bool
 }
 
 // WithWAFEmergencyChecker arms the in-path emergency rule check.
@@ -51,7 +60,10 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	if h.wafEmergency == nil {
 		return false
 	}
-	active, readsBody := h.wafEmergency.EmergencyRulesActive()
+	active, readsBody := h.wafEmergency.EmergencyRulesActive(app.WAFEmergencyExclusions)
+	// The body prefix is read in-path only where edge_waf_inline_body is
+	// released, as for kind=waf rules; elsewhere phase-2 rules see no body.
+	readsBody = readsBody && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app)
 	if !active {
 		return false
 	}
@@ -110,7 +122,14 @@ func newWAFEmergencySample(r *http.Request, app App) WAFSample {
 // cannot use up the events another app's customer would see.
 func (h *Handler) recordWAFEmergencyEvent(sample WAFSample, m WAFEmergencyMatch, outcome string) {
 	rec, ok := h.edgeRuleHits.(WAFEventRecorder)
-	if !ok || !rec.SampleEdgeRuleDetection(m.RuleUUID+"/"+sample.AppID) {
+	if !ok {
+		return
+	}
+	if er, ok := rec.(WAFEmergencyEventRecorder); ok {
+		if !er.SampleWAFEmergencyEvent(m.RuleUUID, sample.AppID) {
+			return
+		}
+	} else if !rec.SampleEdgeRuleDetection(m.RuleUUID + "/" + sample.AppID) {
 		return
 	}
 	sample.RuleID = m.RuleUUID

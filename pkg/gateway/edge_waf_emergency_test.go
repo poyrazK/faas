@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -23,9 +24,14 @@ type fakeWAFEmergency struct {
 	calls        int
 	last         WAFSample
 	exclude      []string
+	// activeExclude is what EmergencyRulesActive was asked about.
+	activeExclude []string
 }
 
-func (f *fakeWAFEmergency) EmergencyRulesActive() (bool, bool) { return f.active, f.body }
+func (f *fakeWAFEmergency) EmergencyRulesActive(exclude []string) (bool, bool) {
+	f.activeExclude = exclude
+	return f.active, f.body
+}
 
 func (f *fakeWAFEmergency) CheckEmergency(s WAFSample, exclude []string) WAFEmergencyResult {
 	f.calls++
@@ -135,5 +141,74 @@ func TestApplyWAFEmergencyReadsBodyOnce(t *testing.T) {
 	}
 	if got, err := io.ReadAll(r.Body); err != nil || string(got) != body {
 		t.Errorf("app received %q (%v), want the body unchanged", got, err)
+	}
+}
+
+// emergencyEventsRecorder also samples emergency events on their own budget.
+type emergencyEventsRecorder struct {
+	wafEventsRecorder
+	allowEmergency bool
+	sampled        []string
+}
+
+func (f *emergencyEventsRecorder) SampleWAFEmergencyEvent(ruleID, appID string) bool {
+	f.sampled = append(f.sampled, ruleID+"/"+appID)
+	return f.allowEmergency
+}
+
+// A recorder with an emergency budget decides alone: the per-rule
+// detection budget customers' own rules use is not touched.
+func TestApplyWAFEmergencyUsesEmergencyEventBudget(t *testing.T) {
+	for _, allow := range []bool{true, false} {
+		rec := &emergencyEventsRecorder{wafEventsRecorder: wafEventsRecorder{allowDetections: true}, allowEmergency: allow}
+		checker := &fakeWAFEmergency{active: true, result: WAFEmergencyResult{Outcome: WAFInlineDetected,
+			Matches: []WAFEmergencyMatch{emergencyMatch(api.EdgeWAFEmergencyModeObserve)}}}
+		h := (&Handler{edgeRuleHits: rec}).WithWAFEmergencyChecker(checker)
+		r := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil)
+		h.applyWAFEmergency(httptest.NewRecorder(), r, App{ID: "app-1"}, &wafInlineBody{})
+		want := 0
+		if allow {
+			want = 1
+		}
+		if len(rec.events) != want || !slices.Equal(rec.sampled, []string{api.EdgeWAFEmergencyRuleUUID("GM-0001") + "/app-1"}) {
+			t.Errorf("allow=%v: events %d sampled %v", allow, len(rec.events), rec.sampled)
+		}
+	}
+}
+
+// adr: 20261202210153 — the body decision takes the app's exclusions, and
+// the body prefix is read only where edge_waf_inline_body is released, as
+// for kind=waf rules.
+func TestApplyWAFEmergencyBodyReadGates(t *testing.T) {
+	const body = "name=../../etc/passwd"
+	for _, tc := range []struct {
+		name     string
+		released bool
+		wantBody bool
+	}{
+		{name: "released", released: true, wantBody: true},
+		{name: "not released", released: false, wantBody: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checker := &fakeWAFEmergency{active: true, body: true, result: WAFEmergencyResult{Outcome: WAFInlineClean}}
+			account := "other-acct"
+			if tc.released {
+				account = "acct-1"
+			}
+			h := (&Handler{}).WithWAFEmergencyChecker(checker)
+			h.WithEdgeFeatureFlags(edgeFeatureSet(account, platformflags.EdgeWAFInlineBody))
+			r := httptest.NewRequest(http.MethodPost, "http://app.example.test/upload", strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			app := App{ID: "app-1", AccountID: "acct-1", WAFEmergencyExclusions: []string{"GM-0009"}}
+			if h.applyWAFEmergency(newDeadlineRecorder(), r, app, &wafInlineBody{}) {
+				t.Fatal("clean check refused the request")
+			}
+			if !slices.Equal(checker.activeExclude, app.WAFEmergencyExclusions) {
+				t.Errorf("asked about exclusions %v, want the app's", checker.activeExclude)
+			}
+			if got := checker.last.Body != nil; got != tc.wantBody {
+				t.Errorf("read body = %v, want %v", got, tc.wantBody)
+			}
+		})
 	}
 }

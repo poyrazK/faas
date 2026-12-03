@@ -111,6 +111,13 @@ func TestEmergencyFrameRefusals(t *testing.T) {
 		"unterminated":      `SecRule ARGS "@rx x "id:10001,phase:1"`,
 		"compile failure":   `SecRule ARGS "@rx (" "id:10001,phase:1"`,
 		"unknown transform": `SecRule ARGS "@rx x" "id:10001,phase:1,t:nope"`,
+		// Coraza reads a backslash as escaping the next byte, so `\\'`
+		// would close the quote for it and not for a naive parser: deny
+		// hides inside tag for one and runs for the other.
+		"escaped quote hides deny": `SecRule ARGS "@rx x" "id:10001,phase:1,msg:'a\\',tag:'b,deny,tag:c\\'"`,
+		"quoted variables":         `SecRule "ARGS" "@rx x" "id:10001,phase:1"`,
+		"text after actions":       `SecRule ARGS "@rx x" "id:10001,phase:1" "deny"`,
+		"leading quote":            `SecRule ARGS "@rx x" "'x,deny',id:10001,phase:1"`,
 	} {
 		if _, err := CompileEmergency(api.EdgeWAFEmergencyRuleSet{Rules: []api.EdgeWAFEmergencyRule{
 			emergencyRule("GM-0001", api.EdgeWAFEmergencyModeObserve, rule),
@@ -171,13 +178,13 @@ func emergencyJSON(t testing.TB, rules ...api.EdgeWAFEmergencyRule) json.RawMess
 func TestEmergencyRulesSet(t *testing.T) {
 	rules := NewEmergencyRules(nil)
 	i := New(&recordingObserver{}, nil).WithEmergencyRules(rules)
-	if active, _ := i.EmergencyRulesActive(); active {
+	if active, _ := i.EmergencyRulesActive(nil); active {
 		t.Fatal("active before any value applied")
 	}
 	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0001", api.EdgeWAFEmergencyModeBlock, jndiRule))); err != nil {
 		t.Fatal(err)
 	}
-	if active, body := i.EmergencyRulesActive(); !active || body {
+	if active, body := i.EmergencyRulesActive(nil); !active || body {
 		t.Fatalf("active=%v body=%v, want a phase-1 rule active", active, body)
 	}
 	for name, raw := range map[string]json.RawMessage{
@@ -196,19 +203,22 @@ func TestEmergencyRulesSet(t *testing.T) {
 	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0002", api.EdgeWAFEmergencyModeObserve, body))); err != nil {
 		t.Fatal(err)
 	}
-	if _, body := i.EmergencyRulesActive(); !body {
+	if _, body := i.EmergencyRulesActive(nil); !body {
 		t.Error("a phase-2 rule does not ask for the body")
+	}
+	if active, body := i.EmergencyRulesActive([]string{"GM-0002"}); active || body {
+		t.Errorf("app excluding the only rule: active=%v body=%v, want neither", active, body)
 	}
 	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0002", api.EdgeWAFEmergencyModeOff, body))); err != nil {
 		t.Fatal(err)
 	}
-	if active, _ := i.EmergencyRulesActive(); active {
+	if active, _ := i.EmergencyRulesActive(nil); active {
 		t.Error("off rule still active")
 	}
 }
 
-// adr: 20261202210153 decision 5 — the check shares the in-path slots and
-// the app's budget, and fails open when it cannot afford to run.
+// adr: 20261202210153 decision 5 — the check has its own in-path slots and
+// per-app budget, and fails open when it cannot afford to run.
 func TestCheckEmergency(t *testing.T) {
 	rules := NewEmergencyRules(nil)
 	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0001", api.EdgeWAFEmergencyModeBlock, jndiRule))); err != nil {

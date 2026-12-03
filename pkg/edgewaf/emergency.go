@@ -37,8 +37,10 @@ type EmergencyEngine struct {
 	waf    coraza.WAF
 	byID   map[int]api.EdgeWAFEmergencyRule
 	active int
-	// body is set when an active rule runs in phase 2 (the request body).
-	body bool
+	// activeIDs are the GM ids of the rules in observe or block, and
+	// bodyIDs those of them in phase 2 (the request body).
+	activeIDs []string
+	bodyIDs   []string
 }
 
 // Active is the number of rules in observe or block.
@@ -68,7 +70,10 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		}
 		e.byID[r.SecLangID()] = r
 		e.active++
-		e.body = e.body || phase == 2
+		e.activeIDs = append(e.activeIDs, r.ID)
+		if phase == 2 {
+			e.bodyIDs = append(e.bodyIDs, r.ID)
+		}
 		rules = append(rules, r.Rule)
 	}
 	if e.active == 0 {
@@ -165,13 +170,17 @@ func (i *Inspector) WithEmergencyRules(r *EmergencyRules) *Inspector {
 	return i
 }
 
-// EmergencyRulesActive implements gateway.WAFEmergencyChecker.
-func (i *Inspector) EmergencyRulesActive() (active, body bool) {
+// EmergencyRulesActive implements gateway.WAFEmergencyChecker: whether a
+// rule the app has not excluded is active, and whether one of those reads
+// the body, so an app that excluded every phase-2 rule is not made to have
+// its body read.
+func (i *Inspector) EmergencyRulesActive(exclude []string) (active, body bool) {
 	e := i.emergency.load()
 	if e.Active() == 0 {
 		return false, false
 	}
-	return true, e.body
+	notExcluded := func(id string) bool { return !slices.Contains(exclude, id) }
+	return slices.ContainsFunc(e.activeIDs, notExcluded), slices.ContainsFunc(e.bodyIDs, notExcluded)
 }
 
 // CheckEmergency implements gateway.WAFEmergencyChecker. Emergency checks

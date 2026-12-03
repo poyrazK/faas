@@ -80,9 +80,11 @@ as quickly.
    the request through and is counted by reason, as for `kind=waf` block. The latency gate is measured before rollout:
    with the full 50-rule set, the added p95 must stay under 0.3 ms at 500
    req/s on the reference test box. With no rule in observe or block the
-   check is skipped entirely. A body is read (the same in-path prefix
-   `kind=waf` reads, once per request) only while an active rule is in
-   phase 2. `FAAS_EDGE_WAF_INLINE_DISABLED=1` turns emergency checks off
+   check is skipped entirely, and so is it for an app that excludes every
+   active rule. A body is read (the same in-path prefix `kind=waf` reads,
+   once per request) only while an active rule the app has not excluded is
+   in phase 2, and only where `edge_waf_inline_body` is released, as for
+   `kind=waf`. `FAAS_EDGE_WAF_INLINE_DISABLED=1` turns emergency checks off
    with the other in-path checks. Signals:
    `gateway_waf_emergency_checks_total{outcome}`,
    `gateway_waf_emergency_skips_total{app,reason}`,
@@ -94,7 +96,10 @@ as quickly.
    whose `rule_id` is the emergency rule's stable UUID (a UUIDv5 of its
    `GM-` id, so `edge_rule_events` needs no schema change) and whose WAF
    rule ids hold its SecLang id. Events, the WAF review and `gregale edge
-   rule events` label it "Gregale emergency rule GM-NNNN";
+   rule events` label it "Gregale emergency rule GM-NNNN". Emergency
+   events are sampled per rule and app and take at most a quarter of a
+   gateway's event queue, so a scan across many apps cannot crowd out the
+   events of customers' own rules;
    `gregale edge rule emergency list` (`GET /v1/apps/{slug}/edge-rules/waf-emergency`)
    shows each active rule's title, reference and mode, never its SecLang.
    A customer can exclude a rule for one app

@@ -774,10 +774,7 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 	if err != nil {
 		return gateway.App{}, false, err
 	}
-	wafEmergencyExclusions, err := r.wafEmergencyExclusions(ctx, app.ID)
-	if err != nil {
-		return gateway.App{}, false, err
-	}
+	wafEmergencyExclusions := r.wafEmergencyExclusions(ctx, app.ID)
 	requestRateLimitRPS, requestRateLimitBurst := 0, 0
 	if app.RequestRateLimitRPS != nil {
 		requestRateLimitRPS = *app.RequestRateLimitRPS
@@ -1011,23 +1008,32 @@ func appsSuffix(domain string) string {
 // wafEmergencyExclusions returns the WAF emergency rules the app's owner
 // excluded (ADR-20261202210153). A change notifies app_changed, which drops
 // the app from the cache, so the next request reads them again.
-func (r *pgRouter) wafEmergencyExclusions(ctx context.Context, appID string) ([]string, error) {
+func (r *pgRouter) wafEmergencyExclusions(ctx context.Context, appID string) []string {
 	store, ok := r.store.(state.WAFEmergencyExclusionStore)
 	if !ok {
-		return nil, nil
+		return nil
 	}
+	return wafEmergencyExclusionsFrom(ctx, store, appID)
+}
+
+// wafEmergencyExclusionsFrom reads the app's WAF emergency rule exclusions
+// (ADR-20261202210153 decision 6). They are an opt-out, so a failed read
+// must not stop the app being served: it is logged and the app is checked
+// against every active rule, the safe direction.
+func wafEmergencyExclusionsFrom(ctx context.Context, store state.WAFEmergencyExclusionStore, appID string) []string {
 	rows, err := store.ListAppWAFEmergencyExclusions(ctx, appID)
 	if err != nil {
-		return nil, fmt.Errorf("load waf emergency exclusions for app %s: %w", appID, err)
+		slog.Warn("waf emergency exclusions unreadable; checking the app against every active rule", "app_id", appID, "err", err)
+		return nil
 	}
 	if len(rows) == 0 {
-		return nil, nil
+		return nil
 	}
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, row.RuleID)
 	}
-	return out, nil
+	return out
 }
 
 // invalidator is the slice of gateway.PGBackend the notify loop drives. Declared
