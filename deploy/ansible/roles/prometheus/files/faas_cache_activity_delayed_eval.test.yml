@@ -1,0 +1,26 @@
+rule_files: [faas.rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1 0 1x8'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '0 stale 20x8'
+    promql_expr_test:
+      # The next evaluation sees multiple successful scrapes after the
+      # failed scrape and the change in process start.
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 1m
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 1
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 1m
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+            value: 0
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 2m
+        exp_samples: []

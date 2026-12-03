@@ -39,9 +39,15 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 		return results
 	}
 	parallel := max(8, min(len(targets), 32))
-	// Leave time for the individual probes used during a gateway rollout.
-	waves := (count + parallel - 1) / parallel
-	budget := min(20*time.Second, max(8*time.Second, time.Duration(waves)*api.CacheInspectProbeTimeout+time.Second))
+	// A legacy gateway can spend one batch probe finding out that it needs
+	// the individual probes. Budget for both stages inside the same cap.
+	routeWaves := (count + parallel - 1) / parallel
+	probeTime := time.Duration(routeWaves) * api.CacheInspectProbeTimeout
+	if len(inputs) > 1 {
+		batchWaves := (len(targets) + parallel - 1) / parallel
+		probeTime += time.Duration(batchWaves) * batchRequestTimeout
+	}
+	budget := min(20*time.Second, max(8*time.Second, probeTime+time.Second))
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 

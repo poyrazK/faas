@@ -23,15 +23,25 @@ groups:
   - name: faas_cache_activity
     interval: 15s
     rules:
+      # The instant checkpoint disappears during a long collector outage.
+      # Recover exact recent scrapes from the persisted series and use the
+      # lower-frequency checkpoints for outages beyond the counter idle TTL.
+      - record: faas_cache_activity_previous_successful_scrape_timestamp_seconds
+        expr: |
+          (
+            (last_over_time(faas_cache_activity_last_successful_scrape_timestamp_seconds[1h])
+              or last_over_time(faas_cache_activity_retained_scrape_timestamp_seconds[7d]))
+            > time() - 7 * 24 * 3600
+          )
+          and (up{job="gatewayd-internal"} == 1)
       # A target can stop exporting samples even while its peers are scraped.
-      # Fall back to the fleet checkpoint if a collector outage outlives the
-      # lookback on its per-target checkpoints.
+      # Use the fleet checkpoint for targets with no retained scrape history.
       - record: faas_cache_activity_scrape_gap_candidate_timestamp_seconds
         expr: |
           (
-            faas_cache_activity_last_successful_scrape_timestamp_seconds
+            faas_cache_activity_previous_successful_scrape_timestamp_seconds
             and (timestamp(up{job="gatewayd-internal"})
-              - faas_cache_activity_last_successful_scrape_timestamp_seconds >= 30)
+              - faas_cache_activity_previous_successful_scrape_timestamp_seconds >= 30)
             and (up{job="gatewayd-internal"} == 1)
           )
           or (
@@ -43,7 +53,7 @@ groups:
                 <= -30
               )
             )
-            unless faas_cache_activity_last_successful_scrape_timestamp_seconds
+            unless faas_cache_activity_previous_successful_scrape_timestamp_seconds
           )
       # Use the first actual scrape after the checkpoint. Multiple scrapes
       # can land between rule evaluations, and a scrape observed before the
@@ -74,44 +84,41 @@ groups:
             )
           )
           or (group(up{job="gatewayd-internal",gateway_topology!="single-box"}) * 0)
-      # Compare each recovered scrape with this target's last successful
-      # process start. Evaluate before updating the two per-target records.
-      # Also check the last two raw samples in case a quick failure and
-      # recovery both landed between rule evaluations.
-      - record: faas_cache_activity_restart_gap
-        expr: |
-          count(
-            (
-              (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
-                and (up{job="gatewayd-internal"} == 1))
-              and ((faas_cache_activity_previous_gateway_up == 0)
-                or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
-              unless (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
-                == faas_cache_activity_last_gateway_start)
-            )
-            or (
-              gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
-              > (faas_cache_activity_silent_gap_start_timestamp_seconds
-                and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time()))
-            )
-          ) or vector(0)
-      # Keep the last good scrape timestamp through an outage. Emit only
-      # once when a new successful scrape ends the gap, even if the raw
-      # recovery survives multiple rule evaluations.
+      # A failure can sit between the checkpoint and several healthy scrapes
+      # if rule evaluations are delayed. Only emit on a new successful scrape.
       - record: faas_cache_activity_recovered_gap_start_timestamp_seconds
         expr: |
           (
-            faas_cache_activity_last_successful_scrape_timestamp_seconds
+            faas_cache_activity_previous_successful_scrape_timestamp_seconds
             and (up{job="gatewayd-internal"} == 1)
-            and ((faas_cache_activity_previous_gateway_up == 0)
-              or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
             and (timestamp(up{job="gatewayd-internal"})
-              > faas_cache_activity_last_successful_scrape_timestamp_seconds)
+              > faas_cache_activity_previous_successful_scrape_timestamp_seconds)
+            and (
+              (faas_cache_activity_previous_gateway_up == 0)
+              or (idelta(up{job="gatewayd-internal"}[1m]) > 0)
+              or present_over_time((
+                (timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 0))
+                > faas_cache_activity_previous_successful_scrape_timestamp_seconds @ end()
+              )[2m:5s])
+            )
           )
           or (
             faas_cache_activity_silent_gap_start_timestamp_seconds
             and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
           )
+      # A new counter lifetime can be established by a changed process
+      # start or by a start after the last good scrape.
+      - record: faas_cache_activity_restart_gap
+        expr: |
+          count(
+            (
+              (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                != faas_cache_activity_last_gateway_start)
+              or (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                > faas_cache_activity_recovered_gap_start_timestamp_seconds)
+            )
+            and (timestamp(faas_cache_activity_recovered_gap_start_timestamp_seconds) == time())
+          ) or vector(0)
       # Cache activity uses api.RouteMetricsSeriesIdleTTL (one hour). A
       # gap longer than that can erase counters even on the same process.
       - record: faas_cache_activity_eviction_gap
@@ -136,6 +143,12 @@ groups:
           or (faas_cache_activity_last_gateway_start and up{job="gatewayd-internal"})
       - record: faas_cache_activity_last_fleet_scrape_timestamp_seconds
         expr: max(timestamp(up{job="gatewayd-internal"}))
+
+  - name: faas_cache_activity_retained_scrapes
+    interval: 15m
+    rules:
+      - record: faas_cache_activity_retained_scrape_timestamp_seconds
+        expr: faas_cache_activity_last_successful_scrape_timestamp_seconds
 
   # ADR 20261021080640: preview platform flags carry a retire-by date. Past it,
   # a ticket reminds operators to fold the preview into general availability

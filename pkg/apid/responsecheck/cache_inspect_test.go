@@ -359,3 +359,41 @@ func TestInspectCacheGatewayBatchAccommodatesLargerServingRoster(t *testing.T) {
 		t.Fatalf("expected one request per gateway, got %d", requests.Load())
 	}
 }
+
+func TestInspectCacheGatewayBatchBudgetsForLegacyNegotiation(t *testing.T) {
+	const gatewayCount = 64
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, api.CacheInspectBatchControlSuffix) {
+			time.Sleep(1500 * time.Millisecond)
+			http.NotFound(w, r)
+			return
+		}
+		var input api.CacheInspectControlRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		time.Sleep(1700 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+			AppID: input.AppID, RuleID: input.RuleID,
+			Result: api.CacheInspectResult{State: "missing", Tier: "local"},
+		})
+	}))
+	defer legacy.Close()
+	targets := make([]string, gatewayCount)
+	for i := range targets {
+		targets[i] = legacy.URL
+	}
+	inputs := []api.CacheInspectControlRequest{
+		{AppID: "app", RuleID: "pricing", CacheInspectRequest: api.CacheInspectRequest{Path: "/pricing"}},
+		{AppID: "app", RuleID: "catalog", CacheInspectRequest: api.CacheInspectRequest{Path: "/catalog"}},
+	}
+	for route, observations := range InspectCacheGatewayBatch(t.Context(), targets, "shop", inputs) {
+		for gateway, observation := range observations {
+			if !observation.Responded {
+				t.Fatalf("route %d gateway %d ran out of fallback time: %+v", route, gateway, observation)
+			}
+		}
+	}
+}
