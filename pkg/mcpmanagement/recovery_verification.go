@@ -799,7 +799,10 @@ func (m *management) confirmAppRecoveryServingPeriod(ctx context.Context, out *R
 		out.inconclusive("serving_period_unconfirmed", "The current serving period could not be verified. Refresh the scoped health assessment.")
 		return nil
 	}
-	servingSince := d.PromotedAt
+	servingSince := d.RolloutCompletedAt
+	if d.PromotedAt != nil && (servingSince == nil || d.PromotedAt.After(*servingSince)) {
+		servingSince = d.PromotedAt
+	}
 	if handoff := d.ServiceRolloutHandoff; handoff != nil && handoff.Action == "promote" {
 		if handoff.Phase != "complete" || handoff.CompletedAt == nil || handoff.CompletedAt.IsZero() || len(handoff.MissingGateways) != 0 {
 			out.ServingDeploymentIDs = serving

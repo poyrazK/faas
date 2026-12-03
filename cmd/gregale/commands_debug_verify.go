@@ -430,25 +430,38 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 		if ctx.Err() != nil {
 			break
 		}
+		now := time.Now()
+		next := now.Add(interval)
+		var message string
 		if err != nil {
-			return latest, err
-		}
-		latest = &out
-		if !debugVerificationCanWait(out) {
-			return latest, nil
-		}
-		message := "Waiting — " + out.Summary
-		if traffic := debugVerificationTraffic(out); traffic != "" {
-			message += " " + traffic
-		}
-		if extension := debugVerificationExtensionMessage(out.WindowExtension); extension != "" {
-			message += " " + extension
-		}
-		delay := interval
-		if out.RetryAt != nil {
-			if until := time.Until(*out.RetryAt); until > 0 {
-				delay = until
-				message += " Next check at " + out.RetryAt.Format(time.RFC3339) + "."
+			if !api.TransientReadError(err) {
+				return latest, err
+			}
+			message = "Waiting — A temporary read failure interrupted verification."
+			if retryAt := api.RetryAfterAt(err, now); retryAt.After(now) {
+				if retryAt.After(next) {
+					next = retryAt
+				}
+				if latest != nil && (latest.RetryAt == nil || retryAt.After(*latest.RetryAt)) {
+					latest.RetryAt = &retryAt
+				}
+				message += " Next check at " + next.Format(time.RFC3339) + "."
+			}
+		} else {
+			latest = &out
+			if !debugVerificationCanWait(out) {
+				return latest, nil
+			}
+			message = "Waiting — " + out.Summary
+			if traffic := debugVerificationTraffic(out); traffic != "" {
+				message += " " + traffic
+			}
+			if extension := debugVerificationExtensionMessage(out.WindowExtension); extension != "" {
+				message += " " + extension
+			}
+			if out.RetryAt != nil && out.RetryAt.After(now) {
+				next = *out.RetryAt
+				message += " Next check at " + next.Format(time.RFC3339) + "."
 			}
 		}
 		if message != previous {
@@ -457,7 +470,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			}
 			previous = message
 		}
-		if !waitDebugWatch(ctx, delay) {
+		if !waitDebugWatch(ctx, time.Until(next)) {
 			break
 		}
 	}

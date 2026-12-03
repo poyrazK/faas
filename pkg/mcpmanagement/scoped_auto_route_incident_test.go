@@ -25,6 +25,8 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 		{"health access denied is terminal", "health_denied", "", "", "insufficient_evidence", "scoped_health_unavailable", 1, 0, 0},
 		{"serving releases change before error discovery", "new_releases_at_discovery", "", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 0},
 		{"routing changes before exact capture", "split_at_capture", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
+		{"exact capture waits after a temporary error", "capacity_at_capture", "", "", "insufficient_evidence", "route_capture_temporarily_unavailable", 1, 1, 0},
+		{"exact capture stops on access denial", "denied_at_capture", "", "", "insufficient_evidence", "route_access_denied", 1, 1, 0},
 		{"serving releases change before exact capture", "new_releases_at_capture", "", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 0},
 		{"environment changes before exact capture", "new_environment_at_capture", "", "", "insufficient_evidence", "route_scope_unconfirmed", 1, 1, 0},
 		{"confirmed latency after clear 5xx", "clear", "regressed", "latency", "selected", "largest_p95_increase", 1, 1, 1},
@@ -54,7 +56,7 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 					healthReads.Add(1)
 					switch tc.errors {
 					case "health_unavailable":
-						http.Error(w, "health temporarily unavailable", http.StatusServiceUnavailable)
+						api.WriteProblem(w, api.ErrCapacity("health temporarily unavailable").WithHeader("Retry-After", "90"))
 						return
 					case "health_denied":
 						http.Error(w, "health access denied", http.StatusForbidden)
@@ -82,7 +84,7 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 							native.Coverage, native.Reason = "unavailable", "serving_period_unconfirmed"
 						case "new_releases_at_discovery":
 							native.ServingDeploymentIDs = []string{release, "new-release"}
-						case "failing", "split_at_capture", "new_releases_at_capture", "new_environment_at_capture":
+						case "failing", "split_at_capture", "capacity_at_capture", "denied_at_capture", "new_releases_at_capture", "new_environment_at_capture":
 							native.Findings = []api.DebugRouteFinding{{Route: route, RequestCount: 100, ServerErrors: 20, Reason: "http_5xx_threshold_met"}}
 						case "sparse":
 							native.Findings = []api.DebugRouteFinding{{Route: route, RequestCount: 10, ServerErrors: 5, Reason: "insufficient_traffic"}}
@@ -112,6 +114,14 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 					_ = enc.Encode(native)
 				case "/v1/apps/" + app + "/debug/requests/route-recovery":
 					captureReads.Add(1)
+					switch tc.errors {
+					case "capacity_at_capture":
+						api.WriteProblem(w, api.ErrCapacity("exact capture temporarily unavailable").WithHeader("Retry-After", "90"))
+						return
+					case "denied_at_capture":
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
 					end := time.Unix(errorWindow.Load(), 0).UTC()
 					q := r.URL.Query()
 					if q.Get("until") != end.Format(time.RFC3339) || q.Get("method") != route.Method || q.Get("path") != route.Path ||
@@ -174,9 +184,10 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 				t.Fatalf("incomplete evidence lost a signal outcome: %s", raw)
 			}
 			switch tc.reason {
-			case "scoped_health_temporarily_unavailable":
-				if selection.Checks[0].Reason != tc.reason || selection.WindowEnd == nil || selection.Finding != nil {
-					t.Fatalf("capture did not preserve a window for retrying scoped health: %s", raw)
+			case "scoped_health_temporarily_unavailable", "route_capture_temporarily_unavailable":
+				if selection.Checks[0].Reason != tc.reason || selection.WindowEnd == nil || selection.Finding != nil ||
+					selection.RetryAt == nil || selection.RetryAt.Sub(bundle.GeneratedAt) <= time.Minute {
+					t.Fatalf("capture did not preserve the window and server backoff: %s", raw)
 				}
 			case "serving_period_unconfirmed", "serving_releases_changed", "route_scope_unconfirmed":
 				check := selection.Checks[len(selection.Checks)-1]

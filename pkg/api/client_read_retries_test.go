@@ -316,3 +316,25 @@ func TestReadRetryAfterAndRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestRetryAfterAt(t *testing.T) {
+	now := time.Date(2026, time.November, 13, 13, 0, 0, 0, time.UTC)
+	later := now.Add(2 * time.Minute)
+	problem := api.ErrCapacity("fixture")
+	problem.RetryAfterSeconds = new(int64(120))
+	for _, tc := range []struct {
+		name string
+		p    *api.Problem
+		want time.Time
+	}{
+		{"delta seconds", problem, later},
+		{"HTTP date", api.ErrCapacity("fixture").WithHeader("Retry-After", later.Format(http.TimeFormat)), later},
+		{"invalid hint", api.ErrCapacity("fixture").WithHeader("Retry-After", "later"), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := api.RetryAfterAt(&api.APIError{Problem: *tc.p}, now); !got.Equal(tc.want) {
+				t.Fatalf("retry at %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

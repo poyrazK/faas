@@ -52,12 +52,17 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 		if ctx.Err() != nil {
 			break
 		}
+		now := time.Now()
+		next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(now))
 		var summary string
 		if err != nil {
 			if !api.TransientReadError(err) {
 				return latest, err
 			}
 			summary = "A temporary read failure interrupted capture."
+			if retryAt := api.RetryAfterAt(err, now); retryAt.After(next) {
+				next = retryAt
+			}
 		} else {
 			var outcome struct {
 				Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
@@ -70,8 +75,10 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 				return latest, nil
 			}
 			summary = outcome.Selection.Summary
+			if retryAt := outcome.Selection.RetryAt; retryAt != nil && retryAt.After(next) {
+				next = *retryAt
+			}
 		}
-		next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(time.Now()))
 		if _, err := fmt.Fprintf(progress, "Waiting — %s Next check at %s.\n", summary, next.Format(time.RFC3339)); err != nil {
 			return latest, err
 		}
@@ -87,12 +94,19 @@ func debugAutoCaptureNextWindow(windowEnd time.Time) time.Time {
 }
 
 func debugAutoCaptureSavedRetryAt(review debugBundleReview) *time.Time {
+	var next time.Time
 	windowEnd := review.selection.WindowEnd
-	if windowEnd == nil || windowEnd.IsZero() || !windowEnd.Equal(windowEnd.Truncate(time.Minute)) ||
-		windowEnd.After(api.DebugRouteRecoveryWindowEnd(review.CapturedAt)) {
+	if windowEnd != nil && !windowEnd.IsZero() && windowEnd.Equal(windowEnd.Truncate(time.Minute)) &&
+		!windowEnd.After(api.DebugRouteRecoveryWindowEnd(review.CapturedAt)) {
+		next = debugAutoCaptureNextWindow(*windowEnd)
+	}
+	if retryAt := review.selection.RetryAt; retryAt != nil && retryAt.After(next) {
+		next = *retryAt
+	}
+	if next.IsZero() {
 		return nil
 	}
-	return new(debugAutoCaptureNextWindow(*windowEnd))
+	return &next
 }
 
 func waitForDebugRetry(ctx context.Context, retryAt *time.Time, progress io.Writer) error {
@@ -118,7 +132,7 @@ func debugAutoCaptureWaitReason(selection *mcpmanagement.TopRouteSelection) stri
 			return ""
 		case "post_rollout_window_pending", "no_observed_routes", "route_samples_insufficient", "latency_samples_insufficient",
 			"route_telemetry_incomplete", "route_attribution_incomplete", "split_traffic", "serving_period_unconfirmed", "serving_releases_changed",
-			"scoped_health_temporarily_unavailable":
+			"scoped_health_temporarily_unavailable", "route_capture_temporarily_unavailable":
 			if pending == "" {
 				pending = check.Reason
 			}

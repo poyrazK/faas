@@ -25,6 +25,7 @@ type incidentBundleSection struct {
 	Result         json.RawMessage      `json:"result,omitempty"`
 	Error          *diagnosticReadError `json:"error,omitempty"`
 	retryable      bool
+	retryAt        *time.Time
 }
 
 type incidentBundleView struct {

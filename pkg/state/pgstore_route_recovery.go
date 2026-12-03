@@ -173,10 +173,13 @@ func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scop
 		} else if since.After(out.servingSince) {
 			out.servingSince = since
 		}
-		// A return to full traffic can start a new serving period.
-		if d.TrafficPercent == 100 && d.PromotedAt != nil &&
-			(d.RolloutCompletedAt == nil || d.PromotedAt.After(*d.RolloutCompletedAt)) && d.PromotedAt.After(out.servingSince) {
-			out.servingSince = *d.PromotedAt
+		if d.TrafficPercent == 100 {
+			// Full traffic can begin at rollout completion or a later promotion.
+			for _, boundary := range []*time.Time{d.RolloutCompletedAt, d.PromotedAt} {
+				if boundary != nil && boundary.After(out.servingSince) {
+					out.servingSince = *boundary
+				}
+			}
 		}
 	}
 	if len(out.serving) == 0 || len(out.serving) > api.AppHealthMetricsDeploymentLimit {

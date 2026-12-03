@@ -198,6 +198,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 	for _, mode := range []string{"native", "explicit time", "same release", "split traffic", "rolling out", "missing completion", "pending service handoff",
 		"pinned ongoing", "pinned split after completion", "pinned completed", "pinned aborted", "pinned failed", "pinned replaced",
 		"recent promotion", "pinned recent promotion", "earlier promotion", "explicit recent promotion", "rollback recent promotion",
+		"explicit recent rollout",
 		"explicit pending service promotion", "explicit recent service handoff", "explicit settled service handoff",
 		"recreated environment", "health access denied", "MCP allowed", "MCP denied"} {
 		t.Run(mode, func(t *testing.T) {
@@ -274,6 +275,8 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					switch mode {
 					case "recent promotion", "pinned recent promotion", "explicit recent promotion", "rollback recent promotion":
 						deployment.PromotedAt = &promotedAt
+					case "explicit recent rollout":
+						deployment.RolloutCompletedAt = &promotedAt
 					case "explicit pending service promotion":
 						deployment.RolloutState, deployment.RolloutCompletedAt = "rolling_out", nil
 						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{
@@ -364,7 +367,8 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					}
 					return
 				}
-				if mode == "explicit recent promotion" || mode == "rollback recent promotion" || mode == "explicit recent service handoff" {
+				if mode == "explicit recent promotion" || mode == "rollback recent promotion" ||
+					mode == "explicit recent service handoff" || mode == "explicit recent rollout" {
 					if out.Verdict != "inconclusive" || out.Reason != "post_change_window_pending" ||
 						out.RetryAt == nil || !out.RetryAt.Equal(appRecoveryWindowEnd(promotedAt, api.AppHealthMetricsWindow)) ||
 						out.Change == nil || !out.Change.At.Equal(fixAt) || rolloutReads.Load() != 1 {

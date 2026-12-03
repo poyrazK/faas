@@ -34,6 +34,9 @@ func TestPGHandler_DebugRouteLatencyDiscovery(t *testing.T) {
 	}
 	end := api.DebugRouteRecoveryWindowEnd(time.Now())
 	start := end.Add(-api.AppHealthMetricsWindow)
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET rollout_completed_at=$2 WHERE id=$1`, current.ID, start.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.pool.Exec(ctx, `
 		INSERT INTO request_analytics_coverage_intervals (node_name, covered_since, covered_until)
 		SELECT node_name, $1, $2 FROM (
@@ -494,15 +497,6 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 		}
 		return out
 	}
-	evidence := read()
-	if evidence.AppID != app.ID || evidence.Scope != api.DefaultEnvScope || evidence.Coverage != "observed_only" ||
-		evidence.RequestCount != 87 || evidence.ServerErrors != 7 || evidence.Example == nil || evidence.Example.Status != 503 ||
-		evidence.Example.DeploymentID != serving.ID || !evidence.Example.ReceivedAt.Equal(start.Add(time.Minute)) || len(evidence.FailureSamples) != 0 {
-		t.Fatalf("incorrect scoped counts or request example: %+v", evidence)
-	}
-	if rec := e.do(t, http.MethodGet, "/v1/apps/route-recovery/debug/requests/"+evidence.Example.RequestID+"/evidence", nil, nil); rec.Code != http.StatusOK {
-		t.Fatalf("example did not resolve: %d %s", rec.Code, rec.Body)
-	}
 	discover := func() api.DebugRouteDiscovery {
 		t.Helper()
 		rec := e.do(t, http.MethodGet, "/v1/apps/route-recovery/debug/requests/route-discovery?"+url.Values{"until": {until.Format(time.RFC3339)}}.Encode(), nil, nil)
@@ -511,6 +505,27 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 			t.Fatalf("read route discovery: %d %v %s", rec.Code, err, rec.Body)
 		}
 		return out
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET rollout_completed_at=$2 WHERE id=$1`, serving.ID, start.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(); out.Reason != "serving_period_unconfirmed" || out.Coverage != "unavailable" || out.RequestCount != 0 {
+		t.Fatalf("route recovery used a partial window across an ordinary rollout: %+v", out)
+	}
+	if out := discover(); out.Reason != "serving_period_unconfirmed" || out.Coverage != "unavailable" || len(out.Findings) != 0 {
+		t.Fatalf("route discovery used a partial window across an ordinary rollout: %+v", out)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET rollout_completed_at=$2 WHERE id=$1`, serving.ID, start); err != nil {
+		t.Fatal(err)
+	}
+	evidence := read()
+	if evidence.AppID != app.ID || evidence.Scope != api.DefaultEnvScope || evidence.Coverage != "observed_only" ||
+		evidence.RequestCount != 87 || evidence.ServerErrors != 7 || evidence.Example == nil || evidence.Example.Status != 503 ||
+		evidence.Example.DeploymentID != serving.ID || !evidence.Example.ReceivedAt.Equal(start.Add(time.Minute)) || len(evidence.FailureSamples) != 0 {
+		t.Fatalf("incorrect scoped counts or request example: %+v", evidence)
+	}
+	if rec := e.do(t, http.MethodGet, "/v1/apps/route-recovery/debug/requests/"+evidence.Example.RequestID+"/evidence", nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("example did not resolve: %d %s", rec.Code, rec.Body)
 	}
 	found := discover()
 	want := []api.DebugRouteFinding{

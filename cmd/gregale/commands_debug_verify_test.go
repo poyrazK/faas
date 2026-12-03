@@ -67,6 +67,52 @@ func TestWaitDebugVerification(t *testing.T) {
 			}
 		})
 	})
+	temporaryProblem := api.ErrCapacity("fixture verification metadata read")
+	temporaryProblem.RetryAfterSeconds = new(int64(10))
+	temporary := &api.APIError{Problem: *temporaryProblem}
+	denied := &api.APIError{Problem: *api.NewProblem(http.StatusForbidden, "scope_denied", "Forbidden", "fixture")}
+	for _, tc := range []struct {
+		name     string
+		budget   time.Duration
+		readErr  error
+		wantErr  error
+		verdict  string
+		attempts int
+	}{
+		{"retries with server backoff", time.Minute, temporary, nil, "recovered", 3},
+		{"retains the last verification at deadline", 5 * time.Second, temporary, context.DeadlineExceeded, "inconclusive", 2},
+		{"stops on denied access", time.Minute, denied, denied, "inconclusive", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				next := start.Add(11 * time.Second)
+				ctx, cancel := context.WithTimeout(t.Context(), tc.budget)
+				defer cancel()
+				calls := 0
+				out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+					calls++
+					switch calls {
+					case 1:
+						return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "post_change_window_pending", CheckedAt: start}, nil
+					case 2:
+						return mcpmanagement.RecoveryVerification{}, tc.readErr
+					default:
+						if !time.Now().Equal(next) {
+							t.Errorf("retried at %s, want %s", time.Now(), next)
+						}
+						return mcpmanagement.RecoveryVerification{Verdict: "recovered"}, nil
+					}
+				}, time.Second, io.Discard)
+				if !errors.Is(err, tc.wantErr) || out == nil || out.Verdict != tc.verdict || calls != tc.attempts {
+					t.Fatalf("checks=%d result=%+v err=%v", calls, out, err)
+				}
+				if tc.wantErr == context.DeadlineExceeded && (out.RetryAt == nil || !out.RetryAt.Equal(next) || !out.CheckedAt.Equal(start)) {
+					t.Fatalf("lost the completed check or retry time: %+v", out)
+				}
+			})
+		})
+	}
 	t.Run("wider-window eligibility keeps the regular retry", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

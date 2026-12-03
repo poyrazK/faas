@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -129,6 +130,24 @@ func TransientReadError(err error) bool {
 		return transientReadProblem(apiErr.Problem.Status, apiErr.Problem.Code)
 	}
 	return transientReadTransport(err)
+}
+
+// RetryAfterAt returns the server's retry time for an API error, when available.
+// Callers should apply their own wait deadline.
+func RetryAfterAt(err error, now time.Time) time.Time {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return time.Time{}
+	}
+	if seconds := apiErr.Problem.RetryAfterSeconds; seconds != nil && *seconds > 0 {
+		return now.Add(time.Duration(min(*seconds, math.MaxInt64/int64(time.Second))) * time.Second)
+	}
+	if raw := apiErr.Problem.HasHeader("Retry-After"); len(raw) == 1 {
+		if at, err := http.ParseTime(strings.TrimSpace(raw[0])); err == nil && at.After(now) {
+			return at
+		}
+	}
+	return time.Time{}
 }
 
 func transientReadProblem(status int, code string) bool {

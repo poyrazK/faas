@@ -48,6 +48,31 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			}
 		})
 	})
+	t.Run("server backoff can outlast the next closed window", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(time.Now()))
+			time.Sleep(time.Until(next) - time.Second)
+			want := time.Now().Add(time.Minute)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			calls := 0
+			got, err := waitDebugAutoCapture(ctx, func(context.Context) (json.RawMessage, error) {
+				calls++
+				if calls == 1 {
+					problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+					problem.RetryAfterSeconds = new(int64(60))
+					return nil, &api.APIError{Problem: *problem}
+				}
+				if !time.Now().Equal(want) {
+					t.Errorf("retried at %s, want %s", time.Now(), want)
+				}
+				return selected, nil
+			}, io.Discard)
+			if err != nil || calls != 2 || !bytes.Equal(got, selected) {
+				t.Fatalf("capture=%s calls=%d error=%v", got, calls, err)
+			}
+		})
+	})
 	t.Run("keeps the latest completed capture at deadline", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			next := api.DebugRouteClientWindowEnd(time.Now()).Add(time.Minute + api.DebugRouteClientWindowDelay)
@@ -175,8 +200,9 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := time.Now().UTC()
 		windowEnd := api.DebugRouteRecoveryWindowEnd(at)
-		bundle := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","environment_id":"stage-one","scope":"staging","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"scoped_health_temporarily_unavailable"}]}}`,
-			mcpmanagement.ScopedIncidentBundleSchema, at.Format(time.RFC3339Nano), windowEnd.Format(time.RFC3339))
+		want := windowEnd.Add(2*time.Minute + api.DebugRouteClientWindowDelay)
+		bundle := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","environment_id":"stage-one","scope":"staging","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"retry_at":%q,"checks":[{"reason":"route_capture_temporarily_unavailable"}]}}`,
+			mcpmanagement.ScopedIncidentBundleSchema, at.Format(time.RFC3339Nano), windowEnd.Format(time.RFC3339), want.Format(time.RFC3339))
 		path := filepath.Join(dir, debugIncidentBundleName)
 		if err := os.WriteFile(path, []byte(bundle), 0o600); err != nil {
 			t.Fatal(err)
@@ -187,10 +213,9 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 		t.Cleanup(func() { osStdout = old })
 		code := Run([]string{"--json", "debug", "continue", "--incident-dir", dir})
 		var result debugIncidentContinuation
-		want := windowEnd.Add(time.Minute + api.DebugRouteClientWindowDelay)
 		if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 0 ||
 			result.ActionTaken != "none" || result.State != "capture_pending" || result.Next.Kind != "resume_capture" ||
-			result.Next.Reason != "scoped_health_temporarily_unavailable" || result.Next.RetryAt == nil || !result.Next.RetryAt.Equal(want) {
+			result.Next.Reason != "route_capture_temporarily_unavailable" || result.Next.RetryAt == nil || !result.Next.RetryAt.Equal(want) {
 			t.Fatalf("pending capture exit=%d decode=%v stdout=%s", code, err, &out)
 		}
 		preview := []string{"debug", "continue", "--incident-dir", dir, "--dry-run"}

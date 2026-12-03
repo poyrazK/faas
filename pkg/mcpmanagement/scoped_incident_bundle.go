@@ -481,10 +481,14 @@ func (m *management) readScopedIncidentSection(ctx context.Context, source strin
 			}
 		}
 	}
-	out.ReadFinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	finished := time.Now().UTC()
+	out.ReadFinishedAt = finished.Format(time.RFC3339Nano)
 	if err != nil {
 		out.Result, out.Error = nil, m.diagnosticReadError(err)
 		out.retryable = api.TransientReadError(err)
+		if retryAt := api.RetryAfterAt(err, finished); out.retryable && !retryAt.IsZero() {
+			out.retryAt = &retryAt
+		}
 	} else {
 		out.Status = "ok"
 	}

@@ -22,6 +22,7 @@ type TopRouteSelection struct {
 	Reason          string                 `json:"reason"`
 	Summary         string                 `json:"summary"`
 	WindowEnd       *time.Time             `json:"window_end,omitempty"`
+	RetryAt         *time.Time             `json:"retry_at,omitempty"`
 	Finding         *api.DebugRouteFinding `json:"finding,omitempty"`
 	Checks          []TopRouteSignalCheck  `json:"checks,omitempty"`
 }
@@ -37,6 +38,7 @@ type TopRouteSignalCheck struct {
 const routeServingReleasesChanged = "serving_releases_changed"
 const routeServingReleasesChangedSummary = "The serving releases changed during capture. Retry with a fresh route discovery window."
 const routeHealthTemporarilyUnavailable = "scoped_health_temporarily_unavailable"
+const routeCaptureTemporarilyUnavailable = "route_capture_temporarily_unavailable"
 
 func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedIncidentBundle, args appArgs, automatic bool) bool {
 	out.Status, out.Evidence.Status = "partial", "unavailable"
@@ -65,12 +67,21 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 		requestRead := m.captureTopErrorFinding(ctx, out, args.Environment, report)
 		selection := out.RouteSelection
 		selection.RequestedSignal = "auto"
-		if route := out.Route; route != nil && route.Reason == "route_finding_scope_changed" {
-			selection.Status, selection.Reason, selection.Summary = "insufficient_evidence", "route_scope_unconfirmed", route.Summary
-			if route.servingReleasesChanged {
+		if route := out.Route; route != nil && route.Verdict != "failing" {
+			selection.Status, selection.Reason, selection.Summary = "insufficient_evidence", route.Reason, route.Summary
+			switch {
+			case route.captureRetryable:
+				selection.Reason = routeCaptureTemporarilyUnavailable
+				selection.RetryAt = route.retryAt
+			case route.servingReleasesChanged:
 				selection.Reason, selection.Summary = routeServingReleasesChanged, routeServingReleasesChangedSummary
+			case route.Reason == "route_finding_scope_changed":
+				selection.Reason = "route_scope_unconfirmed"
 			}
 			selection.Finding = nil
+		}
+		if report.Reason == routeHealthTemporarilyUnavailable {
+			selection.RetryAt = out.Health.retryAt
 		}
 		if selection.Status == "insufficient_evidence" {
 			errorCheck.Status, errorCheck.Reason, errorCheck.Summary = selection.Status, selection.Reason, selection.Summary
@@ -155,6 +166,8 @@ type RouteIncident struct {
 	Refresh           *Recovery               `json:"refresh,omitempty"`
 
 	servingReleasesChanged bool
+	captureRetryable       bool
+	retryAt                *time.Time
 }
 
 // CanRefreshFinding reports when a fresh scan can replace an unavailable finding.
@@ -194,6 +207,10 @@ func (m *management) captureRouteIncident(ctx context.Context, out *scopedIncide
 		route.servingReleasesChanged = err == nil && targetMatches && findingScopeMatches && !findingReleasesMatch &&
 			validServingDeploymentIDs(evidence.ServingDeploymentIDs)
 		route.Reason, route.Summary = routeCaptureFailure(err, finding)
+		route.captureRetryable = api.TransientReadError(err)
+		if retryAt := api.RetryAfterAt(err, time.Now().UTC()); route.captureRetryable && !retryAt.IsZero() {
+			route.retryAt = &retryAt
+		}
 		out.Triage = api.AppHealthTriage{Code: "unconfirmed", Summary: route.Summary}
 		return false
 	}
