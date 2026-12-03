@@ -202,6 +202,37 @@ idles out like any environment. Owner decisions for the default (slice 4):
 - Retiring app previews stays a later, separate step: they remain the fallback and the
   choice for projects that keep production's secrets away from PRs.
 
+### Amendment 2026-12-03b: a pull request's branch gets no production secrets
+
+A branch preview ran the PR's code with every production secret, the one reason existing
+projects stayed on app previews (amendment 2026-12-03). Owner decisions (2026-12-03):
+
+- **What a PR branch gets.** Production's plain values (`app_envs`) and workload settings,
+  then each app's `pr-preview` values over them (same key, `pr-preview` wins) and the app's
+  `pr-preview` secrets. It gets no production app secret, no shared project secret
+  (`project_environment_secrets`) and no secret reference. Secret groups never reached a
+  branch: their links name an exact environment or app scope and the clone does not copy
+  them. Managed database and bucket credentials were already the branch's own.
+- **Same place as app previews.** Test credentials live in the production app's existing
+  `pr-preview` scope, so a project that switches between app and branch previews keeps one
+  set. As for app previews, a project with an environment named `pr-preview` gets no
+  overlay, because that scope is then an environment's (possibly production) configuration.
+- **PR branches only.** The state clone checks `PullRequestNumber > 0` on the branch it
+  makes (create and reset). A branch someone makes by hand copies production's secrets as
+  before: a teammate chose to run that code.
+- **In the clone's transaction.** The values and secrets are written with the branch, so
+  its first instance (production's build, until the PR's first build is live) already runs
+  without production secrets. Each PR build applies `pr-preview` again
+  (`previewconfig.SyncBranch` in the bridge's branch-build check), so a value set or changed
+  after the branch reaches the next build; like app previews, a removed value stays until
+  reset. The clone's quota counts what the PR branch copies, not the source's secrets.
+- **Not covered.** A database whose previews setting is `copy` still gives the PR a copy of
+  production's data; owners choose `empty` per database (amendment 2026-11-26). Forks stay
+  refused. Existing projects stay on their saved mode; moving them, and retiring app
+  previews, are later decisions this amendment makes possible.
+- **Rollout.** Open PR branches made before the release keep the secrets they copied until
+  they are reset or expire.
+
 ## Consequences
 
 - A branch preview serves production's configuration and, per database, a copy of its data,
@@ -209,7 +240,8 @@ idles out like any environment. Owner decisions for the default (slice 4):
   across pushes and is gone when the branch is.
 - A branch with database copies lives at most 7 days. A PR open longer gets a new branch on
   its next push once the old one has expired.
-- Forked pull requests stay refused (ADR-095 D3): a branch holds production's secrets.
+- Forked pull requests stay refused (ADR-095 D3): a branch can hold copies of production's
+  data and the apps' `pr-preview` credentials (amendment 2026-12-03b).
 - Previews count against the plan's branch limit (Hobby 2, Pro 5, Scale 20), not the PR
   preview app allowance; past it, PRs fall back to app previews.
 
@@ -221,3 +253,4 @@ idles out like any environment. Owner decisions for the default (slice 4):
 | 2 | Skip rebuilding workloads whose files did not change (as ADR-20261108150000 does for app previews); retire branches when previews are turned off or the repository is unbound. Built 2026-11-14 (above). |
 | 3 | Data follows each database's previews setting (amendment 2026-11-26). |
 | 4 | Production trial with a test repository (flag on for one account, then the PR journey); then branch mode becomes the default for new projects (amendment 2026-12-03); retiring app previews is a later step, in its own PR. |
+| 5 | A PR branch gets production's plain values and the apps' `pr-preview` values and secrets, never production's secrets (amendment 2026-12-03b). |
