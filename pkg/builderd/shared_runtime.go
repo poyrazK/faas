@@ -34,7 +34,9 @@ const SharedRuntimeEnv = sharedruntime.Env
 // minimal base. specs are the source's version declarations as written
 // (sourceVersionSpecs): the parsed source version drops bare majors such as
 // "22". A musl runner base (node22) is never chosen: the build's glibc
-// toolchain would not run on it if the app turned out ineligible.
+// toolchain would not run on it if the app turned out ineligible. A Node 22
+// declaration builds on the glibc node22-debian base instead, once this node
+// stages it (ADR-1500 amendment 5).
 func sharedSourceAppRuntime(app state.App, fw Framework, specs []string, dockerfilePath string, env func(string) string) string {
 	if !sharedruntime.Enabled(env(SharedRuntimeEnv)) || app.Type == state.AppTypeFunction || app.Runtime != "" ||
 		dockerfilePath != "" || app.Manifest.ExecutionMode == api.ExecutionModeJob {
@@ -44,6 +46,9 @@ func sharedSourceAppRuntime(app state.App, fw Framework, specs []string, dockerf
 	switch fw {
 	case FrameworkNode:
 		runtime = sharedruntime.NodeRuntimeForSpecs(specs)
+		if runtime == sharedruntime.RuntimeNode22 && sharedruntime.Node22DebianAvailable(env) {
+			runtime = sharedruntime.RuntimeNode22Debian
+		}
 	case FrameworkPython:
 		runtime = sharedruntime.PythonRuntimeForSpecs(specs)
 	}

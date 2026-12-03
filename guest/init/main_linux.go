@@ -2017,7 +2017,7 @@ func functionSourceNeedsCopyOnlyPlan(m api.BuildManifest) bool {
 
 func railpackRuntimePackage(runtime string) (string, string) {
 	switch runtime {
-	case "node22":
+	case "node22", "node22-debian":
 		return "node", "22"
 	case "node24":
 		return "node", "24"

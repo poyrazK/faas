@@ -9,7 +9,27 @@ import (
 const (
 	RuntimeNode22 = "node22"
 	RuntimeNode24 = "node24"
+	// RuntimeNode22Debian is the glibc Node 22 runner base a source app that
+	// declares Node 22 builds on instead of the musl node22 (ADR-1500
+	// amendment 5). It is never an app's runtime.
+	RuntimeNode22Debian = "node22-debian"
 )
+
+// Node22DebianBaseRefEnv names the release's digest-pinned runner-node22-debian
+// reference on a named node.
+const Node22DebianBaseRefEnv = "FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN"
+
+// Node22DebianAvailable reports whether this node's imaged stages
+// runner-node22-debian: on a named node only once its release sets
+// Node22DebianBaseRefEnv, which it does in the step that ships the imaged and
+// schedd that know the base; on an unnamed dev or test node always, from the
+// :latest default (ADR-1500 amendment 5, version skew).
+func Node22DebianAvailable(env func(string) string) bool {
+	if strings.TrimSpace(env("FAAS_NODE_NAME")) == "" {
+		return true
+	}
+	return strings.TrimSpace(env(Node22DebianBaseRefEnv)) != ""
+}
 
 // MuslRunner reports whether runtime's runner base is musl: runner-node22 is
 // Alpine. A source build's toolchain and native addons are glibc builds

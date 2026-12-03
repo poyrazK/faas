@@ -21,18 +21,24 @@ import (
 
 func TestNodeVersionLayerFix(t *testing.T) {
 	for _, tc := range []struct {
-		spec, want string
+		spec         string
+		node22Debian bool
+		want         string
 	}{
-		{"", ""},
-		{"24", ""},
-		{">=18", ""},
-		{"22", "declares Node 22"},
-		{"lts/jod", "declares Node 22"},
-		{"^20", `declares Node "^20"`},
+		{"", false, ""},
+		{"24", false, ""},
+		{">=18", false, ""},
+		{"22", false, "declares Node 22"},
+		{"lts/jod", false, "declares Node 22"},
+		{"^20", false, `declares Node "^20"`},
+		// ADR-1500 amendment 5: Node 22 built on node22-debian, like Node 24.
+		{"22", true, ""},
+		{"lts/jod", true, ""},
+		{"^20", true, `declares Node "^20"`},
 	} {
-		got := nodeVersionLayerFix(tc.spec)
+		got := nodeVersionLayerFix(tc.spec, tc.node22Debian)
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
-			t.Errorf("nodeVersionLayerFix(%q) = %q, want it to contain %q", tc.spec, got, tc.want)
+			t.Errorf("nodeVersionLayerFix(%q, %v) = %q, want it to contain %q", tc.spec, tc.node22Debian, got, tc.want)
 		}
 	}
 }
@@ -97,12 +103,18 @@ func TestMarkDeployFailedKeepsAppLayerProblem(t *testing.T) {
 	for _, tc := range []struct {
 		name, engines, wantFix string
 		files                  map[string]string
+		nodeName               string
 	}{
-		{"node 22 is told to declare node 24", "22", "declares Node 22", nil},
-		{"undeclared gets the generic fix", "", "production dependencies only", nil},
-		{"python 3.11 is told to declare 3.12 or 3.13", "", `declares Python "3.11"`, python311},
+		// A named node without runner-node22-debian still builds Node 22 on
+		// its own base (ADR-1500 amendment 5, version skew).
+		{"node 22 is told to declare node 24", "22", "declares Node 22", nil, "bhs-2"},
+		{"node 22 on node22-debian gets the generic fix", "22", "production dependencies only", nil, ""},
+		{"undeclared gets the generic fix", "", "production dependencies only", nil, ""},
+		{"python 3.11 is told to declare 3.12 or 3.13", "", `declares Python "3.11"`, python311, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAAS_NODE_NAME", tc.nodeName)
+			t.Setenv("FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN", "")
 			ctx := context.Background()
 			store := state.NewMemStore()
 			acct, err := store.CreateAccount(ctx, "layer@example.com", api.PlanFree)

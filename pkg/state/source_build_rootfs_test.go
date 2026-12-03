@@ -357,10 +357,10 @@ func sourceBuildRootfsSharedRuntimeFixture(t *testing.T, s sourceRootfsTestStore
 // spec: §4.6
 // H10-140: a container app's source layer may run on the shared runner base
 // its signed export claims, and only then.
-// Python: ADR-1500 amendment 2.
+// Python: ADR-1500 amendment 2. Node 22 on Debian: amendment 5.
 func sourceBuildRootfsSharedRuntime(t *testing.T, s sourceRootfsTestStore) {
 	t.Helper()
-	for _, runtime := range []string{"node24", "python313"} {
+	for _, runtime := range []string{"node24", "python313", "node22-debian"} {
 		f := sourceBuildRootfsSharedRuntimeFixture(t, s, runtime)
 		if f.Input.Kind != "source-app-layer" || f.Input.Runtime != runtime {
 			t.Fatalf("kind=%q runtime=%q; want source-app-layer on %s", f.Input.Kind, f.Input.Runtime, runtime)

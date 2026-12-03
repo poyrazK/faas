@@ -3,15 +3,18 @@
 // shared_runtime_rollback_metal_test.go — ADR-1500 slice 4 acceptance
 // (ADR-20261029103512): rollback across Node app bases and layer kinds.
 //
-// One app gets three deployments:
-//   - legacy: Node 22 keeps its own base (base-minimal drive0, the toolchain
-//     in drive1), as every deployment before the shared runtime did;
+// One app gets four deployments:
+//   - legacy: Node 20, which has no shared runner base, keeps its own base
+//     (base-minimal drive0, the toolchain in drive1), as every deployment
+//     before the shared runtime did;
 //   - fallback: Node 24 with an npm lifecycle hook is ineligible, so its
 //     drive1 keeps the toolchain above the runner-node24 drive0;
-//   - shared: Node 24, an /app-only drive1 on the runner-node24 drive0.
+//   - shared: Node 24, an /app-only drive1 on the runner-node24 drive0;
+//   - node22: Node 22, an /app-only drive1 on the glibc runner-node22-debian
+//     drive0 (ADR-1500 amendment 5).
 //
-// Each serves when deployed, and legacy and shared each serve after a
-// rollback onto them, from a cold boot and from a snapshot restore: a
+// Each serves when deployed, and legacy, shared and node22 each serve after
+// a rollback onto them, from a cold boot and from a snapshot restore: a
 // deployment boots the base it recorded, not the app's current one.
 //
 // TestSharedRuntimeRollbackAcrossLayerKindsMetal crosses the other full-layer
@@ -51,6 +54,7 @@ const (
 	legacyBody   = "hello from faas (own base)"
 	fallbackBody = "hello from faas (runner fallback)"
 	sharedBody   = "hello from faas (shared runtime)"
+	node22Body   = "hello from faas (node22-debian)"
 )
 
 // layerKindFixture is a Node app of the given major answering body. A
@@ -80,12 +84,12 @@ func TestSharedRuntimeRollbackMetal(t *testing.T) {
 	if app == nil {
 		return
 	}
-	var legacy, shared state.Deployment
+	var legacy, shared, node22 state.Deployment
 	t.Run("legacy-own-base", func(t *testing.T) {
 		// The harness's first deployment stages and scans its own base.
-		legacy = app.deploy(t, layerKindFixture(t, "22", legacyBody, false), "aaaaaaaa-0000-4000-8000-000000000001", sharedBaseStallWindow, sharedBaseCeiling)
+		legacy = app.deploy(t, layerKindFixture(t, "20", legacyBody, false), "aaaaaaaa-0000-4000-8000-000000000001", sharedBaseStallWindow, sharedBaseCeiling)
 		if legacy.RuntimeBase != "" {
-			t.Fatalf("Node 22 deployment runtime_base = %q, want the app's own base", legacy.RuntimeBase)
+			t.Fatalf("Node 20 deployment runtime_base = %q, want the app's own base", legacy.RuntimeBase)
 		}
 		app.park(t)
 		app.wake(t, legacyBody, "restore")
@@ -106,20 +110,22 @@ func TestSharedRuntimeRollbackMetal(t *testing.T) {
 		if shared.RuntimeBase != "node24" {
 			t.Fatalf("shared deployment runtime_base = %q, want node24", shared.RuntimeBase)
 		}
-		// Every app layer carries guest-init as /sbin/init (rootfs.Build).
-		// Beyond that the fixture's /app is a few files, while Railpack's mise
-		// Node alone is ~200 MB, so a layer within 8 MiB of guest-init holds
-		// only /app.
-		guestInit, err := os.Stat(os.Getenv("FAAS_GUEST_INIT"))
-		if err != nil {
-			t.Fatalf("stat FAAS_GUEST_INIT: %v", err)
-		}
-		if limit := guestInit.Size() + 8<<20; shared.RootfsBytes <= 0 || shared.RootfsBytes > limit {
-			t.Fatalf("app layer = %d bytes, want guest-init (%d) plus an /app-only tree, at most %d", shared.RootfsBytes, guestInit.Size(), limit)
-		}
+		requireAppOnlyLayer(t, shared)
 		t.Logf("app layer bytes: own base=%d shared=%d", legacy.RootfsBytes, shared.RootfsBytes)
 		app.park(t)
 		app.wake(t, sharedBody, "restore")
+		app.park(t)
+	})
+	t.Run("node22-debian", func(t *testing.T) {
+		// The first Node 22 deployment stages runner-node22-debian.
+		node22 = app.deploy(t, layerKindFixture(t, "22", node22Body, false), "aaaaaaaa-0000-4000-8000-000000000004", sharedBaseStallWindow, sharedBaseCeiling)
+		if node22.RuntimeBase != "node22-debian" {
+			t.Fatalf("Node 22 deployment runtime_base = %q, want node22-debian", node22.RuntimeBase)
+		}
+		requireAppOnlyLayer(t, node22)
+		t.Logf("app layer bytes: own base=%d node22-debian=%d", legacy.RootfsBytes, node22.RootfsBytes)
+		app.park(t)
+		app.wake(t, node22Body, "restore")
 		app.park(t)
 	})
 	t.Run("rollback-to-own-base", func(t *testing.T) {
@@ -138,6 +144,29 @@ func TestSharedRuntimeRollbackMetal(t *testing.T) {
 		app.park(t)
 		app.coldThenRestore(t, shared, sharedBody)
 	})
+	t.Run("rollback-to-node22-debian", func(t *testing.T) {
+		if node22.ID == "" || shared.ID == "" {
+			t.Skip("an earlier deployment did not go live")
+		}
+		app.rollback(t, node22)
+		app.park(t)
+		app.coldThenRestore(t, node22, node22Body)
+	})
+}
+
+// requireAppOnlyLayer fails unless dep's app layer holds only /app. Every app
+// layer carries guest-init as /sbin/init (rootfs.Build). Beyond that the
+// fixture's /app is a few files, while Railpack's mise Node alone is ~200 MB,
+// so a layer within 8 MiB of guest-init holds only /app.
+func requireAppOnlyLayer(t *testing.T, dep state.Deployment) {
+	t.Helper()
+	guestInit, err := os.Stat(os.Getenv("FAAS_GUEST_INIT"))
+	if err != nil {
+		t.Fatalf("stat FAAS_GUEST_INIT: %v", err)
+	}
+	if limit := guestInit.Size() + 8<<20; dep.RootfsBytes <= 0 || dep.RootfsBytes > limit {
+		t.Fatalf("app layer = %d bytes, want guest-init (%d) plus an /app-only tree, at most %d", dep.RootfsBytes, guestInit.Size(), limit)
+	}
 }
 
 // sharedRuntimeApp is one metal harness app for the shared-runtime rollback

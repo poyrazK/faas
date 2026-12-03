@@ -16,13 +16,16 @@ import (
 // source app whose declared version kept its toolchain in the layer
 // (ADR-20261029103512 amendment 1). spec is the declaration as written
 // (.nvmrc or engines.node). An undeclared version already builds on the
-// shared runtime, so it returns "" for it and for Node 24.
-func nodeVersionLayerFix(spec string) string {
+// shared runtime, so it returns "" for it and for Node 24, and for Node 22
+// once the node stages node22-debian (node22Debian, ADR-1500 amendment 5).
+func nodeVersionLayerFix(spec string, node22Debian bool) string {
 	if spec == "" {
 		return ""
 	}
 	runtime := sharedruntime.NodeRuntimeForSpec(spec)
 	switch {
+	case sharedruntime.MuslRunner(runtime) && node22Debian:
+		return ""
 	case sharedruntime.MuslRunner(runtime):
 		return `• this app declares Node 22, so its layer carries a whole Node toolchain: the shared Node 22 base cannot run Node builds. Declare Node 24 ("engines": {"node": "24"}, or 24 in .nvmrc) to build on the shared runtime, where the layer holds only your app`
 	case runtime == "":
@@ -79,7 +82,7 @@ func (h *Handler) layerTooLargeVersionFix(ctx context.Context, depID string) str
 	}
 	switch fw {
 	case markers.FrameworkNode:
-		return nodeVersionLayerFix(markers.NodeVersionSpecAtRoot(dep.SourcePath, dep.SourceRoot))
+		return nodeVersionLayerFix(markers.NodeVersionSpecAtRoot(dep.SourcePath, dep.SourceRoot), sharedruntime.Node22DebianAvailable(os.Getenv))
 	case markers.FrameworkPython:
 		return pythonVersionLayerFix(markers.PythonVersionSpecsAtRoot(dep.SourcePath, dep.SourceRoot))
 	}

@@ -1,6 +1,7 @@
 package builderd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -14,6 +15,17 @@ import (
 func TestSharedSourceAppRuntime(t *testing.T) {
 	on := func(string) string { return "" }
 	off := func(string) string { return "0" }
+	named := func(ref string) func(string) string {
+		return func(key string) string {
+			switch key {
+			case "FAAS_NODE_NAME":
+				return "bhs-2"
+			case "FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN":
+				return ref
+			}
+			return ""
+		}
+	}
 	app := state.App{Type: state.AppTypeApp}
 	job := app
 	job.Manifest.ExecutionMode = api.ExecutionModeJob
@@ -27,9 +39,15 @@ func TestSharedSourceAppRuntime(t *testing.T) {
 		want       string
 	}{
 		{"node app defaults to node24", app, FrameworkNode, nil, "", on, "node24"},
-		// runner-node22 is musl; the glibc toolchain keeps its own base.
-		{"engines 22.11.0", app, FrameworkNode, []string{"22.11.0"}, "", on, ""},
-		{"engines bare 22", app, FrameworkNode, []string{"22"}, "", on, ""},
+		// runner-node22 is musl; Node 22 builds on the glibc node22-debian
+		// (ADR-1500 amendment 5).
+		{"engines 22.11.0", app, FrameworkNode, []string{"22.11.0"}, "", on, "node22-debian"},
+		{"engines bare 22", app, FrameworkNode, []string{"22"}, "", on, "node22-debian"},
+		{"lts/jod", app, FrameworkNode, []string{"lts/jod"}, "", on, "node22-debian"},
+		// A named node uses it only once its release pins the base.
+		{"named node without the node22-debian ref keeps its toolchain", app, FrameworkNode, []string{"22"}, "", named(""), ""},
+		{"named node with the node22-debian ref", app, FrameworkNode, []string{"22"}, "", named("ghcr.io/poyrazk/runner-node22-debian@sha256:" + strings.Repeat("a", 64)), "node22-debian"},
+		{"named node still builds node24", app, FrameworkNode, nil, "", named(""), "node24"},
 		{"lower bound 22", app, FrameworkNode, []string{">=22"}, "", on, "node24"},
 		{"engines 24", app, FrameworkNode, []string{"24"}, "", on, "node24"},
 		{"declared 20 keeps its toolchain", app, FrameworkNode, []string{"20"}, "", on, ""},
