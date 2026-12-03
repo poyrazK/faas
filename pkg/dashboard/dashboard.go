@@ -4092,13 +4092,16 @@ type StatelessData struct {
 // scope"); PR-8 ships the table so the customer can navigate to
 // an existing org first.
 type OrgListItem struct {
-	Slug      string
-	Name      string
-	Plan      string
-	Role      string
-	Personal  bool
-	SeatUsed  int
-	SeatLimit int // 0 when the org plan returns "personal org only"
+	Slug     string
+	Name     string
+	Plan     string
+	Role     string
+	Personal bool
+	// OwnsResources is set when the organization pays for its apps
+	// (ADR-202610171903); only then has it a usage report of its own.
+	OwnsResources bool
+	SeatUsed      int
+	SeatLimit     int // 0 when the org plan returns "personal org only"
 }
 
 // OrgListData is the /dashboard/orgs payload. Orgs already
@@ -4160,6 +4163,39 @@ type OrgAppItem struct {
 	Runtime   string
 	Status    string
 	CreatedAt string
+}
+
+// OrgUsageData is /dashboard/orgs/{slug}/usage: the month's attributed
+// usage cost by project, and by member for owners, admins and billing
+// members (ADR-20261203075738).
+type OrgUsageData struct {
+	OrgSlug    string
+	OrgName    string
+	Month      string
+	KnownUsage string
+	// Sections are by project, then (when ShowMembers) by creator and by
+	// deployer.
+	Sections []OrgUsageSection
+	// ShowMembers is set for roles that may see members' usage.
+	ShowMembers bool
+	// BilledToMembers is set for an organization that does not own its
+	// resources: its apps bill to the members who created them.
+	BilledToMembers bool
+	Error           string
+}
+
+// OrgUsageSection is one grouping of the usage page.
+type OrgUsageSection struct {
+	Title string
+	Rows  []OrgUsageRow
+}
+
+// OrgUsageRow is one project, member or other bucket of the usage page.
+type OrgUsageRow struct {
+	Name    string
+	Kind    string
+	NetCost string
+	Share   string
 }
 
 // OrgDetailData is the /dashboard/orgs/{slug} payload. The page

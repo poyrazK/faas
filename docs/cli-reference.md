@@ -12768,12 +12768,13 @@ Show subscription status
 
 Explain retained usage costs and source coverage
 
-`gregale billing costs [--month <YYYY-MM>] [--org <SLUG>] [--json]`
+`gregale billing costs [--month <YYYY-MM>] [--org <SLUG>] [--by <project|creator|deployer>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--month <YYYY-MM>` | UTC usage month (defaults to current) |  |
 | `--org <SLUG>` | Read the costs of an organization that owns its resources |  |
+| `--by <project|creator|deployer>` | Group the costs by project, the member who created each app, or the member who deployed it |  |
 | `--json` | Print the machine-readable cost report |  |
 
 Examples:
@@ -12781,6 +12782,7 @@ Examples:
 ```sh
 gregale billing costs --month 2026-10 --json
 gregale billing costs --org acme
+gregale billing costs --org acme --by project
 ```
 
 ### billing forecast

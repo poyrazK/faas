@@ -1366,6 +1366,9 @@ export type { FinancialBudgetStopTarget } from './models/FinancialBudgetStopTarg
 export type { FinancialBudgetTarget } from './models/FinancialBudgetTarget.js';
 export type { FinancialComputeBalance } from './models/FinancialComputeBalance.js';
 export type { FinancialContractCosts } from './models/FinancialContractCosts.js';
+export type { FinancialCostBreakdown } from './models/FinancialCostBreakdown.js';
+export type { FinancialCostGroup } from './models/FinancialCostGroup.js';
+export type { FinancialCostGroupMeter } from './models/FinancialCostGroupMeter.js';
 export type { FinancialCostsResponse } from './models/FinancialCostsResponse.js';
 export type { FinancialEgressBalance } from './models/FinancialEgressBalance.js';
 export type { FinancialForecast } from './models/FinancialForecast.js';

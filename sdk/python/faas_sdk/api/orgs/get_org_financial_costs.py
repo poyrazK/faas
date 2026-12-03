@@ -7,6 +7,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.financial_costs_response import FinancialCostsResponse
+from ...models.get_org_financial_costs_by import GetOrgFinancialCostsBy
 from ...models.problem import Problem
 from ...types import UNSET, Response, Unset
 
@@ -15,11 +16,18 @@ def _get_kwargs(
     slug: str,
     *,
     month: str | Unset = UNSET,
+    by: GetOrgFinancialCostsBy | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["month"] = month
+
+    json_by: str | Unset = UNSET
+    if not isinstance(by, Unset):
+        json_by = by
+
+    params["by"] = json_by
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -94,6 +102,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     month: str | Unset = UNSET,
+    by: GetOrgFinancialCostsBy | Unset = UNSET,
 ) -> Response[FinancialCostsResponse | Problem]:
     """Read the organization's attributable usage costs.
 
@@ -105,6 +114,7 @@ def sync_detailed(
     Args:
         slug (str):
         month (str | Unset):
+        by (GetOrgFinancialCostsBy | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,6 +127,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         month=month,
+        by=by,
     )
 
     response = client.get_httpx_client().request(
@@ -131,6 +142,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     month: str | Unset = UNSET,
+    by: GetOrgFinancialCostsBy | Unset = UNSET,
 ) -> FinancialCostsResponse | Problem | None:
     """Read the organization's attributable usage costs.
 
@@ -142,6 +154,7 @@ def sync(
     Args:
         slug (str):
         month (str | Unset):
+        by (GetOrgFinancialCostsBy | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -155,6 +168,7 @@ def sync(
         slug=slug,
         client=client,
         month=month,
+        by=by,
     ).parsed
 
 
@@ -163,6 +177,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     month: str | Unset = UNSET,
+    by: GetOrgFinancialCostsBy | Unset = UNSET,
 ) -> Response[FinancialCostsResponse | Problem]:
     """Read the organization's attributable usage costs.
 
@@ -174,6 +189,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         month (str | Unset):
+        by (GetOrgFinancialCostsBy | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,6 +202,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         month=month,
+        by=by,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -198,6 +215,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     month: str | Unset = UNSET,
+    by: GetOrgFinancialCostsBy | Unset = UNSET,
 ) -> FinancialCostsResponse | Problem | None:
     """Read the organization's attributable usage costs.
 
@@ -209,6 +227,7 @@ async def asyncio(
     Args:
         slug (str):
         month (str | Unset):
+        by (GetOrgFinancialCostsBy | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -223,5 +242,6 @@ async def asyncio(
             slug=slug,
             client=client,
             month=month,
+            by=by,
         )
     ).parsed
