@@ -70,15 +70,20 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		gaps          []string
 		want          string
 		sharedMinutes int64
+		unattributed  bool
 	}{
 		{gaps: []string{"telemetry_ingestion_pending", "telemetry_coverage_unknown"}, want: api.RouteReleaseWindowOpen},
 		{gaps: []string{"telemetry_ingestion_pending", "telemetry_window_incomplete"}, want: api.RouteReleaseWindowUnavailable},
 		{want: api.RouteReleaseWindowMissingBaseline},
 		{sharedMinutes: 1, want: api.RouteReleaseWindowInsufficientOverlap},
 		{sharedMinutes: 2, want: api.RouteReleaseWindowReady},
+		{sharedMinutes: 2, unattributed: true, want: api.RouteReleaseWindowUnavailable},
 	} {
 		store.gaps = tc.gaps
 		store.windowRows = nil
+		store.args = nil
+		store.rows[0].Unattributed = tc.unattributed
+		store.rows[1].Unattributed = tc.unattributed
 		if tc.sharedMinutes != 0 {
 			store.windowRows = []sqlc.ReadRouteReleaseWindowRow{{BaselineID: testRouteBaseline, SharedMinutes: tc.sharedMinutes,
 				WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: started.Add(time.Duration(tc.sharedMinutes) * time.Minute), Valid: true}}}
@@ -89,6 +94,17 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		}
 		if out.Status == api.RouteReleaseWindowInsufficientOverlap && (out.BaselineDeployment != "" || out.From != nil || out.Until != nil) {
 			t.Fatalf("short overlap advertised a ready review: %+v", out)
+		}
+		if tc.sharedMinutes == 2 {
+			if len(store.args) != 1 || !store.args[0].WindowFrom.Time.Equal(started) || !store.args[0].WindowUntil.Time.Equal(completed) {
+				t.Fatalf("budgeted routes must check the full canary before trimming: %+v", store.args)
+			}
+			if tc.unattributed && (out.From != nil || out.Until != nil) {
+				t.Fatalf("uncertain edge minutes produced review bounds: %+v", out)
+			}
+			if !tc.unattributed && (out.From == nil || out.Until == nil || !out.From.Equal(started) || !out.Until.Equal(started.Add(2*time.Minute))) {
+				t.Fatalf("ready review did not return the shared bounds: %+v", out)
+			}
 		}
 	}
 }

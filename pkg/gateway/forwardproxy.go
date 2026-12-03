@@ -705,6 +705,14 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			if strings.HasPrefix(strings.ToLower(w.Header().Get("Content-Type")), "application/grpc") {
 				w.Header().Del("Content-Length")
 			}
+			success := init.GetStatus() >= http.StatusOK && init.GetStatus() < http.StatusBadRequest
+			budgetDetached = success && isLongLivedForward(r)
+			eventStream := budgetDetached && isEventStream(w.Header())
+			// The service observer can record the response as soon as the
+			// headers are written.
+			if budgetDetached && (eventStream || r.Header.Get("X-Faas-Protocol") == "grpc") {
+				recordTrafficLongLivedSession(r.Context())
+			}
 			w.WriteHeader(int(init.GetStatus()))
 			wroteHeader = true
 			for name, values := range trailersOnly {
@@ -714,15 +722,11 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			}
 			// Only an explicit long-lived response may detach its handshake
 			// budget. Ordinary HTTP uses the same RPC framing but stays bounded.
-			if init.GetStatus() >= http.StatusOK && init.GetStatus() < http.StatusBadRequest {
+			if success {
 				detachBudget()
-				budgetDetached = isLongLivedForward(r)
 				if budgetDetached {
 					recordTrafficStreamDetached(r.Context())
-					if isEventStream(w.Header()) || r.Header.Get("X-Faas-Protocol") == "grpc" {
-						recordTrafficLongLivedSession(r.Context())
-					}
-					if isEventStream(w.Header()) {
+					if eventStream {
 						// An EventSource reconnects with Last-Event-ID, so a
 						// gateway restart ends it cleanly below rather than
 						// holding the drain open. Ordinary responses keep

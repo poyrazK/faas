@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -21,7 +22,8 @@ func TestSynthAdapterRecordsDeliveredInvocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "synth-telemetry", Type: state.AppTypeApp})
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "synth-telemetry", Type: state.AppTypeApp,
+		Manifest: api.AppManifest{RevisionPinTTLSeconds: 60}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +51,10 @@ func TestSynthAdapterRecordsDeliveredInvocations(t *testing.T) {
 	adapter := &synthAdapter{store: store, requestObserver: observer, forward: func(gateway.Target) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
 	}}
-	deliver := func() {
+	deliver := func(headers json.RawMessage) {
 		t.Helper()
 		inv, err := store.EnqueueInvocation(ctx, state.Invocation{AppID: app.ID, AccountID: account.ID,
-			Source: state.InvocationAsyncInvoke, Method: "POST", Path: "/report", DueAt: time.Now()})
+			Source: state.InvocationAsyncInvoke, Method: "POST", Path: "/report", DueAt: time.Now(), Headers: headers})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,20 +66,29 @@ func TestSynthAdapterRecordsDeliveredInvocations(t *testing.T) {
 			t.Fatalf("delivery: status %d, %v; want %d", code, err, status)
 		}
 	}
-	deliver()
+	deliver(nil)
 	if len(got) != 1 {
 		t.Fatalf("observations = %d, want 1", len(got))
 	}
 	o := got[0]
 	if o.InvocationSource != string(state.InvocationAsyncInvoke) || o.Status != http.StatusNotFound || o.AccountID != account.ID ||
-		o.Target.InstanceID != instance.ID || o.ReceivedAt.IsZero() || paths[0] != "POST /report" {
+		o.Target.InstanceID != instance.ID || o.ReceivedAt.IsZero() || paths[0] != "POST /report" || o.DeploymentPinned {
 		t.Fatalf("observation = %+v at %s", o, paths[0])
+	}
+
+	pin, err := json.Marshal(map[string]string{api.RevisionHeader: dep.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliver(pin)
+	if len(got) != 2 || got[1].Target.DeploymentID != dep.ID || !got[1].DeploymentPinned {
+		t.Fatalf("revision-pinned delivery lost its verified pin: %+v", got)
 	}
 
 	// Without an observer wired, delivery still works and records nothing.
 	adapter.requestObserver = nil
-	deliver()
-	if len(got) != 1 {
-		t.Fatalf("observations without an observer = %d, want 1", len(got))
+	deliver(nil)
+	if len(got) != 2 {
+		t.Fatalf("observations without an observer = %d, want 2", len(got))
 	}
 }

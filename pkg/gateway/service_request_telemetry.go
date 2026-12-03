@@ -28,6 +28,8 @@ type ServiceRequestObservation struct {
 	LatencyMS         int
 	Status            int
 	ColdBoot          bool
+	// DeploymentPinned carries a verified exact revision from invocation dispatch.
+	DeploymentPinned bool
 	// WakeID is the wake this call started or joined when it found the
 	// target parked, so the trace view can show how long the restore took.
 	WakeID string
@@ -230,12 +232,18 @@ func serviceRequestTelemetryRow(r *http.Request, o ServiceRequestObservation) (R
 	if o.InvocationSource != "" {
 		uaFamily = invocationClientFamily(o.InvocationSource)
 	}
+	admittedAt := o.ReceivedAt
+	if started, ok := StartTimeFromContext(r.Context()); ok {
+		admittedAt = started
+	}
+	decision := trafficDecisionEvidence(r.Context(), o.Status, false)
 	return RequestTelemetryRow{
 		AccountID: accountID, AppID: appID, DeploymentID: deploymentID,
 		Route: otherRouteLabel, Method: r.Method, Status: o.Status, LatencyMS: o.LatencyMS,
 		ColdBoot: o.ColdBoot, TraceID: traceID, TraceInferred: traceID != "" && traceInferredOf(r), ReceivedAt: o.ReceivedAt, WakeID: o.WakeID,
-		AdmittedMinute:   o.ReceivedAt.UTC().Truncate(time.Minute),
-		DeploymentPinned: trafficDecisionEvidence(r.Context(), o.Status, false).deploymentPinned,
+		AdmittedMinute:   admittedAt.UTC().Truncate(time.Minute),
+		DeploymentPinned: o.DeploymentPinned || decision.deploymentPinned,
+		LongLived:        o.Status == http.StatusSwitchingProtocols || decision.longLived(requestOutlivedBudget(r.Context())),
 		GuestDurationMS:  o.Guest.DurationMS, GuestRuntime: o.Guest.Runtime, GuestOutcome: o.Guest.Outcome, GuestErrorClass: o.Guest.ErrorClass,
 		InstanceID: o.Target.InstanceID, NodeID: o.Target.NodeID, Region: o.Target.Region,
 		CommitSHA: o.Target.CommitSHA, DeploymentTag: o.Target.DeploymentTag,

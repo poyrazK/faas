@@ -352,12 +352,15 @@ func TestServiceRequestObservationMarksActualWake(t *testing.T) {
 // the hop into restore and app time.
 func TestServiceRequestObservationCarriesWakeAndGuestEvidence(t *testing.T) {
 	accountID, appID := uuid.NewString(), uuid.NewString()
+	admitted := time.Date(2026, 12, 3, 11, 2, 59, 0, time.UTC)
+	now := admitted
 	provider := &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID}}
 	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
 	handler := &Handler{requestTelemetry: recorder}
 	var observed []ServiceRequestObservation
 	proxy := NewServiceProxy(ServiceProxyConfig{
 		Provider: provider,
+		Now:      func() time.Time { return now },
 		Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
 			return ServiceTarget{AppID: appID}, true, nil
 		},
@@ -365,6 +368,7 @@ func TestServiceRequestObservationCarriesWakeAndGuestEvidence(t *testing.T) {
 			return ServiceCaller{AppID: "caller", AccountID: accountID}, nil
 		},
 		Wake: func(ctx context.Context, _ string) error {
+			now = now.Add(5 * time.Second)
 			recordServiceWakeID(ctx, "wake-1")
 			recordServiceWakeID(ctx, "wake-2") // the first wake is the call's
 			provider.snapshot.Endpoints = []ServiceEndpoint{{InstanceID: "woken-instance", NodeID: "node-1", Port: 8080}}
@@ -397,6 +401,10 @@ func TestServiceRequestObservationCarriesWakeAndGuestEvidence(t *testing.T) {
 	rows := recorder.DrainBatch(10)
 	if len(rows) != 2 || rows[0].WakeID != "wake-1" || rows[0].GuestDurationMS != 42 || rows[0].GuestRuntime != "node22" || rows[1].WakeID != "" {
 		t.Fatalf("rows = %+v", rows)
+	}
+	if !rows[0].AdmittedMinute.Equal(admitted.Truncate(time.Minute)) || !rows[0].ReceivedAt.Equal(now) ||
+		!rows[1].AdmittedMinute.Equal(now.Truncate(time.Minute)) {
+		t.Fatalf("a wake must preserve the original admission minute: %+v", rows)
 	}
 }
 

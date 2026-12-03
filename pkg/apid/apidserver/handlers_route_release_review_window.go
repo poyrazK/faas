@@ -100,8 +100,10 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 			out.Status = api.RouteReleaseWindowInsufficientOverlap
 			return out, nil
 		}
-		matched := requestAnalyticsWindow{From: row.WindowFrom.Time, Until: row.WindowUntil.Time, AsOf: now}
-		byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, row.BaselineID, d.ID, matched, routes, new(true))
+		// Unattributed requests can supply another shared minute before or
+		// after the span found using attributable traffic alone.
+		canary := requestAnalyticsWindow{From: from, Until: until, AsOf: now}
+		byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, row.BaselineID, d.ID, canary, routes, new(true))
 		if problem != nil {
 			return out, problem
 		}

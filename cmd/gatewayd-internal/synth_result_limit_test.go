@@ -60,7 +60,7 @@ func TestSynthAdapterCapsInvocationResult(t *testing.T) {
 			}}
 			inv := tc.inv
 			inv.ID, inv.AppID = "inv-1", "app-1"
-			out, _, _, err := a.forwardInvocationWithStatusAndBody(t.Context(), gateway.Target{InstanceID: "i", NodeID: "n"}, inv, true)
+			out, _, _, err := a.forwardInvocationWithStatusAndBody(t.Context(), gateway.Target{InstanceID: "i", NodeID: "n"}, inv, true, false)
 			if tc.wantErr {
 				if !errors.Is(err, gateway.ErrInvocationResultTooLarge) {
 					t.Fatalf("err = %v, want ErrInvocationResultTooLarge", err)
