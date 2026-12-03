@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,6 +31,10 @@ func TestCmdCacheVerify(t *testing.T) {
 	stale.Result.FreshForSeconds = &expiredFreshness
 	shortFreshness := fresh
 	shortFreshness.Result.FreshForSeconds = &lowFreshness
+	earlyCopy := fresh
+	earlyCopy.CheckedAt = now.Add(-3 * time.Second)
+	earlyFreshness := int64(2)
+	earlyCopy.Result.FreshForSeconds = &earlyFreshness
 	unknownFreshness := fresh
 	unknownFreshness.Result.FreshForSeconds = nil
 	mismatch := stale
@@ -71,6 +76,9 @@ func TestCmdCacheVerify(t *testing.T) {
 		{name: "meets freshness threshold", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{
 			{Path: pricing, Gateways: []api.CacheSavedCheckGatewayResult{fresh, fresh}}, plansRoute,
 		}, minFreshFor: "30s", minSeconds: 30, status: "verified", firstStatuses: []string{"verified", "verified"}},
+		{name: "early observation expires before grouped recheck ends", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{
+			{Path: pricing, Gateways: []api.CacheSavedCheckGatewayResult{earlyCopy, fresh}}, plansRoute,
+		}, minFreshFor: "2s", minSeconds: 2, exit: 12, status: "freshness_failed", firstStatuses: []string{"freshness_failed", "verified"}},
 		{name: "stale matching version with threshold", routes: []api.CacheRefreshRouteRecheckResult{pricingRoute},
 			minFreshFor: "30s", minSeconds: 30, exit: 12, status: "freshness_failed", firstStatuses: []string{"verified", "freshness_failed"}},
 		{name: "low freshness and unavailable gateway", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{
@@ -256,6 +264,7 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 		samples    [][]api.CacheRefreshRouteRecheckResult
 		capacity   bool
 		httpStatus int
+		retryAfter time.Duration
 		timedOut   bool
 		wantExit   int
 		wantStatus string
@@ -310,6 +319,15 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 			httpStatus: http.StatusBadGateway, wantStatus: "verified",
 		},
 		{
+			name: "honors the upstream retry delay",
+			wait: "8s",
+			samples: [][]api.CacheRefreshRouteRecheckResult{
+				nil,
+				{pricingOK, plansOK},
+			},
+			httpStatus: http.StatusServiceUnavailable, retryAfter: 3 * time.Second, wantStatus: "verified",
+		},
+		{
 			name: "deadline keeps the last gateway observations",
 			wait: "3s",
 			samples: [][]api.CacheRefreshRouteRecheckResult{
@@ -322,6 +340,7 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var reads, probes atomic.Int32
+			var retryAllowedAt atomic.Int64
 			receipt := cacheRefreshReceipt("active")
 			receipt.Paths = []string{pricing, plans}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +353,9 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 						t.Errorf("group recheck body = %q, err %v", body, err)
 					}
 					attempt := int(probes.Add(1))
+					if time.Now().UnixNano() < retryAllowedAt.Load() {
+						t.Error("recheck retried before Retry-After elapsed")
+					}
 					if attempt > len(tt.samples) {
 						t.Errorf("unexpected attempt %d", attempt)
 						http.NotFound(w, r)
@@ -345,6 +367,10 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 						case tt.capacity:
 							api.WriteProblem(w, api.ErrCapacity("serving cache gateways"))
 						case tt.httpStatus != 0:
+							if tt.retryAfter > 0 {
+								retryAllowedAt.Store(time.Now().Add(tt.retryAfter).UnixNano())
+								w.Header().Set("Retry-After", strconv.FormatInt(int64(tt.retryAfter/time.Second), 10))
+							}
 							http.Error(w, "upstream restarting", tt.httpStatus)
 						default:
 							select {

@@ -176,7 +176,7 @@ func runCacheVerifyRechecks(ctx context.Context, client *api.Client, slug string
 		if !wait || !retryable {
 			return writeCacheVerifyReport(report)
 		}
-		timer := time.NewTimer(cacheVerifyRetryInterval)
+		timer := time.NewTimer(cacheVerifyRetryDelay(apiErr))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -188,6 +188,25 @@ func runCacheVerifyRechecks(ctx context.Context, client *api.Client, slug string
 	}
 	report.TimedOut = wait
 	return writeCacheVerifyReport(report)
+}
+
+func cacheVerifyRetryDelay(err *api.APIError) time.Duration {
+	if err == nil {
+		return cacheVerifyRetryInterval
+	}
+	var delay time.Duration
+	if seconds := err.Problem.RetryAfterSeconds; seconds != nil && *seconds > 0 {
+		delay = time.Duration(min(*seconds, int64((1<<63-1)/time.Second))) * time.Second
+	}
+	for _, value := range err.Problem.HasHeader("Retry-After") {
+		if at, parseErr := http.ParseTime(strings.TrimSpace(value)); parseErr == nil {
+			delay = max(delay, time.Until(at))
+		}
+	}
+	if delay > 0 {
+		return delay
+	}
+	return cacheVerifyRetryInterval
 }
 
 // applyObservation replaces the report's gateway results with one recheck.
@@ -207,6 +226,9 @@ func (report *cacheVerifyReport) applyObservation(observation api.CacheRefreshGr
 	}
 	seen := make(map[string]struct{}, len(expectedPaths))
 	gatewayCount := 0
+	// Gateway timestamps share the API server's clock. Use the last
+	// observation to assess the whole batch without relying on CLI clock skew.
+	batchEnd := observation.CheckedAt
 	for _, route := range observation.Routes {
 		_, expected := expectedPaths[route.Path]
 		_, duplicate := seen[route.Path]
@@ -217,6 +239,11 @@ func (report *cacheVerifyReport) applyObservation(observation api.CacheRefreshGr
 		seen[route.Path] = struct{}{}
 		if route.Detail == "" {
 			gatewayCount = max(gatewayCount, len(route.Gateways))
+		}
+		for _, gateway := range route.Gateways {
+			if gateway.CheckedAt.After(batchEnd) {
+				batchEnd = gateway.CheckedAt
+			}
 		}
 	}
 	retryable := true
@@ -235,7 +262,7 @@ func (report *cacheVerifyReport) applyObservation(observation api.CacheRefreshGr
 			}
 		}
 		for _, observedGateway := range observed.Gateways {
-			status := cacheVerifyGatewayStatus(observedGateway, report.ExpectedContentVersion, report.MinFreshForSeconds)
+			status := cacheVerifyGatewayStatus(observedGateway, report.ExpectedContentVersion, report.MinFreshForSeconds, batchEnd)
 			if status == cacheVerifyIncomplete && !cacheVerifyGatewayRetryable(observedGateway.Result) {
 				retryable = false
 			}
@@ -272,7 +299,7 @@ func recheckCacheVerifyReceipt(ctx context.Context, client *api.Client, slug, ru
 	}, err
 }
 
-func cacheVerifyGatewayStatus(gateway api.CacheSavedCheckGatewayResult, expected string, minFreshForSeconds int64) string {
+func cacheVerifyGatewayStatus(gateway api.CacheSavedCheckGatewayResult, expected string, minFreshForSeconds int64, batchEnd time.Time) string {
 	result := gateway.Result
 	if !gateway.Responded || (result.State != "fresh" && result.State != "stale") ||
 		!api.ValidCacheRefreshReleaseID(result.ContentVersion) {
@@ -285,10 +312,17 @@ func cacheVerifyGatewayStatus(gateway api.CacheSavedCheckGatewayResult, expected
 		if result.State == "stale" {
 			return cacheVerifyFreshnessFailed
 		}
-		if result.FreshForSeconds == nil || *result.FreshForSeconds < 0 {
+		if result.FreshForSeconds == nil || *result.FreshForSeconds < 0 || gateway.CheckedAt.IsZero() {
 			return cacheVerifyIncomplete
 		}
-		if *result.FreshForSeconds < minFreshForSeconds {
+		// The gateway rounds remaining freshness down to seconds. Round
+		// elapsed time up to keep the requested minimum conservative.
+		elapsed := batchEnd.Sub(gateway.CheckedAt)
+		var elapsedSeconds int64
+		if elapsed > 0 {
+			elapsedSeconds = int64((elapsed-1)/time.Second + 1)
+		}
+		if *result.FreshForSeconds-minFreshForSeconds < elapsedSeconds {
 			return cacheVerifyFreshnessFailed
 		}
 	}

@@ -53,7 +53,7 @@ func (e *Evaluator) observeCacheRefreshWakes(ctx context.Context, rule state.Ale
 	if !ok {
 		return 0, false, skipDegraded
 	}
-	query := "sum(" + promql.CacheRefreshWakeIncrease(edge.AppID, edge.ID, window, e.windowStart(rule.WindowSpec, now)) + ")"
+	query := promql.CacheRefreshWakeAlertQuery(edge.AppID, edge.ID, window, e.windowStart(rule.WindowSpec, now))
 	samples, err := client.QueryVectorStrictAt(ctx, query, now)
 	if err != nil {
 		e.log.Warn("alerts: read cache refresh wake counts", "rule", rule.ID, "err", err)

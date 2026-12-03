@@ -13,6 +13,15 @@ func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) stri
 	return cacheActivityIncrease(appID, ruleID, `,outcome="refresh_wake"`, window, fmt.Sprintf("%f", start))
 }
 
+// CacheRefreshWakeAlertQuery returns the wake total while all serving gateways
+// have scrape coverage. The single-box gateway is only the fallback when
+// there are no internal scrape targets.
+func CacheRefreshWakeAlertQuery(appID, ruleID, window string, from time.Time) string {
+	const compute = `(min(up{job="gatewayd-internal"}) == 1 unless on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} < 1))`
+	const singleBox = `(min(up{job="gatewayd"}) == 1 unless on() (up{job="gatewayd-internal"} or (faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"} > 0)))`
+	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() (" + compute + " or on() " + singleBox + ")"
+}
+
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.
 func CacheActivityIncrease(appID, window string, from time.Time) string {
 	start := float64(from.UnixNano()) / float64(time.Second)

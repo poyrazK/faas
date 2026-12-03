@@ -92,3 +92,60 @@ tests:
 `, activity, wakes)
 	testCacheActivityPromQL(t, fixture)
 }
+
+func TestCacheRefreshWakeAlertRequiresGatewayScrapeCoverage(t *testing.T) {
+	queryAt := func(minute int64) string {
+		return CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix((minute-60)*60, 0))
+	}
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="healthy",app="app",rule="rule",outcome="refresh_wake",cache_activity_generation="a"}'
+    values: '0x180'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="offline",app="app",rule="rule",outcome="refresh_wake",cache_activity_generation="b"}'
+    values: '_ 0x8 1x50 stale'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="offline",app="app",rule="rule",cache_activity_generation="b"}'
+    values: '_ 60x59 stale'
+  - series: 'up{job="gatewayd-internal",instance="healthy"}'
+    values: '1x180'
+  - series: 'up{job="gatewayd-internal",instance="offline"}'
+    values: '1x60 0x59 stale _x57 1'
+  - series: 'up{job="gatewayd",instance="local"}'
+    values: '1x180'
+  - series: 'faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"}'
+    values: '2x180'
+  - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+    values: '1x60 0.5x118 1'
+  promql_expr_test:
+  - expr: 'round(%s)'
+    eval_time: 60m
+    exp_samples:
+    - labels: '{}'
+      value: 1
+  - expr: '%s'
+    eval_time: 120m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 150m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 180m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+- interval: 1m
+  input_series:
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd",instance="local",app="app",rule="rule",outcome="refresh_wake"}'
+    values: '0x15 1x44'
+  - series: 'up{job="gatewayd",instance="local"}'
+    values: '1x60'
+  promql_expr_test:
+  - expr: 'round(%s)'
+    eval_time: 60m
+    exp_samples:
+    - labels: '{}'
+      value: 1
+`, queryAt(60), queryAt(120), queryAt(150), queryAt(180), queryAt(60))
+	testCacheActivityPromQL(t, fixture)
+}
