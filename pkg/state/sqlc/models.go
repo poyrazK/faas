@@ -17631,6 +17631,7 @@ type SandboxBrowserChallenge struct {
 	LastError          pgtype.Text
 	CreatedAt          pgtype.Timestamptz
 	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
 }
 
 // ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.

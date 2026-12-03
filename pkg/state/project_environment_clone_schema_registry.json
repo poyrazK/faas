@@ -24624,6 +24624,8 @@
       "account_id",
       "attempts",
       "available_at",
+      "channels_delivered",
+      "channels_notified_at",
       "created_at",
       "finished_at",
       "id",
@@ -24633,6 +24635,15 @@
       "provider",
       "sandbox_id",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_challenge_channels",
+    "columns": [
+      "account_id",
+      "channel_id",
+      "created_at"
     ],
     "kind": "operational"
   },
