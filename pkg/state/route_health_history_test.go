@@ -121,6 +121,11 @@ func TestRouteHealthHistoryPostgresAtomicityAndRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if scenario == "recovery" {
+				productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_intervals
+					(node_name, source_kind, covered_since, covered_until)
+					VALUES ('canary-decision-replay', 'raw', clock_timestamp() - interval '2 hours', clock_timestamp() + interval '1 minute')`)
+			}
 			awayFromRouteHealthWindowEdge(t)
 			windows := routehealth.Windows(time.Now().UTC())
 			seed := func(latency int32) {
@@ -213,6 +218,20 @@ func TestRouteHealthHistoryPostgresAtomicityAndRecovery(t *testing.T) {
 				t.Fatalf("snapshot: %+v %v", page, err)
 			}
 			first := page.Entries[0]
+			if scenario == "recovery" {
+				impact := first.CanaryImpact
+				if impact == nil || impact.Status != "available" || impact.CanaryDeploymentID != d.ID ||
+					impact.StableDeploymentID != stable.ID || impact.From == nil || impact.Until == nil ||
+					len(impact.Routes) != 1 {
+					t.Fatalf("held decision lost its matched impact: %+v", impact)
+				}
+				row := impact.Routes[0]
+				if row.Method != "POST" || row.Path != "/checkout" || row.BudgetMS != 300 || row.Status != "increase" ||
+					len(row.MatchedMinuteOffsets) == 0 || row.MatchedCanaryRequests < 100 ||
+					row.Impact == nil || row.Impact.Min <= 0 {
+					t.Fatalf("hold did not retain the configured budget and measured increase: %+v", row)
+				}
+			}
 			if scenario == "report" {
 				if err != nil || audit == 0 || decision.Status != "report_only" {
 					t.Fatal("report mode blocked", err)
@@ -270,6 +289,19 @@ func TestRouteHealthHistoryPostgresAtomicityAndRecovery(t *testing.T) {
 			page, err = s.ListRouteHealthHistory(t.Context(), a.ID, app.ID, d.ID, 1, "")
 			if err != nil || len(page.Entries) != 1 || page.Entries[0].Report.Status != "healthy" || page.NextCursor != decision.HistoryID {
 				t.Fatal("recovery history lost", err)
+			}
+			if scenario == "recovery" {
+				impact := page.Entries[0].CanaryImpact
+				if impact == nil || impact.Status != "available" || len(impact.Routes) != 1 ||
+					impact.Routes[0].Status != "no_increase" || impact.Routes[0].Impact == nil ||
+					impact.Routes[0].Impact.Max != 0 {
+					t.Fatalf("advance did not retain the healthy comparison: %+v", impact)
+				}
+				productionMonitorClear(t, pool, app.ID)
+				savedAdvance, readErr := s.GetRouteHealthHistoryEntry(t.Context(), a.ID, app.ID, d.ID, decision.HistoryID)
+				if readErr != nil || !reflect.DeepEqual(savedAdvance.CanaryImpact, impact) {
+					t.Fatalf("raw telemetry retention changed the advance comparison: %+v (%v)", savedAdvance, readErr)
+				}
 			}
 			old, err := s.GetRouteHealthHistoryEntry(t.Context(), a.ID, app.ID, d.ID, first.ID)
 			if err != nil || !reflect.DeepEqual(old, first) {

@@ -88,7 +88,7 @@ func (s *PgStore) ConsumeOrgInvitationWithActivity(ctx context.Context, hash []b
 		return OrgMembership{}, OrgInvitation{}, 0, 0, ErrOrgInvitationExpired
 	}
 	if !strings.EqualFold(inv.Email, accepting.Email) {
-		return OrgMembership{}, OrgInvitation{}, 0, 0, ErrOrgInvitationInvalid
+		return OrgMembership{}, OrgInvitation{}, 0, 0, ErrOrgInvitationEmailMismatch
 	}
 	if err := checkInviterTx(ctx, tx, inv); err != nil {
 		return OrgMembership{}, OrgInvitation{}, 0, 0, err
@@ -236,6 +236,9 @@ func (s *PgStore) UpdateOrgMemberRoleWithActivity(ctx context.Context, orgID, ac
 		return OrgMembership{}, 0, fmt.Errorf("state: update org member role activity tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+		return OrgMembership{}, 0, err
+	}
 
 	current, err := scanOrgMembership(tx.QueryRow(ctx, `
 		select org_id, account_id, role, invited_by_account_id, joined_at, removed_at
@@ -245,7 +248,9 @@ func (s *PgStore) UpdateOrgMemberRoleWithActivity(ctx context.Context, orgID, ac
 		return OrgMembership{}, 0, err
 	}
 	if current.Role == OrgRoleOwner && role != OrgRoleOwner && current.RemovedAt == nil {
-		return OrgMembership{}, 0, ErrOrgLastOwner
+		if err := requireAnotherOrgOwnerTx(ctx, tx, orgID, accountID); err != nil {
+			return OrgMembership{}, 0, err
+		}
 	}
 	if current.Role == role {
 		if err := tx.Commit(ctx); err != nil {
@@ -297,6 +302,9 @@ func (s *PgStore) RemoveOrgMemberWithActivity(ctx context.Context, orgID, accoun
 		return OrgMembership{}, 0, fmt.Errorf("state: remove org member activity tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+		return OrgMembership{}, 0, err
+	}
 
 	current, err := scanOrgMembership(tx.QueryRow(ctx, `
 		select org_id, account_id, role, invited_by_account_id, joined_at, removed_at
@@ -306,7 +314,9 @@ func (s *PgStore) RemoveOrgMemberWithActivity(ctx context.Context, orgID, accoun
 		return OrgMembership{}, 0, err
 	}
 	if current.Role == OrgRoleOwner && current.RemovedAt == nil {
-		return OrgMembership{}, 0, ErrOrgLastOwner
+		if err := requireAnotherOrgOwnerTx(ctx, tx, orgID, accountID); err != nil {
+			return OrgMembership{}, 0, err
+		}
 	}
 	if current.RemovedAt != nil {
 		if err := tx.Commit(ctx); err != nil {
@@ -315,7 +325,7 @@ func (s *PgStore) RemoveOrgMemberWithActivity(ctx context.Context, orgID, accoun
 		return current, 0, nil
 	}
 	removed, err := scanOrgMembership(tx.QueryRow(ctx, `
-		update org_memberships set removed_at = now() where org_id = $1 and account_id = $2
+		update org_memberships set removed_at = now(), role = case when role = 'owner' then 'admin' else role end where org_id = $1 and account_id = $2
 		returning org_id, account_id, role, invited_by_account_id, joined_at, removed_at
 	`, orgID, accountID))
 	if err != nil {
@@ -330,7 +340,10 @@ func (s *PgStore) RemoveOrgMemberWithActivity(ctx context.Context, orgID, accoun
 		return OrgMembership{}, 0, err
 	}
 	data := departed.activityData()
-	data["role"] = string(removed.Role)
+	// A removed row cannot keep the owner role
+	// (org_memberships_removed_role_chk), so a departing owner is stored as
+	// an admin; the activity names the role they held.
+	data["role"] = string(current.Role)
 	activity, err = withOrgActivityData(activity, data)
 	if err != nil {
 		return OrgMembership{}, 0, err

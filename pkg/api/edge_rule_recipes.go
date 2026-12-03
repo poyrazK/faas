@@ -47,6 +47,7 @@ const (
 	EdgeRuleRecipeBlockScannerPaths   = "block-scanner-paths"
 	EdgeRuleRecipeChallengePath       = "challenge-path"
 	EdgeRuleRecipeControlAICrawlers   = "control-ai-crawlers"
+	EdgeRuleRecipeInspectAttacks      = "inspect-attacks"
 )
 
 // EdgeRuleScannerPath is one path prefix vulnerability scanners probe.
@@ -185,6 +186,15 @@ var EdgeRuleRecipes = []EdgeRuleRecipe{
 		},
 		build: buildControlAICrawlers,
 	},
+	{
+		ID:      EdgeRuleRecipeInspectAttacks,
+		Kind:    "waf",
+		Title:   "Inspect requests for attacks (WAF)",
+		Summary: "Score requests with the OWASP Core Rule Set for SQL injection, cross-site scripting, remote code execution and other attacks. It starts in observe mode, which records detections and never blocks; read them with the WAF review, then switch the rule to block.",
+		LogNote: "A WAF rule starts in observe mode rather than log mode: observe scores sampled requests and records what it detects without blocking, which a log-mode rule would not do.",
+		Params:  []EdgeRuleRecipeParam{recipePathParam},
+		build:   buildInspectAttacks,
+	},
 }
 
 // EdgeRuleRecipeByID returns the recipe with id.
@@ -244,7 +254,11 @@ func BuildEdgeRuleRecipe(id, host string, values map[string]string, enforce bool
 	enabled := true
 	req.Enabled = &enabled
 	req.Mode = EdgeRuleModeLog
-	if enforce {
+	if enforce || recipe.Kind == "waf" {
+		// A log-mode WAF rule only counts the requests it covers; it is
+		// never scored, so it records nothing to review. Observe mode is
+		// the WAF's safe start: it scores without blocking
+		// (ADR-20261020105000 amendment 2).
 		req.Mode = EdgeRuleModeEnforce
 	}
 	return req, nil
@@ -367,6 +381,11 @@ func buildBlockCountries(v recipeValues) (CreateEdgeRuleRequest, error) {
 		Action:    recipeDenyAll(),
 		Match:     &EdgeRuleMatchExpr{Field: "country", Op: "in", Values: codes},
 	}, nil
+}
+
+func buildInspectAttacks(v recipeValues) (CreateEdgeRuleRequest, error) {
+	action, _ := json.Marshal(EdgeRuleWAFAction{Mode: EdgeWAFModeObserve})
+	return CreateEdgeRuleRequest{MatchPath: v["path"], Kind: "waf", Action: action}, nil
 }
 
 func buildBlockScannerPaths(v recipeValues) (CreateEdgeRuleRequest, error) {

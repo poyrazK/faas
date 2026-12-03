@@ -122,8 +122,12 @@ func TestPgRequestTelemetryAnalytics_SummaryIsRequestWeighted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Latencies weighted by count: 5×1, 10×3, 50×2, 100×1 (n=7).
-	want := sqlc.RequestTelemetryAnalyticsSummaryRow{Requests: 7, ErrorRequests: 2, ColdBoots: 2, P50Ms: 10, P95Ms: 100, P99Ms: 100}
+	// Latencies weighted by count: 5×1, 10×3, 50×2, 100×1 (n=7). 5 is off a
+	// bucket edge, so exact; the others are bucket upper bounds and each
+	// percentile interpolates inside its bucket, as rollup reads do: p50 is
+	// rank 3.5 of 7, 2.5 of the 3 requests into (0, 10] = 9; p95 is 0.65 into
+	// (90, 100] = 97; p99 0.93 into it = 100.
+	want := sqlc.RequestTelemetryAnalyticsSummaryRow{Requests: 7, ErrorRequests: 2, ColdBoots: 2, P50Ms: 9, P95Ms: 97, P99Ms: 100}
 	if got.Requests != want.Requests || got.ErrorRequests != want.ErrorRequests || got.ColdBoots != want.ColdBoots ||
 		got.P50Ms != want.P50Ms || got.P95Ms != want.P95Ms || got.P99Ms != want.P99Ms {
 		t.Fatalf("summary = %+v, want %+v", got, want)
@@ -152,11 +156,11 @@ func TestPgRequestTelemetryAnalytics_ByRouteOrdersAndLimits(t *testing.T) {
 		t.Fatalf("rows = %+v, want the top 2 routes", rows)
 	}
 	a, b := rows[0], rows[1]
-	if a.Route != "/a" || a.Method != "GET" || a.Requests != 4 || a.ErrorRequests != 1 || a.P50Ms != 10 || a.P95Ms != 100 {
-		t.Fatalf("top route = %+v, want GET /a: 4 requests, 1 error, p50 10, p95 100", a)
+	if a.Route != "/a" || a.Method != "GET" || a.Requests != 4 || a.ErrorRequests != 1 || a.P50Ms != 7 || a.P95Ms != 98 {
+		t.Fatalf("top route = %+v, want GET /a: 4 requests, 1 error, p50 7, p95 98", a)
 	}
-	if b.Route != "/b" || b.Method != "POST" || b.Requests != 2 || b.ColdBoots != 2 || b.P50Ms != 50 {
-		t.Fatalf("second route = %+v, want POST /b: 2 requests, 2 cold, p50 50", b)
+	if b.Route != "/b" || b.Method != "POST" || b.Requests != 2 || b.ColdBoots != 2 || b.P50Ms != 45 {
+		t.Fatalf("second route = %+v, want POST /b: 2 requests, 2 cold, p50 45", b)
 	}
 }
 
@@ -172,10 +176,10 @@ func TestPgRequestTelemetryAnalytics_TimeseriesFillsEveryHour(t *testing.T) {
 		t.Fatalf("buckets = %d (%+v), want exactly the 10:00 and 11:00 hours of [10:00, 12:00)", len(rows), rows)
 	}
 	first, second := rows[0], rows[1]
-	if !first.BucketStart.Time.Equal(since) || first.Requests != 4 || first.ErrorRequests != 1 || first.P50Ms != 10 {
+	if !first.BucketStart.Time.Equal(since) || first.Requests != 4 || first.ErrorRequests != 1 || first.P50Ms != 7 {
 		t.Fatalf("10:00 bucket = %+v", first)
 	}
-	if !second.BucketStart.Time.Equal(since.Add(time.Hour)) || second.Requests != 3 || second.ColdBoots != 2 || second.P50Ms != 50 {
+	if !second.BucketStart.Time.Equal(since.Add(time.Hour)) || second.Requests != 3 || second.ColdBoots != 2 || second.P50Ms != 43 {
 		t.Fatalf("11:00 bucket = %+v", second)
 	}
 
@@ -188,6 +192,33 @@ func TestPgRequestTelemetryAnalytics_TimeseriesFillsEveryHour(t *testing.T) {
 	}
 	if len(gap) != 2 || gap[0].Requests != 0 || gap[1].Requests != 0 {
 		t.Fatalf("quiet window = %+v, want two zero buckets", gap)
+	}
+}
+
+func TestPgRequestTelemetryAnalytics_TimeseriesExactRouteWindowTotals(t *testing.T) {
+	f, since, until := analyticsFixture(t)
+	f.insert(t,
+		telemetryRow{at: since.Add(65 * time.Minute), route: "/a", method: "GET", status: 200, latency: 20, count: 20, cold: true},
+		telemetryRow{at: since.Add(66 * time.Minute), route: "/a", method: "POST", status: 500, latency: 1000, count: 10},
+	)
+	args := sqlc.RequestTelemetryAnalyticsTimeseriesParams{
+		AppID: f.app, AccountID: f.account, ReceivedAt: ts(since), ReceivedAt2: ts(until), Route: "/a", Method: "GET",
+	}
+	rows, err := f.s.RequestTelemetryAnalyticsTimeseries(f.ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || rows[0].P95Ms != 98 || rows[1].P95Ms != 20 {
+		t.Fatalf("route buckets = %+v, want two hours with p95 98 and 20, then totals", rows)
+	}
+	total := rows[2]
+	if total.BucketStart.Valid || total.Requests != 24 || total.ErrorRequests != 1 || total.ColdBoots != 20 || total.P95Ms != 20 || total.P99Ms != 98 {
+		t.Fatalf("route window totals = %+v", total)
+	}
+	args.Route = "/quiet"
+	rows, err = f.s.RequestTelemetryAnalyticsTimeseries(f.ctx, args)
+	if err != nil || len(rows) != 3 || rows[2].BucketStart.Valid || rows[2].Requests != 0 {
+		t.Fatalf("quiet route buckets and totals = %+v, err = %v", rows, err)
 	}
 }
 
@@ -240,6 +271,39 @@ func TestPgRequestTelemetryAnalytics_TimeseriesGroupedKeepsEveryGroupInEveryBuck
 		if n, ok := got[k]; !ok || n != v {
 			t.Fatalf("%+v = %d (present=%v), want %d; rows = %+v", k, n, ok, v, rows)
 		}
+	}
+}
+
+// Raw-row percentiles interpolate inside the bucket a collapsed row's
+// latency_ms stands for, by the bucket's width, and leave a latency off a
+// bucket edge (a row the gateway kept exact) where it is.
+func TestPgRequestTelemetryAnalytics_SummaryInterpolatesInsideBuckets(t *testing.T) {
+	f := newTelemetryFixture(t)
+	base := time.Date(2026, 9, 26, 10, 0, 0, 0, time.UTC)
+	f.insert(t,
+		telemetryRow{at: base, route: "/wide", method: "GET", status: 200, latency: 1050, count: 2},
+		telemetryRow{at: base.Add(time.Hour), route: "/exact", method: "GET", status: 200, latency: 203, count: 1},
+	)
+	for _, tc := range []struct {
+		name          string
+		from          time.Time
+		p50, p95, p99 int32
+	}{
+		// (1000, 1050], 2 requests: ranks 1, 1.9 and 1.98 of 2.
+		{name: "50 ms bucket", from: base, p50: 1025, p95: 1048, p99: 1050},
+		{name: "exact latency", from: base.Add(time.Hour), p50: 203, p95: 203, p99: 203},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := f.s.RequestTelemetryAnalyticsSummary(f.ctx, sqlc.RequestTelemetryAnalyticsSummaryParams{
+				AppID: f.app, AccountID: f.account, ReceivedAt: ts(tc.from), ReceivedAt_2: ts(tc.from.Add(time.Hour)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.P50Ms != tc.p50 || got.P95Ms != tc.p95 || got.P99Ms != tc.p99 {
+				t.Fatalf("p50/p95/p99 = %d/%d/%d, want %d/%d/%d", got.P50Ms, got.P95Ms, got.P99Ms, tc.p50, tc.p95, tc.p99)
+			}
+		})
 	}
 }
 
@@ -412,5 +476,134 @@ func TestPgListRequestTelemetryByAccountTrace(t *testing.T) {
 	want := map[pgtype.UUID]string{f.app: "/newer", mustPgUUID(t, second.ID): "/second"}
 	if len(rows) != 2 || got[f.app] != want[f.app] || got[mustPgUUID(t, second.ID)] != "/second" {
 		t.Fatalf("rows by app = %v, want %v", got, want)
+	}
+}
+
+func TestPgRequestTelemetryExecutionPaths(t *testing.T) {
+	f := newTelemetryFixture(t)
+	base := time.Now().UTC().Truncate(time.Minute)
+	wake := uuid.NewString()
+	boot := uuid.NewString()
+	for _, sample := range []struct {
+		path, wakeID, route, method string
+		latency, wait, count        int32
+		guest                       int32
+	}{
+		{"warm", "", "GET /a", "GET", 20, 0, 96, 0},
+		{"warm", "", "GET /a", "GET", 900, 0, 4, -1},
+		{"snapshot_restore", wake, "GET /a", "GET", 400, 300, 3, 60},
+		{"snapshot_restore", wake, "GET /a", "GET", 600, 480, 8, 120},
+		{"fresh_boot", boot, "GET /a", "GET", 950, 800, 1, -1},
+		{"", "", "GET /a", "GET", 670, 0, 2, -1},
+		{"fresh_boot", uuid.NewString(), "POST /a", "POST", 2000, 1800, 10, -1},
+	} {
+		params := sqlc.InsertRequestTelemetryParams{
+			AccountID: f.account, AppID: f.app, DeploymentID: f.dep,
+			Route: sample.route, Method: sample.method, Status: 200,
+			ReceivedAt: ts(base), Count: sample.count, LatencyMs: sample.latency,
+			ExecutionPath: sample.path, ExecutionWakeID: sample.wakeID, WakeWaitMs: sample.wait,
+			Country: "__unknown__", UaFamily: "__unknown__", ReferrerHost: "__none__",
+		}
+		if sample.guest >= 0 {
+			params.GuestRuntime, params.GuestOutcome, params.GuestDurationMs = "node22", "ok", sample.guest
+		}
+		if err := f.s.InsertRequestTelemetry(f.ctx, params); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.insert(t, telemetryRow{at: base, route: "GET /a", method: "GET", latency: 2500, count: 45, status: 200, deployment: uuid.NewString()})
+	rows, err := f.s.RequestTelemetryExecutionPaths(f.ctx, sqlc.RequestTelemetryExecutionPathsParams{
+		AccountID: f.account, AppID: f.app, DeploymentID: f.dep, ReceivedFrom: ts(base),
+		ReceivedUntil: ts(base.Add(time.Minute)), Route: "GET /a", Method: "GET", BudgetMs: 500,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]sqlc.RequestTelemetryExecutionPathsRow{
+		"warm":             {Path: "warm", Requests: 100, OverBudget: 4, P95Ms: 20, GuestMeasuredRequests: 96},
+		"snapshot_restore": {Path: "snapshot_restore", Requests: 11, OverBudget: 8, P95Ms: 600, P95WakeWaitMs: 480, ObservedWakes: 1, ExampleWakeID: wake, WakeMeasuredRequests: 11, GuestMeasuredRequests: 11, P95GuestMs: 120},
+		"fresh_boot":       {Path: "fresh_boot", Requests: 1, OverBudget: 1, P95Ms: 950, P95WakeWaitMs: 800, ObservedWakes: 1, ExampleWakeID: boot, WakeMeasuredRequests: 1},
+		"unknown":          {Path: "unknown", Requests: 2, OverBudget: 2, P95Ms: 670},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("got %+v", rows)
+	}
+	for _, row := range rows {
+		for _, stage := range []struct {
+			id    string
+			count int64
+		}{
+			{row.ExampleWakeRequestID, row.WakeMeasuredRequests},
+			{row.ExampleGuestRequestID, row.GuestMeasuredRequests},
+		} {
+			if stage.count == 0 {
+				if stage.id != "" {
+					t.Errorf("unmeasured stage had example %s", stage.id)
+				}
+				continue
+			}
+			example, err := f.s.GetRequestTelemetryByAppAndIdentifier(f.ctx, sqlc.GetRequestTelemetryByAppAndIdentifierParams{
+				AppID: f.app, Identifier: stage.id, ReceivedFrom: ts(base), ReceivedUntil: ts(base.Add(time.Minute)),
+			})
+			if err != nil || example.DeploymentID != f.dep || example.Route != "GET /a" {
+				t.Errorf("example %q lost its selected scope: %+v, %v", stage.id, example, err)
+			}
+		}
+		row.ExampleWakeRequestID, row.ExampleGuestRequestID = "", ""
+		if row != want[row.Path] {
+			t.Errorf("got %+v, want %+v", row, want[row.Path])
+		}
+	}
+}
+
+func TestPgRequestTelemetrySlowRoutes(t *testing.T) {
+	f := newTelemetryFixture(t)
+	otherAccount := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	otherApp := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	base := time.Now().UTC().Truncate(time.Minute)
+	wake := uuid.NewString()
+	for _, row := range []struct {
+		app, account                pgtype.UUID
+		route, method, path, wakeID string
+		ms, count                   int32
+		offset                      time.Duration
+	}{
+		{f.app, f.account, "POST /checkout", "POST", "snapshot_restore", wake, 700, 132, 0},
+		{f.app, f.account, "POST /checkout", "POST", "snapshot_restore", wake, 600, 8, 0},
+		{f.app, f.account, "POST /checkout", "POST", "", "", 600, 40, 0},
+		{f.app, f.account, "POST /checkout", "POST", "warm", "", 500, 120, 0},
+		{f.app, f.account, "POST /checkout", "GET", "warm", "", 600, 10, 0},
+		{f.app, f.account, "__route_other__", "POST", "", "", 1000, 1000, 0},
+		{f.app, f.account, "POST /checkout", "POST", "warm", "", 900, 1000, time.Hour},
+		{f.app, otherAccount, "POST /checkout", "POST", "warm", "", 900, 1000, 0},
+		{otherApp, f.account, "POST /billing", "POST", "warm", "", 900, 1000, 0},
+		{otherApp, otherAccount, "POST /billing", "POST", "warm", "", 900, 20, 0},
+	} {
+		if err := f.s.InsertRequestTelemetry(f.ctx, sqlc.InsertRequestTelemetryParams{
+			AccountID: row.account, AppID: row.app, DeploymentID: f.dep,
+			Route: row.route, Method: row.method, Status: 200, Count: row.count,
+			ReceivedAt: ts(base.Add(row.offset)), LatencyMs: row.ms, ExecutionPath: row.path,
+			ExecutionWakeID: row.wakeID, Country: "__unknown__", UaFamily: "__unknown__", ReferrerHost: "__none__",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := f.s.RequestTelemetrySlowRoutes(f.ctx, sqlc.RequestTelemetrySlowRoutesParams{
+		AppIds: []pgtype.UUID{f.app, otherApp}, AccountIds: []pgtype.UUID{f.account, otherAccount},
+		ReceivedFrom: ts(base), ReceivedUntil: ts(base.Add(time.Hour)), BudgetMs: 500,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != 3 {
+		t.Fatalf("expected 3 ranked routes, got %+v", data)
+	}
+	first := data[0]
+	if first.Method != "POST" || first.OverBudget != 180 || first.Requests != 300 ||
+		first.OverBudgetAfterWake != 140 || first.OverBudgetUnknown != 40 || first.ObservedWakes != 1 || first.RepresentedRequests != 330 {
+		t.Fatalf("wrong checkout counts: %+v", first)
+	}
+	if data[1].AppID != otherApp.String() || data[1].OverBudget != 20 || data[2].Method != "GET" || data[2].OverBudget != 10 {
+		t.Fatalf("wrong workspace ranking: %+v", data)
 	}
 }

@@ -36,17 +36,20 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Auth_AuthenticateKey_FullMethodName        = "/onebox.faas.apid.v1.Auth/AuthenticateKey"
-	Auth_AuthenticateCredential_FullMethodName = "/onebox.faas.apid.v1.Auth/AuthenticateCredential"
-	Auth_MatchCredential_FullMethodName        = "/onebox.faas.apid.v1.Auth/MatchCredential"
-	Auth_VerifySession_FullMethodName          = "/onebox.faas.apid.v1.Auth/VerifySession"
-	Auth_SandboxTokenKeys_FullMethodName       = "/onebox.faas.apid.v1.Auth/SandboxTokenKeys"
-	Auth_DecideAgentRequest_FullMethodName     = "/onebox.faas.apid.v1.Auth/DecideAgentRequest"
-	Auth_RecordAgentActivity_FullMethodName    = "/onebox.faas.apid.v1.Auth/RecordAgentActivity"
-	Auth_EnrollOAuthConsumer_FullMethodName    = "/onebox.faas.apid.v1.Auth/EnrollOAuthConsumer"
-	Auth_ConsumerUpgradeLink_FullMethodName    = "/onebox.faas.apid.v1.Auth/ConsumerUpgradeLink"
-	Auth_LinkOAuthConsumer_FullMethodName      = "/onebox.faas.apid.v1.Auth/LinkOAuthConsumer"
-	Auth_ConsumerAccountTool_FullMethodName    = "/onebox.faas.apid.v1.Auth/ConsumerAccountTool"
+	Auth_AuthenticateKey_FullMethodName          = "/onebox.faas.apid.v1.Auth/AuthenticateKey"
+	Auth_AuthenticateCredential_FullMethodName   = "/onebox.faas.apid.v1.Auth/AuthenticateCredential"
+	Auth_MatchCredential_FullMethodName          = "/onebox.faas.apid.v1.Auth/MatchCredential"
+	Auth_VerifySession_FullMethodName            = "/onebox.faas.apid.v1.Auth/VerifySession"
+	Auth_SandboxTokenKeys_FullMethodName         = "/onebox.faas.apid.v1.Auth/SandboxTokenKeys"
+	Auth_ResumeSandboxForCall_FullMethodName     = "/onebox.faas.apid.v1.Auth/ResumeSandboxForCall"
+	Auth_ResumeSandboxForPreview_FullMethodName  = "/onebox.faas.apid.v1.Auth/ResumeSandboxForPreview"
+	Auth_ResumeSandboxForFileLink_FullMethodName = "/onebox.faas.apid.v1.Auth/ResumeSandboxForFileLink"
+	Auth_DecideAgentRequest_FullMethodName       = "/onebox.faas.apid.v1.Auth/DecideAgentRequest"
+	Auth_RecordAgentActivity_FullMethodName      = "/onebox.faas.apid.v1.Auth/RecordAgentActivity"
+	Auth_EnrollOAuthConsumer_FullMethodName      = "/onebox.faas.apid.v1.Auth/EnrollOAuthConsumer"
+	Auth_ConsumerUpgradeLink_FullMethodName      = "/onebox.faas.apid.v1.Auth/ConsumerUpgradeLink"
+	Auth_LinkOAuthConsumer_FullMethodName        = "/onebox.faas.apid.v1.Auth/LinkOAuthConsumer"
+	Auth_ConsumerAccountTool_FullMethodName      = "/onebox.faas.apid.v1.Auth/ConsumerAccountTool"
 )
 
 // AuthClient is the client API for Auth service.
@@ -104,6 +107,31 @@ type AuthClient interface {
 	// derived from its session key; a gateway verifies with these and cannot
 	// mint one (ADR-20261102191500). Unavailable: apid has no session key.
 	SandboxTokenKeys(ctx context.Context, in *SandboxTokenKeysRequest, opts ...grpc.CallOption) (*SandboxTokenKeysResponse, error)
+	// ResumeSandboxForCall serves a data-plane call whose session token no
+	// longer reaches a VM (ADR-20261122132055 §1, implicit resume): apid
+	// verifies the token it signed, asks a paused persistent session to
+	// resume, and once the session runs again answers a fresh token that
+	// names its new node and instance. A gateway asks again until it gets one
+	// or SandboxResumeWaitSec passes. apid is the only writer of the resume
+	// request. NotFound: the token is not apid's, or the session ended or is
+	// closing. FailedPrecondition: persistent sessions are off.
+	// PermissionDenied: the account's plan has no persistent sessions (a
+	// downgrade); the session stays paused. Unavailable: no sandbox store or
+	// token key.
+	ResumeSandboxForCall(ctx context.Context, in *ResumeSandboxForCallRequest, opts ...grpc.CallOption) (*ResumeSandboxForCallResponse, error)
+	// ResumeSandboxForPreview serves a private preview request to a paused
+	// session (ADR-20261122132055 amendment "implicit resume"): apid verifies
+	// the preview token it signed and resumes the session as for a call. It
+	// answers the session's placement once it runs, never a session token: a
+	// preview token grants one port, not the data plane. Public ports do not
+	// resume. Errors as ResumeSandboxForCall.
+	ResumeSandboxForPreview(ctx context.Context, in *ResumeSandboxForPreviewRequest, opts ...grpc.CallOption) (*SandboxResumePlacement, error)
+	// ResumeSandboxForFileLink serves a request on a sandbox file link
+	// (ADR-20261027090013 amendment "file links"): apid verifies the link's
+	// token and answers where the session runs, resuming a paused one as for
+	// a call. A gateway asks on each use, since a link names no placement.
+	// Errors as ResumeSandboxForCall.
+	ResumeSandboxForFileLink(ctx context.Context, in *ResumeSandboxForFileLinkRequest, opts ...grpc.CallOption) (*SandboxResumePlacement, error)
 	// DecideAgentRequest runs the agent approval gate for a gateway
 	// (ADR-20261111150000): apid is the only writer of approval requests, so
 	// a gateway serving a route that needs a person's approval (the
@@ -200,6 +228,36 @@ func (c *authClient) SandboxTokenKeys(ctx context.Context, in *SandboxTokenKeysR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SandboxTokenKeysResponse)
 	err := c.cc.Invoke(ctx, Auth_SandboxTokenKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authClient) ResumeSandboxForCall(ctx context.Context, in *ResumeSandboxForCallRequest, opts ...grpc.CallOption) (*ResumeSandboxForCallResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResumeSandboxForCallResponse)
+	err := c.cc.Invoke(ctx, Auth_ResumeSandboxForCall_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authClient) ResumeSandboxForPreview(ctx context.Context, in *ResumeSandboxForPreviewRequest, opts ...grpc.CallOption) (*SandboxResumePlacement, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxResumePlacement)
+	err := c.cc.Invoke(ctx, Auth_ResumeSandboxForPreview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authClient) ResumeSandboxForFileLink(ctx context.Context, in *ResumeSandboxForFileLinkRequest, opts ...grpc.CallOption) (*SandboxResumePlacement, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxResumePlacement)
+	err := c.cc.Invoke(ctx, Auth_ResumeSandboxForFileLink_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -321,6 +379,31 @@ type AuthServer interface {
 	// derived from its session key; a gateway verifies with these and cannot
 	// mint one (ADR-20261102191500). Unavailable: apid has no session key.
 	SandboxTokenKeys(context.Context, *SandboxTokenKeysRequest) (*SandboxTokenKeysResponse, error)
+	// ResumeSandboxForCall serves a data-plane call whose session token no
+	// longer reaches a VM (ADR-20261122132055 §1, implicit resume): apid
+	// verifies the token it signed, asks a paused persistent session to
+	// resume, and once the session runs again answers a fresh token that
+	// names its new node and instance. A gateway asks again until it gets one
+	// or SandboxResumeWaitSec passes. apid is the only writer of the resume
+	// request. NotFound: the token is not apid's, or the session ended or is
+	// closing. FailedPrecondition: persistent sessions are off.
+	// PermissionDenied: the account's plan has no persistent sessions (a
+	// downgrade); the session stays paused. Unavailable: no sandbox store or
+	// token key.
+	ResumeSandboxForCall(context.Context, *ResumeSandboxForCallRequest) (*ResumeSandboxForCallResponse, error)
+	// ResumeSandboxForPreview serves a private preview request to a paused
+	// session (ADR-20261122132055 amendment "implicit resume"): apid verifies
+	// the preview token it signed and resumes the session as for a call. It
+	// answers the session's placement once it runs, never a session token: a
+	// preview token grants one port, not the data plane. Public ports do not
+	// resume. Errors as ResumeSandboxForCall.
+	ResumeSandboxForPreview(context.Context, *ResumeSandboxForPreviewRequest) (*SandboxResumePlacement, error)
+	// ResumeSandboxForFileLink serves a request on a sandbox file link
+	// (ADR-20261027090013 amendment "file links"): apid verifies the link's
+	// token and answers where the session runs, resuming a paused one as for
+	// a call. A gateway asks on each use, since a link names no placement.
+	// Errors as ResumeSandboxForCall.
+	ResumeSandboxForFileLink(context.Context, *ResumeSandboxForFileLinkRequest) (*SandboxResumePlacement, error)
 	// DecideAgentRequest runs the agent approval gate for a gateway
 	// (ADR-20261111150000): apid is the only writer of approval requests, so
 	// a gateway serving a route that needs a person's approval (the
@@ -387,6 +470,15 @@ func (UnimplementedAuthServer) VerifySession(context.Context, *VerifySessionRequ
 }
 func (UnimplementedAuthServer) SandboxTokenKeys(context.Context, *SandboxTokenKeysRequest) (*SandboxTokenKeysResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SandboxTokenKeys not implemented")
+}
+func (UnimplementedAuthServer) ResumeSandboxForCall(context.Context, *ResumeSandboxForCallRequest) (*ResumeSandboxForCallResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResumeSandboxForCall not implemented")
+}
+func (UnimplementedAuthServer) ResumeSandboxForPreview(context.Context, *ResumeSandboxForPreviewRequest) (*SandboxResumePlacement, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResumeSandboxForPreview not implemented")
+}
+func (UnimplementedAuthServer) ResumeSandboxForFileLink(context.Context, *ResumeSandboxForFileLinkRequest) (*SandboxResumePlacement, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResumeSandboxForFileLink not implemented")
 }
 func (UnimplementedAuthServer) DecideAgentRequest(context.Context, *DecideAgentRequestRequest) (*DecideAgentRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DecideAgentRequest not implemented")
@@ -513,6 +605,60 @@ func _Auth_SandboxTokenKeys_Handler(srv interface{}, ctx context.Context, dec fu
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AuthServer).SandboxTokenKeys(ctx, req.(*SandboxTokenKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Auth_ResumeSandboxForCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResumeSandboxForCallRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServer).ResumeSandboxForCall(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Auth_ResumeSandboxForCall_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServer).ResumeSandboxForCall(ctx, req.(*ResumeSandboxForCallRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Auth_ResumeSandboxForPreview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResumeSandboxForPreviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServer).ResumeSandboxForPreview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Auth_ResumeSandboxForPreview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServer).ResumeSandboxForPreview(ctx, req.(*ResumeSandboxForPreviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Auth_ResumeSandboxForFileLink_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResumeSandboxForFileLinkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServer).ResumeSandboxForFileLink(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Auth_ResumeSandboxForFileLink_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServer).ResumeSandboxForFileLink(ctx, req.(*ResumeSandboxForFileLinkRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -651,6 +797,18 @@ var Auth_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SandboxTokenKeys",
 			Handler:    _Auth_SandboxTokenKeys_Handler,
+		},
+		{
+			MethodName: "ResumeSandboxForCall",
+			Handler:    _Auth_ResumeSandboxForCall_Handler,
+		},
+		{
+			MethodName: "ResumeSandboxForPreview",
+			Handler:    _Auth_ResumeSandboxForPreview_Handler,
+		},
+		{
+			MethodName: "ResumeSandboxForFileLink",
+			Handler:    _Auth_ResumeSandboxForFileLink_Handler,
 		},
 		{
 			MethodName: "DecideAgentRequest",

@@ -14,8 +14,11 @@ import (
 // and handing it on let the pull request's code read it. The request stays
 // marked as credentialed, so shared caches still bypass it.
 //
-// A verified consumer key is withheld the same way: on a preview it is
-// usually a production consumer's key (ADR-20261105090226).
+// A verified production consumer's key is withheld the same way
+// (ADR-20261105090226), and so is every key on an API sandbox. A key minted
+// on an ordinary preview itself, such as a scenario test run's consumers, is
+// the preview's own and reaches it as a production app's consumer key
+// reaches production.
 //
 // A preview whose Authorization no platform gate reads (an app's own scheme)
 // keeps it.
@@ -34,13 +37,24 @@ func withholdPreviewGateCredential(r *http.Request, app App) {
 		if !platformGateReadsAPIKey(app) || !api.ValidAPIKeyFormat(bearerTokenFromHeader(r.Header.Get("Authorization"))) {
 			return
 		}
-	} else if !platformGateReadsAuthorization(app) && authenticatedFrom(r.Context()).ConsumerKeyID == "" {
+	} else if !platformGateReadsAuthorization(app) && !withheldConsumerKey(r, app) {
 		return
 	}
 	r.Header.Del("Authorization")
 	authenticated := authenticatedFrom(r.Context())
 	authenticated.CredentialWithheld = true
 	*r = *r.WithContext(withAuthenticated(r.Context(), authenticated))
+}
+
+// withheldConsumerKey reports whether a preview's verified consumer key stays
+// with the gateway: a production consumer's key always does, and an API
+// sandbox never hands its partner or isolated keys to the guest either.
+func withheldConsumerKey(r *http.Request, app App) bool {
+	authenticated := authenticatedFrom(r.Context())
+	if authenticated.ConsumerKeyID == "" {
+		return false
+	}
+	return authenticated.ProductionConsumer || app.IsAPISandbox
 }
 
 // platformGateReadsAuthorization reports whether a platform gate on app

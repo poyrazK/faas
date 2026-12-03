@@ -87,6 +87,7 @@ func deleteCloneConfigurationTx(ctx context.Context, tx pgx.Tx, op ProjectEnviro
 		func() error {
 			return q.DeleteCloneConfigurationAppSecrets(ctx, tx, sqlc.DeleteCloneConfigurationAppSecretsParams{ProjectID: mustPgUUID(op.ProjectID), Environment: op.TargetEnvironment})
 		},
+		func() error { return purgeEnvironmentSecretVersionsTx(ctx, tx, op.ProjectID, op.TargetEnvironment) },
 		func() error { return q.DeleteCloneConfigurationFeatureFlagVersions(ctx, tx, mustPgUUID(environmentID)) },
 		func() error {
 			return q.DeleteCloneConfigurationProjectEnvironmentConfigVersions(ctx, tx, sqlc.DeleteCloneConfigurationProjectEnvironmentConfigVersionsParams{ProjectID: mustPgUUID(op.ProjectID), Environment: op.TargetEnvironment})

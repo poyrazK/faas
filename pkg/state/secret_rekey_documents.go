@@ -113,7 +113,7 @@ func TransformSecretRekeyDocument(d SecretRekeyDocument, transform func(SecretRe
 				}
 			}
 		}
-	case "app", "bundle", "deployment", "project":
+	case "app", "bundle", "deployment", "project", "group":
 		if err := visit(value); err != nil {
 			return nil, err
 		}

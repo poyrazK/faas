@@ -46,7 +46,7 @@ func topLevelUsage(showAll, showOperator bool) string {
 		b.WriteString("\nGet started:\n")
 		writeCliTreeDailyCommands(&b, discovery)
 		b.WriteString("\nExamples:\n")
-		b.WriteString("  gregale start\n  gregale start ./my-api\n  gregale deploy --preview\n")
+		b.WriteString("  gregale start\n  gregale deploy --preview\n")
 		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale help deploy' for a topic.\n")
 	}
 	b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
@@ -484,6 +484,9 @@ func run(args []string) (status int) {
 		if len(args) > 1 && args[1] == "purge" {
 			return cmdAppsPurge(args[2:])
 		}
+		if len(args) > 1 && args[1] == "move" {
+			return cmdAppsMove(args[2:])
+		}
 		// `gregale apps routes <slug>` — ADR-093 Tier B item #2
 		// operator entry point. Must come before the default
 		// fall-through so a slug-shaped token ("routes") is never
@@ -562,6 +565,8 @@ func run(args []string) (status int) {
 		return cmdPipeline(args[1:])
 	case "data-api":
 		return cmdDataAPI(args[1:])
+	case "secret-group":
+		return cmdSecretGroup(args[1:])
 	case "auth":
 		if !applicationAuthCLI() {
 			return unknownCommand(args[0])
@@ -662,6 +667,8 @@ func run(args []string) (status int) {
 		return cmdSandboxTemplates(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
+	case "sandbox-browser":
+		return cmdSandboxBrowser(args[1:])
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])

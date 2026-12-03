@@ -52,8 +52,10 @@ const (
 	AlertObservationEnded     = "observation_ended"
 )
 
-// AlertObservationCoverage summarizes attempted checks from the last 24 hours.
+// AlertObservationCoverage summarizes the active observation session over the last 24 hours.
 type AlertObservationCoverage struct {
+	Expected      int                         `json:"expected"`
+	Missed        int                         `json:"missed"`
 	Attempted     int                         `json:"attempted"`
 	Completed     int                         `json:"completed"`
 	Skipped       []AlertObservationSkipCount `json:"skipped,omitempty"`

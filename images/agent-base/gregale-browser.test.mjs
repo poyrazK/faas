@@ -4,9 +4,114 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'node:test';
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
-const { ACT_KEYS, actArgs, fetchArgs, isLocal, pageResult, refScript, relay, rewriteBody, snapshotScript, upgradeHead } = await import('./gregale-browser.mjs');
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+  rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
+
+const masked = (opcode, text, fin = true) => {
+  const body = Buffer.from(text);
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const head = body.length < 126 ? Buffer.from([(fin ? 0x80 : 0) | opcode, 0x80 | body.length])
+    : Buffer.from([(fin ? 0x80 : 0) | opcode, 0x80 | 126, body.length >> 8, body.length & 0xff]);
+  return Buffer.concat([head, mask, Buffer.from(body.map((b, i) => b ^ mask[i & 3]))]);
+};
+
+test('the live view speaks RFC 6455 framing', () => {
+  assert.equal(wsAccept('dGhlIHNhbXBsZSBub25jZQ=='), 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=');
+  assert.deepEqual([...wsFrame(1, 'hi')], [0x81, 2, 0x68, 0x69]);
+  assert.equal(wsFrame(1, 'x'.repeat(300)).readUInt16BE(2), 300);
+  assert.equal(Number(wsFrame(2, Buffer.alloc(70_000)).readBigUInt64BE(2)), 70_000);
+  const got = [];
+  const read = wsReader((op, p) => got.push([op, p.toString()]), 1024);
+  const two = Buffer.concat([masked(1, '{"type":"take"}'), masked(1, 'y'.repeat(200))]);
+  read(two.subarray(0, 5));
+  read(two.subarray(5));
+  assert.deepEqual(got, [[1, '{"type":"take"}'], [1, 'y'.repeat(200)]]);
+  assert.throws(() => wsReader(() => {}, 1024)(Buffer.from([0x81, 2, 0x68, 0x69])), /masked/, 'an unmasked client frame');
+  assert.throws(() => wsReader(() => {}, 1024)(masked(1, 'a', false)), /whole/, 'a fragment');
+  assert.throws(() => wsReader(() => {}, 100)(masked(1, 'z'.repeat(200))), /too large/);
+});
+
+test('live input becomes only the CDP input it names, inside the viewport', () => {
+  assert.deepEqual(liveInput({ type: 'mouse', event: 'down', x: 5000, y: -3, button: 'right', clicks: 2 }),
+    [['Input.dispatchMouseEvent', { type: 'mousePressed', x: 1280, y: 0, modifiers: 0, button: 'right', clickCount: 2 }]]);
+  assert.equal(liveInput({ type: 'mouse', event: 'move', x: 1, y: 1 })[0][1].button, 'none');
+  assert.deepEqual(liveInput({ type: 'key', event: 'down', key: 'a', code: 'KeyA', text: 'a' })[0][1].text, 'a');
+  assert.equal(liveInput({ type: 'key', event: 'down', key: 'Enter', code: 'Enter' })[0][1].text, '\r');
+  assert.equal(liveInput({ type: 'key', event: 'down', key: 'Backspace', code: 'Backspace' })[0][1].type, 'rawKeyDown');
+  assert.deepEqual(liveInput({ type: 'paste', text: 'secret' }), [['Input.insertText', { text: 'secret' }]]);
+  for (const bad of [{ type: 'eval', expression: '1' }, { type: 'mouse', event: 'drag' }, { type: 'key', event: 'down', key: 'F12' },
+    { type: 'key', event: 'press', key: 'a', text: 'a' }, { type: 'paste', text: '' }, { type: 'Runtime.evaluate' }]) {
+    assert.equal(liveInput(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('control is held only by a live server, and only inside its grace', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/gb-control-`);
+  assert.equal(heldControl(dir), false, 'no file');
+  writeFileSync(`${dir}/control.json`, JSON.stringify({ holder: 1, since: 1, pid: process.pid }));
+  assert.equal(heldControl(dir), true);
+  assert.equal(heldControl(dir, Date.now(), () => false), false, 'a dead live server holds nothing');
+  writeFileSync(`${dir}/control.json`, JSON.stringify({ holder: 1, since: 1, until: 1000, pid: process.pid }));
+  assert.equal(heldControl(dir, 999), true, 'inside the grace');
+  assert.equal(heldControl(dir, 1000), false, 'past the grace');
+  assert.deepEqual(liveArgs(['--live-viewers', '2', '--live-fps', '5']), { viewers: 2, fps: 5 });
+  assert.deepEqual(liveArgs([]), { viewers: 5, fps: 10 });
+  assert.throws(() => liveArgs(['--live-viewers', 'x']), /integer/);
+  assert.throws(() => liveArgs(['--remote-debugging-port', '1']), /unknown flag|integer/);
+});
+
+test('act reads the kinds ADR-20261128180713 adds', () => {
+  assert.deepEqual(actArgs(['select', '--ref', '2', '--', 'Red', '--blue']).values, ['Red', '--blue']);
+  assert.equal(actArgs(['hover', '--ref', '4']).ref, 4);
+  assert.equal(actArgs(['wait', '--for', 'text', '--', 'Signed in']).value, 'Signed in');
+  assert.equal(actArgs(['wait', '--for', 'ref_gone', '--ref', '3']).waitFor, 'ref_gone');
+  assert.equal(actArgs(['wait', '--for', 'ms', '--ms', '1500']).ms, 1500);
+  assert.equal(actArgs(['wait', '--for', 'load']).waitFor, 'load');
+  assert.deepEqual(actArgs(['upload', '--ref', '5', '--', '/workspace/a.pdf', '/workspace/b c.png']).values,
+    ['/workspace/a.pdf', '/workspace/b c.png']);
+  assert.equal(actArgs(['tab_open', '--', 'https://example.com/']).value, 'https://example.com/');
+  assert.equal(actArgs(['tab_switch', '--tab', '2']).tab, 2);
+  for (const bad of [['select', '--ref', '2'], ['select', '--', 'x'], ['hover'], ['wait'], ['wait', '--for', 'script'],
+    ['wait', '--for', 'text'], ['wait', '--for', 'ms', '--ms', '31000'], ['wait', '--for', 'ref_gone'],
+    ['upload', '--ref', '1', '--', '/etc/passwd'], ['upload', '--ref', '1', '--', '/workspace/../etc/passwd'], ['upload', '--ref', '1'],
+    ['tab_open', '--', 'javascript:alert(1)'], ['tab_switch'], ['tab_close', '--tab', '0']]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('upload takes only clean paths under /workspace', () => {
+  for (const ok of ['/workspace/a.pdf', '/workspace/dir/b c.png']) {
+    assert.ok(uploadPath(ok), ok);
+  }
+  for (const bad of ['/workspace', '/workspace/', '/workspace/../x', '/workspace/./x', '/workspace//x', '/tmp/x', 'workspace/x', '/workspace/a\nb']) {
+    assert.ok(!uploadPath(bad), bad);
+  }
+});
+
+test('tabs keep their order, and a popup becomes the active tab', () => {
+  // Chromium lists pages newest first.
+  let s = reconcileTabs({ order: [], active: '' }, [{ id: 'a' }]);
+  assert.deepEqual(s, { order: ['a'], active: 'a', close: [] });
+  s = reconcileTabs(s, [{ id: 'c' }, { id: 'b' }, { id: 'a' }]);
+  assert.deepEqual(s, { order: ['a', 'b', 'c'], active: 'c', close: [] });
+  s = reconcileTabs({ order: s.order, active: 'a' }, [{ id: 'c' }, { id: 'a' }]);
+  assert.deepEqual(s, { order: ['a', 'c'], active: 'a', close: [] }, 'a closed tab leaves; the active one stays');
+  s = reconcileTabs({ order: ['a', 'c'], active: 'gone' }, [{ id: 'c' }, { id: 'a' }]);
+  assert.equal(s.active, 'c', 'a lost active tab falls back to the newest');
+  const full = Array.from({ length: TABS_MAX }, (_, i) => `t${i}`);
+  s = reconcileTabs({ order: full, active: 't0' }, [{ id: 'extra' }, ...full.map((id) => ({ id })).reverse()]);
+  assert.deepEqual(s.close, ['extra'], 'a popup past the cap is closed');
+  assert.equal(s.active, 't0');
+  assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'c' }, [{ id: 'c', url: 'https://c/', title: 'C' }, { id: 'a', url: 'https://a/', title: 'A' }]),
+    [{ tab: 1, url: 'https://a/', title: 'A', active: false }, { tab: 2, url: 'https://c/', title: 'C', active: true }]);
+});
 
 test('answers point WebSocket URLs at the caller', () => {
   const body = '{"webSocketDebuggerUrl":"ws://127.0.0.1:19221/devtools/browser/b","devtoolsFrontendUrl":"/x?ws=127.0.0.1:19221/devtools/page/p"}';
@@ -114,4 +219,204 @@ test('act takes a screenshot path only where vmmd puts it', () => {
   for (const bad of ['/etc/passwd', '/workspace/.gregale-screenshot-x.jpg', '/tmp/../etc/gregale-screenshot-0b6f8c1e-4d2a-4c3b-9f00-1234567890ab.jpg', '']) {
     assert.throws(() => actArgs(['snapshot', '--screenshot', bad]), /--screenshot must be/, bad);
   }
+});
+
+test('a saved profile leaves out caches, locks and links', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-profile-'));
+  const from = join(dir, 'from');
+  mkdirSync(join(from, 'Default', 'Cache'), { recursive: true });
+  mkdirSync(join(from, 'Default', 'Local Storage'), { recursive: true });
+  writeFileSync(join(from, 'Default', 'Cookies'), 'cookies');
+  writeFileSync(join(from, 'Default', 'Cache', 'data_0'), 'x'.repeat(100));
+  writeFileSync(join(from, 'Default', 'Local Storage', 'leveldb'), 'ls');
+  writeFileSync(join(from, 'Local State'), '{}');
+  symlinkSync('/etc/passwd', join(from, 'SingletonLock'));
+  symlinkSync('/etc/passwd', join(from, 'Default', 'evil'));
+  const got = copyProfile(from, join(dir, 'to'));
+  assert.deepEqual(got, { bytes: 'cookies'.length + 'ls'.length + 2, files: 3, entries: 5 });
+  assert.deepEqual(readdirSync(join(dir, 'to', 'Default')).sort(), ['Cookies', 'Local Storage']);
+  assert.deepEqual(readdirSync(join(dir, 'to')).sort(), ['Default', 'Local State']);
+  assert.ok(PROFILE_SKIP.has('Code Cache'));
+});
+
+test('a control viewer takes control back once its holder left', () => {
+  assert.equal(mayTakeControl(null, 2), true);
+  assert.equal(mayTakeControl({ holder: 2, since: 1 }, 2), true);
+  assert.equal(mayTakeControl({ holder: 1, since: 1 }, 2), false);
+  // The holder reloaded: its old socket left, the grace keeps the agent out.
+  assert.equal(mayTakeControl({ holder: 1, since: 1, until: Date.now() + 60_000 }, 2), true);
+});
+
+test('the live view takes only gateway connections', () => {
+  assert.equal(liveMode({}), null);
+  assert.equal(liveMode({ 'gregale-preview-mode': '' }), null);
+  assert.equal(liveMode({ 'gregale-preview-mode': 'view' }), 'view');
+  assert.equal(liveMode({ 'gregale-preview-mode': 'control' }), 'control');
+  assert.equal(liveMode({ 'gregale-preview-mode': 'CONTROL' }), 'view');
+});
+
+// Session recording (ADR-20261201081510).
+const rec = await import('./gregale-browser.mjs');
+const { readFileSync: readRec, existsSync: existsRec } = await import('node:fs');
+const jpeg = (s) => Buffer.from(s).toString('base64');
+
+test('record-on flags are bounded', () => {
+  assert.deepEqual(rec.recordArgs(['--max-mb', '250', '--fps', '2', '--segment-sec', '10']), { maxMB: 250, fps: 2, segmentSec: 10,
+    firstSegment: 1, offsetMs: 0 });
+  assert.equal(rec.recordArgs(['--max-bytes', '0']).maxBytes, 0);
+  assert.throws(() => rec.recordArgs(['--first-segment', '0']), /--first-segment/);
+  assert.throws(() => rec.recordArgs(['--fps', '0']), /--fps needs an integer 1-10/);
+  assert.throws(() => rec.recordArgs(['--max-mb', '1.5']), /--max-mb/);
+  assert.throws(() => rec.recordArgs(['--loud', '1']), /unknown flag/);
+});
+
+test('record-on writes its config once and needs the area', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  const first = rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 1000);
+  const again = rec.recordOn({ maxMB: 9, fps: 5, segmentSec: 30 }, area, 5000);
+  assert.deepEqual(again, first);
+  assert.equal(first.started_at, 1000);
+  assert.throws(() => rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, join(area, 'missing')), /no browser recording area/);
+});
+
+test('record-on continues a recording a new VM boots into', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 100_000;
+  rec.recordOn({ maxBytes: 0, fps: 2, segmentSec: 10, firstSegment: 7, offsetMs: 60_000 }, area, now);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(r.t(), 60_000, 'the clock continues');
+  assert.equal(r.frame(jpeg('a')), false, 'no bytes left: the action log only');
+  assert.equal(r.truncated, true);
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, now);
+  now += 10_000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area).map((s) => [s.n, s.start_ms, s.frames, s.truncated]), [[7, 60_000, 0, true]]);
+});
+
+test('the recorder keeps distinct frames at its rate, pauses for a person and truncates at its size', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  let human = false;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => human });
+  assert.equal(r.frame(jpeg('a')), true);
+  now = 100;
+  assert.equal(r.frame(jpeg('b')), false, 'sooner than 1/fps');
+  now = 600;
+  assert.equal(r.frame(jpeg('a')), false, 'same as the last frame');
+  assert.equal(r.frame(jpeg('c')), true);
+  human = true;
+  now = 1200;
+  assert.equal(r.frame(jpeg('d')), false, 'a person holds control');
+  human = false;
+  now = 1800;
+  assert.equal(r.frame(jpeg('e')), true);
+  r.cfg.max_bytes = r.bytes + 1;
+  now = 2400;
+  assert.equal(r.frame(jpeg('ff')), false, 'past the size');
+  assert.equal(r.truncated, true);
+  const types = readRec(join(area, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).type);
+  assert.deepEqual(types, ['paused', 'resumed', 'truncated']);
+  assert.equal(readdirSync(join(area, 'current')).length, 3);
+});
+
+test('segments close on age, carry the events, and are taken and acknowledged', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  r.frame(jpeg('a'));
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, 500);
+  now = 5000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area), [], 'not old enough');
+  now = 10_000;
+  r.tick();
+  const [seg] = rec.closedSegments(area);
+  assert.equal(seg.n, 1);
+  assert.equal(seg.frames, 1);
+  assert.equal(seg.end_ms, 10_000);
+  assert.match(readRec(join(area, 'segments', '000001', 'events.jsonl'), 'utf8'), /"t":500,"type":"navigate"/);
+  now = 25_000;
+  r.tick();
+  assert.equal(rec.closedSegments(area).length, 1, 'an empty segment is not closed');
+  writeFileSync(join(area, 'flush'), '');
+  r.frame(jpeg('b'));
+  r.tick();
+  assert.equal(existsRec(join(area, 'flush')), false);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [1, 2]);
+  const restarted = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(restarted.next, 3, 'a restored recorder keeps numbering');
+  rec.recordingAck(['1'], area);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [2]);
+  assert.throws(() => rec.recordingAck(['x1'], area), /segment numbers/);
+});
+
+test('an action carries its ID to the timeline', () => {
+  const id = '6f1c1c0e-1111-4222-8333-944444444444';
+  assert.equal(rec.actArgs(['snapshot', '--action-id', id]).actionId, id);
+  assert.throws(() => rec.actArgs(['snapshot', '--action-id', '7']), /must be a UUID/);
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  rec.recordEvent('action', { action_id: id }, area, 0);
+  assert.equal(existsRec(join(area, 'events.jsonl')), false, 'recording is off');
+});
+
+test('download names are plain files that never clash', () => {
+  assert.equal(rec.downloadName('../../etc/passwd'), 'passwd');
+  assert.equal(rec.downloadName('C:\\Users\\a\\report.pdf'), 'report.pdf');
+  assert.equal(rec.downloadName('.hidden\u0007'), 'hidden');
+  assert.equal(rec.downloadName(''), 'download');
+  const long = rec.downloadName('x'.repeat(300) + '.csv');
+  assert.ok(Buffer.byteLength(long) <= 200 && long.endsWith('.csv'));
+  const taken = new Set(['/d/a.pdf', '/d/a (1).pdf']);
+  assert.equal(rec.uniqueName('/d', 'a.pdf', (p) => taken.has(p)), 'a (2).pdf');
+  assert.equal(rec.uniqueName('/d', 'b.pdf', (p) => taken.has(p)), 'b.pdf');
+  assert.equal(rec.workspacePath('/workspace/downloads/a.pdf'), 'downloads/a.pdf');
+});
+
+test('the download cap comes from the environment', () => {
+  assert.equal(rec.downloadMaxBytes({}), rec.DOWNLOAD_DEFAULT_MB << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '0' }), 0);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '1024' }), 1024 << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: 'lots' }), rec.DOWNLOAD_DEFAULT_MB << 20);
+});
+
+test('downloads finish under their name, stop at the cap and are reported once', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-state-'));
+  const dir = mkdtempSync(join(tmpdir(), 'dl-'));
+  const log = { read: () => rec.readDownloads(state), write: (l) => writeFileSync(join(state, 'downloads.json'), JSON.stringify(l)) };
+  let free = 1 << 30;
+  const t = rec.downloadTracker({ dir, maxBytes: 1000, free: () => free, now: () => 5, log });
+  t.begin({ guid: 'g1', suggestedFilename: 'invoice.pdf' });
+  t.begin({ guid: 'g2', suggestedFilename: 'big.zip' });
+  t.begin({ guid: 'g3', suggestedFilename: 'slow.bin' });
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'inProgress' }), {});
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 10, totalBytes: 5000, state: 'inProgress' }), { cancel: 'too_large' });
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 20, totalBytes: 5000, state: 'inProgress' }), {}, 'a canceled download stays canceled');
+  writeFileSync(join(dir, 'invoice.pdf'), 'older');
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'completed' }), { done: { name: 'invoice (1).pdf' } });
+  let got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [
+    { state: 'completed', bytes: 400, path: join(dir, 'invoice (1).pdf') },
+    { state: 'canceled', bytes: 10, name: 'big.zip', reason: 'too_large' },
+    { state: 'in_progress', bytes: 0, name: 'slow.bin' },
+  ]);
+  free = 1 << 20;
+  assert.deepEqual(t.progress({ guid: 'g3', receivedBytes: 10, totalBytes: 900, state: 'inProgress' }), { cancel: 'workspace_full' });
+  got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [{ state: 'canceled', bytes: 10, name: 'slow.bin', reason: 'workspace_full' }], 'only what was not reported final');
+  assert.deepEqual(await rec.actionDownloads(0, state), []);
+});
+
+test('an action waits for a download it started', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-wait-'));
+  writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', state: 'in_progress', bytes: 0 }]));
+  let clock = 0;
+  const sleep = async () => {
+    clock += 200;
+    if (clock === 400) {
+      writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', path: 'downloads/a.txt', state: 'completed', bytes: 3 }]));
+    }
+  };
+  assert.deepEqual(await rec.actionDownloads(10_000, state, () => clock, sleep), [{ state: 'completed', bytes: 3, path: 'downloads/a.txt' }]);
 });

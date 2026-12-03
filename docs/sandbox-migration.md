@@ -21,7 +21,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | Evals and RL rollouts, hundreds or thousands in parallel | Sessions fanned out from one snapshot | By contract, above the plan's concurrency |
 | Long-lived agents with memory-keeping pause and volumes | Persistent sessions: pause, resume, fork and a `/workspace` volume (ADR-20261122132055) | Built; off until switched on |
 | Docker inside the sandbox | Not designed yet | Later |
-| Desktop and computer use (VNC) | Not designed yet | Later |
+| Desktop and computer use (VNC) | Preset `desktop`: Xfce on a virtual screen, `gregale-desktop` actions, a noVNC live view (ADR-20261124075005), Pro and Scale | Built; off until the operator publishes the desktop image |
 | GPU workloads | Out of scope: no GPU passthrough | — |
 | Windows, or custom kernels | Out of scope | — |
 
@@ -52,14 +52,16 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | `commands.run(cmd, { background, cwd, envs, user, timeoutMs, onStdout, onStderr })` | The same. `user: 'root'` runs as root; with callbacks the output streams; a non-zero exit throws `CommandExitError` |
 | `commands.list()`, `commands.kill(pid)`, `commands.connect(pid)`, `handle.wait()` | The same. A pid is local to the client object; `commands.list()` names the running commands |
 | `files.read/write/list/exists/getInfo/makeDir/rename/remove` | The same inside `/workspace`; relative paths are relative to `/workspace`. Reads and writes elsewhere go through a command and are capped at 256 KB, and `list`, `getInfo` and `rename` work inside `/workspace` only |
-| `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser |
+| `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser. A request to a private port of a paused persistent session resumes it (up to 30 s); a public port does not |
+| `downloadUrl(path)`, `uploadUrl(path)` | The same inside `/workspace`: a short-lived link with no key or token (`useSignatureExpiration` in seconds, default 900, at most 86,400). GET a download link; PUT the bytes or POST them raw or as a form's file to an upload link. A link stops working when the session ends, and a request on it resumes a paused persistent session |
 | `createSnapshot()` | Persists the workspace on Gregale; create with `snapshotId` to start from it |
 | `pause`, `betaPause` | On a session created with `kind: 'persistent'`: pauses it with its memory and `/workspace` kept; `Sandbox.connect(id)` resumes it. An ephemeral session cannot pause (it throws `UnsupportedError`): it freezes on its own when idle and resumes on the next call |
 | `sandbox.fork(n)` (Gregale only) | Starts `n` sessions from this one's memory and `/workspace`; see [Pause, resume and fork](#pause-resume-and-fork) |
 | `pty.create({ cols, rows, onData })`, `pty.sendInput`, `pty.resize`, `pty.kill` | The same. The terminal is a background command; `onData` receives its output, polled about every 200 ms rather than pushed. Its timeout defaults to 60 s within the plan's cap, and `timeoutMs: 0` means that default, not no limit |
 | `commands.run(cmd, { background: true, stdin: true })`, `commands.sendStdin(pid, data)`, `commands.closeStdin(pid)` | The same for background commands, which always take input. A foreground command takes none |
 | Code Interpreter: `Sandbox.create('code-interpreter')`, `runCode(code, { language, context, onStdout, onStderr, onResult, onError, timeoutMs })`, `createCodeContext`, `listCodeContexts`, `restartCodeContext`, `removeCodeContext` | The same, from the one `@gregale/sandbox-e2b` package. Python only; each context is a Jupyter kernel. `runCode`'s `envs` is refused: set the session's with `setEnvs`. Results (`text`, `html`, `png`, `json`, …) and `onResult` come when the run ends, not as each output appears |
-| `files.watchDir`, `getMcpUrl`, the Desktop SDK | Not supported yet. Each throws `UnsupportedError` naming the call and what to use instead |
+| E2B Desktop: `Sandbox.create({ resolution })`, `screenshot`, `leftClick`, `rightClick`, `middleClick`, `doubleClick`, `moveMouse`, `mousePress`, `mouseRelease`, `drag`, `scroll`, `write`, `press`, `getCursorPosition`, `getScreenSize`, `launch`, `open`, `getApplicationWindows`, `getCurrentWindowId`, `getWindowTitle`, `wait`, `stream.start`, `stream.getUrl({ viewOnly })`, `stream.stop` | `Desktop` from the same package (`Desktop.create({ resolution: [1280, 800] })`), on Pro and Scale with at least 1536 MB. `stream.getUrl()` is the noVNC page of a private preview port with its token in the URL; `viewOnly: true` is a separate port whose server takes no input, safe to share. `stream.start` and `stop` expose and unexpose both views. A screenshot is a PNG |
+| `files.watchDir`, `getMcpUrl` | Not supported yet. Each throws `UnsupportedError` naming the call and what to use instead |
 
 **Other differences:**
 
@@ -85,6 +87,26 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
 
+## Batch create
+
+`POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
+
+In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
+
+## TCP ports
+
+E2B has no raw TCP access. On Gregale, `gregale sandbox session port-forward <id> 5432` forwards a local port to a TCP port inside the session (Postgres, Redis, a language server, sshd), one tunnel per connection, authorized by the session token. Under it is `GET /v1/sandboxes/{id}/tcp/{port}`, a WebSocket of subprotocol `gregale.sandbox-tcp.v1` with the session token as bearer: binary messages carry the bytes each way, and an empty message half-closes. A paused persistent session resumes on the first connection. A session holds at most 32 tunnels.
+
+A port can also take a public TCP port, for a client that cannot run the CLI: `POST /v1/sandboxes/{id}/ports` with `{"port": 5432, "tcp": true}` answers `tcp_address`, a `host:port` from 50000–59999 anyone can connect to, without a token, whatever the port's preview visibility. Exposing the port again keeps its TCP port when `tcp` is left out (so an SDK helper that exposes the port again does not drop the address); `"tcp": false`, removing the port, or ending the session gives it up. A paused session refuses public TCP connections until it is resumed. Plans hold 0 / 2 / 10 / 50 public TCP ports per account (`SandboxTCPPublicPortsMax`).
+
+The SDKs ask for one the same way:
+
+- E2B client, TypeScript: `await sbx.exposePort(5432, { tcp: true })`, then `sbx.getTcpAddress(5432)`. `{ tcp: false }` gives it up.
+- E2B client, Python: `sbx.expose_port(5432, tcp=True)`, then `sbx.get_tcp_address(5432)`. `tcp=False` gives it up.
+- Agents SDK client: `await session.exposeTcpPort(5432)` answers `{ host, publicPort, address }`. `session.releaseTcpPort(5432)` gives it up.
+
+The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
+
 ## Pause, resume and fork
 
 A persistent session keeps its memory and its `/workspace` volume when it pauses, for days, and picks up where it was when it resumes: a running dev server, a loaded model or a REPL's state is still there. Ephemeral sessions (the default) end with their lifetime. Persistent sessions are off until they are switched on.
@@ -97,7 +119,7 @@ POST /v1/sandboxes
 | Call | What it does |
 |---|---|
 | `POST /v1/sandboxes/{id}/pause` | Pauses the session. Its memory is captured on the node, then copied to object storage; the view shows `paused_at` and `durability` (`node`, then `remote`) |
-| `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session does not resume it yet: call `resume` (or `Sandbox.connect`) first |
+| `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session also resumes it: the call waits up to 30 s, then answers 503 with `Retry-After`. The answer carries a fresh token in `X-Gregale-Sandbox-Token`, which the clients use for the next calls |
 | `POST /v1/sandboxes/{id}/fork` `{ "count": 3, "kind": "ephemeral" }` | Starts `count` new sessions from this one's memory and `/workspace` as they are now: a running session is captured without stopping, a paused one forks from its pause. Each fork gets its own network address and tokens, and its kernel random state and clock are reseeded; forks are ephemeral unless `kind` says otherwise |
 | `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 50 }` | Grows the volume |
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
@@ -110,6 +132,34 @@ POST /v1/sandboxes
 - A paused session's stored bytes (`stored_bytes` in its view, `GET /v1/sandbox-storage` per hour) are metered but not billed yet. Running time is billed as for any session.
 - In the clients: `Sandbox.create({ kind: 'persistent' })`, `sandbox.betaPause()`, `Sandbox.connect(id)` and `sandbox.fork(n)` in the E2B clients (`kind="persistent"`, `beta_pause()` in Python); `options.kind`, `session.stop()` (which pauses a persistent session) and `client.resume(state)` in `@gregale/agents-sandbox`.
 - In the CLI: `gregale sandbox session list --paused`, `gregale sandbox session pause <id>`, `resume <id>`, `fork <id> --count N` and `delete <id>`.
+
+## Desktops and computer use
+
+`preset: "desktop"` (Pro and Scale) boots a Linux desktop (Xfce) on a virtual screen, with Chromium, a terminal and a text editor. Computer-use agents drive it with screenshots, clicks and keys; people watch it, or take it over, in a browser. Desktops are off until the operator publishes the desktop image.
+
+```ts
+import { Desktop } from '@gregale/sandbox-e2b';
+
+const desktop = await Desktop.create({ resolution: [1280, 800], network: 'web' });
+await desktop.launch('chromium', 'https://example.com');
+await desktop.wait(2000);
+const png = await desktop.screenshot();          // Uint8Array, PNG
+await desktop.leftClick(640, 400);
+await desktop.write('hello');
+await desktop.press(['ctrl', 'a']);
+console.log(await desktop.stream.getUrl());                  // watch and take over
+console.log(await desktop.stream.getUrl({ viewOnly: true })); // watch only, safe to share
+await desktop.kill();
+```
+
+- **Size:** a desktop gets the plan's vCPUs and 2048 MB of RAM by default; you can lower that to 1536 MB. An idle desktop uses about 500 MB, and about 950 MB with Chromium open. It is billed like any session: RAM + 8 MB per running second.
+- **Screen:** `resolution` is from 640x480 to 1920x1080, 1024x768 by default. Computer-use models work best near 1024x768.
+- **Actions:** every SDK call runs `gregale-desktop` in the session: `screenshot`, `click X Y`, `move`, `down`/`up`, `drag`, `scroll`, `type -- TEXT`, `key ctrl+c`, `cursor`, `size`, `launch APP`, `open FILE_OR_URL`, `windows`, `window`, and `clipboard get` / `clipboard set -- TEXT` (at most 8192 characters). You can run it yourself through `commands.run` or `/exec`. Your own GUI programs need `DISPLAY=:0`.
+- **Live view:** the desktop exposes two private preview ports: 6080 (interactive) and 6081 (view only, its server ignores input). Each URL carries its own preview token, and a token opens only its port. A tab left open keeps the session from freezing; close it to let the session idle. `stream.stop()` unexposes both views; `stream.start()` brings them back.
+- **Clipboard and files:** in the interactive view, text copied on the desktop lands in your clipboard, and your clipboard reaches the desktop when the tab gains focus (the browser asks once) or when you paste. Drop files on the screen to copy them into `~/Desktop` (at most 1 GiB each; a preview behind Cloudflare takes at most 100 MB per request), and **Files on the desktop** downloads what is there. The view-only port shares neither the clipboard nor files.
+- **Pause and fork:** with `kind: 'persistent'`, a paused desktop resumes with its windows open, and forks start with the same screen.
+- **Record and replay:** create the desktop with `"record": true` (`Desktop.create({ record: true })`) to keep its screen, two frames a second and only when it changes, with a timeline of focused windows and `gregale-desktop act` actions. Recording pauses while anyone is connected to the interactive live view (6080), never for the view-only one, so what a person types there is not kept. It is read, replayed and limited like a browser recording (below).
+- **Start time:** a new desktop is ready in about 5 s; a resume or fork restores in about 2–3 s.
 
 ## Move workspaces
 
@@ -144,6 +194,18 @@ gregale sandbox template publish ./my-template
 - Start a session with `{ "template": "my-template" }`, or `Sandbox.create('my-template')`. Sessions boot the newest finished build; a rebuild leaves running sessions alone.
 - The image needs a shell (`/bin/sh`) for commands and for `start_cmd` and `ready_cmd`.
 - Each plan has a template limit (`SandboxTemplatesMax`): Free 0, Hobby 3, Pro 20, Scale 100. Template builds do not count as apps.
+
+## Drive the sandbox browser
+
+A session created with `"browser": true` runs Chromium. Besides its DevTools port (TypeScript `startBrowser()`, Python `sbx.browser()`), you can:
+
+- **Drive it from Python.** In `gregale-sandbox-e2b`, `Sandbox.create(network="web", ram_mb=1024, browser=True)` boots with the browser running, and `b = sbx.browser()` returns `b.cdp_url` and `b.headers` for `playwright.chromium.connect_over_cdp(b.cdp_url, headers=b.headers)` or browser-use's CDP option. `browser_profile="shop"` and `record=True` work as below.
+- **Download files.** The browser saves downloads into the workspace's `downloads/`, where the files API reads them (`sbx.files.read("downloads/report.pdf")`, `session.readFile`). An action that starts a download lists it in its result's `downloads` (`path`, `bytes`, `state`; a canceled one says why: `too_large` past the plan's `SandboxBrowserDownloadMaxMB`, or `workspace_full`). Downloads count toward the workspace size like any file. A Playwright client that turns on its own download handling for its context keeps it.
+
+- **Act on the page over HTTP.** `POST /v1/sandboxes/{id}/actions` takes one action (`navigate`, `click`, `type`, `press`, `scroll`, `back`, `snapshot`, `select`, `hover`, `wait`, `upload`, `tab_open`, `tab_switch`, `tab_close`) and answers its `seq`; `GET …/actions/{seq}?wait=30` returns the page snapshot once it ends. In the SDK, `await session.browserAction({ kind: 'click', ref: 4 })` does both.
+- **Let a person watch or take over.** `POST /v1/sandboxes/{id}/live` (`{"control": true}` to allow takeover), `session.openLiveView({ control: true })` or `gregale sandbox browser watch <id> --control` returns a short-lived link. Agent actions are refused (`browser_human_control`) while the person holds control; retry them after the hand-back. The link carries a token: give it to the person, not to a model.
+- **Keep logins with a browser profile.** Create the session with `"browser_profile": {"name": "shop"}` (SDK `browserProfile: { name: 'shop' }`). The browser starts with the profile's cookies and storage, and a `read_write` session (the default) saves it back when it closes, when a person hands back control, and on `POST …/browser-profile:save` (`session.saveBrowserProfile()`). Profiles are sealed at rest and belong to your account; one live session at a time may hold a profile `read_write`, any number `read_only`. `gregale sandbox browser profiles list` and `rm <name>` manage them. Profiles count toward the snapshot storage quota, and each plan has a profile count and size limit (`SandboxBrowserProfilesMax`, `SandboxBrowserProfileMaxMB`); a profile unused for `SandboxBrowserProfileIdleDays` is deleted.
+- **Record and replay a session.** Create it with `"record": true` (SDK `record: true`, `gregale_browser` `open` with `record`). Gregale keeps the browser's frames (two a second, paused while a person holds control) and a timeline of navigations and actions, in 10-second segments. `GET /v1/sandboxes/{id}/recording` (`session.recording()`) lists them; `…/recording/player` replays them in a browser; `…/recording/timeline` joins each action to its result. `gregale sandbox browser recordings list`, `get <id>`, `download <id>` (with an offline replay page) and `rm <id>` manage them. A recording past its plan's `SandboxBrowserRecordingMaxMB` keeps its timeline but no more frames; recordings are kept `SandboxBrowserRecordingRetentionDays` after the session ends and count toward `SandboxBrowserRecordingGBPerAccount`. Pages can show personal data: record only the sessions you need to review.
 
 ## Choose a network mode
 

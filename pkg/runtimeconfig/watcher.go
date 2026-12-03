@@ -81,6 +81,10 @@ const (
 	KeyIdleLadderIdleOut     = "idle_ladder_idle_out_enabled"
 	KeyCronPrewake           = "cron_prewake_enabled"
 	KeyQuietPauseAfterMillis = "quiet_pause_after_ms"
+	// KeyIdleInboundFlowsOnly overrides schedd's idle_inbound_flows_only
+	// (FAAS_IDLE_INBOUND_FLOWS_ONLY): G7 counts only the open flows a peer
+	// opened toward an instance (ADR-20261107122928 amendment 10).
+	KeyIdleInboundFlowsOnly = "idle_inbound_flows_only_enabled"
 	// KeyBuilderElasticSlots (off or on) and KeyBuilderSlots (each node's
 	// reserved and total builder slots) are elastic builder slots
 	// (ADR-20261118154632). builderd and vmmd read them; the default and

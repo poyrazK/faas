@@ -307,6 +307,20 @@ launch: until they reach yours, creating a rule in either mode, or switching
 one to it, returns `422` with code `edge_feature_unavailable`, and existing
 warn and block rules only observe.
 
+The quickest start is the `inspect-attacks` recipe: one rule on every path
+in `observe` mode, which records detections and never blocks.
+`gregale edge rule suggest` (and the dashboard's "Suggested for this app")
+offers it when your app takes POST, PUT, PATCH or DELETE requests or is being
+probed by scanners. Once a WAF rule has run unchanged for a week, is at least
+14 days old, and its review shows nothing that looks like a false positive,
+the same places offer to switch it to block:
+
+```
+gregale edge rule recipe apply inspect-attacks --app my-site
+gregale edge rule waf review --app my-site
+gregale edge rule suggest --app my-site        # lists "WAF rules ready to block"
+```
+
 Strict inspection reaches accounts one by one too. It covers the in-path
 PHP, Node.js, Java, prototype pollution, session fixation and method checks,
 and URLs over 8 KiB counting as a detection (below). Until it reaches yours,
@@ -396,17 +410,24 @@ gregale edge rule update <rule-id> --kind waf --waf-mode block --waf-exclude-rul
 `edge-rules waf-review` groups the last 7 days of detections (your plan's
 event window caps it) by WAF rule, CRS rule and path, with IDs in paths
 grouped together (`/orders/{id}`). Each group says `likely_false_positive`
-(a known false positive from the table below), `likely_attack` (clients
+(a known false positive from the table below, sent the way real users send
+it: by at least 3 clients on 3 different networks, none of them sending most
+of it, over at least 2 hours, and most of them tripping no other signature),
+`likely_attack` (clients
 flagged across many paths, as scanners are), `excluded`, or `review`. A
 `review` group's reason says when several unrelated clients were flagged on
 one path, which is how a false positive usually looks, but a few addresses
 probing one endpoint look the same, so open its example requests before
-excluding the rule. Each group comes with an
-example request ID to look up. The dashboard's Edge rules page shows the same
-review with an Exclude button. `edge-rules waf-exclude` adds or removes CRS
-rule IDs and keeps the rest of the rule; `edge-rules update --kind waf`
-replaces the whole WAF action, so repeat every setting you want to keep
-(mode, exclusions, thresholds) when you use it.
+excluding the rule. A known false positive without that evidence is also
+`review`, and its reason says what is missing: one attacker sending SQL
+injection to one endpoint trips the same signatures as a docs search. Each
+group comes with an example request ID to look up. The dashboard's Edge rules
+page shows the same review, with an Exclude button on `likely_false_positive`
+groups only; exclude any other CRS rule with `gregale edge rule waf update`
+after reading its example requests. `edge-rules waf-exclude` adds or removes CRS
+rule IDs and keeps the rest of the rule. `edge-rules update --kind waf`
+changes only the WAF settings whose flags you pass and keeps the rest; pass
+a list flag empty (`--waf-exclude-rules ""`) to clear that list.
 
 Each detection is also a security event, so you can see which request was
 flagged and why. `gregale edge rule events --app my-api --outcome blocked`
@@ -428,6 +449,18 @@ Exclude these rule IDs on rules that match such routes, or narrow the rule's
 | GraphQL request bodies | 932235, 942290 | body (reported only, or refused by `block` with in-path body checks) |
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 | body (reported only, or refused by `block` with in-path body checks) |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 | URL and body |
+
+GraphQL endpoints can instead be scored by their values. On `/graphql`,
+`/api/graphql` and any path in the rule's `graphql_paths`
+(`--waf-graphql-paths /query`), the WAF replaces the query text (in the URL,
+a JSON body or an `application/graphql` body) with the string values it
+contains and keeps `variables` as sent, so the query's braces and field
+names no longer score as SQL while an injection in a value still does.
+Query text that is not valid GraphQL (a quote mark, a semicolon, a line
+break inside a string), and a body with anything besides its JSON, are
+scored as sent. The request's path decides, never its `Content-Type`. This is being rolled out per
+account; until it reaches yours, exclude 942190, 932235 and 942290 on
+GraphQL routes.
 
 The WAF accepts any `Content-Type`, or none, and the methods GET, HEAD,
 POST, OPTIONS, PUT, PATCH and DELETE; other methods score as rule 911100,

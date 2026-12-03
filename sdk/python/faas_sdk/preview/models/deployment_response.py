@@ -50,7 +50,9 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.app_release_review import AppReleaseReview
     from ..models.build_plan import BuildPlan
+    from ..models.canary_cache_preparation import CanaryCachePreparation
     from ..models.database_switch import DatabaseSwitch
+    from ..models.deployment_cache_preflight import DeploymentCachePreflight
     from ..models.deployment_companion import DeploymentCompanion
     from ..models.deployment_configuration_status import DeploymentConfigurationStatus
     from ..models.deployment_failure_evidence import DeploymentFailureEvidence
@@ -95,6 +97,10 @@ class DeploymentResponse:
     kind: str
     status: str
     created_at: datetime.datetime
+    canary_cache_preflight: DeploymentCachePreflight | Unset = UNSET
+    """The saved cache routes checked on a running deployment candidate and any preparation deadline."""
+    canary_cache_preparation: CanaryCachePreparation | Unset = UNSET
+    """Preparation and outcome for the final canary promotion."""
     configuration: DeploymentConfigurationStatus | Unset = UNSET
     """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
     configuration_complete. Reads never create builds or modify schedules."""
@@ -326,6 +332,14 @@ class DeploymentResponse:
         status = self.status
 
         created_at = self.created_at.isoformat()
+
+        canary_cache_preflight: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_cache_preflight, Unset):
+            canary_cache_preflight = self.canary_cache_preflight.to_dict()
+
+        canary_cache_preparation: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_cache_preparation, Unset):
+            canary_cache_preparation = self.canary_cache_preparation.to_dict()
 
         configuration: dict[str, Any] | Unset = UNSET
         if not isinstance(self.configuration, Unset):
@@ -687,6 +701,10 @@ class DeploymentResponse:
                 "created_at": created_at,
             }
         )
+        if canary_cache_preflight is not UNSET:
+            field_dict["canary_cache_preflight"] = canary_cache_preflight
+        if canary_cache_preparation is not UNSET:
+            field_dict["canary_cache_preparation"] = canary_cache_preparation
         if configuration is not UNSET:
             field_dict["configuration"] = configuration
         if failure_evidence is not UNSET:
@@ -832,7 +850,9 @@ class DeploymentResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.app_release_review import AppReleaseReview
         from ..models.build_plan import BuildPlan
+        from ..models.canary_cache_preparation import CanaryCachePreparation
         from ..models.database_switch import DatabaseSwitch
+        from ..models.deployment_cache_preflight import DeploymentCachePreflight
         from ..models.deployment_companion import DeploymentCompanion
         from ..models.deployment_configuration_status import DeploymentConfigurationStatus
         from ..models.deployment_failure_evidence import DeploymentFailureEvidence
@@ -869,6 +889,20 @@ class DeploymentResponse:
         status = d.pop("status")
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        _canary_cache_preflight = d.pop("canary_cache_preflight", UNSET)
+        canary_cache_preflight: DeploymentCachePreflight | Unset
+        if isinstance(_canary_cache_preflight, Unset):
+            canary_cache_preflight = UNSET
+        else:
+            canary_cache_preflight = DeploymentCachePreflight.from_dict(_canary_cache_preflight)
+
+        _canary_cache_preparation = d.pop("canary_cache_preparation", UNSET)
+        canary_cache_preparation: CanaryCachePreparation | Unset
+        if isinstance(_canary_cache_preparation, Unset):
+            canary_cache_preparation = UNSET
+        else:
+            canary_cache_preparation = CanaryCachePreparation.from_dict(_canary_cache_preparation)
 
         _configuration = d.pop("configuration", UNSET)
         configuration: DeploymentConfigurationStatus | Unset
@@ -1507,6 +1541,8 @@ class DeploymentResponse:
             kind=kind,
             status=status,
             created_at=created_at,
+            canary_cache_preflight=canary_cache_preflight,
+            canary_cache_preparation=canary_cache_preparation,
             configuration=configuration,
             failure_evidence=failure_evidence,
             staged_review=staged_review,

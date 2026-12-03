@@ -186,7 +186,8 @@ func TestSecretOpenerPostgresVerifierLeaf(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	if issued, err := EnsureFeatureLeaves(ca, root, FeatureSecretOpener, "control-plane"); err != nil || len(issued) != 2 {
+	// secretd's server leaf, the PostgreSQL verifier and `gregale env exec`'s client.
+	if issued, err := EnsureFeatureLeaves(ca, root, FeatureSecretOpener, "control-plane"); err != nil || len(issued) != 3 {
 		t.Fatalf("control-plane leaves = %v, %v", issued, err)
 	}
 	var verifier *Role

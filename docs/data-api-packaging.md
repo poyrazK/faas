@@ -98,10 +98,10 @@ With a trusted CLI already installed, use the verified SDK installer from any
 project containing a client package.json:
 
 ```sh
-gregale data-api install --bundle /approved/data-api-bundle.json \
+gregale data-api advanced install --bundle /approved/data-api-bundle.json \
   --directory /path/to/project --client-directory web
 # On a fresh checkout:
-gregale data-api install --restore --directory /path/to/project \
+gregale data-api advanced install --restore --directory /path/to/project \
   --client-directory web --from /approved
 ```
 

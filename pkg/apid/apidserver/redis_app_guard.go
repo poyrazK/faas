@@ -29,6 +29,14 @@ var managedCacheAppRoutes = map[string]bool{
 	// Purging a deleted cache frees its name; the name-taken refusal of
 	// redis create sends the customer here.
 	"POST /v1/deleted-apps/{id}/purge": true,
+	// Alert rules on a cache's usage samples (ADR-20261116192126
+	// amendment 2) are set on the cache's app; they never change it.
+	"POST /v1/apps/{slug}/alerts":                      true,
+	"PATCH /v1/apps/{slug}/alerts/{id}":                true,
+	"DELETE /v1/apps/{slug}/alerts/{id}":               true,
+	"POST /v1/apps/{slug}/alerts/{id}/rotate-secret":   true,
+	"POST /v1/apps/{slug}/alert-presets/{name}/enable": true,
+	"POST /v1/apps/{slug}/alert-presets/{name}/test":   true,
 }
 
 // refuseManagedCacheAppChange refuses a mutating /v1 app route that
@@ -83,6 +91,26 @@ func readOnlyMethod(method string) bool {
 
 // errManagedCacheAppRoute names the gregale redis command that does what
 // the refused app route was asked to.
+// managedCacheAlertProblem keeps alert rules and caches matched
+// (ADR-20261116192126 amendment 2): a cache takes only the cache metrics,
+// which are notification-only, so no rule can roll back, demote or promote
+// a cache's deployment; and a cache metric on any other app would observe
+// nothing forever. The guard lets the alert routes through for this check.
+func (s *server) managedCacheAlertProblem(ctx context.Context, appID, slug, metric string) *api.Problem {
+	isCache := s.isManagedCacheApp(ctx, appID)
+	cacheMetric := api.IsCacheAlertMetric(metric)
+	switch {
+	case isCache && !cacheMetric:
+		return api.NewProblem(http.StatusConflict, "managed_cache_app", "Redis-compatible cache",
+			fmt.Sprintf("%s is a Redis-compatible cache; it takes only the %s, %s and %s alert metrics", slug,
+				api.AlertMetricCacheMemoryUsedPct, api.AlertMetricCacheEvictedKeys, api.AlertMetricCacheResets)).
+			WithHint(fmt.Sprintf("Use --metric %s, or gregale alert preset enable cache_memory_high --app %s.", api.AlertMetricCacheMemoryUsedPct, slug))
+	case cacheMetric && !isCache:
+		return api.ErrAlertRuleInvalid(metric + " alerts are for Redis-compatible caches; set the rule on the cache's name")
+	}
+	return nil
+}
+
 func errManagedCacheAppRoute(name, pattern string) *api.Problem {
 	hint := fmt.Sprintf("Manage it with gregale redis: resize, update, restart, bind, unbind or delete %s.", name)
 	switch {
@@ -93,6 +121,6 @@ func errManagedCacheAppRoute(name, pattern string) *api.Problem {
 	case strings.Contains(pattern, "/deploy") || strings.Contains(pattern, "/release") || strings.Contains(pattern, "/rollback"):
 		hint = fmt.Sprintf("The cache's image and command are managed. Run gregale redis update %s to move it to the current Valkey release, or gregale redis resize %s to change its size; both keep its data.", name, name)
 	}
-	return api.NewProblem(http.StatusConflict, "managed_cache_app", "Managed Redis cache",
-		fmt.Sprintf("%s is a managed Redis cache; app commands cannot change it", name)).WithHint(hint)
+	return api.NewProblem(http.StatusConflict, "managed_cache_app", "Redis-compatible cache",
+		fmt.Sprintf("%s is a Redis-compatible cache; app commands cannot change it", name)).WithHint(hint)
 }

@@ -627,6 +627,7 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 	if !api.ValidContentOutcome(contentOutcome) {
 		contentOutcome = ""
 	}
+	executionPath, executionWakeID, wakeWaitMS := requestExecutionEvidence(req)
 	return out, &state.RequestTelemetryInsert{EventID: eventID, Params: sqlc.InsertRequestTelemetryParams{
 		AccountID:                   state.NewPgtypeUUID(accountID),
 		AppID:                       state.NewPgtypeUUID(appID),
@@ -643,6 +644,9 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		ReferrerHost:                referrerHost,
 		Country:                     country,
 		WakeID:                      pgtype.Text{String: req.GetWakeId(), Valid: req.GetWakeId() != ""},
+		ExecutionPath:               executionPath,
+		ExecutionWakeID:             executionWakeID,
+		WakeWaitMs:                  wakeWaitMS,
 		InstanceID:                  pgtype.Text{String: req.GetInstanceId(), Valid: req.GetInstanceId() != ""},
 		TraceInferred:               req.GetTraceInferred() && req.GetTraceId() != "", // ADR-1138: only meaningful on a trace id
 		PlatformRefusal:             req.GetPlatformRefusal() && req.GetHttpStatus() >= 500,
@@ -666,6 +670,22 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		DeploymentCreatedAt:         req.GetDeploymentCreatedAt(),
 		ImageDigest:                 req.GetImageDigest(),
 	}}
+}
+
+// Unrecognized evidence from a gateway must not invalidate the request row.
+func requestExecutionEvidence(req *apidpb.IncrementRequestTelemetryRequest) (string, string, int32) {
+	path := req.GetExecutionPath()
+	switch path {
+	case "warm":
+		return path, "", 0
+	case "fresh_boot", "snapshot_restore":
+		id, err := uuid.Parse(req.GetExecutionWakeId())
+		wait := req.GetWakeWaitMs()
+		if err == nil && id != uuid.Nil && wait >= 0 && wait <= 86_400_000 {
+			return path, id.String(), wait
+		}
+	}
+	return "", "", 0
 }
 
 // finishInsert sets the outcome of a row the plan keeps from its insert.

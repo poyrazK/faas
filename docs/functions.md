@@ -92,7 +92,7 @@ functions:
     root: functions/payments
     webhooks:
       - name: stripe
-        provider: stripe          # stripe or generic
+        provider: stripe          # stripe, generic, standard_webhooks, github or shopify
         signing_secret_env: STRIPE_WEBHOOK_SECRET
         delivery_path: /
   - name: digest

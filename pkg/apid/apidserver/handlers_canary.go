@@ -56,6 +56,15 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, problem)
 		return
 	}
+	if recovery := req.CacheRecovery; recovery != nil {
+		id, err := uuid.Parse(recovery.HoldID)
+		if requireWorkerLease || err != nil || id == uuid.Nil ||
+			(recovery.Action != api.CanaryCacheRecoveryRetry && recovery.Action != api.CanaryCacheRecoveryRefresh) {
+			api.WriteProblem(w, api.ErrValidation("Cache recovery requires a current hold_id and an action of retry or regular_refresh."))
+			return
+		}
+		recovery.HoldID = id.String()
+	}
 	current, next, problem := s.canaryStagesForAdvance(d, req.ExpectedStep)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -106,6 +115,7 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	var healthDecision api.RouteHealthDecision
 	var updated state.Deployment
 	var auditID int64
+	var cacheCutover api.CanaryCachePreparation
 	gateProblem, err := s.withBindingReleaseTraffic(r, acct, app, d, profileIntent, func(ctx context.Context) error {
 		var writeErr error
 		updated, auditID, writeErr = advancer.AdvanceCanary(state.WithRouteGuardRelease(ctx, guards), d.ID, state.CanaryAdvanceParams{
@@ -119,6 +129,9 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 			RouteGateDecision:         &gateDecision,
 			RouteHealthDecision:       &healthDecision,
 			Decision:                  decision,
+			RetryCachePreparation:     !requireWorkerLease,
+			CacheRecovery:             req.CacheRecovery,
+			CacheCutover:              &cacheCutover,
 		})
 		return writeErr
 	})
@@ -132,9 +145,36 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	if !s.writeCanaryAdvanceError(r.Context(), w, err, d.ID, req.ExpectedStep, d.CanaryStep) {
 		return
 	}
+	if req.CacheRecovery != nil {
+		s.releaseMetrics.CanaryCacheRecoveryChoice(cacheCutover.RecoveryAction)
+		deployment := s.deploymentResponse(r.Context(), updated, app)
+		deployment.CanaryCachePreparation = &cacheCutover
+		writeJSON(w, http.StatusAccepted, struct {
+			Deployment api.DeploymentResponse `json:"deployment"`
+		}{Deployment: deployment})
+		return
+	}
 	s.notifyCanaryTraffic(r, app, updated)
+	if cacheCutover.CutoverAt != nil {
+		prepared := cacheCutover.State == "prepared"
+		s.releaseMetrics.CanaryCacheCutover(cacheCutover.CutoverAt.Sub(cacheCutover.RequestedAt), prepared)
+		if passed := cacheCutover.ChecksPassedAt; passed != nil {
+			readyInAdvance := cacheCutover.Prestaged && cacheCutover.ReadyAt != nil && !cacheCutover.ReadyAt.After(*passed)
+			s.releaseMetrics.CanaryCachePostCheckWait(cacheCutover.CutoverAt.Sub(*passed), prepared, readyInAdvance)
+		}
+		if cacheCutover.HeldAt != nil {
+			action := api.CanaryCacheRecoveryRetry
+			if cacheCutover.RecoveryAction == api.CanaryCacheRecoveryRefresh {
+				action = api.CanaryCacheRecoveryRefresh
+			}
+			s.releaseMetrics.CanaryCacheHoldRecovery(cacheCutover.CutoverAt.Sub(*cacheCutover.HeldAt), action)
+		}
+	}
 	response := api.CanaryAdvanceResponse{
 		Deployment: s.deploymentResponse(r.Context(), updated, app), AuditID: int64ToAuditIDString(auditID), RouteGate: &gateDecision, RouteHealth: &healthDecision, ProfileGate: &profileDecision,
+	}
+	if cacheCutover.CutoverAt != nil {
+		response.Deployment.CanaryCachePreparation = &cacheCutover
 	}
 	// An unreleased guard made no decision; the response does not name it.
 	if !guards.Requirements {
@@ -246,10 +286,20 @@ func (s *server) writeCanaryAdvanceError(ctx context.Context, w http.ResponseWri
 	if err == nil {
 		return true
 	}
+	var cacheHeld *state.CanaryCacheHeldError
 	var profileBlocked *state.ProfileGateBlockedError
 	var routeBlocked *state.RouteGateBlockedError
 	var healthBlocked *state.RouteHealthBlockedError
 	switch {
+	case errors.Is(err, state.ErrCanaryCachePreparing):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeCanaryCachePreparing, "Preparing cache for 100% traffic",
+			"The canary stays at its current split while Gregale prepares and checks the saved GET responses."))
+	case errors.Is(err, state.ErrCanaryCacheHoldChanged):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeCanaryCacheHoldChanged, "The cache hold changed",
+			"Refresh the rollout to see the current cache status and available actions."))
+	case errors.As(err, &cacheHeld):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeCanaryCacheHeld, "Canary held for cache preparation", cacheHeld.Detail).
+			WithHint("Open the rollout to retry cache preparation or choose regular refresh for this release."))
 	case state.IsMCPReadinessRequired(err):
 		api.WriteProblem(w, api.NewProblem(409, api.CodeMCPReadinessRequired, "MCP readiness required", "Refresh deployment readiness before increasing traffic."))
 	case errors.As(err, &profileBlocked):

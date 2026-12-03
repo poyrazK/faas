@@ -142,6 +142,22 @@ func (q *Queries) GetChangeHookReport(ctx context.Context, db DBTX, appID string
 	return i, err
 }
 
+const getEmbeddingReport = `-- name: GetEmbeddingReport :one
+SELECT reported_at, report FROM data_api_embedding_reports WHERE app_id=$1::text::uuid
+`
+
+type GetEmbeddingReportRow struct {
+	ReportedAt pgtype.Timestamptz
+	Report     []byte
+}
+
+func (q *Queries) GetEmbeddingReport(ctx context.Context, db DBTX, appID string) (GetEmbeddingReportRow, error) {
+	row := db.QueryRow(ctx, getEmbeddingReport, appID)
+	var i GetEmbeddingReportRow
+	err := row.Scan(&i.ReportedAt, &i.Report)
+	return i, err
+}
+
 const listUsageHours = `-- name: ListUsageHours :many
 SELECT hour,user_requests,anonymous_requests,server_requests,rejected_requests,error_requests,capped_requests,rows_returned,response_bytes
  FROM data_api_usage_hourly
@@ -320,6 +336,35 @@ func (q *Queries) UpsertChangeHookReport(ctx context.Context, db DBTX, arg Upser
 		arg.LastFailureCode,
 		arg.Publishing,
 		arg.LastDroppedAt,
+		arg.AppID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const upsertEmbeddingReport = `-- name: UpsertEmbeddingReport :execrows
+INSERT INTO data_api_embedding_reports (app_id, reported_at, report)
+SELECT a.id, $1::timestamptz, $2::jsonb
+  FROM apps a
+ WHERE a.id=$3::text::uuid AND a.account_id=$4::text::uuid AND a.deleted_at IS NULL
+ON CONFLICT (app_id) DO UPDATE SET reported_at=EXCLUDED.reported_at, report=EXCLUDED.report
+`
+
+type UpsertEmbeddingReportParams struct {
+	ReportedAt pgtype.Timestamptz
+	Report     []byte
+	AppID      string
+	AccountID  string
+}
+
+// Zero rows: the token's app no longer belongs to its account or was deleted.
+func (q *Queries) UpsertEmbeddingReport(ctx context.Context, db DBTX, arg UpsertEmbeddingReportParams) (int64, error) {
+	result, err := db.Exec(ctx, upsertEmbeddingReport,
+		arg.ReportedAt,
+		arg.Report,
 		arg.AppID,
 		arg.AccountID,
 	)

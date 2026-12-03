@@ -65,3 +65,54 @@ func RefreshSandboxKeys(ctx context.Context, c *AuthClientImpl, v *sandboxtoken.
 		}
 	}
 }
+
+// sandboxResumeTimeout bounds one ResumeSandboxForCall; a waiting call asks
+// again.
+const sandboxResumeTimeout = 5 * time.Second
+
+// ResumeSandboxForCall asks apid to resume the session a data-plane call's
+// token names (ADR-20261122132055 §1). It answers the session's state and,
+// once it runs on a VM, a fresh token. Errors keep apid's gRPC status.
+func (c *AuthClientImpl) ResumeSandboxForCall(ctx context.Context, token string) (state, fresh string, err error) {
+	if c == nil || c.cli == nil {
+		return "", "", errors.New("apidgrpc: no apid auth client for sandbox resumes")
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxResumeTimeout)
+	defer cancel()
+	resp, err := c.cli.ResumeSandboxForCall(ctx, &apidpb.ResumeSandboxForCallRequest{Token: token})
+	if err != nil {
+		return "", "", fmt.Errorf("apidgrpc: ResumeSandboxForCall: %w", err)
+	}
+	return resp.GetState(), resp.GetToken(), nil
+}
+
+// ResumeSandboxForPreview asks apid to resume the session a private preview
+// request's token names. It answers the session's state and, once it runs,
+// its placement. Errors keep apid's gRPC status.
+func (c *AuthClientImpl) ResumeSandboxForPreview(ctx context.Context, previewToken string) (state, nodeID, instanceID string, err error) {
+	if c == nil || c.cli == nil {
+		return "", "", "", errors.New("apidgrpc: no apid auth client for sandbox resumes")
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxResumeTimeout)
+	defer cancel()
+	resp, err := c.cli.ResumeSandboxForPreview(ctx, &apidpb.ResumeSandboxForPreviewRequest{PreviewToken: previewToken})
+	if err != nil {
+		return "", "", "", fmt.Errorf("apidgrpc: ResumeSandboxForPreview: %w", err)
+	}
+	return resp.GetState(), resp.GetNodeId(), resp.GetInstanceId(), nil
+}
+
+// ResumeSandboxForFileLink asks apid where a file link's session runs,
+// resuming a paused one. Errors keep apid's gRPC status.
+func (c *AuthClientImpl) ResumeSandboxForFileLink(ctx context.Context, fileToken string) (state, nodeID, instanceID string, err error) {
+	if c == nil || c.cli == nil {
+		return "", "", "", errors.New("apidgrpc: no apid auth client for sandbox resumes")
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxResumeTimeout)
+	defer cancel()
+	resp, err := c.cli.ResumeSandboxForFileLink(ctx, &apidpb.ResumeSandboxForFileLinkRequest{FileToken: fileToken})
+	if err != nil {
+		return "", "", "", fmt.Errorf("apidgrpc: ResumeSandboxForFileLink: %w", err)
+	}
+	return resp.GetState(), resp.GetNodeId(), resp.GetInstanceId(), nil
+}

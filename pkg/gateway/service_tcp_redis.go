@@ -17,7 +17,9 @@ func (p *ServiceTCPProxy) serveRedis(ctx context.Context, conn net.Conn, caller 
 		lastReason string
 		attached   bool
 	)
-	session := newRedisSession(conn, func(ctx context.Context, leg net.Conn) (bool, error) {
+	var session *redisSession
+	session = newRedisSession(conn, func(ctx context.Context, leg net.Conn) (bool, error) {
+		ctx = context.WithValue(ctx, serviceEndpointObserverKey{}, session.setEndpoint)
 		outcome, reason, woke, err := p.forward(ctx, leg, caller, target, deploymentID, port)
 		mu.Lock()
 		if reason != "" {
@@ -34,6 +36,7 @@ func (p *ServiceTCPProxy) serveRedis(ctx context.Context, conn net.Conn, caller 
 		}
 		return woke, err
 	})
+	session.stats, session.statsAppID = p.cfg.RedisStats, target.AppID
 	woke, err := session.run(ctx)
 	mu.Lock()
 	defer mu.Unlock()

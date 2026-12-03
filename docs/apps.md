@@ -101,13 +101,35 @@ gregale app scale my-api --plan --env staging --size medium
 The preview reads current app settings and the account plan, then shows the
 changed values, relevant resource limits, plan-gated settings and known
 compatibility issues. `--environment` previews the desired settings of that
-environment. The command changes no settings. Remove `--plan` to apply the same
-flags immediately, or use `--out` to save a reusable plan and `--apply` with
+environment. The command changes no settings. Rerun with just the setting flags
+to apply immediately, or use `--out` to save a reusable plan and `--apply` with
 `--confirm` to apply the reviewed settings without retyping them. The saved plan
 records the app's scale-settings fingerprint or the environment's workload
 revision; applying it is refused if the settings changed since the preview.
 Gregale's API checks permissions and validates the request when applied, so a
 preview does not reserve capacity.
+
+When you raise the replica limit, the scale preview can estimate the extra
+connection demand on managed PostgreSQL databases in that environment.
+
+```bash
+gregale app scale checkout --env staging --plan --max-concurrency 10 --json
+```
+
+For a managed Data API pool, the preview uses cached reports when the serving
+replicas agree on the cap for the exact database binding. JSON includes the
+source, deployment, binding, and pool evidence expiry. When those reports
+are missing, expired, or conflicting, the pool cap remains `unknown`.
+
+`--postgres-pool-max` supplies an explicit assumption from 1 to 1000. Use the
+total connection cap per replica for each database. If the cap differs by database,
+use the [standalone capacity preview](postgres.md#preview-rollout-connection-capacity)
+for each one. The preview multiplies the replica increase by the pool cap. It
+compares that demand with the current database-wide budget and reports
+`within_budget`, `over_budget`, or `unknown`. The estimate of additional
+connections can be available while the database-wide budget is `unknown`.
+The check leaves sleeping databases idle and is advisory. Saved
+plans and their `--out --json` output omit the advisory findings.
 
 When the current or proposed settings keep instances warm, the preview estimates
 their 30-day GB-hour usage before and after the change. This covers only the
@@ -315,6 +337,10 @@ gregale app exec my-api -it              # /bin/sh
 gregale app exec my-api -it -- bash -l
 echo 'select 1;' | gregale app exec my-api -i -- psql "$DATABASE_URL"
 ```
+
+For an app in a project, the command runs on the deployment serving
+production. Add `--environment staging` (or `--env staging`) to run it where
+another environment serves instead.
 
 The VM is never routed, parked or snapshotted and is destroyed when the
 process exits, so the shell cannot affect serving traffic. `-i` streams

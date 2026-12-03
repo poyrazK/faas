@@ -22,7 +22,7 @@ import (
 
 const previewDomain = "preview.example.test"
 
-func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID string, port int, visibility string, max int) (agentstore.SandboxPort, error) {
+func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (agentstore.SandboxPort, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i, err := f.find(accountID, sandboxID)
@@ -35,17 +35,51 @@ func (f *fakeStore) ExposeSandboxPort(_ context.Context, accountID, sandboxID st
 	if f.ports == nil {
 		f.ports = map[string][]agentstore.SandboxPort{}
 	}
-	others := f.ports[sandboxID][:0:0]
+	others, heldTCP := f.ports[sandboxID][:0:0], 0
 	for _, p := range f.ports[sandboxID] {
 		if p.Port != port {
 			others = append(others, p)
+		} else if !releaseTCP {
+			heldTCP = p.TCPPublicPort
 		}
 	}
 	if len(others) >= max {
 		return agentstore.SandboxPort{}, &agentstore.LimitError{Limit: "SandboxExposedPortsMax", Max: max, Observed: len(others)}
 	}
-	p := agentstore.SandboxPort{Port: port, Visibility: visibility, CreatedAt: f.now()}
+	p := agentstore.SandboxPort{Port: port, Visibility: visibility, CreatedAt: f.now(), TCPPublicPort: heldTCP}
 	f.ports[sandboxID] = append(others, p)
+	return p, nil
+}
+
+func (f *fakeStore) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (agentstore.SandboxPort, error) {
+	f.mu.Lock()
+	held, kept := 0, 0
+	for id, ports := range f.ports {
+		for _, p := range ports {
+			switch {
+			case id == sandboxID && p.Port == port:
+				kept = p.TCPPublicPort
+			case p.TCPPublicPort != 0:
+				held++
+			}
+		}
+	}
+	f.mu.Unlock()
+	if kept == 0 && held >= tcpMax {
+		return agentstore.SandboxPort{}, &agentstore.LimitError{Limit: "SandboxTCPPublicPortsMax", Max: tcpMax, Observed: held}
+	}
+	p, err := f.ExposeSandboxPort(ctx, accountID, sandboxID, port, visibility, max, false)
+	if err != nil {
+		return p, err
+	}
+	if kept == 0 {
+		kept = agentstore.SandboxTCPPublicPortMin + held
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ports := f.ports[sandboxID]
+	ports[len(ports)-1].TCPPublicPort = kept
+	p.TCPPublicPort = kept
 	return p, nil
 }
 
@@ -213,5 +247,59 @@ func TestCreateExposesPorts(t *testing.T) {
 	var list api.SandboxPortList
 	if code := f.call(t, f.h.ListPorts, pro(), http.MethodGet, "/v1/sandboxes/"+sb.ID+"/ports", "", sb.ID, &list); code != http.StatusOK || len(list.Items) != 2 {
 		t.Fatalf("ports = %d %+v", code, list)
+	}
+}
+
+// adr: 20261027090013 item 17 — tcp: true gives an exposed port a public TCP
+// port at <TCP host>:<port>, whatever its preview's visibility, within the
+// plan's SandboxTCPPublicPortsMax; exposing it again without tcp gives it
+// up; without a TCP host it is sandbox_unsupported, and create refuses it.
+func TestPortsPublicTCP(t *testing.T) {
+	f := newFixture(t)
+	f.h.PreviewDomain = previewDomain
+	hobby := state.Account{ID: account, Plan: api.PlanHobby}
+	sb, _ := f.create(t, pro(), `{"preset":"codex"}`)
+	if code, prob := f.port(t, f.h.ExposePort, hobby, http.MethodPost, sb.ID, "", `{"port":5432,"tcp":true}`, nil); code != http.StatusUnprocessableEntity ||
+		prob.Code != api.CodeSandboxUnsupported {
+		t.Fatalf("no TCP host = %d %+v", code, prob)
+	}
+	f.h.TCPHost = "tcp.example.test"
+	var p api.SandboxPort
+	if code, prob := f.port(t, f.h.ExposePort, hobby, http.MethodPost, sb.ID, "", `{"port":5432,"tcp":true}`, &p); code != http.StatusCreated {
+		t.Fatalf("expose = %d %+v", code, prob)
+	}
+	if p.Visibility != api.SandboxPortPrivate || p.TCPPublicPort < agentstore.SandboxTCPPublicPortMin || p.PreviewToken == "" ||
+		p.TCPAddress != "tcp.example.test:"+strconv.Itoa(p.TCPPublicPort) {
+		t.Fatalf("port %+v", p)
+	}
+	if code, _ := f.port(t, f.h.ExposePort, hobby, http.MethodPost, sb.ID, "", `{"port":6379,"tcp":true}`, nil); code != http.StatusCreated {
+		t.Fatalf("second = %d", code)
+	}
+	// Hobby's two are held, but exposing a held one again keeps it.
+	if code, prob := f.port(t, f.h.ExposePort, hobby, http.MethodPost, sb.ID, "", `{"port":5432,"tcp":true}`, nil); code != http.StatusCreated {
+		t.Fatalf("again = %d %+v", code, prob)
+	}
+	if code, prob := f.port(t, f.h.ExposePort, hobby, http.MethodPost, sb.ID, "", `{"port":7000,"tcp":true}`, nil); code != http.StatusForbidden ||
+		prob.Code != api.CodeAgentLimit {
+		t.Fatalf("past the plan = %d %+v", code, prob)
+	}
+	// Exposed again with tcp left out (as the SDKs' expose helpers do), the
+	// port keeps its TCP address; tcp: false gives it up.
+	if code, _ := f.port(t, f.h.ExposePort, hobby, http.MethodPost, sb.ID, "", `{"port":6379,"visibility":"private"}`, &p); code != http.StatusCreated ||
+		p.TCPPublicPort == 0 || p.TCPAddress == "" {
+		t.Fatalf("tcp left out = %d %+v; want the TCP port kept", code, p)
+	}
+	if code, _ := f.port(t, f.h.ExposePort, hobby, http.MethodPost, sb.ID, "", `{"port":6379,"tcp":false}`, &p); code != http.StatusCreated || p.TCPPublicPort != 0 || p.TCPAddress != "" {
+		t.Fatalf("tcp false = %d %+v", code, p)
+	}
+	free := state.Account{ID: account, Plan: api.PlanFree}
+	if code, prob := f.port(t, f.h.ExposePort, free, http.MethodPost, sb.ID, "", `{"port":5432,"tcp":true}`, nil); code != http.StatusForbidden ||
+		prob.Code != api.CodeAgentLimit {
+		t.Fatalf("Free = %d %+v", code, prob)
+	}
+	var prob api.Problem
+	if code := f.call(t, f.h.Create, hobby, http.MethodPost, "/v1/sandboxes", `{"preset":"codex","ports":[{"port":3000,"tcp":true}]}`, "", &prob); code != http.StatusUnprocessableEntity ||
+		prob.Code != api.CodeSandboxUnsupported {
+		t.Fatalf("tcp at create = %d %+v", code, prob)
 	}
 }

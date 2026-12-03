@@ -105,6 +105,17 @@ func (s *server) debugTelemetryListHandler(w http.ResponseWriter, r *http.Reques
 	now := time.Now().UTC()
 	windowStart := now.Add(-sinceDur)
 	windowEnd := now
+	exactFrom, exactUntil, exactClamped, err := debugTelemetryExactWindow(r.URL.Query(), now, cap)
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	exact := !exactFrom.IsZero()
+	if exact {
+		windowStart, windowEnd = exactFrom, exactUntil
+		sinceDur = windowEnd.Sub(windowStart)
+		retentionClamped = exactClamped
+	}
 	if decodedCursor.Version != 0 {
 		// A cursor pins both bounds. A window wholly past the plan's
 		// retention horizon has expired; one that reaches past it (a
@@ -118,6 +129,10 @@ func (s *server) debugTelemetryListHandler(w http.ResponseWriter, r *http.Reques
 		}
 		if sinceRaw != "" && sinceDur != decodedCursor.WindowEnd.Sub(decodedCursor.WindowStart) {
 			api.WriteProblem(w, api.ErrValidation("cursor does not match since; restart the request list"))
+			return
+		}
+		if exact && (!windowStart.Equal(start) || !windowEnd.Equal(end)) {
+			api.WriteProblem(w, api.ErrValidation("cursor does not match from and until; restart the request list"))
 			return
 		}
 		sinceDur = decodedCursor.WindowEnd.Sub(decodedCursor.WindowStart)
@@ -134,6 +149,8 @@ func (s *server) debugTelemetryListHandler(w http.ResponseWriter, r *http.Reques
 		Route:             route,
 		DeploymentID:      filters.DeploymentID,
 		StatusFilter:      int32(filters.Status),
+		MinStatus:         int32(filters.MinStatus),
+		Method:            filters.Method,
 		ColdBootFilter:    filters.sqlColdBootFilter(),
 		ConsumerID:        filters.sqlConsumerID(),
 		ConsumerAnonymous: filters.sqlConsumerAnonymous(),

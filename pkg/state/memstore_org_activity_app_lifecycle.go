@@ -86,6 +86,7 @@ func (m *MemStore) scheduleAppDeletion(ctx context.Context, id string, graceUnti
 		return App{}, 0, err
 	}
 	m.apps[id] = a
+	m.dropAppSecretGroupLinksLocked(id)
 	m.cancelAppInvocationsLocked(id, now)
 	if !wasDeleted {
 		for _, memory := range sources {

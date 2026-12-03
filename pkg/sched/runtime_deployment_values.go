@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apisupabase"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -36,7 +37,13 @@ func (e *Engine) loadRuntimeDeploymentValues(ctx context.Context, app state.App,
 }
 
 func (e *Engine) loadRuntimeDeploymentValuesForTask(ctx context.Context, app state.App, dep state.Deployment, release bool) (runtimeDeploymentValues, error) {
-	return buildRuntimeDeploymentValues(app, dep, e.readRuntimeDeploymentInputs(ctx, app.AccountID, dep), release)
+	reads := e.readRuntimeDeploymentInputs(ctx, app.AccountID, dep)
+	if reads.snapshotErr == nil {
+		if err := apisupabase.CheckBinding(ctx, e.store, app, reads.snapshot); err != nil {
+			return runtimeDeploymentValues{}, err
+		}
+	}
+	return buildRuntimeDeploymentValues(app, dep, reads, release)
 }
 
 // buildRuntimeDeploymentValues checks and assembles the values from their

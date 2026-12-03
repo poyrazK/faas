@@ -53,6 +53,24 @@ func TestEdgeRulesRecipeCommand(t *testing.T) {
 		t.Fatalf("enforced request = %s", (*f.SawBody()))
 	}
 
+	// adr: 20261020105000 — amendment 2: the WAF recipe is enforced in
+	// observe mode, and the output says so instead of offering to enforce a
+	// log-mode rule.
+	var wafOut strings.Builder
+	(*main.OsStdout) = &wafOut
+	f = main.AuthedFakeAPI(t, `{"id":"r3","kind":"waf"}`, http.StatusCreated)
+	if code := main.CmdEdgeRules([]string{"recipe", "inspect-attacks", "--app", "demo"}); code != 0 {
+		t.Fatalf("waf recipe exit = %d", code)
+	}
+	(*main.OsStdout) = io.Discard
+	if err := json.Unmarshal((*f.SawBody()), &req); err != nil || req.Mode != api.EdgeRuleModeEnforce || req.Kind != "waf" {
+		t.Fatalf("waf request = %s", (*f.SawBody()))
+	}
+	if got := wafOut.String(); !strings.Contains(got, "in observe mode") || strings.Contains(got, "log mode") || strings.Contains(got, "--mode enforce") ||
+		!strings.Contains(got, "gregale edge rule waf review --app demo") {
+		t.Fatalf("waf recipe output:\n%s", got)
+	}
+
 	for name, args := range map[string][]string{
 		"unknown recipe":    {"recipe", "nope", "--app", "demo", "--host", "h.example"},
 		"missing recipe":    {"recipe", "--app", "demo"},

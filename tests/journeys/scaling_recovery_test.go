@@ -20,7 +20,7 @@ func TestRecoverableScaling(t *testing.T) {
 	t.Parallel()
 	slug, base := tg.deployProbe(t, "scale-recovery")
 	var before api.AppScalingSnapshot
-	if err := json.Unmarshal(tg.ok(t, time.Minute, "app", "scaling", slug).stdout, &before); err != nil {
+	if err := json.Unmarshal(tg.ok(t, time.Minute, "app", "scaling", slug, "--json").stdout, &before); err != nil {
 		t.Fatal(err)
 	}
 	requestID := uuid.NewString()
@@ -48,7 +48,7 @@ func TestRecoverableScaling(t *testing.T) {
 		t.Fatalf("stale write not refused: %s %s", out.stdout, out.stderr)
 	}
 	var current api.AppScalingSnapshot
-	if err := json.Unmarshal(tg.ok(t, time.Minute, "app", "scaling", slug).stdout, &current); err != nil {
+	if err := json.Unmarshal(tg.ok(t, time.Minute, "app", "scaling", slug, "--json").stdout, &current); err != nil {
 		t.Fatal(err)
 	}
 	if current.Revision <= first.Revision || current.Settings != before.Settings {

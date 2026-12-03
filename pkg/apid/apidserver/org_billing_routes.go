@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/orgbilling"
+	"github.com/onebox-faas/faas/pkg/apid/orgseats"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/billing"
@@ -59,6 +60,26 @@ func (s *server) changeOrgPlan(w http.ResponseWriter, r *http.Request, target st
 		return
 	}
 	s.changePlan(w, r, fresh)
+}
+
+// refuseOrgPlanThatDoesNotFit answers 409 and reports true when acct is an
+// organization's billing subject and its members or pending invitations
+// would not fit plan (ADR-20261128120000): a downgrade must not leave a
+// team over its seats.
+func (s *server) refuseOrgPlanThatDoesNotFit(w http.ResponseWriter, r *http.Request, acct state.Account, plan api.Plan) bool {
+	if acct.ResourceOrgID == "" {
+		return false
+	}
+	org, err := s.store.OrgByID(r.Context(), acct.ResourceOrgID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read the organization; try again"))
+		return true
+	}
+	if problem := orgseats.DowngradeProblem(r.Context(), s.store, org, plan); problem != nil {
+		api.WriteProblem(w, problem)
+		return true
+	}
+	return false
 }
 
 // putOrgBillingEmail moves the organization's billing email, and its billing

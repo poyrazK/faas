@@ -52,13 +52,14 @@ const (
 // ReleaseTimeline is GET /v1/deployments/{id}/timeline: one release's phase
 // and what happened to it, oldest event first (ADR-20261022120744).
 type ReleaseTimeline struct {
-	DeploymentID string `json:"deployment_id"`
-	App          string `json:"app"`
-	Revision     int    `json:"revision,omitempty"`
-	Scope        string `json:"scope,omitempty"`
-	Status       string `json:"status"`
-	Phase        string `json:"phase"`
-	Summary      string `json:"summary"`
+	CanaryCachePreparation *CanaryCachePreparation `json:"canary_cache_preparation,omitempty"`
+	DeploymentID           string                  `json:"deployment_id"`
+	App                    string                  `json:"app"`
+	Revision               int                     `json:"revision,omitempty"`
+	Scope                  string                  `json:"scope,omitempty"`
+	Status                 string                  `json:"status"`
+	Phase                  string                  `json:"phase"`
+	Summary                string                  `json:"summary"`
 	// TrafficPercent is the release's share of traffic now; CanaryStep is
 	// zero-based, as on the deployment.
 	TrafficPercent   int    `json:"traffic_percent"`

@@ -87,12 +87,15 @@ const (
 	// OrgActionCreateApp gates provisioning an app in the active org.
 	// Owners, admins, and developers may create; viewer and billing roles
 	// cannot provision infrastructure.
-	OrgActionCreateApp                         OrgAction = "org.create_app"
-	OrgActionReadApp                           OrgAction = "org.read_app"
-	OrgActionConfigureApp                      OrgAction = "org.configure_app"
-	OrgActionDeployApp                         OrgAction = "org.deploy_app"
-	OrgActionReadAppLogs                       OrgAction = "org.read_app_logs"
-	OrgActionManageAppSecrets                  OrgAction = "org.manage_app_secrets"
+	OrgActionCreateApp        OrgAction = "org.create_app"
+	OrgActionReadApp          OrgAction = "org.read_app"
+	OrgActionConfigureApp     OrgAction = "org.configure_app"
+	OrgActionDeployApp        OrgAction = "org.deploy_app"
+	OrgActionReadAppLogs      OrgAction = "org.read_app_logs"
+	OrgActionManageAppSecrets OrgAction = "org.manage_app_secrets"
+	// OrgActionReadAppSecretValues returns a non-production scope's sealed
+	// values in plaintext for `gregale env exec` (ADR-20261128195037 §3).
+	OrgActionReadAppSecretValues               OrgAction = "org.read_app_secret_values"
 	OrgActionManageAppSecurity                 OrgAction = "org.manage_app_security"
 	OrgActionDeleteApp                         OrgAction = "org.delete_app"
 	OrgActionApproveAppRelease                 OrgAction = "org.approve_app_release"
@@ -114,6 +117,7 @@ const (
 	OrgActionDeployProject                     OrgAction = "org.deploy_project"
 	OrgActionManageProjectSecurity             OrgAction = "org.manage_project_security"
 	OrgActionManageProjectSecrets              OrgAction = "org.manage_project_secrets" // ADR-1139
+	OrgActionManageSecretGroups                OrgAction = "org.manage_secret_groups"   // ADR-20261130214124
 	OrgActionApproveProjectEnvironment         OrgAction = "org.approve_project_environment"
 	OrgActionDeleteProject                     OrgAction = "org.delete_project"
 	OrgActionViewApplicationStandards          OrgAction = "org.view_application_standards"
@@ -157,6 +161,7 @@ var AllOrgActions = []OrgAction{
 	OrgActionDeployApp,
 	OrgActionReadAppLogs,
 	OrgActionManageAppSecrets,
+	OrgActionReadAppSecretValues,
 	OrgActionManageAppSecurity,
 	OrgActionDeleteApp,
 	OrgActionApproveAppRelease,
@@ -175,6 +180,7 @@ var AllOrgActions = []OrgAction{
 	OrgActionDeployProject,
 	OrgActionManageProjectSecurity,
 	OrgActionManageProjectSecrets,
+	OrgActionManageSecretGroups,
 	OrgActionApproveProjectEnvironment,
 	OrgActionDeleteProject,
 	OrgActionViewApplicationStandards,

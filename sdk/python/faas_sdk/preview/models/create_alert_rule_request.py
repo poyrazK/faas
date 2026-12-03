@@ -105,8 +105,8 @@ class CreateAlertRuleRequest:
     """job_failures rules only. Count only the failed runs of the account's job with this name; omitted counts
     every job. The job must exist."""
     cron_id: UUID | Unset = UNSET
-    """failed_invocations rules with failure_source cron only. Count only this cron's failed invocations; omitted
-    counts every cron of the app. The cron must belong to the app."""
+    """cron_missed_runs rules and failed_invocations rules with failure_source cron only. Watch only this cron;
+    omitted watches every cron of the app. The cron must belong to the app."""
     slo_id: UUID | Unset = UNSET
     """Required for slo_budget_burn (multi-window burn rate; 14.4 is the paging threshold) and
     slo_budget_remaining_pct (percent of the error budget left); names one of this app's SLOs. The rule window_spec

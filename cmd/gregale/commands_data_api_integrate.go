@@ -27,15 +27,16 @@ func cmdDataAPIIntegrate(args []string) int {
 	directory := fs.String("directory", ".", "existing TypeScript project directory")
 	client := fs.String("client-directory", ".", "npm client directory relative to the project")
 	bundle := fs.String("bundle", "", "approved local data-api-bundle.json")
-	version := fs.String("sdk-version", "", "exact public @gregale/data version (alternative to --bundle)")
+	version := fs.String("sdk-version", "", "exact public @gregale/data version (default "+dataAPISDKVersion+")")
 	numericMode := fs.String("numeric-mode", "number", "numeric decoding for the generated client and types (number or exact)")
 	dryRun := fs.Bool("dry-run", false, "preview files and installation without writing or starting services")
 	resume := fs.Bool("resume", false, "continue an existing integration without rewriting its setup")
 	if parseInterspersed(fs, args) != nil {
 		return 1
 	}
+	defaultDataAPISDKVersion(*bundle, version)
 	if fs.NArg() != 0 || *directory == "" || (*bundle == "") == (*version == "") || (*version != "" && !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`).MatchString(*version)) {
-		PrintUsage(os.Stderr, "usage: gregale data-api integrate [--directory DIR] [--client-directory DIR] (--bundle MANIFEST | --sdk-version VERSION) [--numeric-mode number|exact] [--resume] [--dry-run]", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api integrate [--directory DIR] [--client-directory DIR] [--sdk-version VERSION | --bundle MANIFEST] [--numeric-mode number|exact] [--resume] [--dry-run]", "data-api")
 		return 1
 	}
 	build := integration.BuildWithNumericMode

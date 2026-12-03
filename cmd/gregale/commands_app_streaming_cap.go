@@ -62,6 +62,12 @@ const subStreamingCap = "streaming-cap"
 func cmdAppsStreamingCap(slug string, args []string) int {
 	_ = args // reserved for a future CLI route-shape form
 	if slug == "" {
+		// Prod hunt r84: a linked checkout names the app.
+		if linked, err := resolveAppFlagOrContext(""); err == nil {
+			slug = linked
+		}
+	}
+	if slug == "" {
 		PrintUsage(os.Stderr, "usage: gregale app streaming-cap <slug>", "apps")
 		return 1
 	}

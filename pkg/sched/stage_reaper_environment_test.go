@@ -184,6 +184,16 @@ func TestReaperPolicyFailureAndLostLifetimeDoNotAuthorizeScaleIn(t *testing.T) {
 			now := time.Now()
 			rows := []InstanceInfo{{Instance: "stage", AppID: f.app.ID, DeploymentID: f.stage.ID, State: state.StateRunning, Plan: api.PlanPro, Started: now.Add(-time.Hour), LastRequest: now.Add(-time.Hour)}}
 			loop.enrichReaperEnvironmentPolicies(t.Context(), []state.App{f.app}, rows, nil)
+			if reason == "recreated-stage" {
+				// The recreated slug's policy is never adopted: the old
+				// lifetime's deployment is superseded, so its instance drains
+				// instead of running on as policy-unavailable forever (prod
+				// 2026-12-02: instances of deleted environment branches).
+				if !rows[0].DeploymentSuperseded || rows[0].PolicyUnavailable || rows[0].EnvironmentID != "" || rows[0].MinInstances != 0 {
+					t.Fatalf("recreated stage adopted the new lifetime's policy or kept the instance: %+v", rows)
+				}
+				return
+			}
 			if !rows[0].PolicyUnavailable || len(ReapIdle(now, rows, nil, nil)) != 0 || len(ReapAggressive(now, rows, map[string]int{"app": 0}, nil, nil)) != 0 {
 				t.Fatalf("missing policy authorized scale-in: %+v", rows)
 			}

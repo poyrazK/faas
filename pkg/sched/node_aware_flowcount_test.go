@@ -39,6 +39,46 @@ func (f *nodeAwareFlowFallback) Snapshot(_ context.Context, _ string) ([]flowcou
 	return append([]flowcount.FlowSummary(nil), f.flows...), nil
 }
 
+type inboundFlowFallback struct {
+	nodeAwareFlowFallback
+	inbound int64
+}
+
+func (f *inboundFlowFallback) OpenInbound(_ context.Context, _ string) (int64, error) {
+	return f.inbound, nil
+}
+
+// ADR-20261107122928 amendment 10: the inbound split comes from fresh node
+// telemetry, then the local reader; a node that does not report it is
+// "unknown" (an error), never a zero that would let the reaper park.
+func TestNodeAwareFlowCounterOpenInbound(t *testing.T) {
+	now := time.Unix(400, 0)
+	inbound := int64(2)
+	cache := sched.NewNodeTelemetryCache()
+	cache.Replace("node-a", now, now, []sched.NodeTelemetry{
+		{InstanceID: "split", OpenConns: 7, OpenInboundConns: &inbound},
+		{InstanceID: "older-node", OpenConns: 7},
+	})
+	counter := sched.NewNodeAwareFlowCounter(cache, &inboundFlowFallback{inbound: 5})
+	(*counter.Now()) = func() time.Time { return now }
+
+	if got, err := counter.OpenInbound(context.Background(), "split"); err != nil || got != inbound {
+		t.Fatalf("split OpenInbound = (%d, %v), want (%d, nil)", got, err, inbound)
+	}
+	if _, err := counter.OpenInbound(context.Background(), "older-node"); err == nil {
+		t.Fatal("older-node OpenInbound: want an unknown-direction error")
+	}
+	if got, err := counter.OpenInbound(context.Background(), "local"); err != nil || got != 5 {
+		t.Fatalf("local OpenInbound = (%d, %v), want fallback (5, nil)", got, err)
+	}
+
+	plain := sched.NewNodeAwareFlowCounter(cache, &nodeAwareFlowFallback{count: 3})
+	(*plain.Now()) = func() time.Time { return now }
+	if _, err := plain.OpenInbound(context.Background(), "local"); err == nil {
+		t.Fatal("fallback without a split: want an unknown-direction error")
+	}
+}
+
 func TestNodeAwareFlowCounterPrefersFreshRemoteTelemetry(t *testing.T) {
 	cache := sched.NewNodeTelemetryCache()
 	now := time.Unix(300, 0)
@@ -139,6 +179,27 @@ func TestNodeAwareFlowCounterWarmOnlyForMissingRemoteTelemetry(t *testing.T) {
 	}
 	if fallback.warmCalls != 1 {
 		t.Fatalf("complete remote telemetry invoked fallback; calls=%d, want 1", fallback.warmCalls)
+	}
+}
+
+// A row whose node could not read conntrack does not cover its instance:
+// the local reader is warmed for it, and Open uses the local reader.
+func TestNodeAwareFlowCounterUnavailableRowFallsBack(t *testing.T) {
+	cache := sched.NewNodeTelemetryCache()
+	now := time.Unix(600, 0)
+	cache.Replace("node-a", now, now, []sched.NodeTelemetry{{InstanceID: "vm-1", OpenConnsUnavailable: true}})
+	fallback := &nodeAwareFlowFallback{count: 2}
+	counter := sched.NewNodeAwareFlowCounter(cache, fallback)
+	(*counter.Now()) = func() time.Time { return now }
+
+	if err := counter.Warm(context.Background(), []state.Instance{{ID: "vm-1"}}); err != nil {
+		t.Fatalf("Warm: %v", err)
+	}
+	if len(fallback.warmedIDs) != 1 || fallback.warmedIDs[0] != "vm-1" {
+		t.Fatalf("fallback warmed %v, want vm-1", fallback.warmedIDs)
+	}
+	if got, err := counter.Open(context.Background(), "vm-1"); err != nil || got != 2 {
+		t.Fatalf("Open = (%d, %v), want the local reader's (2, nil)", got, err)
 	}
 }
 

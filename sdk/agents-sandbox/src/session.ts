@@ -27,10 +27,88 @@ import {
   type WriteStdinArgs,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
+import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
 
 /** The workspace every Gregale session has. */
 export const WORKSPACE_ROOT = '/workspace';
+
+/**
+ * One browser action (ADR-20261128180713 §3): `kind` and the fields it
+ * takes. `text` is typed and never shown back.
+ */
+export type GregaleBrowserAction = {
+  kind:
+    | 'navigate'
+    | 'click'
+    | 'type'
+    | 'press'
+    | 'scroll'
+    | 'back'
+    | 'snapshot'
+    | 'select'
+    | 'hover'
+    | 'wait'
+    | 'upload'
+    | 'tab_open'
+    | 'tab_switch'
+    | 'tab_close';
+  url?: string;
+  ref?: number;
+  text?: string;
+  submit?: boolean;
+  key?: string;
+  direction?: 'up' | 'down';
+  values?: string[];
+  waitFor?: 'text' | 'ref_gone' | 'url_contains' | 'load' | 'ms';
+  waitMs?: number;
+  paths?: string[];
+  tab?: number;
+  maxChars?: number;
+  screenshot?: boolean;
+};
+
+/** A browser action's end: the page snapshot as `result`, or why it failed. */
+export type GregaleBrowserActionResult = {
+  seq: number;
+  kind: string;
+  exitCode?: number;
+  result?: unknown;
+  output?: string;
+  screenshotUrl?: string;
+};
+
+/** A live view link for a person, valid until `expiresAt`. */
+export type GregaleLiveView = { url: string; mode: 'view' | 'control'; expiresAt: string };
+
+type ActionResultView = {
+  seq: number;
+  kind: string;
+  state: string;
+  exit_code?: number;
+  result?: unknown;
+  output?: string;
+  screenshot_url?: string;
+};
+
+function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
+  return {
+    kind: a.kind,
+    url: a.url,
+    ref: a.ref,
+    text: a.text,
+    submit: a.submit,
+    key: a.key,
+    direction: a.direction,
+    values: a.values,
+    wait_for: a.waitFor,
+    wait_ms: a.waitMs,
+    paths: a.paths,
+    tab: a.tab,
+    max_chars: a.maxChars,
+    screenshot: a.screenshot,
+  };
+}
 
 /** The guest port the sandbox browser serves its DevTools protocol on. */
 export const BROWSER_CDP_PORT = 9222;
@@ -99,6 +177,9 @@ type Process = { handle: string; stdoutOffset: number; stderrOffset: number; sta
 const PAUSED_STATES = new Set(['pausing', 'paused', 'resuming']);
 const LIVE_STATES = new Set(['queued', 'starting', 'ready', 'frozen', ...PAUSED_STATES]);
 const PLACED_STATES = new Set(['ready', 'frozen']);
+// A call's token works in these: a paused session's token names no VM, and
+// the data plane resumes the session on the call (ADR-20261122132055).
+const CALLABLE_STATES = new Set([...PLACED_STATES, ...PAUSED_STATES]);
 const DEFAULT_YIELD_MS = 10_000;
 const POLL_MS = 200;
 const TOKEN_MARGIN_MS = 60_000;
@@ -108,6 +189,45 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A shell word, single-quoted. */
 export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/** A signed link to one workspace file (GregaleSandboxSession.fileLink). */
+export interface GregaleFileLink {
+  /** Absolute URL; it carries the link's token. */
+  url: string;
+  /** The file, relative to /workspace. */
+  path: string;
+  op: 'read' | 'write';
+  /** RFC 3339. */
+  expiresAt: string;
+}
+
+/**
+ * A guest port's public TCP port (GregaleSandboxSession.exposeTcpPort). It is
+ * open to anyone who knows the address, whatever the preview's visibility,
+ * and needs no token. A paused session refuses its connections until it
+ * resumes; a connection never resumes it.
+ */
+export interface GregaleTcpPort {
+  /** The guest port. */
+  port: number;
+  /** Where a client connects: host and publicPort, and both as host:port. */
+  host: string;
+  publicPort: number;
+  address: string;
+}
+
+/** Splits a host:port address; an IPv6 host comes in brackets. */
+export function splitTcpAddress(address: string): { host: string; port: number } {
+  const at = address.lastIndexOf(':');
+  const port = Number(address.slice(at + 1));
+  const host = address.slice(0, at);
+  const bracketed = /^\[([^\]]+)\]$/.exec(host);
+  // An IPv6 host must come in brackets, or its last group reads as the port.
+  if (at <= 0 || !Number.isInteger(port) || port <= 0 || port > 65535 || (!bracketed && host.includes(':'))) {
+    throw new SandboxError(`the API answered a TCP address that is not host:port: ${address}`, 'provider_error', { address });
+  }
+  return { host: bracketed ? bracketed[1]! : host, port };
 }
 
 /** The workspace-relative path of p, or undefined when p is outside it. */
@@ -209,6 +329,11 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   /** Waits until the session runs on a node, or fails if it ended. */
   async waitReady(): Promise<void> {
+    await this.#waitFor(PLACED_STATES);
+  }
+
+  /** Waits until a read mints a token in one of states, or fails if the session ended. */
+  async #waitFor(states: Set<string>): Promise<void> {
     const deadline = Date.now() + (this.#options.readyTimeoutMs ?? 120_000);
     let delay = 250;
     for (;;) {
@@ -219,7 +344,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
           { sandboxId: this.sandboxId, state: view.state },
         );
       }
-      if (PLACED_STATES.has(view.state) && this.#token) return;
+      if (states.has(view.state) && this.#token) return;
       if (Date.now() >= deadline) {
         throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} did not start within ${this.#options.readyTimeoutMs ?? 120_000} ms`, {
           sandboxId: this.sandboxId,
@@ -315,25 +440,46 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} is closed`, { sandboxId: this.sandboxId });
     }
     if (!this.#token || this.#token.expires - TOKEN_MARGIN_MS <= Date.now()) {
-      await this.waitReady();
+      // Not waitReady: a paused session would never get there, while its
+      // fresh token makes the call resume it.
+      await this.#waitFor(CALLABLE_STATES);
     }
     return this.#token!.value;
   }
 
   /**
-   * A data-plane call. A token the data plane no longer takes (expired, or
-   * minted before the session was placed) is re-minted once.
+   * A data-plane call. A fresh token an answer carries (the call resumed the
+   * session, or found it moved; ADR-20261122132055 §1) is kept for the next
+   * calls. A token the data plane no longer takes (expired, or minted before
+   * the session was placed) is re-minted once, unless the refusal itself
+   * carried a fresh one (an upload that met the old VM), which the retry uses.
    */
   async #call(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<Response> {
     const url = `/v1/sandboxes/${this.sandboxId}${path}`;
     try {
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     } catch (err) {
-      const stale = err instanceof GregaleApiError && ((err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready');
+      if (!(err instanceof GregaleApiError)) throw err;
+      const fresh = this.#adoptHeaders(err.headers);
+      const stale = (err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready';
       if (!stale) throw err;
-      this.#token = undefined;
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      if (!fresh) this.#token = undefined;
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     }
+  }
+
+  #adopt(res: Response): Response {
+    this.#adoptHeaders(res.headers);
+    return res;
+  }
+
+  /** Keeps a fresh token from an answer's headers; reports whether there was one. */
+  #adoptHeaders(headers?: Headers): boolean {
+    const value = headers?.get('X-Gregale-Sandbox-Token');
+    const expires = Date.parse(headers?.get('X-Gregale-Sandbox-Token-Expires-At') ?? '');
+    if (!value || Number.isNaN(expires)) return false;
+    this.#token = { value, expires };
+    return true;
   }
 
   async #json<T>(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<T> {
@@ -644,6 +790,76 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     return { snapshotId: res.snapshot_id, bytes: res.bytes, sha256: res.sha256, entries: res.entries, expiresAt: res.expires_at };
   }
 
+  // ---- browser ---------------------------------------------------------
+
+  /**
+   * Runs one action on a browser session's page (ADR-20261128180713 §3) and
+   * waits for its end. The result carries the page snapshot, or why the
+   * action failed in `output`. Refused while a person holds control in the
+   * live view, and on a session whose browser an agent's gregale_browser
+   * drives.
+   */
+  async browserAction(action: GregaleBrowserAction, options: { timeoutMs?: number } = {}): Promise<GregaleBrowserActionResult> {
+    const base = `/v1/sandboxes/${this.sandboxId}/actions`;
+    const accepted = await this.#api.control<{ seq: number }>('POST', base, { json: browserActionBody(action) });
+    const deadline = Date.now() + (options.timeoutMs ?? 120_000);
+    for (;;) {
+      const wait = Math.max(0, Math.min(30, Math.ceil((deadline - Date.now()) / 1000)));
+      const res = await this.#api.control<ActionResultView>('GET', `${base}/${accepted.seq}`, { query: { wait } });
+      if (res.state === 'done') {
+        return {
+          seq: res.seq,
+          kind: res.kind,
+          ...(res.exit_code !== undefined ? { exitCode: res.exit_code } : {}),
+          ...(res.result !== undefined ? { result: res.result } : {}),
+          ...(res.output ? { output: res.output } : {}),
+          ...(res.screenshot_url ? { screenshotUrl: res.screenshot_url } : {}),
+        };
+      }
+      if (Date.now() >= deadline) {
+        throw new SandboxError(`browser action ${accepted.seq} did not end within ${options.timeoutMs ?? 120_000} ms`, 'runtime_error', {
+          seq: accepted.seq,
+        });
+      }
+    }
+  }
+
+  /**
+   * Opens a live view of the session's browser for a person (ADR-20261128180713
+   * §1). With `control` they can take over; agent actions are refused
+   * (`browser_human_control`) while they hold it. The URL carries a short-lived token: hand it to the person, not
+   * to a model.
+   */
+  async openLiveView(options: { control?: boolean } = {}): Promise<GregaleLiveView> {
+    const view = await this.#api.control<{ url: string; mode: 'view' | 'control'; expires_at: string }>(
+      'POST',
+      `/v1/sandboxes/${this.sandboxId}/live`,
+      { json: options.control ? { control: true } : {} },
+    );
+    return { url: view.url, mode: view.mode, expiresAt: view.expires_at };
+  }
+
+  /**
+   * Saves the browser profile this session holds read_write now, rather
+   * than at close or hand-back. The save becomes the profile's current one.
+   */
+  async saveBrowserProfile(): Promise<{ bytes: number; sha256: string }> {
+    return await this.#json<{ bytes: number; sha256: string }>('POST', '/browser-profile:save');
+  }
+
+  /**
+   * This session's browser recording, for a session created with record:
+   * its segments and the replay page (playerUrl, relative to the API base).
+   */
+  async recording(): Promise<GregaleBrowserRecording> {
+    return browserRecording(await this.#api.control<BrowserRecordingView>('GET', `/v1/sandboxes/${this.sandboxId}/recording`));
+  }
+
+  /** The recording's events in order, each action joined to its result. */
+  async recordingTimeline(): Promise<{ events: GregaleRecordingEvent[] }> {
+    return await this.#api.control<{ events: GregaleRecordingEvent[] }>('GET', `/v1/sandboxes/${this.sandboxId}/recording/timeline`);
+  }
+
   // ---- ports -----------------------------------------------------------
 
   /**
@@ -672,6 +888,32 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
+   * Gregale only: a short-lived signed URL that reads (`op: 'read'`, the
+   * default) or writes (`op: 'write'`) one file inside /workspace with no API
+   * key or session token, for a browser, a CI job or an end user
+   * (ADR-20261027090013 item 15). GET a read link; PUT the bytes, or POST
+   * them raw or as a form's file, to a write link. `expiresInS` defaults to
+   * 900 and is at most 86,400. A link stops working when the session ends;
+   * a request on it resumes a paused persistent session. The URL carries
+   * its token, so it is never kept in the session's state.
+   */
+  async fileLink(path: string, options: { op?: 'read' | 'write'; expiresInS?: number } = {}): Promise<GregaleFileLink> {
+    const rel = workspaceRelative(path);
+    if (rel === undefined || rel === '.') {
+      throw new SandboxError(`a file link reaches one file inside ${WORKSPACE_ROOT}; ${path} is not one`, 'workspace_read_not_found', { path });
+    }
+    const view = await this.#api.control<{ path: string; op: 'read' | 'write'; url: string; expires_at: string }>(
+      'POST',
+      `/v1/sandboxes/${this.sandboxId}/file-links`,
+      { json: { path: rel, op: options.op, expires_in_s: options.expiresInS } },
+    );
+    // apid answers an absolute path; it goes under the API base as data calls
+    // do, so a base with a path prefix (a proxy) keeps it.
+    const url = view.url.startsWith('/') ? `${this.#api.apiBase.replace(/\/+$/, '')}${view.url}` : view.url;
+    return { url, path: view.path, op: view.op, expiresAt: view.expires_at };
+  }
+
+  /**
    * Exposes a guest port at its preview URL. A private port's endpoint
    * carries its preview token in `query`; it is not kept in the session's
    * state, so a serialized run never holds it.
@@ -689,6 +931,47 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       ...(view.preview_token ? { query: `gregale_preview_token=${encodeURIComponent(view.preview_token)}`, token: view.preview_token } : {}),
       ...(view.preview_token_expires_at ? { tokenExpiresAt: view.preview_token_expires_at } : {}),
     };
+  }
+
+  /**
+   * Gives a guest port a public TCP port on the edge, for Postgres, Redis, a
+   * language server or SSH, within the plan's SandboxTCPPublicPortsMax. The
+   * port is also exposed at its preview URL, with the session's
+   * portVisibility. Calling it again answers the port the guest port holds.
+   * The public port is given up by releaseTcpPort, or when the session ends.
+   */
+  async exposeTcpPort(port: number): Promise<GregaleTcpPort> {
+    const view = await this.#exposeTcp(port, true, this.#options.portVisibility ?? 'private');
+    if (!view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`, 'exposed_port_unavailable', { port });
+    }
+    const { host, port: publicPort } = splitTcpAddress(view.tcp_address);
+    return { port, host, publicPort, address: view.tcp_address };
+  }
+
+  /**
+   * Gives up a guest port's public TCP port; its preview URL stays, with its
+   * visibility. A port not exposed, or holding no TCP port, is left alone.
+   * The public port may go to another session at once.
+   */
+  async releaseTcpPort(port: number): Promise<void> {
+    let current: SandboxPortView;
+    try {
+      current = await this.#api.control<SandboxPortView>('GET', `/v1/sandboxes/${this.sandboxId}/ports/${port}`);
+    } catch (err) {
+      if (err instanceof GregaleApiError && err.status === 404) return;
+      throw err;
+    }
+    if (!current.tcp_address) return;
+    const view = await this.#exposeTcp(port, false, current.visibility);
+    if (view.tcp_address) {
+      // An apid that ignores tcp keeps the port open to anyone.
+      throw new SandboxError(`this Gregale did not give up sandbox port ${port}'s public TCP port ${view.tcp_address}`, 'provider_error', { port });
+    }
+  }
+
+  #exposeTcp(port: number, tcp: boolean, visibility: 'private' | 'public'): Promise<SandboxPortView> {
+    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, { json: { port, visibility, tcp } });
   }
 }
 

@@ -10,10 +10,12 @@ package sched_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 func TestParseSandboxPrewarm(t *testing.T) {
@@ -125,5 +127,23 @@ func TestSandboxPrewarmOffWithoutSnapshots(t *testing.T) {
 	runner, router, _ := prewarmFixture(t, false, []sched.SandboxPrewarmShape{{RAMMB: 1024, VCPU: 1, Network: api.SandboxNetworkNone}})
 	if n := runner.PrewarmSandboxesOnce(context.Background()); n != 0 || len(router.captures()) != 0 {
 		t.Fatalf("prewarmed %d with warm snapshots off", n)
+	}
+}
+
+// TestSandboxCaptureTimeoutCoversTheDesktopPrewarm: a desktop's warm capture
+// gets a budget past its 120 s prewarm, 30 s cache drop, boot and memory
+// write (ADR-20261124075005 amendment 5); other shapes keep 3 minutes.
+func TestSandboxCaptureTimeoutCoversTheDesktopPrewarm(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want time.Duration
+	}{
+		{storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64"), 6 * time.Minute},
+		{storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"), 3 * time.Minute},
+		{"", 3 * time.Minute},
+	} {
+		if got := sched.SandboxCaptureTimeout(sched.SandboxSpec{BaseKey: tc.base}); got != tc.want {
+			t.Errorf("base %q: capture timeout %s, want %s", tc.base, got, tc.want)
+		}
 	}
 }

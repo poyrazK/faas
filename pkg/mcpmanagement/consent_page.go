@@ -50,7 +50,7 @@ func consentPage(v consentView) string {
 			w(`<option value="" selected>Default for the access you choose</option>`)
 			coreLabel = "Core tools"
 		}
-		for _, choice := range []struct{ value, label string }{{"core", coreLabel}, {"core,release,provision,operate", "Deploy and operate"}, {"core,diagnose,operate", "Diagnose and recover"}, {"core,build-tools,registry", "Build and publish tools"}, {"core,registry", "Discover approved tools"}, {"core,registry,invoke", "Use approved tools"}, {"all", "All available tools"}} {
+		for _, choice := range []struct{ value, label string }{{"core", coreLabel}, {"core,release,provision,operate", "Deploy and operate"}, {"core,diagnose,operate", "Diagnose and recover"}, {"core,build-tools,registry", "Build and publish tools"}, {"core,registry", "Discover approved tools"}, {"core,registry,invoke", "Use approved tools"}, {"core,sandbox", "Run code in sandboxes"}, {"all", "All available tools"}} {
 			if _, err := connectionToolsets(choice.value, v.MaximumToolsets); err == nil {
 				w(`<option value="`, e(choice.value), `">`, e(choice.label), `</option>`)
 			}

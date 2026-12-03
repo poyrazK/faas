@@ -153,10 +153,39 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	frame := &scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Action{Action: &scheddpb.SandboxRunAction{
 		ActionId: a.ID, Kind: a.Kind, Url: a.Args.URL, Ref: int32(a.Args.Ref), Text: a.Args.Text, Submit: a.Args.Submit,
 		Key: a.Args.Key, Direction: a.Args.Direction, MaxChars: int32(maxChars), TimeoutMs: timeout.Milliseconds(),
-		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot}}}
+		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot, Values: a.Args.Values,
+		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab),
+		Desktop: desktopActionFrame(a)}}}
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxScreenshot{})
 	}
+}
+
+// takesActions reports whether a session runs actions: a browser or a
+// desktop (ADR-20261124075005 amendment 4) that runs no task.
+func takesActions(claim agentstore.SandboxClaim) bool {
+	return (claim.Browser || claim.DesktopResolution != "") && claim.Task == nil
+}
+
+// desktopActionFrame is a desktop_ action's fields on the stream, or nil
+// for a browser action. A point is sent when the action has one; the
+// settle wait defaults to SandboxDesktopSettleDefaultMS.
+func desktopActionFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDesktopAction {
+	if !agentstore.IsDesktopAction(a.Kind) {
+		return nil
+	}
+	d := &scheddpb.SandboxRunDesktopAction{Button: a.Args.Button, Double: a.Args.Double, Amount: int32(a.Args.Amount), //nolint:gosec // G115: validated scroll amount.
+		Keys: a.Args.Keys, App: a.Args.App, AppArgs: a.Args.AppArgs, Target: a.Args.Target, SettleMs: int32(api.SandboxDesktopSettleDefaultMS)}
+	if a.Args.X != nil && a.Args.Y != nil {
+		d.X, d.Y, d.HasPoint = int32(*a.Args.X), int32(*a.Args.Y), true //nolint:gosec // G115: validated screen point.
+	}
+	if a.Args.ToX != nil && a.Args.ToY != nil {
+		d.ToX, d.ToY = int32(*a.Args.ToX), int32(*a.Args.ToY) //nolint:gosec // G115: validated screen point.
+	}
+	if a.Args.SettleMS != nil {
+		d.SettleMs = int32(*a.Args.SettleMS) //nolint:gosec // G115: validated settle wait.
+	}
+	return d
 }
 
 // actionDone records the end vmmd reported. A command that could not run
@@ -205,7 +234,7 @@ func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string,
 // session ends.
 func (s *Sandboxes) endOpenActions(ctx context.Context, claim agentstore.SandboxClaim, states ...string) {
 	store := s.actionStore()
-	if store == nil || !claim.Browser || claim.Task != nil {
+	if store == nil || !takesActions(claim) {
 		return
 	}
 	if err := store.EndOpenSandboxActions(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, states...); err != nil {

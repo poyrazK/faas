@@ -33,6 +33,9 @@ const (
 	ToolsetRegistry = "registry"
 	// ToolsetInvoke dispatches explicitly approved registered tool versions.
 	ToolsetInvoke = "invoke"
+	// ToolsetSandbox creates sandbox sessions and runs commands, code and
+	// file operations in them (ADR-20261128213000).
+	ToolsetSandbox = "sandbox"
 	// ToolsetAll explicitly opts into every tool. Core is the default.
 	ToolsetAll = "all"
 )
@@ -40,6 +43,18 @@ const (
 // toolsetOf assigns every tool a primary toolset. Shared plan helpers are also
 // included in the workflow groups below. TestEveryToolHasAToolset keeps this complete.
 var toolsetOf = map[string]string{
+	// MCP data tools (ADR-20261129150000): reads beside the PostgreSQL
+	// query tools, approval-gated writes with the other operations.
+	"gregale_get_data_schema":          ToolsetDiagnose,
+	"gregale_get_data_insights":        ToolsetDiagnose,
+	"gregale_query_data":               ToolsetDiagnose,
+	"gregale_call_data_function":       ToolsetDiagnose,
+	"gregale_insert_data":              ToolsetOperate,
+	"gregale_update_data":              ToolsetOperate,
+	"gregale_delete_data":              ToolsetOperate,
+	"gregale_call_data_write_function": ToolsetOperate,
+	"gregale_restore_data_history":     ToolsetOperate,
+
 	"gregale_invoke_tool":                       ToolsetInvoke,
 	"gregale_get_tool_invocation":               ToolsetInvoke,
 	"gregale_get_tool_connection":               ToolsetInvoke,
@@ -227,6 +242,15 @@ var toolsetOf = map[string]string{
 	"gregale_get_postgres_schema":              ToolsetDiagnose,
 	"gregale_query_postgres":                   ToolsetDiagnose,
 	"gregale_get_postgres_activity":            ToolsetDiagnose,
+	diagnosePostgresTool:                       ToolsetDiagnose,
+	postgresIncidentTool:                       ToolsetDiagnose,
+	postgresRestoreDrillsTool:                  ToolsetDiagnose,
+	postgresRestoreDrillCheckTool:              ToolsetDiagnose,
+	postgresRestoreDrillPlanTool:               ToolsetDiagnose,
+	postgresCapacityTool:                       ToolsetDiagnose,
+	getPostgresMigrationStatusTool:             ToolsetDiagnose,
+	getManagedPostgresMigrationRunTool:         ToolsetDiagnose,
+	getPostgresMigrationPullRequestTool:        ToolsetDiagnose,
 	"gregale_list_edge_rules":                  ToolsetDiagnose,
 	"gregale_get_edge_activity":                ToolsetDiagnose,
 	"gregale_list_objects":                     ToolsetDiagnose,
@@ -328,10 +352,10 @@ func ParseToolsets(spec string) ([]string, error) {
 		switch name = strings.TrimSpace(name); name {
 		case ToolsetAll:
 			all = true
-		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke:
+		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox:
 			seen[name] = true
 		default:
-			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke or all", name)
+			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox or all", name)
 		}
 	}
 	if all {

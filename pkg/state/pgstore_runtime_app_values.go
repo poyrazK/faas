@@ -65,6 +65,11 @@ func runtimeAppValuesDB(ctx context.Context, db sqlc.DBTX, accountID, appID, dep
 	if result.InheritedSecrets, err = decodeInheritedProjectSecrets(result, pgUUIDString(row.ProjectID), row.ProjectSecrets); err != nil {
 		return RuntimeAppValuesSnapshot{}, err
 	}
+	groups, err := decodeSecretGroupValues(result, pgUUIDString(row.ProjectID), row.GroupSecrets)
+	if err != nil {
+		return RuntimeAppValuesSnapshot{}, err
+	}
+	result.InheritedSecrets = withSecretGroupValues(result, result.InheritedSecrets, groups)
 	var settings ProjectEnvironmentWorkloadSettings
 	var artifact projectCloneArtifact
 	result.SidecarLayers = []DeploymentSidecarLayer{}

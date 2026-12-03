@@ -133,6 +133,7 @@ touch them. The tables below map each earlier name.
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
+| `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale scan` | `gregale deploy --plan` |
@@ -188,6 +189,7 @@ touch them. The tables below map each earlier name.
 | `gregale approvals approve` | `gregale release approve` |
 | `gregale approvals off` | `gregale release approval disable` |
 | `gregale approvals reject` | `gregale release reject` |
+| `gregale apps move` | `gregale app move` |
 | `gregale apps purge` | `gregale app purge` |
 | `gregale apps restore` | `gregale app restore` |
 | `gregale apps rm` | `gregale app delete` |
@@ -268,16 +270,16 @@ touch them. The tables below map each earlier name.
 | `gregale customer-operations delivery` | `gregale operation delivery get` |
 | `gregale customer-operations outcome-summary` | `gregale operation outcome summary` |
 | `gregale customer-operations retry-delivery` | `gregale operation delivery retry` |
+| `gregale data-api advanced fixture build` | `gregale data-api advanced fixture export` |
+| `gregale data-api advanced migration guide` | `gregale data-api advanced migration explain` |
+| `gregale data-api advanced migration preview` | `gregale data-api advanced migration check` |
+| `gregale data-api advanced rotation preflight` | `gregale data-api advanced rotation check` |
+| `gregale data-api advanced verify release` | `gregale data-api advanced release verify` |
+| `gregale data-api advanced write-check` | `gregale data-api advanced write check` |
+| `gregale data-api advanced write-readiness` | `gregale data-api advanced write readiness` |
 | `gregale data-api dev` | `gregale data-api serve` |
-| `gregale data-api fixture build` | `gregale data-api fixture export` |
 | `gregale data-api hooks sql` | `gregale data-api hooks export` |
-| `gregale data-api migration guide` | `gregale data-api migration explain` |
-| `gregale data-api migration preview` | `gregale data-api migration check` |
-| `gregale data-api rotation preflight` | `gregale data-api rotation check` |
 | `gregale data-api storage sql` | `gregale data-api storage export` |
-| `gregale data-api verify release` | `gregale data-api release verify` |
-| `gregale data-api write-check` | `gregale data-api write check` |
-| `gregale data-api write-readiness` | `gregale data-api write readiness` |
 | `gregale debug capture-diff` | `gregale debug capture diff` |
 | `gregale debug rollout` | `gregale debug explain` |
 | `gregale delayed-task add` | `gregale cron create --at` |
@@ -530,6 +532,8 @@ touch them. The tables below map each earlier name.
 | `gregale orgs invitations` | `gregale org invitation` |
 | `gregale orgs keys` | `gregale org key` |
 | `gregale orgs members change-role` | `gregale org members update` |
+| `gregale orgs owner-add` | `gregale org owner grant` |
+| `gregale orgs owner-remove` | `gregale org owner revoke` |
 | `gregale orgs seat-usage` | `gregale org usage` |
 | `gregale orgs standards application` | `gregale org standards adoption get` |
 | `gregale orgs standards local-intent` | `gregale org standards local set` |
@@ -581,14 +585,25 @@ touch them. The tables below map each earlier name.
 | `gregale postgres app-wake` | `gregale postgres app-wake set` |
 | `gregale postgres compute-policy-status` | `gregale postgres compute-policy status` |
 | `gregale postgres compute-policy` | `gregale postgres compute-policy set` |
+| `gregale postgres incident` | `gregale postgres incident get` |
+| `gregale postgres migration preflight` | `gregale postgres migration check` |
 | `gregale postgres overage` | `gregale postgres overage get` |
 | `gregale postgres overage` | `gregale postgres overage set` |
 | `gregale postgres previews` | `gregale postgres previews set` |
 | `gregale postgres resize-status` | `gregale postgres resize status` |
+| `gregale postgres restore-drill-check` | `gregale postgres drill check` |
+| `gregale postgres restore-drill-list` | `gregale postgres drill list` |
+| `gregale postgres restore-drill-plan` | `gregale postgres drill plan` |
+| `gregale postgres restore-drill-run` | `gregale postgres drill run` |
+| `gregale postgres restore-drill-status` | `gregale postgres drill status` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |
+| `gregale projects environments env list` | `gregale environment env list` |
+| `gregale projects environments env push` | `gregale environment env push` |
+| `gregale projects environments env set` | `gregale environment env set` |
+| `gregale projects environments env unset` | `gregale environment env unset` |
 | `gregale projects environments gitops adoption-preview` | `gregale environment gitops adopt --dry-run` |
 | `gregale projects environments gitops promotion-plan` | `gregale environment gitops promotion create --dry-run` |
 | `gregale projects environments gitops promotion-pr` | `gregale environment gitops promotion create` |
@@ -620,6 +635,7 @@ touch them. The tables below map each earlier name.
 | `gregale routes migration gate` | `gregale api route migration check` |
 | `gregale routes migration server-check` | `gregale api route migration verify` |
 | `gregale routes monitor preview` | `gregale api route monitor set --dry-run` |
+| `gregale routes monitor regression` | `gregale api route regression get` |
 | `gregale run controls binding` | `gregale sandbox binding controls` |
 | `gregale run controls customer` | `gregale sandbox customer budget` |
 | `gregale run controls task` | `gregale sandbox task budget` |
@@ -627,6 +643,7 @@ touch them. The tables below map each earlier name.
 | `gregale run environments build` | `gregale sandbox environment publish` |
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
+| `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |

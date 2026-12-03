@@ -234,6 +234,16 @@ func View(sr state.ScheduledRelease, app string, channelNames []string) api.Sche
 	if len(out.OverriddenFreezes) == 0 {
 		out.OverriddenFreezes = nil
 	}
+	if sr.CachePreparation.PlanVersion != "" {
+		preparation := sr.CachePreparation
+		out.CachePreparation = &preparation
+		out.CacheOutcome, out.CacheDetail = sr.CacheOutcome, sr.CacheDetail
+		out.CacheCandidateStart, out.CacheCandidateStartDetail = sr.CacheCandidateStart, sr.CacheCandidateStartDetail
+		out.CacheUsedPrestage, out.CacheCutoverDelayReason = sr.CacheUsedPrestage, sr.CacheCutoverDelayReason
+		if sr.OutcomeCode == api.CodeScheduledCacheHeld {
+			out.CacheOutcome, out.CacheDetail = api.ScheduledCacheHold, sr.OutcomeDetail
+		}
+	}
 	if spec, err := Spec(sr.Canary); err == nil {
 		out.Canary = spec
 	}
@@ -254,6 +264,9 @@ func Notice(event string, app state.App, d state.Deployment, sr state.ScheduledR
 		Event: event, App: app.Slug, DeploymentID: d.ID, Revision: d.Revision, DeployedBy: d.DeployedBy,
 		Commit: commit, Reason: d.Reason, ReleaseAt: sr.ReleaseAt.UTC().Format(time.RFC3339), Detail: detail,
 		ReviewURL: reviewURL,
+	}
+	if event == alertchannels.EventScheduleStarted && sr.StartedAt != nil {
+		notice.ReleaseAt = sr.StartedAt.UTC().Format(time.RFC3339)
 	}
 	if spec, err := Spec(sr.Canary); err == nil {
 		notice.Rollout = RolloutSummary(spec)

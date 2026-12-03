@@ -1008,6 +1008,18 @@ at most one refetch every 30 seconds for an unknown key ID. A parked auth app
 therefore wakes only for sign-in, refresh, administration,
 organization changes and the front's storage, realtime and workflow checks.
 
+Amendment (2026-12-03, failed key fetches in the backend SDKs; found by the
+2026-11-29 local trial of `auth init`): (1) until a key set has been fetched, a
+failed fetch is retried after five seconds instead of 30, since every token
+fails without keys; the wait counts from when the fetch ended. (2) While the
+last fetch failed, a token naming a key ID that is not cached gets 503 rather
+than 401, because the key may have been rotated in while the Auth app was
+unreachable. The cost: for up to 30 seconds after a failed fetch, a token with
+an unknown or forged key ID gets a retryable 503. (3) When a fetch failed
+within the last minute, a request that finds another fetch running answers at
+once with that failure, or the cached keys, instead of waiting up to the
+10-second fetch timeout behind it; with an older failure it waits as before.
+
 Sign-out and bans take effect on the next check that calls
 `session_active()`. Edge-only JWT rules honour them when the access token
 expires, at most 600 seconds later by default.
