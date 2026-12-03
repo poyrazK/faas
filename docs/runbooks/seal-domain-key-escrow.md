@@ -78,6 +78,25 @@ Per domain:
 5. **Retire.** Mode `retire`, domain `<d>`, then roll out again: readers drop
    the old identity.
 
+`gregalectl seal-domain init`, and so `rotate`, generates a hybrid
+post-quantum identity (`AGE-SECRET-KEY-PQ-1…`, recipient `age1pq1…`;
+ADR-20261203090749). A classical-to-hybrid rotation follows the same steps,
+with three differences:
+
+- Rotate a domain only once its writers seal to the domain alone (write mode
+  `domain`). In `auto` or `dual` mode they also seal to the classical fleet
+  recipient, and age refuses to seal one value to both kinds, so every write
+  in the domain would fail.
+- Readers publish a second probe for the hybrid key (`seal_domain_probe` row
+  `<d>-pq`). `seal-domain verify --publish` writes it only on a node that
+  stages the classical identity as `<d>.age.previous` and opens the classical
+  probe with it. Writers still on the classical recipient keep verifying
+  against the classical row.
+- Before **Retire**, `sudo gregalectl seal-domain migrate --domain <d> --check
+  --previous --metrics-file <textfile>` must pass: it fails while the
+  classical previous, fleet or host identity still opens a value, and writes
+  `faas_seal_domain_classical_envelopes{domain="<d>"}`, which must be 0.
+
 The fleet identity is not rotated. It is retired
 (`faas_compute_fleet_key_retired`, then the control-plane contract).
 
