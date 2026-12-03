@@ -3523,3 +3523,6 @@ func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]stri
 	}
 	return nil, fmt.Errorf("no container service %s", service)
 }
+
+// DataAPIPgvectorHint is the generated migration's pgvector hint.
+const DataAPIPgvectorHint = dataAPIPgvectorHint
