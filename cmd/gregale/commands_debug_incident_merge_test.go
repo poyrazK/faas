@@ -118,6 +118,23 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 	peer = clone(output.dir)
 	firstID := debugVerificationIncidentDigest(futureCompletion)
 	reopened := save(peer, debugIncidentNote{Kind: "reopen", Reopens: firstID, Text: "New proxy timeouts appeared"})
+	reopenedHandoff, err := archive(peer).handoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := debugFollowUpArchiveRows(reopenedHandoff, debugFollowUpActivityWindow{Since: &reopened.RecordedAt}, "shift.incident.json")
+	if len(rows) != 1 || rows[0].Status != "open" || rows[0].EventCount != 3 || rows[0].LatestEvent.NoteID != reopened.NoteID {
+		t.Fatalf("shift summary reported the retired completion as the latest update: %+v", rows)
+	}
+	legacyRows := slices.Clone(rows)
+	legacyRows[0].LatestEvent.NoteID = firstID
+	if !debugFollowUpPackageRowsMatch(legacyRows, rows) {
+		t.Fatal("a handoff exported in recording-time order should still open")
+	}
+	legacyRows[0].LatestEvent.NoteID = skewedStepID
+	if debugFollowUpPackageRowsMatch(legacyRows, rows) {
+		t.Fatal("a manifest should only match the causal or legacy latest event")
+	}
 	completed := save(peer, debugIncidentNote{Kind: "test_result", Completes: skewedStepID, Text: "New proxy timeouts stopped"})
 	if !reopened.transitionTime().After(future) || !completed.transitionTime().After(reopened.transitionTime()) {
 		t.Fatalf("handoff transitions did not follow their predecessors: reopened=%s completed=%s", reopened.transitionTime(), completed.transitionTime())

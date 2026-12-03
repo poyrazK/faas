@@ -31,6 +31,22 @@ func assessRequests(out *api.AppHealthResponse, e Evidence) {
 		requestCheck(out, Unknown, "serving_period_unconfirmed", "Wait for the service abort routing handoff to complete before using request telemetry.", "deployments")
 		return
 	}
+	var splitServingSince time.Time
+	if len(out.ServingDeploymentIDs) > 1 {
+		for _, deployment := range servingDeploymentsInScope(e.Live, e.Scope) {
+			if deployment.DeletedAt != nil {
+				continue
+			}
+			since, confirmed := deployment.ServiceRolloutHandoff.PromotionServingSince(deployment.TrafficPercent)
+			if !confirmed {
+				requestCheck(out, Unknown, "serving_period_unconfirmed", "Wait for the gateways to acknowledge the service traffic split before using request telemetry.", "deployments")
+				return
+			}
+			if since.After(splitServingSince) {
+				splitServingSince = since
+			}
+		}
+	}
 	if e.Metrics.Source != appmetrics.SourcePrometheus && e.Metrics.Reason == appmetrics.RequestsUnobservedReason {
 		requestCheck(out, NotApplicable, appmetrics.RequestsUnobservedReason, "No requests have reached the current serving releases since their request counters started (after a deploy or gateway restart); request success has not been exercised.", "")
 		return
@@ -49,6 +65,10 @@ func assessRequests(out *api.AppHealthResponse, e Evidence) {
 	at, err := time.Parse(time.RFC3339Nano, e.Metrics.AsOf)
 	if err != nil || e.Now.Sub(at) > api.AppHealthEvidenceMaxAge || at.After(e.Now.Add(api.AppHealthEvidenceMaxAge)) {
 		requestCheck(out, Unknown, "request_evidence_stale", "Scoped request telemetry has no current sample timestamp for every serving release.", "metrics")
+		return
+	}
+	if at.Add(-api.AppHealthMetricsWindow).Before(splitServingSince) {
+		requestCheck(out, Unknown, "serving_period_unconfirmed", "Wait for a full request window after the gateways acknowledged the service traffic split.", "deployments")
 		return
 	}
 	m := e.Metrics

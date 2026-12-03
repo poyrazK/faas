@@ -294,6 +294,43 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if err != nil || first.Resume == nil || first.Resume.After == nil || first.Resume.After.Format(time.RFC3339Nano) != after {
 		t.Fatalf("continue did not save the change time: %+v %v", first, err)
 	}
+	t.Run("receipt shows the saved report despite a faster clock", func(t *testing.T) {
+		secondPath := filepath.Join(t.TempDir(), "incident")
+		second, err := openDebugIncidentDirectory(secondPath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second.root.Close()
+		if err := second.writeArtifact(debugIncidentBundleName, original); err != nil {
+			t.Fatal(err)
+		}
+		peer := first
+		peerResult := *first.RecoveryVerification
+		peerResult.CheckedAt = first.CheckedAt.Add(time.Hour)
+		peerResult.Verdict, peerResult.Reason, peerResult.Summary = "recovered", "http_5xx_below_threshold", "The peer observed recovery."
+		peer.RecoveryVerification, peer.Resume = &peerResult, nil
+		peerPath, err := second.appendReport(peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"--json", "debug", "continue", "--incident-dir", secondPath, "--after", after}
+		out.Reset()
+		code := Run(args)
+		var receipt debugIncidentContinuation
+		if err := json.Unmarshal(out.Bytes(), &receipt); code != 0 || err != nil || receipt.ActionTaken != "verify" ||
+			receipt.Verdict != "inconclusive" || receipt.Next.Reason != "post_change_window_pending" {
+			t.Fatalf("continue returned a stale verdict: exit=%d decode=%v stdout=%s", code, err, &out)
+		}
+		names, err := second.reportNames()
+		if err != nil || len(names) != 2 {
+			t.Fatalf("expected both reports: %v %v", names, err)
+		}
+		for _, name := range names {
+			if name != filepath.Base(peerPath) && !strings.HasSuffix(receipt.Next.Command, " --resume "+recoveryArgument(filepath.Join(secondPath, name))) {
+				t.Fatalf("the receipt did not pin the retry to the report just saved: %+v", receipt.Next)
+			}
+		}
+	})
 	t.Run("recheck during publication", func(t *testing.T) {
 		secondPath := filepath.Join(t.TempDir(), "incident")
 		second, err := openDebugIncidentDirectory(secondPath, true)

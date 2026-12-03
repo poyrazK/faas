@@ -17,11 +17,12 @@ type debugIncidentFollowUpActivitySummary struct {
 }
 
 type debugFollowUpActivitySummaryRow struct {
-	Status              string                        `json:"status"`
-	EventCount          int                           `json:"event_count"`
-	LatestEvent         debugIncidentFollowUpActivity `json:"latest_event"`
-	VerificationSHA256  string                        `json:"verification_sha256,omitempty"`
-	VerificationCommand string                        `json:"verification_command,omitempty"`
+	Status               string                        `json:"status"`
+	EventCount           int                           `json:"event_count"`
+	LatestEvent          debugIncidentFollowUpActivity `json:"latest_event"`
+	VerificationSHA256   string                        `json:"verification_sha256,omitempty"`
+	VerificationCommand  string                        `json:"verification_command,omitempty"`
+	recordedLatestNoteID string
 }
 
 func runDebugIncidentFollowUpActivitySummary(path, app, environment string, window debugFollowUpActivityWindow) int {
@@ -60,7 +61,9 @@ func (report *debugIncidentFollowUpActivitySummary) appendIncident(notes []debug
 	}
 	states := debugFollowUpStates(notes)
 	indexByStep := make(map[string]int)
-	// Events within each incident are newest first.
+	verificationOrder := make(map[string]time.Time)
+	// Activity is selected and ordered by recording time. A follow-up can
+	// still have a causally later result from a slower clock.
 	for _, event := range events {
 		index, found := indexByStep[event.FollowUpNoteID]
 		if !found {
@@ -71,14 +74,19 @@ func (report *debugIncidentFollowUpActivitySummary) appendIncident(notes []debug
 			index = len(report.FollowUps)
 			indexByStep[event.FollowUpNoteID] = index
 			report.FollowUps = append(report.FollowUps, debugFollowUpActivitySummaryRow{
-				Status: status, LatestEvent: event,
+				Status: status, LatestEvent: event, recordedLatestNoteID: event.NoteID,
 			})
 		}
 		row := &report.FollowUps[index]
+		if event.transitionAt.After(row.LatestEvent.transitionAt) {
+			row.LatestEvent = event
+		}
 		row.EventCount++
-		if row.VerificationCommand == "" && event.VerificationCommand != "" {
+		if event.VerificationCommand != "" &&
+			(row.VerificationCommand == "" || event.transitionAt.After(verificationOrder[event.FollowUpNoteID])) {
 			row.VerificationSHA256 = event.VerificationSHA256
 			row.VerificationCommand = event.VerificationCommand
+			verificationOrder[event.FollowUpNoteID] = event.transitionAt
 		}
 	}
 }

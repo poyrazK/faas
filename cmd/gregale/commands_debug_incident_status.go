@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -139,21 +140,51 @@ func (dir *debugIncidentDirectory) status() (debugIncidentStatus, error) {
 		if err != nil && !errors.Is(err, errNoIncidentVerificationReports) {
 			return debugIncidentStatus{}, fmt.Errorf("read verification history: %w", err)
 		}
-		if latest.RecoveryVerification != nil {
-			if _, err := debugHandoffAssociation(incident, latest); err != nil {
-				return debugIncidentStatus{}, fmt.Errorf("match the latest verification to the incident: %w", err)
+	}
+	return dir.statusWithReport(incident, latest)
+}
+
+func (dir *debugIncidentDirectory) savedVerificationStatus(name string) (debugIncidentStatus, error) {
+	report, err := dir.readReport(name)
+	if err != nil {
+		return debugIncidentStatus{}, fmt.Errorf("read saved verification: %w", err)
+	}
+	digest, err := report.bundleDigest()
+	if err != nil {
+		return debugIncidentStatus{}, err
+	}
+	captures, _, err := dir.captureHistory()
+	if err != nil {
+		return debugIncidentStatus{}, fmt.Errorf("read capture history: %w", err)
+	}
+	for _, capture := range captures {
+		if capture.review.incidentDigest == digest {
+			status, err := dir.statusWithReport(capture.review, report)
+			if err == nil && status.Next.Kind == "resume_verification" {
+				status.Next.Command = deployRecoveryCLI() + " debug verify --incident-dir " + recoveryArgument(dir.path) +
+					" --resume " + recoveryArgument(filepath.Join(dir.path, name))
 			}
+			return status, err
 		}
 	}
-	status := summarizeDebugIncidentStatus(dir.path, incident, latest)
+	return debugIncidentStatus{}, errors.New("the saved verification does not match any capture in this incident")
+}
+
+func (dir *debugIncidentDirectory) statusWithReport(incident debugBundleReview, report debugVerificationReport) (debugIncidentStatus, error) {
+	if report.RecoveryVerification != nil {
+		if _, err := debugHandoffAssociation(incident, report); err != nil {
+			return debugIncidentStatus{}, fmt.Errorf("match the verification to the incident: %w", err)
+		}
+	}
+	status := summarizeDebugIncidentStatus(dir.path, incident, report)
 	if status.ReleaseDiff != nil {
-		evidence, err := dir.verificationInvestigations(latest)
+		evidence, err := dir.verificationInvestigations(report)
 		if err != nil {
 			return status, fmt.Errorf("read saved verification evidence: %w", err)
 		}
 		history := summarizeDebugVerificationInvestigations(evidence)
 		status.setInvestigationEvidence(dir.path, history)
-		status.EvidenceSummary = summarizeFailedReplacementEvidence(latest, history, status.InspectRequest != nil)
+		status.EvidenceSummary = summarizeFailedReplacementEvidence(report, history, status.InspectRequest != nil)
 		status.EvidenceSummary.setCommands("--incident-dir", dir.path)
 	}
 	return status, nil

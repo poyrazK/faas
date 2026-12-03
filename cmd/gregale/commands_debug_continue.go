@@ -206,13 +206,6 @@ func cmdDebugContinue(args []string) int {
 	if code, stop := connectionPreflight("debug"); stop {
 		return code
 	}
-	saved := func(evidence *debugVerificationEvidenceCollection) int {
-		result, err := dir.status()
-		if err != nil {
-			return printErr("Could not read updated incident status", err)
-		}
-		return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, evidence)
-	}
 	var beforeCheck debugIncidentContinuationCheck
 	if expectedPlanSet || replacementSet {
 		beforeCheck = func(capture, verification string) (int, bool) {
@@ -230,7 +223,13 @@ func cmdDebugContinue(args []string) int {
 		}
 	}
 	if plan.Action == "resume_capture" {
-		return resumeDebugIncidentCaptureIn(dir, *wait, status.Next.RetryAt, plan.apiBase, func() int { return saved(nil) }, beforeCheck)
+		return resumeDebugIncidentCaptureIn(dir, *wait, status.Next.RetryAt, plan.apiBase, func() int {
+			result, err := dir.status()
+			if err != nil {
+				return printErr("Could not read updated incident status", err)
+			}
+			return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, nil)
+		}, beforeCheck)
 	}
 	input := debugVerificationInput{
 		resumeLatest: plan.Action == "resume_verification", wait: *wait, options: verificationOptions, beforeCheck: beforeCheck,
@@ -239,7 +238,13 @@ func cmdDebugContinue(args []string) int {
 	if plan.Action == "follow_replacement" {
 		input.replacementOf = status.RolloutReplacement.PreviousDeploymentID
 	}
-	return verifyDebugIncident(dir, input, func(report debugVerificationReport, _ bool) int { return saved(report.EvidenceCollection) })
+	return verifyDebugIncident(dir, input, func(report debugVerificationReport, _ bool) int {
+		result, err := dir.savedVerificationStatus(report.artifactName)
+		if err != nil {
+			return printErr("Could not read the saved verification status", err)
+		}
+		return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, report.EvidenceCollection)
+	})
 }
 
 func planDebugIncidentContinuation(path string, status debugIncidentStatus, options mcpmanagement.RecoveryVerificationOptions, wait time.Duration, actionable, saveOnFailure bool) (debugIncidentContinuationPlan, mcpmanagement.RecoveryVerificationOptions) {

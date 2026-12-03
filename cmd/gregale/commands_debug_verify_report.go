@@ -325,6 +325,9 @@ func finishDebugVerificationReport(report debugVerificationReport, directory *de
 		if err != nil {
 			return printErr("Could not save verification report", err)
 		}
+		if directory != nil {
+			report.artifactName = filepath.Base(output)
+		}
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStderr, "Saved verification report to %q.\n", output)
 		}

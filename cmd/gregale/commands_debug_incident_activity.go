@@ -32,6 +32,7 @@ type debugIncidentFollowUpActivity struct {
 	FollowUpNoteID string `json:"follow_up_note_id"`
 	FollowUpText   string `json:"follow_up_text"`
 	ReviewCommand  string `json:"review_command"`
+	transitionAt   time.Time
 }
 
 var debugFollowUpActivityLabels = map[string]string{
@@ -171,6 +172,7 @@ func debugFollowUpActivityEvents(path string, incident debugBundleReview, notes 
 			IncidentDir:             path, App: incident.App, Scope: incident.Scope, Kind: kind,
 			FollowUpNoteID: stepID, FollowUpText: stepText,
 			ReviewCommand: debugFollowUpReviewCommand("--incident-dir", path, stepID, window.Until),
+			transitionAt:  note.transitionTime(),
 		})
 	}
 	return events

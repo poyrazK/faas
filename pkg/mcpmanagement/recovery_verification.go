@@ -1,6 +1,7 @@
 package mcpmanagement
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -838,7 +839,7 @@ func (o *RecoveryVerification) assess(health api.AppHealthResponse, now time.Tim
 			}
 			switch check.Reason {
 			case "serving_period_unconfirmed":
-				o.inconclusive(check.Reason, "Wait for the service abort routing handoff to complete.")
+				o.inconclusive(check.Reason, cmp.Or(check.Detail, "Wait for a full request window after the service routing handoff."))
 			case "requests_unobserved", "requests_unexercised":
 				o.inconclusive("insufficient_traffic", "No post-change traffic could be measured.")
 			case "request_evidence_stale":

@@ -87,6 +87,12 @@ func TestIncidentRecoveryVerdicts(t *testing.T) {
 			h.Requests.Known = false
 			h.Checks = []api.AppHealthCheck{{Code: "requests", Reason: "request_coverage_incomplete"}}
 		}, verdict: "inconclusive", reason: "incomplete_request_coverage"},
+		{name: "service split not yet confirmed", requests: 100, mutate: func(_ *RecoveryVerification, h *api.AppHealthResponse) {
+			h.ServingDeploymentIDs = []string{"old-release", "new-release"}
+			h.Requests.DeploymentIDs = h.ServingDeploymentIDs
+			h.Requests.Known = false
+			h.Checks = []api.AppHealthCheck{{Code: "requests", Reason: "serving_period_unconfirmed", Detail: "Wait for the gateways to acknowledge the service traffic split."}}
+		}, verdict: "inconclusive", reason: "serving_period_unconfirmed"},
 		{name: "coverage from another release", requests: 100, mutate: func(_ *RecoveryVerification, h *api.AppHealthResponse) {
 			h.Requests.DeploymentIDs = []string{"old-release"}
 		}, verdict: "inconclusive", reason: "request_evidence_unavailable"},
@@ -111,6 +117,10 @@ func TestIncidentRecoveryVerdicts(t *testing.T) {
 			if out.Reason == "post_change_window_pending" {
 				if out.RetryAt == nil || !out.RetryAt.Equal(now.Add(api.AppHealthCollectionTimeout)) {
 					t.Fatalf("incorrect first eligible app-wide check: %+v", out)
+				}
+			} else if out.Reason == "serving_period_unconfirmed" {
+				if out.RetryAt == nil || !out.RetryAt.Equal(now.Add(recoveryRolloutPollInterval)) || out.Summary != health.Checks[0].Detail {
+					t.Fatalf("expected to retry after the serving handoff: %+v", out)
 				}
 			} else if out.RetryAt != nil {
 				t.Fatalf("unexpected retry time for %s: %s", out.Reason, out.RetryAt)

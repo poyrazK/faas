@@ -112,6 +112,45 @@ func TestRequestHealthSeverity(t *testing.T) {
 	}
 }
 
+func TestRequestsWaitForServiceTrafficSplit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		age   time.Duration
+		known bool
+	}{
+		{name: "awaiting acknowledgement"},
+		{name: "window crosses acknowledgement", age: time.Minute},
+		{name: "complete post-acknowledgement window", age: api.AppHealthMetricsWindow, known: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := healthEvidence()
+			e.Live[0].TrafficPercent = 75
+			e.Live[0].ServiceRolloutHandoff = state.ServiceRolloutHandoff{
+				Action: state.ServiceRolloutActionPromote, Phase: state.ServiceRolloutPhaseComplete,
+				CompletedAt: new(e.Now.Add(-time.Hour)),
+			}
+			candidate := e.Live[0]
+			candidate.ID, candidate.TrafficPercent = "candidate", 25
+			candidate.ServiceRolloutHandoff = state.ServiceRolloutHandoff{
+				Action: state.ServiceRolloutActionPromote, Phase: state.ServiceRolloutPhaseRouting,
+				MissingGateways: []string{"gateway-one"},
+			}
+			if tc.age > 0 {
+				candidate.ServiceRolloutHandoff.Phase = state.ServiceRolloutPhaseDraining
+				candidate.ServiceRolloutHandoff.AcknowledgedAt = new(e.Now.Add(-tc.age))
+				candidate.ServiceRolloutHandoff.MissingGateways = nil
+			}
+			e.Live = append(e.Live, candidate)
+			out := Evaluate(e)
+			check := out.Checks[len(out.Checks)-1]
+			if out.Requests == nil || out.Requests.Known != tc.known || len(out.ServingDeploymentIDs) != 2 ||
+				(!tc.known && check.Reason != "serving_period_unconfirmed") || (tc.known && check.Reason != "requests_observed") {
+				t.Fatalf("incorrect request evidence across service traffic split: check=%+v requests=%+v", check, out.Requests)
+			}
+		})
+	}
+}
+
 // A release nobody has called since its deploy has no request series; with
 // the gateway's series present for other apps that reads as unexercised, not
 // as unreadable telemetry (prod 2026-11-16: an idle gRPC service read unknown).

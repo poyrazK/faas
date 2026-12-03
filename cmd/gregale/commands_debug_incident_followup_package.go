@@ -169,7 +169,9 @@ func debugFollowUpPackageRowsMatch(declared, actual []debugFollowUpActivitySumma
 	for _, row := range actual {
 		event := row.LatestEvent
 		want, ok := byID[event.FollowUpNoteID]
-		if !ok || want.LatestEvent.NoteID != event.NoteID || want.LatestEvent.App != event.App ||
+		// Earlier exports selected the latest event by recording time. Rebuild
+		// the summary from the archive even when the manifest used that order.
+		if !ok || (want.LatestEvent.NoteID != event.NoteID && want.LatestEvent.NoteID != row.recordedLatestNoteID) || want.LatestEvent.App != event.App ||
 			want.LatestEvent.Scope != event.Scope || want.Status != row.Status || want.EventCount != row.EventCount {
 			return false
 		}

@@ -51,7 +51,7 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 		if err := checkExtendedRouteRecoveryWindow(ctx, tx, accountID, &out); err != nil || out.Reason != "" {
 			return out, err
 		}
-	} else if len(out.ServingDeploymentIDs) == 1 && window.fullTrafficSince.After(out.WindowStart) {
+	} else if window.servingSince.After(out.WindowStart) {
 		out.Reason = "serving_period_unconfirmed"
 		return out, nil
 	}
@@ -131,7 +131,7 @@ type debugRouteWindow struct {
 	projectID, environmentID string
 	serving                  []string
 	reason                   string
-	fullTrafficSince         time.Time
+	servingSince             time.Time
 	servingPeriodUnconfirmed bool
 }
 
@@ -164,20 +164,18 @@ func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scop
 			continue
 		}
 		out.serving = append(out.serving, d.ID)
-		if d.TrafficPercent != 100 || d.DeletedAt != nil {
+		if d.DeletedAt != nil {
 			continue
 		}
-		handoff := d.ServiceRolloutHandoff
-		if handoff.Action == ServiceRolloutActionPromote {
-			if handoff.Phase != ServiceRolloutPhaseComplete || handoff.CompletedAt == nil || handoff.CompletedAt.IsZero() || len(handoff.MissingGateways) != 0 {
-				out.servingPeriodUnconfirmed = true
-			} else {
-				out.fullTrafficSince = *handoff.CompletedAt
-			}
+		if since, confirmed := d.ServiceRolloutHandoff.PromotionServingSince(d.TrafficPercent); !confirmed {
+			out.servingPeriodUnconfirmed = true
+		} else if since.After(out.servingSince) {
+			out.servingSince = since
 		}
 		// A return to full traffic can start a new serving period.
-		if d.PromotedAt != nil && (d.RolloutCompletedAt == nil || d.PromotedAt.After(*d.RolloutCompletedAt)) && d.PromotedAt.After(out.fullTrafficSince) {
-			out.fullTrafficSince = *d.PromotedAt
+		if d.TrafficPercent == 100 && d.PromotedAt != nil &&
+			(d.RolloutCompletedAt == nil || d.PromotedAt.After(*d.RolloutCompletedAt)) && d.PromotedAt.After(out.servingSince) {
+			out.servingSince = *d.PromotedAt
 		}
 	}
 	if len(out.serving) == 0 || len(out.serving) > api.AppHealthMetricsDeploymentLimit {

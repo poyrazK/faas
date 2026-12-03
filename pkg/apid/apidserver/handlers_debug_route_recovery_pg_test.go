@@ -634,6 +634,39 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at=$2, service_rollout_handoff='{}'::jsonb WHERE id=$1`, serving.ID, oldest); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET traffic_percent=75 WHERE id=$1`, serving.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		phase        string
+		acknowledged *time.Time
+		confirmed    bool
+	}{
+		{phase: state.ServiceRolloutPhaseRouting},
+		{phase: state.ServiceRolloutPhaseDraining, acknowledged: new(start.Add(time.Second))},
+		{phase: state.ServiceRolloutPhaseDraining, acknowledged: &start, confirmed: true},
+	} {
+		handoff, err := json.Marshal(state.ServiceRolloutHandoff{
+			Action: state.ServiceRolloutActionPromote, Phase: tc.phase, AcknowledgedAt: tc.acknowledged,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status='live', traffic_percent=25, service_rollout_handoff=$2 WHERE id=$1`, other.ID, handoff); err != nil {
+			t.Fatal(err)
+		}
+		out := read()
+		if len(out.ServingDeploymentIDs) != 2 || (tc.confirmed && (out.Coverage != "observed_only" || out.RequestCount != 20)) ||
+			(!tc.confirmed && (out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0)) {
+			t.Fatalf("route evidence used the wrong window for a service traffic split (%s): %+v", tc.phase, out)
+		}
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET traffic_percent=100 WHERE id=$1`, serving.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status=$2, traffic_percent=$3, service_rollout_handoff='{}'::jsonb WHERE id=$1`, other.ID, string(other.Status), other.TrafficPercent); err != nil {
+		t.Fatal(err)
+	}
 	params.Set("window_minutes", "15")
 	insert(other, "PATCH", quietRoute, 503, 1, oldest.Add(time.Second), false, false)
 	if out := read(); out.Coverage != "unavailable" || out.Reason != "split_traffic" || out.Example != nil {
