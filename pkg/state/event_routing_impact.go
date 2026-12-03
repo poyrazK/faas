@@ -122,7 +122,7 @@ func (s *PgStore) PreviewEventRoutingImpact(ctx context.Context, accountID, appI
 func pgEventRoutingMatchers(subscriptions []sqlc.EventSubscription) []eventcontract.Subscription {
 	active := make([]eventcontract.Subscription, 0, len(subscriptions))
 	for _, sub := range subscriptions {
-		if sub.Enabled {
+		if sub.Enabled && sub.DeploymentScope == "" && !sub.EnvironmentID.Valid {
 			active = append(active, eventcontract.Subscription{AccountID: uuidFromPgtype(sub.AccountID).String(), Source: sub.Source, Type: sub.Type, Filter: sub.Filter, SchemaVersions: sub.SchemaVersions})
 		}
 	}
@@ -168,7 +168,7 @@ func (m *MemStore) PreviewEventRoutingImpact(ctx context.Context, accountID, app
 func (m *MemStore) eventRoutingImpactMatchersLocked(accountID, appID string) []eventcontract.Subscription {
 	active := []eventcontract.Subscription{}
 	for _, sub := range m.eventSubscriptions {
-		if sub.Enabled && sub.AppID == appID && sameMemUUID(sub.AccountID, accountID) {
+		if sub.Enabled && sub.DeploymentScope == "" && sub.EnvironmentID == "" && sub.AppID == appID && sameMemUUID(sub.AccountID, accountID) {
 			active = append(active, eventcontract.Subscription{AccountID: sub.AccountID, Source: sub.Source, Type: sub.Type, Filter: sub.Filter, SchemaVersions: sub.SchemaVersions})
 		}
 	}
@@ -183,7 +183,8 @@ func (m *MemStore) eventRoutingImpactInputsLocked(ctx context.Context, accountID
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if !strings.HasPrefix(key, accountPrefix) || work.CreatedAt.Before(req.From) || !work.CreatedAt.Before(cutoff) || !m.eventAppInProducerReachLocked(accountID, work.Payload, appID) {
+		if !strings.HasPrefix(key, accountPrefix) || work.CreatedAt.Before(req.From) || !work.CreatedAt.Before(cutoff) ||
+			!memEventInEnvironment(work.Payload, "") || !m.eventAppInProducerReachLocked(accountID, work.Payload, appID) {
 			continue
 		}
 		candidates = retainEarliestEventCandidate(candidates, retainedEventCandidate{id: work.ID, acceptedAt: work.CreatedAt, payload: work.Payload}, req.Limit+1)

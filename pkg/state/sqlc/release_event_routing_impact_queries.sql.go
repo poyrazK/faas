@@ -179,6 +179,7 @@ WITH scanned AS MATERIALIZED (
     FROM event_fanout_outbox o
     WHERE o.account_id = $2::uuid AND o.created_at >= $3::timestamptz
       AND o.created_at < $4::timestamptz
+      AND coalesce(o.payload->>'environmentid', '') = ''
     ORDER BY o.created_at DESC, o.id DESC LIMIT $5::int
 )
 SELECT id, created_at, from_publisher, CASE WHEN from_publisher THEN source ELSE '' END::text AS source,

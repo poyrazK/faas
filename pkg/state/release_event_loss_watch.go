@@ -235,7 +235,7 @@ func compareReleaseEventReceipt(baseline []eventcontract.Subscription, accountID
 	if err != nil || event.Source != row.Source || event.ID != row.EventID || event.Type != row.EventType {
 		return false, false, ErrInvalidArgument
 	}
-	if event.PlatformTenantID != "" {
+	if event.PlatformTenantID != "" || event.EnvironmentID != "" {
 		return false, false, nil
 	}
 	for _, sub := range baseline {

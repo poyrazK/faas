@@ -148,7 +148,7 @@ func releaseEventRecoverySkip(row sqlc.ReleaseEventRecoveryCandidatesRow, target
 	if err != nil || event.Source != row.Source || event.ID != row.EventID || event.Type != row.EventType {
 		return "unverified"
 	}
-	if event.PlatformTenantID != "" {
+	if event.PlatformTenantID != "" || event.EnvironmentID != "" {
 		return "unverified"
 	}
 	matched, err := releaseEventRecoveryMatch(target, event)

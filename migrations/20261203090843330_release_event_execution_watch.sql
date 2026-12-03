@@ -38,18 +38,6 @@ END;
 $$;
 CREATE TRIGGER start_release_event_execution_watch AFTER INSERT ON release_event_windows
     FOR EACH ROW EXECUTE FUNCTION start_release_event_execution_watch();
-
-DO $$
-DECLARE previous_check text;
-BEGIN
-    SELECT pg_get_constraintdef(oid) INTO STRICT previous_check FROM pg_constraint
-    WHERE conrelid = 'app_webhook_event_outbox'::regclass AND conname = 'app_webhook_event_outbox_event_chk';
-    ALTER TABLE app_webhook_event_outbox DROP CONSTRAINT app_webhook_event_outbox_event_chk;
-    EXECUTE format(
-        'ALTER TABLE app_webhook_event_outbox ADD CONSTRAINT app_webhook_event_outbox_event_chk CHECK ((%s) OR event = %L)',
-        regexp_replace(previous_check, '^CHECK \((.*)\)$', '\1'), 'deployment.event_execution_failed');
-END;
-$$;
 -- +goose StatementEnd
 
 -- +goose Down
@@ -60,16 +48,4 @@ DROP FUNCTION start_release_event_execution_watch();
 ALTER TABLE event_execution_roots DROP COLUMN release_event_watch_id;
 ALTER TABLE invocation_attempt_history DROP COLUMN answered_by_deployment_id;
 DROP TABLE release_event_execution_watches;
-DELETE FROM app_webhook_event_outbox WHERE event = 'deployment.event_execution_failed';
-DO $$
-DECLARE widened_check text;
-BEGIN
-    SELECT pg_get_constraintdef(oid) INTO STRICT widened_check FROM pg_constraint
-    WHERE conrelid = 'app_webhook_event_outbox'::regclass AND conname = 'app_webhook_event_outbox_event_chk';
-    ALTER TABLE app_webhook_event_outbox DROP CONSTRAINT app_webhook_event_outbox_event_chk;
-    EXECUTE format(
-        'ALTER TABLE app_webhook_event_outbox ADD CONSTRAINT app_webhook_event_outbox_event_chk CHECK ((%s) AND event <> %L)',
-        regexp_replace(widened_check, '^CHECK \((.*)\)$', '\1'), 'deployment.event_execution_failed');
-END;
-$$;
 -- +goose StatementEnd

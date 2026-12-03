@@ -11,12 +11,12 @@ import (
 )
 
 func cmdReleaseEventHandlerCheck(args []string) int {
-	const usage = "usage: gregale release event-check {start|status} <id|vN> [--app SLUG]"
+	const usage = "usage: gregale release event check {start|status} <id|vN> [--app SLUG]"
 	if len(args) == 0 || args[0] != "start" && args[0] != "status" {
 		PrintUsage(os.Stderr, usage, "deployment")
 		return 1
 	}
-	fs := newFlagSet("release event-check "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("release event check "+args[0], flag.ContinueOnError)
 	app := fs.String("app", "", "app slug for release revisions")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
@@ -47,7 +47,7 @@ func cmdReleaseEventHandlerCheck(args []string) int {
 		return jsonOut(writeJSON(report))
 	}
 	for _, line := range releaseEventHandlerCheckLines(&report) {
-		fmt.Fprintln(osStdout, line)
+		_, _ = fmt.Fprintln(osStdout, line)
 	}
 	return 0
 }

@@ -8,6 +8,9 @@ SET LOCAL lock_timeout = '5s';
 CREATE FUNCTION capture_canary_event_loss_receipt() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF coalesce(NEW.payload->>'environmentid', '') <> '' THEN
+        RETURN NULL;
+    END IF;
     -- Start and final cutover take the exclusive side of this fence.
     PERFORM pg_advisory_xact_lock_shared(hashtextextended('canary-event-loss:' || NEW.account_id::text, 0));
     INSERT INTO canary_event_loss_pending (deployment_id, outbox_id)
@@ -34,11 +37,11 @@ BEGIN
             RETURN NULL;
         END IF;
     END IF;
-    IF TG_OP <> 'INSERT' AND OLD.enabled THEN
+    IF TG_OP <> 'INSERT' AND OLD.enabled AND OLD.deployment_scope = '' THEN
         UPDATE canary_event_loss_observations SET stale_reason = 'subscriptions_changed'
         WHERE app_id = OLD.app_id AND stale_reason = '';
     END IF;
-    IF TG_OP <> 'DELETE' AND NEW.enabled THEN
+    IF TG_OP <> 'DELETE' AND NEW.enabled AND NEW.deployment_scope = '' THEN
         UPDATE canary_event_loss_observations SET stale_reason = 'subscriptions_changed'
         WHERE app_id = NEW.app_id AND stale_reason = '';
     END IF;

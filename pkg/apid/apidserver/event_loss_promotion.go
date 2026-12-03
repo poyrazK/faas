@@ -85,7 +85,7 @@ func releaseEventSubscriptionQuotaProblem(err error) *api.Problem {
 	if json.Unmarshal([]byte(pgErr.Detail), &quota) != nil ||
 		(quota.Scope != api.PlanQuotaScopeApp && quota.Scope != api.PlanQuotaScopeAccount) ||
 		quota.Limit < 0 || quota.Observed <= quota.Limit {
-		return nil
+		return nil //nolint:nilerr // A malformed quota detail falls through to generic deployment error handling.
 	}
 	return api.ErrPlanEventSubscriptionQuota(quota.Plan, quota.Scope, quota.Limit, quota.Observed)
 }

@@ -212,6 +212,7 @@ SELECT id, created_at, payload
 FROM event_fanout_outbox
 WHERE account_id=$1::uuid
   AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
+  AND coalesce(payload->>'environmentid', '') = ''
   AND event_app_in_producer_reach(account_id, payload->>'producer', $4::text)
 ORDER BY created_at, id LIMIT $5::integer
 `

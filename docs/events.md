@@ -1118,7 +1118,7 @@ when more receipts remain to be scanned.
 
 ```bash
 gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --preview-recovery
-gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --preview-recovery --after CURSOR
+gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --preview-recovery --cursor CURSOR
 gregale release timeline DEPLOYMENT_ID --routing-incident INCIDENT_ID --approve-recovery SELECTION
 gregale release timeline DEPLOYMENT_ID
 ```

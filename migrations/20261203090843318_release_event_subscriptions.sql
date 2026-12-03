@@ -84,51 +84,56 @@ BEGIN
 
     IF intent.release_config IS NULL THEN
         ids := intent.declared_subscription_ids;
+        SELECT count(*) INTO desired_count FROM event_subscriptions
+        WHERE app_id = serving.app_id AND deployment_scope = '' AND id = ANY(ids);
     ELSE
         desired_count := jsonb_array_length(intent.release_config->'subscriptions');
-        IF desired_count > 0 THEN
-            -- Lock the billing owner while deciding against its current plan.
-            SELECT plan INTO current_plan
-            FROM orgs WHERE id = organization AND NOT personal_org AND resource_ownership_enabled
-            FOR SHARE;
-            IF FOUND THEN
-                quota_subject := organization;
-            ELSE
-                quota_subject := owner;
-                SELECT plan INTO STRICT current_plan FROM accounts WHERE id = owner FOR SHARE;
-            END IF;
-            -- Keep these limits in sync with api.MustLimitsFor.
-            SELECT limits.app_limit, limits.account_limit INTO app_limit, account_limit
-            FROM (VALUES ('free', 0, 0), ('hobby', 5, 10), ('pro', 20, 50), ('scale', 100, 500))
-                AS limits(plan, app_limit, account_limit)
-            WHERE limits.plan = current_plan;
+    END IF;
 
-            PERFORM pg_advisory_xact_lock(hashtextextended('event-subscription-quota:' || quota_subject::text, 0));
-            SELECT count(*) FILTER (WHERE a.id = serving.app_id),
-                   count(*) FILTER (WHERE a.id = serving.app_id AND s.deployment_scope = ''),
-                   count(*)
-            INTO active_app_count, active_production_count, active_account_count
-            FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
-            JOIN event_subscriptions s ON s.app_id = a.id AND s.enabled
-            WHERE a.status <> 'deleted' AND (a.account_id = quota_subject OR a.org_id = quota_subject)
-              AND CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END = quota_subject;
-            added_count := desired_count - active_production_count;
-            IF added_count > 0 THEN
-                IF active_app_count + added_count > coalesce(app_limit, 0) THEN
-                    RAISE EXCEPTION 'release would exceed the app event subscription quota'
-                        USING ERRCODE = '23514', CONSTRAINT = 'release_event_subscription_quota',
-                            DETAIL = jsonb_build_object('plan', current_plan, 'scope', 'app',
-                                'limit', coalesce(app_limit, 0), 'observed', active_app_count + added_count)::text;
-                END IF;
-                IF active_account_count + added_count > coalesce(account_limit, 0) THEN
-                    RAISE EXCEPTION 'release would exceed the account event subscription quota'
-                        USING ERRCODE = '23514', CONSTRAINT = 'release_event_subscription_quota',
-                            DETAIL = jsonb_build_object('plan', current_plan, 'scope', 'account',
-                                'limit', coalesce(account_limit, 0), 'observed', active_account_count + added_count)::text;
-                END IF;
+    IF desired_count > 0 THEN
+        -- Lock the billing owner while deciding against its current plan.
+        SELECT plan INTO current_plan
+        FROM orgs WHERE id = organization AND NOT personal_org AND resource_ownership_enabled
+        FOR SHARE;
+        IF FOUND THEN
+            quota_subject := organization;
+        ELSE
+            quota_subject := owner;
+            SELECT plan INTO STRICT current_plan FROM accounts WHERE id = owner FOR SHARE;
+        END IF;
+        -- Keep these limits in sync with api.MustLimitsFor.
+        SELECT limits.app_limit, limits.account_limit INTO app_limit, account_limit
+        FROM (VALUES ('free', 0, 0), ('hobby', 5, 10), ('pro', 20, 50), ('scale', 100, 500))
+            AS limits(plan, app_limit, account_limit)
+        WHERE limits.plan = current_plan;
+
+        PERFORM pg_advisory_xact_lock(hashtextextended('event-subscription-quota:' || quota_subject::text, 0));
+        SELECT count(*) FILTER (WHERE a.id = serving.app_id),
+               count(*) FILTER (WHERE a.id = serving.app_id AND s.deployment_scope = ''),
+               count(*)
+        INTO active_app_count, active_production_count, active_account_count
+        FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+        JOIN event_subscriptions s ON s.app_id = a.id AND s.enabled
+        WHERE a.status <> 'deleted' AND (a.account_id = quota_subject OR a.org_id = quota_subject)
+          AND CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END = quota_subject;
+        added_count := desired_count - active_production_count;
+        IF added_count > 0 THEN
+            IF active_app_count + added_count > coalesce(app_limit, 0) THEN
+                RAISE EXCEPTION 'release would exceed the app event subscription quota'
+                    USING ERRCODE = '23514', CONSTRAINT = 'release_event_subscription_quota',
+                        DETAIL = jsonb_build_object('plan', current_plan, 'scope', 'app',
+                            'limit', coalesce(app_limit, 0), 'observed', active_app_count + added_count)::text;
+            END IF;
+            IF active_account_count + added_count > coalesce(account_limit, 0) THEN
+                RAISE EXCEPTION 'release would exceed the account event subscription quota'
+                    USING ERRCODE = '23514', CONSTRAINT = 'release_event_subscription_quota',
+                        DETAIL = jsonb_build_object('plan', current_plan, 'scope', 'account',
+                            'limit', coalesce(account_limit, 0), 'observed', active_account_count + added_count)::text;
             END IF;
         END IF;
+    END IF;
 
+    IF intent.release_config IS NOT NULL THEN
         FOR spec IN SELECT * FROM jsonb_to_recordset(intent.release_config->'subscriptions') AS cfg(
             source text, type text, filter jsonb, schema_versions text[], routing_retry_policy jsonb,
             work_policy text, work_key text, work_fairness_key text, work_action text, ordered boolean

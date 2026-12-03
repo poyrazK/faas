@@ -295,7 +295,7 @@ touch them. The tables below map each earlier name.
 | `gregale deploy retry` | `gregale release attempt retry` |
 | `gregale deploy status` | `gregale release attempt get` |
 | `gregale deployment diff` | `gregale release diff` |
-| `gregale deployment event-check` | `gregale release event-check` |
+| `gregale deployment event-check` | `gregale release event check` |
 | `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
 | `gregale deployment event-recovery` | `gregale release event-recovery` |
 | `gregale deployment resolve` | `gregale release resolve` |

@@ -21,7 +21,15 @@ func TestReleaseEventRecoveryInvoicePostgresHTTP(t *testing.T) {
 	store := (*e.Store()).(*state.PgStore)
 	ctx := t.Context()
 	account := (*e.Acct()).ID
-	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account, Slug: "invoice-recovery", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account, Slug: "invoice-recovery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account, ProjectID: project.ID, Slug: "invoice-recovery", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +78,12 @@ func TestReleaseEventRecoveryInvoicePostgresHTTP(t *testing.T) {
 	publish("invoice-150", 150)
 	publish("invoice-160", 160)
 	publish("invoice-170", 170)
+	res := e.Do(t, http.MethodPost, "/v1/events:publish", api.PublishEventRequest{
+		Source: "billing.us", ID: "invoice-staging", Type: "invoice.paid", EnvironmentID: stage.ID, Data: json.RawMessage(`{"amount":150}`),
+	}, nil)
+	if res.Code != http.StatusAccepted {
+		t.Fatalf("publish staging invoice = %d %s", res.Code, res.Body)
+	}
 	settleReleaseRecoveryReceipts(t, store)
 	if err := store.RestoreDeploymentTrafficIfCurrent(ctx, app.ID, stable.ID, candidate.ID); err != nil {
 		t.Fatal(err)
@@ -78,7 +92,7 @@ func TestReleaseEventRecoveryInvoicePostgresHTTP(t *testing.T) {
 	settleReleaseRecoveryReceipts(t, store)
 
 	var page api.ReleaseEventRecoveryPreview
-	res := e.Do(t, http.MethodGet, path+"?limit=1", nil, nil)
+	res = e.Do(t, http.MethodGet, path+"?limit=1", nil, nil)
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &page) != nil || page.RestoredDeploymentID != stable.ID || page.ExaminedCount != 1 ||
 		page.NextCursor == "" || len(page.Receipts) != 0 || page.Skipped["filtered"] != 1 {
 		t.Fatalf("first preview page = %d %s", res.Code, res.Body)

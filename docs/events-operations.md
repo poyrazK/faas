@@ -103,10 +103,10 @@ event_handler_check:
 
 ```sh
 gregale deploy --no-traffic --wait
-gregale release event-check start "$DEPLOYMENT_ID"
-gregale release event-check status "$DEPLOYMENT_ID"
+gregale release event check start "$DEPLOYMENT_ID"
+gregale release event check status "$DEPLOYMENT_ID"
 gregale release timeline "$DEPLOYMENT_ID"
-gregale release traffic promote --deployment "$DEPLOYMENT_ID"
+gregale release traffic promote --release "$DEPLOYMENT_ID"
 ```
 
 Production promotion requires every fixture to pass. The status and timeline show the deployment, artifact fingerprint, fixture revision, number of attempts, and acknowledgment state. A terminal failure or timeout holds the deployment at 0%. Stage the corrected build as a new deployment to run its fixtures again.

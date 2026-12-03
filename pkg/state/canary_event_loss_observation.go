@@ -99,8 +99,8 @@ func (m *MemStore) invalidateCanaryEventLossLocked(appID string) {
 func (m *MemStore) putEventSubscriptionLocked(key string, sub EventSubscription) {
 	prior := m.eventSubscriptions[key]
 	m.eventSubscriptions[key] = sub
-	if sub.Enabled != prior.Enabled || (sub.Enabled &&
-		(!bytes.Equal(sub.Filter, prior.Filter) || !slices.Equal(sub.SchemaVersions, prior.SchemaVersions))) {
+	if sub.DeploymentScope == "" && (sub.Enabled != prior.Enabled || (sub.Enabled &&
+		(!bytes.Equal(sub.Filter, prior.Filter) || !slices.Equal(sub.SchemaVersions, prior.SchemaVersions)))) {
 		m.invalidateCanaryEventLossLocked(sub.AppID)
 	}
 }
@@ -348,6 +348,9 @@ func (m *MemStore) startCanaryEventLossLocked(d Deployment, now time.Time) error
 }
 
 func (m *MemStore) captureCanaryEventLossLocked(accountID, key string, id int64, payload []byte) {
+	if len(m.canaryEventLoss) == 0 || !memEventInEnvironment(payload, "") {
+		return
+	}
 	for _, o := range m.canaryEventLoss {
 		if o.accountID == accountID && o.staleReason == "" && m.eventAppInProducerReachLocked(accountID, payload, o.appID) {
 			o.pending[id] = key

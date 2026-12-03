@@ -422,6 +422,7 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/mode":                            authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/delete":                          authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/edit":                            authz.OrgActionManageAppSecurity,
+	"POST /dashboard/apps/{slug}/edge-rules/{id}/waf-block":                       authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/waf-exclusions":                  authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/rollback":                             authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/security-headers":                     authz.OrgActionManageAppSecurity,

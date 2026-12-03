@@ -114,7 +114,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
 	{"release timeline", "deployment timeline"},
-	{"release event-check", "deployment event-check"},
+	{"release event check", "deployment event-check"},
 	{"release event-recovery", "deployment event-recovery"},
 	{"release event-recovery list", "deployment event-recovery preview"},
 	{"release resolve", "deployment resolve"},

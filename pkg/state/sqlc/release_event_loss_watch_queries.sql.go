@@ -397,6 +397,7 @@ FROM event_fanout_outbox o
 WHERE o.account_id = $1::uuid
   AND (o.created_at, o.id) > ($2::timestamptz, $3::bigint)
   AND o.created_at < $4::timestamptz
+  AND coalesce(o.payload->>'environmentid', '') = ''
   AND event_app_in_producer_reach(o.account_id, o.payload->>'producer', $5::text)
 ORDER BY o.created_at, o.id LIMIT $6::integer
 `

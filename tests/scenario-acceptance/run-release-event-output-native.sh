@@ -31,10 +31,10 @@ run_check() {
   printf '%s\n' "$mode" >"$fixture/output-mode"
   receipt=$(gregale deploy --path "$fixture" --source=worktree --name "$GREGALE_RELEASE_OUTPUT_TEST_APP" --app --no-traffic --wait --json)
   deployment=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$receipt")
-  gregale release event-check start "$deployment" --json >/dev/null
+  gregale release event check start "$deployment" --json >/dev/null
   deadline=$((SECONDS + 210))
   while (( SECONDS < deadline )); do
-    report=$(gregale release event-check status "$deployment" --json)
+    report=$(gregale release event check status "$deployment" --json)
     status=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$report")
     if [[ "$status" != pending && "$status" != running ]]; then
       python3 -c '

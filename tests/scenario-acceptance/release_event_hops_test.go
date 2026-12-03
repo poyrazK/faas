@@ -2201,7 +2201,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 		sub, _, err := store.UpsertEventSubscription(ctx, account, consumer.AppID,
 			"capacity.fixture."+strconv.Itoa(remaining), "capacity.fixture", nil)
 		mustOutputAssertion(t, err)
-		appSlotHolders = append(appSlotHolders, seedReleaseHandlerCapacitySlots(t, pool, account, consumer.AppID, sub.ID, n)...)
+		appSlotHolders = append(appSlotHolders, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, consumer.AppID, sub.ID, n)...)
 		remaining -= n
 	}
 	fixtureInvocations = append(fixtureInvocations, appSlotHolders...)
@@ -2457,7 +2457,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 
 		// Restore the original live counts for the remaining capacity scenarios.
 		mustOutputAssertion(t, store.CancelInvocation(ctx, replayID))
-		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, pool, account, consumer.AppID, siblingSubscription, 1)...)
+		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, consumer.AppID, siblingSubscription, 1)...)
 	})
 
 	t.Run("scheduled_fallback_observes_slot_release_only_after_commit", func(t *testing.T) {
@@ -2537,7 +2537,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 		}
 		fixtureInvocations = append(fixtureInvocations, item.ReplayInvocationID)
 		mustOutputAssertion(t, store.CancelInvocation(ctx, item.ReplayInvocationID))
-		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, pool, account, consumer.AppID, subscriptionID, 1)...)
+		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, consumer.AppID, subscriptionID, 1)...)
 	})
 
 	t.Run("durable_slot_release_progresses_under_scheduled_load", func(t *testing.T) {
@@ -2610,7 +2610,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 		}
 		fixtureInvocations = append(fixtureInvocations, first.ReplayInvocationID)
 		mustOutputAssertion(t, store.CancelInvocation(ctx, first.ReplayInvocationID))
-		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, pool, account, consumer.AppID, subscriptionID, 1)...)
+		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, consumer.AppID, subscriptionID, 1)...)
 	})
 
 	capacitySelection := confirmProtectedPositions(8)
@@ -2725,7 +2725,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 	if ready, age := readWakeHealth(); ready != 1 || age <= firstReadyAge {
 		t.Fatalf("expected the unclaimed wake's age to rise: count %v age %v, first age %v", ready, age, firstReadyAge)
 	}
-	fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, pool, account, consumer.AppID, wakeSubscription, 1)...)
+	fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, consumer.AppID, wakeSubscription, 1)...)
 	if beforeClaim := readCapacityItem(capacitySelection.SelectionID); beforeClaim.LastAttemptTrigger != "scheduled_check" ||
 		beforeClaim.LastAttemptAt == nil || !beforeClaim.LastAttemptAt.Equal(*waiting.LastAttemptAt) {
 		t.Fatalf("the wakeup changed the last attempt before a worker claimed it: %+v", beforeClaim)
@@ -2778,7 +2778,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 	assertCapacityWaitKey(laterSelection.SelectionID, consumer.AppID, consumer.ID)
 	_, err = store.SetEventSubscriptionCapacity(ctx, account, consumer.AppID, consumer.ID, current.MaxPendingDeliveries)
 	mustOutputAssertion(t, err)
-	unrelated := seedReleaseHandlerCapacitySlots(t, pool, account, app, uuid.NewString(), 1)[0]
+	unrelated := seedReleaseHandlerCapacitySlots(t, ctx, pool, account, app, uuid.NewString(), 1)[0]
 	fixtureInvocations = append(fixtureInvocations, unrelated)
 	mustOutputAssertion(t, store.CancelInvocation(ctx, unrelated))
 	for _, id := range []string{capacitySelection.SelectionID, laterSelection.SelectionID} {
@@ -2923,7 +2923,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 		inApp := min(remaining, limits.PerApp)
 		for left := inApp; left > 0; {
 			n := min(left, limits.PerConsumer)
-			accountSlotHolders = append(accountSlotHolders, seedReleaseHandlerCapacitySlots(t, pool, account, holderAppID, uuid.NewString(), n)...)
+			accountSlotHolders = append(accountSlotHolders, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, holderAppID, uuid.NewString(), n)...)
 			left -= n
 		}
 		remaining -= inApp
@@ -2938,7 +2938,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 	_, err = pool.Exec(ctx, `INSERT INTO event_delivery_capacity(account_id,consumer_limit,app_limit,account_limit)
 		VALUES ($1,$2,$3,$4)`, foreignAccount.ID, limits.PerConsumer, limits.PerApp, limits.PerAccount)
 	mustOutputAssertion(t, err)
-	foreignHolder := seedReleaseHandlerCapacitySlots(t, pool, foreignAccount.ID, foreignAppID, uuid.NewString(), 1)[0]
+	foreignHolder := seedReleaseHandlerCapacitySlots(t, ctx, pool, foreignAccount.ID, foreignAppID, uuid.NewString(), 1)[0]
 	fixtureInvocations = append(fixtureInvocations, foreignHolder)
 
 	t.Run("release_before_account_wait_commit", func(t *testing.T) {
@@ -2982,7 +2982,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 
 		// Restore the original live counts for the remaining capacity scenarios.
 		mustOutputAssertion(t, store.CancelInvocation(ctx, replayID))
-		accountSlotHolders = append(accountSlotHolders, seedReleaseHandlerCapacitySlots(t, pool, account, holderApp, holderSubscription, 1)...)
+		accountSlotHolders = append(accountSlotHolders, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, holderApp, holderSubscription, 1)...)
 	})
 
 	accountAttemptAt := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
@@ -3223,7 +3223,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 		mustOutputAssertion(t, err)
 		_, err = store.SetEventSubscriptionCapacity(ctx, account, capacityApp, fixedConsumer.ID, 1)
 		mustOutputAssertion(t, err)
-		holders := seedReleaseHandlerCapacitySlots(t, pool, account, capacityApp, fixedConsumer.ID, 1)
+		holders := seedReleaseHandlerCapacitySlots(t, ctx, pool, account, capacityApp, fixedConsumer.ID, 1)
 		defer func() {
 			_, err := store.DeleteInvocationsByIDs(ctx, holders)
 			mustOutputAssertion(t, err)
@@ -3248,7 +3248,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 			inApp := min(remaining, upgradedLimits.PerApp)
 			for left := inApp; left > 0; {
 				n := min(left, upgradedLimits.PerConsumer)
-				holders = append(holders, seedReleaseHandlerCapacitySlots(t, pool, account, holderApp, uuid.NewString(), n)...)
+				holders = append(holders, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, holderApp, uuid.NewString(), n)...)
 				left -= n
 			}
 			remaining -= inApp
@@ -3341,7 +3341,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 
 	// Retain a sibling app backlog large enough to fill its upgraded app limit.
 	fullAppID := newCapacityApp(account)
-	fullAppSource := seedReleaseHandlerCapacitySlots(t, pool, account, fullAppID, uuid.NewString(), 1)[0]
+	fullAppSource := seedReleaseHandlerCapacitySlots(t, ctx, pool, account, fullAppID, uuid.NewString(), 1)[0]
 	mustOutputAssertion(t, store.CancelInvocation(ctx, fullAppSource))
 	fullAppSlots := []string{fullAppSource}
 	defer func() {
@@ -3350,7 +3350,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 	}()
 	for remaining := upgradedLimits.PerApp; remaining > 0; {
 		n := min(remaining, upgradedLimits.PerConsumer)
-		fullAppSlots = append(fullAppSlots, seedReleaseHandlerCapacitySlots(t, pool, account, fullAppID, uuid.NewString(), n)...)
+		fullAppSlots = append(fullAppSlots, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, fullAppID, uuid.NewString(), n)...)
 		remaining -= n
 	}
 	upgradeAttemptAt := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
@@ -3417,7 +3417,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 	mustOutputAssertion(t, err)
 	_, err = store.SetEventSubscriptionCapacity(ctx, account, consumer.AppID, fixedConsumer.ID, 1)
 	mustOutputAssertion(t, err)
-	fixedSlots := seedReleaseHandlerCapacitySlots(t, pool, account, consumer.AppID, fixedConsumer.ID, 2)
+	fixedSlots := seedReleaseHandlerCapacitySlots(t, ctx, pool, account, consumer.AppID, fixedConsumer.ID, 2)
 	fixtureInvocations = append(fixtureInvocations, fixedSlots...)
 	mustOutputAssertion(t, store.CancelInvocation(ctx, fixedSlots[0]))
 
@@ -3429,7 +3429,7 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 	planConsumerLoad, err := store.GetEventSubscriptionDeliveryControl(ctx, account, consumer.AppID, consumer.ID)
 	mustOutputAssertion(t, err)
 	if remaining := limits.PerConsumer - int(planConsumerLoad.LiveDeliveries); remaining > 0 {
-		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, pool, account, consumer.AppID, consumer.ID, remaining)...)
+		fixtureInvocations = append(fixtureInvocations, seedReleaseHandlerCapacitySlots(t, ctx, pool, account, consumer.AppID, consumer.ID, remaining)...)
 	}
 	var pendingInAccount int
 	mustOutputAssertion(t, pool.QueryRow(ctx, "SELECT count(*) FROM event_delivery_slots WHERE account_id=$1 AND live", account).Scan(&pendingInAccount))
@@ -3853,17 +3853,17 @@ func (run handlerRetryWorkerFunc) ProcessNextReleaseEventRoutingHandlerRetrySele
 	return run(ctx, now, priority, rotation)
 }
 
-func seedReleaseHandlerCapacitySlots(t *testing.T, pool *pgxpool.Pool, account, app, subscription string, count int) []string {
+func seedReleaseHandlerCapacitySlots(t *testing.T, ctx context.Context, pool *pgxpool.Pool, account, app, subscription string, count int) []string {
 	t.Helper()
 	var ids []string
-	mustOutputAssertion(t, pool.QueryRow(t.Context(), `
+	mustOutputAssertion(t, pool.QueryRow(ctx, `
 		WITH pending AS (
 			INSERT INTO invocations(account_id,app_id,source,due_at)
 			SELECT $1::uuid,$2::uuid,'esm',clock_timestamp()+interval '1 hour' FROM generate_series(1,$3::integer)
 			RETURNING id
 		)
 		SELECT array_agg(id::text ORDER BY id) FROM pending`, account, app, count).Scan(&ids))
-	_, err := pool.Exec(t.Context(), `INSERT INTO event_delivery_slots(invocation_id,account_id,app_id,subscription_id)
+	_, err := pool.Exec(ctx, `INSERT INTO event_delivery_slots(invocation_id,account_id,app_id,subscription_id)
 		SELECT id,$1::uuid,$2::uuid,$3::text FROM unnest($4::uuid[]) id`, account, app, subscription, ids)
 	mustOutputAssertion(t, err)
 	return ids

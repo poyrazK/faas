@@ -80,52 +80,52 @@ func cmdReleaseEventRecoveryPreview(args []string) int {
 }
 
 func writeReleaseEventRecoveryPreview(p api.ReleaseEventRecoveryPreview) {
-	fmt.Fprintf(osStdout, "Event recovery for release %s\n", p.DeploymentID)
-	fmt.Fprintf(osStdout, "Cutover %s · rollback %s · restored %s\n", p.CutoverAt.Format(time.RFC3339Nano), p.RollbackAt.Format(time.RFC3339Nano), p.RestoredDeploymentID)
+	_, _ = fmt.Fprintf(osStdout, "Event recovery for release %s\n", p.DeploymentID)
+	_, _ = fmt.Fprintf(osStdout, "Cutover %s · rollback %s · restored %s\n", p.CutoverAt.Format(time.RFC3339Nano), p.RollbackAt.Format(time.RFC3339Nano), p.RestoredDeploymentID)
 	if p.RetentionGap {
-		fmt.Fprintln(osStdout, "Some receipts in this window may be outside retained history.")
+		_, _ = fmt.Fprintln(osStdout, "Some receipts in this window may be outside retained history.")
 	}
 	if p.SubscriptionID == "" {
 		if len(p.Targets) == 0 {
-			fmt.Fprintln(osStdout, "No eligible ordinary subscriptions are enabled.")
+			_, _ = fmt.Fprintln(osStdout, "No eligible ordinary subscriptions are enabled.")
 			return
 		}
-		fmt.Fprintln(osStdout, "Choose a restored subscription with --subscription-id.")
+		_, _ = fmt.Fprintln(osStdout, "Choose a restored subscription with --subscription-id.")
 		for _, target := range p.Targets {
-			fmt.Fprintf(osStdout, "  %s  %s  %s\n", target.SubscriptionID, oneLine(target.Source), oneLine(target.Type))
+			_, _ = fmt.Fprintf(osStdout, "  %s  %s  %s\n", target.SubscriptionID, oneLine(target.Source), oneLine(target.Type))
 		}
 		return
 	}
-	fmt.Fprintf(osStdout, "%d confirmed receipts out of %d examined\n", len(p.Receipts), p.ExaminedCount)
+	_, _ = fmt.Fprintf(osStdout, "%d confirmed receipts out of %d examined\n", len(p.Receipts), p.ExaminedCount)
 	for _, receipt := range p.Receipts {
-		fmt.Fprintf(osStdout, "  %s  %s\n", receipt.AcceptedAt.Format(time.RFC3339Nano), receipt.ReceiptURL)
+		_, _ = fmt.Fprintf(osStdout, "  %s  %s\n", receipt.AcceptedAt.Format(time.RFC3339Nano), receipt.ReceiptURL)
 	}
 	for _, reason := range slices.Sorted(maps.Keys(p.Skipped)) {
-		fmt.Fprintf(osStdout, "  %s %d\n", reason, p.Skipped[reason])
+		_, _ = fmt.Fprintf(osStdout, "  %s %d\n", reason, p.Skipped[reason])
 	}
 	if p.Selection != "" {
-		fmt.Fprintf(osStdout, "Selection %s\n", p.Selection)
+		_, _ = fmt.Fprintf(osStdout, "Selection %s\n", p.Selection)
 	}
 	if p.NextCursor != "" {
-		fmt.Fprintf(osStdout, "Next page --after %s\n", p.NextCursor)
+		_, _ = fmt.Fprintf(osStdout, "Next page --after %s\n", p.NextCursor)
 	}
 }
 
 func writeReleaseExecutionRecoveryPreview(p api.ReleaseEventExecutionRecoveryPreview) {
-	fmt.Fprintf(osStdout, "Handler recovery for release %s · restored %s\n", p.DeploymentID, p.RestoredDeploymentID)
-	fmt.Fprintf(osStdout, "%d confirmed terminal failures out of %d examined\n", len(p.Executions), p.ExaminedCount)
+	_, _ = fmt.Fprintf(osStdout, "Handler recovery for release %s · restored %s\n", p.DeploymentID, p.RestoredDeploymentID)
+	_, _ = fmt.Fprintf(osStdout, "%d confirmed terminal failures out of %d examined\n", len(p.Executions), p.ExaminedCount)
 	for _, item := range p.Executions {
-		fmt.Fprintf(osStdout, "  %s · %s · invocation %s · %s\n", item.FailedAt.Format(time.RFC3339Nano), item.FailureCode,
+		_, _ = fmt.Fprintf(osStdout, "  %s · %s · invocation %s · %s\n", item.FailedAt.Format(time.RFC3339Nano), item.FailureCode,
 			item.InvocationID, api.EventReceiptURL(item.EventSource, item.EventID))
 	}
 	for _, reason := range slices.Sorted(maps.Keys(p.Skipped)) {
-		fmt.Fprintf(osStdout, "  %s %d\n", reason, p.Skipped[reason])
+		_, _ = fmt.Fprintf(osStdout, "  %s %d\n", reason, p.Skipped[reason])
 	}
 	if p.Selection != "" {
-		fmt.Fprintf(osStdout, "Selection %s\n", p.Selection)
+		_, _ = fmt.Fprintf(osStdout, "Selection %s\n", p.Selection)
 	}
 	if p.NextCursor != "" {
-		fmt.Fprintf(osStdout, "Next page --after %s\n", p.NextCursor)
+		_, _ = fmt.Fprintf(osStdout, "Next page --after %s\n", p.NextCursor)
 	}
 }
 
@@ -209,7 +209,7 @@ func cmdReleaseEventRecoveryItems(args []string) int {
 	}
 	writeEventRecoveryItems(page.Items)
 	if page.NextAfter > 0 {
-		fmt.Fprintf(osStdout, "Next page --after %d\n", page.NextAfter)
+		_, _ = fmt.Fprintf(osStdout, "Next page --after %d\n", page.NextAfter)
 	}
 	return 0
 }

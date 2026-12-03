@@ -30,6 +30,7 @@ SELECT id, created_at, payload
 FROM event_fanout_outbox
 WHERE account_id=sqlc.arg(account_id)::uuid
   AND created_at >= sqlc.arg(from_at)::timestamptz AND created_at < sqlc.arg(cutoff_at)::timestamptz
+  AND coalesce(payload->>'environmentid', '') = ''
   AND event_app_in_producer_reach(account_id, payload->>'producer', sqlc.arg(app_id)::text)
 ORDER BY created_at, id LIMIT sqlc.arg(page_limit)::integer;
 

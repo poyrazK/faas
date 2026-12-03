@@ -27,7 +27,7 @@ func releaseEventLossWatchLines(watch *api.ReleaseEventLossWatch) []string {
 	}
 	lines = appendEventWatchRollbackLines(lines, "Event loss rollback", watch.Rollback)
 	if watch.RecoveryURL != "" {
-		lines = append(lines, "  Recovery preview  gregale release event-recovery preview "+watch.DeploymentID)
+		lines = append(lines, "  Recovery preview  gregale release event-recovery list "+watch.DeploymentID)
 	}
 	return lines
 }

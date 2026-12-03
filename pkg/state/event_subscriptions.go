@@ -483,7 +483,7 @@ func (m *MemStore) DeleteEventSubscription(_ context.Context, id, accountID, app
 			return ErrNotFound
 		}
 		delete(m.eventSubscriptions, key)
-		if subscription.Enabled {
+		if subscription.Enabled && subscription.DeploymentScope == "" {
 			m.invalidateCanaryEventLossLocked(subscription.AppID)
 		}
 		delete(m.eventWorkBindings, id)

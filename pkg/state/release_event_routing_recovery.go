@@ -179,7 +179,7 @@ func routingRecoveryTarget(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, scop
 			Source: route.Source, Type: route.Type, Filter: route.Filter, SchemaVersions: route.SchemaVersions}
 		matched, err := predicate.Match(event)
 		if err != nil {
-			return target, nil
+			return target, nil //nolint:nilerr // An unreadable matcher makes the route ambiguous.
 		}
 		if !matched {
 			continue
@@ -205,7 +205,7 @@ func routingRecoveryTarget(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, scop
 	fingerprint, err := releaseEventSubscriptionFingerprint(api.EventSubscriptionSpec{Source: target.Source, Type: target.Type,
 		Filter: target.Filter, SchemaVersions: target.SchemaVersions, RoutingRetryPolicy: target.RoutingRetryPolicy})
 	if err != nil || !slices.Contains(tested, fingerprint) || !target.Enabled || row.WorkBound {
-		return EventSubscription{}, nil
+		return EventSubscription{}, nil //nolint:nilerr // Unverifiable targets are ineligible for recovery.
 	}
 	return target, nil
 }
@@ -232,8 +232,8 @@ func eligibleRoutingRecoveryReceipt(ctx context.Context, q *sqlc.Queries, tx pgx
 		return eligible, nil
 	}
 	event, err := decodeRetainedEvent(retainedEventCandidate{payload: row.Payload, acceptedAt: row.CreatedAt.Time}, uuidString(scope.AccountID))
-	if err != nil || event.PlatformTenantID != "" || event.ID != row.EventID || event.Source != row.Source || event.Type != row.EventType {
-		return eligible, nil
+	if err != nil || event.PlatformTenantID != "" || event.EnvironmentID != "" || event.ID != row.EventID || event.Source != row.Source || event.Type != row.EventType {
+		return eligible, nil //nolint:nilerr // Unverifiable receipts are ineligible for recovery.
 	}
 	target, err := routingRecoveryTarget(ctx, q, tx, scope, evidence.TestedSubscriptions, event)
 	if err != nil || target.ID == "" {

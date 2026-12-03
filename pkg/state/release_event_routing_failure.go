@@ -50,14 +50,14 @@ func previewRoutingRecoveryFailure(ctx context.Context, q *sqlc.Queries, tx pgx.
 	var proof sqlc.ReadReleaseEventRoutingFailureProofRow
 	var progress map[string]PublishedEventRecipientProgress
 	if json.Unmarshal(row.RecipientProgress, &progress) != nil {
-		return proof, true, nil
+		return proof, true, nil //nolint:nilerr // Malformed progress means the receipt is unverified.
 	}
 	if progress[target.ID].State != PublishedEventRecipientFailed {
 		return proof, false, nil
 	}
 	var snapshot []PublishedEventRecipient
 	if json.Unmarshal(row.RecipientSnapshot, &snapshot) != nil {
-		return proof, true, nil
+		return proof, true, nil //nolint:nilerr // Malformed snapshots cannot prove the original recipient.
 	}
 	original := capturedRoutingRecoverySubscriber(snapshot, target, event)
 	if original.ID == "" {

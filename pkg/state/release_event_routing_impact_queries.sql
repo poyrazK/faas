@@ -28,6 +28,7 @@ WITH scanned AS MATERIALIZED (
     FROM event_fanout_outbox o
     WHERE o.account_id = sqlc.arg(account_id)::uuid AND o.created_at >= sqlc.arg(window_start)::timestamptz
       AND o.created_at < sqlc.arg(window_end)::timestamptz
+      AND coalesce(o.payload->>'environmentid', '') = ''
     ORDER BY o.created_at DESC, o.id DESC LIMIT sqlc.arg(receipt_limit)::int
 )
 SELECT id, created_at, from_publisher, CASE WHEN from_publisher THEN source ELSE '' END::text AS source,

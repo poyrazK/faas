@@ -461,9 +461,7 @@ func (s *PgStore) ReleaseEventHandlerFixtureAcknowledgment(ctx context.Context, 
 	}
 	account, err := q.AuthorizeReleaseEventHandlerFixtureAcknowledgment(ctx, s.pool, params)
 	if errors.Is(err, pgx.ErrNoRows) {
-		account, err = q.AuthorizeReleaseEventHandlerHopAcknowledgment(ctx, s.pool, sqlc.AuthorizeReleaseEventHandlerHopAcknowledgmentParams{
-			AppID: params.AppID, RunID: params.RunID, Slug: params.Slug, InvocationID: params.InvocationID,
-		})
+		account, err = q.AuthorizeReleaseEventHandlerHopAcknowledgment(ctx, s.pool, sqlc.AuthorizeReleaseEventHandlerHopAcknowledgmentParams(params))
 	}
 	if err != nil {
 		return api.EventAcknowledgmentStatus{}, mapErr(err)

@@ -16,6 +16,7 @@ ORDER BY failed.opened_at DESC LIMIT 1;
 SELECT s.*, EXISTS (SELECT 1 FROM event_subscription_work_bindings b WHERE b.subscription_id = s.id) AS work_bound
 FROM event_subscriptions s
 WHERE s.account_id = sqlc.arg(account_id)::uuid AND s.app_id = sqlc.arg(app_id)::uuid
+  AND s.deployment_scope = '' AND s.environment_id IS NULL
   AND s.id = ANY(sqlc.arg(ids)::uuid[]) AND s.enabled
   AND s.updated_at <= sqlc.arg(restored_at)::timestamptz
 ORDER BY s.source, s.type, s.id
@@ -34,6 +35,7 @@ WHERE o.account_id = sqlc.arg(account_id)::uuid AND o.created_at >= sqlc.arg(fro
   AND o.created_at < sqlc.arg(until_at)::timestamptz
   AND (o.created_at, o.id) > (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_id)::bigint)
   AND (cardinality(sqlc.arg(ids)::bigint[]) = 0 OR o.id = ANY(sqlc.arg(ids)::bigint[]))
+  AND coalesce(o.payload->>'environmentid', '') = ''
   AND event_app_in_producer_reach(o.account_id, o.payload->>'producer', sqlc.arg(app_id)::text)
 ORDER BY o.created_at, o.id LIMIT sqlc.arg(page_limit)::integer;
 

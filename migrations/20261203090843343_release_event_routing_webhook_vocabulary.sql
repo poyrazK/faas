@@ -12,8 +12,9 @@ BEGIN
     WHERE conrelid = 'app_webhook_event_outbox'::regclass AND conname = 'app_webhook_event_outbox_event_chk';
     EXECUTE format(
         'ALTER TABLE app_webhook_event_outbox ADD CONSTRAINT app_webhook_event_outbox_event_routing_chk
-         CHECK (%s OR event = %L OR event = %L) NOT VALID',
-        previous_expression, 'deployment.event_routing_drift_detected', 'deployment.event_routing_restored');
+         CHECK (%s OR event = %L OR event = %L OR event = %L OR event = %L) NOT VALID',
+        previous_expression, 'deployment.event_loss_detected', 'deployment.event_execution_failed',
+        'deployment.event_routing_drift_detected', 'deployment.event_routing_restored');
 END $$;
 -- +goose StatementEnd
 

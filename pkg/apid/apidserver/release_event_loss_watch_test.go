@@ -4,12 +4,15 @@ package apidserver_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -20,7 +23,15 @@ func TestReleaseEventLossWatchPostgresHTTP(t *testing.T) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
 	store := (*e.Store()).(*state.PgStore)
 	pool, ctx, account := *e.Pool(), t.Context(), *e.Acct()
-	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, Slug: "invoice-watch", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "invoice-watch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, ProjectID: project.ID, Slug: "invoice-watch", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +123,24 @@ func TestReleaseEventLossWatchPostgresHTTP(t *testing.T) {
 	if _, err := store.UpdateDeploymentTraffic(ctx, candidate.ID, 100, stable.ID); err != nil {
 		t.Fatal(err)
 	}
+	from := time.Now()
+	stageEvent := e.Do(t, http.MethodPost, "/v1/events:publish", api.PublishEventRequest{
+		ID: "invoice-staging", Source: "billing.us", Type: "invoice.paid", EnvironmentID: stage.ID, Data: json.RawMessage(`{"amount":250}`),
+	}, nil)
+	if stageEvent.Code != http.StatusAccepted {
+		t.Fatalf("publish staging invoice = %d %s", stageEvent.Code, stageEvent.Body)
+	}
+	impact, err := store.PreviewEventRoutingImpact(ctx, account.ID, app.ID, api.EventRoutingImpactRequest{
+		From: from, Until: time.Now(), EventSubscriptions: []api.EventSubscriptionSpec{},
+	})
+	if err != nil || impact.ExaminedCount != 0 || impact.LostEventCount != 0 {
+		t.Fatalf("routing impact with staging-only traffic = %+v, %v", impact, err)
+	}
+	if r := sample(); r.Status != api.ReleaseEventLossWatchObserving || r.ExaminedCount != 0 || r.LostEventCount != 0 {
+		t.Fatalf("production watch with staging-only traffic = %+v", r)
+	}
 	publish("invoice-150", 150)
+	forceDue(candidate.ID, false)
 	if r := sample(); r.Status != api.ReleaseEventLossWatchObserving || r.ExaminedCount != 1 || r.LostEventCount != 1 || r.AlertedAt != nil {
 		t.Fatalf("first sample before minimum = %+v", r)
 	}
@@ -236,5 +264,69 @@ func TestReleaseEventSubscriptionQuotaAtPromotion(t *testing.T) {
 	}
 	if promoted := promote(); promoted.Code != http.StatusOK {
 		t.Fatalf("promotion after upgrade = %d %s", promoted.Code, promoted.Body)
+	}
+}
+
+func TestLegacyReleaseEventSubscriptionQuotaAtRollback(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanPro)
+	ctx, account, store := t.Context(), (*e.Acct()).ID, (*e.Store()).(*state.PgStore)
+	app, err := store.CreateApp(ctx, state.App{AccountID: account, Slug: "legacy-event-quota", Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createRelease := func(traffic int, specs []api.EventSubscriptionSpec) state.Deployment {
+		t.Helper()
+		dep, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, &state.DeploymentEventSubscriptionConfig{Subscriptions: specs}), state.Deployment{
+			AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
+			TrafficPercent: traffic, TrafficPercentExplicit: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(ctx, dep.ID); err != nil {
+			t.Fatal(err)
+		}
+		return dep
+	}
+
+	limit := api.MustLimitsFor(api.PlanHobby).EventSubscriptionsPerApp
+	specs := make([]api.EventSubscriptionSpec, limit+1)
+	for i := range specs {
+		specs[i] = api.EventSubscriptionSpec{Source: "billing", Type: fmt.Sprintf("invoice.%d", i), Filter: json.RawMessage(`{}`)}
+	}
+	legacy := createRelease(100, specs)
+	if _, err := (*e.Pool()).Exec(ctx, `UPDATE deployment_event_subscription_intents SET release_config = NULL WHERE deployment_id = $1`, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	current := createRelease(0, []api.EventSubscriptionSpec{})
+	if _, err := store.UpdateDeploymentTraffic(ctx, current.ID, 100, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAccountPlan(ctx, account, api.PlanHobby); err != nil {
+		t.Fatal(err)
+	}
+
+	err = store.RestoreDeploymentTrafficIfCurrent(ctx, app.ID, legacy.ID, current.ID)
+	var quota *pgconn.PgError
+	if !errors.As(err, &quota) || quota.ConstraintName != "release_event_subscription_quota" {
+		t.Fatalf("legacy rollback after downgrade = %v", err)
+	}
+	if deployment, err := store.DeploymentByID(ctx, current.ID); err != nil || deployment.TrafficPercent != 100 {
+		t.Fatalf("rejected rollback moved traffic: %+v, %v", deployment, err)
+	}
+	if err := store.UpdateAccountPlan(ctx, account, api.PlanPro); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RestoreDeploymentTrafficIfCurrent(ctx, app.ID, legacy.ID, current.ID); err != nil {
+		t.Fatalf("legacy rollback after upgrade: %v", err)
+	}
+	subs, err := store.ListEventSubscriptionsForApp(ctx, app.ID)
+	if err != nil || len(subs) != len(specs) {
+		t.Fatalf("restored subscriptions = %v, %v", subs, err)
+	}
+	for _, sub := range subs {
+		if !sub.Enabled {
+			t.Fatalf("restored subscription %s is disabled", sub.ID)
+		}
 	}
 }

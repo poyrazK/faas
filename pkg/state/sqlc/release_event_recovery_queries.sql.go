@@ -40,6 +40,7 @@ WHERE o.account_id = $3::uuid AND o.created_at >= $4::timestamptz
   AND o.created_at < $5::timestamptz
   AND (o.created_at, o.id) > ($6::timestamptz, $7::bigint)
   AND (cardinality($8::bigint[]) = 0 OR o.id = ANY($8::bigint[]))
+  AND coalesce(o.payload->>'environmentid', '') = ''
   AND event_app_in_producer_reach(o.account_id, o.payload->>'producer', $1::text)
 ORDER BY o.created_at, o.id LIMIT $9::integer
 `
@@ -265,6 +266,7 @@ const releaseEventRecoveryTargets = `-- name: ReleaseEventRecoveryTargets :many
 SELECT s.id, s.account_id, s.app_id, s.source, s.type, s.filter, s.enabled, s.created_at, s.updated_at, s.routing_retry_policy, s.schema_versions, s.acknowledgment_lease_seconds, s.deployment_scope, s.environment_id, s.clone_paused, EXISTS (SELECT 1 FROM event_subscription_work_bindings b WHERE b.subscription_id = s.id) AS work_bound
 FROM event_subscriptions s
 WHERE s.account_id = $1::uuid AND s.app_id = $2::uuid
+  AND s.deployment_scope = '' AND s.environment_id IS NULL
   AND s.id = ANY($3::uuid[]) AND s.enabled
   AND s.updated_at <= $4::timestamptz
 ORDER BY s.source, s.type, s.id

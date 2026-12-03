@@ -1080,6 +1080,7 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	if watchExecution && inv.Source == state.InvocationAsyncInvoke && inv.Attempts > 0 &&
 		inv.ReplayGeneration == 0 && req.Header.Get("X-Gregale-Event-Subscription-Id") != "" {
 		observed, deployment := gateway.ObserveGuestResponse(req.Context())
+		//nolint:contextcheck // ObserveGuestResponse derives observed from req.Context().
 		req = req.WithContext(observed)
 		answeredBy = deployment
 	}

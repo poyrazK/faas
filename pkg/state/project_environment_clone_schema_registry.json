@@ -19928,6 +19928,21 @@
     "kind": "operational"
   },
   {
+    "table": "release_event_routing_handler_followup_replays",
+    "columns": [
+      "completed_at",
+      "invocation_created_at",
+      "invocation_id",
+      "position",
+      "recorded_at",
+      "replay_generation",
+      "selection_id",
+      "terminal_attempts",
+      "terminal_state"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_event_routing_handler_retry_selection_items",
     "columns": [
       "accepted_at",
@@ -19961,6 +19976,7 @@
   {
     "table": "release_event_routing_handler_retry_selection_notices",
     "columns": [
+      "followup_due_at",
       "next_check_at",
       "processed_at",
       "publisher_org_id",
@@ -19980,7 +19996,12 @@
       "created_at",
       "id",
       "idempotency_key",
-      "selection_sha256"
+      "parent_selection_id",
+      "protection_warning_processed_at",
+      "receipt_protection_until",
+      "selection_sha256",
+      "target_deployment_id",
+      "target_window_id"
     ],
     "kind": "operational"
   },
