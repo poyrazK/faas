@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/devloop"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -148,7 +149,7 @@ import (
 type server struct {
 	// envExec opens non-production values for `gregale env exec`; nil keeps
 	// it off (env_exec.go, ADR-20261128195037 §3).
-	envExec                  envExecOpener
+	envExec                  envvars.Opener
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
