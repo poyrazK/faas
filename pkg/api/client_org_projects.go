@@ -194,6 +194,13 @@ func (c *Client) GetOrgProjectEnvironmentConfigDiff(ctx context.Context, orgSlug
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// ListOrgProjectEnvironmentConfigVersions addresses a project in the named organization.
+func (c *Client) ListOrgProjectEnvironmentConfigVersions(ctx context.Context, orgSlug string, projectSlug, environmentSlug string, limit int) (ProjectEnvironmentConfigVersionsResponse, error) {
+	var out ProjectEnvironmentConfigVersionsResponse
+	path := orgProjectPath(orgSlug) + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "/config/versions?limit=" + strconv.Itoa(limit)
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // GetOrgProjectEnvironmentDiff addresses a project in the named organization.
 func (c *Client) GetOrgProjectEnvironmentDiff(ctx context.Context, orgSlug string, projectSlug, targetEnvironment, sourceEnvironment string) (ProjectEnvironmentDiffResponse, error) {
 	var out ProjectEnvironmentDiffResponse

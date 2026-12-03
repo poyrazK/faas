@@ -2458,6 +2458,11 @@ const PostReleaseWatchBatchSize = 100
 // Plan-independent, like the first-wake rollback.
 const ConfigRevisionsRetained = 100
 const ConfigRevisionsListMax = 100
+
+// ProjectEnvironmentConfigVersionsListDefault is how many configuration
+// versions `environment env history` lists without --limit
+// (ADR-20261128195037 §1.6); at most ConfigRevisionsListMax.
+const ProjectEnvironmentConfigVersionsListDefault = 20
 const ConfigGuardWindowMinutes = 10
 const ConfigGuardMaxWait = 24 * time.Hour
 const ConfigGuardBaseline = time.Hour

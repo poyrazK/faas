@@ -1254,6 +1254,8 @@ export type { ProjectDeploymentReadiness } from './ProjectDeploymentReadiness.js
 export type { ProjectEnvironmentConfigChange } from './ProjectEnvironmentConfigChange.js';
 export type { ProjectEnvironmentConfigDiffResponse } from './ProjectEnvironmentConfigDiffResponse.js';
 export type { ProjectEnvironmentConfigResponse } from './ProjectEnvironmentConfigResponse.js';
+export type { ProjectEnvironmentConfigVersion } from './ProjectEnvironmentConfigVersion.js';
+export type { ProjectEnvironmentConfigVersionsResponse } from './ProjectEnvironmentConfigVersionsResponse.js';
 export type { ProjectEnvironmentSharedSecret } from './ProjectEnvironmentSharedSecret.js';
 export type { ProjectEnvironmentSharedSecretResponse } from './ProjectEnvironmentSharedSecretResponse.js';
 export type { ProjectEnvironmentSharedSecretsResponse } from './ProjectEnvironmentSharedSecretsResponse.js';

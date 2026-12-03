@@ -5699,6 +5699,8 @@ from .project_environment_config_change_kind import ProjectEnvironmentConfigChan
 from .project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
 from .project_environment_config_response import ProjectEnvironmentConfigResponse
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
+from .project_environment_config_version import ProjectEnvironmentConfigVersion
+from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
 from .project_environment_diff_response import ProjectEnvironmentDiffResponse
 from .project_environment_domain_diff_response import ProjectEnvironmentDomainDiffResponse
 from .project_environment_domain_diff_response_kind import ProjectEnvironmentDomainDiffResponseKind
@@ -13290,6 +13292,8 @@ __all__ = (
     "ProjectEnvironmentConfigDiffResponse",
     "ProjectEnvironmentConfigResponse",
     "ProjectEnvironmentConfigResponseValues",
+    "ProjectEnvironmentConfigVersion",
+    "ProjectEnvironmentConfigVersionsResponse",
     "ProjectEnvironmentDiffResponse",
     "ProjectEnvironmentDomainDiffResponse",
     "ProjectEnvironmentDomainDiffResponseKind",

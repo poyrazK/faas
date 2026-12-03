@@ -505,6 +505,25 @@ type ProjectEnvironmentConfigDiffResponse struct {
 	Changes         []ProjectEnvironmentConfigChange `json:"changes"`
 }
 
+// ProjectEnvironmentConfigVersion is one stored version of an environment's
+// configuration and the keys it changed from the version before it
+// (ADR-20261128195037 §1.6). Sealed keys are not configuration and are not
+// listed.
+type ProjectEnvironmentConfigVersion struct {
+	Version    int64                            `json:"version"`
+	ConfigHash string                           `json:"config_hash"`
+	CreatedAt  string                           `json:"created_at"`
+	Changes    []ProjectEnvironmentConfigChange `json:"changes"`
+}
+
+// ProjectEnvironmentConfigVersionsResponse lists an environment's
+// configuration versions, newest first.
+type ProjectEnvironmentConfigVersionsResponse struct {
+	ProjectSlug string                            `json:"project_slug"`
+	Environment string                            `json:"environment"`
+	Versions    []ProjectEnvironmentConfigVersion `json:"versions"`
+}
+
 // ProjectEnvironmentPromotionChange describes one workload's source and
 // target environment release identity. Values are deployment metadata only;
 // the preview never exposes source bytes or secrets.
