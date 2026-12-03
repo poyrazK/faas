@@ -3,6 +3,7 @@ package main_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -19,6 +20,7 @@ type routeStatusTestOptions struct {
 	graphDeploymentID, selectedID string
 	changedMonitorRevision        bool
 	canaryReportRevision          int64
+	pagedIncidents                bool
 }
 
 func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.Server {
@@ -88,6 +90,27 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 			}
 			main.WriteJSONTest(w, api.RouteMonitorReport{Revision: revision, DeploymentID: "11111111-1111-4111-8111-111111111111", Routes: []api.RouteMonitorFinding{{Route: api.RouteMonitorRoute{Method: "POST", Path: "/checkout"}, Status: "healthy"}}})
 		case "/v1/apps/demo/route-monitor/incidents":
+			if opts.pagedIncidents {
+				const activeDeployment = "11111111-1111-4111-8111-111111111111"
+				const boundary = "77777777-7777-4777-8777-000000000010"
+				switch before := r.URL.Query().Get("before"); before {
+				case "":
+					incidents := make([]api.RouteMonitorIncident, api.RouteMonitorMaxPage)
+					for i := range incidents {
+						incidents[i] = api.RouteMonitorIncident{ID: fmt.Sprintf("77777777-7777-4777-8777-%012d", i+1), DeploymentID: activeDeployment}
+					}
+					main.WriteJSONTest(w, api.RouteMonitorIncidentPage{Incidents: incidents, NextBefore: boundary})
+				case boundary:
+					main.WriteJSONTest(w, api.RouteMonitorIncidentPage{Incidents: []api.RouteMonitorIncident{
+						{ID: "selected-latest", DeploymentID: serving},
+						{ID: "selected-older", DeploymentID: serving},
+					}})
+				default:
+					t.Errorf("unexpected incident cursor %q", before)
+					http.NotFound(w, r)
+				}
+				return
+			}
 			main.WriteJSONTest(w, api.RouteMonitorIncidentPage{Incidents: []api.RouteMonitorIncident{{ID: "previous-incident", DeploymentID: "11111111-1111-4111-8111-111111111111"}}})
 		case "/v1/apps/demo/routes/advice":
 			main.WriteJSONTest(w, api.RouteAdviceResponse{Slug: "demo", Suggestions: []api.RouteAdviceSuggestion{
@@ -206,6 +229,20 @@ func TestRoutesStatusCLIExplicitSelectionRespectsActiveProductionGraph(t *testin
 	if status.SelectedDeploymentID != weightedCandidate || status.CandidateDeployment != "" ||
 		len(status.Routes) == 0 || status.Routes[0].Canary != nil || status.Routes[0].Requests != 900 {
 		t.Fatalf("selected traffic borrowed a weighted canary outside the active graph: %+v", status)
+	}
+}
+
+func TestRoutesStatusCLIFindsLatestIncidentForSelectedDeployment(t *testing.T) {
+	const historical = "33333333-3333-4333-8333-333333333333"
+	server := routeStatusTestServer(t, routeStatusTestOptions{selectedID: historical, pagedIncidents: true})
+	defer server.Close()
+	code, out := runRouteStatusCLI(t, server, "--deployment", historical, "--json")
+	var status routestatus.Status
+	if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil {
+		t.Fatalf("exit %d, decode error %v: %s", code, err, out)
+	}
+	if status.LatestIncident == nil || status.LatestIncident.ID != "selected-latest" {
+		t.Fatalf("status missed the most recent incident for the selected deployment: %+v", status)
 	}
 }
 

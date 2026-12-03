@@ -258,11 +258,44 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
 
     def test_stops_polling_at_the_deadline(self):
         self.cli.return_value = self.reply(dict(self.ready, evidence_sha256=""))
-        with patch.object(review.time, "monotonic", side_effect=[0, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]):
+        with patch.object(review.time, "monotonic", side_effect=[0, 20, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]):
             self.assertEqual(review.main(), 1)
         self.cli.assert_called_once()
         self.sleep.assert_called_once_with(1)
         self.assertIn("did not settle", self.summary.read_text())
+
+    def test_retries_throttled_read_and_timed_out_pinned_save(self):
+        self.cli.side_effect = [
+            subprocess.CompletedProcess([], 3, b"", json.dumps({
+                "status": 429, "code": "rate_limited", "retry_after_seconds": 18,
+            }).encode()),
+            self.reply(self.ready),
+            subprocess.TimeoutExpired("gregale", review.CLI_TIMEOUT),
+            self.reply(self.snapshot, 1),
+        ]
+        self.assertEqual(review.main(), 1)
+        read, read_retry, save, save_retry = [call.args[0] for call in self.cli.call_args_list]
+        self.assertEqual(read, read_retry)
+        self.assertEqual(save, save_retry)
+        self.assertIn(DIGEST, save)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [18, review.POLL_INTERVAL])
+        self.assertIn("status=blocked", self.outputs.read_text())
+        self.assertEqual(len(list(self.temp.glob("*/route-review.json"))), 1)
+
+    def test_temporary_failures_stop_at_the_deadline(self):
+        self.cli.return_value = subprocess.CompletedProcess([], 3, b"", b'{"status":503}')
+        with patch.object(review.time, "monotonic", side_effect=[0, 20, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]):
+            self.assertEqual(review.main(), 1)
+        self.cli.assert_called_once()
+        self.sleep.assert_called_once_with(1)
+        self.assertIn("before the polling deadline", self.summary.read_text())
+
+    def test_does_not_retry_a_forbidden_review_read(self):
+        self.cli.return_value = subprocess.CompletedProcess([], 6, b"", b'{"status":403,"code":"forbidden"}')
+        self.assertEqual(review.main(), 1)
+        self.cli.assert_called_once()
+        self.sleep.assert_not_called()
+        self.assertIn("status=failed", self.outputs.read_text())
 
     def test_rejects_a_non_snapshot_save_failure_without_leaking_cli_output(self):
         self.cli.side_effect = [
@@ -376,11 +409,21 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.cli.return_value = self.reply(dict(self.evidence, status="open_window"))
         with (
             patch.dict(review.os.environ, {"REVIEW_ROLLOUT_TIMEOUT_SECONDS": "0"}),
-            patch.object(review.time, "monotonic", side_effect=[0, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]),
+            patch.object(review.time, "monotonic", side_effect=[0, 20, 20, review.SETTLEMENT_TIMEOUT - 1, review.SETTLEMENT_TIMEOUT]),
         ):
             self.assertEqual(review.main(review.prepare), 1)
         self.assertEqual(self.outputs.read_text(), "status=open_window\n")
         self.sleep.assert_called_once_with(1)
+
+    def test_preparation_retries_temporary_capacity_failure(self):
+        self.cli.side_effect = [
+            subprocess.CompletedProcess([], 3, b"", b'{"status":503,"code":"capacity_unavailable"}'),
+            self.reply(dict(self.evidence, status="ready")),
+        ]
+        self.assertEqual(review.main(review.prepare), 0)
+        self.assertEqual(self.cli.call_count, 2)
+        self.sleep.assert_called_once_with(review.POLL_INTERVAL)
+        self.assertIn("status=ready", self.outputs.read_text())
 
     def test_preparation_allows_rollout_time_before_settlement(self):
         elapsed = 0

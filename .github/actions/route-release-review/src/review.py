@@ -20,6 +20,7 @@ SETTLEMENT_TIMEOUT = 33 * 60
 DEFAULT_ROLLOUT_TIMEOUT = 20 * 60
 POLL_INTERVAL = 10
 CLI_TIMEOUT = 40
+RETRYABLE_STATUSES = (408, 429, 502, 503, 504)
 DIGEST = re.compile(r"[0-9a-f]{64}")
 SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 TIMESTAMP = re.compile(
@@ -99,32 +100,43 @@ def write_summary(text):
 
 
 def cli_json(
-    command, timeout, operation, token, allow_gate_failure=False, retry_stale_review=False
+    command, deadline, operation, token, allow_gate_failure=False, retry_stale_review=False
 ):
-    try:
-        result = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise ReviewError(
-            f"Gregale CLI timed out while trying to {operation}."
-        ) from None
-    except OSError:
-        raise ReviewError("Could not start the configured Gregale CLI.") from None
     statuses = (0, 1) if allow_gate_failure else (0,)
-    if result.returncode not in statuses or token.encode() in result.stdout:
-        if (
-            retry_stale_review
-            and result.returncode == 5
-            and stale_review_problem(result.stderr)
-        ):
-            raise StaleReview("Route review evidence changed while saving.")
+    token_bytes = token.encode()
+    while (remaining := deadline - time.monotonic()) > 0:
+        pause = POLL_INTERVAL
+        try:
+            result = subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=min(CLI_TIMEOUT, remaining),
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+        except OSError:
+            raise ReviewError("Could not start the configured Gregale CLI.") from None
+        else:
+            if token_bytes in result.stdout:
+                raise ReviewError(f"Gregale CLI returned unexpected output while trying to {operation}.")
+            if result.returncode in statuses:
+                break
+            problem = cli_problem(result.stderr)
+            if retry_stale_review and result.returncode == 5 and stale_review_problem(problem):
+                raise StaleReview("Route review evidence changed while saving.")
+            if result.returncode != 3 or problem.get("status") not in RETRYABLE_STATUSES:
+                raise ReviewError(
+                    f"Gregale CLI could not {operation}. Check the release pair and credential."
+                )
+            retry_after = problem.get("retry_after_seconds")
+            if type(retry_after) is int:
+                pause = max(pause, retry_after)
+        time.sleep(max(0, min(pause, deadline - time.monotonic())))
+    else:
         raise ReviewError(
-            f"Gregale CLI could not {operation}. Check the release pair and credential."
+            f"Gregale CLI could not {operation} before the polling deadline."
         )
     try:
         data = json.loads(result.stdout)
@@ -139,14 +151,17 @@ def cli_json(
     return data, result.returncode
 
 
-def stale_review_problem(stderr):
+def cli_problem(stderr):
     try:
         problem = json.loads(stderr)
     except ValueError:
-        return False
+        return {}
+    return problem if isinstance(problem, dict) else {}
+
+
+def stale_review_problem(problem):
     return (
-        isinstance(problem, dict)
-        and problem.get("status") == 409
+        problem.get("status") == 409
         and problem.get("code") == "conflict"
         and problem.get("title") == "Route review evidence changed"
     )
@@ -283,10 +298,8 @@ def prepare():
     if rollout_timeout < 0:
         raise ReviewError("The rollout timeout must be a nonnegative number of seconds.")
     report = None
-    while (remaining := deadline - time.monotonic()) > 0:
-        report, _ = cli_json(
-            command, min(CLI_TIMEOUT, remaining), "find the canary window", token
-        )
+    while time.monotonic() < deadline:
+        report, _ = cli_json(command, deadline, "find the canary window", token)
         if (
             not report.get("app_id")
             or report.get("scope") != environment
@@ -385,10 +398,8 @@ def run():
         "--json",
     ]
     deadline = time.monotonic() + SETTLEMENT_TIMEOUT
-    while (remaining := deadline - time.monotonic()) > 0:
-        report, _ = cli_json(
-            command, min(CLI_TIMEOUT, remaining), "read the review", token
-        )
+    while time.monotonic() < deadline:
+        report, _ = cli_json(command, deadline, "read the review", token)
         observed_end = validate_selection(
             report, environment, baseline, candidate, start, end
         )
@@ -398,7 +409,7 @@ def run():
             observed_end == end
             and valid_digest(report.get("evidence_sha256"))
             and not ingestion_pending(report)
-            and (remaining := deadline - time.monotonic()) > 0
+            and time.monotonic() < deadline
         ):
             try:
                 snapshot, exit_code = cli_json(
@@ -408,7 +419,7 @@ def run():
                         "--evidence-sha256", report["evidence_sha256"],
                         *gate_flags,
                     ],
-                    min(CLI_TIMEOUT, remaining),
+                    deadline,
                     "save the review",
                     token,
                     allow_gate_failure=bool(gate_flags),

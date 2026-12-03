@@ -108,12 +108,19 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"/stage", "GET /stage", "__route_other__"} {
+	for _, label := range []string{"/stage", "GET /stage", "__route_other__", "GET __route_other__"} {
 		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, scopedApp.ID, other.ID, label, now)
 	}
 	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, env.Slug, env.ID, now.Add(-time.Minute), now.Add(time.Minute))
-	if err != nil || len(routes) != 2 || routes[0] != "__route_other__" || routes[1] != "GET /stage" {
-		t.Fatalf("scope filtered after limiting: %v %v", routes, err)
+	if err != nil || len(routes) != 1 || routes[0] != "GET /stage" {
+		t.Fatalf("scoped inventory should contain one named route: %v %v", routes, err)
+	}
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at)
+		SELECT $1,$2,$3,'/stage-' || n,'GET',200,1,$4 FROM generate_series(1,$5::int) AS n`,
+		acct.ID, scopedApp.ID, other.ID, now, api.RouteMetricsPerAppCap)
+	routes, err = s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, env.Slug, env.ID, now.Add(-time.Minute), now.Add(time.Minute))
+	if err != nil || len(routes) != api.RouteMetricsPerAppCap+1 || slices.Contains(routes, "__route_other__") {
+		t.Fatalf("scoped inventory should return one extra named route for truncation detection: %v %v", routes, err)
 	}
 	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), scopedApp.ID, env.Slug, env.ID, now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("route ownership not checked")
@@ -345,5 +352,15 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
 	if err != nil || len(rows) != 2 || !rows[0].AdmissionUnknown || !rows[1].AdmissionUnknown {
 		t.Fatalf("legacy traffic in the completion tail must make admission timing unknown: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET deployment_id=$2 WHERE app_id=$1 AND status=500`, app.ID, uuid.Nil.String())
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].AdmissionUnknown || !rows[1].AdmissionUnknown {
+		t.Fatalf("a late row with neither timestamp nor deployment must also make admission timing unknown: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET admitted_minute=$2 WHERE app_id=$1 AND status=500`, app.ID, from)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].Unattributed || !rows[1].Unattributed || rows[0].AdmissionUnknown || rows[1].AdmissionUnknown {
+		t.Fatalf("a late row with a known admission and unknown deployment must make attribution incomplete: %+v (%v)", rows, err)
 	}
 }

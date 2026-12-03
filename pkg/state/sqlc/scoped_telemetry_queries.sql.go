@@ -264,8 +264,8 @@ func (q *Queries) ListRouteTrafficReleases(ctx context.Context, db DBTX, arg Lis
 
 const listScopedObservedRoutes = `-- name: ListScopedObservedRoutes :many
 WITH observed AS (
-  SELECT DISTINCT (CASE WHEN t.route IN ('__route_other__', t.method || ' __route_other__') THEN '__route_other__'
-    WHEN starts_with(t.route, t.method || ' ') THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
+  SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
+    THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
   FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
   JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
   WHERE a.id=$2 AND a.account_id=$3 AND a.status<>'deleted'
@@ -282,8 +282,9 @@ WITH observed AS (
     ))
   )
   AND t.route<>'' AND t.method<>''
+  AND t.route NOT IN ('__route_other__', t.method || ' __route_other__')
 )
-SELECT route FROM observed ORDER BY (route='__route_other__') DESC, route LIMIT $1
+SELECT route FROM observed ORDER BY route LIMIT $1
 `
 
 type ListScopedObservedRoutesParams struct {
@@ -296,8 +297,8 @@ type ListScopedObservedRoutesParams struct {
 	EnvironmentID string
 }
 
-// Keep an overflow marker ahead of the page limit so callers can report
-// omitted labels even when fewer than a page of named routes were observed.
+// Fetch one extra named route so callers can detect truncation. The fallback
+// label also represents unclassified requests and cannot establish overflow.
 func (q *Queries) ListScopedObservedRoutes(ctx context.Context, db DBTX, arg ListScopedObservedRoutesParams) ([]string, error) {
 	rows, err := db.Query(ctx, listScopedObservedRoutes,
 		arg.RowLimit,
@@ -561,12 +562,14 @@ WITH routes AS (
   FROM unnest($1::text[]) WITH ORDINALITY AS m(method,route_ordinal)
   JOIN unnest($2::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
 ), exact AS (
-  SELECT r.route_ordinal, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute,
+  -- The gateway stores missing attribution as the zero UUID.
+  SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
+         t.latency_ms, t.status, t.count, t.admitted_minute,
          coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM routes r
   JOIN request_telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
   WHERE t.account_id=$3::uuid AND t.app_id=$4::uuid
-    AND (t.deployment_id IN ($5::uuid, $6::uuid) OR t.deployment_id IS NULL)
+    AND t.deployment_id IN ($5::uuid, $6::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
     AND t.received_at>=$7::timestamptz
     AND t.received_at<$8::timestamptz AND t.count>0
     AND (t.admitted_minute IS NULL OR (t.admitted_minute>=$7::timestamptz
@@ -603,8 +606,10 @@ WITH routes AS (
          (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
          EXISTS (SELECT 1 FROM exact e JOIN shared m USING (route_ordinal,bucket)
                  WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed,
+         -- A late row without an admission timestamp can belong to a shared
+         -- minute even if its deployment is also missing.
          EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
-                 AND e.deployment_id IS NOT NULL AND e.admitted_minute IS NULL) AS admission_unknown
+                 AND e.admitted_minute IS NULL) AS admission_unknown
   FROM shared s GROUP BY s.route_ordinal
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
@@ -851,7 +856,9 @@ WITH route_rows AS (
   FROM request_telemetry t
   LEFT JOIN deployments d ON $2::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
   WHERE t.account_id=$5 AND t.app_id=$6
-  AND ($3::uuid IS NULL OR t.deployment_id=$3::uuid OR t.deployment_id IS NULL)
+  AND ($3::uuid IS NULL OR t.deployment_id IN (
+    $3::uuid, '00000000-0000-0000-0000-000000000000'::uuid
+  ))
   AND t.method=$7::text
   AND t.route IN ($8::text, t.method || ' ' || $8::text)
   AND t.received_at>=$9

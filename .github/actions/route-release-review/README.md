@@ -51,6 +51,8 @@ settle and any pending telemetry to arrive. It pins the save to the digest
 from the polling read. If the evidence changes during a save, the check
 reads the same window again within that time limit. It saves the review on
 the candidate release before applying the selected gate.
+Both steps retry temporary API failures within their polling deadlines.
+A temporary save failure retries the same pinned digest.
 The job summary shows the mode, release link, and each route's verdict and
 reasons.
 

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -184,11 +185,34 @@ func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug, t
 	} else {
 		in.MonitorReport = &report
 	}
-	if page, err := client.ListRouteMonitorIncidents(ctx, slug, 1, ""); err != nil {
-		unavailable("incidents", err)
-	} else if len(page.Incidents) > 0 && target != "" && page.Incidents[0].DeploymentID == target {
-		in.LatestIncident = &page.Incidents[0]
+	if target != "" {
+		in.LatestIncident, err = latestRouteStatusIncident(ctx, client, slug, target)
+		if err != nil {
+			unavailable("incidents", err)
+		}
 	}
+}
+
+func latestRouteStatusIncident(ctx context.Context, client *api.Client, slug, target string) (*api.RouteMonitorIncident, error) {
+	found := errors.New("matching route incident found")
+	var incident *api.RouteMonitorIncident
+	fetch := func(ctx context.Context, before string) ([]api.RouteMonitorIncident, string, error) {
+		page, err := client.ListRouteMonitorIncidents(ctx, slug, api.RouteMonitorMaxPage, before)
+		return page.Incidents, page.NextBefore, err
+	}
+	_, err := walkListPages(ctx, "", true, fetch, func(incidents []api.RouteMonitorIncident) error {
+		if i := slices.IndexFunc(incidents, func(incident api.RouteMonitorIncident) bool {
+			return incident.DeploymentID == target
+		}); i >= 0 {
+			incident = &incidents[i]
+			return found
+		}
+		return nil
+	})
+	if errors.Is(err, found) {
+		return incident, nil
+	}
+	return nil, err
 }
 
 func routeStatusReason(err error) string {
