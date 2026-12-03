@@ -238,7 +238,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	// With application Auth on and no verifier named, the API verifies the
 	// account's Gregale Auth app (ADR-20261129120500). Partial issuer flags
 	// stay a usage error rather than silently switching to Auth.
-	defaultAuth := applicationAuthCLI() && *authApp == "" && *issuer == "" && *jwks == "" && *audience == "" && !*resume
+	defaultAuth := applicationAuthForAccount() && *authApp == "" && *issuer == "" && *jwks == "" && *audience == "" && !*resume
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *database == "" || (!*readOnly && *schema != "api") || (*readOnly && *schema != "public") || api.ValidateScope(*scope) != nil || (*authApp == "" && !explicitIssuer && !defaultAuth) {
 		PrintUsage(os.Stderr, dataAPICreateUsage(), "data-api")
 		return 1

@@ -20,9 +20,18 @@ shop-auth`. Then it:
 1. Reuses an Auth app of that name if one is running. Otherwise it reuses the
    database `--database` names or `NAME-db`, or creates `NAME-db` (a
    development database that scales to zero). It shows what your plan
-   includes and asks first. Pass `--yes` in scripts and agents.
+   includes and asks first, and stops before creating anything when your
+   plan has no room for one more deployed app. Pass `--yes` in scripts and
+   agents.
 2. Creates and deploys the Auth app as `gregale auth create` does. Sign-ins
    return to the framework's local dev URL unless you pass `--site-url`.
+   Pass an email provider too, or add one before anyone signs up: without
+   one, sign-up confirmations, password resets and magic links fail
+   (see [Email](#email)).
+
+   ```sh
+   printf '%s' "$RESEND_API_KEY" | gregale auth init --yes --email-provider resend --email-from "Shop <auth@shop.example.com>" --email-api-key-stdin
+   ```
 3. Adds files to the project. It never overwrites one: a file already at the
    same path, under any script extension (`page.js` for `page.tsx`), or
    either Next.js edge file (`middleware` or `proxy`) is listed as `exists`.
@@ -429,17 +438,12 @@ discoverable, so users don't type an email address. In your own pages, use
 `auth.signInWithPasskey()` and `auth.passkeys.register()`, `list()`, `rename()`
 and `remove()` from `@gregale/auth`.
 
-A passkey belongs to one domain. By default that is the Auth app's host, so
-passkeys work on the hosted pages. If the Auth app is on a custom domain under
-your site's domain (`auth.example.com` for `shop.example.com`), share the parent
-domain so both use the same passkeys:
-
-```sh
-gregale auth config shop-auth --passkey-rp-id example.com
-```
-
-Only HTTPS origins on that domain may use them: the Auth app, your site URL and
-your redirect URLs that are on it.
+A passkey belongs to one domain: the Auth app's host (`shop-auth.gregale.app`),
+so passkeys work on the hosted pages and in your pages that call the Auth app.
+Only HTTPS origins on that domain may use them: the Auth app, and your site URL
+and redirect URLs that are on it. Custom domains are not supported for Auth
+apps yet (see [Current limits](#current-limits)), so passkeys cannot be shared
+with your site's own domain.
 
 ### Wallet sign-in (Web3)
 
@@ -1417,7 +1421,11 @@ show; enforce access in your backend or row-level security.
 ## In mobile apps
 
 Native clients live in `sdk/swift` (iOS 15+, macOS 12+) and `sdk/kotlin`
-(Android 8+ and the JVM). They sign in with a password, an emailed or texted
+(Android 8+ and the JVM). They are not published to Swift Package Manager or
+Maven yet: add a checkout's `sdk/swift` as a local Swift package, and
+include `sdk/kotlin` as a Gradle composite build
+(`includeBuild("path/to/sdk/kotlin")` in settings.gradle.kts, then depend on
+`dev.gregale:auth` and `dev.gregale:auth-android`). They sign in with a password, an emailed or texted
 code, an ID token from Sign in with Apple or Google, or in the system browser
 (OAuth with PKCE, or the hosted sign-in page with passkeys and SSO). They keep
 the session in the Keychain or the Android Keystore, refresh it one request
@@ -1852,6 +1860,10 @@ How the import maps them:
 
 - The Auth app counts as an ordinary deployed app for plan quotas and RAM
   billing.
+- Custom domains are not supported for Auth apps. The issuer, OAuth
+  callbacks and passkeys are fixed to the app's Gregale address when it is
+  made, so a domain added later would serve tokens that name the old
+  address. `gregale auth status` warns when the two differ.
 - An Auth app holds at most 4 signing keys.
 - An Auth app holds at most 1,000 OAuth clients (`403 oauth_client_limit`).
   With self-registration on, one client address (an IPv4 address or IPv6

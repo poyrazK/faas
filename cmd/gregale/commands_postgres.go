@@ -988,7 +988,7 @@ var postgresFlagVocab = map[string][]string{
 // postgresVocab is a flag's vocabulary. The access mode of application Auth,
 // a dark launch (unreleased.go), joins it only while Auth is turned on.
 func postgresVocab(name string) []string {
-	if name == "access" && applicationAuthCLI() {
+	if name == "access" && applicationAuthForAccount() {
 		return append(slices.Clone(postgresFlagVocab[name]), "auth")
 	}
 	return postgresFlagVocab[name]

@@ -470,12 +470,27 @@ func cmdAuthStatus(args []string) int {
 	// loses the warnings, never the status.
 	if status.Ready {
 		if settings, err := fetchAuthSettings(ctx, app); err == nil {
+			if warning := authIssuerMoved(settings, issuer); warning != "" {
+				PrintWarn(osStderr, "%s", warning)
+			}
 			for _, warning := range authSecurityWarnings(settings) {
 				PrintWarn(osStderr, "%s", warning)
 			}
 		}
 	}
 	return 0
+}
+
+// authIssuerMoved warns when the app's URL (a custom domain added after the
+// Auth app was made) is not the issuer its tokens carry: AUTH_EXTERNAL_URL is
+// fixed at creation, so verifiers configured from this status, OAuth
+// callbacks and passkeys would use the wrong origin. Custom domains are not
+// supported for Auth apps yet (docs/application-auth.md).
+func authIssuerMoved(settings authPublicSettings, issuer string) string {
+	if settings.Issuer == "" || settings.Issuer == issuer {
+		return ""
+	}
+	return fmt.Sprintf("tokens are issued by %s, not %s: custom domains are not supported for Auth apps yet. Verify tokens against %s and remove the domain from the Auth app.", settings.Issuer, issuer, settings.Issuer)
 }
 
 // authReady probes the public health endpoint without credentials or
