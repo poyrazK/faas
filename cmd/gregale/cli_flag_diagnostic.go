@@ -81,7 +81,7 @@ func describeFlagDiagnostic(message string, fs *flag.FlagSet, path string) (stri
 var invokedFlagHelpPath string
 
 func flagDiagnosticInvocationPath(args []string) string {
-	commands := offlineCapabilityView().discoverableCommands(visibleCliCommands())
+	commands := offlineDiscoverableCliCommands()
 	manifest := cliTreeManifest(commands)
 	words := leadingTreeWords(args)
 	for len(words) > 0 {
@@ -95,7 +95,7 @@ func flagDiagnosticInvocationPath(args []string) string {
 
 func flagDiagnosticHelpArgv(path, name string) []string {
 	argv := []string{"gregale", "--json", "help"}
-	commands := offlineCapabilityView().discoverableCommands(visibleCliCommands())
+	commands := offlineDiscoverableCliCommands()
 	manifest := cliTreeManifest(commands)
 	for _, candidate := range []string{invokedFlagHelpPath, path, flagSetCommandName(name)} {
 		candidate = strings.TrimPrefix(spellUsageForTree("gregale "+candidate), "gregale ")

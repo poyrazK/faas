@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,6 +222,10 @@ const (
 	// CodeSandboxWorkspaceUnavailable: a session's persisted workspace could
 	// not be unpacked when it booted, or a persist could not be recorded.
 	CodeSandboxWorkspaceUnavailable = "sandbox_workspace_unavailable"
+	// CodeSandboxEgressProxyUnavailable: the node could not send a session
+	// through its customer egress proxy (ADR-20261202083459 §3); the session
+	// ends rather than waiting for a node that can.
+	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -433,9 +438,27 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
 // gregale-desktop command that vmmd runs under act with a screenshot after
-// it. desktop_screenshot runs no command.
+// it. desktop_screenshot runs no command. desktop_tree and desktop_element
+// read the accessibility tree and act on one of its elements (amendment 9).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
-	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows"}
+	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
+	"desktop_tree", "desktop_element"}
+
+// SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
+// amendment 9): the focused program's active window, or every program's
+// showing windows.
+var SandboxDesktopTreeScopes = []string{"window", "all"}
+
+// sandboxDesktopElementAction is an element action gregale-desktop element
+// takes: click, mouse_click, focus, set_text or an accessibility action
+// named in the tree, such as press or expand_or_contract.
+var sandboxDesktopElementAction = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 _-]{0,31}$`)
+
+// ValidSandboxDesktopElementAction reports whether action is an element
+// action name (ADR-20261124075005 amendment 9 §4).
+func ValidSandboxDesktopElementAction(action string) bool {
+	return sandboxDesktopElementAction.MatchString(action)
+}
 
 // SandboxDesktopButtons are the mouse buttons a desktop action presses.
 var SandboxDesktopButtons = []string{"left", "middle", "right"}
@@ -483,6 +506,26 @@ type CreateSandboxEgressProxyRequest struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
 	AcceptAUP bool   `json:"accept_aup"`
+}
+
+// SandboxBrowserChallengeChannels is PUT
+// /v1/sandbox-browser-challenge-channels: the account's notification
+// channels, by name, that get its sandbox browsers' CAPTCHA alerts
+// (ADR-20261202083459 §3). An empty list unbinds all.
+type SandboxBrowserChallengeChannels struct {
+	Channels []string `json:"channels"`
+}
+
+// SandboxBrowserChallengeChannel is a bound channel.
+type SandboxBrowserChallengeChannel struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// SandboxBrowserChallengeChannelsView answers GET and PUT
+// /v1/sandbox-browser-challenge-channels.
+type SandboxBrowserChallengeChannelsView struct {
+	Channels []SandboxBrowserChallengeChannel `json:"channels"`
 }
 
 // SandboxEgressProxyNamespace binds a proxy's sealed URL to the proxy, so

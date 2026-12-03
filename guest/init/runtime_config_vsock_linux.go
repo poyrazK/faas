@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"time"
@@ -26,6 +27,16 @@ func (a runtimeConfigVsockAddr) Network() string       { return "vsock" }
 func (a runtimeConfigVsockAddr) String() string        { return fmt.Sprintf("%d:%d", a.cid, a.port) }
 func (c *runtimeConfigVsockConn) LocalAddr() net.Addr  { return c.local }
 func (c *runtimeConfigVsockConn) RemoteAddr() net.Addr { return c.remote }
+
+// Write, WriteString and ReadFrom cap each write at vsockWriteMax
+// (vsock_write.go); the embedded *os.File's own would write past it.
+func (c *runtimeConfigVsockConn) Write(p []byte) (int, error) {
+	return vsockWriteAll(c.File.Write, p)
+}
+
+func (c *runtimeConfigVsockConn) WriteString(s string) (int, error) { return c.Write([]byte(s)) }
+
+func (c *runtimeConfigVsockConn) ReadFrom(r io.Reader) (int64, error) { return vsockReadFrom(c, r) }
 
 func dialRuntimeConfigVsock(port uint32, timeout time.Duration) (net.Conn, error) {
 	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)

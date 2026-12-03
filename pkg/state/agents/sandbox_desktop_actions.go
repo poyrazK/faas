@@ -104,8 +104,35 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.HasPrefix(a.Target, "-") {
 			return "open needs target, a file path or URL that does not start with -"
 		}
+	case "desktop_tree":
+		if a.Scope != "" && !slices.Contains(api.SandboxDesktopTreeScopes, a.Scope) {
+			return "scope must be window (the focused window, the default) or all"
+		}
+		if a.App != "" && !desktopApp.MatchString(a.App) {
+			return "app must be a program name like chromium"
+		}
+	case "desktop_element":
+		return validateDesktopElement(a)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
+	}
+	return ""
+}
+
+// validateDesktopElement checks an element action (ADR-20261124075005
+// amendment 9): a ref from the last tree, an action name, and text only for
+// set_text.
+func validateDesktopElement(a SandboxActionArgs) string {
+	switch {
+	case a.Ref < 1 || a.Ref > api.SandboxDesktopTreeMaxElements:
+		return fmt.Sprintf("element needs ref, a number from 1 to %d from the last tree", api.SandboxDesktopTreeMaxElements)
+	case !api.ValidSandboxDesktopElementAction(a.ElementAction):
+		return "element needs element_action: click, mouse_click, focus, set_text or one of the element's actions from the tree"
+	case a.ElementAction != "set_text" && a.Text != "":
+		return "only set_text takes text"
+	case !utf8.ValidString(a.Text) || strings.ContainsRune(a.Text, 0) ||
+		utf8.RuneCountInString(a.Text) > api.SandboxDesktopActionTypeMaxChars:
+		return fmt.Sprintf("set_text takes text of at most %d characters", api.SandboxDesktopActionTypeMaxChars)
 	}
 	return ""
 }

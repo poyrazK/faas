@@ -135,7 +135,14 @@ pointer move through `gregale-desktop`, and with previews on, the noVNC page on
 6080 and 6081 each with its own token and the view-only token refused on 6080;
 it skips when desktops are off (`sandbox_unsupported`) or the plan has none
 (`SandboxDesktopEnabled`). The OpenAI Agents SDK client
-and the E2B shim are not driven here yet.
+and the E2B shim are not driven here yet. `TestSandboxBrowserAccess`
+(ADR-20261202083459, full tier) drives a browser session over Gregale MCP
+(`gregale_create_sandbox`, navigate, snapshot with refs, a JPEG screenshot)
+and skips when browsers are off; with an operator's proxy
+(`GREGALE_E2E_EGRESS_PROXY_URL`, `GREGALE_E2E_EGRESS_PROXY_IP`, optional
+`GREGALE_E2E_IP_ECHO_URL`) it registers it with `gregale sandbox browser
+proxies add`, starts a web session through it and sees the proxy's address
+from a command and from the browser.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

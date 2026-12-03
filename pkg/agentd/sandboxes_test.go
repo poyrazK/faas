@@ -22,6 +22,8 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -90,6 +92,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		return status.Error(codes.FailedPrecondition, "outside the plan")
 	case "no-workspace":
 		return status.Error(codes.DataLoss, "the workspace could not be unpacked")
+	case "no-egress-proxy":
+		// vmmd refused the boot: the node cannot use the session's customer
+		// egress proxy (ADR-20261202083459 §3).
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "Egress proxy unavailable", "no gateway"))
 	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
@@ -424,6 +430,7 @@ func TestSandboxOutcomesBeforeAndAfterBoot(t *testing.T) {
 	}{
 		{"full", agentstore.SandboxQueued, ""},
 		{"reject", agentstore.SandboxFailed, "rejected"},
+		{"no-egress-proxy", agentstore.SandboxFailed, "egress_proxy_unavailable"},
 		{"lose-vm", agentstore.SandboxFailed, "vm_lost"},
 	} {
 		t.Run(tc.script, func(t *testing.T) {
