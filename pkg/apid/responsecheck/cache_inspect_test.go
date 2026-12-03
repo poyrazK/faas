@@ -143,6 +143,49 @@ func TestInspectCacheGatewayBatchChecksHealthyGatewayBeforeSlowGatewaysConsumeBu
 	}
 }
 
+func TestInspectCacheGatewayBatchStartsLegacyFallbackWhilePeerIsStalled(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var inputs []api.CacheInspectControlRequest
+		_ = json.NewDecoder(r.Body).Decode(&inputs)
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, api.CacheInspectBatchControlSuffix) {
+			http.NotFound(w, r)
+			return
+		}
+		var input api.CacheInspectControlRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+			AppID: input.AppID, RuleID: input.RuleID,
+			Result: api.CacheInspectResult{
+				State: "fresh", Tier: "local", ContentVersion: "older-release",
+				AgeSeconds: new(int64), FreshForSeconds: new(int64),
+			},
+		})
+	}))
+	defer legacy.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	inputs := []api.CacheInspectControlRequest{
+		{AppID: "app", RuleID: "pricing", CacheInspectRequest: api.CacheInspectRequest{Path: "/pricing"}},
+		{AppID: "app", RuleID: "catalog", CacheInspectRequest: api.CacheInspectRequest{Path: "/catalog"}},
+	}
+	results := InspectCacheGatewayBatch(ctx, []string{legacy.URL, slow.URL}, "shop", inputs)
+	for i, observations := range results {
+		if !observations[0].Responded || observations[0].Result.ContentVersion != "older-release" || observations[1].Responded {
+			t.Fatalf("route %d lost a healthy legacy observation alongside a stalled probe: %+v", i, observations)
+		}
+	}
+}
+
 func TestInspectCacheGatewayBatchKeepsRouteAndGatewayOrder(t *testing.T) {
 	var batchCalls, legacyCalls atomic.Int32
 	makeGateway := func(version string, legacy bool) *httptest.Server {

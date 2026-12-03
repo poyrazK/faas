@@ -40,7 +40,7 @@ func CacheActivityWindowCoverage(appID string, window time.Duration) string {
 func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	const targets = `up{job="gatewayd-internal"}`
 	const splitTargets = `up{job="gatewayd-internal",gateway_topology!="single-box"}`
-	const split = `(min(` + splitTargets + `) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))`
+	const split = `(min(` + splitTargets + `) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1) and on() (faas_cache_activity_discovery_gap == 0))`
 	const singleBox = `(min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() ` + splitTargets + `)`
 	const supported = `gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"}`
 	const unsupported = `(` + targets + ` unless (` + supported + ` == 1))`
@@ -58,10 +58,11 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	// for the gateway to discard idle counters before exporting them.
 	baselineGap := fmt.Sprintf(`(min_over_time(faas_cache_activity_recovered_gap_start_timestamp_seconds[%s]) <= %s)`, window, start)
 	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
+	discoveryGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_discovery_gap[%s]) > 0)`, window)
 	dropGap := fmt.Sprintf(`((max_over_time(%s[%s]) > %s) or (max_over_time(%s[%s]) > %s))`,
 		dropped, window, start, appDropped, window, start)
 	return "((" + split + " or on() " + singleBox + ") unless on() (" +
-		strings.Join([]string{unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, dropGap}, " or on() ") + "))"
+		strings.Join([]string{unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, dropGap}, " or on() ") + "))"
 }
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.

@@ -25,7 +25,7 @@ func InspectCacheGateways(ctx context.Context, targets []string, slug string, in
 	return InspectCacheGatewayBatch(ctx, targets, slug, []api.CacheInspectControlRequest{input})[0]
 }
 
-// InspectCacheGatewayBatch sends one request per gateway. Results retain the
+// InspectCacheGatewayBatch starts with one request per gateway. Results retain the
 // input-route and gateway order, including observations from legacy gateways.
 func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string, inputs []api.CacheInspectControlRequest) [][]api.CacheSavedCheckGatewayResult {
 	// Allow the gateway to return partial results after its route deadline.
@@ -52,11 +52,11 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 		cancel()
 		results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: result}
 	}
-	legacy := make([]bool, len(targets))
-	runCacheInspectionJobs(ctx, len(targets), parallel, func(gateway int) {
-		if len(inputs) == 1 {
-			probeRoute(0, gateway)
-			return
+	runCacheInspectionJobs(ctx, len(targets), len(inputs), parallel, func(job cacheInspectionJob) bool {
+		gateway := job.gateway
+		if job.route != cacheInspectionBatchRoute {
+			probeRoute(job.route, gateway)
+			return false
 		}
 		started := time.Now()
 		probeCtx, cancel := context.WithTimeout(ctx, batchRequestTimeout)
@@ -65,28 +65,17 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 			inputs, &responses, api.CacheRefreshMaxRoutes*cacheInspectionResponseBytes+32)
 		cancel()
 		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
-			legacy[gateway] = true
-			return
+			return true
 		}
 		if status != http.StatusOK || len(responses) != len(inputs) {
-			return
+			return false
 		}
 		for route, response := range responses {
 			result, responded := cacheInspectionResult(response, inputs[route])
 			results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: result}
 		}
+		return false
 	})
-	var legacyGateways []int
-	for gateway, needed := range legacy {
-		if needed {
-			legacyGateways = append(legacyGateways, gateway)
-		}
-	}
-	if len(legacyGateways) > 0 {
-		runCacheInspectionJobs(ctx, len(inputs)*len(legacyGateways), parallel, func(index int) {
-			probeRoute(index/len(legacyGateways), legacyGateways[index%len(legacyGateways)])
-		})
-	}
 
 	completed := time.Now()
 	for _, observations := range results {
@@ -108,26 +97,70 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 	return results
 }
 
-func runCacheInspectionJobs(ctx context.Context, count, parallel int, probe func(int)) {
-	jobs := make(chan int)
+const cacheInspectionBatchRoute = -1
+
+type cacheInspectionJob struct {
+	gateway int
+	route   int
+}
+
+func runCacheInspectionJobs(ctx context.Context, gateways, routes, parallel int, probe func(cacheInspectionJob) bool) {
+	type completion struct {
+		gateway       int
+		needsFallback bool
+	}
+	jobs := make(chan cacheInspectionJob)
+	finished := make(chan completion, parallel)
 	var workers sync.WaitGroup
-	for range min(parallel, count) {
+	for range min(parallel, gateways*routes) {
 		workers.Go(func() {
-			for index := range jobs {
-				probe(index)
+			for job := range jobs {
+				finished <- completion{gateway: job.gateway, needsFallback: probe(job)}
 			}
 		})
 	}
-dispatch:
-	for index := range count {
+	defer func() {
+		close(jobs)
+		workers.Wait()
+	}()
+
+	route := 0
+	if routes > 1 {
+		route = cacheInspectionBatchRoute
+	}
+	nextGateway, active := 0, 0
+	var fallback []cacheInspectionJob
+	for nextGateway < gateways || len(fallback) > 0 || active > 0 {
+		var dispatch chan<- cacheInspectionJob
+		var job cacheInspectionJob
+		if active < parallel {
+			// Keep fallback ahead of pending batch probes while sharing the
+			// same limit. A stalled batch cannot delay work on a legacy peer.
+			if len(fallback) > 0 {
+				dispatch, job = jobs, fallback[0]
+			} else if nextGateway < gateways {
+				dispatch, job = jobs, cacheInspectionJob{gateway: nextGateway, route: route}
+			}
+		}
 		select {
 		case <-ctx.Done():
-			break dispatch
-		case jobs <- index:
+			return
+		case result := <-finished:
+			active--
+			if result.needsFallback {
+				for route := range routes {
+					fallback = append(fallback, cacheInspectionJob{gateway: result.gateway, route: route})
+				}
+			}
+		case dispatch <- job:
+			active++
+			if len(fallback) > 0 {
+				fallback = fallback[1:]
+			} else {
+				nextGateway++
+			}
 		}
 	}
-	close(jobs)
-	workers.Wait()
 }
 
 const cacheInspectionResponseBytes = 4096

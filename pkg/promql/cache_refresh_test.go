@@ -125,6 +125,8 @@ tests:
     values: '2x129 stale _x48 2'
   - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
     values: '1x60 0.5x68 stale _x48 1'
+  - series: 'faas_cache_activity_discovery_gap'
+    values: '0x180'
   promql_expr_test:
   - expr: 'round(%s)'
     eval_time: 60m
@@ -182,6 +184,8 @@ tests:
     values: '1x130'
   - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
     values: '1x130'
+  - series: 'faas_cache_activity_discovery_gap'
+    values: '0x130'
   - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="upgraded",app="app",rule="rule",outcome="automatic_refresh_wake"}'
     values: '0x130'
   - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="legacy",app="app",rule="rule",outcome="refresh_wake"}'
@@ -221,6 +225,8 @@ tests:
     values: '1x30 0x29'
   - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
     values: '1x30 0.5x29'
+  - series: 'faas_cache_activity_discovery_gap'
+    values: '0x60'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="healthy"}'
     values: '1x60'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="unreachable"}'
@@ -463,6 +469,8 @@ tests:
     values: '1x120'
   - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
     values: '1x34 0.5x20 1x64'
+  - series: 'faas_cache_activity_discovery_gap'
+    values: '0x120'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="online"}'
     values: '_x70 4x50'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="online"}'
@@ -482,5 +490,37 @@ tests:
 `, CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix(15*60, 0)),
 		CacheActivityQuery("app", "1h", time.Unix(15*60, 0)),
 		CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix(60*60, 0)))
+	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheTelemetryRequiresFreshDiscoveryThroughoutWindow(t *testing.T) {
+	query := func(minute int64) string {
+		return CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix((minute-60)*60, 0))
+	}
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="online"}'
+    values: '1x120'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="online"}'
+    values: '1x120'
+  - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+    values: '1x120'
+  - series: 'faas_cache_activity_discovery_gap'
+    values: '0x39 1x9 0x70'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 45m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 60m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 120m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, query(45), CacheActivityQuery("app", "1h", time.Unix(0, 0)), query(120))
 	testCacheActivityPromQL(t, fixture)
 }

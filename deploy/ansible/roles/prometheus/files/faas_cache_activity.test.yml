@@ -103,3 +103,70 @@ tests:
         exp_samples:
           - labels: faas_cache_activity_eviction_gap
             value: 0
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1x36 _x44 1x4'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '0x36 _x44 0x4'
+    promql_expr_test:
+      # Scraping resumed without any explicit failed scrape samples.
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 20m15s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+            value: 540
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 20m15s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 20m30s
+        exp_samples: []
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1x4 _x255 1x4'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '0x4 _x255 3800x4'
+    promql_expr_test:
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 65m
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 1
+      - expr: faas_cache_activity_eviction_gap
+        eval_time: 65m
+        exp_samples:
+          - labels: faas_cache_activity_eviction_gap
+            value: 1
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="online"}'
+        values: '1x28'
+      - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
+        values: '1x28'
+      - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
+        values: '15x13 210x14'
+    promql_expr_test:
+      - expr: faas_cache_activity_discovery_gap
+        eval_time: 1m
+        exp_samples:
+          - labels: faas_cache_activity_discovery_gap
+            value: 0
+      - expr: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+        eval_time: 2m30s
+        exp_samples:
+          - labels: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+            value: 1
+      - expr: faas_cache_activity_discovery_gap
+        eval_time: 2m30s
+        exp_samples:
+          - labels: faas_cache_activity_discovery_gap
+            value: 1
+      - expr: faas_cache_activity_discovery_gap
+        eval_time: 4m
+        exp_samples:
+          - labels: faas_cache_activity_discovery_gap
+            value: 0

@@ -23,6 +23,30 @@ groups:
   - name: faas_cache_activity
     interval: 15s
     rules:
+      # Prometheus can stop scraping without emitting any failed samples.
+      # Read the last recorded fleet scrape before writing the current one.
+      # A 30s interval between samples exceeds the normal 15s cadence.
+      - record: faas_cache_activity_fleet_blackout_start_timestamp_seconds
+        expr: |
+          max(timestamp(up{job="gatewayd-internal"}))
+          + (
+            last_over_time(faas_cache_activity_last_fleet_scrape_timestamp_seconds[7d])
+            - max(timestamp(up{job="gatewayd-internal"}))
+            <= -30
+          )
+      # Coverage must use a current HTTP-SD snapshot. Keep the gaps so an
+      # updated roster cannot make the previous window appear complete.
+      - record: faas_cache_activity_discovery_gap
+        expr: |
+          (
+            group(up{job="gatewayd-internal",gateway_topology!="single-box"})
+            unless on() (
+              (faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} > 0)
+              and (time() - faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} >= 0)
+              and (time() - faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} <= 120)
+            )
+          )
+          or (group(up{job="gatewayd-internal",gateway_topology!="single-box"}) * 0)
       # Compare each recovered scrape with this target's last successful
       # process start. Evaluate before updating the two per-target records.
       # Also check the last two raw samples in case a quick failure and
@@ -30,24 +54,39 @@ groups:
       - record: faas_cache_activity_restart_gap
         expr: |
           count(
-            (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
-              and (up{job="gatewayd-internal"} == 1))
-            and ((faas_cache_activity_previous_gateway_up == 0)
-              or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
-            unless (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
-              == faas_cache_activity_last_gateway_start)
+            (
+              (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                and (up{job="gatewayd-internal"} == 1))
+              and ((faas_cache_activity_previous_gateway_up == 0)
+                or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
+              unless (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                == faas_cache_activity_last_gateway_start)
+            )
+            or (
+              gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+              > on() group_left()
+              (faas_cache_activity_fleet_blackout_start_timestamp_seconds
+                and (timestamp(faas_cache_activity_fleet_blackout_start_timestamp_seconds) == time()))
+            )
           ) or vector(0)
       # Keep the last good scrape timestamp through an outage. Emit only
       # once when a new successful scrape ends the gap, even if the raw
       # recovery survives multiple rule evaluations.
       - record: faas_cache_activity_recovered_gap_start_timestamp_seconds
         expr: |
-          faas_cache_activity_last_successful_scrape_timestamp_seconds
-          and (up{job="gatewayd-internal"} == 1)
-          and ((faas_cache_activity_previous_gateway_up == 0)
-            or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
-          and (timestamp(up{job="gatewayd-internal"})
-            > faas_cache_activity_last_successful_scrape_timestamp_seconds)
+          (
+            faas_cache_activity_last_successful_scrape_timestamp_seconds
+            and (up{job="gatewayd-internal"} == 1)
+            and ((faas_cache_activity_previous_gateway_up == 0)
+              or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
+            and (timestamp(up{job="gatewayd-internal"})
+              > faas_cache_activity_last_successful_scrape_timestamp_seconds)
+          )
+          or (
+            (up{job="gatewayd-internal"} == 1) * on() group_left()
+            (faas_cache_activity_fleet_blackout_start_timestamp_seconds
+              and (timestamp(faas_cache_activity_fleet_blackout_start_timestamp_seconds) == time()))
+          )
       # Cache activity uses api.RouteMetricsSeriesIdleTTL (one hour). A
       # gap longer than that can erase counters even on the same process.
       - record: faas_cache_activity_eviction_gap
@@ -68,6 +107,8 @@ groups:
           (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
             and (up{job="gatewayd-internal"} == 1))
           or (faas_cache_activity_last_gateway_start and up{job="gatewayd-internal"})
+      - record: faas_cache_activity_last_fleet_scrape_timestamp_seconds
+        expr: max(timestamp(up{job="gatewayd-internal"}))
 
   # ADR 20261021080640: preview platform flags carry a retire-by date. Past it,
   # a ticket reminds operators to fold the preview into general availability
