@@ -813,7 +813,11 @@ func cmdDeploymentGet(args []string) int {
 		RenderHintRow(osStdout, d.ErrorHint)
 	}
 	if probe := d.StartupProbeFailure; probe != nil {
-		_, _ = fmt.Fprintf(osStdout, "%-14s %s %s -> HTTP %d\n", "startup probe:", probe.Method, probe.Path, probe.HTTPStatus)
+		path := probe.Path
+		if path == "" {
+			path = "(path omitted)"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-14s %s %s -> HTTP %d\n", "startup probe:", probe.Method, path, probe.HTTPStatus)
 	}
 	if d.ErrorWhy != "" {
 		RenderWhyRow(osStdout, d.ErrorWhy)

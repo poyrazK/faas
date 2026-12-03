@@ -7141,7 +7141,7 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 			case status/100 == 2:
 				v.emitReadiness200(ctx, l, healthcheckPath, probeCount, readinessStartedAt)
 				return nil
-			case status > 0:
+			case initialStatus > 0:
 				seen.responses++
 				seen.lastStatus = status
 				seen.initialStatus = initialStatus
@@ -7797,8 +7797,12 @@ func (v *JailerVMM) healthcheckNotReadyProblem(l Lease, healthcheckPath string, 
 		healthcheckPath = "<unavailable>"
 	}
 	if seen.responses > 0 {
-		detail := fmt.Sprintf("startup_phase=handler_healthcheck: guest %s answered %d readiness probes at %s without a 2xx response (last status %d) before %s",
-			l.Instance, seen.responses, healthcheckPath, seen.lastStatus, readyTimeout)
+		outcome := fmt.Sprintf("last status %d", seen.lastStatus)
+		if seen.lastStatus == 0 {
+			outcome = "no final HTTP response"
+		}
+		detail := fmt.Sprintf("startup_phase=handler_healthcheck: guest %s answered %d readiness probes at %s without a 2xx response (%s) before %s",
+			l.Instance, seen.responses, healthcheckPath, outcome, readyTimeout)
 		if seen.initialStatus != 0 {
 			detail += fmt.Sprintf("; initial probe status %d", seen.initialStatus)
 		}
@@ -8069,7 +8073,18 @@ func healthcheckProbeHTTPResult(ctx context.Context, client *http.Client, addr, 
 		return 0, 0, nil, err
 	}
 	applyProbeHost(req)
-	resp, err := client.Do(req)
+	// Capture the first response before net/http follows a redirect. The call
+	// can later fail without a response, even though the original URL replied.
+	// Copy the client per call; its transport, timeout and redirect policy remain
+	// the same and concurrent readiness probes never share captured state.
+	probeClient := *client
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	recorder := startupProbeTransport{next: transport}
+	probeClient.Transport = &recorder
+	resp, err := probeClient.Do(req)
 	if err != nil {
 		// Transport error (connection refused, dial timeout,
 		// EOF) — the waitReady loop treats (false, nil) as
@@ -8079,7 +8094,7 @@ func healthcheckProbeHTTPResult(ctx context.Context, client *http.Client, addr, 
 		// work" stance (a guest that hasn't bound its port
 		// yet looks identical to a guest whose netns blew
 		// away mid-probe — both must be retried).
-		return 0, 0, err, nil
+		return 0, recorder.initialStatus, err, nil
 	}
 	// Drain the body (capped) before close so the app finishes its
 	// response and closes the connection itself (the readiness
@@ -8090,11 +8105,20 @@ func healthcheckProbeHTTPResult(ctx context.Context, client *http.Client, addr, 
 	// streams a 1 GB body can't OOM the host.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
-	initial := resp
-	for initial.Request != nil && initial.Request.Response != nil {
-		initial = initial.Request.Response
+	return resp.StatusCode, recorder.initialStatus, nil, nil
+}
+
+type startupProbeTransport struct {
+	next          http.RoundTripper
+	initialStatus int
+}
+
+func (p *startupProbeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := p.next.RoundTrip(req)
+	if p.initialStatus == 0 && err == nil && resp != nil {
+		p.initialStatus = resp.StatusCode
 	}
-	return resp.StatusCode, initial.StatusCode, nil, nil
+	return resp, err
 }
 
 // healthcheckClient returns the per-VMM *http.Client used by the
