@@ -123,7 +123,7 @@ func (j *sandboxJourney) egressProxyBrowse(t *testing.T) {
 		t.Fatalf("add the egress proxy: %s", add.problem())
 	}
 	t.Cleanup(func() { j.deleteProxy(t, name) })
-	if strings.Contains(add.stdout+add.stderr, proxyURL) {
+	if strings.Contains(string(add.stdout)+string(add.stderr), proxyURL) {
 		t.Error("the CLI echoed the proxy URL")
 	}
 
