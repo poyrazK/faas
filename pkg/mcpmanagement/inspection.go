@@ -13,7 +13,7 @@ import (
 func registerInspection(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_app_deployments", "List a bounded deployment history for one app. Continue with next_before.", m.listAppDeployments)
 	register(s, m, "gregale_list_instances", "Inspect a bounded page of app instances. Host addresses are excluded.", m.listInstances)
-	register(s, m, "gregale_get_health", "Read scoped health, serving releases, and the primary finding. Set routes to find recurring route-level 5xx with per-app request diagnostic consent.", m.getHealth)
+	register(s, m, "gregale_get_health", "Read scoped health, serving releases, and the primary finding. Set routes for recurring 5xx with app consent.", m.getHealth)
 	register(s, m, "gregale_get_routes", "Read observed app routes and telemetry coverage. An unavailable source is not evidence that there are no routes.", m.getRoutes)
 	register(s, m, "gregale_get_operational_summary", "Inspect independently observed monitoring and recovery operations, including checked rollback progress.", m.getOperationalSummary)
 	register(s, m, "gregale_get_rollback", "Inspect a checked rollback operation's progress and stable blocker codes.", m.getRollback)

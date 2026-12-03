@@ -151,7 +151,7 @@ func TestManagementMCPJourney(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(catalog.Tools) != 187 {
+			if len(catalog.Tools) != 188 {
 				t.Fatalf("catalog count=%d catalog=%+v error=%v", len(catalog.Tools), catalog, err)
 			}
 			for _, tool := range catalog.Tools {
