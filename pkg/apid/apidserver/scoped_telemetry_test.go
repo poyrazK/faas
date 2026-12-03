@@ -105,7 +105,7 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 2 || routes.Routes[0] != "GET /default" || routes.Routes[1] != "GET /production" || !routes.CapHit || !routes.ObservedCapHit {
 		t.Fatalf("production should show both lanes and report overflow: %d %s", r.Code, r.Body)
 	}
-	compareUntil := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
+	compareUntil := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Minute)
 	e.s.store = routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)}
 	for _, tc := range []struct {
 		environment string
