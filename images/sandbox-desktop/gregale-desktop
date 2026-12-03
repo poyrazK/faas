@@ -31,6 +31,9 @@ operation with an argv, never shell text:
                                                  guest side, run by vmmd
                                                  (ADR-20261124075005
                                                  amendment 7)
+  clipboard get / clipboard set -- TEXT          the desktop's clipboard
+  view --listen PORT --vnc PORT [--view-only]    one live view port's server
+                                                 (amendment 8), run by start
 
 Bad input exits 2 with a message on stderr; a failed X call exits 1.
 """
@@ -44,10 +47,13 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.parse
 import zlib
 
 DISPLAY = ":0"
@@ -63,7 +69,8 @@ SETTLE_MAX_MS = 5000
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
                 "launch", "open", "windows", "window", "cursor"}
-# x11vnc serves VNC on loopback; websockify serves noVNC and bridges to it.
+# x11vnc serves VNC on loopback; `view`, websockify's proxy, serves the page
+# and noVNC and bridges to it.
 # 6080 takes input, 6081 is view only (ADR-20261124075005 §5).
 VNC_PORT, VNC_VIEW_ONLY_PORT = 5900, 5901
 VIEW_PORT, VIEW_ONLY_PORT = 6080, 6081
@@ -428,17 +435,20 @@ def desktop_processes():
     """The desktop's processes after Xvfb, in start order: name, argv."""
     vnc = ["x11vnc", "-display", DISPLAY, "-localhost", "-forever", "-shared", "-nopw",
            "-noxdamage", "-ncache", "0", "-quiet"]
-    web = ["websockify", "--web", NOVNC_WEB]
+    view = [sys.executable, "-I", os.path.realpath(__file__), "view"]
     return [
         # Xfce's parts started at once under one D-Bus session, not through
         # xfce4-session, which starts them one by one: on a cold guest that
         # took the panel 5.5 s to appear (ADR-20261124075005, Measured).
         ("xfce", ["dbus-run-session", "--", "/bin/sh", "-c",
                   "xfsettingsd --no-daemon & xfwm4 & xfdesktop & xfce4-panel & wait"]),
-        ("x11vnc", vnc + ["-rfbport", str(VNC_PORT)]),
-        ("x11vnc-viewonly", vnc + ["-viewonly", "-rfbport", str(VNC_VIEW_ONLY_PORT)]),
-        ("novnc", web + [f"127.0.0.1:{VIEW_PORT}", f"127.0.0.1:{VNC_PORT}"]),
-        ("novnc-viewonly", web + [f"127.0.0.1:{VIEW_ONLY_PORT}", f"127.0.0.1:{VNC_VIEW_ONLY_PORT}"]),
+        # The input port shares CLIPBOARD, not the selection; the view-only
+        # port shares neither (amendment 8).
+        ("x11vnc", vnc + ["-noprimary", "-rfbport", str(VNC_PORT)]),
+        ("x11vnc-viewonly", vnc + ["-viewonly", "-nosel", "-rfbport", str(VNC_VIEW_ONLY_PORT)]),
+        ("novnc", view + ["--listen", str(VIEW_PORT), "--vnc", str(VNC_PORT)]),
+        ("novnc-viewonly", view + ["--listen", str(VIEW_ONLY_PORT), "--vnc", str(VNC_VIEW_ONLY_PORT),
+                                   "--view-only"]),
         # Idle until record-on turns the session's recording on.
         ("recorder", [sys.executable, "-I", os.path.realpath(__file__), "record-loop"]),
     ]
@@ -918,6 +928,253 @@ def cmd_record_loop(_args):
         time.sleep(max(0.05, 1 / rec.cfg["fps"] - (time.monotonic() - started)))
 
 
+# ---- The live view's server, clipboard and file drop (ADR-20261124075005
+# amendment 8). ----
+
+# sandboxproto.MaxWriteBytes: one dropped file is bounded like a workspace
+# upload.
+UPLOAD_MAX_BYTES = 1 << 30
+FILE_NAME_MAX_BYTES = 255
+UPLOAD_CHUNK = 1 << 20
+DESKTOP_HEADER = "X-Desktop-View"
+CLIPBOARD_TIMEOUT_SEC = 5
+
+
+def desktop_dir():
+    """Where dropped files land: the session user's ~/Desktop."""
+    return os.path.join(os.environ.get("HOME") or "/tmp", "Desktop")
+
+
+def check_file_name(name):
+    """A dropped or downloaded file's name: one path element, no control
+    characters, not hidden, at most 255 bytes."""
+    if not name or name.startswith(".") or "/" in name or "\\" in name:
+        raise UsageError(f"bad file name {name!r}")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in name):
+        raise UsageError("a file name must not hold control characters")
+    try:
+        size = len(name.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise UsageError("a file name must be UTF-8") from None
+    if size > FILE_NAME_MAX_BYTES:
+        raise UsageError(f"a file name is at most {FILE_NAME_MAX_BYTES} bytes")
+    return name
+
+
+def numbered_names(name):
+    """name, then "stem (2).ext", "stem (3).ext"…, each within the byte bound."""
+    yield name
+    stem, ext = os.path.splitext(name)
+    for n in range(2, 1000):
+        suffix = f" ({n}){ext}"
+        room = max(FILE_NAME_MAX_BYTES - len(suffix.encode()), 1)
+        yield stem.encode()[:room].decode(errors="ignore") + suffix
+
+
+def store_upload(directory, name, stream, length):
+    """Copies length bytes of stream into directory under name, or the first
+    free numbered form of it, through a temporary file that is linked into
+    place only when complete. Returns the name the file got."""
+    check_file_name(name)
+    if not 0 <= length <= UPLOAD_MAX_BYTES:
+        raise UsageError(f"a dropped file is at most {UPLOAD_MAX_BYTES} bytes; got {length}")
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".gregale-upload-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            left = length
+            while left:
+                chunk = stream.read(min(left, UPLOAD_CHUNK))
+                if not chunk:
+                    raise UsageError(f"the upload ended {left} bytes short")
+                f.write(chunk)
+                left -= len(chunk)
+        os.chmod(tmp, 0o644)
+        for candidate in numbered_names(name):
+            try:
+                os.link(tmp, os.path.join(directory, candidate))
+            except FileExistsError:
+                continue
+            return candidate
+        raise UsageError(f"no free name for {name!r}")
+    finally:
+        os.unlink(tmp)
+
+
+def list_desktop_files(directory):
+    """The regular, not hidden files in directory: name, size, modified_ms."""
+    try:
+        entries = list(os.scandir(directory))
+    except FileNotFoundError:
+        return []
+    files = []
+    for e in entries:
+        if e.name.startswith(".") or not e.is_file(follow_symlinks=False):
+            continue
+        st = e.stat(follow_symlinks=False)
+        files.append({"name": e.name, "size": st.st_size, "modified_ms": int(st.st_mtime * 1000)})
+    return sorted(files, key=lambda f: f["name"])
+
+
+def open_desktop_file(directory, name):
+    """A regular file in directory, opened for reading without following a
+    link; returns (file, size)."""
+    check_file_name(name)
+    fd = os.open(os.path.join(directory, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise UsageError(f"{name!r} is not a file")
+    os.set_blocking(fd, True)
+    return os.fdopen(fd, "rb"), st.st_size
+
+
+def cross_site_refusal(headers):
+    """Why a request to the upload and file routes is refused, or None: it
+    must carry X-Desktop-View: 1, which a page on another site cannot
+    send without a preflight this server never allows, and an Origin, when
+    there is one, must name the request's own host."""
+    if headers.get(DESKTOP_HEADER) != "1":
+        return f"the request needs the header {DESKTOP_HEADER}: 1"
+    origin = headers.get("Origin")
+    if origin is not None:
+        host = urllib.parse.urlsplit(origin).netloc
+        if not host or host.lower() != (headers.get("Host") or "").lower():
+            return "a request from another site is refused"
+    return None
+
+
+def view_caps(view_only):
+    if view_only:
+        return {"input": False, "clipboard": False, "files": False}
+    return {"input": True, "clipboard": True, "files": True, "upload_max_bytes": UPLOAD_MAX_BYTES}
+
+
+def view_handler_class():
+    """websockify's proxy handler plus the /gregale/ routes."""
+    from websockify.websocketproxy import ProxyRequestHandler  # noqa: PLC0415 - only the view server needs it
+
+    class ViewHandler(ProxyRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server's name
+            path = urllib.parse.urlsplit(self.path).path
+            if not path.startswith("/gregale/"):
+                return super().do_GET()
+            if path == "/gregale/caps":
+                return self.reply_json(200, view_caps(self.server.gregale_view_only))
+            if self.refused():
+                return None
+            if path == "/gregale/files":
+                return self.reply_json(200, {"files": list_desktop_files(desktop_dir())})
+            if path.startswith("/gregale/files/"):
+                return self.download(urllib.parse.unquote(path[len("/gregale/files/"):]))
+            return self.reply_json(404, {"error": "no such route"})
+
+        def do_HEAD(self):  # noqa: N802 - http.server's name
+            if urllib.parse.urlsplit(self.path).path.startswith("/gregale/"):
+                return self.reply_json(405, {"error": "use GET"})
+            return super().do_HEAD()
+
+        def do_POST(self):  # noqa: N802 - http.server's name
+            parts = urllib.parse.urlsplit(self.path)
+            if parts.path != "/gregale/upload":
+                return self.reply_json(404, {"error": "no such route"})
+            if self.refused():
+                return None
+            length = self.headers.get("Content-Length")
+            if length is None or not length.isdigit():
+                return self.reply_json(411, {"error": "the upload needs Content-Length"})
+            if int(length) > UPLOAD_MAX_BYTES:
+                self.close_connection = True
+                return self.reply_json(413, {"error": f"a dropped file is at most {UPLOAD_MAX_BYTES} bytes",
+                                             "limit": UPLOAD_MAX_BYTES, "observed": int(length)})
+            name = urllib.parse.parse_qs(parts.query).get("name", [""])[0]
+            try:
+                stored = store_upload(desktop_dir(), name, self.rfile, int(length))
+            except UsageError as e:
+                self.close_connection = True
+                return self.reply_json(400, {"error": str(e)})
+            return self.reply_json(201, {"name": stored, "path": os.path.join(desktop_dir(), stored)})
+
+        def refused(self):
+            if self.server.gregale_view_only:
+                self.close_connection = True
+                self.reply_json(403, {"error": "the view-only port takes no files"})
+                return True
+            why = cross_site_refusal(self.headers)
+            if why:
+                self.close_connection = True
+                self.reply_json(403, {"error": why})
+                return True
+            return False
+
+        def download(self, name):
+            try:
+                f, size = open_desktop_file(desktop_dir(), name)
+            except (UsageError, OSError):
+                return self.reply_json(404, {"error": "no such file"})
+            with f:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Disposition",
+                                 "attachment; filename*=UTF-8''" + urllib.parse.quote(name, safe=""))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                shutil.copyfileobj(f, self.wfile, UPLOAD_CHUNK)
+            return None
+
+        def reply_json(self, code, value):
+            body = json.dumps(value).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+    return ViewHandler
+
+
+def cmd_view(args):
+    """Serves one live view port: noVNC's files and this page, the VNC
+    socket over WebSocket, and on the input port the /gregale/ routes."""
+    from websockify.websocketproxy import WebSocketProxy  # noqa: PLC0415 - only the view server needs it
+
+    for port in (args.listen, args.vnc):
+        if not 1 <= port <= 65535:
+            raise UsageError(f"bad port {port}")
+    server = WebSocketProxy(RequestHandlerClass=view_handler_class(), listen_host="127.0.0.1",
+                            listen_port=args.listen, target_host="127.0.0.1", target_port=args.vnc,
+                            web=NOVNC_WEB, file_only=True)
+    server.gregale_view_only = args.view_only
+    server.start_server()
+
+
+def cmd_clipboard(args):
+    """The desktop's CLIPBOARD selection: get prints it, set -- TEXT owns it."""
+    if args.action == "get":
+        if args.text is not None:
+            raise UsageError("clipboard get takes no text")
+        out = subprocess.run(["xclip", "-selection", "clipboard", "-o"], env=x_env(), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=CLIPBOARD_TIMEOUT_SEC, check=False)
+        # xclip fails when nothing owns the clipboard: that is an empty one.
+        sys.stdout.buffer.write(out.stdout if out.returncode == 0 else b"")
+        return
+    if args.text is None:
+        raise UsageError("clipboard set needs -- TEXT")
+    if len(args.text) > TYPE_MAX_CHARS:
+        raise UsageError(f"clipboard text is at most {TYPE_MAX_CHARS} characters; got {len(args.text)}")
+    # xclip stays behind to own the selection, so its output goes nowhere
+    # this command waits on.
+    out = subprocess.run(["xclip", "-selection", "clipboard", "-i"], env=x_env(), input=args.text.encode(),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         timeout=CLIPBOARD_TIMEOUT_SEC, check=False)
+    if out.returncode != 0:
+        raise RuntimeError(f"xclip: exit {out.returncode}")
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise UsageError(message)
@@ -979,6 +1236,13 @@ def parser():
     s = sub.add_parser("recording-ack")
     s.add_argument("segments", nargs="+")
     sub.add_parser("record-loop")
+    s = sub.add_parser("clipboard")
+    s.add_argument("action", choices=["get", "set"])
+    s.add_argument("text", nargs="?")
+    s = sub.add_parser("view")
+    s.add_argument("--listen", type=int, required=True)
+    s.add_argument("--vnc", type=int, required=True)
+    s.add_argument("--view-only", action="store_true")
     return p
 
 
@@ -1032,7 +1296,8 @@ COMMANDS = {
     "start": cmd_start, "wait": cmd_wait, "prewarm": cmd_prewarm, "screenshot": cmd_screenshot, "cursor": cmd_cursor,
     "size": cmd_size, "launch": cmd_launch, "open": cmd_open, "windows": cmd_windows, "window": cmd_window,
     "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
-    "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop,
+    "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
+    "view": cmd_view,
 }
 
 
