@@ -3050,6 +3050,8 @@ export type { ProjectEnvironmentCloneResponse } from './models/ProjectEnvironmen
 export type { ProjectEnvironmentConfigChange } from './models/ProjectEnvironmentConfigChange.js';
 export type { ProjectEnvironmentConfigDiffResponse } from './models/ProjectEnvironmentConfigDiffResponse.js';
 export type { ProjectEnvironmentConfigResponse } from './models/ProjectEnvironmentConfigResponse.js';
+export type { ProjectEnvironmentConfigVersion } from './models/ProjectEnvironmentConfigVersion.js';
+export type { ProjectEnvironmentConfigVersionsResponse } from './models/ProjectEnvironmentConfigVersionsResponse.js';
 export type { ProjectEnvironmentDiffResponse } from './models/ProjectEnvironmentDiffResponse.js';
 export type { ProjectEnvironmentDomainDiffResponse } from './models/ProjectEnvironmentDomainDiffResponse.js';
 export type { ProjectEnvironmentDomainResponse } from './models/ProjectEnvironmentDomainResponse.js';
@@ -3836,6 +3838,7 @@ export type { StartDeploymentCacheCandidateRequest } from './models/StartDeploym
 export type { StartManagedPostgresRestoreDrillRequest } from './models/StartManagedPostgresRestoreDrillRequest.js';
 export type { StartStoredWorkflowLiveSuiteRequest } from './models/StartStoredWorkflowLiveSuiteRequest.js';
 export type { StartStoredWorkflowLiveVerificationRequest } from './models/StartStoredWorkflowLiveVerificationRequest.js';
+export type { StartupProbeFailure } from './models/StartupProbeFailure.js';
 export type { StatementInvoiceExportResponse } from './models/StatementInvoiceExportResponse.js';
 export type { StatementInvoiceListResponse } from './models/StatementInvoiceListResponse.js';
 export type { StatusIncident } from './models/StatusIncident.js';

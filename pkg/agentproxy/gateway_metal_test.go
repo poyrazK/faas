@@ -866,3 +866,215 @@ func TestMetalAgentEgressGatewayCaps(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 }
+
+// gwCustomerProxy is a customer's HTTP proxy on the internet host. It
+// answers CONNECT host:port with Basic auth user:pass, resolves every name
+// to the internet host, dials it from its own address and splices. Each
+// CONNECT is logged as {"peer", "target", "auth"}.
+const gwCustomerProxy = `
+import base64, json, socket, sys, threading
+log = open(sys.argv[1], "a", buffering=1)
+me, port, dest = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+want = "Basic " + base64.b64encode(b"user:pass").decode()
+def pipe(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d:
+                break
+            b.sendall(d)
+    except OSError:
+        pass
+    for s in (a, b):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+def handle(c, peer):
+    c.settimeout(5)
+    head = b""
+    while b"\r\n\r\n" not in head and len(head) < 8192:
+        d = c.recv(4096)
+        if not d:
+            c.close(); return
+        head += d
+    lines = head.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+    method, target = lines[0].split(" ")[:2]
+    auth = ""
+    for l in lines[1:]:
+        k, _, v = l.partition(":")
+        if k.strip().lower() == "proxy-authorization":
+            auth = v.strip()
+    ok = method == "CONNECT" and auth == want
+    log.write(json.dumps({"peer": peer[0], "target": target, "auth": ok}) + "\n")
+    if not ok:
+        c.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n"); c.close(); return
+    port = int(target.rsplit(":", 1)[1])
+    u = socket.create_connection((dest, port), timeout=5, source_address=(me, 0))
+    c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+    c.settimeout(None); u.settimeout(None)
+    threading.Thread(target=pipe, args=(u, c), daemon=True).start()
+    pipe(c, u)
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((me, port)); s.listen(128)
+print("ready", flush=True)
+while True:
+    c, peer = s.accept()
+    threading.Thread(target=handle, args=(c, peer), daemon=True).start()
+`
+
+// gwRegisterUpstream plays vmmd's registration with a customer proxy and
+// prints the status and the body agentproxyd answered.
+const gwRegisterUpstream = `
+import json, sys, urllib.request
+url = sys.argv[1]
+body = json.dumps({"account_id": sys.argv[2], "sandbox_id": sys.argv[3], "upstream": sys.argv[4]}).encode()
+req = urllib.request.Request(url, data=body, method="PUT", headers={"Content-Type": "application/json"})
+try:
+    r = urllib.request.urlopen(req, timeout=5)
+    print(r.status, r.read().decode()[:300])
+except urllib.error.HTTPError as e:
+    print(e.code, e.read().decode()[:300])
+`
+
+type gwProxied struct {
+	Peer   string `json:"peer"`
+	Target string `json:"target"`
+	Auth   bool   `json:"auth"`
+}
+
+// startCustomerProxy runs gwCustomerProxy on addr:3128 on the internet
+// host and returns its log path.
+func (g *gwTopo) startCustomerProxy(addr string) string {
+	t := g.t
+	gwRun(t, "ip", "-n", g.inet, "addr", "add", addr+"/24", "dev", "eth0")
+	logPath := filepath.Join(g.dir, "customer-proxy.jsonl")
+	cmd := exec.Command("ip", "netns", "exec", g.inet, "python3", g.script("customer_proxy.py", gwCustomerProxy),
+		logPath, addr, "3128", gwInternet)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if line, _ := bufio.NewReader(out).ReadString('\n'); strings.TrimSpace(line) != "ready" {
+		t.Fatalf("customer proxy did not start: %q", line)
+	}
+	return logPath
+}
+
+func (g *gwTopo) registerVia(upstream string) string {
+	url := "http://" + g.gwAddr.String() + ":15081/v1/registrations/" + g.agentIP.String()
+	return strings.TrimSpace(g.in(g.node, "python3", g.script("register_upstream.py", gwRegisterUpstream),
+		url, gwAccount, gwSandbox, upstream))
+}
+
+func (g *gwTopo) proxied(logPath string) []gwProxied {
+	var got []gwProxied
+	for _, line := range strings.Split(strings.TrimSpace(g.read(logPath)), "\n") {
+		var p gwProxied
+		if line != "" && json.Unmarshal([]byte(line), &p) == nil {
+			got = append(got, p)
+		}
+	}
+	return got
+}
+
+// record waits for the connection record naming host with outcome.
+func (g *gwTopo) record(host, outcome string) map[string]any {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, r := range g.connLog() {
+			if r["host"] == host && r["outcome"] == outcome {
+				return r
+			}
+		}
+		if time.Now().After(deadline) {
+			g.t.Fatalf("no %s record for %s: %v", outcome, host, g.connLog())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// TestMetalAgentEgressGatewayCustomerProxy chains an agent VM's web
+// traffic through a customer's proxy (ADR-20261202083459 §1): the proxy
+// sees the VM's agent address and a CONNECT by name with the session's
+// credentials, the destination sees the proxy, and a proxy that refuses or
+// is not there fails the connection instead of going direct.
+func TestMetalAgentEgressGatewayCustomerProxy(t *testing.T) {
+	g := newGatewayTopo(t)
+	const proxyAddr, missingAddr = "45.0.0.20", "45.0.0.21"
+	proxyLog := g.startCustomerProxy(proxyAddr)
+
+	got := g.registerVia("http://user:pass@" + proxyAddr + ":3128")
+	if !strings.HasPrefix(got, "200 ") || !strings.Contains(got, `"upstream":"http://`+proxyAddr+`:3128"`) {
+		t.Fatalf("registration with a proxy = %q, want 200 echoing the proxy without credentials", got)
+	}
+	if strings.Contains(got, "pass") {
+		t.Fatalf("registration answer carries the proxy password: %q", got)
+	}
+
+	// Web ports leave through the customer's proxy, by name.
+	for _, c := range []struct {
+		kind, host string
+		port       int
+	}{{"http", "plain.example.test", 80}, {"tls", "tls.example.test", 443}} {
+		if got := g.connect(g.vm1, c.kind, c.port, c.host); got != "peer "+proxyAddr {
+			t.Errorf("%s through the customer proxy: got %q, want the destination to see the proxy (peer %s)", c.kind, got, proxyAddr)
+		}
+		r := g.record(c.host, agentproxy.OutcomeAccepted)
+		if r["via_proxy"] != "http://"+proxyAddr+":3128" || fmt.Sprint(r["proxy_status"]) != "200" || r["egress"] != g.wantEgress.String() {
+			t.Errorf("%s connection record = %v, want via_proxy, proxy_status 200 and egress %s", c.kind, r, g.wantEgress)
+		}
+	}
+	lines := g.proxied(proxyLog)
+	if len(lines) != 2 {
+		t.Fatalf("customer proxy saw %d CONNECTs, want 2: %+v", len(lines), lines)
+	}
+	for i, want := range []string{"plain.example.test:80", "tls.example.test:443"} {
+		if lines[i].Target != want || !lines[i].Auth || lines[i].Peer != g.wantEgress.String() {
+			t.Errorf("customer proxy CONNECT %d = %+v, want %s with credentials from the agent address %s", i, lines[i], want, g.wantEgress)
+		}
+	}
+	for _, s := range g.seen(g.inetLog) {
+		if s.Peer != proxyAddr {
+			t.Errorf("destination saw %+v directly, not through the customer proxy", s)
+		}
+	}
+
+	// The blocklist still applies; the proxy never hears of the host.
+	if got := g.connect(g.vm1, "http", 80, "blocked.test"); strings.HasPrefix(got, "peer") {
+		t.Errorf("blocklisted domain reached through the proxy: %q", got)
+	}
+	g.record("blocked.test", agentproxy.OutcomeBlocklist)
+	if n := len(g.proxied(proxyLog)); n != 2 {
+		t.Errorf("customer proxy was asked for a blocklisted host: %+v", g.proxied(proxyLog))
+	}
+
+	// A proxy that refuses fails the connection; nothing goes direct.
+	direct := len(g.seen(g.inetLog))
+	if got := g.registerVia("http://user:wrong@" + proxyAddr + ":3128"); !strings.HasPrefix(got, "200 ") {
+		t.Fatalf("re-registration = %q", got)
+	}
+	if got := g.connect(g.vm1, "http", 80, "refused.example.test"); strings.HasPrefix(got, "peer") {
+		t.Errorf("connection reached a destination after the proxy refused it: %q", got)
+	}
+	if r := g.record("refused.example.test", agentproxy.OutcomeProxyRefused); fmt.Sprint(r["proxy_status"]) != "407" {
+		t.Errorf("refused record = %v, want proxy_status 407", r)
+	}
+
+	// A proxy that is not there fails it too.
+	if got := g.registerVia("http://user:pass@" + missingAddr + ":3128"); !strings.HasPrefix(got, "200 ") {
+		t.Fatalf("re-registration = %q", got)
+	}
+	if got := g.connect(g.vm1, "tls", 443, "missing.example.test"); strings.HasPrefix(got, "peer") {
+		t.Errorf("connection reached a destination with the proxy down: %q", got)
+	}
+	g.record("missing.example.test", agentproxy.OutcomeProxyUnreachable)
+	if after := g.seen(g.inetLog); len(after) != direct {
+		t.Errorf("with the proxy refusing or gone, traffic went direct: %+v", after[direct:])
+	}
+}

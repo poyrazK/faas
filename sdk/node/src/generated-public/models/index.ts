@@ -1257,6 +1257,8 @@ export type { ProjectDeploymentReadiness } from './ProjectDeploymentReadiness.js
 export type { ProjectEnvironmentConfigChange } from './ProjectEnvironmentConfigChange.js';
 export type { ProjectEnvironmentConfigDiffResponse } from './ProjectEnvironmentConfigDiffResponse.js';
 export type { ProjectEnvironmentConfigResponse } from './ProjectEnvironmentConfigResponse.js';
+export type { ProjectEnvironmentConfigVersion } from './ProjectEnvironmentConfigVersion.js';
+export type { ProjectEnvironmentConfigVersionsResponse } from './ProjectEnvironmentConfigVersionsResponse.js';
 export type { ProjectEnvironmentSharedSecret } from './ProjectEnvironmentSharedSecret.js';
 export type { ProjectEnvironmentSharedSecretResponse } from './ProjectEnvironmentSharedSecretResponse.js';
 export type { ProjectEnvironmentSharedSecretsResponse } from './ProjectEnvironmentSharedSecretsResponse.js';
@@ -1567,6 +1569,7 @@ export type { StartDeploymentCacheCandidateRequest } from './StartDeploymentCach
 export type { StartManagedPostgresRestoreDrillRequest } from './StartManagedPostgresRestoreDrillRequest.js';
 export type { StartStoredWorkflowLiveSuiteRequest } from './StartStoredWorkflowLiveSuiteRequest.js';
 export type { StartStoredWorkflowLiveVerificationRequest } from './StartStoredWorkflowLiveVerificationRequest.js';
+export type { StartupProbeFailure } from './StartupProbeFailure.js';
 export type { StatusIncident } from './StatusIncident.js';
 export type { StatusPage } from './StatusPage.js';
 export type { StatusUptimeBucket } from './StatusUptimeBucket.js';

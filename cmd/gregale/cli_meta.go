@@ -3461,6 +3461,7 @@ var cliCommands = []cliCommand{
 		Examples: []string{"gregale dev --once", "gregale dev --path ./api --once", "gregale dev --all", "gregale dev --local"},
 		HelpNotes: []string{
 			"--local runs HTTP apps on this machine at http://localhost:<port>, using their development or start command and restarting on source edits. --watch-command overrides the app command. Functions use the production adapters and runner at http://<function>.localhost:<port>. Nothing is uploaded.",
+			"In a Compose project with a Dockerfile or image service, --local runs every service with local Docker as Gregale wires it: containers on one network, source services as local processes, datastores from the developer session (Postgres) or as local containers whose data is kept (--offline runs them all locally, --reset wipes their data). Saving a build service's source rebuilds and restarts that container.",
 			"Remote development automatically selects hot reload for supported Node.js and Python apps. Explicit flags override dev.watch, and dev.watch overrides detection. Use --watch=false for production-shaped builds. Automatic selection falls back when the environment cannot support watch mode; explicit watch requests report the error.",
 		},
 		Flags: []cliFlag{
@@ -3471,8 +3472,8 @@ var cliCommands = []cliCommand{
 			{Name: "watch", Short: "remote hot reload (automatic for supported apps; false uses production builds)", Bool: true},
 			{Name: "watch-command", Short: "development server command (with --local: HTTP app command)", Value: "CMD"},
 			{Name: "no-remote", Short: "with --local, do not connect to the developer session's database and buckets"},
-			{Name: "offline", Short: "with --local, run Postgres and buckets in Docker instead (with --postgres, --bucket)"},
-			{Name: "reset", Short: "with --local --offline, wipe the local database and bucket files first"},
+			{Name: "offline", Short: "with --local, run Postgres and buckets in Docker instead (with --postgres, --bucket; in a Compose project, its datastores)"},
+			{Name: "reset", Short: "with --local --offline (or --local in a Compose project), wipe the local datastore data first"},
 			{Name: "all", Short: "run one developer loop per deployable workspace app"},
 			{Name: "name", Short: "developer-session project name", Value: "PROJECT"},
 			{Name: "env-file", Short: "KEY=VALUE file (default: dev.env_file; local process settings or remote developer secrets)", Value: "PATH"},
@@ -6453,7 +6454,7 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale data-api policy add api.notes --owner-column subject", "gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin", "gregale data-api policy add api.countries --public-read --print"}},
 			}},
 			{Name: "search", Short: "Add vector similarity search to a table as a migration", Subcommands: []cliSub{
-				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector.", "With --embed-with the Data API embeds --source columns through the app's AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text."}, Flags: []cliFlag{
+				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector on native PostgreSQL, otherwise CREATE EXTENSION IF NOT EXISTS vector in an earlier migration.", "With --embed-with the Data API embeds --source columns through the app's AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text."}, Flags: []cliFlag{
 					{Name: "dimensions", Value: "N", Short: "embedding length of your model, at most 2000 (known for text-embedding-3-small)"},
 					{Name: "embed-with", Value: "MODEL", Short: "embedding model the Data API calls through the AI gateway"},
 					{Name: "text", Value: "COLUMNS", Short: "full-text search over these columns, most important first (search_<table>)"},
@@ -7736,6 +7737,7 @@ var cliCommands = []cliCommand{
 					{Name: "set", Short: "Set variables, sealed unless plain", Positionals: []string{"<project-slug>", "<environment-slug>", "[KEY=VALUE...]"}, Flags: []cliFlag{{Name: "plain", Short: "store readable values in the configuration document", Bool: true}, {Name: "from-stdin", Short: "read KEY=VALUE pairs from stdin (one per line)", Bool: true}, {Name: "file", Short: "read KEY=VALUE pairs from a dotenv file", Value: "PATH"}}},
 					{Name: "push", Short: "Set variables from a dotenv file", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "file", Short: "dotenv file", Value: "PATH", Req: true}, {Name: "plain", Short: "store readable values in the configuration document", Bool: true}}},
 					{Name: "unset", Short: "Remove variables (sealed unless plain)", Positionals: []string{"<project-slug>", "<environment-slug>", "<KEY...>"}, Flags: []cliFlag{{Name: "plain", Short: "remove plain variables from the configuration document", Bool: true}}},
+					{Name: "history", Short: "List configuration versions and the plain keys each changed", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "limit", Short: "most versions to list, newest first (1-100, default 20)", Value: "N"}}, Examples: []string{"gregale environment env history shop staging --limit 5"}},
 				}},
 				{Name: "routes", Short: "Manage environment routes"},
 				{Name: "policies", Short: "Manage environment policies"},

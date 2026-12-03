@@ -619,13 +619,28 @@ func buildComposeBoot(ctx context.Context, dir string, cfg composeBootConfig, pl
 // startComposeDatastore runs a datastore from its Compose definition with no
 // volumes and no published ports, and waits for it.
 func startComposeDatastore(ctx context.Context, docker doctorDocker, network, name string, d composeBootDatastore) doctorCheck {
-	env := composeBootEnvPairs(d.env)
-	args := []string{"run", "--detach", "--name", name, "--label", doctorBootLabel, "--network", network, "--network-alias", d.service}
-	for _, kv := range env {
+	_, _ = fmt.Fprintf(osStderr, "Starting datastore %s (%s, throwaway)…\n", d.service, d.image)
+	runCtx, cancel := context.WithTimeout(ctx, doctorBootRunTimeout)
+	_, err := docker.runEnv(runCtx, composeBootEnvPairs(d.env), composeDatastoreRunArgs(network, name, doctorBootLabel, d, nil)...)
+	cancel()
+	if err != nil {
+		return doctorCheck{Name: "boot-datastore", Service: d.service, Status: "error", Code: "boot_datastore_failed", Hint: "Could not start the datastore: " + err.Error()}
+	}
+	return waitComposeDatastore(ctx, docker, name, d)
+}
+
+// composeDatastoreRunArgs is the `docker run` of a datastore from its Compose
+// definition on network, reachable there by its service name. extra (volumes,
+// published ports) go before the image. Values reach Docker through its
+// environment (composeBootEnvPairs), never the command line.
+func composeDatastoreRunArgs(network, name, label string, d composeBootDatastore, extra []string) []string {
+	args := []string{"run", "--detach", "--name", name, "--label", label, "--network", network, "--network-alias", d.service}
+	for _, kv := range composeBootEnvPairs(d.env) {
 		key, _, _ := strings.Cut(kv, "=")
 		args = append(args, "--env", key)
 	}
 	args = append(args, composeBootDatastoreHealthArgs(d.health)...)
+	args = append(args, extra...)
 	if d.entrypoint != nil {
 		entry := ""
 		if len(d.entrypoint) > 0 {
@@ -638,15 +653,7 @@ func startComposeDatastore(ctx context.Context, docker doctorDocker, network, na
 	} else {
 		args = append(args, d.image)
 	}
-	args = append(args, d.command...)
-	_, _ = fmt.Fprintf(osStderr, "Starting datastore %s (%s, throwaway)…\n", d.service, d.image)
-	runCtx, cancel := context.WithTimeout(ctx, doctorBootRunTimeout)
-	_, err := docker.runEnv(runCtx, env, args...)
-	cancel()
-	if err != nil {
-		return doctorCheck{Name: "boot-datastore", Service: d.service, Status: "error", Code: "boot_datastore_failed", Hint: "Could not start the datastore: " + err.Error()}
-	}
-	return waitComposeDatastore(ctx, docker, name, d)
+	return append(args, d.command...)
 }
 
 // composeBootDatastoreHealthArgs runs a Compose healthcheck every second so

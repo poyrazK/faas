@@ -185,6 +185,9 @@ A link reaches either every service of a project environment (`--project P
 --env E`, including services added later; `default` deployments read
 `production`) or one app in one deployment scope (`--app A`, with `--env SCOPE`
 for a scope other than `default`). Apps outside a project use app links.
+Cloning an environment links the clone to the same groups as its source, so
+a stage boots with the same group keys; app links are not copied. Deleting an
+app or an environment removes its links.
 
 Anything closer to the app wins. From lowest to highest: the project
 environment's configuration, groups linked to the environment, the

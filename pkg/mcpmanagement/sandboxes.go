@@ -109,6 +109,8 @@ type createSandboxArgs struct {
 	Labels       map[string]string `json:"labels,omitempty" jsonschema:"Labels to find the session by later"`
 	SnapshotID   string            `json:"snapshot_id,omitempty" jsonschema:"Start from a persisted workspace snapshot"`
 	Resolution   string            `json:"resolution,omitempty" jsonschema:"A desktop's screen, WIDTHxHEIGHT from 640x480 to 1920x1080; default 1024x768"`
+	Browser      bool              `json:"browser,omitempty" jsonschema:"Run a browser in the session (a codex, opencode or claude-code preset with ram_mb 1024 or more) and drive it with the gregale_sandbox_browser_ tools"`
+	EgressProxy  string            `json:"egress_proxy,omitempty" jsonschema:"Name of one of the account's egress proxies a browser session with network web leaves through (paid plans)"`
 	WaitSeconds  *int              `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
 }
 
@@ -258,6 +260,9 @@ func projectSandbox(sb api.Sandbox) sandboxView {
 		v.Next = "Run commands with gregale_run_sandbox_command; close it with gregale_close_sandbox when done."
 		if sb.Preset == api.SandboxPresetDesktop {
 			v.Next = "See its screen with gregale_screenshot_sandbox_desktop and use it with gregale_act_sandbox_desktop; close it with gregale_close_sandbox when done."
+		}
+		if sb.Browser {
+			v.Next = "Open a page with gregale_sandbox_browser_navigate and act on refs from gregale_sandbox_browser_snapshot; close it with gregale_close_sandbox when done."
 		}
 	}
 	return v
@@ -461,13 +466,20 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 		return nil, invalid("invalid_argument", "wait_seconds must be from 0 to 45")
 	}
 	req := api.CreateSandboxRequest{Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
-		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution}
+		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution,
+		Browser: a.Browser}
 	switch a.Network {
 	case "":
 	case api.SandboxNetworkNone, api.SandboxNetworkRegistries, api.SandboxNetworkWeb:
 		req.Network = &api.SandboxNetwork{Mode: a.Network}
 	default:
 		return nil, invalid("invalid_argument", "network must be registries, web or none")
+	}
+	if a.EgressProxy != "" {
+		if req.Network == nil || req.Network.Mode != api.SandboxNetworkWeb || !a.Browser {
+			return nil, invalid("invalid_argument", "egress_proxy goes with browser: true and network web")
+		}
+		req.Network.EgressProxy = a.EgressProxy
 	}
 	sb, err := m.client.CreateSandbox(ctx, req)
 	if err != nil {
