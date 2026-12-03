@@ -161,3 +161,19 @@ func TestCacheAutomaticWakeTelemetryAdvertisedBeforeTraffic(t *testing.T) {
 	}
 	t.Fatal("automatic-wake telemetry marker is missing")
 }
+
+func TestCacheActivityRecordsRejectedUpdateAtSeriesLimit(t *testing.T) {
+	m := NewMetrics()
+	m.cacheActivitySeries.configure(1, time.Hour)
+	m.recordCacheActivity("shop", "existing", cacheActivityEligibleGET, 1)
+	if dropped := testutil.ToFloat64(m.responseCacheActivityLastDrop); dropped != 0 {
+		t.Fatalf("admitted cache activity updated the drop timestamp to %g", dropped)
+	}
+	before := float64(time.Now().UnixNano()) / float64(time.Second)
+	m.recordCacheActivity("shop", "over-budget", cacheActivityRefreshWake, 1)
+	after := float64(time.Now().UnixNano()) / float64(time.Second)
+	dropped := testutil.ToFloat64(m.responseCacheActivityLastDrop)
+	if dropped < before || dropped > after || m.cacheActivitySeries.live() != 1 {
+		t.Fatalf("unexpected cache activity drop timestamp %g or series count %d", dropped, m.cacheActivitySeries.live())
+	}
+}

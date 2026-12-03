@@ -3,7 +3,6 @@ package alerts_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"testing"
 	"time"
@@ -85,14 +84,7 @@ func TestEvaluatorCacheWakeAlertFiresAndResolves(t *testing.T) {
 	if result := run(); result.Fired != 1 || len(channels.sent) != 1 || dispatch.callCount() != 1 {
 		t.Fatalf("first evaluation = %+v, channel messages = %d, webhooks = %d", result, len(channels.sent), dispatch.callCount())
 	}
-	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome="automatic_refresh_wake"}`, base.AppID, edge.ID)
-	created := fmt.Sprintf(`gateway_response_cache_rule_activity_created_timestamp_seconds{app=%q,rule=%q}`, base.AppID, edge.ID)
-	wantQuery := fmt.Sprintf(`sum((max_over_time(%[1]s[1h]) and ignoring(outcome) (last_over_time(%[2]s[1h]) > %[3]f) unless (resets(%[1]s[1h]) > 0)) or increase(%[1]s[1h]))`,
-		series, created, float64(now.Add(-time.Hour).Unix()))
-	wantQuery += ` and on() (((min(up{job="gatewayd-internal",gateway_topology!="single-box"}) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))` +
-		` or on() (min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() up{job="gatewayd-internal",gateway_topology!="single-box"}))` +
-		` unless on() ((up{job="gatewayd-internal"} unless (gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"} == 1))` +
-		` or on() (sum(sum_over_time(up{job="gatewayd-internal"}[1h])) > (sum(sum_over_time(gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"}[1h])) or on() vector(0)))))`
+	wantQuery := promql.CacheRefreshWakeAlertQuery(base.AppID, edge.ID, "1h", now.Add(-time.Hour))
 	if prom.query != wantQuery || !prom.at.Equal(now) {
 		t.Fatalf("query = %q at %v", prom.query, prom.at)
 	}
@@ -115,7 +107,7 @@ func TestEvaluatorCacheWakeAlertFiresAndResolves(t *testing.T) {
 	if result := run(); result.Fired != 0 || len(channels.sent) != 1 || dispatch.callCount() != 1 {
 		t.Fatalf("breach within cooldown = %+v, sent = %d, webhooks = %d", result, len(channels.sent), dispatch.callCount())
 	}
-	prom.samples = []promql.VectorSample{{Value: 1}}
+	prom.samples = []promql.VectorSample{{Value: 0}}
 	run()
 	if len(channels.sent) != 2 || channels.sent[1].msg.Event != alertchannels.EventResolve || dispatch.callCount() != 2 {
 		t.Fatalf("recovery notifications = %+v, webhooks = %d", channels.sent, dispatch.callCount())

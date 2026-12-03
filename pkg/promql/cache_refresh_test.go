@@ -247,3 +247,109 @@ tests:
 `, query, quiet, query, quiet)
 	testCacheActivityPromQL(t, fixture)
 }
+
+func TestCacheRefreshWakeAlertRecoversWhenRuleCountersAgeOut(t *testing.T) {
+	query := func(minute int64) string {
+		return CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix((minute-60)*60, 0))
+	}
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x80'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x80'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="last"}'
+    values: '_x10 4 stale'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="rule",cache_activity_generation="last"}'
+    values: '_x10 570 stale'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 69m
+    exp_samples:
+    - labels: '{}'
+      value: 4
+  - expr: '%s'
+    eval_time: 71m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, query(69), query(71))
+	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheWakeTelemetryCoverageAfterScrapeOutage(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		recoveryAt       int
+		duringGapSamples string
+	}{
+		{name: "gateway counters restarted", recoveryAt: 3060, duringGapSamples: "[]"},
+		{name: "gateway counters continued", duringGapSamples: "\n    - labels: '{}'\n      value: 0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			alert := func(minute int64) string {
+				return CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix((minute-60)*60, 0))
+			}
+			activity := CacheActivityQuery("app", "1h", time.Unix(15*60, 0))
+			fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x40 0x9 1x69'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x40 stale _x9 1x69'
+  - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '0x40 stale _x9 %dx69'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 45m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples: %s
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples: %s
+  - expr: '%s'
+    eval_time: 120m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, test.recoveryAt, alert(45), alert(75), test.duringGapSamples, activity, test.duringGapSamples, alert(120))
+			testCacheActivityPromQL(t, fixture)
+		})
+	}
+}
+
+func TestCacheWakeTelemetryCoverageAfterDroppedActivity(t *testing.T) {
+	alert := func(minute int64) string {
+		return CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix((minute-60)*60, 0))
+	}
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x100'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x100'
+  - series: 'gateway_response_cache_activity_last_drop_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '0x29 1800x14 0x55'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 60m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 60m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 100m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, alert(60), CacheActivityQuery("app", "1h", time.Unix(0, 0)), alert(100))
+	testCacheActivityPromQL(t, fixture)
+}

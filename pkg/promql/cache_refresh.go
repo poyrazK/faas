@@ -2,6 +2,7 @@ package promql
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -16,17 +17,18 @@ func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) stri
 // CacheRefreshWakeAlertQuery returns a total when the selected window has
 // compatible wake telemetry and all serving gateways are being scraped.
 func CacheRefreshWakeAlertQuery(appID, ruleID, window string, from time.Time) string {
-	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() " + cacheGatewayTelemetryCoverage(window)
+	return "(sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") or on() vector(0)) and on() " +
+		cacheGatewayTelemetryCoverage(window, from)
 }
 
 // CacheActivityQuery returns per-rule totals when gateway telemetry is
 // available. An unlabeled zero represents available telemetry with no activity.
 func CacheActivityQuery(appID, window string, from time.Time) string {
 	return "(sum by (rule, outcome) (" + CacheActivityIncrease(appID, window, from) +
-		") or on() vector(0)) and on() " + cacheGatewayTelemetryCoverage(window)
+		") or on() vector(0)) and on() " + cacheGatewayTelemetryCoverage(window, from)
 }
 
-func cacheGatewayTelemetryCoverage(window string) string {
+func cacheGatewayTelemetryCoverage(window string, from time.Time) string {
 	const targets = `up{job="gatewayd-internal"}`
 	const splitTargets = `up{job="gatewayd-internal",gateway_topology!="single-box"}`
 	const split = `(min(` + splitTargets + `) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))`
@@ -37,7 +39,15 @@ func cacheGatewayTelemetryCoverage(window string) string {
 	// scrape. A surplus of successful scrapes means the window still spans
 	// an incompatible gateway, even if it has since upgraded or left.
 	historyGap := fmt.Sprintf(`(sum(sum_over_time(%s[%s])) > (sum(sum_over_time(%s[%s])) or on() vector(0)))`, targets, window, supported, window)
-	return "((" + split + " or on() " + singleBox + ") unless on() (" + unsupported + " or on() " + historyGap + "))"
+	start := float64(from.UnixNano()) / float64(time.Second)
+	const started = `gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}`
+	const dropped = `gateway_response_cache_activity_last_drop_timestamp_seconds{job="gatewayd-internal"}`
+	// A failed scrape and a counter restart on the same gateway leave
+	// activity that the subsequent scrapes may no longer be able to recover.
+	restartGap := fmt.Sprintf(`((min_over_time(%s[%s]) == 0) and (max_over_time(%s[%s]) > %f))`, targets, window, started, window, start)
+	dropGap := fmt.Sprintf(`(max_over_time(%s[%s]) > %f)`, dropped, window, start)
+	return "((" + split + " or on() " + singleBox + ") unless on() (" +
+		strings.Join([]string{unsupported, historyGap, restartGap, dropGap}, " or on() ") + "))"
 }
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.

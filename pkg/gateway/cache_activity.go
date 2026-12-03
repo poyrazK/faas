@@ -62,7 +62,7 @@ func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64
 		return
 	}
 	now := time.Now()
-	m.cacheActivitySeries.withRoute(appID, ruleID, now, func(keys map[routeSeriesKey]struct{}, fresh bool) {
+	admitted, _ := m.cacheActivitySeries.withRoute(appID, ruleID, now, func(keys map[routeSeriesKey]struct{}, fresh bool) {
 		if fresh {
 			generation := uuid.NewString()
 			keys[routeSeriesKey{generation: generation}] = struct{}{}
@@ -76,6 +76,9 @@ func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64
 			m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, outcome, key.generation).Add(float64(count))
 		}
 	})
+	if !admitted {
+		m.responseCacheActivityLastDrop.SetToCurrentTime()
+	}
 }
 
 func (m *Metrics) dropCacheActivitySeries(appID string, rules map[string]map[routeSeriesKey]struct{}) {

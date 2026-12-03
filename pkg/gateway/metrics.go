@@ -470,6 +470,7 @@ type Metrics struct {
 	responseCacheRefresh             *prometheus.CounterVec
 	responseCacheRuleActivity        *prometheus.CounterVec
 	responseCacheRuleActivityCreated *prometheus.GaugeVec
+	responseCacheActivityLastDrop    prometheus.Gauge
 	cacheActivitySeries              *routeSeriesBudget
 	responseCacheCutover             *prometheus.CounterVec
 	responseCacheLastFreshHit        *prometheus.GaugeVec
@@ -1265,6 +1266,10 @@ func NewMetrics() *Metrics {
 			Name: "gateway_response_cache_rule_activity_created_timestamp_seconds",
 			Help: "Creation time of this gateway's cache activity counters by app and rule.",
 		}, []string{"app", "rule", "cache_activity_generation"}),
+		responseCacheActivityLastDrop: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_activity_last_drop_timestamp_seconds",
+			Help: "Unix time of the latest cache activity update rejected by this gateway's series limit.",
+		}),
 		responseCacheRefresh: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_response_cache_refresh_total",
 			Help: "Background response cache refresh events by app and outcome (origin_request, wake, deferred).",
@@ -2303,11 +2308,18 @@ func NewMetrics() *Metrics {
 	}, m.geoipDBBuildTimestamp)
 	reg.MustRegister(m.requests, m.platformErrors, m.capacityRefusals, m.appInflight, m.smokeChallenge, m.smokeValidation, m.versionAffinityKeys, m.notificationPayloadRejected, m.logDrainDropped, m.logDrainDelivered, m.logDrainFailed, m.logDrainActive, m.logDrainQueueDepth, m.logDrainQueueCapacity, m.logDrainPendingRecords, m.logDrainPendingBytes, m.logDrainPendingCapacity, m.logDrainDeadLetters, m.logDrainOldestPending, m.logDrainDeliveryLatency, m.logDrainRetries, m.logDrainStreamReconnects, m.logDrainGaps, m.logDrainLastSuccess, m.logDrainLastFailure, m.requestTelemetryDropped, m.requestTelemetryPlatformDropped, m.serviceRequests, m.requestIDJournalEvicted, m.requestTelemetryShipped, m.requestAnalyticsRollups, m.instanceRouteMinutesDropped, m.requestTelemetryOverwritten, m.requestDuration, m.requestDurationByDeployment, m.wakeLatency, m.wakeRequestLatency, m.platformWakeLatency, m.platformWakeExcluded, m.wakeLatencyByNode, m.appWakeLatency, m.wakeQueueWait, m.wakePhaseDuration, m.queueDepth, m.wakeQueueDepth, m.wakeAdmissionQueueDepth, m.wakeAdmissionTotal, m.wakeAdmissionWait, m.wakeAdmissionPreemptTotal, m.concurrencyThrottled, m.trafficFenceOff, m.trafficRefusals, m.concurrencyQueueDepth, m.concurrencyQueueWait, m.rateLimited, m.rateLimitDegraded, m.rateLimitLocalFallback, m.rateLimitLeaseRequests, m.rateLimitLeaseTokens, m.rateLimitSyncConsults, m.rateLimitShared, m.accountRateLimited, m.coldBoot, m.tlsCertExpiry, m.tlsCertExpiryByHost, m.tlsCertExpiryRefresherWalkComplete, m.tlsOnDemandDenied, m.tenantSurfaceCert, m.wakeLocality, m.wakeSnapshotTier, m.computeNodeChangedSubscriberAlive, m.responseBytes, m.streamFlushes, m.streamActive, m.vmInflightRequests, m.edgeRuleMatch, m.edgeRuleLoadedGeneration, m.edgeRuleConvergingHosts, m.edgeRuleGenerationLag, m.edgeRuleListenerHeartbeat, m.edgeRuleApply, m.publicAuthConfigErrors, m.edgeRuleValidateFailures, m.validateFailures, m.retryAttempts, m.retryExhausted, m.retryBudgetShared, m.retryBudgetBackend, m.circuitTransitions, m.circuitOpenTargets, m.edgeRuleCompileError, m.edgeRuleLoad, m.responseBodyWarnTotal, m.internalAuthMatch, m.appMaintenance, m.requestsByRoute, m.durationByRoute, m.failuresByRoute, m.leaderBootstrapAborts, m.wsUpgradeTotal, m.wsActiveSessions, m.wsSessionDuration, m.wsSessionBytes, m.geoipDBBuildTime, m.routeConsumerThrottleDecisions, m.responseCache, m.responseCacheByApp, m.responseCacheWakesAvoided, m.cacheStaleWhileWaking, m.responseCacheBytes, m.responseCacheEntries, m.edgeAnswered, m.corsPreflightEdge, m.healthEdgeAnswered, m.mirrorDispatched, m.mirrorLatency, m.mirrorBodyDiff, m.serviceCallTotal, m.serviceChaosInjected, m.serviceDependencyCalls, m.serviceWakeLatency)
 	reg.MustRegister(m.environmentRequests.duration, m.environmentRequests.refusals, m.environmentRequests.coldBoots)
-	reg.MustRegister(m.responseCacheRuleActivity, m.responseCacheRuleActivityCreated, m.responseCacheCutover, m.responseCacheLastFreshHit, m.responseCacheRefresh)
-	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "gateway_response_cache_automatic_wake_telemetry_supported",
-		Help: "Whether this gateway reports automatic cache refresh wakes separately from publication wakes.",
-	}, func() float64 { return 1 }))
+	reg.MustRegister(m.responseCacheRuleActivity, m.responseCacheRuleActivityCreated, m.responseCacheActivityLastDrop, m.responseCacheCutover, m.responseCacheLastFreshHit, m.responseCacheRefresh)
+	cacheActivityStartedAt := float64(time.Now().UnixNano()) / float64(time.Second)
+	reg.MustRegister(
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_automatic_wake_telemetry_supported",
+			Help: "Whether this gateway reports automatic cache refresh wakes separately from publication wakes.",
+		}, func() float64 { return 1 }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_activity_start_timestamp_seconds",
+			Help: "Unix time when this gateway initialized its cache activity counters.",
+		}, func() float64 { return cacheActivityStartedAt }),
+	)
 	reg.MustRegister(m.retryBudgetBackendInfo)
 	reg.MustRegister(m.requestIDJournalWrites, m.requestIDJournalWriteTime)
 	reg.MustRegister(m.preAuthRateLimited, m.preAuthPolicyShadow, m.edgeRejections)
