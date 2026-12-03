@@ -106,7 +106,7 @@ type cacheInspectionJob struct {
 
 func runCacheInspectionJobs(ctx context.Context, gateways, routes, parallel int, probe func(cacheInspectionJob) bool) {
 	type completion struct {
-		gateway       int
+		job           cacheInspectionJob
 		needsFallback bool
 	}
 	jobs := make(chan cacheInspectionJob)
@@ -115,7 +115,7 @@ func runCacheInspectionJobs(ctx context.Context, gateways, routes, parallel int,
 	for range min(parallel, gateways*routes) {
 		workers.Go(func() {
 			for job := range jobs {
-				finished <- completion{gateway: job.gateway, needsFallback: probe(job)}
+				finished <- completion{job: job, needsFallback: probe(job)}
 			}
 		})
 	}
@@ -128,15 +128,17 @@ func runCacheInspectionJobs(ctx context.Context, gateways, routes, parallel int,
 	if routes > 1 {
 		route = cacheInspectionBatchRoute
 	}
-	nextGateway, active := 0, 0
+	nextGateway, active, activeFallback := 0, 0, 0
 	var fallback []cacheInspectionJob
 	for nextGateway < gateways || len(fallback) > 0 || active > 0 {
 		var dispatch chan<- cacheInspectionJob
 		var job cacheInspectionJob
+		useFallback := false
 		if active < parallel {
-			// Keep fallback ahead of pending batch probes while sharing the
-			// same limit. A stalled batch cannot delay work on a legacy peer.
-			if len(fallback) > 0 {
+			// Reserve half the workers for batch probes while any remain
+			// undispatched. Fallback starts immediately in the other slots.
+			useFallback = len(fallback) > 0 && (nextGateway == gateways || activeFallback < parallel/2)
+			if useFallback {
 				dispatch, job = jobs, fallback[0]
 			} else if nextGateway < gateways {
 				dispatch, job = jobs, cacheInspectionJob{gateway: nextGateway, route: route}
@@ -147,14 +149,18 @@ func runCacheInspectionJobs(ctx context.Context, gateways, routes, parallel int,
 			return
 		case result := <-finished:
 			active--
+			if routes > 1 && result.job.route != cacheInspectionBatchRoute {
+				activeFallback--
+			}
 			if result.needsFallback {
 				for route := range routes {
-					fallback = append(fallback, cacheInspectionJob{gateway: result.gateway, route: route})
+					fallback = append(fallback, cacheInspectionJob{gateway: result.job.gateway, route: route})
 				}
 			}
 		case dispatch <- job:
 			active++
-			if len(fallback) > 0 {
+			if useFallback {
+				activeFallback++
 				fallback = fallback[1:]
 			} else {
 				nextGateway++

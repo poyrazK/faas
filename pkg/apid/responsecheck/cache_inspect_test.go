@@ -186,6 +186,65 @@ func TestInspectCacheGatewayBatchStartsLegacyFallbackWhilePeerIsStalled(t *testi
 	}
 }
 
+func TestInspectCacheGatewayBatchKeepsProgressWhileLegacyRoutesStall(t *testing.T) {
+	var legacyCalls atomic.Int32
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, api.CacheInspectBatchControlSuffix) {
+			http.NotFound(w, r)
+			return
+		}
+		legacyCalls.Add(1)
+		var input api.CacheInspectControlRequest
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		<-r.Context().Done()
+	}))
+	defer legacy.Close()
+
+	modern := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var inputs []api.CacheInspectControlRequest
+		if err := json.NewDecoder(r.Body).Decode(&inputs); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		results := make([]api.CacheInspectControlResponse, len(inputs))
+		for i, input := range inputs {
+			results[i] = api.CacheInspectControlResponse{
+				AppID: input.AppID, RuleID: input.RuleID,
+				Result: api.CacheInspectResult{
+					State: "fresh", Tier: "local", ContentVersion: "older-release",
+					AgeSeconds: new(int64), FreshForSeconds: new(int64),
+				},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(results)
+	}))
+	defer modern.Close()
+
+	const legacyGateways = 32
+	targets := make([]string, legacyGateways+1)
+	for i := range legacyGateways {
+		targets[i] = legacy.URL
+	}
+	targets[legacyGateways] = modern.URL
+	inputs := make([]api.CacheInspectControlRequest, api.CacheRefreshMaxRoutes)
+	for i := range inputs {
+		inputs[i] = api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	results := InspectCacheGatewayBatch(ctx, targets, "shop", inputs)
+	if legacyCalls.Load() == 0 {
+		t.Fatal("no legacy fallback started")
+	}
+	for i, observations := range results {
+		last := observations[legacyGateways]
+		if !last.Responded || last.Result.ContentVersion != "older-release" {
+			t.Fatalf("route %d skipped the modern gateway while legacy routes stalled: %+v", i, last)
+		}
+	}
+}
+
 func TestInspectCacheGatewayBatchKeepsRouteAndGatewayOrder(t *testing.T) {
 	var batchCalls, legacyCalls atomic.Int32
 	makeGateway := func(version string, legacy bool) *httptest.Server {
