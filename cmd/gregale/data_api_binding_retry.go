@@ -14,51 +14,71 @@ import (
 // A database that was just created, or that scaled to zero, takes several
 // seconds to accept its first owner connection. Its first credential issue
 // then answers 503 managed_postgres_unavailable while the server keeps the
-// reserved binding. apid never replays a 503 for an idempotency key, so the
-// same create returns that binding once it is ready. Until apid's background
-// retry has issued the credential (the binding's retry_at has to pass before
-// anyone may claim it), a repeated create answers 409 managed_postgres_conflict;
-// after a 503 that conflict means "still starting", so it is retried too. A
-// conflict on the first attempt is a real one and is returned at once.
+// reserved binding, and apid's background retry issues the credential once
+// the compute is up (about 50 s later on prod). Repeating the create cannot
+// wait for that: until the binding's retry_at passes the repeat answers 409,
+// and apid replays that 409 for the idempotency key. So the CLI waits for the
+// reserved binding itself to become ready.
 var (
-	dataAPIBindingRetryBudget = 90 * time.Second
+	dataAPIBindingRetryBudget = 120 * time.Second
 	dataAPIBindingRetryDelay  = 5 * time.Second
 )
 
-// createDataAPIBinding creates a Data API binding, retrying with the same
-// idempotency key while the database is still starting.
+// createDataAPIBinding creates a Data API binding and, while the database is
+// still starting, waits for the reserved binding to be provisioned.
 func createDataAPIBinding(ctx context.Context, client *api.Client, database, key string, req api.CreateManagedPostgresBindingRequest) (api.ManagedPostgresBinding, error) {
+	binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, key), database, req)
+	if err == nil || !databaseStarting(err) {
+		return binding, err
+	}
+	if !jsonOutput {
+		fmt.Fprintln(os.Stderr, "The database is starting; waiting for its credential...")
+	}
+	createErr := err
 	deadline := time.Now().Add(dataAPIBindingRetryBudget)
-	for attempt := 1; ; attempt++ {
-		binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, key), database, req)
-		if err == nil || !retryableDataAPIBindingCreate(err, attempt > 1) || time.Now().Add(dataAPIBindingRetryDelay).After(deadline) {
-			return binding, err
-		}
-		if attempt == 1 && !jsonOutput {
-			fmt.Fprintln(os.Stderr, "The database is starting; retrying its credential...")
-		}
+	for time.Now().Add(dataAPIBindingRetryDelay).Before(deadline) {
 		timer := time.NewTimer(dataAPIBindingRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return binding, ctx.Err()
+			return api.ManagedPostgresBinding{}, ctx.Err()
 		case <-timer.C:
 		}
+		list, err := client.ListManagedPostgresBindings(ctx, database)
+		if err != nil {
+			continue
+		}
+		reserved, ok := reservedDataAPIBinding(list.Items, req)
+		if !ok {
+			// The reservation is gone (deleted meanwhile): report the
+			// original failure rather than recreating behind the caller.
+			return api.ManagedPostgresBinding{}, createErr
+		}
+		if reserved.State == "ready" {
+			return reserved, nil
+		}
 	}
+	return api.ManagedPostgresBinding{}, createErr
 }
 
-// retryableDataAPIBindingCreate reports whether a failed create should be
-// repeated. starting is true once an earlier attempt answered 503.
-func retryableDataAPIBindingCreate(err error, starting bool) bool {
+// reservedDataAPIBinding finds the live binding the create reserved.
+func reservedDataAPIBinding(items []api.ManagedPostgresBinding, req api.CreateManagedPostgresBindingRequest) (api.ManagedPostgresBinding, bool) {
+	for _, b := range items {
+		if b.AppID != req.AppID || b.Access != req.Access ||
+			(req.Scope != "" && b.Scope != req.Scope) ||
+			(req.EnvironmentKey != "" && b.EnvironmentKey != req.EnvironmentKey) {
+			continue
+		}
+		switch b.State {
+		case "deleting", "deleted", "retiring":
+			continue
+		}
+		return b, true
+	}
+	return api.ManagedPostgresBinding{}, false
+}
+
+func databaseStarting(err error) bool {
 	var ae *api.APIError
-	if !errors.As(err, &ae) {
-		return false
-	}
-	switch {
-	case ae.Problem.Status == http.StatusServiceUnavailable && ae.Problem.Code == "managed_postgres_unavailable":
-		return true
-	case starting && ae.Problem.Status == http.StatusConflict && ae.Problem.Code == "managed_postgres_conflict":
-		return true
-	}
-	return false
+	return errors.As(err, &ae) && ae.Problem.Status == http.StatusServiceUnavailable && ae.Problem.Code == "managed_postgres_unavailable"
 }
