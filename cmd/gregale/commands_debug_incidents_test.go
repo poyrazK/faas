@@ -1231,14 +1231,35 @@ func TestCmdDebugIncidentsOffline(t *testing.T) {
 				out.Len() != 0 || !strings.Contains(stderr.String(), "--completed requires --follow-ups") {
 				t.Fatalf("missing follow-up mode exit=%d stdout=%s stderr=%s", code, &out, &stderr)
 			}
-			for _, text := range []string{"Checked latency before stabilization", "Latency stayed within budget"} {
+			completionArgs := func(text string) []string {
+				return []string{"--json", "debug", "incidents", "note", "--incident-dir", recoveredPath,
+					"--kind", "test_result", "--text", text, "--completes", recovered.NoteID}
+			}
+			saveCompletion := func(text string) debugIncidentNoteReceipt {
+				t.Helper()
 				out.Reset()
 				stderr.Reset()
-				if code := Run([]string{"debug", "incidents", "note", "--incident-dir", recoveredPath,
-					"--kind", "test_result", "--text", text, "--completes", recovered.NoteID}); code != 0 {
-					t.Fatalf("save manual completion exit=%d stdout=%s stderr=%s", code, &out, &stderr)
+				code := Run(completionArgs(text))
+				var completion debugIncidentNoteReceipt
+				if err := json.Unmarshal(out.Bytes(), &completion); err != nil || code != 0 {
+					t.Fatalf("save manual completion exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 				}
+				return completion
 			}
+			previous := saveCompletion("Checked latency before stabilization")
+			out.Reset()
+			stderr.Reset()
+			if code := Run(completionArgs("Latency stayed within budget")); code != 1 ||
+				out.Len() != 0 || !strings.Contains(stderr.String(), "the follow-up is already completed") {
+				t.Fatalf("repeat completion exit=%d stdout=%s stderr=%s", code, &out, &stderr)
+			}
+			out.Reset()
+			stderr.Reset()
+			if code := Run([]string{"debug", "incidents", "note", "--incident-dir", recoveredPath,
+				"--reopens", previous.NoteID, "--text", "Latency briefly exceeded budget again"}); code != 0 {
+				t.Fatalf("reopen latency follow-up exit=%d stdout=%s stderr=%s", code, &out, &stderr)
+			}
+			saveCompletion("Latency stayed within budget")
 			out.Reset()
 			stderr.Reset()
 			code := Run([]string{"--json", "debug", "incidents", "note", "--incident-dir", activePath,
