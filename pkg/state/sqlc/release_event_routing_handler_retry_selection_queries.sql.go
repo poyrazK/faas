@@ -66,7 +66,22 @@ func (q *Queries) CheckReleaseEventRoutingHandlerRetryHistory(ctx context.Contex
 }
 
 const claimReleaseEventRoutingHandlerRetrySelectionItem = `-- name: ClaimReleaseEventRoutingHandlerRetrySelectionItem :one
-WITH claimed AS (
+WITH due AS MATERIALIZED (
+    SELECT i.selection_id,i.position
+    FROM release_event_routing_handler_retry_selection_items i
+    WHERE i.state IN ('pending','waiting') AND (i.next_attempt_at<=$1::timestamptz
+        OR i.followup_due_at<=$1::timestamptz)
+    ORDER BY coalesce(
+        coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
+            <> $2::boolean,false),
+        coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
+    LIMIT 64
+), picked AS MATERIALIZED (
+    SELECT due.selection_id,due.position FROM due
+    WHERE pg_try_advisory_xact_lock(hashtextextended(
+        'gregale.routing-retry.handler.'||due.selection_id::text||'.'||due.position::text,0))
+    LIMIT 1
+), claimed AS (
     SELECT i.selection_id,i.position,i.accepted_at,i.routing_generation,i.invocation_id,i.invocation_created_at,i.replay_generation,
            s.batch_id,s.account_id,s.confirmed_access,s.parent_selection_id,s.target_window_id,s.target_deployment_id,b.incident_id,w.app_id,w.deployment_id,
            pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at,
@@ -74,18 +89,12 @@ WITH claimed AS (
            (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
            CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
                 END::timestamptz AS wake_recorded_at
-    FROM release_event_routing_handler_retry_selection_items i
+    FROM picked p
+    JOIN release_event_routing_handler_retry_selection_items i ON i.selection_id=p.selection_id AND i.position=p.position
     JOIN release_event_routing_handler_retry_selections s ON s.id=i.selection_id
     JOIN release_event_routing_retry_batches b ON b.id=s.batch_id
     JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
     JOIN release_event_windows w ON w.id=incident.window_id
-    WHERE i.state IN ('pending','waiting') AND (i.next_attempt_at<=$1::timestamptz
-        OR i.followup_due_at<=$1::timestamptz)
-    ORDER BY coalesce(
-        coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
-            <> $2::boolean,false),
-        coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
-    LIMIT 1 FOR UPDATE OF i SKIP LOCKED
 )
 SELECT c.selection_id, c.position, c.accepted_at, c.routing_generation, c.invocation_id, c.invocation_created_at, c.replay_generation, c.batch_id, c.account_id, c.confirmed_access, c.parent_selection_id, c.target_window_id, c.target_deployment_id, c.incident_id, c.app_id, c.deployment_id, c.claim_snapshot, c.attempt_at, c.attempt_trigger, c.capacity_recheck, c.wake_recorded_at, CASE WHEN c.capacity_recheck AND c.attempt_trigger='scheduled_check' THEN EXISTS (
         SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
@@ -124,6 +133,9 @@ type ClaimReleaseEventRoutingHandlerRetrySelectionItemRow struct {
 	PendingSlotRelease  bool
 }
 
+// Claims with a transaction advisory lock and no row lock, like
+// NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
+// item (LockReleaseEventRoutingHandlerRetrySelectionItem), as cancellation does.
 func (q *Queries) ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingHandlerRetrySelectionItemParams) (ClaimReleaseEventRoutingHandlerRetrySelectionItemRow, error) {
 	row := db.QueryRow(ctx, claimReleaseEventRoutingHandlerRetrySelectionItem, arg.NowAt, arg.EventWakeFirst)
 	var i ClaimReleaseEventRoutingHandlerRetrySelectionItemRow
@@ -398,6 +410,26 @@ func (q *Queries) LockReleaseEventRoutingHandlerRetrySelectionForCancellation(ct
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockReleaseEventRoutingHandlerRetrySelectionItem = `-- name: LockReleaseEventRoutingHandlerRetrySelectionItem :one
+SELECT true::boolean AS due FROM release_event_routing_handler_retry_selection_items
+WHERE selection_id=$1::uuid AND position=$2::integer
+    AND state IN ('pending','waiting') AND (next_attempt_at<=$3::timestamptz OR followup_due_at<=$3::timestamptz)
+FOR UPDATE
+`
+
+type LockReleaseEventRoutingHandlerRetrySelectionItemParams struct {
+	SelectionID pgtype.UUID
+	Position    int32
+	NowAt       pgtype.Timestamptz
+}
+
+func (q *Queries) LockReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionItemParams) (bool, error) {
+	row := db.QueryRow(ctx, lockReleaseEventRoutingHandlerRetrySelectionItem, arg.SelectionID, arg.Position, arg.NowAt)
+	var due bool
+	err := row.Scan(&due)
+	return due, err
 }
 
 const markReleaseEventRoutingHandlerRetrySelectionNoticeProcessed = `-- name: MarkReleaseEventRoutingHandlerRetrySelectionNoticeProcessed :exec

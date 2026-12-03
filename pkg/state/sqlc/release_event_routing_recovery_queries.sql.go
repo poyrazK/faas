@@ -321,14 +321,20 @@ func (q *Queries) LockReleaseEventRoutingRetryReceipt(ctx context.Context, db DB
 }
 
 const nextReleaseEventRoutingDeferredRetry = `-- name: NextReleaseEventRoutingDeferredRetry :one
-SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
-FROM release_event_routing_deferred_retries d
-JOIN event_replay_jobs j ON j.id=d.job_id
-JOIN release_event_routing_recoveries r ON r.job_id=j.id
-JOIN release_event_routing_incidents i ON i.id=r.incident_id
-JOIN release_event_windows w ON w.id=i.window_id
-WHERE d.state='waiting' AND d.next_attempt_at<=$1::timestamptz
-ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
+WITH due AS MATERIALIZED (
+    SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
+    FROM release_event_routing_deferred_retries d
+    JOIN event_replay_jobs j ON j.id=d.job_id
+    JOIN release_event_routing_recoveries r ON r.job_id=j.id
+    JOIN release_event_routing_incidents i ON i.id=r.incident_id
+    JOIN release_event_windows w ON w.id=i.window_id
+    WHERE d.state='waiting' AND d.next_attempt_at<=$1::timestamptz
+    ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
+    LIMIT 64
+)
+SELECT due.job_id, due.outbox_id, due.generation, due.accepted_at, due.confirmed_access, due.account_id, due.app_id, due.deployment_id, due.incident_id FROM due
+WHERE pg_try_advisory_xact_lock(hashtextextended(
+    'gregale.routing-retry.deferred.'||due.job_id::text||'.'||due.outbox_id::text||'.'||due.generation::text,0))
 LIMIT 1
 `
 
@@ -344,8 +350,12 @@ type NextReleaseEventRoutingDeferredRetryRow struct {
 	IncidentID      pgtype.UUID
 }
 
-// Takes no lock: the worker locks the grant, then the job, then the row
-// (LockReleaseEventRoutingDeferredRetry), the order every retry path uses.
+// Claims the next due retry with a transaction advisory lock, skipping ones
+// other workers hold, and takes no row lock: the worker locks the grant, then
+// the job, then the row (LockReleaseEventRoutingDeferredRetry), the order
+// every retry path uses. The materialized candidates keep their order, so the
+// outer LIMIT tries the lock on rows earliest-due first and stops at the first
+// it gets.
 func (q *Queries) NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (NextReleaseEventRoutingDeferredRetryRow, error) {
 	row := db.QueryRow(ctx, nextReleaseEventRoutingDeferredRetry, nowAt)
 	var i NextReleaseEventRoutingDeferredRetryRow
@@ -828,6 +838,17 @@ func (q *Queries) ReleaseEventRoutingRecoveryReceiptStillUnique(ctx context.Cont
 	var column_1 pgtype.Bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const setRoutingRetryWorkerLockTimeout = `-- name: SetRoutingRetryWorkerLockTimeout :exec
+SELECT set_config('lock_timeout','2s',true)
+`
+
+// Routing retry workers bound every lock wait, so a wait that would outlast the
+// attempt fails while the worker can still record the attempt and back off.
+func (q *Queries) SetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, setRoutingRetryWorkerLockTimeout)
+	return err
 }
 
 const stageReleaseEventRoutingFailureItem = `-- name: StageReleaseEventRoutingFailureItem :execrows

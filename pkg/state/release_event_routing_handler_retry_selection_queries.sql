@@ -102,8 +102,26 @@ UPDATE release_event_routing_handler_retry_selections
 SET cancelled_at=clock_timestamp(),cancelled_by_account_id=sqlc.arg(actor_account_id)::uuid
 WHERE id=sqlc.arg(selection_id)::uuid;
 
+-- Claims with a transaction advisory lock and no row lock, like
+-- NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
+-- item (LockReleaseEventRoutingHandlerRetrySelectionItem), as cancellation does.
 -- name: ClaimReleaseEventRoutingHandlerRetrySelectionItem :one
-WITH claimed AS (
+WITH due AS MATERIALIZED (
+    SELECT i.selection_id,i.position
+    FROM release_event_routing_handler_retry_selection_items i
+    WHERE i.state IN ('pending','waiting') AND (i.next_attempt_at<=sqlc.arg(now_at)::timestamptz
+        OR i.followup_due_at<=sqlc.arg(now_at)::timestamptz)
+    ORDER BY coalesce(
+        coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
+            <> sqlc.narg(event_wake_first)::boolean,false),
+        coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
+    LIMIT 64
+), picked AS MATERIALIZED (
+    SELECT due.selection_id,due.position FROM due
+    WHERE pg_try_advisory_xact_lock(hashtextextended(
+        'gregale.routing-retry.handler.'||due.selection_id::text||'.'||due.position::text,0))
+    LIMIT 1
+), claimed AS (
     SELECT i.selection_id,i.position,i.accepted_at,i.routing_generation,i.invocation_id,i.invocation_created_at,i.replay_generation,
            s.batch_id,s.account_id,s.confirmed_access,s.parent_selection_id,s.target_window_id,s.target_deployment_id,b.incident_id,w.app_id,w.deployment_id,
            pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at,
@@ -111,24 +129,24 @@ WITH claimed AS (
            (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
            CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
                 END::timestamptz AS wake_recorded_at
-    FROM release_event_routing_handler_retry_selection_items i
+    FROM picked p
+    JOIN release_event_routing_handler_retry_selection_items i ON i.selection_id=p.selection_id AND i.position=p.position
     JOIN release_event_routing_handler_retry_selections s ON s.id=i.selection_id
     JOIN release_event_routing_retry_batches b ON b.id=s.batch_id
     JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
     JOIN release_event_windows w ON w.id=incident.window_id
-    WHERE i.state IN ('pending','waiting') AND (i.next_attempt_at<=sqlc.arg(now_at)::timestamptz
-        OR i.followup_due_at<=sqlc.arg(now_at)::timestamptz)
-    ORDER BY coalesce(
-        coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
-            <> sqlc.narg(event_wake_first)::boolean,false),
-        coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
-    LIMIT 1 FOR UPDATE OF i SKIP LOCKED
 )
 SELECT c.*, CASE WHEN c.capacity_recheck AND c.attempt_trigger='scheduled_check' THEN EXISTS (
         SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
         WHERE m.selection_id=c.selection_id AND m.position=c.position
     ) ELSE false END::boolean AS pending_slot_release
 FROM claimed c;
+
+-- name: LockReleaseEventRoutingHandlerRetrySelectionItem :one
+SELECT true::boolean AS due FROM release_event_routing_handler_retry_selection_items
+WHERE selection_id=sqlc.arg(selection_id)::uuid AND position=sqlc.arg(position)::integer
+    AND state IN ('pending','waiting') AND (next_attempt_at<=sqlc.arg(now_at)::timestamptz OR followup_due_at<=sqlc.arg(now_at)::timestamptz)
+FOR UPDATE;
 
 -- name: ReadReleaseEventRoutingHandlerRetryWakeHealth :one
 SELECT count(*)::bigint AS ready_wakes,

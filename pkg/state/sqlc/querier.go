@@ -700,9 +700,16 @@ type Querier interface {
 	ClaimReadinessSubscriptions(ctx context.Context, db DBTX, arg ClaimReadinessSubscriptionsParams) ([]CustomerWorkflowReadinessSubscription, error)
 	ClaimRegressionActionReceipt(ctx context.Context, db DBTX, arg ClaimRegressionActionReceiptParams) error
 	ClaimReleaseEventRoutingHandlerRetryProtectionWarning(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingHandlerRetryProtectionWarningParams) (ClaimReleaseEventRoutingHandlerRetryProtectionWarningRow, error)
+	// Claims with a transaction advisory lock and no row lock, like
+	// NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
+	// item (LockReleaseEventRoutingHandlerRetrySelectionItem), as cancellation does.
 	ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingHandlerRetrySelectionItemParams) (ClaimReleaseEventRoutingHandlerRetrySelectionItemRow, error)
 	ClaimReleaseEventRoutingHandlerRetrySelectionNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingHandlerRetrySelectionNoticeRow, error)
 	ClaimReleaseEventRoutingRecoveryNotice(ctx context.Context, db DBTX) (ClaimReleaseEventRoutingRecoveryNoticeRow, error)
+	// Claims with a transaction advisory lock and no row lock, like
+	// NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
+	// job, then the item (LockReleaseEventRoutingRetryBatchItem). Cancellation
+	// also takes the grant before the items.
 	ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchItemRow, error)
 	ClaimReleaseEventRoutingRetryBatchNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchNoticeRow, error)
 	ClaimReleaseEventRoutingRetryHandlerNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryHandlerNoticeRow, error)
@@ -5567,11 +5574,13 @@ type Querier interface {
 	LockReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg LockReleaseEventRoutingDeferredRetryParams) (int32, error)
 	LockReleaseEventRoutingFence(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (pgtype.UUID, error)
 	LockReleaseEventRoutingHandlerRetrySelectionForCancellation(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionForCancellationParams) (pgtype.UUID, error)
+	LockReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionItemParams) (bool, error)
 	LockReleaseEventRoutingReceiptWatchAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	LockReleaseEventRoutingRecoveryFence(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	LockReleaseEventRoutingRetryActor(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error)
 	LockReleaseEventRoutingRetryBatchForCancellation(ctx context.Context, db DBTX, arg LockReleaseEventRoutingRetryBatchForCancellationParams) (pgtype.UUID, error)
 	LockReleaseEventRoutingRetryBatchHandlerReceipt(ctx context.Context, db DBTX, arg LockReleaseEventRoutingRetryBatchHandlerReceiptParams) (pgtype.UUID, error)
+	LockReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingRetryBatchItemParams) (LockReleaseEventRoutingRetryBatchItemRow, error)
 	LockReleaseEventRoutingRetryOrg(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error)
 	LockReleaseEventRoutingRetryReceipt(ctx context.Context, db DBTX, arg LockReleaseEventRoutingRetryReceiptParams) (EventFanoutOutbox, error)
 	LockReleaseEventRoutingWatch(ctx context.Context, db DBTX, windowID pgtype.UUID) (ServingReleaseEventRoutingWindow, error)
@@ -5943,8 +5952,12 @@ type Querier interface {
 	// abuse hold, wait like its workflow schedules do; restoring the app or
 	// lifting the hold resumes them (async assessment 2026-11-28).
 	NextFairDueWorkflowRun(ctx context.Context, db DBTX, arg NextFairDueWorkflowRunParams) (NextFairDueWorkflowRunRow, error)
-	// Takes no lock: the worker locks the grant, then the job, then the row
-	// (LockReleaseEventRoutingDeferredRetry), the order every retry path uses.
+	// Claims the next due retry with a transaction advisory lock, skipping ones
+	// other workers hold, and takes no row lock: the worker locks the grant, then
+	// the job, then the row (LockReleaseEventRoutingDeferredRetry), the order
+	// every retry path uses. The materialized candidates keep their order, so the
+	// outer LIMIT tries the lock on rows earliest-due first and stops at the first
+	// it gets.
 	NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (NextReleaseEventRoutingDeferredRetryRow, error)
 	NextStoredWorkflowVersion(ctx context.Context, db DBTX) (int64, error)
 	// ----------------------------------------------------------------------
@@ -9464,6 +9477,9 @@ type Querier interface {
 	SetReleaseEventRoutingHandlerFollowupTarget(ctx context.Context, db DBTX, arg SetReleaseEventRoutingHandlerFollowupTargetParams) error
 	SetRetainedServiceRolloutSiblingTraffic(ctx context.Context, db DBTX, arg SetRetainedServiceRolloutSiblingTrafficParams) (int64, error)
 	SetRoutePriorities(ctx context.Context, db DBTX, arg SetRoutePrioritiesParams) (SetRoutePrioritiesRow, error)
+	// Routing retry workers bound every lock wait, so a wait that would outlast the
+	// attempt fails while the worker can still record the attempt and back off.
+	SetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX) error
 	SetScenarioRecorderStatus(ctx context.Context, db DBTX, arg SetScenarioRecorderStatusParams) error
 	SetServiceCapacityProtection(ctx context.Context, db DBTX, enabled bool) ([]byte, error)
 	SetServiceRolloutStepTraffic(ctx context.Context, db DBTX, arg SetServiceRolloutStepTrafficParams) error

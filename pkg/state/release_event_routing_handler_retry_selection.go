@@ -494,12 +494,23 @@ func (s *PgStore) ProcessNextReleaseEventRoutingHandlerRetrySelectionItem(ctx co
 }
 
 func (s *PgStore) ProcessNextReleaseEventRoutingHandlerRetrySelectionWithPriority(ctx context.Context, now time.Time, priority HandlerRetrySelectionPriority, wakes *HandlerRetryWakeRotation) (bool, error) {
+	return processRoutingRetryClaims(func() (bool, error) {
+		return s.processNextRoutingHandlerRetrySelectionItem(ctx, now, priority, wakes)
+	})
+}
+
+// processNextRoutingHandlerRetrySelectionItem follows the routing retry worker
+// locking scheme (see lockBeforeRoutingRetryItem): claim, grant, then item.
+func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Context, now time.Time, priority HandlerRetrySelectionPriority, wakes *HandlerRetryWakeRotation) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer rollbackOrgAccess(ctx, tx)
 	q := sqlc.New()
+	if err := q.SetRoutingRetryWorkerLockTimeout(ctx, tx); err != nil {
+		return false, err
+	}
 	if priority == HandlerRetryReconcileFirst {
 		if worked, err := wakes.reconcile(ctx, q, tx); worked || err != nil {
 			return worked, err
@@ -524,8 +535,34 @@ func (s *PgStore) ProcessNextReleaseEventRoutingHandlerRetrySelectionWithPriorit
 	if err != nil {
 		return false, fmt.Errorf("claim handler retry selection item: %w", err)
 	}
+	var authorization RoutingRecoveryRetryAuthorization
+	readable := json.Unmarshal(item.ConfirmedAccess, &authorization) == nil
+	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, func(savepoint pgx.Tx) error {
+		if !readable {
+			return ErrOrgAccessRevoked
+		}
+		_, err := authorizeRoutingHandlerRetry(ctx, q, savepoint, sqlc.ReadReleaseEventRoutingRecoveryScopeParams{
+			AccountID: item.AccountID, AppID: item.AppID, DeploymentID: item.DeploymentID, IncidentID: item.IncidentID,
+		}, authorization)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	if _, err := q.LockReleaseEventRoutingHandlerRetrySelectionItem(ctx, tx, sqlc.LockReleaseEventRoutingHandlerRetrySelectionItemParams{
+		SelectionID: item.SelectionID, Position: item.Position, NowAt: pgtypeFromTime(now),
+	}); errors.Is(err, pgx.ErrNoRows) {
+		return false, errRoutingRetryTaken
+	} else if err != nil {
+		return false, fmt.Errorf("lock handler retry selection item: %w", err)
+	}
 
-	replayID, linked, err := applyConfirmedRoutingHandlerRetry(ctx, q, tx, item)
+	var replayID pgtype.UUID
+	var linked bool
+	err = attemptErr
+	if err == nil {
+		replayID, linked, err = applyConfirmedRoutingHandlerRetry(ctx, q, tx, item)
+	}
 	var capacity *EventDeliveryCapacityError
 	var capacityWaitSource pgtype.UUID
 	var capacityWaitScope string

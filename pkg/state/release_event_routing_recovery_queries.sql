@@ -97,17 +97,32 @@ ON CONFLICT (job_id,outbox_id,generation) DO UPDATE
 -- name: ReadReleaseEventRoutingDeferredRetry :one
 SELECT state FROM release_event_routing_deferred_retries WHERE job_id=$1 AND outbox_id=$2 AND generation=$3;
 
--- Takes no lock: the worker locks the grant, then the job, then the row
--- (LockReleaseEventRoutingDeferredRetry), the order every retry path uses.
+-- Routing retry workers bound every lock wait, so a wait that would outlast the
+-- attempt fails while the worker can still record the attempt and back off.
+-- name: SetRoutingRetryWorkerLockTimeout :exec
+SELECT set_config('lock_timeout','2s',true);
+
+-- Claims the next due retry with a transaction advisory lock, skipping ones
+-- other workers hold, and takes no row lock: the worker locks the grant, then
+-- the job, then the row (LockReleaseEventRoutingDeferredRetry), the order
+-- every retry path uses. The materialized candidates keep their order, so the
+-- outer LIMIT tries the lock on rows earliest-due first and stops at the first
+-- it gets.
 -- name: NextReleaseEventRoutingDeferredRetry :one
-SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
-FROM release_event_routing_deferred_retries d
-JOIN event_replay_jobs j ON j.id=d.job_id
-JOIN release_event_routing_recoveries r ON r.job_id=j.id
-JOIN release_event_routing_incidents i ON i.id=r.incident_id
-JOIN release_event_windows w ON w.id=i.window_id
-WHERE d.state='waiting' AND d.next_attempt_at<=sqlc.arg(now_at)::timestamptz
-ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
+WITH due AS MATERIALIZED (
+    SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
+    FROM release_event_routing_deferred_retries d
+    JOIN event_replay_jobs j ON j.id=d.job_id
+    JOIN release_event_routing_recoveries r ON r.job_id=j.id
+    JOIN release_event_routing_incidents i ON i.id=r.incident_id
+    JOIN release_event_windows w ON w.id=i.window_id
+    WHERE d.state='waiting' AND d.next_attempt_at<=sqlc.arg(now_at)::timestamptz
+    ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
+    LIMIT 64
+)
+SELECT due.* FROM due
+WHERE pg_try_advisory_xact_lock(hashtextextended(
+    'gregale.routing-retry.deferred.'||due.job_id::text||'.'||due.outbox_id::text||'.'||due.generation::text,0))
 LIMIT 1;
 
 -- name: LockReleaseEventRoutingDeferredRetry :one

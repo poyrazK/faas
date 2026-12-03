@@ -364,12 +364,21 @@ type ReleaseEventRoutingRetryBatchWorkerStore interface {
 }
 
 func (s *PgStore) ProcessNextReleaseEventRoutingRetryBatchItem(ctx context.Context, now time.Time) (bool, error) {
+	return processRoutingRetryClaims(func() (bool, error) { return s.processNextRoutingRetryBatchItem(ctx, now) })
+}
+
+// processNextRoutingRetryBatchItem follows the routing retry worker locking
+// scheme (see lockBeforeRoutingRetryItem): claim, grant, job, then item.
+func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time.Time) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer rollbackOrgAccess(ctx, tx)
 	q := sqlc.New()
+	if err := q.SetRoutingRetryWorkerLockTimeout(ctx, tx); err != nil {
+		return false, err
+	}
 	item, err := q.ClaimReleaseEventRoutingRetryBatchItem(ctx, tx, pgtypeFromTime(now))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -377,17 +386,43 @@ func (s *PgStore) ProcessNextReleaseEventRoutingRetryBatchItem(ctx context.Conte
 	if err != nil {
 		return false, err
 	}
-	err = s.applyConfirmedRoutingRetry(ctx, q, tx, item.JobID, item.ConfirmedAccess, routingRecoveryRetry{
-		scope: sqlc.ReadReleaseEventRoutingRecoveryScopeParams{
-			AccountID: item.AccountID, AppID: item.AppID, DeploymentID: item.DeploymentID, IncidentID: item.IncidentID,
-		},
-		outboxID: item.OutboxID, acceptedAt: timeFromPgtype(item.AcceptedAt), generation: item.Generation,
+	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, func(savepoint pgx.Tx) error {
+		authErr := lockConfirmedRoutingRetryGrant(ctx, q, savepoint, item.ConfirmedAccess, item.AccountID)
+		if authErr != nil && !errors.Is(authErr, ErrOrgAccessRevoked) {
+			return authErr
+		}
+		_, err := q.EventReplayBackfillLockAnyJob(ctx, savepoint, sqlc.EventReplayBackfillLockAnyJobParams{ID: item.JobID, AccountID: item.AccountID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		return authErr
 	})
+	if err != nil {
+		return false, err
+	}
+	locked, err := q.LockReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.LockReleaseEventRoutingRetryBatchItemParams{
+		BatchID: item.BatchID, Position: item.Position, NowAt: pgtypeFromTime(now),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, errRoutingRetryTaken
+	}
+	if err != nil {
+		return false, err
+	}
+	err = attemptErr
+	if err == nil {
+		err = s.applyConfirmedRoutingRetry(ctx, q, tx, item.JobID, item.ConfirmedAccess, routingRecoveryRetry{
+			scope: sqlc.ReadReleaseEventRoutingRecoveryScopeParams{
+				AccountID: item.AccountID, AppID: item.AppID, DeploymentID: item.DeploymentID, IncidentID: item.IncidentID,
+			},
+			outboxID: item.OutboxID, acceptedAt: timeFromPgtype(item.AcceptedAt), generation: item.Generation,
+		})
+	}
 	status, reason, retryErr := deferredRoutingRetryOutcome(err)
 	if retryErr != nil {
-		status = item.State
+		status = locked.State
 	}
-	next, failedAttempts := routingRetryNextAttempt(now, item.FailedAttempts, retryErr)
+	next, failedAttempts := routingRetryNextAttempt(now, locked.FailedAttempts, retryErr)
 	if err := q.FinishReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.FinishReleaseEventRoutingRetryBatchItemParams{
 		BatchID: item.BatchID, Position: item.Position, State: status, Reason: reason, NextAttemptAt: pgtypeFromTime(next),
 		FailedAttempts: failedAttempts,

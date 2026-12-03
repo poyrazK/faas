@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -3886,6 +3887,24 @@ func assertDeferredRoutingRetryRunsOnce(t *testing.T, pool *pgxpool.Pool, now ti
 		err    error
 	}
 	ctx := t.Context()
+	// A claimed retry is skipped, not waited on: while one worker holds the
+	// only due retry, another worker's claim finds nothing at once.
+	q := sqlc.New()
+	holder, err := pool.Begin(ctx)
+	mustOutputAssertion(t, err)
+	_, err = q.NextReleaseEventRoutingDeferredRetry(ctx, holder, pgtype.Timestamptz{Time: now, Valid: true})
+	mustOutputAssertion(t, err)
+	other, err := pool.Begin(ctx)
+	mustOutputAssertion(t, err)
+	claimCtx, cancelClaim := context.WithTimeout(ctx, 2*time.Second)
+	_, err = q.NextReleaseEventRoutingDeferredRetry(claimCtx, other, pgtype.Timestamptz{Time: now, Valid: true})
+	cancelClaim()
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("second claim while the retry is held = %v, want no due retry", err)
+	}
+	mustOutputAssertion(t, other.Rollback(ctx))
+	mustOutputAssertion(t, holder.Rollback(ctx))
+
 	start := make(chan struct{})
 	results := make(chan result, 2)
 	for range 2 {

@@ -41,16 +41,22 @@ func (q *Queries) CaptureReleaseEventRoutingRetryBatchHandlerReplay(ctx context.
 }
 
 const claimReleaseEventRoutingRetryBatchItem = `-- name: ClaimReleaseEventRoutingRetryBatchItem :one
-SELECT i.batch_id,i.position,i.job_id,i.outbox_id,i.generation,i.accepted_at,i.state,i.failed_attempts,b.confirmed_access,
-       b.incident_id,w.app_id,w.deployment_id,a.account_id
-FROM release_event_routing_retry_batch_items i
-JOIN release_event_routing_retry_batches b ON b.id=i.batch_id
-JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
-JOIN release_event_windows w ON w.id=incident.window_id
-JOIN apps a ON a.id=w.app_id
-WHERE i.state IN ('pending','waiting') AND i.next_attempt_at<=$1::timestamptz
-ORDER BY i.next_attempt_at,i.batch_id,i.position
-LIMIT 1 FOR UPDATE OF i SKIP LOCKED
+WITH due AS MATERIALIZED (
+    SELECT i.batch_id,i.position,i.job_id,i.outbox_id,i.generation,i.accepted_at,b.confirmed_access,
+           b.incident_id,w.app_id,w.deployment_id,a.account_id
+    FROM release_event_routing_retry_batch_items i
+    JOIN release_event_routing_retry_batches b ON b.id=i.batch_id
+    JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
+    JOIN release_event_windows w ON w.id=incident.window_id
+    JOIN apps a ON a.id=w.app_id
+    WHERE i.state IN ('pending','waiting') AND i.next_attempt_at<=$1::timestamptz
+    ORDER BY i.next_attempt_at,i.batch_id,i.position
+    LIMIT 64
+)
+SELECT due.batch_id, due.position, due.job_id, due.outbox_id, due.generation, due.accepted_at, due.confirmed_access, due.incident_id, due.app_id, due.deployment_id, due.account_id FROM due
+WHERE pg_try_advisory_xact_lock(hashtextextended(
+    'gregale.routing-retry.batch.'||due.batch_id::text||'.'||due.position::text,0))
+LIMIT 1
 `
 
 type ClaimReleaseEventRoutingRetryBatchItemRow struct {
@@ -60,8 +66,6 @@ type ClaimReleaseEventRoutingRetryBatchItemRow struct {
 	OutboxID        int64
 	Generation      int64
 	AcceptedAt      pgtype.Timestamptz
-	State           string
-	FailedAttempts  int32
 	ConfirmedAccess []byte
 	IncidentID      pgtype.UUID
 	AppID           pgtype.UUID
@@ -69,6 +73,10 @@ type ClaimReleaseEventRoutingRetryBatchItemRow struct {
 	AccountID       pgtype.UUID
 }
 
+// Claims with a transaction advisory lock and no row lock, like
+// NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
+// job, then the item (LockReleaseEventRoutingRetryBatchItem). Cancellation
+// also takes the grant before the items.
 func (q *Queries) ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchItemRow, error) {
 	row := db.QueryRow(ctx, claimReleaseEventRoutingRetryBatchItem, nowAt)
 	var i ClaimReleaseEventRoutingRetryBatchItemRow
@@ -79,8 +87,6 @@ func (q *Queries) ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db
 		&i.OutboxID,
 		&i.Generation,
 		&i.AcceptedAt,
-		&i.State,
-		&i.FailedAttempts,
 		&i.ConfirmedAccess,
 		&i.IncidentID,
 		&i.AppID,
@@ -624,6 +630,31 @@ func (q *Queries) LockReleaseEventRoutingRetryBatchHandlerReceipt(ctx context.Co
 	var handler_replay_id pgtype.UUID
 	err := row.Scan(&handler_replay_id)
 	return handler_replay_id, err
+}
+
+const lockReleaseEventRoutingRetryBatchItem = `-- name: LockReleaseEventRoutingRetryBatchItem :one
+SELECT state,failed_attempts FROM release_event_routing_retry_batch_items
+WHERE batch_id=$1::uuid AND position=$2::integer
+    AND state IN ('pending','waiting') AND next_attempt_at<=$3::timestamptz
+FOR UPDATE
+`
+
+type LockReleaseEventRoutingRetryBatchItemParams struct {
+	BatchID  pgtype.UUID
+	Position int32
+	NowAt    pgtype.Timestamptz
+}
+
+type LockReleaseEventRoutingRetryBatchItemRow struct {
+	State          string
+	FailedAttempts int32
+}
+
+func (q *Queries) LockReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingRetryBatchItemParams) (LockReleaseEventRoutingRetryBatchItemRow, error) {
+	row := db.QueryRow(ctx, lockReleaseEventRoutingRetryBatchItem, arg.BatchID, arg.Position, arg.NowAt)
+	var i LockReleaseEventRoutingRetryBatchItemRow
+	err := row.Scan(&i.State, &i.FailedAttempts)
+	return i, err
 }
 
 const markReleaseEventRoutingRetryBatchNoticeProcessed = `-- name: MarkReleaseEventRoutingRetryBatchNoticeProcessed :exec
