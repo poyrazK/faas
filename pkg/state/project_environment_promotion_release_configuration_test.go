@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -29,7 +29,7 @@ type promotionSnapshotFixture struct {
 	workloads                []ProjectEnvironmentPromotionWorkload
 	inputs                   []ProjectEnvironmentPromotionWorkloadSpecInput
 	candidates               []ProjectReleaseMember
-	identity                 *age.X25519Identity
+	identity                 *agekey.Identity
 }
 
 func newPromotionSnapshotFixture(t *testing.T, store Store, empty bool, serviceGraph ...bool) *promotionSnapshotFixture {
@@ -50,7 +50,7 @@ func newPromotionSnapshotFixtureNamed(t *testing.T, store Store, empty bool, pre
 	requirePromotionSnapshot(t, err)
 	_, err = store.CreateProjectEnvironment(ctx, ProjectEnvironment{AccountID: f.account.ID, ProjectID: f.project.ID, Slug: "staging"})
 	requirePromotionSnapshot(t, err)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	requirePromotionSnapshot(t, err)
 	f.identity = identity
 	names := []string{"api", "web"}
@@ -421,14 +421,14 @@ func pinPromotionSecretSnapshots(t *testing.T, f *promotionSnapshotFixture) {
 
 func rekeyPromotionSecrets(t *testing.T, f *promotionSnapshotFixture) {
 	t.Helper()
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	requirePromotionSnapshot(t, err)
 	maintenance := f.store.(SecretRekeyStore)
 	docs, err := maintenance.ListSecretRekeyDocuments(t.Context(), current.Recipient().String(), "", 100)
 	requirePromotionSnapshot(t, err)
 	for _, doc := range docs {
 		next, err := TransformSecretRekeyDocument(doc, func(envelope SecretRekeyEnvelope) (SecretRekeyEnvelope, error) {
-			values, err := secretbox.OpenMulti([]*age.X25519Identity{f.identity}, envelope.Ciphertext)
+			values, err := secretbox.OpenMulti([]*agekey.Identity{f.identity}, envelope.Ciphertext)
 			if err != nil {
 				return envelope, err
 			}

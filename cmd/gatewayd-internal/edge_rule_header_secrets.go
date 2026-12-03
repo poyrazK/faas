@@ -8,8 +8,7 @@ import (
 	"sort"
 	"sync"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -33,7 +32,7 @@ type edgeRuleHeaderSecretOpener func(sealed []byte) (string, error)
 // newEdgeRuleHeaderSecretOpener opens values sealed to the edge domain (or,
 // before the domain, the fleet and host identities), under the header
 // namespace only.
-func newEdgeRuleHeaderSecretOpener(identities []*age.X25519Identity) edgeRuleHeaderSecretOpener {
+func newEdgeRuleHeaderSecretOpener(identities []*agekey.Identity) edgeRuleHeaderSecretOpener {
 	if len(identities) == 0 {
 		return nil
 	}

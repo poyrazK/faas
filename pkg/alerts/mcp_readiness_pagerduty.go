@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/pagerduty"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -54,13 +54,13 @@ func (e *Evaluator) deliverMCPReadinessPagerDuty(ctx context.Context, claim stat
 	}
 }
 func (e *Evaluator) pagerDutyKey(sealed []byte) (string, bool) {
-	var identities []*age.X25519Identity
+	var identities []*agekey.Identity
 	if e.identities != nil {
 		identities = e.identities()
 	}
 	if len(identities) == 0 && e.identity != nil {
 		if v := e.identity(); v != nil {
-			identities = []*age.X25519Identity{v}
+			identities = []*agekey.Identity{v}
 		}
 	}
 	if len(identities) == 0 {

@@ -14,9 +14,9 @@ import (
 	"log/slog"
 	"sync/atomic"
 
-	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/billing"
@@ -50,19 +50,19 @@ type Host interface {
 	CleanupDevSessionBucket(ctx context.Context, store state.ObjectBucketStore, bucket state.ObjectBucket) error
 	// SecretRecipient, HostHMACKey and MFAIdentities return empty values when
 	// the host secrets are not installed.
-	SecretRecipient() *age.X25519Recipient
+	SecretRecipient() *agekey.Recipient
 	// StorageCredentialRecipients is who a Gregale S3 secret access key is
 	// sealed to, which s3-gatewayd opens, and the key id to store with it
 	// (ADR 20261022111812).
-	StorageCredentialRecipients() ([]*age.X25519Recipient, string, error)
+	StorageCredentialRecipients() ([]*agekey.Recipient, string, error)
 	// RuntimeSecretRecipient seals the app secrets a binding hands to the
 	// workload, which vmmd opens (ADR 20261022111812).
-	RuntimeSecretRecipient() *age.X25519Recipient
+	RuntimeSecretRecipient() *agekey.Recipient
 	// RuntimeSecretBinding is the account binding those secrets are sealed
 	// with (ADR-20261023173624); zero while binding is off.
 	RuntimeSecretBinding(accountID string) secretbox.Binding
 	HostHMACKey() []byte
-	MFAIdentities() []*age.X25519Identity
+	MFAIdentities() []*agekey.Identity
 }
 
 // Service is the object storage surface.

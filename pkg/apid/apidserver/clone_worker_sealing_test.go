@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -34,11 +33,11 @@ func TestCloneWorkerSealsRuntimeSecretsLikeApid(t *testing.T) {
 		}
 		return path
 	}
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	domain, err := age.GenerateX25519Identity()
+	domain, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

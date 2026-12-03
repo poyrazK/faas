@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -661,7 +661,7 @@ func TestPostgresCustomerSealedCredentialRotation(t *testing.T) {
 	if err := outbound.EnsureIntegration(ctx, pool, outbound.IntegrationRecord{AccountID: uuid.MustParse(account.ID), Name: "customer-key", Policy: integration}); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +669,7 @@ func TestPostgresCustomerSealedCredentialRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*age.X25519Identity{identity}, []string{integration.ID})
+	resolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*agekey.Identity{identity}, []string{integration.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -795,7 +795,7 @@ func TestPostgresGatewayKeepsManagedCredentialBehindIdentityAndRouteChecks(t *te
 		t.Fatal(err)
 	}
 
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,7 +823,7 @@ func TestPostgresGatewayKeepsManagedCredentialBehindIdentityAndRouteChecks(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	credentialResolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*age.X25519Identity{identity}, []string{integrationID})
+	credentialResolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*agekey.Identity{identity}, []string{integrationID})
 	if err != nil {
 		t.Fatal(err)
 	}

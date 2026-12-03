@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
@@ -29,7 +30,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -385,7 +385,7 @@ var OpenGitLabTokens = openGitLabTokens
 var OpenIssueSlackToken = openIssueSlackToken
 
 // RealtimeHostKeys exposes the keys apid gives managed realtime.
-func RealtimeHostKeys() (func() ([]*age.X25519Recipient, error), func(context.Context) []*age.X25519Identity) {
+func RealtimeHostKeys() (func() ([]*agekey.Recipient, error), func(context.Context) []*agekey.Identity) {
 	h := realtimeHost{}
 	return h.SecretRecipients, h.HostIdentitiesForUnseal
 }
@@ -669,9 +669,9 @@ var MustSeedEdgeRuleApp = mustSeedEdgeRuleApp
 var NearestRunningTelemetryRow = nearestRunningTelemetryRow
 var NewAppSecretCredentialSink = newAppSecretCredentialSink
 
-func NewPostgresCutoverVerifierFixture(identity *age.X25519Identity, key []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error, client secretdpb.SecretdClient) managedpostgres.CutoverCredentialVerifier {
+func NewPostgresCutoverVerifierFixture(identity *agekey.Identity, key []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error, client secretdpb.SecretdClient) managedpostgres.CutoverCredentialVerifier {
 	return &appSecretCredentialSink{
-		identities:   func() []*age.X25519Identity { return []*age.X25519Identity{identity} },
+		identities:   func() []*agekey.Identity { return []*agekey.Identity{identity} },
 		hmacKey:      func() []byte { return key },
 		probe:        probe,
 		cutoverProbe: postgresRemoteVerifier(client),
@@ -977,7 +977,7 @@ func (r *accountMetricsSnapshot) RequestsErr() *error  { return &r.requestsErr }
 func (r *adminAllowlist) Emails() *map[string]struct{} { return &r.emails }
 
 // Members of appSecretCredentialSink
-func (r *appSecretCredentialSink) Identities() *func() []*age.X25519Identity { return &r.identities }
+func (r *appSecretCredentialSink) Identities() *func() []*agekey.Identity { return &r.identities }
 func (r *appSecretCredentialSink) Probe() *func(context.Context, string, managedpostgres.CredentialAccess, int) error {
 	return &r.probe
 }
@@ -2128,9 +2128,9 @@ func VerifyCandidatePostgresCredentialsForTest(ctx context.Context, intent state
 
 // VerifyCandidatePostgresCredentialForTest runs the production verifier's
 // sealed-credential checks with explicit host material and probe.
-func VerifyCandidatePostgresCredentialForTest(ctx context.Context, c state.EnvironmentQualificationPostgresCheck, identities []*age.X25519Identity,
+func VerifyCandidatePostgresCredentialForTest(ctx context.Context, c state.EnvironmentQualificationPostgresCheck, identities []*agekey.Identity,
 	hmacKey []byte, probe func(context.Context, string, managedpostgres.CredentialAccess, int) error) error {
-	sink := &appSecretCredentialSink{hmacKey: func() []byte { return hmacKey }, identities: func() []*age.X25519Identity { return identities }, probe: probe}
+	sink := &appSecretCredentialSink{hmacKey: func() []byte { return hmacKey }, identities: func() []*agekey.Identity { return identities }, probe: probe}
 	return verifyCandidatePostgresCredentialWith(ctx, sink, c)
 }
 
@@ -2144,7 +2144,7 @@ func VerifyCandidateObjectStorageCredentialsForTest(ctx context.Context, intent 
 
 // VerifyCandidateObjectStorageCredentialForTest runs the production verifier
 // with explicit host material and an injected bucket canary.
-func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*agekey.Identity,
 	hmacKey []byte, canary func(context.Context, string, string, func(string) string) api.ObjectStorageBindingProbeReport) error {
 	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, c)
 }

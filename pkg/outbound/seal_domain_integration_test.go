@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -45,27 +45,27 @@ func TestPostgresOutboundSealDomainRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 	domain, fleet := mustAgeIdentity(t), mustAgeIdentity(t)
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{domain.Recipient(), fleet.Recipient()}, outbound.ManagedAuthorizationSealNamespace, []byte("Bearer dual"), outbound.ManagedAuthorizationMaxBytes)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{domain.Recipient(), fleet.Recipient()}, outbound.ManagedAuthorizationSealNamespace, []byte("Bearer dual"), outbound.ManagedAuthorizationMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetOutboundCredential(ctx, account.ID, integration.ID, sealed); err != nil {
 		t.Fatal(err)
 	}
-	resolve := func(ids ...*age.X25519Identity) (string, error) {
+	resolve := func(ids ...*agekey.Identity) (string, error) {
 		r, err := outbound.NewPostgresSealedCredentialResolver(pool, ids, []string{integration.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r.Authorization(ctx, integration.ID)
 	}
-	for name, id := range map[string]*age.X25519Identity{"previous release (fleet only)": fleet, "this release (domain)": domain} {
+	for name, id := range map[string]*agekey.Identity{"previous release (fleet only)": fleet, "this release (domain)": domain} {
 		if got, err := resolve(id); err != nil || got != "Bearer dual" {
 			t.Fatalf("%s: dual-sealed credential = %q, %v", name, got, err)
 		}
 	}
 
-	report, err := sealmigrate.MigrateOutbound(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateOutbound(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,9 +84,9 @@ func TestPostgresOutboundSealDomainRollout(t *testing.T) {
 	}
 }
 
-func mustAgeIdentity(t *testing.T) *age.X25519Identity {
+func mustAgeIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

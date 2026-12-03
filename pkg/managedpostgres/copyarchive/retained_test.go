@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
@@ -57,10 +57,10 @@ func (b *memoryArchiveBackend) Get(ctx context.Context, key string) (io.ReadClos
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
-func retainedArchiveFixture(t *testing.T) (copyinventory.DatabaseExport, *age.X25519Identity, string, []byte, Receipt) {
+func retainedArchiveFixture(t *testing.T) (copyinventory.DatabaseExport, *agekey.Identity, string, []byte, Receipt) {
 	t.Helper()
 	d := archiveRequirement()
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	key := "postgres-copies/" + d.Scope.OperationID + "/" + uuid.NewString() + ".age"
 	raw, _ := json.Marshal(databaseHeader(d))
 	dump := append([]byte("PGDMP"), bytes.Repeat([]byte("private-row"), 19000)...)
@@ -76,7 +76,7 @@ func TestRetainedArchiveUploadAndCommittedStorageReplyLossReadBack(t *testing.T)
 			d, id, key, cipher, expected := retainedArchiveFixture(t)
 			b := &memoryArchiveBackend{putReplyLoss: replyLoss}
 			calls := 0
-			r, err := Upload(t.Context(), b, key, d, []*age.X25519Identity{id}, int64(len(cipher)), func(ctx context.Context, w io.Writer) (Receipt, error) {
+			r, err := Upload(t.Context(), b, key, d, []*agekey.Identity{id}, int64(len(cipher)), func(ctx context.Context, w io.Writer) (Receipt, error) {
 				calls++
 				_, err := w.Write(cipher)
 				return expected, err
@@ -85,7 +85,7 @@ func TestRetainedArchiveUploadAndCommittedStorageReplyLossReadBack(t *testing.T)
 				t.Fatalf("first upload/readback: %v", err)
 			}
 			// Recovery consumes the already stored artifact with no producer/Put.
-			if recovered, err := ReadBack(t.Context(), b, key, d, []*age.X25519Identity{id}, int64(len(cipher))); err != nil || !SameReceipt(recovered, expected) || b.puts != 1 {
+			if recovered, err := ReadBack(t.Context(), b, key, d, []*agekey.Identity{id}, int64(len(cipher))); err != nil || !SameReceipt(recovered, expected) || b.puts != 1 {
 				t.Fatalf("retained recovery: %v", err)
 			}
 		})
@@ -121,14 +121,14 @@ func TestRetainedArchiveRejectsMissingCorruptOversizedAndReboundArtifacts(t *tes
 			changed := d
 			max := int64(len(cipher))
 			tc.edit(b, &changed, &max)
-			if r, err := ReadBack(t.Context(), b, key, changed, []*age.X25519Identity{id}, max); !errors.Is(err, tc.want) || r != (Receipt{}) || strings.Contains(fmt.Sprint(err), "private-storage") {
+			if r, err := ReadBack(t.Context(), b, key, changed, []*agekey.Identity{id}, max); !errors.Is(err, tc.want) || r != (Receipt{}) || strings.Contains(fmt.Sprint(err), "private-storage") {
 				t.Fatalf("invalid retained artifact: %v", err)
 			}
 		})
 	}
 	for _, badKey := range []string{"layers/other", "postgres-copies/" + uuid.NewString() + "/" + uuid.NewString() + ".age", "postgres-copies/" + d.Scope.OperationID + "/../other.age"} {
 		b := &memoryArchiveBackend{}
-		if _, err := ReadBack(t.Context(), b, badKey, d, []*age.X25519Identity{id}, int64(len(cipher))); !errors.Is(err, pgerrors.ErrInvalid) || b.gets != 0 {
+		if _, err := ReadBack(t.Context(), b, badKey, d, []*agekey.Identity{id}, int64(len(cipher))); !errors.Is(err, pgerrors.ErrInvalid) || b.gets != 0 {
 			t.Fatalf("unowned key read: %v", err)
 		}
 	}
@@ -168,7 +168,7 @@ func TestRetainedArchiveFailedUploadNeverReturnsReceiptOrPublishesPartialInput(t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := &memoryArchiveBackend{putFailure: tc.putFailure}
-			if r, err := Upload(t.Context(), b, key, d, []*age.X25519Identity{id}, tc.max, tc.produce); !errors.Is(err, tc.want) || r != (Receipt{}) || strings.Contains(fmt.Sprint(err), "private-") {
+			if r, err := Upload(t.Context(), b, key, d, []*agekey.Identity{id}, tc.max, tc.produce); !errors.Is(err, tc.want) || r != (Receipt{}) || strings.Contains(fmt.Sprint(err), "private-") {
 				t.Fatalf("failed upload receipt/diagnostic: %v", err)
 			}
 			if tc.name != "receipt" && len(b.objects) != 0 {
@@ -179,17 +179,17 @@ func TestRetainedArchiveFailedUploadNeverReturnsReceiptOrPublishesPartialInput(t
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	b := &memoryArchiveBackend{}
-	if r, err := Upload(ctx, b, key, d, []*age.X25519Identity{id}, int64(len(cipher)), func(ctx context.Context, w io.Writer) (Receipt, error) { <-ctx.Done(); return Receipt{}, ctx.Err() }); !errors.Is(err, context.DeadlineExceeded) || r != (Receipt{}) || len(b.objects) != 0 {
+	if r, err := Upload(ctx, b, key, d, []*agekey.Identity{id}, int64(len(cipher)), func(ctx context.Context, w io.Writer) (Receipt, error) { <-ctx.Done(); return Receipt{}, ctx.Err() }); !errors.Is(err, context.DeadlineExceeded) || r != (Receipt{}) || len(b.objects) != 0 {
 		t.Fatalf("cancelled upload: %v", err)
 	}
 }
 
 func TestRetainedArchiveUploadsRealPostgresDumpAndRecoversWithoutSource(t *testing.T) {
 	f := newArchiveFixture(t)
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	key := "postgres-copies/" + f.requirement.Scope.OperationID + "/" + uuid.NewString() + ".age"
 	b := &memoryArchiveBackend{}
-	r, err := Upload(t.Context(), b, key, f.requirement, []*age.X25519Identity{id}, 8<<20, func(ctx context.Context, w io.Writer) (Receipt, error) {
+	r, err := Upload(t.Context(), b, key, f.requirement, []*agekey.Identity{id}, 8<<20, func(ctx context.Context, w io.Writer) (Receipt, error) {
 		return Export(ctx, f.source, f.requirement, f.pgDump, id.Recipient(), w, 4<<20)
 	})
 	if err != nil || r.PlainBytes < 1000 {
@@ -198,7 +198,7 @@ func TestRetainedArchiveUploadsRealPostgresDumpAndRecoversWithoutSource(t *testi
 	if err := f.source.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if recovered, err := ReadBack(t.Context(), b, key, f.requirement, []*age.X25519Identity{id}, 8<<20); err != nil || !SameReceipt(recovered, r) || b.puts != 1 {
+	if recovered, err := ReadBack(t.Context(), b, key, f.requirement, []*agekey.Identity{id}, 8<<20); err != nil || !SameReceipt(recovered, r) || b.puts != 1 {
 		t.Fatalf("recovery contacted source or changed bytes: %v", err)
 	}
 }

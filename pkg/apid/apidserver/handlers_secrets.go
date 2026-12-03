@@ -24,12 +24,12 @@ package apidserver
 import (
 	"context"
 	"errors"
-	"filippo.io/age"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -50,7 +50,7 @@ type stdctx = context.Context
 // nil-default makes tests that don't seal pass without plumbing; a
 // production apid that forgets to load the recipient will surface a clear
 // 503 from every PUT (no silent accept-and-drop).
-var setSecretRecipient func() *age.X25519Recipient
+var setSecretRecipient func() *agekey.Recipient
 
 // hostHMACKey is the per-host HMAC key that secretbox.ValueFingerprint
 // uses to compute the trustworthy value-equality discriminator on the
@@ -73,7 +73,7 @@ var hostHMACKey func() []byte
 // hostSecretRecipient is setSecretRecipient's value, or nil when apid started
 // without a host recipient. Callers answer 503 on nil; calling the nil
 // setSecretRecipient directly panicked instead.
-func hostSecretRecipient() *age.X25519Recipient {
+func hostSecretRecipient() *agekey.Recipient {
 	if setSecretRecipient == nil {
 		return nil
 	}

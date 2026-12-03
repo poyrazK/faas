@@ -3,8 +3,8 @@ package mcpcatalog
 import (
 	"context"
 	"errors"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -84,7 +84,7 @@ func retirementVisible(ctx context.Context, store state.Store, visibility *Retir
 	}
 	return err
 }
-func (r *ObserverRunner) prepareExchangeRetirement(ctx context.Context, job state.MCPCatalogObserverJob, ids []*age.X25519Identity, clientSecret string) (api.MCPOAuthRetirement, error) {
+func (r *ObserverRunner) prepareExchangeRetirement(ctx context.Context, job state.MCPCatalogObserverJob, ids []*agekey.Identity, clientSecret string) (api.MCPOAuthRetirement, error) {
 	source, ok := r.Store.(state.MCPOAuthRetirementStore)
 	if !ok {
 		return api.MCPOAuthRetirement{}, errors.New("retirement store unavailable")
@@ -103,7 +103,7 @@ func (r *ObserverRunner) prepareExchangeRetirement(ctx context.Context, job stat
 
 // Store every observed grant before validating scopes or attempting installation.
 // A lost exchange reply remains a durable unknown-issuance record for recovery.
-func (r *ObserverRunner) recordExchangeRetirement(ctx context.Context, account string, record api.MCPOAuthRetirement, ids []*age.X25519Identity, data oauthRefreshResponse) ([]byte, error) {
+func (r *ObserverRunner) recordExchangeRetirement(ctx context.Context, account string, record api.MCPOAuthRetirement, ids []*agekey.Identity, data oauthRefreshResponse) ([]byte, error) {
 	if !oauthTokenValue(data.AccessToken) && !oauthTokenValue(data.RefreshToken) {
 		return nil, nil
 	}

@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/internalsvc"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -82,13 +82,13 @@ type VerificationReport struct {
 // control are the control seal-domain identities, when the node holds them
 // (ADR 20261022111812). A cluster key they open is sealed to the domain and
 // is left there: re-sealing it to fleet would undo the domain.
-func Migrate(ctx context.Context, store Store, fleet *age.X25519Identity, legacy, control []*age.X25519Identity) (MigrationReport, error) {
+func Migrate(ctx context.Context, store Store, fleet *agekey.Identity, legacy, control []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || fleet == nil {
 		return MigrationReport{}, errors.New("fleetseal: store and fleet identity are required")
 	}
 	recipient := fleet.Recipient()
 	report := MigrationReport{Recipient: recipient.String()}
-	openers := dedupeIdentities(append([]*age.X25519Identity{fleet}, legacy...))
+	openers := dedupeIdentities(append([]*agekey.Identity{fleet}, legacy...))
 
 	cluster, err := store.LoadClusterSigningKey(ctx)
 	if errors.Is(err, state.ErrNotFound) {
@@ -172,7 +172,7 @@ func Migrate(ctx context.Context, store Store, fleet *age.X25519Identity, legacy
 				return report, fmt.Errorf("fleetseal: unseal app=%s scope=%s key=%s: %w", row.AppID, row.Scope, row.Key, openErr)
 			}
 			// Keep the envelope's account binding (ADR-20261023173624).
-			sealed, sealErr := secretbox.SealBound([]*age.X25519Recipient{recipient}, binding, env)
+			sealed, sealErr := secretbox.SealBound([]*agekey.Recipient{recipient}, binding, env)
 			for k := range env {
 				env[k] = ""
 				delete(env, k)
@@ -209,7 +209,7 @@ func Migrate(ctx context.Context, store Store, fleet *age.X25519Identity, legacy
 //
 // A nil fleet identity is a node whose fleet key is retired: control must
 // then open the cluster key, and the customer probe is not checked.
-func Verify(ctx context.Context, store Store, fleet, host *age.X25519Identity, control []*age.X25519Identity) (VerificationReport, error) {
+func Verify(ctx context.Context, store Store, fleet, host *agekey.Identity, control []*agekey.Identity) (VerificationReport, error) {
 	if store == nil {
 		return VerificationReport{}, errors.New("fleetseal: store is required")
 	}
@@ -262,7 +262,7 @@ func Verify(ctx context.Context, store Store, fleet, host *age.X25519Identity, c
 }
 
 // verifyRetired is Verify on a node without the fleet identity.
-func verifyRetired(ctx context.Context, store Store, host *age.X25519Identity, control []*age.X25519Identity) (VerificationReport, error) {
+func verifyRetired(ctx context.Context, store Store, host *agekey.Identity, control []*agekey.Identity) (VerificationReport, error) {
 	report := VerificationReport{FleetRetired: true}
 	if len(control) == 0 {
 		return report, errors.New("fleetseal: a node without the fleet identity needs the control seal-domain identity")
@@ -315,7 +315,7 @@ func proveClusterKey(report *VerificationReport, cluster state.ClusterSigningKey
 
 // createClusterSigningKey generates the fleet's Ed25519 cluster signing key
 // and inserts it, sealed to recipient, only if the table is still empty.
-func createClusterSigningKey(ctx context.Context, store Store, recipient *age.X25519Recipient) (bool, error) {
+func createClusterSigningKey(ctx context.Context, store Store, recipient *agekey.Recipient) (bool, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return false, fmt.Errorf("fleetseal: generate cluster key: %w", err)
@@ -378,9 +378,9 @@ func parseAndMatchClusterKey(privatePEM []byte, publicPEM, kid string) (ed25519.
 	return priv, pub, nil
 }
 
-func dedupeIdentities(ids []*age.X25519Identity) []*age.X25519Identity {
+func dedupeIdentities(ids []*agekey.Identity) []*agekey.Identity {
 	seen := make(map[string]struct{})
-	out := make([]*age.X25519Identity, 0, len(ids))
+	out := make([]*agekey.Identity, 0, len(ids))
 	for _, id := range ids {
 		if id == nil {
 			continue
@@ -402,7 +402,7 @@ func zero(value []byte) {
 }
 
 // opensWith reports whether any of ids opens blob.
-func opensWith(ids []*age.X25519Identity, blob []byte) bool {
+func opensWith(ids []*agekey.Identity, blob []byte) bool {
 	if len(ids) == 0 {
 		return false
 	}

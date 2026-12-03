@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
 	"github.com/onebox-faas/faas/pkg/daemonenv"
@@ -165,8 +165,8 @@ func loadProjectEnvironmentCloneWorkerKeys(getenv func(string) string) error {
 		return errors.New("clone worker: HMAC credential unavailable")
 	}
 	// Install only after all credentials authenticate; no partial key fallback.
-	setSecretRecipient = func() *age.X25519Recipient { return recipient }
-	mfaIdentities = func() []*age.X25519Identity { return identities }
+	setSecretRecipient = func() *agekey.Recipient { return recipient }
+	mfaIdentities = func() []*agekey.Identity { return identities }
 	hostHMACKey = func() []byte { return key }
 	return nil
 }

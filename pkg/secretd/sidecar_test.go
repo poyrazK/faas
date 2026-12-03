@@ -8,11 +8,11 @@ import (
 	"errors"
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
 )
@@ -55,7 +55,7 @@ func TestSidecarCiphertextsAppliesMatchingReseals(t *testing.T) {
 func TestOpenSidecarEnvByReference(t *testing.T) {
 	f := newFixture(t, 0)
 	seal := func(namespace, value string) []byte {
-		ct, err := secretbox.SealBytesTo([]*age.X25519Recipient{f.id.Recipient()}, namespace, []byte(value), 0)
+		ct, err := secretbox.SealBytesTo([]*agekey.Recipient{f.id.Recipient()}, namespace, []byte(value), 0)
 		if err != nil {
 			t.Fatal(err)
 		}

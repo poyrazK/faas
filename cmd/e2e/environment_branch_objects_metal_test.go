@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsv4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -146,7 +146,7 @@ func TestEnvironmentBranchContainedObjectsMetal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s secret %s: %v", scope, name, err)
 		}
-		envelope, _, err := secretbox.OpenMultiBound([]*age.X25519Identity{objects.identity}, row.Ciphertext)
+		envelope, _, err := secretbox.OpenMultiBound([]*agekey.Identity{objects.identity}, row.Ciphertext)
 		if err != nil {
 			t.Fatalf("open %s secret %s: %v", scope, name, err)
 		}
@@ -220,7 +220,7 @@ func releaseRuntimeFlag(t *testing.T, store *state.PgStore, key string) {
 
 type branchObjectGateway struct {
 	env      []string
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	stub     *objectStorageS3Stub
 	relayed  *relayedKeys
 	backend  objectstorage.Backend
@@ -231,7 +231,7 @@ type branchObjectGateway struct {
 // apid seals to and vmmd opens with.
 func startBranchObjectGateway(t *testing.T, store *state.PgStore) branchObjectGateway {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

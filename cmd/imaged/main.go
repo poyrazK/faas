@@ -33,9 +33,9 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
@@ -737,7 +737,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	// identity wired, the registry credential lookup is skipped
 	// and pulls stay anonymous (matches Free plan + no-cred
 	// Hobby paths).
-	var legacyIdentities []*age.X25519Identity
+	var legacyIdentities []*agekey.Identity
 	if identityPath := envOr("FAAS_HOST_AGE_IDENTITY_PATH", ""); identityPath != "" {
 		identities, err := secretbox.LoadFleetAndHostKeys(filepath.Dir(identityPath))
 		if err != nil {

@@ -36,14 +36,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	egresspb "github.com/onebox-faas/faas/api/proto/onebox/faas/egress/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
@@ -1657,15 +1656,15 @@ func buildPromQLClient(deps runDeps) appmetrics.PromQL {
 	return promql.NewClient(promURL, nil)
 }
 
-func buildAlertEvaluatorWithPromQL(deps runDeps, store state.Store, log *slog.Logger, ops *wire.OpsMetrics, promClient appmetrics.PromQL, alerting ...*age.X25519Identity) *alerts.Evaluator {
+func buildAlertEvaluatorWithPromQL(deps runDeps, store state.Store, log *slog.Logger, ops *wire.OpsMetrics, promClient appmetrics.PromQL, alerting ...*agekey.Identity) *alerts.Evaluator {
 	identityPath := deps.getenv("FAAS_HOST_AGE_IDENTITY_PATH")
 	if promClient == nil && identityPath == "" && len(alerting) == 0 {
 		log.Warn("meterd: alert evaluator disabled — both FAAS_PROMETHEUS_URL and FAAS_HOST_AGE_IDENTITY_PATH unset; running with five ticks")
 		return nil
 	}
 
-	var identityLoader func() *age.X25519Identity
-	var identitiesLoader func() []*age.X25519Identity
+	var identityLoader func() *agekey.Identity
+	var identitiesLoader func() []*agekey.Identity
 	if identityPath != "" {
 		ident, err := secretbox.LoadHostKey(identityPath)
 		if err != nil {
@@ -1680,7 +1679,7 @@ func buildAlertEvaluatorWithPromQL(deps runDeps, store state.Store, log *slog.Lo
 		}
 		log.Info("meterd: host age identity loaded for alert evaluator",
 			"path", identityPath)
-		identityLoader = func() *age.X25519Identity { return ident }
+		identityLoader = func() *agekey.Identity { return ident }
 
 		// Issue #316 / ADR-057: also load the multi-identity
 		// slice from the same directory so the 30-day rotation
@@ -1693,7 +1692,7 @@ func buildAlertEvaluatorWithPromQL(deps runDeps, store state.Store, log *slog.Lo
 			log.Warn("meterd: LoadHostKeys (rotation overlap) failed; alert dispatch will unseal only envelopes sealed under the current host.age",
 				"dir", filepath.Dir(identityPath), "err", loadErr.Error())
 		} else {
-			identitiesLoader = func() []*age.X25519Identity { return identities }
+			identitiesLoader = func() []*agekey.Identity { return identities }
 			if len(identities) > 1 {
 				log.Info("meterd: rotation overlap active — alert dispatch falls back across current + previous host.age")
 			}
@@ -1701,21 +1700,21 @@ func buildAlertEvaluatorWithPromQL(deps runDeps, store state.Store, log *slog.Lo
 	}
 
 	if len(alerting) > 0 {
-		var legacy []*age.X25519Identity
+		var legacy []*agekey.Identity
 		switch {
 		case identitiesLoader != nil:
 			legacy = identitiesLoader()
 		case identityLoader != nil:
-			legacy = []*age.X25519Identity{identityLoader()}
+			legacy = []*agekey.Identity{identityLoader()}
 		}
 		readers := alertingReaders(alerting, legacy)
-		identitiesLoader = func() []*age.X25519Identity { return readers }
+		identitiesLoader = func() []*agekey.Identity { return readers }
 		// ADR 20261022111812: a contracted meterd has no fleet or host
 		// identity; the alerting domain is the identity the evaluator
 		// opens with.
 		if identityLoader == nil {
 			domain := alerting[0]
-			identityLoader = func() *age.X25519Identity { return domain }
+			identityLoader = func() *agekey.Identity { return domain }
 		}
 	}
 

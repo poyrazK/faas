@@ -7,7 +7,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/bindingprobe"
@@ -73,7 +73,7 @@ func candidateObjectStorageCanary(ctx context.Context, prefix, mode string, gete
 // verifyCandidateObjectStorageCredentialWith opens each of the six sealed
 // deliveries with the host identities, requires its fingerprint, and runs the
 // bucket canary in the check's mode with exactly those values.
-func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities []*age.X25519Identity, hmacKey []byte,
+func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities []*agekey.Identity, hmacKey []byte,
 	canary objectStorageCanary, c state.EnvironmentQualificationObjectStorageCheck) error {
 	if len(identities) == 0 || len(hmacKey) == 0 {
 		return errCandidateObjectStorageUnavailable
@@ -86,7 +86,7 @@ func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities 
 		if !expected[s.Key] {
 			return errCandidateObjectStorageChanged
 		}
-		var matching []*age.X25519Identity
+		var matching []*agekey.Identity
 		for _, id := range identities {
 			if id != nil && id.Recipient().String() == s.Kid {
 				matching = append(matching, id)

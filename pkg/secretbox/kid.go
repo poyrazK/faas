@@ -35,7 +35,7 @@ package secretbox
 import (
 	"errors"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // IdentityFingerprint returns the age-1... recipient string of the
@@ -58,7 +58,7 @@ import (
 // same recipient string. Operators comparing kid values across
 // host migrations should NOT expect a stable mapping — kid is
 // scoped to the local box's identity, not a global PKI.
-func IdentityFingerprint(identities []*age.X25519Identity) (string, error) {
+func IdentityFingerprint(identities []*agekey.Identity) (string, error) {
 	if len(identities) == 0 {
 		return "", errors.New("secretbox: no identities supplied")
 	}
@@ -78,7 +78,7 @@ func IdentityFingerprint(identities []*age.X25519Identity) (string, error) {
 //
 // but with the same nil / empty precondition checks as
 // IdentityFingerprint so callers don't have to duplicate them.
-func CurrentRecipient(identities []*age.X25519Identity) (*age.X25519Recipient, error) {
+func CurrentRecipient(identities []*agekey.Identity) (*agekey.Recipient, error) {
 	if len(identities) == 0 {
 		return nil, errors.New("secretbox: no identities supplied")
 	}

@@ -12,15 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/livequery/liveserver"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/livekeys"
 )
 
-func sealLogin(t *testing.T, identity *age.X25519Identity, namespace, dsn string) []byte {
+func sealLogin(t *testing.T, identity *agekey.Identity, namespace, dsn string) []byte {
 	t.Helper()
 	sealed, err := secretbox.SealBytes(identity.Recipient(), namespace, []byte(dsn), 4096)
 	if err != nil {
@@ -35,11 +35,11 @@ func sealLogin(t *testing.T, identity *age.X25519Identity, namespace, dsn string
 // Neon key; a login sealed for anything else, or to another identity, is
 // refused.
 func TestDiscoveredDatabase(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	stranger, err := age.GenerateX25519Identity()
+	stranger, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestDiscoveredDatabase(t *testing.T) {
 	saved, savedDir := *neonKeyFile, *checkpointDir
 	*neonKeyFile, *checkpointDir = keyFile, dir
 	defer func() { *neonKeyFile, *checkpointDir = saved, savedDir }()
-	ids := []*age.X25519Identity{identity}
+	ids := []*agekey.Identity{identity}
 	row := livekeys.LiveDatabase{DatabaseID: "3f1c0b6e-9a2b-44d1-8c7e-0123456789ab", BackendID: "neon-a", Slot: "gregale_live_3f1c",
 		Sealed: sealLogin(t, identity, livekeys.LoginSealNamespace, "postgresql://live:pw@ep-a.neon.tech/neondb"), Awake: "neon:proj-1/ep-a"}
 

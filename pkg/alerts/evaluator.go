@@ -39,10 +39,10 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
@@ -168,8 +168,8 @@ type Evaluator struct {
 	store      Store
 	promQL     appmetrics.PromQL // nil = Prometheus unreachable; degraded path
 	audit      *audit.Auditor
-	identity   func() *age.X25519Identity // nil = meterd can't unseal; skip with warn
-	identities func() []*age.X25519Identity
+	identity   func() *agekey.Identity // nil = meterd can't unseal; skip with warn
+	identities func() []*agekey.Identity
 	dispatch   Dispatcher
 	// actionExec (issue #976 / ADR-122 / SAFE-RELEASES-B) is the
 	// in-process action fan-out surface. Nil-coerced at
@@ -264,14 +264,14 @@ type EvaluatorOptions struct {
 	Store               Store
 	PromQL              appmetrics.PromQL
 	Audit               *audit.Auditor
-	Identity            func() *age.X25519Identity
+	Identity            func() *agekey.Identity
 	// Identities is the rotation-overlap accessor (issue #316 /
 	// ADR-057): multi-identity slice from secretbox.LoadHostKeys(dir).
 	// Pre-rotation: length 1 (just the current). During the 30-day
 	// overlap window: length 2 ([current, previous]). nil means
 	// "not wired" — the evaluator falls back to Identity for
 	// backward compat.
-	Identities func() []*age.X25519Identity
+	Identities func() []*agekey.Identity
 	Dispatcher Dispatcher
 	// ActionExec (issue #976 / ADR-122 / SAFE-RELEASES-B) is the
 	// in-process action fan-out. Nil = the surface is disabled;
@@ -986,14 +986,14 @@ func (e *Evaluator) sendAlertWebhook(ctx, sendCtx context.Context, rule state.Al
 // preferring the rotation-aware slice (issue #316 / ADR-057) over the single
 // identity loader. Empty means none is loaded (FAAS_HOST_AGE_IDENTITY_PATH
 // unset): never dispatch without a valid signature.
-func (e *Evaluator) openIdentities() []*age.X25519Identity {
-	var idents []*age.X25519Identity
+func (e *Evaluator) openIdentities() []*agekey.Identity {
+	var idents []*agekey.Identity
 	if e.identities != nil {
 		idents = e.identities()
 	}
 	if len(idents) == 0 && e.identity != nil {
 		if single := e.identity(); single != nil {
-			idents = []*age.X25519Identity{single}
+			idents = []*agekey.Identity{single}
 		}
 	}
 	return idents

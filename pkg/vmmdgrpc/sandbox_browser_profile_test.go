@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/fcvm"
@@ -33,7 +33,7 @@ import (
 // on a node holding fleet identity.
 type profileVMM struct {
 	*workspaceVMM
-	fleet *age.X25519Identity
+	fleet *agekey.Identity
 	mu    sync.Mutex
 	argv  [][]string
 	// copied is what profile-save prints; {} when empty.
@@ -63,7 +63,7 @@ func (v *profileVMM) DialSandboxSession(ctx context.Context, instance, sandboxID
 
 func newProfileVMM(t *testing.T) *profileVMM {
 	t.Helper()
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,12 +83,12 @@ func (v *profileVMM) RunSandboxTask(_ context.Context, _, _ string, argv []strin
 	return fcvm.SandboxTaskResult{Output: []byte(`{}`)}, nil
 }
 
-func (v *profileVMM) SealBrowserProfileKey(saveID string) (*age.X25519Identity, []byte, error) {
+func (v *profileVMM) SealBrowserProfileKey(saveID string) (*agekey.Identity, []byte, error) {
 	return crashcrypt.NewKey(v.fleet.Recipient(), "browser_profile:"+saveID)
 }
 
-func (v *profileVMM) OpenBrowserProfileKey(saveID string, sealed []byte) (*age.X25519Identity, error) {
-	return crashcrypt.OpenKey([]*age.X25519Identity{v.fleet}, "browser_profile:"+saveID, sealed)
+func (v *profileVMM) OpenBrowserProfileKey(saveID string, sealed []byte) (*agekey.Identity, error) {
+	return crashcrypt.OpenKey([]*agekey.Identity{v.fleet}, "browser_profile:"+saveID, sealed)
 }
 
 func (v *profileVMM) commands() []string {

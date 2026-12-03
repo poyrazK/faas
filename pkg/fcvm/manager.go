@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm/activity"
@@ -1269,11 +1269,11 @@ type Manager struct {
 	// configured" — a Wake call with SealedEnvEntries set is
 	// rejected with ErrNoHostKey rather than silently dropping
 	// plaintext. vmmd owns the on-disk files.
-	hostIdentities []*age.X25519Identity
+	hostIdentities []*agekey.Identity
 	// registryIdentities open the registry passwords a builder VM pulls its
 	// base images with (ADR-20261026091500): the build seal domain, then
 	// the fleet and host identities. nil leaves builders anonymous.
-	registryIdentities []*age.X25519Identity
+	registryIdentities []*agekey.Identity
 	// buildRegistryMirror, when set, serves builders their private
 	// registries through secretd instead (ADR-20261110210000 slice 3j-3).
 	buildRegistryMirror BuildRegistryMirror
@@ -1291,7 +1291,7 @@ type Manager struct {
 	runtimeOpener RuntimeSecretOpener
 	// captureRecipient, when set, is what crash-capture keys are sealed to
 	// in place of the first host identity's recipient (slice 3e).
-	captureRecipient *age.X25519Recipient
+	captureRecipient *agekey.Recipient
 	// sealChunked makes sealed captures use crashcrypt's v2 format (slice
 	// 3d-5).
 	sealChunked bool
@@ -1784,8 +1784,8 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 // SetHostIdentities directly with the slice returned by
 // secretbox.LoadHostKeys(dir) so the multi-recipient fallback across
 // the rotation overlap window is wired in.
-func (m *Manager) SetHostIdentity(id *age.X25519Identity) {
-	m.hostIdentities = []*age.X25519Identity{id}
+func (m *Manager) SetHostIdentity(id *agekey.Identity) {
+	m.hostIdentities = []*agekey.Identity{id}
 }
 
 // SetHostIdentities attaches the multi-identity unseal key set.
@@ -1799,7 +1799,7 @@ func (m *Manager) SetHostIdentity(id *age.X25519Identity) {
 // NOT safe to call concurrently with Wake; production wires it
 // before serving traffic. A nil or empty slice leaves the Manager
 // in the same "no host age configured" posture as SetHostIdentity(nil).
-func (m *Manager) SetHostIdentities(ids []*age.X25519Identity) {
+func (m *Manager) SetHostIdentities(ids []*agekey.Identity) {
 	if len(ids) == 0 {
 		m.hostIdentities = nil
 		return
@@ -3779,7 +3779,7 @@ func (m *Manager) metricsImageScan(image, severity string, count int) {
 // HostIdentity returns the identity the Manager was constructed with
 // (nil if SetHostIdentity was never called). Used by tests and by the
 // daemon's start-up self-check.
-func (m *Manager) HostIdentity() *age.X25519Identity {
+func (m *Manager) HostIdentity() *agekey.Identity {
 	if len(m.hostIdentities) == 0 {
 		return nil
 	}

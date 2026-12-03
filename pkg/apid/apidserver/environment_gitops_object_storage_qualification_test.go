@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -49,7 +49,7 @@ func TestCandidateObjectStorageCredentialStepRecordsOnlyVerifiedCredentials(t *t
 	}
 }
 
-func sealedStorageCheck(t *testing.T, identity *age.X25519Identity, hmac []byte, mode string) (state.EnvironmentQualificationObjectStorageCheck, map[string]string) {
+func sealedStorageCheck(t *testing.T, identity *agekey.Identity, hmac []byte, mode string) (state.EnvironmentQualificationObjectStorageCheck, map[string]string) {
 	t.Helper()
 	values := map[string]string{"_ENDPOINT": "https://s3.example.test", "_REGION": "eu", "_BUCKET": "assets",
 		"_ACCESS_KEY_ID": "AKIDEXAMPLE", "_SECRET_ACCESS_KEY": "very-secret", "_ADDRESSING_STYLE": "path"}
@@ -74,12 +74,12 @@ func sealedStorageCheck(t *testing.T, identity *age.X25519Identity, hmac []byte,
 }
 
 func TestCandidateObjectStorageVerifierChecksSealedDeliveries(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	hmac := []byte(strings.Repeat("h", 32))
-	ids := []*age.X25519Identity{identity}
+	ids := []*agekey.Identity{identity}
 	for _, mode := range []string{"read", "write", "read_write"} {
 		check, plain := sealedStorageCheck(t, identity, hmac, mode)
 		calls := 0

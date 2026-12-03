@@ -22,7 +22,7 @@ package e2e_test
 
 import (
 	"encoding/json"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -51,7 +51,7 @@ func TestStatus_GET_Returns2xxAndHTML(t *testing.T) {
 	pool := openSchemaPG(t)
 	dir := t.TempDir()
 	pub := filepath.Join(dir, "host.age.pub")
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestStatus_GETSloJSON_HasSLOFields(t *testing.T) {
 	pool := openSchemaPG(t)
 	dir := t.TempDir()
 	pub := filepath.Join(dir, "host.age.pub")
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}

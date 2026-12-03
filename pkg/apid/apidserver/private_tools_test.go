@@ -8,9 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
-
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -110,14 +109,14 @@ func TestToolConnectionRequiresSeparateAccountSealDomain(t *testing.T) {
 		*apidserver.RuntimeDomainRecipient = oldRuntime
 		*apidserver.SetSecretRecipient = oldRecipient
 	})
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet.Recipient() }
-	*apidserver.RuntimeDomainRecipient = func() *age.X25519Recipient { return fleet.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet.Recipient() }
+	*apidserver.RuntimeDomainRecipient = func() *agekey.Recipient { return fleet.Recipient() }
 	for _, tc := range []struct {
 		name      string
-		ids       []*age.X25519Identity
+		ids       []*agekey.Identity
 		wantError bool
 	}{
-		{"unstaged", nil, true}, {"fleet fallback", []*age.X25519Identity{fleet}, true}, {"separate account", []*age.X25519Identity{account}, false},
+		{"unstaged", nil, true}, {"fleet fallback", []*agekey.Identity{fleet}, true}, {"separate account", []*agekey.Identity{account}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			*apidserver.AccountDomainIdentities = tc.ids
@@ -130,8 +129,8 @@ func TestToolConnectionRequiresSeparateAccountSealDomain(t *testing.T) {
 			}
 		})
 	}
-	*apidserver.AccountDomainIdentities = []*age.X25519Identity{account}
-	*apidserver.RuntimeDomainRecipient = func() *age.X25519Recipient { return account.Recipient() }
+	*apidserver.AccountDomainIdentities = []*agekey.Identity{account}
+	*apidserver.RuntimeDomainRecipient = func() *agekey.Recipient { return account.Recipient() }
 	if _, err := apidserver.ToolConnectionRecipientsForTest(); err == nil {
 		t.Fatal("runtime key reused for execution credentials")
 	}

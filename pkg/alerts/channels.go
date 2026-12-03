@@ -6,8 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -255,7 +254,7 @@ func (e *Evaluator) appSlug(ctx context.Context, appID string) string {
 
 // unsealIdentities returns the host identities that open sealed secrets,
 // preferring the rotation-aware accessor.
-func (e *Evaluator) unsealIdentities() []*age.X25519Identity {
+func (e *Evaluator) unsealIdentities() []*agekey.Identity {
 	if e.identities != nil {
 		if ids := e.identities(); len(ids) > 0 {
 			return ids
@@ -263,13 +262,13 @@ func (e *Evaluator) unsealIdentities() []*age.X25519Identity {
 	}
 	if e.identity != nil {
 		if id := e.identity(); id != nil {
-			return []*age.X25519Identity{id}
+			return []*agekey.Identity{id}
 		}
 	}
 	return nil
 }
 
-func openTarget(ids []*age.X25519Identity, ch state.NotificationChannel) (alertchannels.Target, bool) {
+func openTarget(ids []*agekey.Identity, ch state.NotificationChannel) (alertchannels.Target, bool) {
 	t := alertchannels.Target{Kind: ch.Kind, Region: ch.PagerDutyRegion, Email: ch.Email, AccountID: ch.AccountID}
 	if ch.Kind == alertchannels.KindEmail {
 		return t, true

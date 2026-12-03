@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/runfile"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -22,11 +22,11 @@ type keyEnvelope struct {
 	Identity   string `json:"identity"`
 }
 
-func NewKey(accountID, id, key string, recipients []*age.X25519Recipient) (string, []byte, error) {
+func NewKey(accountID, id, key string, recipients []*agekey.Recipient) (string, []byte, error) {
 	if err := runfile.ValidateKey(accountID, id, key); err != nil {
 		return "", nil, err
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return "", nil, errors.New("run file key generation failed")
 	}
@@ -42,7 +42,7 @@ func NewKey(accountID, id, key string, recipients []*age.X25519Recipient) (strin
 	return identity.String(), sealed, nil
 }
 
-func OpenKey(accountID, id, key string, sealed []byte, identities []*age.X25519Identity) (string, error) {
+func OpenKey(accountID, id, key string, sealed []byte, identities []*agekey.Identity) (string, error) {
 	if err := runfile.ValidateKey(accountID, id, key); err != nil {
 		return "", err
 	}
@@ -67,14 +67,14 @@ func OpenKey(accountID, id, key string, sealed []byte, identities []*age.X25519I
 // fileIdentity parses a per-object data key that was unwrapped from the Account
 // domain or delegated in an authenticated Delivery payload. It never opens an
 // identity file, environment variable, fleet key, host key or domain key.
-func fileIdentity(accountID string, ref runfile.Ref) (*age.X25519Identity, error) {
+func fileIdentity(accountID string, ref runfile.Ref) (*agekey.Identity, error) {
 	if err := runfile.ValidateKey(accountID, ref.ID, ref.StorageKey); err != nil {
 		return nil, err
 	}
 	if len(ref.PrivateKey) == 0 || len(ref.PrivateKey) > api.ExecutionFileKeyMaxBytes {
 		return nil, errors.New("run file key is unavailable")
 	}
-	identity, err := age.ParseX25519Identity(ref.PrivateKey)
+	identity, err := agekey.ParseIdentity(ref.PrivateKey)
 	if err != nil {
 		return nil, errors.New("run file key is malformed")
 	}

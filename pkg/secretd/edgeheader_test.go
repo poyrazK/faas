@@ -3,11 +3,11 @@ package secretd_test
 import (
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
@@ -19,7 +19,7 @@ import (
 func TestOpenEdgeHeaderSecretByReference(t *testing.T) {
 	f := newFixture(t, 0)
 	f.store.apps["app-a2"] = secretd.AppTarget{OwnerNodeID: "n-other", AccountID: "acct-a"}
-	edge, err := age.GenerateX25519Identity()
+	edge, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestOpenEdgeHeaderSecretByReference(t *testing.T) {
 	if _, code := open("app-a", "app-a", "s-1"); code != codes.FailedPrecondition {
 		t.Fatalf("without an edge identity = %v, want FailedPrecondition", code)
 	}
-	f.server.WithEdgeIdentities([]*age.X25519Identity{edge})
+	f.server.WithEdgeIdentities([]*agekey.Identity{edge})
 	if v, code := open("app-a", "app-a", "s-1"); code != codes.OK || v != "Bearer upstream" {
 		t.Fatalf("owner = %q, %v", v, code)
 	}

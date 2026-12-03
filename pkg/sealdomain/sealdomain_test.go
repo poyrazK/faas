@@ -1,12 +1,12 @@
 package sealdomain_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -157,8 +157,8 @@ func TestRegistry_StorageIsWiredToS3GatewaydAlone(t *testing.T) {
 }
 
 func TestKeyID(t *testing.T) {
-	newRecipient := func() *age.X25519Recipient {
-		id, err := age.GenerateX25519Identity()
+	newRecipient := func() *agekey.Recipient {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,12 +166,12 @@ func TestKeyID(t *testing.T) {
 	}
 	domain, fleet := newRecipient(), newRecipient()
 	for name, tc := range map[string]struct {
-		recipients []*age.X25519Recipient
+		recipients []*agekey.Recipient
 		want       string
 	}{
-		"fleet alone":        {[]*age.X25519Recipient{fleet}, fleet.String()},
-		"dual keeps fleet":   {[]*age.X25519Recipient{domain, fleet}, fleet.String()},
-		"domain alone":       {[]*age.X25519Recipient{domain}, domain.String()},
+		"fleet alone":        {[]*agekey.Recipient{fleet}, fleet.String()},
+		"dual keeps fleet":   {[]*agekey.Recipient{domain, fleet}, fleet.String()},
+		"domain alone":       {[]*agekey.Recipient{domain}, domain.String()},
 		"nothing to seal to": {nil, ""},
 	} {
 		if got := sealdomain.KeyID(tc.recipients, fleet); got != tc.want {
@@ -258,20 +258,20 @@ func TestRecipients(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		mode    sealdomain.WriteMode
-		domain  *age.X25519Recipient
-		fleet   *age.X25519Recipient
-		want    []*age.X25519Recipient
+		domain  *agekey.Recipient
+		fleet   *agekey.Recipient
+		want    []*agekey.Recipient
 		wantErr bool
 	}{
-		{"auto without the domain seals to fleet", sealdomain.WriteAuto, nil, fleet, []*age.X25519Recipient{fleet}, false},
-		{"auto with the domain seals to both", sealdomain.WriteAuto, domain, fleet, []*age.X25519Recipient{domain, fleet}, false},
+		{"auto without the domain seals to fleet", sealdomain.WriteAuto, nil, fleet, []*agekey.Recipient{fleet}, false},
+		{"auto with the domain seals to both", sealdomain.WriteAuto, domain, fleet, []*agekey.Recipient{domain, fleet}, false},
 		{"auto with nothing staged fails", sealdomain.WriteAuto, nil, nil, nil, true},
-		{"fleet ignores a staged domain", sealdomain.WriteFleet, domain, fleet, []*age.X25519Recipient{fleet}, false},
-		{"dual seals to both", sealdomain.WriteDual, domain, fleet, []*age.X25519Recipient{domain, fleet}, false},
+		{"fleet ignores a staged domain", sealdomain.WriteFleet, domain, fleet, []*agekey.Recipient{fleet}, false},
+		{"dual seals to both", sealdomain.WriteDual, domain, fleet, []*agekey.Recipient{domain, fleet}, false},
 		{"dual without the domain fails", sealdomain.WriteDual, nil, fleet, nil, true},
-		{"domain seals to the domain alone", sealdomain.WriteDomain, domain, fleet, []*age.X25519Recipient{domain}, false},
+		{"domain seals to the domain alone", sealdomain.WriteDomain, domain, fleet, []*agekey.Recipient{domain}, false},
 		{"domain without the domain fails", sealdomain.WriteDomain, nil, fleet, nil, true},
-		{"domain needs no fleet", sealdomain.WriteDomain, domain, nil, []*age.X25519Recipient{domain}, false},
+		{"domain needs no fleet", sealdomain.WriteDomain, domain, nil, []*agekey.Recipient{domain}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := sealdomain.Recipients(tc.mode, tc.domain, tc.fleet)
@@ -319,7 +319,7 @@ func TestLoadReaderIdentities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []*age.X25519Identity{domain, domainPrev, fleet, fleetPrev}
+	want := []*agekey.Identity{domain, domainPrev, fleet, fleetPrev}
 	if len(got) != len(want) {
 		t.Fatalf("loaded %d identities, want %d (domain, its previous, fleet, its previous; duplicates dropped)", len(got), len(want))
 	}
@@ -348,13 +348,13 @@ func TestProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sealdomain.OpenProbe(sealdomain.Outbound, []*age.X25519Identity{domain}, blob); err != nil {
+	if err := sealdomain.OpenProbe(sealdomain.Outbound, []*agekey.Identity{domain}, blob); err != nil {
 		t.Fatalf("domain identity: %v", err)
 	}
-	if err := sealdomain.OpenProbe(sealdomain.Outbound, []*age.X25519Identity{fleet}, blob); err == nil {
+	if err := sealdomain.OpenProbe(sealdomain.Outbound, []*agekey.Identity{fleet}, blob); err == nil {
 		t.Fatal("the fleet identity opened a domain probe")
 	}
-	if err := sealdomain.OpenProbe(sealdomain.Runtime, []*age.X25519Identity{domain}, blob); err == nil {
+	if err := sealdomain.OpenProbe(sealdomain.Runtime, []*agekey.Identity{domain}, blob); err == nil {
 		t.Fatal("the outbound probe verified as the runtime probe")
 	}
 }
@@ -363,11 +363,11 @@ func TestGithubWebhookSecretRoundTrip(t *testing.T) {
 	source := mustIdentity(t)
 	fleet := mustIdentity(t)
 	secret := []byte("0123456789abcdef0123456789abcdef")
-	sealed, err := sealdomain.SealGithubWebhookSecret([]*age.X25519Recipient{fleet.Recipient()}, secret)
+	sealed, err := sealdomain.SealGithubWebhookSecret([]*agekey.Recipient{fleet.Recipient()}, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{source, fleet}, sealed)
+	got, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{source, fleet}, sealed)
 	if err != nil || string(got) != string(secret) {
 		t.Fatalf("round trip = %q, %v", got, err)
 	}
@@ -375,10 +375,10 @@ func TestGithubWebhookSecretRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sealdomain.OpenGithubWebhookSecret([]*age.X25519Identity{fleet}, other); err == nil {
+	if _, err := sealdomain.OpenGithubWebhookSecret([]*agekey.Identity{fleet}, other); err == nil {
 		t.Fatal("an envelope of another namespace opened as a webhook secret")
 	}
-	if _, err := sealdomain.SealGithubWebhookSecret([]*age.X25519Recipient{fleet.Recipient()}, make([]byte, sealdomain.GithubWebhookMaxBytes+1)); err == nil {
+	if _, err := sealdomain.SealGithubWebhookSecret([]*agekey.Recipient{fleet.Recipient()}, make([]byte, sealdomain.GithubWebhookMaxBytes+1)); err == nil {
 		t.Fatal("sealed a webhook secret over GitHub's 64-byte key limit")
 	}
 }
@@ -392,16 +392,16 @@ func containsDomain(ds []sealdomain.Domain, want sealdomain.Domain) bool {
 	return false
 }
 
-func mustIdentity(t *testing.T) *age.X25519Identity {
+func mustIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
 
-func writeIdentity(t *testing.T, path string) *age.X25519Identity {
+func writeIdentity(t *testing.T, path string) *agekey.Identity {
 	t.Helper()
 	id := mustIdentity(t)
 	if err := secretbox.WriteHostKeyAtPath(path, id); err != nil {
@@ -424,5 +424,27 @@ func TestRegistry_NeonIsWiredToNeondAlone(t *testing.T) {
 		if containsDomain(sealdomain.ReaderDomains(d), sealdomain.Neon) {
 			t.Fatalf("%s reads the neon domain; only neond opens project keys", d)
 		}
+	}
+}
+
+// A key-type change has no dual step: age cannot seal one value to a classic
+// and a hybrid recipient (ADR-20261203090749 §2).
+func TestRecipientsRefuseMixedKinds(t *testing.T) {
+	classic, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []sealdomain.WriteMode{sealdomain.WriteDual, sealdomain.WriteAuto} {
+		if _, err := sealdomain.Recipients(mode, hybrid.Recipient(), classic.Recipient()); !errors.Is(err, agekey.ErrMixedKinds) {
+			t.Errorf("mode %q: err = %v, want ErrMixedKinds", mode, err)
+		}
+	}
+	got, err := sealdomain.Recipients(sealdomain.WriteDomain, hybrid.Recipient(), classic.Recipient())
+	if err != nil || len(got) != 1 || got[0] != hybrid.Recipient() {
+		t.Fatalf("domain mode with a hybrid domain = %v, %v", got, err)
 	}
 }

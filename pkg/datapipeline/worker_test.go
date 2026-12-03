@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -38,7 +38,7 @@ func TestWorkerRunRefreshesFullPilotCatalog(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var setups atomic.Int32
-	w := &Worker{Store: store, Engine: &Engine{}, Identities: []*age.X25519Identity{key},
+	w := &Worker{Store: store, Engine: &Engine{}, Identities: []*agekey.Identity{key},
 		Allowed: func(context.Context, string) bool { return true },
 		SetupTick: func(ctx context.Context) (bool, error) {
 			setups.Add(1)

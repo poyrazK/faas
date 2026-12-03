@@ -21,6 +21,7 @@ import (
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -35,8 +36,8 @@ const sealedKeyMax = 256
 func Namespace(captureID string) string { return "crash_capture:" + captureID }
 
 // NewKey generates a capture identity and seals it to recipient.
-func NewKey(recipient *age.X25519Recipient, captureID string) (*age.X25519Identity, []byte, error) {
-	identity, err := age.GenerateX25519Identity()
+func NewKey(recipient *agekey.Recipient, captureID string) (*agekey.Identity, []byte, error) {
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return nil, nil, fmt.Errorf("crashcrypt: generate capture key: %w", err)
 	}
@@ -49,7 +50,7 @@ func NewKey(recipient *age.X25519Recipient, captureID string) (*age.X25519Identi
 
 // OpenKey opens a sealed capture identity with any of identities and checks
 // it belongs to captureID.
-func OpenKey(identities []*age.X25519Identity, captureID string, sealed []byte) (*age.X25519Identity, error) {
+func OpenKey(identities []*agekey.Identity, captureID string, sealed []byte) (*agekey.Identity, error) {
 	if len(identities) == 0 || len(sealed) == 0 {
 		return nil, errors.New("crashcrypt: no key to open the capture")
 	}
@@ -60,7 +61,7 @@ func OpenKey(identities []*age.X25519Identity, captureID string, sealed []byte) 
 	if namespace != Namespace(captureID) {
 		return nil, errors.New("crashcrypt: sealed key belongs to another capture")
 	}
-	identity, err := age.ParseX25519Identity(string(raw))
+	identity, err := agekey.ParseIdentity(string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("crashcrypt: parse capture key: %w", err)
 	}
@@ -99,7 +100,7 @@ func Decrypt(src io.Reader, identity age.Identity) (io.ReadCloser, error) {
 // capture object through a local path that bypasses encryption.
 type Backend struct {
 	Inner    storage.StorageBackend
-	Identity *age.X25519Identity
+	Identity *agekey.Identity
 	// Chunked writes the v2 format (EncryptChunked), which a wake opens in
 	// parallel without touching zero pages. Readers take both formats; turn
 	// it on only once every vmmd that may restore the object reads v2.

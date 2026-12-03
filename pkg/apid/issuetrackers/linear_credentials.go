@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -45,14 +45,14 @@ func validLinearScope(scope LinearCredentialScope) bool {
 
 // SealLinearCredential performs a fresh provider verification before returning
 // ciphertext. Caller authorization and durable connection storage are separate.
-func SealLinearCredential(ctx context.Context, verifier LinearConnectionVerifier, recipient *age.X25519Recipient, accountID, appID, teamID, token string, webhookSecrets ...string) (LinearCredentialScope, []byte, error) {
-	return SealLinearCredentialTo(ctx, verifier, []*age.X25519Recipient{recipient}, accountID, appID, teamID, token, webhookSecrets...)
+func SealLinearCredential(ctx context.Context, verifier LinearConnectionVerifier, recipient *agekey.Recipient, accountID, appID, teamID, token string, webhookSecrets ...string) (LinearCredentialScope, []byte, error) {
+	return SealLinearCredentialTo(ctx, verifier, []*agekey.Recipient{recipient}, accountID, appID, teamID, token, webhookSecrets...)
 }
 
 // SealLinearCredentialTo is SealLinearCredential for several recipients: the
 // account seal domain and the fleet recipient while the domain rolls out
 // (ADR 20261022111812).
-func SealLinearCredentialTo(ctx context.Context, verifier LinearConnectionVerifier, recipients []*age.X25519Recipient, accountID, appID, teamID, token string, webhookSecrets ...string) (LinearCredentialScope, []byte, error) {
+func SealLinearCredentialTo(ctx context.Context, verifier LinearConnectionVerifier, recipients []*agekey.Recipient, accountID, appID, teamID, token string, webhookSecrets ...string) (LinearCredentialScope, []byte, error) {
 	webhookSecret := ""
 	if len(webhookSecrets) > 1 {
 		return LinearCredentialScope{}, nil, errors.New("invalid webhook configuration")
@@ -90,7 +90,7 @@ func SealLinearCredentialTo(ctx context.Context, verifier LinearConnectionVerifi
 
 // OpenLinearCredential rejects ciphertext copied to another account, app, team
 // or provider identity, including when both records use the same sealing key.
-func OpenLinearCredential(identities []*age.X25519Identity, expected LinearCredentialScope, sealed []byte) (string, error) {
+func OpenLinearCredential(identities []*agekey.Identity, expected LinearCredentialScope, sealed []byte) (string, error) {
 	namespace, plaintext, err := secretbox.OpenBytesMulti(identities, sealed)
 	if err == nil && namespace == linearOAuthNamespace {
 		c, e := OpenLinearOAuthCredential(identities, expected, sealed)
@@ -111,7 +111,7 @@ func validLinearToken(token string) bool {
 }
 
 // OpenLinearWebhookSecret keeps the signing secret bound to the verified key's scope.
-func OpenLinearWebhookSecret(identities []*age.X25519Identity, expected LinearCredentialScope, sealed []byte) (string, error) {
+func OpenLinearWebhookSecret(identities []*agekey.Identity, expected LinearCredentialScope, sealed []byte) (string, error) {
 	namespace, plaintext, err := secretbox.OpenBytesMulti(identities, sealed)
 	if err == nil && namespace == linearOAuthNamespace {
 		c, e := OpenLinearOAuthCredential(identities, expected, sealed)

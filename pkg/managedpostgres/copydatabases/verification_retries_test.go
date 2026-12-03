@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
@@ -170,7 +170,7 @@ func TestCopyDatabaseVerificationRetryActualDataMatchAndClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := uuid.New()
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	var sealed copycontents.SealedMatch
 	var target copyarchive.RestoreTarget
 	c, err := r.WithVerificationRetryAccess(t.Context(), f.target, f.exports, imported, owner, previous, f.authorize, func(ctx context.Context, access VerificationTarget) error {
@@ -201,7 +201,7 @@ func TestCopyDatabaseVerificationRetryActualDataMatchAndClosure(t *testing.T) {
 	if err != nil || c.AttemptForWorker() != 2 || !c.MatchesForWorker(r, imported, owner, sealed.OpenedAt) {
 		t.Fatal("actual independent retry comparison", err)
 	}
-	match, err := copycontents.OpenMatch([]*age.X25519Identity{key}, manifest, target, owner, imported, sealed)
+	match, err := copycontents.OpenMatch([]*agekey.Identity{key}, manifest, target, owner, imported, sealed)
 	if err != nil || !match.Matches(manifest, target, sealed) {
 		t.Fatal("retry did not bind retained proof", err)
 	}

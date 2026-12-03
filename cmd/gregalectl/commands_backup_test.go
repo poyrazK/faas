@@ -37,6 +37,7 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // generateAgeKey writes a fresh age X25519 identity to disk and
@@ -45,7 +46,7 @@ import (
 // the unseal command will see in production.
 func generateAgeKey(t *testing.T) string {
 	t.Helper()
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -67,7 +68,7 @@ func sealForRecipients(t *testing.T, identityPath, plaintext string) string {
 	if err != nil {
 		t.Fatalf("read identity: %v", err)
 	}
-	ident, err := age.ParseX25519Identity(string(raw))
+	ident, err := agekey.ParseIdentity(string(raw))
 	if err != nil {
 		t.Fatalf("ParseX25519Identity: %v", err)
 	}
@@ -405,11 +406,11 @@ func TestBackupInit_RefuseOverwrite(t *testing.T) {
 // raw bytes with ParseX25519Identity rejected both, so a join that supplied
 // backup envelopes could never unseal them.
 func TestUnsealAcceptsBoxAgeIdentityFileShapes(t *testing.T) {
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

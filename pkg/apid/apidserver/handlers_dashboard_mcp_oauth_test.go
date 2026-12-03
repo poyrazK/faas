@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -26,12 +26,12 @@ func TestDashboardMCPBrowserOAuthSessionAndCleanCallback(t *testing.T) {
 	if err = store.UpdateAccountPlan(t.Context(), account.ID, api.PlanHobby); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := hostIdentitiesForUnseal
-	hostIdentitiesForUnseal = func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	hostIdentitiesForUnseal = func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { hostIdentitiesForUnseal = previous })
 	app, err := store.CreateApp(t.Context(), state.App{AccountID: account.ID, Slug: "browser-own", Type: state.AppTypeApp, Runtime: "node22", Status: state.AppActive})
 	if err != nil {

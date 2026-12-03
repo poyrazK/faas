@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -15,12 +15,12 @@ import (
 
 func withTestSidecarRecipient(t *testing.T) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
 	previousRecipient := setSidecarRecipient
-	setSidecarRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	setSidecarRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { setSidecarRecipient = previousRecipient })
 }
 
@@ -31,7 +31,7 @@ func withTestSidecarRecipient(t *testing.T) {
 const goodSidecarImage = "ghcr.io/me/x@sha256:" + "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
 
 func TestSealSidecarsPreservesExplicitSecretReferencesAndSealsDirectEnv(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestSealSidecarsPreservesExplicitSecretReferencesAndSealsDirectEnv(t *testi
 	if err != nil {
 		t.Fatalf("decode direct env ciphertext: %v", err)
 	}
-	namespace, plaintext, err := secretbox.OpenBytesMulti([]*age.X25519Identity{identity}, ciphertext)
+	namespace, plaintext, err := secretbox.OpenBytesMulti([]*agekey.Identity{identity}, ciphertext)
 	if err != nil {
 		t.Fatalf("open direct env ciphertext: %v", err)
 	}

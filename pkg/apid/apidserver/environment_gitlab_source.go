@@ -7,8 +7,7 @@ import (
 	"os"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -34,8 +33,8 @@ func gitLabSealingReady(ctx context.Context) bool {
 
 // gitLabIdentities open GitLab OAuth tokens: the account domain first, then
 // the host identities GitLab opened them with before the domain.
-func gitLabIdentities(ctx context.Context) []*age.X25519Identity {
-	var legacy []*age.X25519Identity
+func gitLabIdentities(ctx context.Context) []*agekey.Identity {
+	var legacy []*agekey.Identity
 	if hostIdentitiesForUnseal != nil {
 		legacy = hostIdentitiesForUnseal(ctx)
 	}

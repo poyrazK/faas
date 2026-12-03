@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -32,7 +31,7 @@ func TestPostgresMigrateAccount(t *testing.T) {
 	}
 	store := state.NewPgStore(pool)
 	fleet, domain := mustIdentity(t), mustIdentity(t)
-	toFleet := []*age.X25519Recipient{fleet.Recipient()}
+	toFleet := []*agekey.Recipient{fleet.Recipient()}
 	suffix := strconv.FormatInt(rand.Int64N(1<<40), 36)
 	account, err := store.CreateAccount(ctx, "account-domain-"+suffix+"@example.com", api.PlanPro)
 	if err != nil {
@@ -90,7 +89,7 @@ func TestPostgresMigrateAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := sealmigrate.MigrateAccount(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAccount(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +114,7 @@ func TestPostgresMigrateAccount(t *testing.T) {
 			if v.KID != domain.Recipient().String() {
 				t.Errorf("plan key id = %q, want the domain recipient", v.KID)
 			}
-			if _, err := executionpayload.DecodeWorkflowPlan(ctx, []*age.X25519Identity{domain}, v.Sealed, v.KID); err != nil {
+			if _, err := executionpayload.DecodeWorkflowPlan(ctx, []*agekey.Identity{domain}, v.Sealed, v.KID); err != nil {
 				t.Errorf("worker decode of the re-sealed plan: %v", err)
 			}
 		}
@@ -128,7 +127,7 @@ func TestPostgresMigrateAccount(t *testing.T) {
 		t.Fatalf("billing key domain open = %q, %v", ns, err)
 	}
 
-	again, err := sealmigrate.MigrateAccount(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateAccount(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing re-sealed", again, err)
 	}

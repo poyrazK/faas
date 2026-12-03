@@ -10,8 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -225,7 +224,7 @@ func TestMainWorkloadDependenciesForDeployment(t *testing.T) {
 }
 
 func TestSidecarSpecsFromDeployment_PreservesSealedEnv(t *testing.T) {
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/livequery/seal"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/livekeys"
@@ -75,16 +74,16 @@ func (s *resealRows) DropLegacyLogin(_ context.Context, login livekeys.Sealed) (
 }
 
 func TestResealBindsLegacyKeysAndDropsLegacyLogins(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	stranger, err := age.GenerateX25519Identity()
+	stranger, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	const db, other = "3f1c0b6e-9a2b-44d1-8c7e-0123456789ab", "0a1b2c3d-0000-4000-8000-000000000001"
-	sealTo := func(to *age.X25519Identity, namespace, plain string) []byte {
+	sealTo := func(to *agekey.Identity, namespace, plain string) []byte {
 		t.Helper()
 		blob, err := secretbox.SealBytes(to.Recipient(), namespace, []byte(plain), livekeys.LoginMaxBytes)
 		if err != nil {
@@ -93,7 +92,7 @@ func TestResealBindsLegacyKeysAndDropsLegacyLogins(t *testing.T) {
 		return blob
 	}
 	secrets := map[string]string{}
-	newKey := func(rows map[string]livekeys.Sealed, to *age.X25519Identity, namespace string) string {
+	newKey := func(rows map[string]livekeys.Sealed, to *agekey.Identity, namespace string) string {
 		t.Helper()
 		text, err := seal.GenerateSecret()
 		if err != nil {
@@ -134,7 +133,7 @@ func TestResealBindsLegacyKeysAndDropsLegacyLogins(t *testing.T) {
 
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	report, err := Reseal(t.Context(), store, []*age.X25519Identity{identity}, log)
+	report, err := Reseal(t.Context(), store, []*agekey.Identity{identity}, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +165,7 @@ func TestResealBindsLegacyKeysAndDropsLegacyLogins(t *testing.T) {
 		t.Fatal("the re-seal logged a login's password")
 	}
 
-	again, err := Reseal(t.Context(), store, []*age.X25519Identity{identity}, log)
+	again, err := Reseal(t.Context(), store, []*agekey.Identity{identity}, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,11 +181,11 @@ func TestResealBindsLegacyKeysAndDropsLegacyLogins(t *testing.T) {
 // bound to its database stays, and one bound to another database is left as
 // it is.
 func TestResealDropsLegacyLoginsItCannotPlace(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	attacker, err := age.GenerateX25519Identity()
+	attacker, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +212,7 @@ func TestResealDropsLegacyLoginsItCannotPlace(t *testing.T) {
 		foreign: {ID: foreign, DatabaseID: foreign, Blob: sealTo(livekeys.LoginSealNamespaceFor(bound), "postgresql://gregale_live_4:PW@db.internal/app"),
 			Recipient: identity.Recipient().String()},
 	}}
-	report, err := Reseal(t.Context(), store, []*age.X25519Identity{identity}, slog.New(slog.DiscardHandler))
+	report, err := Reseal(t.Context(), store, []*agekey.Identity{identity}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

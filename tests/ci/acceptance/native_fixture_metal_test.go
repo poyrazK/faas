@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/e2etest"
@@ -135,7 +135,7 @@ func newNativeFixture(t *testing.T) *nativeFixture {
 		}
 	}
 	// Match the normal Jobs host sealing boundary with fresh fixture keys.
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	mustNative(t, err)
 	keyPath, pubPath := filepath.Join(dir, "host.age"), filepath.Join(dir, "host.age.pub")
 	mustNative(t, os.WriteFile(keyPath, []byte(identity.String()), 0400))

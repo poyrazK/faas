@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -20,11 +20,11 @@ const ManagedAuthorizationMaxBytes = 8192
 // effective without restart; the gateway never caches old plaintext.
 type PostgresSealedCredentialResolver struct {
 	pool          *pgxpool.Pool
-	identities    []*age.X25519Identity
+	identities    []*agekey.Identity
 	configuredIDs []string
 }
 
-func NewPostgresSealedCredentialResolver(pool *pgxpool.Pool, identities []*age.X25519Identity, integrationIDs []string) (*PostgresSealedCredentialResolver, error) {
+func NewPostgresSealedCredentialResolver(pool *pgxpool.Pool, identities []*agekey.Identity, integrationIDs []string) (*PostgresSealedCredentialResolver, error) {
 	if pool == nil || len(identities) == 0 {
 		return nil, errors.New("outbound credential database and identity are required")
 	}
@@ -46,7 +46,7 @@ func NewPostgresSealedCredentialResolver(pool *pgxpool.Pool, identities []*age.X
 		configuredIDs = append(configuredIDs, id)
 	}
 	return &PostgresSealedCredentialResolver{
-		pool: pool, identities: append([]*age.X25519Identity(nil), identities...), configuredIDs: configuredIDs,
+		pool: pool, identities: append([]*agekey.Identity(nil), identities...), configuredIDs: configuredIDs,
 	}, nil
 }
 

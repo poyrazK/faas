@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -41,15 +41,15 @@ func (s *rekeyTestStore) ResealObjectS3Credential(_ context.Context, id, previou
 }
 
 func TestRekeyCredentialsMovesPreviousIdentityRows(t *testing.T) {
-	previous, err := age.GenerateX25519Identity()
+	previous, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	seal := func(identity *age.X25519Identity, secret string) []byte {
+	seal := func(identity *agekey.Identity, secret string) []byte {
 		t.Helper()
 		sealed, err := secretbox.SealBytes(identity.Recipient(), CredentialSecretNamespace, []byte(secret), 64)
 		if err != nil {
@@ -66,7 +66,7 @@ func TestRekeyCredentialsMovesPreviousIdentityRows(t *testing.T) {
 		},
 	}}
 
-	rekeyed, err := RekeyCredentials(context.Background(), store, []*age.X25519Identity{current, previous}, nil)
+	rekeyed, err := RekeyCredentials(context.Background(), store, []*agekey.Identity{current, previous}, nil)
 	if err != nil || rekeyed != 1 || store.resealed != 1 {
 		t.Fatalf("RekeyCredentials = %d, resealed=%d, err=%v", rekeyed, store.resealed, err)
 	}
@@ -74,17 +74,17 @@ func TestRekeyCredentialsMovesPreviousIdentityRows(t *testing.T) {
 	if row.KID != current.Recipient().String() {
 		t.Fatalf("kid = %q, want current", row.KID)
 	}
-	namespace, plaintext, err := secretbox.OpenBytesMulti([]*age.X25519Identity{current}, row.SecretSealed)
+	namespace, plaintext, err := secretbox.OpenBytesMulti([]*agekey.Identity{current}, row.SecretSealed)
 	if err != nil || namespace != CredentialSecretNamespace || string(plaintext) != testSecret {
 		t.Fatalf("current-only open = namespace %q plaintext length %d err=%v", namespace, len(plaintext), err)
 	}
-	if _, _, err := secretbox.OpenBytesMulti([]*age.X25519Identity{previous}, row.SecretSealed); err == nil {
+	if _, _, err := secretbox.OpenBytesMulti([]*agekey.Identity{previous}, row.SecretSealed); err == nil {
 		t.Fatal("resealed credential still opens with only the previous identity")
 	}
 }
 
 func TestRekeyCredentialsFailsClosedOnUnreadableActiveRow(t *testing.T) {
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestRekeyCredentialsFailsClosedOnUnreadableActiveRow(t *testing.T) {
 			ID: "00000000-0000-0000-0000-000000000001", KID: "age1previous", SecretSealed: []byte("not-an-envelope"), Status: state.ObjectS3CredentialStatusActive,
 		},
 	}}
-	if _, err := RekeyCredentials(context.Background(), store, []*age.X25519Identity{current}, nil); err == nil {
+	if _, err := RekeyCredentials(context.Background(), store, []*agekey.Identity{current}, nil); err == nil {
 		t.Fatalf("RekeyCredentials error = %v, want failure", err)
 	}
 }
@@ -103,17 +103,17 @@ func TestRekeyCredentialsFailsClosedOnUnreadableActiveRow(t *testing.T) {
 // re-sealed back to the fleet key, whatever its key id, and a fleet row still
 // moves to the current key.
 func TestRekeyCredentialsLeavesDomainRows(t *testing.T) {
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 	current, previous, storage := newID(), newID(), newID()
-	seal := func(secret string, to ...*age.X25519Identity) []byte {
+	seal := func(secret string, to ...*agekey.Identity) []byte {
 		t.Helper()
-		var rs []*age.X25519Recipient
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -132,7 +132,7 @@ func TestRekeyCredentialsLeavesDomainRows(t *testing.T) {
 			ID: "00000000-0000-0000-0000-000000000002", KID: previous.Recipient().String(), SecretSealed: seal(testSecret, previous), Status: state.ObjectS3CredentialStatusActive,
 		},
 	}}
-	rekeyed, err := RekeyCredentials(context.Background(), store, []*age.X25519Identity{current, previous}, []*age.X25519Identity{storage})
+	rekeyed, err := RekeyCredentials(context.Background(), store, []*agekey.Identity{current, previous}, []*agekey.Identity{storage})
 	if err != nil || rekeyed != 1 {
 		t.Fatalf("RekeyCredentials = %d, %v; want only the fleet row moved", rekeyed, err)
 	}
@@ -141,7 +141,7 @@ func TestRekeyCredentialsLeavesDomainRows(t *testing.T) {
 	}
 	// Without the domain identity the same row cannot be opened, which fails
 	// closed as before: a gateway that lacks the domain must not serve it.
-	if _, err := RekeyCredentials(context.Background(), store, []*age.X25519Identity{current}, nil); err == nil {
+	if _, err := RekeyCredentials(context.Background(), store, []*agekey.Identity{current}, nil); err == nil {
 		t.Fatal("a gateway without the storage identity started over a domain-only credential")
 	}
 }

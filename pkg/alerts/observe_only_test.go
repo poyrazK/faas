@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -88,7 +88,7 @@ func TestObserveOnlyScopesTrafficAndBaselines(t *testing.T) {
 	now := production.UpdatedAt.Add(time.Minute)
 	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Now:        func() time.Time { return now },
 		ActionExec: observationTestAction(func() { t.Error("Observe only executed an action") }),
 	})
@@ -193,7 +193,7 @@ func TestObserveOnlyTracksIncidentsAndPromotesWithoutCooldown(t *testing.T) {
 	actions := 0
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-		Identity: func() *age.X25519Identity { return ident }, Now: func() time.Time { return now },
+		Identity: func() *agekey.Identity { return ident }, Now: func() time.Time { return now },
 		ActionExec: observationTestAction(func() { actions++ }),
 	})
 	tick := func(after time.Duration, samples, value float64, fires int) state.AlertRule {
@@ -289,7 +289,7 @@ func TestAnomalyTwoCheckRecoverySurvivesRestart(t *testing.T) {
 				prom.currentSamples, prom.currentValue = tick.samples, tick.value
 				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{
 					Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-					Identity: func() *age.X25519Identity { return identity },
+					Identity: func() *agekey.Identity { return identity },
 					Now:      func() time.Time { return now },
 				})
 				if _, err := evaluator.RunOnce(t.Context()); err != nil {

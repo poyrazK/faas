@@ -63,10 +63,10 @@ import (
 	"strconv"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appevents"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
@@ -1616,8 +1616,8 @@ func sealMergedTriggerConfig(kind api.TriggerKind, merged json.RawMessage) (json
 	return sealTriggerConfigWith(triggerconfig.SealMerged, kind, merged)
 }
 
-func sealTriggerConfigWith(seal func(api.TriggerKind, json.RawMessage, []*age.X25519Recipient) (json.RawMessage, error), kind api.TriggerKind, raw json.RawMessage) (json.RawMessage, *api.Problem) {
-	var recipients []*age.X25519Recipient
+func sealTriggerConfigWith(seal func(api.TriggerKind, json.RawMessage, []*agekey.Recipient) (json.RawMessage, error), kind api.TriggerKind, raw json.RawMessage) (json.RawMessage, *api.Problem) {
+	var recipients []*agekey.Recipient
 	if setSecretRecipient != nil {
 		// Without a recipient the seal fails only for a config that holds a
 		// credential, as it always has.

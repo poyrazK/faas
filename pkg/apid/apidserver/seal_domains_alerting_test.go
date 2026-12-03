@@ -9,8 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -45,7 +44,7 @@ func TestNotificationChannel_FollowsTheAlertingDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertOpens(t, row.TargetSealed, alertchannels.SealNamespace, testSlackURL, map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
+			assertOpens(t, row.TargetSealed, alertchannels.SealNamespace, testSlackURL, map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
 		})
 	}
 }
@@ -82,7 +81,7 @@ func TestAlertingSealers_FollowTheAlertingDomain(t *testing.T) {
 				if prob != nil {
 					t.Fatalf("%s: %v", s.name, prob)
 				}
-				assertOpens(t, sealed, s.namespace, s.value, map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
+				assertOpens(t, sealed, s.namespace, s.value, map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
 			}
 		})
 	}
@@ -125,7 +124,7 @@ func TestLoadSealDomainsAlerting(t *testing.T) {
 	}
 }
 
-func assertOpens(t *testing.T, sealed []byte, namespace, value string, want map[*age.X25519Identity]bool) {
+func assertOpens(t *testing.T, sealed []byte, namespace, value string, want map[*agekey.Identity]bool) {
 	t.Helper()
 	for who, wantOpen := range want {
 		ns, plain, err := secretbox.OpenBytes(who, sealed)
@@ -135,7 +134,7 @@ func assertOpens(t *testing.T, sealed []byte, namespace, value string, want map[
 	}
 }
 
-func withAlertingRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withAlertingRecipients(t *testing.T, fleet *agekey.Recipient, staged bool, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevFleet, prevDomain, prevMode := *apidserver.SetSecretRecipient, *apidserver.AlertingDomainRecipient, *apidserver.AlertingWriteMode
 	t.Cleanup(func() {
@@ -143,11 +142,11 @@ func withAlertingRecipients(t *testing.T, fleet *age.X25519Recipient, staged boo
 	})
 	*apidserver.SetSecretRecipient = nil
 	if fleet != nil {
-		*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet }
+		*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet }
 	}
 	*apidserver.AlertingDomainRecipient = nil
 	if staged {
-		*apidserver.AlertingDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.AlertingDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.AlertingWriteMode = mode
 }

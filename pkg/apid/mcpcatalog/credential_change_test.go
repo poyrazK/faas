@@ -3,8 +3,8 @@ package mcpcatalog
 import (
 	"context"
 	"errors"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -31,7 +31,7 @@ func testCredentialChange(t *testing.T, store state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	put := func(value string) {
 		t.Helper()
 		sealed, e := secretbox.Seal(id.Recipient(), secretbox.Envelope{"REFRESH": value})
@@ -65,7 +65,7 @@ func testCredentialChange(t *testing.T, store state.Store) {
 	job := claim()
 	calls, revocations := 0, 0
 	race := false
-	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
+	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{id} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/revoke" {
 			revocations++
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}, nil
