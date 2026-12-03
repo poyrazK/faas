@@ -19,11 +19,11 @@ const (
 )
 
 type routeReleaseTestStore struct {
-	state.Store
-	markers []sqlc.ListRouteTrafficReleasesRow
-	list    sqlc.ListRouteTrafficReleasesParams
-	reads   []sqlc.ReadRouteTrafficParams
-	gaps    []string
+	state.Store // teststorecheck:allow release traffic type-asserts the optional routeReleaseReader
+	markers     []sqlc.ListRouteTrafficReleasesRow
+	list        sqlc.ListRouteTrafficReleasesParams
+	reads       []sqlc.ReadRouteTrafficParams
+	gaps        []string
 }
 
 func (s *routeReleaseTestStore) ListRouteTrafficReleases(_ context.Context, arg sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error) {
