@@ -306,6 +306,21 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 }
 
+type SandboxBrowserChallenge struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	SandboxID   pgtype.UUID
+	Provider    string
+	PageOrigin  string
+	State       string
+	Attempts    int32
+	AvailableAt pgtype.Timestamptz
+	LeaseUntil  pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+	LastError   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+}
+
 type SandboxBrowserProfile struct {
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID
@@ -372,6 +387,19 @@ type SandboxEgressPolicy struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type SandboxEgressProxy struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	SealedUrl     []byte
+	AupAcceptedBy pgtype.UUID
+	AupAcceptedAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type SandboxPort struct {
 	SandboxID     pgtype.UUID
 	AccountID     pgtype.UUID
@@ -433,6 +461,7 @@ type SandboxSession struct {
 	ResumedCold         bool
 	ForkedFrom          pgtype.UUID
 	ResumeNotBefore     pgtype.Timestamptz
+	EgressProxyID       pgtype.UUID
 }
 
 type SandboxSessionCapture struct {

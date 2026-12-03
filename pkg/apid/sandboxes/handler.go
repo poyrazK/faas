@@ -127,6 +127,12 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+	// EgressProxies is FAAS_SANDBOX_EGRESS_PROXIES: customer egress
+	// proxies (ADR-20261202083459 §1), on once vmmd, schedd and agentd
+	// carry them. SealEgressProxy seals a proxy URL to the fleet recipient
+	// under namespace; nil refuses registering one.
+	EgressProxies   bool
+	SealEgressProxy func(namespace string, plain []byte) ([]byte, error)
 
 	// implicitResumes throttles implicit resume requests per session.
 	implicitResumes resumeThrottle

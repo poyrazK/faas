@@ -425,10 +425,10 @@ const SandboxBrowserCDPPort = 9222
 // view on (ADR-20261128180713 §1).
 const SandboxBrowserLivePort = 9223
 
-// Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3), as
-// gregale-browser act takes them.
+// Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
+// ADR-20261202083459 §4), as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
-	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close"}
+	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -459,6 +459,48 @@ type SandboxNetwork struct {
 	// policy, never widening it.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	// EgressProxy names one of the account's egress proxies a web-mode
+	// session leaves through (ADR-20261202083459 §1).
+	EgressProxy string `json:"egress_proxy,omitempty"`
+}
+
+// SandboxEgressProxy is a registered customer egress proxy
+// (ADR-20261202083459 §1). Its URL, with any credentials, is sealed and
+// never returned; Host, Port and Scheme are shown for recognition.
+type SandboxEgressProxy struct {
+	Name          string    `json:"name"`
+	Scheme        string    `json:"scheme"`
+	Host          string    `json:"host"`
+	Port          int       `json:"port"`
+	AUPAcceptedAt time.Time `json:"aup_accepted_at"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// CreateSandboxEgressProxyRequest is POST /v1/sandbox-egress-proxies.
+// AcceptAUP must be true: the account takes responsibility for traffic
+// through its proxy under the AUP addendum.
+type CreateSandboxEgressProxyRequest struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	AcceptAUP bool   `json:"accept_aup"`
+}
+
+// SandboxEgressProxyNamespace binds a proxy's sealed URL to the proxy, so
+// vmmd opens it only for a session that names that proxy.
+func SandboxEgressProxyNamespace(proxyID string) string { return "sandbox_egress_proxy:" + proxyID }
+
+// ValidSandboxEgressProxyName is a proxy name: lowercase letters, digits
+// and dashes, at most 63, starting with a letter or digit.
+func ValidSandboxEgressProxyName(name string) bool {
+	if name == "" || len(name) > 63 || name[0] == '-' {
+		return false
+	}
+	for _, c := range name {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // SandboxEgressPolicy is a web-mode domain policy (ADR-20261117091026 §1):
@@ -931,11 +973,14 @@ type SandboxActionResult struct {
 	Direction string `json:"direction,omitempty"`
 	// Values, WaitFor, WaitMS, Paths and Tab are the fields of
 	// ADR-20261128180713 §3's kinds. Typed text is never shown.
-	Values   []string        `json:"values,omitempty"`
-	WaitFor  string          `json:"wait_for,omitempty"`
-	WaitMS   int64           `json:"wait_ms,omitempty"`
-	Paths    []string        `json:"paths,omitempty"`
-	Tab      int             `json:"tab,omitempty"`
+	Values  []string `json:"values,omitempty"`
+	WaitFor string   `json:"wait_for,omitempty"`
+	WaitMS  int64    `json:"wait_ms,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Tab     int      `json:"tab,omitempty"`
+	// Tool is an mcp action's Playwright MCP tool; its arguments are not
+	// shown, as typed text is not.
+	Tool     string          `json:"tool,omitempty"`
 	State    string          `json:"state"`
 	ExitCode *int            `json:"exit_code,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
@@ -962,6 +1007,11 @@ type SandboxActionRequest struct {
 	Tab        int      `json:"tab,omitempty"`
 	MaxChars   int      `json:"max_chars,omitempty"`
 	Screenshot bool     `json:"screenshot,omitempty"`
+	// Tool and Arguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4): one of SandboxBrowserMCPTools and its JSON
+	// object of arguments.
+	Tool      string          `json:"tool,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds
@@ -1097,6 +1147,7 @@ type SandboxActionSummary struct {
 	URL           string     `json:"url,omitempty"`
 	Ref           int        `json:"ref,omitempty"`
 	Tab           int        `json:"tab,omitempty"`
+	Tool          string     `json:"tool,omitempty"`
 	State         string     `json:"state"`
 	ExitCode      *int       `json:"exit_code,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
@@ -1126,6 +1177,12 @@ const (
 	CodeBrowserProfileNotFound    = "browser_profile_not_found"
 	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
 	CodeBrowserRecordingNotFound  = "browser_recording_not_found"
+	// CodeSandboxEgressProxyNotFound: no proxy of that name.
+	// CodeSandboxEgressProxyExists: a proxy of that name is registered.
+	// CodeSandboxEgressProxyInUse: a session not yet ended uses the proxy.
+	CodeSandboxEgressProxyNotFound = "sandbox_egress_proxy_not_found"
+	CodeSandboxEgressProxyExists   = "sandbox_egress_proxy_exists"
+	CodeSandboxEgressProxyInUse    = "sandbox_egress_proxy_in_use"
 )
 
 // SandboxTaskResult is GET /v1/sandboxes/{id}/task (ADR-20261116182615 §3):

@@ -2,14 +2,17 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
+	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -71,6 +74,17 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",
+		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
+		// vmmd, schedd and agentd carry them and the agent egress gateway
+		// runs.
+		EgressProxies: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_PROXIES")) == "1",
+		// Sealed to the fleet recipient, which every vmmd opens.
+		SealEgressProxy: func(namespace string, plain []byte) ([]byte, error) {
+			if outboundCredentialRecipient == nil {
+				return nil, errors.New("apid: FAAS_FLEET_AGE_RECIPIENT_PATH unset")
+			}
+			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, agentproxy.UpstreamURLMaxBytes)
+		},
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
