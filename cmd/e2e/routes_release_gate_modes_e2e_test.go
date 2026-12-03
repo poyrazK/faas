@@ -32,7 +32,7 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	h := e2etest.Start(t, pool, e2etest.APID)
 	const slug = "routes-gate-modes"
 	ctx := t.Context()
-	ownerKey := h.SeedAccount(ctx, api.PlanPro, slug)
+	h.SeedAccount(ctx, api.PlanPro, slug)
 	store := state.NewPgStore(pool)
 	owner, err := store.AccountByEmail(ctx, "e2e+pro+"+slug+"@test.example")
 	if err != nil {
@@ -52,8 +52,9 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create staging app: %v", err)
 	}
-	client := api.NewClient(h.APIDURL, ownerKey)
-	staging, err := client.CreateProjectEnvironment(ctx, project.Slug, api.CreateProjectEnvironmentRequest{Slug: "staging"})
+	staging, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{
+		AccountID: owner.ID, ProjectID: project.ID, Slug: "staging",
+	})
 	if err != nil {
 		t.Fatalf("create staging: %v", err)
 	}
@@ -80,19 +81,6 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	}
 	canary := routeHealthCanary{slug: app.Slug, appID: app.ID, stable: stable, candidate: candidate}
 
-	budget := int64(100)
-	zero := int64(0)
-	if _, err := client.SetEnvironmentRouteBudgets(ctx, app.Slug, staging.Slug, api.SetEnvironmentRouteBudgetsRequest{
-		AppID: app.ID, ProjectID: project.ID, EnvironmentID: staging.ID,
-		RequestID: uuid.NewString(), ExpectedRevision: &zero, ExpectedAppRevision: &zero, Enabled: true,
-		Routes: []api.RouteMonitorRoute{
-			{Method: http.MethodGet, Path: "/checkout", Max5xxRateBPS: &budget},
-			{Method: http.MethodGet, Path: "/health", Max5xxRateBPS: &budget},
-			{Method: http.MethodGet, Path: "/sparse", Max5xxRateBPS: &budget},
-		},
-	}); err != nil {
-		t.Fatalf("set staging budgets: %v", err)
-	}
 	admin, err := store.CreateAccount(ctx, "routes-gate-admin@example.test", api.PlanPro)
 	if err != nil {
 		t.Fatal(err)
@@ -107,8 +95,21 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	if _, err := store.CreateOrgAPIKey(ctx, org.ID, admin.ID, hash, "route review", []string{api.ScopeAppsRead, api.ScopeDeployWrite}, nil); err != nil {
 		t.Fatal(err)
 	}
-	client = api.NewClient(h.APIDURL, key)
+	client := api.NewClient(h.APIDURL, key)
 
+	budget := int64(100)
+	zero := int64(0)
+	if _, err := client.SetEnvironmentRouteBudgets(ctx, app.Slug, staging.Slug, api.SetEnvironmentRouteBudgetsRequest{
+		AppID: app.ID, ProjectID: project.ID, EnvironmentID: staging.ID,
+		RequestID: uuid.NewString(), ExpectedRevision: &zero, ExpectedAppRevision: &zero, Enabled: true,
+		Routes: []api.RouteMonitorRoute{
+			{Method: http.MethodGet, Path: "/checkout", Max5xxRateBPS: &budget},
+			{Method: http.MethodGet, Path: "/health", Max5xxRateBPS: &budget},
+			{Method: http.MethodGet, Path: "/sparse", Max5xxRateBPS: &budget},
+		},
+	}); err != nil {
+		t.Fatalf("set staging budgets: %v", err)
+	}
 	duration := api.RouteHealthWindows * time.Minute
 	secondUntil := time.Now().UTC().Truncate(time.Minute).Add(-api.RequestAnalyticsSettleLag - time.Minute)
 	firstFrom := secondUntil.Add(-2 * duration)
