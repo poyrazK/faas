@@ -49,6 +49,7 @@ func TestEnvironmentEnvHistory(t *testing.T) {
 			want: []string{`"version": 2`, `"kind": "changed"`, `"before": "info"`}},
 		{name: "limit too high", args: []string{"environment", "env", "history", "shop", "staging", "--limit", "101"}, wantCode: 1},
 		{name: "limit zero", args: []string{"environment", "env", "history", "shop", "staging", "--limit", "0"}, wantCode: 1},
+		{name: "extra argument", args: []string{"environment", "env", "history", "shop", "staging", "5"}, wantCode: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

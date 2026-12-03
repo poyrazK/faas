@@ -59,6 +59,20 @@ func environmentEnvTarget(positional []string, min int) bool {
 	return true
 }
 
+// environmentEnvExactTarget checks a command that takes only the project and
+// environment, saying which argument was unexpected.
+func environmentEnvExactTarget(positional []string) bool {
+	if !environmentEnvTarget(positional, 2) {
+		return false
+	}
+	if len(positional) > 2 {
+		printCommandValidation(os.Stderr, "gregale environment env: unexpected argument %q\n", positional[2])
+		PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
+		return false
+	}
+	return true
+}
+
 type environmentEnvListing struct {
 	Project        string                               `json:"project"`
 	Environment    string                               `json:"environment"`
@@ -75,7 +89,7 @@ type environmentEnvPlainVariable struct {
 func environmentEnvList(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("environment env list", flag.ContinueOnError)
-	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvTarget(positional, 2) || len(positional) != 2 {
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvExactTarget(positional) {
 		return 1
 	}
 	client, err := authedClient()
@@ -374,8 +388,8 @@ func environmentEnvKeys(pairs []secretsPair, plain bool) []environmentEnvKey {
 func environmentEnvHistory(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("environment env history", flag.ContinueOnError)
-	limit := fs.Int("limit", 20, "most versions to list, newest first (1-100)")
-	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvTarget(positional, 2) || len(positional) != 2 {
+	limit := fs.Int("limit", api.ProjectEnvironmentConfigVersionsListDefault, fmt.Sprintf("most versions to list, newest first (1-%d)", api.ConfigRevisionsListMax))
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvExactTarget(positional) {
 		return 1
 	}
 	if *limit < 1 || *limit > api.ConfigRevisionsListMax {

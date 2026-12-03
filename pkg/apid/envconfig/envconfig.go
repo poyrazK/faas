@@ -74,7 +74,7 @@ func document(raw json.RawMessage) (map[string]json.RawMessage, error) {
 }
 
 // DefaultLimit is how many versions a history lists without ?limit.
-const DefaultLimit = 20
+const DefaultLimit = api.ProjectEnvironmentConfigVersionsListDefault
 
 // Limit parses ?limit: empty is DefaultLimit, otherwise 1 to
 // api.ConfigRevisionsListMax.

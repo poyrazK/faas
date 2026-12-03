@@ -168,7 +168,22 @@ func validateCloneSharedSecretsProof(captured *projectCloneSharedSecrets, target
 	if captured == nil {
 		return nil
 	}
-	if cloneSharedSecretsHash(captured) != cloneSharedSecretsHash(&target) {
+	// Materialization skips a captured group deleted since capture, or one
+	// that would give the stage a key another linked group already gives
+	// (ADR-20261130214124 amendment 1), so the stage holds a subset of the
+	// captured links. A link that was not captured still fails the proof.
+	expected := *captured
+	capturedGroups := make(map[string]bool, len(captured.GroupLinks))
+	for _, id := range captured.GroupLinks {
+		capturedGroups[canonicalMemUUID(id)] = true
+	}
+	for _, id := range target.GroupLinks {
+		if !capturedGroups[canonicalMemUUID(id)] {
+			return ErrConflict
+		}
+	}
+	expected.GroupLinks = target.GroupLinks
+	if cloneSharedSecretsHash(&expected) != cloneSharedSecretsHash(&target) {
 		return ErrConflict
 	}
 	return nil
