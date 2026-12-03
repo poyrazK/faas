@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/sandboxchallengenotify"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -17,6 +18,38 @@ type fakeChallenges struct {
 	due      []agentstore.BrowserChallenge
 	finished map[string]string
 	retried  []string
+	// bound is each account's CAPTCHA alert channel IDs; marked the
+	// challenges sent to them.
+	bound  map[string][]string
+	marked []string
+}
+
+func (f *fakeChallenges) MarkSandboxBrowserChallengeChannelsNotified(_ context.Context, id string) error {
+	f.marked = append(f.marked, id)
+	return nil
+}
+
+func (f *fakeChallenges) SandboxBrowserChallengeChannelIDs(_ context.Context, accountID string) ([]string, error) {
+	return f.bound[accountID], nil
+}
+
+type fakeChannels struct {
+	all  map[string][]state.NotificationChannel
+	sent []alertchannels.Message
+	to   [][]string
+}
+
+func (f *fakeChannels) ListNotificationChannels(_ context.Context, accountID string) ([]state.NotificationChannel, error) {
+	return f.all[accountID], nil
+}
+
+func (f *fakeChannels) SendToChannels(_ context.Context, chans []state.NotificationChannel, msg alertchannels.Message, _ time.Time) (int, int) {
+	names := make([]string, 0, len(chans))
+	for _, ch := range chans {
+		names = append(names, ch.Name)
+	}
+	f.sent, f.to = append(f.sent, msg), append(f.to, names)
+	return len(chans), len(chans)
 }
 
 func (f *fakeChallenges) ClaimSandboxBrowserChallenges(context.Context, int, time.Duration) ([]agentstore.BrowserChallenge, error) {
@@ -113,5 +146,44 @@ func TestAFailedEmailIsRetried(t *testing.T) {
 	}
 	if len(challenges.retried) != 1 || len(challenges.finished) != 0 {
 		t.Fatalf("retried %v finished %v", challenges.retried, challenges.finished)
+	}
+}
+
+// adr: 20261202083459 §3 — a challenge also goes to the channels its
+// account bound, once: an email retry does not send it to them again, and
+// an account without a verified email is still told through them.
+func TestChallengesGoToBoundChannelsOnce(t *testing.T) {
+	verified := time.Now()
+	challenges := &fakeChallenges{finished: map[string]string{}, bound: map[string][]string{"acct-1": {"ch-slack"}, "acct-2": {"ch-mail"}},
+		due: []agentstore.BrowserChallenge{
+			{ID: "c-1", AccountID: "acct-1", SandboxID: "sbx-1", Provider: "cloudflare", PageOrigin: "https://shop.example"},
+			{ID: "c-2", AccountID: "acct-2", SandboxID: "sbx-2", Provider: "recaptcha"},
+			{ID: "c-3", AccountID: "acct-1", SandboxID: "sbx-3", Provider: "hcaptcha", ChannelsNotified: true},
+		}}
+	channels := &fakeChannels{all: map[string][]state.NotificationChannel{
+		"acct-1": {{ID: "ch-slack", Name: "ops-slack"}, {ID: "ch-other", Name: "other"}},
+		"acct-2": {{ID: "ch-mail", Name: "oncall"}},
+	}}
+	mail := &fakeMail{}
+	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Mail: mail, ChannelList: channels, Channels: channels,
+		Accounts: fakeAccounts{"acct-1": {ID: "acct-1", Email: "a@example.com", EmailVerifiedAt: &verified}, "acct-2": {ID: "acct-2"}}}
+	if err := n.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(channels.sent) != 2 || strings.Join(channels.to[0], ",") != "ops-slack" || strings.Join(channels.to[1], ",") != "oncall" {
+		t.Fatalf("channel sends %v", channels.to)
+	}
+	msg := channels.sent[0]
+	if !strings.Contains(msg.Summary, "gregale sandbox browser watch sbx-1 --control") || !strings.Contains(msg.Summary, "https://shop.example") ||
+		strings.Contains(strings.ToLower(msg.Summary), "token") || msg.IdempotencyKey != "sandbox-browser-challenge-channel-c-1" {
+		t.Fatalf("channel message %+v", msg)
+	}
+	if strings.Join(challenges.marked, ",") != "c-1,c-2" || len(mail.sent) != 2 {
+		t.Fatalf("marked %v, emails %d", challenges.marked, len(mail.sent))
+	}
+	for id, want := range map[string]string{"c-1": agentstore.BrowserChallengeSent, "c-2": agentstore.BrowserChallengeSent, "c-3": agentstore.BrowserChallengeSent} {
+		if challenges.finished[id] != want {
+			t.Errorf("%s finished %q, want %q", id, challenges.finished[id], want)
+		}
 	}
 }

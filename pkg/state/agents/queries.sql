@@ -1845,7 +1845,29 @@ UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs =
  WHERE c.id IN (SELECT d.id FROM sandbox_browser_challenges d
                  WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
                  ORDER BY d.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
-RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at;
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified;
+
+-- name: MarkSandboxBrowserChallengeChannelsNotified :exec
+-- meterd sent the challenge to its channels; a retried email does not again.
+UPDATE sandbox_browser_challenges SET channels_notified_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid AND channels_notified_at IS NULL;
+
+-- name: SandboxBrowserChallengeChannelIDs :many
+-- The channels an account binds to its CAPTCHA alerts (ADR-20261202083459 §3).
+SELECT channel_id::text AS channel_id FROM sandbox_browser_challenge_channels
+ WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY created_at, channel_id;
+
+-- name: ClearSandboxBrowserChallengeChannels :exec
+DELETE FROM sandbox_browser_challenge_channels WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: AddSandboxBrowserChallengeChannel :exec
+-- apid binds a channel of the account's own; the foreign key refuses a
+-- deleted one.
+INSERT INTO sandbox_browser_challenge_channels (account_id, channel_id)
+SELECT sqlc.arg(account_id)::text::uuid, nc.id FROM notification_channels nc
+ WHERE nc.id=sqlc.arg(channel_id)::text::uuid AND nc.account_id=sqlc.arg(account_id)::text::uuid
+ON CONFLICT DO NOTHING;
 
 -- name: FinishSandboxBrowserChallenge :execrows
 UPDATE sandbox_browser_challenges SET state=sqlc.arg(state)::text, finished_at=now(), lease_until=NULL,
@@ -1878,6 +1900,12 @@ SELECT id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_ac
 -- name: SandboxEgressProxyIDByName :one
 SELECT id::text AS id FROM sandbox_egress_proxies
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: SandboxEgressProxyExists :one
+-- Admission re-reads the proxy under the account's lock, which delete also
+-- takes, so a session never names a proxy deleted after apid resolved it.
+SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies
+  WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid)::boolean AS present;
 
 -- name: DeleteSandboxEgressProxy :execrows
 -- A proxy that a session not yet ended names stays: deleting it would end

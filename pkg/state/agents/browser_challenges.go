@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
@@ -30,6 +31,9 @@ type BrowserChallenge struct {
 	PageOrigin string
 	Attempts   int
 	CreatedAt  time.Time
+	// ChannelsNotified is set once meterd sent the challenge to the
+	// account's bound notification channels.
+	ChannelsNotified bool
 }
 
 // RecordSandboxBrowserChallenge records that a session's action reached a
@@ -54,7 +58,7 @@ func (s *Store) ClaimSandboxBrowserChallenges(ctx context.Context, limit int, le
 	out := make([]BrowserChallenge, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, BrowserChallenge{ID: r.ID, AccountID: r.AccountID, SandboxID: r.SandboxID, Provider: r.Provider,
-			PageOrigin: r.PageOrigin, Attempts: int(r.Attempts), CreatedAt: r.CreatedAt.Time})
+			PageOrigin: r.PageOrigin, Attempts: int(r.Attempts), CreatedAt: r.CreatedAt.Time, ChannelsNotified: r.ChannelsNotified})
 	}
 	return out, nil
 }
@@ -79,6 +83,41 @@ func (s *Store) RetrySandboxBrowserChallenge(ctx context.Context, id, reason str
 		return fmt.Errorf("retry sandbox browser challenge: %w", err)
 	}
 	return nil
+}
+
+// MarkSandboxBrowserChallengeChannelsNotified records that a challenge went
+// to its channels, so a retried email does not send it to them again.
+func (s *Store) MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, id string) error {
+	if err := s.q.MarkSandboxBrowserChallengeChannelsNotified(ctx, s.pool, id); err != nil {
+		return fmt.Errorf("mark sandbox browser challenge channels: %w", err)
+	}
+	return nil
+}
+
+// SandboxBrowserChallengeChannelIDs is the notification channels an account
+// binds to its CAPTCHA alerts (ADR-20261202083459 §3).
+func (s *Store) SandboxBrowserChallengeChannelIDs(ctx context.Context, accountID string) ([]string, error) {
+	ids, err := s.q.SandboxBrowserChallengeChannelIDs(ctx, s.pool, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox browser challenge channels: %w", err)
+	}
+	return ids, nil
+}
+
+// SetSandboxBrowserChallengeChannels replaces the account's bound channels
+// with channelIDs, each one of the account's own; an empty list unbinds all.
+func (s *Store) SetSandboxBrowserChallengeChannels(ctx context.Context, accountID string, channelIDs []string) error {
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		if err := s.q.ClearSandboxBrowserChallengeChannels(ctx, tx, accountID); err != nil {
+			return fmt.Errorf("clear sandbox browser challenge channels: %w", err)
+		}
+		for _, id := range channelIDs {
+			if err := s.q.AddSandboxBrowserChallengeChannel(ctx, tx, sqlc.AddSandboxBrowserChallengeChannelParams{AccountID: accountID, ChannelID: id}); err != nil {
+				return fmt.Errorf("bind sandbox browser challenge channel: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // truncateUTF8 cuts s to at most n bytes on a rune boundary.
