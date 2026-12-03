@@ -425,10 +425,10 @@ const SandboxBrowserCDPPort = 9222
 // view on (ADR-20261128180713 §1).
 const SandboxBrowserLivePort = 9223
 
-// Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3), as
-// gregale-browser act takes them.
+// Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
+// ADR-20261202083459 §4), as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
-	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close"}
+	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -973,11 +973,14 @@ type SandboxActionResult struct {
 	Direction string `json:"direction,omitempty"`
 	// Values, WaitFor, WaitMS, Paths and Tab are the fields of
 	// ADR-20261128180713 §3's kinds. Typed text is never shown.
-	Values   []string        `json:"values,omitempty"`
-	WaitFor  string          `json:"wait_for,omitempty"`
-	WaitMS   int64           `json:"wait_ms,omitempty"`
-	Paths    []string        `json:"paths,omitempty"`
-	Tab      int             `json:"tab,omitempty"`
+	Values  []string `json:"values,omitempty"`
+	WaitFor string   `json:"wait_for,omitempty"`
+	WaitMS  int64    `json:"wait_ms,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Tab     int      `json:"tab,omitempty"`
+	// Tool is an mcp action's Playwright MCP tool; its arguments are not
+	// shown, as typed text is not.
+	Tool     string          `json:"tool,omitempty"`
 	State    string          `json:"state"`
 	ExitCode *int            `json:"exit_code,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
@@ -1004,6 +1007,11 @@ type SandboxActionRequest struct {
 	Tab        int      `json:"tab,omitempty"`
 	MaxChars   int      `json:"max_chars,omitempty"`
 	Screenshot bool     `json:"screenshot,omitempty"`
+	// Tool and Arguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4): one of SandboxBrowserMCPTools and its JSON
+	// object of arguments.
+	Tool      string          `json:"tool,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds
@@ -1139,6 +1147,7 @@ type SandboxActionSummary struct {
 	URL           string     `json:"url,omitempty"`
 	Ref           int        `json:"ref,omitempty"`
 	Tab           int        `json:"tab,omitempty"`
+	Tool          string     `json:"tool,omitempty"`
 	State         string     `json:"state"`
 	ExitCode      *int       `json:"exit_code,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`

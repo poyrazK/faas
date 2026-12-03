@@ -4162,7 +4162,12 @@ type SandboxRunAction struct {
 	Tab     int32    `protobuf:"varint,17,opt,name=tab,proto3" json:"tab,omitempty"`
 	// desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4);
 	// its text is type's, its direction scroll's.
-	Desktop       *SandboxRunDesktopAction `protobuf:"bytes,18,opt,name=desktop,proto3" json:"desktop,omitempty"`
+	Desktop *SandboxRunDesktopAction `protobuf:"bytes,18,opt,name=desktop,proto3" json:"desktop,omitempty"`
+	// mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4): the tool and its arguments as JSON object
+	// text. vmmd validates them.
+	McpTool       string `protobuf:"bytes,19,opt,name=mcp_tool,json=mcpTool,proto3" json:"mcp_tool,omitempty"`
+	McpArguments  string `protobuf:"bytes,20,opt,name=mcp_arguments,json=mcpArguments,proto3" json:"mcp_arguments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4321,6 +4326,20 @@ func (x *SandboxRunAction) GetDesktop() *SandboxRunDesktopAction {
 		return x.Desktop
 	}
 	return nil
+}
+
+func (x *SandboxRunAction) GetMcpTool() string {
+	if x != nil {
+		return x.McpTool
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetMcpArguments() string {
+	if x != nil {
+		return x.McpArguments
+	}
+	return ""
 }
 
 // SandboxRunDesktopAction is a desktop action's fields, as vmmd's
@@ -11970,7 +11989,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tmax_chars\x18\x03 \x01(\x05R\bmaxChars\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\x03R\ttimeoutMs\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\x87\x04\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xc7\x04\n" +
 	"\x10SandboxRunAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -11993,7 +12012,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\await_ms\x18\x0f \x01(\x03R\x06waitMs\x12\x14\n" +
 	"\x05paths\x18\x10 \x03(\tR\x05paths\x12\x10\n" +
 	"\x03tab\x18\x11 \x01(\x05R\x03tab\x12H\n" +
-	"\adesktop\x18\x12 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\"\xb6\x02\n" +
+	"\adesktop\x18\x12 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\x12\x19\n" +
+	"\bmcp_tool\x18\x13 \x01(\tR\amcpTool\x12#\n" +
+	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\"\xb6\x02\n" +
 	"\x17SandboxRunDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +

@@ -3768,6 +3768,12 @@ message RunSandboxAction {
   // vmmd runs gregale-desktop act with the command they make, then a
   // screenshot. Its text is type's, its direction scroll's.
   RunSandboxDesktopAction desktop = 18;
+  // mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+  // (ADR-20261202083459 §4): one of api.SandboxBrowserMCPTools and its
+  // arguments as JSON object text. vmmd checks them with
+  // api.ValidateSandboxBrowserMCPCall and passes the arguments after "--".
+  string mcp_tool = 19;
+  string mcp_arguments = 20;
 }
 
 // RunSandboxDesktopAction is a desktop action's fields.

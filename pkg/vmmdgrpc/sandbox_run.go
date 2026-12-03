@@ -1115,6 +1115,21 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--direction", a.GetDirection())
 	case "back", "snapshot":
+	case api.SandboxBrowserActionMCP:
+		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
+		// arguments are one JSON object after "--", with only the names
+		// the tool's entry allows.
+		if problem := api.ValidateSandboxBrowserMCPCall(a.GetMcpTool(), a.GetMcpArguments(), network); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if a.GetMcpTool() == api.SandboxBrowserMCPScreenshotTool && !a.GetScreenshot() {
+			return nil, 0, 0, api.SandboxBrowserMCPScreenshotTool + " keeps the viewport as the action's screenshot"
+		}
+		args := a.GetMcpArguments()
+		if args == "" {
+			args = "{}"
+		}
+		argv = append(argv, "--tool", a.GetMcpTool(), "--", args)
 	default:
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}

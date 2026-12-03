@@ -1543,6 +1543,11 @@ message SandboxRunAction {
   // desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4);
   // its text is type's, its direction scroll's.
   SandboxRunDesktopAction desktop = 18;
+  // mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+  // (ADR-20261202083459 §4): the tool and its arguments as JSON object
+  // text. vmmd validates them.
+  string mcp_tool = 19;
+  string mcp_arguments = 20;
 }
 
 // SandboxRunDesktopAction is a desktop action's fields, as vmmd's

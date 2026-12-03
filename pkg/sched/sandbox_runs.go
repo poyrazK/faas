@@ -243,6 +243,10 @@ type SandboxAction struct {
 	Tab     int
 	// Desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4).
 	Desktop *SandboxDesktopAction
+	// MCPTool and MCPArguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4).
+	MCPTool      string
+	MCPArguments string
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -1043,7 +1047,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				ActionId: a.ID, Kind: a.Kind, Url: a.URL, Ref: int32(a.Ref), Text: a.Text, Submit: a.Submit, Key: a.Key,
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
-				Desktop: desktopActionToVMMD(a.Desktop)}}}
+				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments}}}
 		}
 	}
 	return nil

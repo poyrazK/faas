@@ -12444,6 +12444,10 @@ var (
 	SandboxBrowserUploadPathsMax  = 10
 	SandboxBrowserValueMaxChars   = 256
 	SandboxBrowserTabsMax         = 10
+	// ADR-20261202083459 §4: a browser action of kind mcp calls one
+	// Playwright MCP tool with at most SandboxBrowserMCPArgumentsMaxBytes of
+	// JSON arguments.
+	SandboxBrowserMCPArgumentsMaxBytes = 8 << 10
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.

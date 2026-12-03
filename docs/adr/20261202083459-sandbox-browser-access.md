@@ -123,6 +123,15 @@ Checks:
 - The connection log records the proxy's answer to CONNECT as `proxy_status`, so a 407 (bad credentials) reads differently from a 403 or 502.
 - Slice 3 ships the HTTP API (`/v1/sandbox-egress-proxies`, `network.egress_proxy`). `egress_proxy` in the SDKs, the CLI and `gregale_browser` follows, as the account egress policy's did.
 
+### Implementation notes, slice 4 (2026-12-03)
+
+- The tools are named `gregale_sandbox_browser_<Playwright suffix>` like the other Gregale MCP tools. `gregale_create_sandbox` gains `browser` and `egress_proxy` so an MCP client can start the session it drives.
+- An `mcp` action carries `tool` and `arguments`. apid stores the arguments as canonical JSON text (keys sorted), so a retry with the same call matches its Idempotency-Key. `api.SandboxBrowserMCPTools` lists, per tool, the argument names that may pass. apid and vmmd check calls against it with `api.ValidateSandboxBrowserMCPCall`, which also applies the URL rules of `navigate` and the `/workspace` rule of `upload`. `filename`, which makes Playwright write files, is never allowed.
+- `browser_take_screenshot` takes no arguments. gregale-browser calls it as a JPEG, writes the image to the action's screenshot path and leaves images out of the action's output. The MCP tool reads the image back from `GET …/actions/{seq}/screenshot`, so no image is stored in an action row.
+- The Playwright MCP session is opened once and its ID is kept in the guest's state directory. No GET stream is opened, so playwright-mcp's heartbeat never closes it between calls. An unknown session (404) opens a new one. `--output-dir` points into the state directory, and act empties it after each call.
+- A challenge is read from the most recently active page target, which is the tab Playwright acts on in practice; its URL becomes the alert's origin.
+- An older guest refuses `act mcp`, and an older vmmd refuses kind `mcp`. Either way the action ends with its refusal, so the tools need no switch beyond the browser actions API's. They show only to connections with writes, since every call records an action.
+
 ## Consequences
 
 - Sites that block Gregale's agent addresses can be reached through the customer's own egress without Gregale running or reselling one. Abuse through a customer proxy is still logged per session, and the AUP addendum puts it on the customer.

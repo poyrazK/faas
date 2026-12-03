@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
+process.env.GREGALE_BROWSER_MCP_PORT = '18931';
+process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
+const { MCP_TOOLS, mcpAct, mcpImage, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
@@ -466,4 +469,96 @@ test('a failed challenge check counts as no challenge', async () => {
   assert.equal(await detectChallenge(async () => { throw new Error('Execution context was destroyed'); }), undefined);
   assert.deepEqual(await detectChallenge(async () => ({ title: 'Just a moment...', frames: [], marks: [] })),
     { kind: 'captcha', provider: 'cloudflare' });
+});
+
+test('act mcp takes a tool from the closed set and one JSON object', () => {
+  const a = actArgs(['mcp', '--tool', 'browser_click', '--max-chars', '20000', '--', '{"target":"e12","element":"Sign in"}']);
+  assert.equal(a.tool, 'browser_click');
+  assert.deepEqual(a.arguments, { target: 'e12', element: 'Sign in' });
+  assert.deepEqual(actArgs(['mcp', '--tool', 'browser_snapshot']).arguments, {});
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_evaluate', '--', '{}']), /--tool must be one of/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_run_code_unsafe', '--', '{}']), /--tool must be one of/);
+  assert.throws(() => actArgs(['mcp', '--', '{}']), /missing its argument/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_click', '--', '[1]']), /missing its argument/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_click', '--', 'not json']), /missing its argument/);
+  assert.ok(MCP_TOOLS.includes('browser_take_screenshot'));
+  assert.deepEqual(mcpServerArgs(9221, 8931, '/run/gregale-browser'), ['--cdp-endpoint', 'http://127.0.0.1:9221', '--host', '127.0.0.1',
+    '--port', '8931', '--image-responses', 'allow', '--output-dir', '/run/gregale-browser/mcp-output']);
+});
+
+test('MCP answers are read as JSON or as server-sent events', () => {
+  assert.deepEqual(mcpMessages('application/json', '{"id":1,"result":{}}'), [{ id: 1, result: {} }]);
+  assert.deepEqual(mcpMessages('text/event-stream', 'event: message\ndata: {"id":2,"result":{"a":1}}\n\n: ping\n\n'),
+    [{ id: 2, result: { a: 1 } }]);
+  assert.deepEqual(mcpMessages('application/json', ''), []);
+});
+
+test('a tool result keeps its text, cut to max chars, and leaves images out', () => {
+  const result = { content: [{ type: 'text', text: 'héllo' }, { type: 'image', data: Buffer.from('jpg').toString('base64'), mimeType: 'image/jpeg' },
+    { type: 'text', text: 'world' }], isError: false };
+  assert.deepEqual(mcpResult('browser_snapshot', result, 4), { tool: 'browser_snapshot', is_error: false, text: 'héll', truncated: true,
+    images_omitted: 1 });
+  assert.deepEqual(mcpResult('browser_click', { content: [{ type: 'text', text: 'x' }], isError: true }, 10),
+    { tool: 'browser_click', is_error: true, text: 'x', truncated: false });
+  assert.equal(mcpImage(result).toString(), 'jpg');
+  assert.equal(mcpImage({ content: [] }), null);
+});
+
+test('act mcp reuses one Playwright MCP session and opens a new one when it is gone', async () => {
+  const sessions = new Set();
+  const calls = [];
+  let opened = 0;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body);
+      const sid = req.headers['mcp-session-id'];
+      if (msg.method === 'initialize') {
+        const id = `s${++opened}`;
+        sessions.add(id);
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': id });
+        res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18' } })}\n\n`);
+        return;
+      }
+      if (!sessions.has(sid)) {
+        res.writeHead(404).end('Session not found');
+        return;
+      }
+      if (msg.method === 'notifications/initialized') {
+        res.writeHead(202).end();
+        return;
+      }
+      calls.push({ sid, name: msg.params.name, args: msg.params.arguments });
+      const content = msg.params.name === 'browser_take_screenshot'
+        ? [{ type: 'text', text: 'shot' }, { type: 'image', data: Buffer.from('JPEGDATA').toString('base64'), mimeType: 'image/jpeg' }]
+        : [{ type: 'text', text: `did ${msg.params.name}` }];
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content } }));
+    });
+  });
+  await new Promise((r) => server.listen(18931, '127.0.0.1', r));
+  // The browser's CDP endpoint lists no pages, so no challenge is read.
+  const cdp = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('[]'));
+  await new Promise((r) => cdp.listen(19231, '127.0.0.1', r));
+  try {
+    const deadline = Date.now() + 10_000;
+    const a = await mcpAct(19231, actArgs(['mcp', '--tool', 'browser_navigate', '--', '{"url":"https://example.com/"}']), deadline);
+    assert.deepEqual(a, { tool: 'browser_navigate', is_error: false, text: 'did browser_navigate', truncated: false });
+    await mcpAct(19231, actArgs(['mcp', '--tool', 'browser_snapshot']), deadline);
+    assert.equal(opened, 1);
+    sessions.clear();
+    await mcpAct(19231, actArgs(['mcp', '--tool', 'browser_click', '--', '{"target":"e3"}']), deadline);
+    assert.equal(opened, 2);
+    assert.deepEqual(calls.map((c) => [c.sid, c.name]), [['s1', 'browser_navigate'], ['s1', 'browser_snapshot'], ['s2', 'browser_click']]);
+    const shotPath = join(process.env.GREGALE_BROWSER_STATE, 'shot.jpg');
+    const shot = await mcpAct(19231, { ...actArgs(['mcp', '--tool', 'browser_take_screenshot']), screenshot: shotPath }, deadline);
+    assert.deepEqual(calls.at(-1).args, { type: 'jpeg' });
+    assert.equal(shot.screenshot_bytes, 8);
+    assert.equal(shot.images_omitted, undefined);
+    assert.equal(readFileSync(shotPath, 'utf8'), 'JPEGDATA');
+  } finally {
+    server.close();
+    cdp.close();
+  }
 });

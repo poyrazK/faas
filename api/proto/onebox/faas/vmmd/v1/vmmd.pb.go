@@ -15843,7 +15843,13 @@ type RunSandboxAction struct {
 	// desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4):
 	// vmmd runs gregale-desktop act with the command they make, then a
 	// screenshot. Its text is type's, its direction scroll's.
-	Desktop       *RunSandboxDesktopAction `protobuf:"bytes,18,opt,name=desktop,proto3" json:"desktop,omitempty"`
+	Desktop *RunSandboxDesktopAction `protobuf:"bytes,18,opt,name=desktop,proto3" json:"desktop,omitempty"`
+	// mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4): one of api.SandboxBrowserMCPTools and its
+	// arguments as JSON object text. vmmd checks them with
+	// api.ValidateSandboxBrowserMCPCall and passes the arguments after "--".
+	McpTool       string `protobuf:"bytes,19,opt,name=mcp_tool,json=mcpTool,proto3" json:"mcp_tool,omitempty"`
+	McpArguments  string `protobuf:"bytes,20,opt,name=mcp_arguments,json=mcpArguments,proto3" json:"mcp_arguments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16002,6 +16008,20 @@ func (x *RunSandboxAction) GetDesktop() *RunSandboxDesktopAction {
 		return x.Desktop
 	}
 	return nil
+}
+
+func (x *RunSandboxAction) GetMcpTool() string {
+	if x != nil {
+		return x.McpTool
+	}
+	return ""
+}
+
+func (x *RunSandboxAction) GetMcpArguments() string {
+	if x != nil {
+		return x.McpArguments
+	}
+	return ""
 }
 
 // RunSandboxDesktopAction is a desktop action's fields.
@@ -27815,7 +27835,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0fbrowser_profile\x18\x1f \x01(\v2-.onebox.faas.vmmd.v1.RunSandboxBrowserProfileR\x0ebrowserProfile\x12F\n" +
 	"\trecording\x18  \x01(\v2(.onebox.faas.vmmd.v1.RunSandboxRecordingR\trecording\x12&\n" +
 	"\x0fegress_proxy_id\x18! \x01(\tR\regressProxyId\x12.\n" +
-	"\x13egress_proxy_sealed\x18\" \x01(\fR\x11egressProxySealed\"\x85\x04\n" +
+	"\x13egress_proxy_sealed\x18\" \x01(\fR\x11egressProxySealed\"\xc5\x04\n" +
 	"\x10RunSandboxAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -27838,7 +27858,9 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\await_ms\x18\x0f \x01(\x03R\x06waitMs\x12\x14\n" +
 	"\x05paths\x18\x10 \x03(\tR\x05paths\x12\x10\n" +
 	"\x03tab\x18\x11 \x01(\x05R\x03tab\x12F\n" +
-	"\adesktop\x18\x12 \x01(\v2,.onebox.faas.vmmd.v1.RunSandboxDesktopActionR\adesktop\"\xb6\x02\n" +
+	"\adesktop\x18\x12 \x01(\v2,.onebox.faas.vmmd.v1.RunSandboxDesktopActionR\adesktop\x12\x19\n" +
+	"\bmcp_tool\x18\x13 \x01(\tR\amcpTool\x12#\n" +
+	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\"\xb6\x02\n" +
 	"\x17RunSandboxDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +
