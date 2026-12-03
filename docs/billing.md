@@ -454,8 +454,7 @@ resources cannot have budgets: its usage is billed to its members.
 
 #### Usage by project and by member
 
-`--by` groups the month's attributed usage instead of listing it per app
-(ADR-20261203075738):
+`--by` groups the month's attributed usage instead of listing it per app:
 
 ```bash
 gregale billing costs --org acme --by project    # every member
