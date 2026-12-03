@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	cacheVerifyUsage         = "usage: gregale edge cache verify [<slug>] --rule ID --receipt UUID [--min-fresh-for DURATION] [--wait DURATION] [--json]"
-	cacheVerifyRetryInterval = 2 * time.Second
+	cacheVerifyUsage          = "usage: gregale edge cache verify [<slug>] --rule ID --receipt UUID [--min-fresh-for DURATION] [--wait DURATION] [--json]"
+	cacheVerifyRetryInterval  = 2 * time.Second
+	cacheVerifyRequestTimeout = 40 * time.Second
 
 	cacheVerifyMismatchExit        = 10
 	cacheVerifyIncompleteExit      = 11
@@ -107,14 +108,13 @@ func cmdCacheVerify(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	setupCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
-
 	report := cacheVerifyReport{
 		Status: cacheVerifyIncomplete, RuleID: strings.ToLower(*rule), ReceiptID: id.String(),
 		MinFreshForSeconds: minFreshForSeconds, Routes: []cacheVerifyRoute{},
 	}
+	setupCtx, cancelSetup := context.WithTimeout(ctx, cacheVerifyRequestTimeout)
 	saved, err := client.GetCacheRefresh(setupCtx, slug, report.RuleID, report.ReceiptID)
+	cancelSetup()
 	if err != nil {
 		return printErr("Could not read cache refresh receipt", err)
 	}
@@ -147,12 +147,13 @@ func cmdCacheVerify(args []string) int {
 		return writeCacheVerifyReport(report)
 	}
 
-	if *wait == 0 {
-		return runCacheVerifyRechecks(setupCtx, client, slug, saved, expectedPaths, report, false)
+	recheckTimeout := *wait
+	if recheckTimeout == 0 {
+		recheckTimeout = cacheVerifyRequestTimeout
 	}
-	recheckCtx, cancelRecheck := context.WithTimeout(ctx, *wait)
+	recheckCtx, cancelRecheck := context.WithTimeout(ctx, recheckTimeout)
 	defer cancelRecheck()
-	return runCacheVerifyRechecks(recheckCtx, client, slug, saved, expectedPaths, report, true)
+	return runCacheVerifyRechecks(recheckCtx, client, slug, saved, expectedPaths, report, *wait > 0)
 }
 
 func runCacheVerifyRechecks(ctx context.Context, client *api.Client, slug string, saved api.CacheRefreshReceipt, expectedPaths map[string]struct{}, report cacheVerifyReport, wait bool) int {

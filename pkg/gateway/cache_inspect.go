@@ -27,7 +27,12 @@ func (h *Handler) InspectResponseCache(ctx context.Context, slug string, input a
 	}).WithContext(ctx)
 	r.Header.Set("X-Forwarded-Proto", "https")
 	normalizeRequestPath(r)
-	*r = *r.WithContext(WithEdgeRuleMatchContext(ctx, NewEdgeRuleMatchContext(r, nil, nil, nil)))
+	r = r.WithContext(WithEdgeRuleMatchContext(ctx, NewEdgeRuleMatchContext(r, nil, nil, nil)))
+	return h.inspectResponseCacheRequest(r, slug, input)
+}
+
+func (h *Handler) inspectResponseCacheRequest(r *http.Request, slug string, input api.CacheInspectControlRequest) api.CacheInspectResult {
+	host := r.Host
 	sink := &cacheRefreshSink{header: make(http.Header)}
 	if h.pinHostTrafficPolicy(sink, r, host) {
 		return cacheInspectionUnavailable("gateway_unavailable")
@@ -48,8 +53,8 @@ func (h *Handler) InspectResponseCache(ctx context.Context, slug string, input a
 	if !cacheInspectionPublicApp(app) {
 		return cacheInspectionUnavailable("request_policy")
 	}
-	ctx = WithEdgeRuleScope(r.Context(), app)
-	*r = *r.WithContext(ctx)
+	ctx := WithEdgeRuleScope(r.Context(), app)
+	r = r.WithContext(ctx)
 	if h.cacheInspectionBlocked(r) {
 		return cacheInspectionUnavailable("request_policy")
 	}

@@ -136,16 +136,21 @@ tests:
       value: 0
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd",instance="local",app="app",rule="rule",outcome="refresh_wake"}'
-    values: '0x15 1x44'
-  - series: 'up{job="gatewayd",instance="local"}'
-    values: '1x60'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="127.0.0.1:9090",app="app",rule="rule",outcome="refresh_wake"}'
+    values: '0x15 1x44 stale'
+  - series: 'up{job="gatewayd-internal",instance="127.0.0.1:9090"}'
+    values: '1x60 stale'
+  - series: 'up{job="gatewayd",instance="127.0.0.1:9092"}'
+    values: '1x70'
   promql_expr_test:
   - expr: 'round(%s)'
     eval_time: 60m
     exp_samples:
     - labels: '{}'
       value: 1
-`, queryAt(60), queryAt(120), queryAt(150), queryAt(180), queryAt(60))
+  - expr: '%s'
+    eval_time: 65m
+    exp_samples: []
+`, queryAt(60), queryAt(120), queryAt(150), queryAt(180), queryAt(60), queryAt(65))
 	testCacheActivityPromQL(t, fixture)
 }
