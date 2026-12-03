@@ -234,6 +234,11 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
+	// Disk writes must throttle, not OOM-kill the VM (sandboxMemoryHighGapMB).
+	// A failure only logs: the session runs with memory.max alone, as before.
+	if err := setSandboxMemoryHigh(inst.Lease); err != nil {
+		m.log.Warn("fcvm: sandbox memory.high not set", "instance", req.Instance, "err", err)
+	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
 		return destroy(err)
 	}
