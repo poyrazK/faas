@@ -3587,9 +3587,21 @@ export class ProjectsService {
     before,
     limit = 50,
   }: {
+    /**
+     * Slug of the personal project whose activation history is requested.
+     */
     slug: string,
+    /**
+     * Environment slug for the personal project's activation list.
+     */
     environment: string,
+    /**
+     * Continue the personal project activation list with its next_before cursor.
+     */
     before?: string,
+    /**
+     * Maximum number of personal project activations in the page.
+     */
     limit?: number,
   }): CancelablePromise<ProjectReleaseActivationPage> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3642,8 +3654,17 @@ export class ProjectsService {
     changeKind,
     changeBefore,
   }: {
+    /**
+     * Slug of the personal project containing the activation under review.
+     */
     slug: string,
+    /**
+     * Environment slug of the personal project activation being compared.
+     */
     environment: string,
+    /**
+     * UUID of the personal project activation to review.
+     */
     activation: string,
     /**
      * Earlier activation UUID in the same project environment, used as the baseline.
@@ -6568,8 +6589,8 @@ export class ProjectsService {
     });
   }
   /**
-   * List committed release activations for a project environment.
-   * @returns ProjectReleaseActivationPage Recorded activations in descending time order.
+   * List committed release activations for an organization project environment.
+   * @returns ProjectReleaseActivationPage Organization project activations in descending order of their recorded time.
    * @throws ApiError
    */
   public static listOrgProjectReleaseActivations({
@@ -6579,10 +6600,25 @@ export class ProjectsService {
     before,
     limit = 50,
   }: {
+    /**
+     * Slug of the organization that owns the activation history.
+     */
     organization: string,
+    /**
+     * Organization project slug whose release activations are listed.
+     */
     slug: string,
+    /**
+     * Environment slug to use when listing the organization's project activations.
+     */
     environment: string,
+    /**
+     * Resume the organization project history at the supplied next_before cursor.
+     */
     before?: string,
+    /**
+     * Maximum number of organization project activations to return.
+     */
     limit?: number,
   }): CancelablePromise<ProjectReleaseActivationPage> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -6613,9 +6649,9 @@ export class ProjectsService {
     });
   }
   /**
-   * Compare the workload membership of a recorded project activation.
-   * With against_activation this compares both post-activation graphs and lists intervening events. Older receipts provide partial membership evidence.
-   * @returns ProjectReleaseActivationDiff Recorded graph changes and availability of the exact workload diffs.
+   * Compare workload membership for a recorded organization project activation.
+   * Supply against_activation to compare the two resulting workload graphs and list events between them. Older receipts may cover only part of the membership.
+   * @returns ProjectReleaseActivationDiff Organization workload graph changes and the availability of comparisons for the exact releases.
    * @throws ApiError
    */
   public static getOrgProjectReleaseActivationDiff({
@@ -6637,60 +6673,72 @@ export class ProjectsService {
     changeKind,
     changeBefore,
   }: {
+    /**
+     * Slug of the organization that owns the project under review.
+     */
     organization: string,
+    /**
+     * Organization project slug for the activation comparison.
+     */
     slug: string,
+    /**
+     * Environment slug containing the organization's activation to compare.
+     */
     environment: string,
+    /**
+     * UUID of the organization project activation to review.
+     */
     activation: string,
     /**
-     * Earlier activation UUID in the same project environment, used as the baseline.
+     * Use this earlier activation UUID within the organization project environment as the comparison baseline.
      */
     againstActivation?: string,
     /**
-     * Cursor from intervening.next_before for the selected activation pair.
+     * Resume the selected organization's activation comparison at intervening.next_before.
      */
     interveningBefore?: string,
     /**
-     * Include observed breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks for changed workloads.
+     * Include breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks observed for changed organization workloads.
      */
     impact?: boolean,
     /**
-     * Review recorded changes at each activation on this page. Requires against_activation. The first page also reviews the target activation.
+     * Review changes at each returned activation. Provide against_activation. The first page includes review of the target activation as well.
      */
     impactTimeline?: boolean,
     /**
-     * Continue flag publications before this version. Requires impact_timeline and cannot be combined with intervening_before.
+     * Page to flag publications before this version. Provide impact_timeline and omit intervening_before.
      */
     flagBefore?: number,
     /**
-     * Continue gateway edits with the cursor from gateway_edits.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     * Resume gateway edit history at gateway_edits.next_before. Use impact_timeline and only this cursor.
      */
     gatewayBefore?: string,
     /**
-     * Continue configuration publications with the version from config_publications.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     * Resume configuration publications at config_publications.next_before. Use impact_timeline and only this cursor.
      */
     configBefore?: number,
     /**
-     * Continue sealed variable changes with the cursor from sealed_variable_changes.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     * Resume sealed variable history at sealed_variable_changes.next_before. Use impact_timeline and only this cursor.
      */
     sealedBefore?: string,
     /**
-     * Include a unified newest-first feed. Requires against_activation or since_activation.
+     * Include the combined feed ordered newest first. Select against_activation or since_activation.
      */
     changeTimeline?: boolean,
     /**
-     * Review project and workload configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
+     * Review project and workload configuration, flag, gateway, and sealed variable changes since the single selected activation. Use with change_timeline.
      */
     sinceActivation?: boolean,
     /**
-     * Keep the cutoff from change_timeline.through when reopening a changes-since-activation window. A continuation cursor carries its cutoff.
+     * Reuse change_timeline.through to reopen the same changes-since-activation window. Continuation cursors keep this cutoff.
      */
     changeThrough?: string,
     /**
-     * Limit the unified timeline to this kind before pagination. Requires change_timeline. The workload_config kind also requires since_activation.
+     * Filter the combined timeline by kind before paging. Provide change_timeline. For workload_config also provide since_activation.
      */
     changeKind?: ProjectReleaseChangeKind,
     /**
-     * Continuation from change_timeline.next_before for the same activation window and filter. Requires change_timeline.
+     * Page through the same organization timeline window and filter using change_timeline.next_before. Provide change_timeline.
      */
     changeBefore?: string,
   }): CancelablePromise<ProjectReleaseActivationDiff> {

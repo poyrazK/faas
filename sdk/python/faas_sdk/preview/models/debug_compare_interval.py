@@ -12,6 +12,8 @@ T = TypeVar("T", bound="DebugCompareInterval")
 
 @_attrs_define
 class DebugCompareInterval:
+    """The start and exclusive end of a telemetry interval."""
+
     start: datetime.datetime
     end: datetime.datetime
     """Exclusive interval end."""

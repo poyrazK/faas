@@ -16,7 +16,10 @@ T = TypeVar("T", bound="ProjectReleaseChangeSource")
 
 @_attrs_define
 class ProjectReleaseChangeSource:
+    """Coverage and the earliest available time for a source of release timeline events."""
+
     kind: ProjectReleaseChangeKind
+    """The source category of an event in the unified project release timeline."""
     coverage: ProjectReleaseImpactEvidence
     """Availability and applicability of the captured evidence for an individual check."""
     available_from: datetime.datetime | Unset = UNSET

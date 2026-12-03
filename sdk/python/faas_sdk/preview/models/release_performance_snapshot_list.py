@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ReleasePerformanceSnapshotList")
 
 @_attrs_define
 class ReleasePerformanceSnapshotList:
+    """Paged saved comparisons or rollout stages and promotions, according to the selected view."""
+
     snapshots: list[ReleasePerformanceSnapshotSummary]
     next_before: UUID | Unset = UNSET
     automatic_capture: ReleasePerformanceCaptureStatus | Unset = UNSET

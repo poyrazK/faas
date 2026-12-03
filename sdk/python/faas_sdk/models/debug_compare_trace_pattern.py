@@ -20,9 +20,13 @@ T = TypeVar("T", bound="DebugCompareTracePattern")
 
 @_attrs_define
 class DebugCompareTracePattern:
+    """A slow-request trace pattern and its observed occurrences on each comparison side."""
+
     kind: DebugCompareTracePatternKind
     baseline: DebugCompareTraceOccurrences
+    """A count of matching traces and an example request identifier when available."""
     target: DebugCompareTraceOccurrences
+    """A count of matching traces and an example request identifier when available."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

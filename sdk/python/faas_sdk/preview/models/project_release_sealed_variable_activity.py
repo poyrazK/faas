@@ -22,6 +22,8 @@ T = TypeVar("T", bound="ProjectReleaseSealedVariableActivity")
 
 @_attrs_define
 class ProjectReleaseSealedVariableActivity:
+    """Recorded additions, rotations, and removals for a sealed key, with its latest operation."""
+
     key: str
     additions: int
     rotations: int

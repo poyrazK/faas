@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseDiffActivationSide } from './ReleaseDiffActivationSide.js';
+/**
+ * An added, removed, or replaced workload release and the availability of its exact diff.
+ */
 export type ProjectReleaseActivationChange = {
   app_id: string;
   app_slug?: string;

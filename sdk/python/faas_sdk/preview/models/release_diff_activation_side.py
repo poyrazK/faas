@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseDiffActivationSide")
 
 @_attrs_define
 class ReleaseDiffActivationSide:
+    """The deployment identifier and revision for one side of a serving event."""
+
     deployment_id: UUID
     revision: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A release marker with its deployment identity, revision, and observed traffic share.
+ */
 export type RouteTrafficRelease = {
   deployment_id: string;
   revision?: number;

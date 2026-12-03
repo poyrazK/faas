@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ProjectReleaseImpactBreakingChange")
 
 @_attrs_define
 class ProjectReleaseImpactBreakingChange:
+    """A potentially incompatible API change for one HTTP method and path."""
+
     kind: str
     method: str | Unset = UNSET
     path: str | Unset = UNSET

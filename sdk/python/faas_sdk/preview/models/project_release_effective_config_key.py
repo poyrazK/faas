@@ -25,6 +25,8 @@ T = TypeVar("T", bound="ProjectReleaseEffectiveConfigKey")
 
 @_attrs_define
 class ProjectReleaseEffectiveConfigKey:
+    """One effective variable key change with its configuration origin on each side."""
+
     key: str
     kind: ProjectReleaseEffectiveConfigKeyKind
     from_origin: ProjectReleaseEffectiveConfigKeyFromOrigin | Unset = UNSET

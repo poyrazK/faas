@@ -27,12 +27,15 @@ T = TypeVar("T", bound="ReleasePerformancePromotionCapture")
 
 @_attrs_define
 class ReleasePerformancePromotionCapture:
+    """Capture progress and saved comparison, when available, for a recorded promotion."""
+
     promotion: ReleasePerformancePromotion
     """A committed change from split canary traffic to a single release at 100%."""
     status: ReleasePerformancePromotionCaptureStatus
     ready_at: datetime.datetime | Unset = UNSET
     snapshot_id: UUID | Unset = UNSET
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
+    """Whether the comparison has enough settled request evidence to report a result."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

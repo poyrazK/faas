@@ -26,7 +26,9 @@ class ReleaseDiffRoutePolicy:
 
     status: ReleaseDiffRoutePolicyStatus
     baseline: ReleaseDiffRoutePolicyEvidence
+    """The time gateway route policy evidence was captured for the deployment."""
     target: ReleaseDiffRoutePolicyEvidence
+    """The time gateway route policy evidence was captured for the deployment."""
     changes: list[ReleaseDiffRoutePolicyChange]
     change_count: int
     """Total changed rules including omitted entries."""

@@ -14,6 +14,8 @@ T = TypeVar("T", bound="DebugCompareTraceOccurrences")
 
 @_attrs_define
 class DebugCompareTraceOccurrences:
+    """A count of matching traces and an example request identifier when available."""
+
     traces: int
     """Usable traces with this kind on the recorded critical path. A trace may match more than one kind."""
     example_request_id: UUID | Unset = UNSET

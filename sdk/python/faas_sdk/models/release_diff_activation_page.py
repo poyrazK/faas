@@ -18,7 +18,10 @@ T = TypeVar("T", bound="ReleaseDiffActivationPage")
 
 @_attrs_define
 class ReleaseDiffActivationPage:
+    """A page of recorded serving events for the deployment being compared."""
+
     target: ReleaseDiffActivationSide
+    """The deployment identifier and revision for one side of a serving event."""
     items: list[ReleaseDiffActivationItem]
     next_after: str | Unset = UNSET
     """Cursor for the next page when more receipts exist."""

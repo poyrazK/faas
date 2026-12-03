@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleasePerformanceCaptureSource } from './ReleasePerformanceCaptureSource.js';
 import type { ReleasePerformanceEvidenceStatus } from './ReleasePerformanceEvidenceStatus.js';
+/**
+ * Identifiers, timestamps, and capture details for one saved performance comparison.
+ */
 export type ReleasePerformanceSnapshotSummary = {
   id: string;
   baseline_deployment_id: string;

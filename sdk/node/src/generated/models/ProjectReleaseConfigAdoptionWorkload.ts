@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectReleaseConfigAdoptionVersion } from './ProjectReleaseConfigAdoptionVersion.js';
+/**
+ * Running instance counts grouped by their observed configuration versions for one deployment.
+ */
 export type ProjectReleaseConfigAdoptionWorkload = {
   app_id: string;
   app_slug: string;

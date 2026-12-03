@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ReleaseDiffRoutePolicyChange")
 
 @_attrs_define
 class ReleaseDiffRoutePolicyChange:
+    """An added, removed, or modified gateway rule with its before and after values."""
+
     rule_id: str
     change: ReleaseDiffRoutePolicyChangeChange
     changed_fields: list[str] | Unset = UNSET

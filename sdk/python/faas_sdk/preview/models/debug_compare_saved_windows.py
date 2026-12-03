@@ -20,7 +20,9 @@ class DebugCompareSavedWindows:
     """Exact effective windows from an earlier comparison. Replaces since and until."""
 
     baseline: DebugCompareInterval
+    """The start and exclusive end of a telemetry interval."""
     target: DebugCompareInterval | Unset = UNSET
+    """The start and exclusive end of a telemetry interval."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

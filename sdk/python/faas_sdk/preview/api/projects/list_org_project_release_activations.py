@@ -100,7 +100,7 @@ def sync_detailed(
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[Problem | ProjectReleaseActivationPage]:
-    """List committed release activations for a project environment.
+    """List committed release activations for an organization project environment.
 
     Args:
         organization (str):
@@ -141,7 +141,7 @@ def sync(
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Problem | ProjectReleaseActivationPage | None:
-    """List committed release activations for a project environment.
+    """List committed release activations for an organization project environment.
 
     Args:
         organization (str):
@@ -177,7 +177,7 @@ async def asyncio_detailed(
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[Problem | ProjectReleaseActivationPage]:
-    """List committed release activations for a project environment.
+    """List committed release activations for an organization project environment.
 
     Args:
         organization (str):
@@ -216,7 +216,7 @@ async def asyncio(
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Problem | ProjectReleaseActivationPage | None:
-    """List committed release activations for a project environment.
+    """List committed release activations for an organization project environment.
 
     Args:
         organization (str):

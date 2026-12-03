@@ -15,6 +15,8 @@ T = TypeVar("T", bound="DebugCompareRolloutStage")
 
 @_attrs_define
 class DebugCompareRolloutStage:
+    """A recorded canary step with its target traffic share and times."""
+
     id: UUID
     step: int
     target_traffic_percent: int

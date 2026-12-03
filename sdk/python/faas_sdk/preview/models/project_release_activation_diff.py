@@ -31,6 +31,8 @@ T = TypeVar("T", bound="ProjectReleaseActivationDiff")
 
 @_attrs_define
 class ProjectReleaseActivationDiff:
+    """The workload and evidence changes associated with a recorded project release activation."""
+
     project: str
     environment: str
     activation: ProjectReleaseActivation
@@ -41,6 +43,7 @@ class ProjectReleaseActivationDiff:
     against_activation: ProjectReleaseActivation | Unset = UNSET
     """A committed switch of the project release graph."""
     intervening: ProjectReleaseActivationPage | Unset = UNSET
+    """A newest-first page of committed release activations for an environment."""
     restored_workloads: list[ProjectReleaseActivationRestoredWorkload] | Unset = UNSET
     """Workloads whose deployment returned to the baseline after a verified intermediate membership change."""
     unchanged_count: int | Unset = UNSET
@@ -54,6 +57,7 @@ class ProjectReleaseActivationDiff:
     feature_flags: ReleaseDiffFeatureFlags | Unset = UNSET
     """Redacted changes to the published flag bundles pinned at first traffic for the selected deployments."""
     environment_config: ProjectReleaseEnvironmentConfigDiff | Unset = UNSET
+    """Published environment configuration versions and the keys changed between them."""
     gateway_policy: ProjectReleaseGatewayPolicyDiff | Unset = UNSET
     """Gateway policy comparison for authorized workloads in the captured activation."""
     sealed_variables: ProjectReleaseSealedVariableSummary | Unset = UNSET

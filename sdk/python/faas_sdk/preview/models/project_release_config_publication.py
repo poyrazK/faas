@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ProjectReleaseConfigPublication")
 
 @_attrs_define
 class ProjectReleaseConfigPublication:
+    """A configuration publication event with its recorded key changes and evidence coverage."""
+
     version: int
     published_at: datetime.datetime
     coverage: ProjectReleaseConfigPublicationCoverage

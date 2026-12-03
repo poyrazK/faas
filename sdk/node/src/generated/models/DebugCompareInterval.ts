@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The start and exclusive end of a telemetry interval.
+ */
 export type DebugCompareInterval = {
   start: string;
   /**

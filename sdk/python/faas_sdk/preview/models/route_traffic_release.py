@@ -19,6 +19,8 @@ T = TypeVar("T", bound="RouteTrafficRelease")
 
 @_attrs_define
 class RouteTrafficRelease:
+    """A release marker with its deployment identity, revision, and observed traffic share."""
+
     deployment_id: UUID
     status: str
     marker_at: datetime.datetime

@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ProjectReleaseGatewayPolicyWorkload")
 
 @_attrs_define
 class ProjectReleaseGatewayPolicyWorkload:
+    """Gateway policy versions and observed rule changes for one application workload."""
+
     app_id: UUID
     app_slug: str
     diff: ReleaseDiffRoutePolicy

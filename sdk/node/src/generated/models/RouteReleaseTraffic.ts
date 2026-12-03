@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { RouteReleaseComparison } from './RouteReleaseComparison.js';
 import type { RouteTrafficRelease } from './RouteTrafficRelease.js';
+/**
+ * Release markers and any requested deployment comparison for one route and scope.
+ */
 export type RouteReleaseTraffic = {
   app_id: string;
   scope: string;

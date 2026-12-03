@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseDiffRoutePolicy } from './ReleaseDiffRoutePolicy.js';
+/**
+ * Gateway policy versions and observed rule changes for one application workload.
+ */
 export type ProjectReleaseGatewayPolicyWorkload = {
   app_id: string;
   app_slug: string;

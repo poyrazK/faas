@@ -26,7 +26,9 @@ class ReleaseDiffFeatureFlags:
 
     status: ReleaseDiffFeatureFlagsStatus
     baseline: ReleaseDiffFeatureFlagEvidence
+    """The flag configuration version and capture time recorded for a release."""
     target: ReleaseDiffFeatureFlagEvidence
+    """The flag configuration version and capture time recorded for a release."""
     changes: list[ReleaseDiffFeatureFlagChange]
     change_count: int
     environment_settings_changed: bool | Unset = UNSET

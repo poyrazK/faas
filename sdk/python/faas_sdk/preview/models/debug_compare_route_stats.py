@@ -29,7 +29,7 @@ class DebugCompareRouteStats:
     mirror_p99_ms: int | None | Unset = UNSET
     mirror_count: int | None | Unset = UNSET
     mirror_server_errors: int | Unset = UNSET
-    """Represented 5xx responses. Omitted when this side has no error evidence."""
+    """Represented 5xx responses on the mirror deployment. Omitted when the mirror has no error evidence."""
     mirror_slow_requests: int | Unset = UNSET
     """Represented mirror requests meeting the recorded latency cutoff. Omitted when this side has no samples."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

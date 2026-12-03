@@ -26,6 +26,7 @@ class ProjectReleaseConfigAdoption:
     """Plain configuration versions observed on currently running instances of the selected target graph."""
 
     status: ProjectReleaseConfigAdoptionStatus
+    """The evidence status for adoption of the selected project configuration version."""
     workloads: list[ProjectReleaseConfigAdoptionWorkload]
     observed_at: datetime.datetime | Unset = UNSET
     latest_version: int | Unset = UNSET

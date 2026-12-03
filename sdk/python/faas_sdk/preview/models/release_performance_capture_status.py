@@ -32,6 +32,7 @@ class ReleasePerformanceCaptureStatus:
     snapshot_id: UUID | Unset = UNSET
     """Saved snapshot ID when captured."""
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
+    """Whether the comparison has enough settled request evidence to report a result."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

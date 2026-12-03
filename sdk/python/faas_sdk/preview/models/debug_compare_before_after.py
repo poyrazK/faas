@@ -26,7 +26,9 @@ class DebugCompareBeforeAfter:
 
     source: DebugCompareBeforeAfterSource
     baseline_window: DebugCompareWindow
+    """The effective comparison window and any retention or settlement adjustments."""
     target_window: DebugCompareWindow
+    """The effective comparison window and any retention or settlement adjustments."""
     cutover_at: datetime.datetime | Unset = UNSET
     """Recorded full traffic handoff or promotion for automatic windows."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

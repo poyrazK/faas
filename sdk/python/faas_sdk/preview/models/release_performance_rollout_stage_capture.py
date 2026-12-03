@@ -27,13 +27,17 @@ T = TypeVar("T", bound="ReleasePerformanceRolloutStageCapture")
 
 @_attrs_define
 class ReleasePerformanceRolloutStageCapture:
+    """Capture progress and saved comparison, when available, for a recorded canary stage."""
+
     stage: DebugCompareRolloutStage
+    """A recorded canary step with its target traffic share and times."""
     baseline_deployment_id: UUID
     status: ReleasePerformanceRolloutStageCaptureStatus
     ready_at: datetime.datetime | Unset = UNSET
     """Earliest capture time for a closed stage."""
     snapshot_id: UUID | Unset = UNSET
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
+    """Whether the comparison has enough settled request evidence to report a result."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

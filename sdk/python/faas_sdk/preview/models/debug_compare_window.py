@@ -14,6 +14,8 @@ T = TypeVar("T", bound="DebugCompareWindow")
 
 @_attrs_define
 class DebugCompareWindow:
+    """The effective comparison window and any retention or settlement adjustments."""
+
     start: datetime.datetime
     end: datetime.datetime
     """Exclusive window end."""

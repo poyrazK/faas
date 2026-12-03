@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ReleasePerformanceSnapshotSummary")
 
 @_attrs_define
 class ReleasePerformanceSnapshotSummary:
+    """Identifiers, timestamps, and capture details for one saved performance comparison."""
+
     id: UUID
     baseline_deployment_id: UUID
     target_deployment_id: UUID
@@ -33,7 +35,9 @@ class ReleasePerformanceSnapshotSummary:
     promotion_id: UUID | Unset = UNSET
     """Recorded promotion ID for an automatic 100% traffic snapshot."""
     capture_source: ReleasePerformanceCaptureSource | Unset = UNSET
+    """How the saved performance comparison was captured."""
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
+    """Whether the comparison has enough settled request evidence to report a result."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

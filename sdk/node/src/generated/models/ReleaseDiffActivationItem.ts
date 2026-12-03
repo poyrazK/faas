@@ -5,6 +5,9 @@
 import type { ReleaseDiffActivationSide } from './ReleaseDiffActivationSide.js';
 import type { ReleaseDiffProjectActivation } from './ReleaseDiffProjectActivation.js';
 import type { ReleaseDiffServingRelease } from './ReleaseDiffServingRelease.js';
+/**
+ * A deployment serving event with its recorded baseline and previous serving release.
+ */
 export type ReleaseDiffActivationItem = {
   activation: ReleaseDiffProjectActivation;
   recorded_at: string;

@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ProjectReleaseEffectiveConfigKey } from './ProjectReleaseEffectiveConfigKey.js';
 import type { ProjectReleaseImpactEvidence } from './ProjectReleaseImpactEvidence.js';
+/**
+ * Effective project and workload configuration changes, including masked and unknown keys.
+ */
 export type ProjectReleaseEffectiveConfigDiff = {
   app_id: string;
   app_slug: string;

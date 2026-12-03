@@ -28,6 +28,8 @@ T = TypeVar("T", bound="ReleasePerformanceSnapshot")
 
 @_attrs_define
 class ReleasePerformanceSnapshot:
+    """An immutable performance comparison with its saved evidence and any retention deadlines."""
+
     id: UUID
     baseline_deployment_id: UUID
     target_deployment_id: UUID
@@ -41,7 +43,9 @@ class ReleasePerformanceSnapshot:
     promotion_id: UUID | Unset = UNSET
     """Recorded promotion ID for an automatic 100% traffic snapshot."""
     capture_source: ReleasePerformanceCaptureSource | Unset = UNSET
+    """How the saved performance comparison was captured."""
     evidence_status: ReleasePerformanceEvidenceStatus | Unset = UNSET
+    """Whether the comparison has enough settled request evidence to report a result."""
     minimum_requests: int | Unset = UNSET
     """Minimum request count per side for a route in an automatic capture."""
     baseline_evidence_expires_at: datetime.datetime | Unset = UNSET

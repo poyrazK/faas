@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ProjectReleaseConfigAdoptionVersion")
 
 @_attrs_define
 class ProjectReleaseConfigAdoptionVersion:
+    """A recorded project configuration version and the number of instances that adopted it."""
+
     version: int
     """Version zero means the implicit empty project configuration."""
     instances: int

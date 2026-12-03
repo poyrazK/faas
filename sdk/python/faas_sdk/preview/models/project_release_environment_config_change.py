@@ -16,6 +16,8 @@ T = TypeVar("T", bound="ProjectReleaseEnvironmentConfigChange")
 
 @_attrs_define
 class ProjectReleaseEnvironmentConfigChange:
+    """A key-level change between two published environment configurations."""
+
     key: str
     """Plain environment variable name."""
     kind: ProjectReleaseEnvironmentConfigChangeKind

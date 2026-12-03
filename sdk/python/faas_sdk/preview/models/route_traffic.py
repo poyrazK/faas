@@ -18,6 +18,8 @@ T = TypeVar("T", bound="RouteTraffic")
 
 @_attrs_define
 class RouteTraffic:
+    """Settled telemetry and delivery coverage for an HTTP method and route in a selected window."""
+
     app_id: str
     method: str
     path: str

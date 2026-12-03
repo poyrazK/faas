@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Recorded additions, rotations, and removals for a sealed key, with its latest operation.
+ */
 export type ProjectReleaseSealedVariableActivity = {
   key: string;
   additions: number;

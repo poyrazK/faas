@@ -24,6 +24,8 @@ T = TypeVar("T", bound="ReleaseDiffActivationItem")
 
 @_attrs_define
 class ReleaseDiffActivationItem:
+    """A deployment serving event with its recorded baseline and previous serving release."""
+
     activation: ReleaseDiffProjectActivation
     """A committed switch of the default project release graph for the target workload."""
     recorded_at: datetime.datetime
@@ -31,6 +33,7 @@ class ReleaseDiffActivationItem:
     reactivation: bool
     """The deployment had served before based on recorded routing evidence."""
     baseline: ReleaseDiffActivationSide | Unset = UNSET
+    """The deployment identifier and revision for one side of a serving event."""
     baseline_retained: bool | Unset = UNSET
     """A partial comparison can be reopened using retained baseline evidence."""
     serving_before: list[ReleaseDiffServingRelease] | Unset = UNSET

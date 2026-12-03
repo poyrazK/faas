@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ProjectReleaseImpactCoverage")
 
 @_attrs_define
 class ProjectReleaseImpactCoverage:
+    """Evidence availability for each impact check on a project workload."""
+
     api_contract: ProjectReleaseImpactEvidence
     """Availability and applicability of the captured evidence for an individual check."""
     runtime_postgres: ProjectReleaseImpactEvidence

@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseDiffFeatureFlagEvidence")
 
 @_attrs_define
 class ReleaseDiffFeatureFlagEvidence:
+    """The flag configuration version and capture time recorded for a release."""
+
     version: int | Unset = UNSET
     """Version pinned at first traffic. Zero records a known empty bundle."""
     captured_at: datetime.datetime | Unset = UNSET

@@ -4749,6 +4749,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * HTTP method for the route whose settled traffic is requested.
+     */
     method: string,
     /**
      * Exact gateway route label without its method prefix.
@@ -4832,25 +4835,28 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * HTTP method of the route to compare across releases.
+     */
     method: string,
     /**
-     * Exact gateway route label without its method prefix.
+     * Exact gateway route label used for the release comparison, without the HTTP method.
      */
     path: string,
     /**
-     * Lookback duration (default 24h) or RFC3339 timestamp.
+     * Start of the shared comparison window as an RFC3339 timestamp or lookback duration. Defaults to 24h.
      */
     since?: string,
     /**
-     * Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+     * Exclusive comparison window end. The service caps it at the settled telemetry boundary.
      */
     until?: string,
     /**
-     * Registered environment slug. Mutually exclusive with scope.
+     * Registered environment slug to compare. Use either environment or scope.
      */
     environment?: string,
     /**
-     * Select the default lane. Mutually exclusive with environment.
+     * Select the default lane for both releases. Provide this or an environment slug.
      */
     scope?: 'default',
     /**
@@ -7786,11 +7792,11 @@ export class AppsService {
      */
     since?: string | null,
     /**
-     * Match only the supplied route label. Requires route.
+     * Export only exact matches for the route label supplied in route.
      */
     exactRoute?: boolean,
     /**
-     * Use the rollout comparison cohort. Excludes cold starts, platform refusals, pinned traffic, and long-lived streams.
+     * Export the rollout comparison cohort, excluding cold starts, platform refusals, pinned traffic, and long-lived streams.
      */
     warmOnly?: boolean,
     /**
@@ -9702,6 +9708,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Deployment UUID whose saved comparisons or rollout stages are requested.
+     */
     deploymentId: string,
     /**
      * next_before from the previous page of this release’s snapshots.
@@ -9782,6 +9791,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * UUID of the saved performance comparison.
+     */
     id: string,
   }): CancelablePromise<ReleasePerformanceSnapshot> {
     return __request(this?.clientConfig ?? OpenAPI, {

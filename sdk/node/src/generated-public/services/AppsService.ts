@@ -2621,6 +2621,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Deployment UUID whose saved comparisons or rollout stages are requested.
+     */
     deploymentId: string,
     /**
      * next_before from the previous page of this release’s snapshots.
@@ -2701,6 +2704,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * UUID of the saved performance comparison.
+     */
     id: string,
   }): CancelablePromise<ReleasePerformanceSnapshot> {
     return __request(this?.clientConfig ?? OpenAPI, {

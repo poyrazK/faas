@@ -165,10 +165,10 @@ def sync_detailed(
     change_kind: ProjectReleaseChangeKind | Unset = UNSET,
     change_before: str | Unset = UNSET,
 ) -> Response[Problem | ProjectReleaseActivationDiff]:
-    """Compare the workload membership of a recorded project activation.
+    """Compare workload membership for a recorded organization project activation.
 
-     With against_activation this compares both post-activation graphs and lists intervening events.
-    Older receipts provide partial membership evidence.
+     Supply against_activation to compare the two resulting workload graphs and list events between them.
+    Older receipts may cover only part of the membership.
 
     Args:
         organization (str):
@@ -186,7 +186,8 @@ def sync_detailed(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:
@@ -245,10 +246,10 @@ def sync(
     change_kind: ProjectReleaseChangeKind | Unset = UNSET,
     change_before: str | Unset = UNSET,
 ) -> Problem | ProjectReleaseActivationDiff | None:
-    """Compare the workload membership of a recorded project activation.
+    """Compare workload membership for a recorded organization project activation.
 
-     With against_activation this compares both post-activation graphs and lists intervening events.
-    Older receipts provide partial membership evidence.
+     Supply against_activation to compare the two resulting workload graphs and list events between them.
+    Older receipts may cover only part of the membership.
 
     Args:
         organization (str):
@@ -266,7 +267,8 @@ def sync(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:
@@ -320,10 +322,10 @@ async def asyncio_detailed(
     change_kind: ProjectReleaseChangeKind | Unset = UNSET,
     change_before: str | Unset = UNSET,
 ) -> Response[Problem | ProjectReleaseActivationDiff]:
-    """Compare the workload membership of a recorded project activation.
+    """Compare workload membership for a recorded organization project activation.
 
-     With against_activation this compares both post-activation graphs and lists intervening events.
-    Older receipts provide partial membership evidence.
+     Supply against_activation to compare the two resulting workload graphs and list events between them.
+    Older receipts may cover only part of the membership.
 
     Args:
         organization (str):
@@ -341,7 +343,8 @@ async def asyncio_detailed(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:
@@ -398,10 +401,10 @@ async def asyncio(
     change_kind: ProjectReleaseChangeKind | Unset = UNSET,
     change_before: str | Unset = UNSET,
 ) -> Problem | ProjectReleaseActivationDiff | None:
-    """Compare the workload membership of a recorded project activation.
+    """Compare workload membership for a recorded organization project activation.
 
-     With against_activation this compares both post-activation graphs and lists intervening events.
-    Older receipts provide partial membership evidence.
+     Supply against_activation to compare the two resulting workload graphs and list events between them.
+    Older receipts may cover only part of the membership.
 
     Args:
         organization (str):
@@ -419,7 +422,8 @@ async def asyncio(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:

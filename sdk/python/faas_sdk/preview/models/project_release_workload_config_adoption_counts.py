@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ProjectReleaseWorkloadConfigAdoptionCounts")
 
 @_attrs_define
 class ProjectReleaseWorkloadConfigAdoptionCounts:
+    """Counts of running instances that match, differ from, or lack evidence for the selected keys."""
+
     app_id: UUID
     app_slug: str
     keys: list[str]

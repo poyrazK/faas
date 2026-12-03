@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseDiffFeatureFlag } from './ReleaseDiffFeatureFlag.js';
 import type { ReleaseDiffFlagRollout } from './ReleaseDiffFlagRollout.js';
+/**
+ * An observed change to one feature flag, including any changed rollout rules.
+ */
 export type ReleaseDiffFeatureFlagChange = {
   key: string;
   change: 'added' | 'removed' | 'changed';

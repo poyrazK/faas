@@ -28,10 +28,12 @@ class ProjectReleaseChangeEvent:
 
     id: str
     kind: ProjectReleaseChangeKind
+    """The source category of an event in the unified project release timeline."""
     recorded_at: datetime.datetime
     activation: ProjectReleaseImpactTimelineTransition | Unset = UNSET
     """Changes from the graph immediately before this activation to the graph after it."""
     config: ProjectReleaseConfigPublication | Unset = UNSET
+    """A configuration publication event with its recorded key changes and evidence coverage."""
     flag: ProjectReleaseFlagPublication | Unset = UNSET
     """Environment flag publication and its redacted comparison with the previous version."""
     gateway: ProjectReleaseGatewayEdit | Unset = UNSET

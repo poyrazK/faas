@@ -11,6 +11,8 @@ T = TypeVar("T", bound="DebugCompareTraceCoverage")
 
 @_attrs_define
 class DebugCompareTraceCoverage:
+    """Sample counts and truncation status for slow-request trace evidence."""
+
     retained_slow_requests: int
     """Represented slow requests in the comparison including grouped telemetry."""
     inspected_requests: int

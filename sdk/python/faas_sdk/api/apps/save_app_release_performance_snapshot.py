@@ -97,7 +97,8 @@ def sync_detailed(
 
     Args:
         slug (str):
-        body (SaveReleasePerformanceSnapshotRequest):
+        body (SaveReleasePerformanceSnapshotRequest): A release comparison and optional trace
+            comparisons, with their snapshot proofs intact.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -132,7 +133,8 @@ def sync(
 
     Args:
         slug (str):
-        body (SaveReleasePerformanceSnapshotRequest):
+        body (SaveReleasePerformanceSnapshotRequest): A release comparison and optional trace
+            comparisons, with their snapshot proofs intact.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -162,7 +164,8 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
-        body (SaveReleasePerformanceSnapshotRequest):
+        body (SaveReleasePerformanceSnapshotRequest): A release comparison and optional trace
+            comparisons, with their snapshot proofs intact.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -195,7 +198,8 @@ async def asyncio(
 
     Args:
         slug (str):
-        body (SaveReleasePerformanceSnapshotRequest):
+        body (SaveReleasePerformanceSnapshotRequest): A release comparison and optional trace
+            comparisons, with their snapshot proofs intact.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

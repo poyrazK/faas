@@ -22,11 +22,15 @@ T = TypeVar("T", bound="ReleaseDiffFeatureFlagChange")
 
 @_attrs_define
 class ReleaseDiffFeatureFlagChange:
+    """An observed change to one feature flag, including any changed rollout rules."""
+
     key: str
     change: ReleaseDiffFeatureFlagChangeChange
     changed_fields: list[str] | Unset = UNSET
     before: ReleaseDiffFeatureFlag | Unset = UNSET
+    """A recorded feature flag type, enabled state, kill switch, and Boolean default."""
     after: ReleaseDiffFeatureFlag | Unset = UNSET
+    """A recorded feature flag type, enabled state, kill switch, and Boolean default."""
     rollouts: list[ReleaseDiffFlagRollout] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

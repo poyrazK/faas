@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A contract difference at a specific operation, response, or schema location.
+ */
 export type ReleaseDiffContractFinding = {
   /**
    * Machine-readable compatibility change or evidence gap.

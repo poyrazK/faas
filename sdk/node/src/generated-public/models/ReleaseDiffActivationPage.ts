@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseDiffActivationItem } from './ReleaseDiffActivationItem.js';
 import type { ReleaseDiffActivationSide } from './ReleaseDiffActivationSide.js';
+/**
+ * A page of recorded serving events for the deployment being compared.
+ */
 export type ReleaseDiffActivationPage = {
   target: ReleaseDiffActivationSide;
   items: Array<ReleaseDiffActivationItem>;

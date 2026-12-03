@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { DebugCompareRolloutStage } from './DebugCompareRolloutStage.js';
 import type { ReleasePerformanceEvidenceStatus } from './ReleasePerformanceEvidenceStatus.js';
+/**
+ * Capture progress and saved comparison, when available, for a recorded canary stage.
+ */
 export type ReleasePerformanceRolloutStageCapture = {
   stage: DebugCompareRolloutStage;
   baseline_deployment_id: string;

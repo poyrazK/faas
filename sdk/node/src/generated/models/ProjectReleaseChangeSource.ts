@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ProjectReleaseChangeKind } from './ProjectReleaseChangeKind.js';
 import type { ProjectReleaseImpactEvidence } from './ProjectReleaseImpactEvidence.js';
+/**
+ * Coverage and the earliest available time for a source of release timeline events.
+ */
 export type ProjectReleaseChangeSource = {
   kind: ProjectReleaseChangeKind;
   coverage: ProjectReleaseImpactEvidence;

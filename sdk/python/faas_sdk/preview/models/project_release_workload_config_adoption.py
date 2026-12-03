@@ -25,6 +25,7 @@ class ProjectReleaseWorkloadConfigAdoption:
     """Current observations for the active graph, using the keys recorded in the pinned review window."""
 
     status: ProjectReleaseConfigAdoptionStatus
+    """The evidence status for adoption of the selected project configuration version."""
     workloads: list[ProjectReleaseWorkloadConfigAdoptionCounts]
     observed_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

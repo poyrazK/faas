@@ -20,6 +20,8 @@ T = TypeVar("T", bound="ProjectReleaseImpactPostgresSwitch")
 
 @_attrs_define
 class ProjectReleaseImpactPostgresSwitch:
+    """A recorded PostgreSQL database change for a binding in runtime or migration scope."""
+
     scope: ProjectReleaseImpactPostgresSwitchScope
     key: str
     from_: ReleaseDiffPostgresRef

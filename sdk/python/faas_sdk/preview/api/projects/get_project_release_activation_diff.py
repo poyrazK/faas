@@ -182,7 +182,8 @@ def sync_detailed(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:
@@ -259,7 +260,8 @@ def sync(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:
@@ -331,7 +333,8 @@ async def asyncio_detailed(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:
@@ -406,7 +409,8 @@ async def asyncio(
         change_timeline (bool | Unset):
         since_activation (bool | Unset):
         change_through (datetime.datetime | Unset):
-        change_kind (ProjectReleaseChangeKind | Unset):
+        change_kind (ProjectReleaseChangeKind | Unset): The source category of an event in the
+            unified project release timeline.
         change_before (str | Unset):
 
     Raises:

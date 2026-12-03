@@ -5,6 +5,9 @@
 import type { ProjectReleaseImpactBreakingChange } from './ProjectReleaseImpactBreakingChange.js';
 import type { ProjectReleaseImpactCoverage } from './ProjectReleaseImpactCoverage.js';
 import type { ProjectReleaseImpactPostgresSwitch } from './ProjectReleaseImpactPostgresSwitch.js';
+/**
+ * Observed API, PostgreSQL, and release task impact for a changed workload.
+ */
 export type ProjectReleaseImpactWorkload = {
   app_id: string;
   coverage: ProjectReleaseImpactCoverage;

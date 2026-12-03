@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { DebugCompareRolloutStage } from './DebugCompareRolloutStage.js';
 import type { DebugCompareWindow } from './DebugCompareWindow.js';
+/**
+ * Stage selection, effective comparison window, and coverage requirements for a canary comparison.
+ */
 export type DebugCompareRolloutStageResult = {
   status: 'available' | 'history_unavailable' | 'stage_unavailable' | 'settling' | 'no_complete_minutes' | 'outside_retention' | 'insufficient_samples';
   /**

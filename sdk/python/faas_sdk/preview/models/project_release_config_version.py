@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ProjectReleaseConfigVersion")
 
 @_attrs_define
 class ProjectReleaseConfigVersion:
+    """The version and publication time of an environment configuration snapshot."""
+
     version: int
     """Version zero is the implicit initial empty configuration."""
     published_at: datetime.datetime | Unset = UNSET

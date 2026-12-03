@@ -19,6 +19,8 @@ T = TypeVar("T", bound="RouteReleaseComparison")
 
 @_attrs_define
 class RouteReleaseComparison:
+    """Baseline and candidate telemetry with the resulting verdict for the selected route."""
+
     baseline_deployment_id: UUID
     candidate_deployment_id: UUID
     baseline: RouteTrafficWindow

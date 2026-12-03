@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Sample counts and truncation status for slow-request trace evidence.
+ */
 export type DebugCompareTraceCoverage = {
   /**
    * Represented slow requests in the comparison including grouped telemetry.

@@ -17,9 +17,11 @@ T = TypeVar("T", bound="ProjectReleaseActivationPage")
 
 @_attrs_define
 class ProjectReleaseActivationPage:
+    """A newest-first page of committed release activations for an environment."""
+
     items: list[ProjectReleaseActivation]
     next_before: str | Unset = UNSET
-    """Opaque cursor for the next older page."""
+    """Cursor for the next page of older project release activations."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

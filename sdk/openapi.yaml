@@ -8025,6 +8025,7 @@ paths:
       x-since: 2026-12
       parameters:
         - name: deployment_id
+          description: Deployment UUID whose saved comparisons or rollout stages are requested.
           in: query
           required: true
           schema: {type: string, format: uuid}
@@ -8080,6 +8081,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Slug'
       - name: id
+        description: UUID of the saved performance comparison.
         in: path
         required: true
         schema: {type: string, format: uuid}
@@ -12222,6 +12224,7 @@ paths:
         description: Opaque next-page cursor returned by the previous page.
         schema: {type: string}
       - name: limit
+        description: Maximum number of deployment serving events to return.
         in: query
         schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     get:
@@ -55573,11 +55576,13 @@ components:
         environment_settings_changed: {type: boolean}
         truncated: {type: boolean}
     ReleaseDiffFeatureFlagEvidence:
+      description: The flag configuration version and capture time recorded for a release.
       type: object
       properties:
         version: {type: integer, format: int64, minimum: 0, description: Version pinned at first traffic. Zero records a known empty bundle.}
         captured_at: {type: string, format: date-time}
     ReleaseDiffFeatureFlagChange:
+      description: An observed change to one feature flag, including any changed rollout rules.
       type: object
       required: [key, change]
       properties:
@@ -55588,6 +55593,7 @@ components:
         after: {$ref: '#/components/schemas/ReleaseDiffFeatureFlag'}
         rollouts: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffFlagRollout'}}
     ReleaseDiffFeatureFlag:
+      description: A recorded feature flag type, enabled state, kill switch, and Boolean default.
       type: object
       required: [type, enabled, killed]
       properties:
@@ -55620,10 +55626,12 @@ components:
         unknown_count: {type: integer, minimum: 0, description: Rules whose settings could only be partially compared.}
         truncated: {type: boolean, description: Only the first 100 rule changes are included.}
     ReleaseDiffRoutePolicyEvidence:
+      description: The time gateway route policy evidence was captured for the deployment.
       type: object
       properties:
         captured_at: {type: string, format: date-time, description: Capture time when a usable deployment snapshot is available.}
     ReleaseDiffRoutePolicyChange:
+      description: An added, removed, or modified gateway rule with its before and after values.
       type: object
       required: [rule_id, change]
       properties:
@@ -55663,6 +55671,7 @@ components:
         unknown_count: {type: integer, minimum: 0}
         truncated: {type: boolean, description: At least one list shows only its first 100 findings. Counts include the findings omitted from these lists.}
     ReleaseDiffContractEvidence:
+      description: The origin and capture time of an API contract used in a release comparison.
       type: object
       required: [source]
       properties:
@@ -55670,6 +55679,7 @@ components:
         document_source: {type: string, enum: [cold_boot, manual_upload]}
         captured_at: {type: string, format: date-time}
     ReleaseDiffContractFinding:
+      description: A contract difference at a specific operation, response, or schema location.
       type: object
       required: [kind]
       properties:
@@ -55727,6 +55737,7 @@ components:
         database_name: {type: string}
         access: {type: string}
     ReleaseDiffActivationPage:
+      description: A page of recorded serving events for the deployment being compared.
       type: object
       required: [target, items]
       properties:
@@ -55734,12 +55745,14 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/ReleaseDiffActivationItem'}}
         next_after: {type: string, description: Cursor for the next page when more receipts exist.}
     ReleaseDiffActivationSide:
+      description: The deployment identifier and revision for one side of a serving event.
       type: object
       required: [deployment_id]
       properties:
         deployment_id: {type: string, format: uuid}
         revision: {type: integer, minimum: 1}
     ReleaseDiffActivationItem:
+      description: A deployment serving event with its recorded baseline and previous serving release.
       type: object
       required: [activation, recorded_at, baseline_status, reactivation]
       properties:
@@ -61938,6 +61951,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DebugCompareRouteStats'}
     SaveReleasePerformanceSnapshotRequest:
+      description: A release comparison and optional trace comparisons, with their snapshot proofs intact.
       type: object
       required: [comparison]
       properties:
@@ -61946,9 +61960,11 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DebugCompareResponse'}
     ReleasePerformanceCaptureSource:
+      description: How the saved performance comparison was captured.
       type: string
       enum: [manual, automatic_handoff, automatic_rollout_stage, automatic_promotion]
     ReleasePerformanceEvidenceStatus:
+      description: Whether the comparison has enough settled request evidence to report a result.
       type: string
       enum: [available, insufficient_evidence, no_complete_minutes]
     ReleasePerformanceCaptureStatus:
@@ -61964,6 +61980,7 @@ components:
         snapshot_id: {type: string, format: uuid, description: Saved snapshot ID when captured.}
         evidence_status: {$ref: '#/components/schemas/ReleasePerformanceEvidenceStatus'}
     ReleasePerformanceRolloutStageCapture:
+      description: Capture progress and saved comparison, when available, for a recorded canary stage.
       type: object
       required: [stage, baseline_deployment_id, status]
       properties:
@@ -61990,6 +62007,7 @@ components:
         rollout_started_at: {type: string, format: date-time}
         baseline_full_started_at: {type: string, format: date-time, description: Start of verified continuous 100% stable traffic before the canary.}
     ReleasePerformancePromotionCapture:
+      description: Capture progress and saved comparison, when available, for a recorded promotion.
       type: object
       required: [promotion, status]
       properties:
@@ -62001,6 +62019,7 @@ components:
         snapshot_id: {type: string, format: uuid}
         evidence_status: {$ref: '#/components/schemas/ReleasePerformanceEvidenceStatus'}
     ReleasePerformanceSnapshotSummary:
+      description: Identifiers, timestamps, and capture details for one saved performance comparison.
       type: object
       required: [id, baseline_deployment_id, target_deployment_id, observed_at, saved_at]
       properties:
@@ -62014,6 +62033,7 @@ components:
         capture_source: {$ref: '#/components/schemas/ReleasePerformanceCaptureSource'}
         evidence_status: {$ref: '#/components/schemas/ReleasePerformanceEvidenceStatus'}
     ReleasePerformanceSnapshot:
+      description: An immutable performance comparison with its saved evidence and any retention deadlines.
       allOf:
         - $ref: '#/components/schemas/ReleasePerformanceSnapshotSummary'
         - type: object
@@ -62027,6 +62047,7 @@ components:
             baseline_evidence_expires_at: {type: string, format: date-time}
             target_evidence_expires_at: {type: string, format: date-time}
     ReleasePerformanceSnapshotList:
+      description: Paged saved comparisons or rollout stages and promotions, according to the selected view.
       type: object
       required: [snapshots]
       properties:
@@ -62058,6 +62079,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DebugCompareTracePattern'}
     DebugCompareTraceCoverage:
+      description: Sample counts and truncation status for slow-request trace evidence.
       type: object
       required: [retained_slow_requests, inspected_requests, usable_traces, sample_truncated]
       properties:
@@ -62066,6 +62088,7 @@ components:
         usable_traces: {type: integer, minimum: 0, description: Distinct matching traces with a complete recorded critical path within the sample.}
         sample_truncated: {type: boolean, description: More individually retained requests qualify than the sample limit.}
     DebugCompareTracePattern:
+      description: A slow-request trace pattern and its observed occurrences on each comparison side.
       type: object
       required: [kind, baseline, target]
       properties:
@@ -62073,6 +62096,7 @@ components:
         baseline: {$ref: '#/components/schemas/DebugCompareTraceOccurrences'}
         target: {$ref: '#/components/schemas/DebugCompareTraceOccurrences'}
     DebugCompareTraceOccurrences:
+      description: A count of matching traces and an example request identifier when available.
       type: object
       required: [traces]
       properties:
@@ -62088,6 +62112,7 @@ components:
         baseline_window: {$ref: '#/components/schemas/DebugCompareWindow'}
         target_window: {$ref: '#/components/schemas/DebugCompareWindow'}
     DebugCompareWindow:
+      description: The effective comparison window and any retention or settlement adjustments.
       type: object
       required: [start, end, retention_clamped]
       properties:
@@ -62096,6 +62121,7 @@ components:
         retention_clamped: {type: boolean, description: Plan retention shortened the start.}
         settling_clamped: {type: boolean, description: The automatic target window ends at the latest settled minute.}
     DebugCompareRolloutStage:
+      description: A recorded canary step with its target traffic share and times.
       type: object
       required: [id, step, target_traffic_percent, started_at]
       properties:
@@ -62105,6 +62131,7 @@ components:
         started_at: {type: string, format: date-time}
         ended_at: {type: string, format: date-time, description: Exclusive end of the recorded traffic split. Omitted while it remains active.}
     DebugCompareRolloutStageResult:
+      description: Stage selection, effective comparison window, and coverage requirements for a canary comparison.
       type: object
       required: [status]
       properties:
@@ -62137,7 +62164,7 @@ components:
         mirror_p95_ms: {type: [integer, 'null']}
         mirror_p99_ms: {type: [integer, 'null']}
         mirror_count: {type: [integer, 'null'], format: int64}
-        mirror_server_errors: {type: integer, format: int64, minimum: 0, description: Represented 5xx responses. Omitted when this side has no error evidence.}
+        mirror_server_errors: {type: integer, format: int64, minimum: 0, description: Represented 5xx responses on the mirror deployment. Omitted when the mirror has no error evidence.}
         mirror_slow_requests: {type: integer, format: int64, minimum: 0, description: Represented mirror requests meeting the recorded latency cutoff. Omitted when this side has no samples.}
     DebugReplayComparison:
       type: object

@@ -22,13 +22,17 @@ T = TypeVar("T", bound="ProjectReleaseActivationChange")
 
 @_attrs_define
 class ProjectReleaseActivationChange:
+    """An added, removed, or replaced workload release and the availability of its exact diff."""
+
     app_id: UUID
     change: ProjectReleaseActivationChangeChange
     diff_available: bool
     """The workload's target still has a deployment diff at this activation ID."""
     app_slug: str | Unset = UNSET
     from_: ReleaseDiffActivationSide | Unset = UNSET
+    """The deployment identifier and revision for one side of a serving event."""
     to: ReleaseDiffActivationSide | Unset = UNSET
+    """The deployment identifier and revision for one side of a serving event."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

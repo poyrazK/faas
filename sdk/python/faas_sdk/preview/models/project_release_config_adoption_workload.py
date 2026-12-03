@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ProjectReleaseConfigAdoptionWorkload")
 
 @_attrs_define
 class ProjectReleaseConfigAdoptionWorkload:
+    """Running instance counts grouped by their observed configuration versions for one deployment."""
+
     app_id: UUID
     app_slug: str
     deployment_id: UUID

@@ -18,8 +18,11 @@ T = TypeVar("T", bound="ProjectReleaseActivationRestoredWorkload")
 
 @_attrs_define
 class ProjectReleaseActivationRestoredWorkload:
+    """A workload and release restored by a project rollback activation."""
+
     app_id: UUID
     release: ReleaseDiffActivationSide
+    """The deployment identifier and revision for one side of a serving event."""
     app_slug: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

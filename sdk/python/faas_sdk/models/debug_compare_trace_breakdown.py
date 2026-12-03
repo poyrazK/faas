@@ -23,7 +23,9 @@ class DebugCompareTraceBreakdown:
     sample_limit: int
     """Max newest individual requests inspected per side."""
     baseline: DebugCompareTraceCoverage
+    """Sample counts and truncation status for slow-request trace evidence."""
     target: DebugCompareTraceCoverage
+    """Sample counts and truncation status for slow-request trace evidence."""
     patterns: list[DebugCompareTracePattern]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

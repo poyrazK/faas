@@ -22,10 +22,14 @@ T = TypeVar("T", bound="ProjectReleaseEnvironmentConfigDiff")
 
 @_attrs_define
 class ProjectReleaseEnvironmentConfigDiff:
+    """Published environment configuration versions and the keys changed between them."""
+
     coverage: ProjectReleaseEnvironmentConfigDiffCoverage
     changes: list[ProjectReleaseEnvironmentConfigChange]
     baseline: ProjectReleaseConfigVersion | Unset = UNSET
+    """The version and publication time of an environment configuration snapshot."""
     target: ProjectReleaseConfigVersion | Unset = UNSET
+    """The version and publication time of an environment configuration snapshot."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

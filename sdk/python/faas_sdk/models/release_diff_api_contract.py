@@ -31,7 +31,9 @@ class ReleaseDiffAPIContract:
     status: ReleaseDiffAPIContractStatus
     request_status: ReleaseDiffAPIContractRequestStatus
     baseline: ReleaseDiffContractEvidence
+    """The origin and capture time of an API contract used in a release comparison."""
     target: ReleaseDiffContractEvidence
+    """The origin and capture time of an API contract used in a release comparison."""
     breaking: list[ReleaseDiffContractFinding]
     additions: list[ReleaseDiffContractFinding]
     unknowns: list[ReleaseDiffContractFinding]

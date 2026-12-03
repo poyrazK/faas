@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectReleaseImpactEvidence } from './ProjectReleaseImpactEvidence.js';
+/**
+ * Evidence availability for each impact check on a project workload.
+ */
 export type ProjectReleaseImpactCoverage = {
   api_contract: ProjectReleaseImpactEvidence;
   runtime_postgres: ProjectReleaseImpactEvidence;

@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ReleaseDiffContractFinding")
 
 @_attrs_define
 class ReleaseDiffContractFinding:
+    """A contract difference at a specific operation, response, or schema location."""
+
     kind: str
     """Machine-readable compatibility change or evidence gap."""
     path: str | Unset = UNSET

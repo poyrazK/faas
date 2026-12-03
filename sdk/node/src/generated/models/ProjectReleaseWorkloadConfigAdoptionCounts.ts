@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Counts of running instances that match, differ from, or lack evidence for the selected keys.
+ */
 export type ProjectReleaseWorkloadConfigAdoptionCounts = {
   app_id: string;
   app_slug: string;

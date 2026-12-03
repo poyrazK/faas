@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseDiffPostgresRef } from './ReleaseDiffPostgresRef.js';
+/**
+ * A recorded PostgreSQL database change for a binding in runtime or migration scope.
+ */
 export type ProjectReleaseImpactPostgresSwitch = {
   scope: 'runtime' | 'migration';
   key: string;

@@ -22,11 +22,15 @@ T = TypeVar("T", bound="DebugCompareRolloutStageResult")
 
 @_attrs_define
 class DebugCompareRolloutStageResult:
+    """Stage selection, effective comparison window, and coverage requirements for a canary comparison."""
+
     status: DebugCompareRolloutStageResultStatus
     stages: list[DebugCompareRolloutStage] | Unset = UNSET
     """Recorded stages in newest-first order, returned for list requests."""
     stage: DebugCompareRolloutStage | Unset = UNSET
+    """A recorded canary step with its target traffic share and times."""
     window: DebugCompareWindow | Unset = UNSET
+    """The effective comparison window and any retention or settlement adjustments."""
     minimum_requests: int | Unset = UNSET
     """Minimum requests per release on a route for a qualified p95 change."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

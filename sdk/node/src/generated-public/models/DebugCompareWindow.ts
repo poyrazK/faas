@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The effective comparison window and any retention or settlement adjustments.
+ */
 export type DebugCompareWindow = {
   start: string;
   /**

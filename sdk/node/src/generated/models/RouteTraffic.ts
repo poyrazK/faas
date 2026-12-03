@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RouteTrafficWindow } from './RouteTrafficWindow.js';
+/**
+ * Settled telemetry and delivery coverage for an HTTP method and route in a selected window.
+ */
 export type RouteTraffic = {
   app_id: string;
   scope?: string;

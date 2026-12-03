@@ -24,8 +24,11 @@ T = TypeVar("T", bound="ProjectReleaseImpactWorkload")
 
 @_attrs_define
 class ProjectReleaseImpactWorkload:
+    """Observed API, PostgreSQL, and release task impact for a changed workload."""
+
     app_id: UUID
     coverage: ProjectReleaseImpactCoverage
+    """Evidence availability for each impact check on a project workload."""
     api_breaking_count: int
     """Total verified breaking changes. The list of examples may be capped."""
     api_breaking: list[ProjectReleaseImpactBreakingChange] | Unset = UNSET

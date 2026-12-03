@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseDiffFeatureFlag")
 
 @_attrs_define
 class ReleaseDiffFeatureFlag:
+    """A recorded feature flag type, enabled state, kill switch, and Boolean default."""
+
     type_: ReleaseDiffFeatureFlagType
     enabled: bool
     killed: bool

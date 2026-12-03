@@ -24,7 +24,7 @@ export type DebugCompareRouteStats = {
   mirror_p99_ms?: number | null;
   mirror_count?: number | null;
   /**
-   * Represented 5xx responses. Omitted when this side has no error evidence.
+   * Represented 5xx responses on the mirror deployment. Omitted when the mirror has no error evidence.
    */
   mirror_server_errors?: number;
   /**

@@ -3523,6 +3523,9 @@ export class DeploymentsService {
      * Opaque next-page cursor returned by the previous page.
      */
     after?: string,
+    /**
+     * Maximum number of deployment serving events to return.
+     */
     limit?: number,
   }): CancelablePromise<ReleaseDiffActivationPage> {
     return __request(this?.clientConfig ?? OpenAPI, {

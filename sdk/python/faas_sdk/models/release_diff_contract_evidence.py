@@ -22,6 +22,8 @@ T = TypeVar("T", bound="ReleaseDiffContractEvidence")
 
 @_attrs_define
 class ReleaseDiffContractEvidence:
+    """The origin and capture time of an API contract used in a release comparison."""
+
     source: ReleaseDiffContractEvidenceSource
     document_source: ReleaseDiffContractEvidenceDocumentSource | Unset = UNSET
     captured_at: datetime.datetime | Unset = UNSET

@@ -13,6 +13,9 @@ import type { ProjectReleaseGatewayPolicyDiff } from './ProjectReleaseGatewayPol
 import type { ProjectReleaseImpactTimeline } from './ProjectReleaseImpactTimeline.js';
 import type { ProjectReleaseSealedVariableSummary } from './ProjectReleaseSealedVariableSummary.js';
 import type { ReleaseDiffFeatureFlags } from './ReleaseDiffFeatureFlags.js';
+/**
+ * The workload and evidence changes associated with a recorded project release activation.
+ */
 export type ProjectReleaseActivationDiff = {
   project: string;
   environment: string;

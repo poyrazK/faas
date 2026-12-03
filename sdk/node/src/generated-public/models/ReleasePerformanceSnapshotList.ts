@@ -6,6 +6,9 @@ import type { ReleasePerformanceCaptureStatus } from './ReleasePerformanceCaptur
 import type { ReleasePerformancePromotionCapture } from './ReleasePerformancePromotionCapture.js';
 import type { ReleasePerformanceRolloutStageCapture } from './ReleasePerformanceRolloutStageCapture.js';
 import type { ReleasePerformanceSnapshotSummary } from './ReleasePerformanceSnapshotSummary.js';
+/**
+ * Paged saved comparisons or rollout stages and promotions, according to the selected view.
+ */
 export type ReleasePerformanceSnapshotList = {
   snapshots: Array<ReleasePerformanceSnapshotSummary>;
   next_before?: string;

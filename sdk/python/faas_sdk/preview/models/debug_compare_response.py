@@ -44,6 +44,7 @@ class DebugCompareResponse:
     before_after: DebugCompareBeforeAfter | Unset = UNSET
     """Two effective UTC windows for the selected release pair."""
     rollout_stage: DebugCompareRolloutStageResult | Unset = UNSET
+    """Stage selection, effective comparison window, and coverage requirements for a canary comparison."""
     trace_breakdown: DebugCompareTraceBreakdown | Unset = UNSET
     """Observed patterns in a recent bounded sample of individually retained slow requests on each release."""
     snapshot_proof: str | Unset = UNSET

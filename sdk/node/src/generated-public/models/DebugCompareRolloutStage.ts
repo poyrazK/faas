@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A recorded canary step with its target traffic share and times.
+ */
 export type DebugCompareRolloutStage = {
   id: string;
   step: number;

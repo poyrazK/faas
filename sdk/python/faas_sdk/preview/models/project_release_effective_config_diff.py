@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ProjectReleaseEffectiveConfigDiff")
 
 @_attrs_define
 class ProjectReleaseEffectiveConfigDiff:
+    """Effective project and workload configuration changes, including masked and unknown keys."""
+
     app_id: UUID
     app_slug: str
     coverage: ProjectReleaseImpactEvidence

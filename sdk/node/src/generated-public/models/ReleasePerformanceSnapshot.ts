@@ -5,6 +5,9 @@
 import type { DebugCompareResponse } from './DebugCompareResponse.js';
 import type { DebugCompareTraceBreakdown } from './DebugCompareTraceBreakdown.js';
 import type { ReleasePerformanceSnapshotSummary } from './ReleasePerformanceSnapshotSummary.js';
+/**
+ * An immutable performance comparison with its saved evidence and any retention deadlines.
+ */
 export type ReleasePerformanceSnapshot = (ReleasePerformanceSnapshotSummary & {
   comparison: DebugCompareResponse;
   trace_breakdowns: Array<DebugCompareTraceBreakdown>;

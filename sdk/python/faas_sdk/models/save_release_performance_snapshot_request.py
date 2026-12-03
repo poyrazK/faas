@@ -13,6 +13,8 @@ T = TypeVar("T", bound="SaveReleasePerformanceSnapshotRequest")
 
 @_attrs_define
 class SaveReleasePerformanceSnapshotRequest:
+    """A release comparison and optional trace comparisons, with their snapshot proofs intact."""
+
     comparison: Any
     """Original comparison JSON, including timestamp strings and snapshot_proof."""
     trace_comparisons: list[Any] | Unset = UNSET

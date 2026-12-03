@@ -29746,6 +29746,7 @@ paths:
       description: Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
       parameters:
         - name: method
+          description: HTTP method for the route whose settled traffic is requested.
           in: query
           required: true
           schema: { type: string }
@@ -29800,29 +29801,30 @@ paths:
       description: Requires environment or scope=default. With two deployment IDs, reads the same settled window for both releases in that environment. Error rate and p95 are omitted when their sample is too small.
       parameters:
         - name: method
+          description: HTTP method of the route to compare across releases.
           in: query
           required: true
           schema: { type: string }
         - name: path
           in: query
           required: true
-          description: Exact gateway route label without its method prefix.
+          description: Exact gateway route label used for the release comparison, without the HTTP method.
           schema: { type: string, maxLength: 256 }
         - name: since
           in: query
-          description: Lookback duration (default 24h) or RFC3339 timestamp.
+          description: Start of the shared comparison window as an RFC3339 timestamp or lookback duration. Defaults to 24h.
           schema: { type: string }
         - name: until
           in: query
-          description: Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+          description: Exclusive comparison window end. The service caps it at the settled telemetry boundary.
           schema: { type: string, format: date-time }
         - name: environment
           in: query
-          description: Registered environment slug. Mutually exclusive with scope.
+          description: Registered environment slug to compare. Use either environment or scope.
           schema: { type: string }
         - name: scope
           in: query
-          description: Select the default lane. Mutually exclusive with environment.
+          description: Select the default lane for both releases. Provide this or an environment slug.
           schema: { type: string, enum: [default] }
         - name: baseline
           in: query
@@ -31796,11 +31798,11 @@ paths:
         - name: exact_route
           in: query
           schema: { type: boolean, default: false }
-          description: Match only the supplied route label. Requires route.
+          description: Export only exact matches for the route label supplied in route.
         - name: warm_only
           in: query
           schema: { type: boolean, default: false }
-          description: Use the rollout comparison cohort. Excludes cold starts, platform refusals, pinned traffic, and long-lived streams.
+          description: Export the rollout comparison cohort, excluding cold starts, platform refusals, pinned traffic, and long-lived streams.
         - name: route
           in: query
           required: false
@@ -32919,6 +32921,7 @@ paths:
       x-since: 2026-12
       parameters:
         - name: deployment_id
+          description: Deployment UUID whose saved comparisons or rollout stages are requested.
           in: query
           required: true
           schema: { type: string, format: uuid }
@@ -32975,6 +32978,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Slug'
       - name: id
+        description: UUID of the saved performance comparison.
         in: path
         required: true
         schema: { type: string, format: uuid }
@@ -41047,6 +41051,7 @@ paths:
         description: Opaque next-page cursor returned by the previous page.
         schema: { type: string }
       - name: limit
+        description: Maximum number of deployment serving events to return.
         in: query
         schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
     get:
@@ -49085,17 +49090,21 @@ paths:
   /v1/projects/{slug}/environments/{environment}/release-sets/activations:
     parameters:
       - name: slug
+        description: Slug of the personal project whose activation history is requested.
         in: path
         required: true
         schema: { type: string }
       - name: environment
+        description: Environment slug for the personal project's activation list.
         in: path
         required: true
         schema: { type: string }
       - name: before
+        description: Continue the personal project activation list with its next_before cursor.
         in: query
         schema: { type: string }
       - name: limit
+        description: Maximum number of personal project activations in the page.
         in: query
         schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
     get:
@@ -49117,14 +49126,17 @@ paths:
   /v1/projects/{slug}/environments/{environment}/release-sets/activations/{activation}:
     parameters:
       - name: slug
+        description: Slug of the personal project containing the activation under review.
         in: path
         required: true
         schema: { type: string }
       - name: environment
+        description: Environment slug of the personal project activation being compared.
         in: path
         required: true
         schema: { type: string }
       - name: activation
+        description: UUID of the personal project activation to review.
         in: path
         required: true
         schema: { type: string, format: uuid }
@@ -78574,30 +78586,35 @@ paths:
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations:
     parameters:
       - name: organization
+        description: Slug of the organization that owns the activation history.
         in: path
         required: true
         schema: { type: string }
       - name: slug
+        description: Organization project slug whose release activations are listed.
         in: path
         required: true
         schema: { type: string }
       - name: environment
+        description: Environment slug to use when listing the organization's project activations.
         in: path
         required: true
         schema: { type: string }
       - name: before
+        description: Resume the organization project history at the supplied next_before cursor.
         in: query
         schema: { type: string }
       - name: limit
+        description: Maximum number of organization project activations to return.
         in: query
         schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
     get:
       tags: [projects]
       operationId: listOrgProjectReleaseActivations
-      summary: List committed release activations for a project environment.
+      summary: List committed release activations for an organization project environment.
       responses:
         '200':
-          description: Recorded activations in descending time order.
+          description: Organization project activations in descending order of their recorded time.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectReleaseActivationPage' }
@@ -78610,81 +78627,85 @@ paths:
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations/{activation}:
     parameters:
       - name: organization
+        description: Slug of the organization that owns the project under review.
         in: path
         required: true
         schema: { type: string }
       - name: slug
+        description: Organization project slug for the activation comparison.
         in: path
         required: true
         schema: { type: string }
       - name: environment
+        description: Environment slug containing the organization's activation to compare.
         in: path
         required: true
         schema: { type: string }
       - name: activation
+        description: UUID of the organization project activation to review.
         in: path
         required: true
         schema: { type: string, format: uuid }
       - name: against_activation
         in: query
-        description: Earlier activation UUID in the same project environment, used as the baseline.
+        description: Use this earlier activation UUID within the organization project environment as the comparison baseline.
         schema: { type: string, format: uuid }
       - name: intervening_before
         in: query
-        description: Cursor from intervening.next_before for the selected activation pair.
+        description: Resume the selected organization's activation comparison at intervening.next_before.
         schema: { type: string }
       - name: impact
         in: query
-        description: Include observed breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks for changed workloads.
+        description: Include breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks observed for changed organization workloads.
         schema: { type: boolean }
       - name: impact_timeline
         in: query
-        description: Review recorded changes at each activation on this page. Requires against_activation. The first page also reviews the target activation.
+        description: Review changes at each returned activation. Provide against_activation. The first page includes review of the target activation as well.
         schema: { type: boolean }
       - name: flag_before
         in: query
-        description: Continue flag publications before this version. Requires impact_timeline and cannot be combined with intervening_before.
+        description: Page to flag publications before this version. Provide impact_timeline and omit intervening_before.
         schema: { type: integer, format: int64, minimum: 1 }
       - name: gateway_before
         in: query
-        description: Continue gateway edits with the cursor from gateway_edits.next_before. Requires impact_timeline and cannot be combined with another cursor.
+        description: Resume gateway edit history at gateway_edits.next_before. Use impact_timeline and only this cursor.
         schema: { type: string }
       - name: config_before
         in: query
-        description: Continue configuration publications with the version from config_publications.next_before. Requires impact_timeline and cannot be combined with another cursor.
+        description: Resume configuration publications at config_publications.next_before. Use impact_timeline and only this cursor.
         schema: { type: integer, format: int64, minimum: 1 }
       - name: sealed_before
         in: query
-        description: Continue sealed variable changes with the cursor from sealed_variable_changes.next_before. Requires impact_timeline and cannot be combined with another cursor.
+        description: Resume sealed variable history at sealed_variable_changes.next_before. Use impact_timeline and only this cursor.
         schema: { type: string }
       - name: change_timeline
         in: query
-        description: Include a unified newest-first feed. Requires against_activation or since_activation.
+        description: Include the combined feed ordered newest first. Select against_activation or since_activation.
         schema: { type: boolean }
       - name: since_activation
         in: query
-        description: Review project and workload configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
+        description: Review project and workload configuration, flag, gateway, and sealed variable changes since the single selected activation. Use with change_timeline.
         schema: { type: boolean }
       - name: change_through
         in: query
-        description: Keep the cutoff from change_timeline.through when reopening a changes-since-activation window. A continuation cursor carries its cutoff.
+        description: Reuse change_timeline.through to reopen the same changes-since-activation window. Continuation cursors keep this cutoff.
         schema: { type: string, format: date-time }
       - name: change_kind
         in: query
-        description: Limit the unified timeline to this kind before pagination. Requires change_timeline. The workload_config kind also requires since_activation.
+        description: Filter the combined timeline by kind before paging. Provide change_timeline. For workload_config also provide since_activation.
         schema: { $ref: '#/components/schemas/ProjectReleaseChangeKind' }
       - name: change_before
         in: query
-        description: Continuation from change_timeline.next_before for the same activation window and filter. Requires change_timeline.
+        description: Page through the same organization timeline window and filter using change_timeline.next_before. Provide change_timeline.
         schema: { type: string }
     get:
       tags: [projects]
       operationId: getOrgProjectReleaseActivationDiff
-      summary: Compare the workload membership of a recorded project activation.
-      description: With against_activation this compares both post-activation graphs and lists intervening events. Older receipts provide partial membership evidence.
+      summary: Compare workload membership for a recorded organization project activation.
+      description: Supply against_activation to compare the two resulting workload graphs and list events between them. Older receipts may cover only part of the membership.
       responses:
         '200':
-          description: Recorded graph changes and availability of the exact workload diffs.
+          description: Organization workload graph changes and the availability of comparisons for the exact releases.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectReleaseActivationDiff' }
@@ -130768,15 +130789,17 @@ components:
         recorded_at: { type: string, format: date-time }
 
     ProjectReleaseActivationPage:
+      description: A newest-first page of committed release activations for an environment.
       type: object
       required: [items]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/ProjectReleaseActivation' }
-        next_before: { type: string, description: Opaque cursor for the next older page. }
+        next_before: { type: string, description: Cursor for the next page of older project release activations. }
 
     ProjectReleaseActivationDiff:
+      description: The workload and evidence changes associated with a recorded project release activation.
       type: object
       required: [project, environment, activation, membership, workloads]
       properties:
@@ -130827,6 +130850,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseGatewayPolicyWorkload' }
 
     ProjectReleaseGatewayPolicyWorkload:
+      description: Gateway policy versions and observed rule changes for one application workload.
       type: object
       required: [app_id, app_slug, diff]
       properties:
@@ -130854,6 +130878,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseImpactWorkload' }
 
     ProjectReleaseImpactWorkload:
+      description: Observed API, PostgreSQL, and release task impact for a changed workload.
       type: object
       required: [app_id, coverage, api_breaking_count]
       properties:
@@ -130880,6 +130905,7 @@ components:
       description: Availability and applicability of the captured evidence for an individual check.
 
     ProjectReleaseImpactCoverage:
+      description: Evidence availability for each impact check on a project workload.
       type: object
       required: [api_contract, runtime_postgres, migration_postgres, release_task]
       properties:
@@ -130889,6 +130915,7 @@ components:
         release_task: { $ref: '#/components/schemas/ProjectReleaseImpactEvidence' }
 
     ProjectReleaseImpactBreakingChange:
+      description: A potentially incompatible API change for one HTTP method and path.
       type: object
       required: [kind]
       properties:
@@ -130897,6 +130924,7 @@ components:
         path: { type: string }
 
     ProjectReleaseImpactPostgresSwitch:
+      description: A recorded PostgreSQL database change for a binding in runtime or migration scope.
       type: object
       required: [scope, key, from, to]
       properties:
@@ -130906,6 +130934,7 @@ components:
         to: { $ref: '#/components/schemas/ReleaseDiffPostgresRef' }
 
     ProjectReleaseChangeKind:
+      description: The source category of an event in the unified project release timeline.
       type: string
       enum: [activation, config, flag, gateway, sealed, workload_config]
 
@@ -130955,6 +130984,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseEffectiveConfigDiff' }
 
     ProjectReleaseEffectiveConfigDiff:
+      description: Effective project and workload configuration changes, including masked and unknown keys.
       type: object
       required: [app_id, app_slug, coverage, changed_count, source_change_count, masked_count, unknown_count, keys]
       properties:
@@ -130971,6 +131001,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseEffectiveConfigKey' }
 
     ProjectReleaseEffectiveConfigKey:
+      description: One effective variable key change with its configuration origin on each side.
       type: object
       required: [key, kind]
       properties:
@@ -130991,6 +131022,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseWorkloadConfigAdoptionCounts' }
 
     ProjectReleaseWorkloadConfigAdoptionCounts:
+      description: Counts of running instances that match, differ from, or lack evidence for the selected keys.
       type: object
       required: [app_id, app_slug, keys, key_count, checked_key_count, running, matching, different, unknown]
       properties:
@@ -131008,6 +131040,7 @@ components:
         unknown: { type: integer, format: int64, minimum: 0, description: Instances lacking sufficient comparable evidence. }
 
     ProjectReleaseConfigAdoptionStatus:
+      description: The evidence status for adoption of the selected project configuration version.
       type: string
       enum: [observed, inactive_release, unavailable]
 
@@ -131028,6 +131061,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseConfigAdoptionDiff' }
 
     ProjectReleaseConfigAdoptionWorkload:
+      description: Running instance counts grouped by their observed configuration versions for one deployment.
       type: object
       required: [app_id, app_slug, deployment_id, running, unknown, versions]
       properties:
@@ -131043,6 +131077,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseConfigAdoptionVersion' }
 
     ProjectReleaseConfigAdoptionVersion:
+      description: A recorded project configuration version and the number of instances that adopted it.
       type: object
       required: [version, instances]
       properties:
@@ -131103,6 +131138,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseEnvironmentConfigChange' }
 
     ProjectReleaseChangeSource:
+      description: Coverage and the earliest available time for a source of release timeline events.
       type: object
       required: [kind, coverage]
       properties:
@@ -131142,6 +131178,7 @@ components:
           description: First page of recorded shared sealed variable changes. Continuations use sealed_before.
 
     ProjectReleaseEnvironmentConfigDiff:
+      description: Published environment configuration versions and the keys changed between them.
       type: object
       required: [coverage, changes]
       properties:
@@ -131189,6 +131226,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectReleaseSealedVariableActivity' }
 
     ProjectReleaseSealedVariableActivity:
+      description: Recorded additions, rotations, and removals for a sealed key, with its latest operation.
       type: object
       required: [key, additions, rotations, removals, latest_operation, latest_recorded_at]
       properties:
@@ -131216,6 +131254,7 @@ components:
         recorded_at: { type: string, format: date-time }
 
     ProjectReleaseConfigVersion:
+      description: The version and publication time of an environment configuration snapshot.
       type: object
       required: [version]
       properties:
@@ -131223,6 +131262,7 @@ components:
         published_at: { type: string, format: date-time }
 
     ProjectReleaseEnvironmentConfigChange:
+      description: A key-level change between two published environment configurations.
       type: object
       required: [key, kind]
       properties:
@@ -131245,6 +131285,7 @@ components:
           description: Pass as config_before for the next page with the same selected activation pair.
 
     ProjectReleaseConfigPublication:
+      description: A configuration publication event with its recorded key changes and evidence coverage.
       type: object
       required: [version, published_at, coverage, changes]
       properties:
@@ -131360,6 +131401,7 @@ components:
         impact: { $ref: '#/components/schemas/ProjectReleaseActivationImpact' }
 
     ProjectReleaseActivationRestoredWorkload:
+      description: A workload and release restored by a project rollback activation.
       type: object
       required: [app_id, release]
       properties:
@@ -131368,6 +131410,7 @@ components:
         release: { $ref: '#/components/schemas/ReleaseDiffActivationSide' }
 
     ProjectReleaseActivationChange:
+      description: An added, removed, or replaced workload release and the availability of its exact diff.
       type: object
       required: [app_id, change, diff_available]
       properties:
@@ -139969,11 +140012,13 @@ components:
         environment_settings_changed: { type: boolean }
         truncated: { type: boolean }
     ReleaseDiffFeatureFlagEvidence:
+      description: The flag configuration version and capture time recorded for a release.
       type: object
       properties:
         version: { type: integer, format: int64, minimum: 0, description: Version pinned at first traffic. Zero records a known empty bundle. }
         captured_at: { type: string, format: date-time }
     ReleaseDiffFeatureFlagChange:
+      description: An observed change to one feature flag, including any changed rollout rules.
       type: object
       required: [key, change]
       properties:
@@ -139984,6 +140029,7 @@ components:
         after: { $ref: '#/components/schemas/ReleaseDiffFeatureFlag' }
         rollouts: { type: array, items: { $ref: '#/components/schemas/ReleaseDiffFlagRollout' } }
     ReleaseDiffFeatureFlag:
+      description: A recorded feature flag type, enabled state, kill switch, and Boolean default.
       type: object
       required: [type, enabled, killed]
       properties:
@@ -140016,10 +140062,12 @@ components:
         unknown_count: { type: integer, minimum: 0, description: Rules whose settings could only be partially compared. }
         truncated: { type: boolean, description: Only the first 100 rule changes are included. }
     ReleaseDiffRoutePolicyEvidence:
+      description: The time gateway route policy evidence was captured for the deployment.
       type: object
       properties:
         captured_at: { type: string, format: date-time, description: Capture time when a usable deployment snapshot is available. }
     ReleaseDiffRoutePolicyChange:
+      description: An added, removed, or modified gateway rule with its before and after values.
       type: object
       required: [rule_id, change]
       properties:
@@ -140059,6 +140107,7 @@ components:
         unknown_count: { type: integer, minimum: 0 }
         truncated: { type: boolean, description: At least one list shows only its first 100 findings. Counts include the findings omitted from these lists. }
     ReleaseDiffContractEvidence:
+      description: The origin and capture time of an API contract used in a release comparison.
       type: object
       required: [source]
       properties:
@@ -140066,6 +140115,7 @@ components:
         document_source: { type: string, enum: [cold_boot, manual_upload] }
         captured_at: { type: string, format: date-time }
     ReleaseDiffContractFinding:
+      description: A contract difference at a specific operation, response, or schema location.
       type: object
       required: [kind]
       properties:
@@ -140123,6 +140173,7 @@ components:
         database_name: { type: string }
         access: { type: string }
     ReleaseDiffActivationPage:
+      description: A page of recorded serving events for the deployment being compared.
       type: object
       required: [target, items]
       properties:
@@ -140130,12 +140181,14 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/ReleaseDiffActivationItem' } }
         next_after: { type: string, description: Cursor for the next page when more receipts exist. }
     ReleaseDiffActivationSide:
+      description: The deployment identifier and revision for one side of a serving event.
       type: object
       required: [deployment_id]
       properties:
         deployment_id: { type: string, format: uuid }
         revision: { type: integer, minimum: 1 }
     ReleaseDiffActivationItem:
+      description: A deployment serving event with its recorded baseline and previous serving release.
       type: object
       required: [activation, recorded_at, baseline_status, reactivation]
       properties:
@@ -141743,6 +141796,7 @@ components:
           additionalProperties: true
 
     RouteTraffic:
+      description: Settled telemetry and delivery coverage for an HTTP method and route in a selected window.
       type: object
       required: [app_id, method, path, from, until]
       properties:
@@ -141780,6 +141834,7 @@ components:
         p95_ms: { type: integer, minimum: 0 }
 
     RouteTrafficRelease:
+      description: A release marker with its deployment identity, revision, and observed traffic share.
       type: object
       required: [deployment_id, status, marker_at, marker_kind]
       properties:
@@ -141792,6 +141847,7 @@ components:
         marker_kind: { type: string, enum: [rollout_started, promoted, created] }
 
     RouteReleaseComparison:
+      description: Baseline and candidate telemetry with the resulting verdict for the selected route.
       type: object
       required: [baseline_deployment_id, candidate_deployment_id, baseline, candidate]
       properties:
@@ -141834,6 +141890,7 @@ components:
         delta: { type: number }
 
     RouteReleaseTraffic:
+      description: Release markers and any requested deployment comparison for one route and scope.
       type: object
       required: [app_id, scope, method, path, from, until, minimum_requests, minimum_latency_requests, releases]
       properties:
@@ -154254,6 +154311,7 @@ components:
           items: { $ref: '#/components/schemas/DebugCompareRouteStats' }
 
     SaveReleasePerformanceSnapshotRequest:
+      description: A release comparison and optional trace comparisons, with their snapshot proofs intact.
       type: object
       required: [comparison]
       properties:
@@ -154263,10 +154321,12 @@ components:
           items: { $ref: '#/components/schemas/DebugCompareResponse' }
 
     ReleasePerformanceCaptureSource:
+      description: How the saved performance comparison was captured.
       type: string
       enum: [manual, automatic_handoff, automatic_rollout_stage, automatic_promotion]
 
     ReleasePerformanceEvidenceStatus:
+      description: Whether the comparison has enough settled request evidence to report a result.
       type: string
       enum: [available, insufficient_evidence, no_complete_minutes]
 
@@ -154284,6 +154344,7 @@ components:
         evidence_status: { $ref: '#/components/schemas/ReleasePerformanceEvidenceStatus' }
 
     ReleasePerformanceRolloutStageCapture:
+      description: Capture progress and saved comparison, when available, for a recorded canary stage.
       type: object
       required: [stage, baseline_deployment_id, status]
       properties:
@@ -154312,6 +154373,7 @@ components:
         baseline_full_started_at: { type: string, format: date-time, description: Start of verified continuous 100% stable traffic before the canary. }
 
     ReleasePerformancePromotionCapture:
+      description: Capture progress and saved comparison, when available, for a recorded promotion.
       type: object
       required: [promotion, status]
       properties:
@@ -154324,6 +154386,7 @@ components:
         evidence_status: { $ref: '#/components/schemas/ReleasePerformanceEvidenceStatus' }
 
     ReleasePerformanceSnapshotSummary:
+      description: Identifiers, timestamps, and capture details for one saved performance comparison.
       type: object
       required: [id, baseline_deployment_id, target_deployment_id, observed_at, saved_at]
       properties:
@@ -154338,6 +154401,7 @@ components:
         evidence_status: { $ref: '#/components/schemas/ReleasePerformanceEvidenceStatus' }
 
     ReleasePerformanceSnapshot:
+      description: An immutable performance comparison with its saved evidence and any retention deadlines.
       allOf:
         - $ref: '#/components/schemas/ReleasePerformanceSnapshotSummary'
         - type: object
@@ -154352,6 +154416,7 @@ components:
             target_evidence_expires_at: { type: string, format: date-time }
 
     ReleasePerformanceSnapshotList:
+      description: Paged saved comparisons or rollout stages and promotions, according to the selected view.
       type: object
       required: [snapshots]
       properties:
@@ -154385,6 +154450,7 @@ components:
           items: { $ref: '#/components/schemas/DebugCompareTracePattern' }
 
     DebugCompareTraceCoverage:
+      description: Sample counts and truncation status for slow-request trace evidence.
       type: object
       required: [retained_slow_requests, inspected_requests, usable_traces, sample_truncated]
       properties:
@@ -154394,6 +154460,7 @@ components:
         sample_truncated: { type: boolean, description: More individually retained requests qualify than the sample limit. }
 
     DebugCompareTracePattern:
+      description: A slow-request trace pattern and its observed occurrences on each comparison side.
       type: object
       required: [kind, baseline, target]
       properties:
@@ -154402,6 +154469,7 @@ components:
         target: { $ref: '#/components/schemas/DebugCompareTraceOccurrences' }
 
     DebugCompareTraceOccurrences:
+      description: A count of matching traces and an example request identifier when available.
       type: object
       required: [traces]
       properties:
@@ -154436,6 +154504,7 @@ components:
           $ref: '#/components/schemas/DebugCompareInterval'
 
     DebugCompareInterval:
+      description: The start and exclusive end of a telemetry interval.
       type: object
       required: [start, end]
       properties:
@@ -154443,6 +154512,7 @@ components:
         end: { type: string, format: date-time, description: Exclusive interval end. }
 
     DebugCompareWindow:
+      description: The effective comparison window and any retention or settlement adjustments.
       type: object
       required: [start, end, retention_clamped]
       properties:
@@ -154460,6 +154530,7 @@ components:
         step: { type: integer, minimum: 1, maximum: 2147483647, description: One-based rollout step. }
 
     DebugCompareRolloutStage:
+      description: A recorded canary step with its target traffic share and times.
       type: object
       required: [id, step, target_traffic_percent, started_at]
       properties:
@@ -154470,6 +154541,7 @@ components:
         ended_at: { type: string, format: date-time, description: Exclusive end of the recorded traffic split. Omitted while it remains active. }
 
     DebugCompareRolloutStageResult:
+      description: Stage selection, effective comparison window, and coverage requirements for a canary comparison.
       type: object
       required: [status]
       properties:
@@ -154503,7 +154575,7 @@ components:
         mirror_p95_ms: { type: [integer, 'null'] }
         mirror_p99_ms: { type: [integer, 'null'] }
         mirror_count: { type: [integer, 'null'], format: int64 }
-        mirror_server_errors: { type: integer, format: int64, minimum: 0, description: Represented 5xx responses. Omitted when this side has no error evidence. }
+        mirror_server_errors: { type: integer, format: int64, minimum: 0, description: Represented 5xx responses on the mirror deployment. Omitted when the mirror has no error evidence. }
         mirror_slow_requests: { type: integer, format: int64, minimum: 0, description: Represented mirror requests meeting the recorded latency cutoff. Omitted when this side has no samples. }
 
     DebugReplayResponse:
