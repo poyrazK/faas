@@ -850,6 +850,52 @@ func TestNormalizeFunctionHandlerFrom_MissingHandlerIsTypedProblem(t *testing.T)
 	}
 }
 
+// A Go or binary function's handler source is the build's own /app/server
+// output, not a file the customer writes: a miss there stays a platform
+// deploy_failed, off the customer-caused code (code review of #8397).
+func TestNormalizeFunctionHandlerFrom_MissingGoServerIsNotCustomerCaused(t *testing.T) {
+	staging := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(staging, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := NormalizeFunctionHandlerFrom(staging, "/app/server", "/app/handler")
+	if err == nil {
+		t.Fatal("missing /app/server built without error")
+	}
+	if p := api.AsProblem(err); p != nil {
+		t.Fatalf("err = %v, want an untyped error, not the %s problem", err, p.Code)
+	}
+}
+
+// The legacy NormalizeFunctionHandler path reports a directory at a Node or
+// Python handler path with the same typed problem, and a Go one untyped.
+func TestNormalizeFunctionHandler_DirectoryAtHandlerPath(t *testing.T) {
+	cases := []struct {
+		path      string
+		wantTyped bool
+	}{
+		{path: "/app/node22.js", wantTyped: true},
+		{path: "/app/handler.py", wantTyped: true},
+		{path: "/app/handler", wantTyped: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			staging := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(staging, filepath.FromSlash(tc.path)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			err := NormalizeFunctionHandler(staging, tc.path)
+			if err == nil {
+				t.Fatal("directory at the handler path normalized without error")
+			}
+			p := api.AsProblem(err)
+			if gotTyped := p != nil && p.Code == api.CodeFunctionHandlerNotFound; gotTyped != tc.wantTyped {
+				t.Fatalf("err = %v, typed = %v, want typed = %v", err, gotTyped, tc.wantTyped)
+			}
+		})
+	}
+}
+
 func TestNormalizeFunctionHandlerFrom_PythonWrapsInPlace(t *testing.T) {
 	staging := t.TempDir()
 	appDir := filepath.Join(staging, "app")

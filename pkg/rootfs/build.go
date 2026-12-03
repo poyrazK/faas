@@ -944,6 +944,9 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	target := clean
 	if _, info, err := lstatStaging(staging, target); err == nil {
 		if info.IsDir() {
+			if customerHandlerFile(handlerPath) {
+				return api.ErrFunctionHandlerNotFound(handlerPath)
+			}
 			return fmt.Errorf("rootfs: function handler path %q is a directory", handlerPath)
 		}
 		// Python functions use /app/handler.py as both the public source
@@ -1011,6 +1014,20 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	return nil
 }
 
+// customerHandlerFile reports whether a function handler path names a file
+// the customer writes: a Node (.js, .mjs) or Python (.py) handler, the
+// extensions api.FunctionHandlerFile accepts. A Go or binary function's
+// handler is /app/server, the build's own output, so a miss there is not the
+// customer's and keeps deploy_failed rather than the customer-caused
+// function_handler_not_found.
+func customerHandlerFile(handlerPath string) bool {
+	switch filepath.Ext(handlerPath) {
+	case ".js", ".mjs", ".py":
+		return true
+	}
+	return false
+}
+
 // NormalizeFunctionHandlerFrom makes an already-built handler agree with the
 // runtime runner's manifest path. Unlike NormalizeFunctionHandler, the source
 // and its dependencies have already been applied from an OCI build artifact;
@@ -1031,14 +1048,21 @@ func NormalizeFunctionHandlerFrom(staging, sourcePath, handlerPath string) error
 	_, info, err := lstatStaging(staging, sourceClean)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			// The customer's source decides this, so it carries a stable
-			// code imaged keeps, not a raw rootfs error under deploy_failed.
-			return api.ErrFunctionHandlerNotFound(sourcePath)
+			if customerHandlerFile(sourcePath) {
+				// The customer's source decides this, so it carries a
+				// stable code imaged keeps, not a raw rootfs error under
+				// deploy_failed.
+				return api.ErrFunctionHandlerNotFound(sourcePath)
+			}
+			return fmt.Errorf("rootfs: function handler source %q not found", sourcePath)
 		}
 		return fmt.Errorf("rootfs: stat function handler source %q: %w", sourcePath, err)
 	}
 	if info.IsDir() {
-		return api.ErrFunctionHandlerNotFound(sourcePath)
+		if customerHandlerFile(sourcePath) {
+			return api.ErrFunctionHandlerNotFound(sourcePath)
+		}
+		return fmt.Errorf("rootfs: function handler source %q is a directory", sourcePath)
 	}
 	if sourceClean == targetClean {
 		return normalizeExistingFunctionHandler(staging, targetClean)
