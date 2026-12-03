@@ -14,11 +14,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/productcap"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type appHealthRequestStore struct {
-	state.Store
-	read func(sqlc.ListRequestTelemetryByAppParams) []sqlc.ListRequestTelemetryByAppRow
+	Store state.Store
+	read  func(sqlc.ListRequestTelemetryByAppParams) []sqlc.ListRequestTelemetryByAppRow
 }
 
 func (s appHealthRequestStore) ListRequestTelemetryByApp(_ context.Context, p sqlc.ListRequestTelemetryByAppParams) ([]sqlc.ListRequestTelemetryByAppRow, error) {
@@ -31,7 +32,7 @@ func TestAppHealthRequestEvidenceUsesServingScopeAndDebuggerAccess(t *testing.T)
 	const failureID = "71058018-7620-483c-8883-728ca4e68781"
 	now := time.Now().UTC()
 	calls := 0
-	s := &server{store: appHealthRequestStore{read: func(p sqlc.ListRequestTelemetryByAppParams) []sqlc.ListRequestTelemetryByAppRow {
+	store := appHealthRequestStore{read: func(p sqlc.ListRequestTelemetryByAppParams) []sqlc.ListRequestTelemetryByAppRow {
 		calls++
 		if uuidFromPg(p.AppID) != appID || p.DeploymentID != servingID ||
 			!p.ReceivedAt.Time.Equal(now.Add(-api.AppHealthMetricsWindow)) || !p.ReceivedAt_2.Time.Equal(now) || p.Limit <= 0 {
@@ -42,7 +43,8 @@ func TestAppHealthRequestEvidenceUsesServingScopeAndDebuggerAccess(t *testing.T)
 			{DeploymentID: deployment, Status: 200, ReceivedAt: pgtype.Timestamptz{Time: now.Add(-time.Second), Valid: true}},
 			{ID: stringToPgUUID(failureID), DeploymentID: deployment, Status: 503, ReceivedAt: pgtype.Timestamptz{Time: now.Add(-2 * time.Second), Valid: true}},
 		}
-	}}}
+	}}
+	s := &server{store: statetest.NewStore(store)}
 	app := state.App{ID: appID}
 	acct := state.Account{Plan: api.PlanPro}
 	request := httptest.NewRequest(http.MethodGet, "/v1/apps/shop/health?environment=staging", nil)
