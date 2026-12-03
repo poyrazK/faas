@@ -30,6 +30,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -588,6 +589,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
+	case egressProxyRefused(recvErr):
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -595,6 +598,13 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	default:
 		s.requeue(ctx, claim, recvErr)
 	}
+}
+
+// egressProxyRefused reports a boot that vmmd refused because the node
+// could not use the session's customer egress proxy (ADR-20261202083459 §3).
+func egressProxyRefused(err error) bool {
+	p, ok := grpcerr.FromStatus(err)
+	return ok && p != nil && p.Code == api.CodeSandboxEgressProxyUnavailable
 }
 
 // receive handles schedd's events until the stream ends.
