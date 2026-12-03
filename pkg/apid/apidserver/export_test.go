@@ -411,7 +411,6 @@ var TxtLookupFunc = &txtLookupFunc
 // Package-level funcs
 var LoadSealDomains = loadSealDomains
 var CheckAccountRecipients = checkAccountRecipients
-var CheckRuntimeRecipient = checkRuntimeRecipient
 var SealOutboundCredential = sealOutboundCredential
 var AccountAbuseHoldView = accountAbuseHoldView
 var ActivatedAPIDListener = activatedAPIDListener

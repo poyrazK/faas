@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -601,9 +599,9 @@ func mustGenHostKey(t *testing.T, name string) *agekey.Identity {
 	return id
 }
 
-// Hybrid envelopes open like classic ones, and one value is never sealed to
-// both kinds (ADR-20261203090749). Slice 1 writes no hybrid envelope: the
-// one opened here is encrypted directly, as a slice 2 writer would seal it.
+// Hybrid keys seal and open like classic ones, and one value is never sealed
+// to both kinds (ADR-20261203090749). The slice 2 limits fit a hybrid
+// envelope, so secretbox seals to a hybrid recipient from here on.
 func TestSealHybridAndRefuseMixedKinds(t *testing.T) {
 	classic, err := agekey.GenerateClassicIdentity()
 	if err != nil {
@@ -613,15 +611,9 @@ func TestSealHybridAndRefuseMixedKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Seal(hybrid.Recipient(), Envelope{"K": "v"}); !errors.Is(err, ErrHybridSealing) {
-		t.Fatalf("Seal(hybrid) err = %v, want ErrHybridSealing", err)
-	}
-	if _, err := SealBytes(hybrid.Recipient(), "ns", []byte("x"), 64); !errors.Is(err, ErrHybridSealing) {
-		t.Fatalf("SealBytes(hybrid) err = %v, want ErrHybridSealing", err)
-	}
-	blob, err := encryptPlaintext([]age.Recipient{hybrid.Recipient()}, []byte(`{"K":"v"}`))
+	blob, err := Seal(hybrid.Recipient(), Envelope{"K": "v"})
 	if err != nil {
-		t.Fatalf("encrypt to hybrid: %v", err)
+		t.Fatalf("Seal(hybrid): %v", err)
 	}
 	got, err := OpenMulti([]*agekey.Identity{classic, hybrid}, blob)
 	if err != nil || got["K"] != "v" {
