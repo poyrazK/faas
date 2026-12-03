@@ -1269,18 +1269,19 @@ func renderDebugRequestExplanation(w io.Writer, explanation api.DebugEvidenceExp
 // form silently ignore filters. Only known value-taking flags consume the
 // following argument; unknown flags are left for flag.FlagSet to report.
 func normalizeDebugFlagArgs(args []string, valueFlags map[string]bool) (flagArgs, positional []string) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
 		if arg == "--" {
-			positional = append(positional, args[i+1:]...)
+			positional = append(positional, args...)
 			break
 		}
 		if strings.HasPrefix(arg, "-") && arg != "-" {
 			flagArgs = append(flagArgs, arg)
 			name := strings.TrimLeft(arg, "-")
-			if strings.IndexByte(name, '=') < 0 && valueFlags[name] && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
+			if strings.IndexByte(name, '=') < 0 && valueFlags[name] && len(args) > 0 {
+				flagArgs = append(flagArgs, args[0])
+				args = args[1:]
 			}
 			continue
 		}

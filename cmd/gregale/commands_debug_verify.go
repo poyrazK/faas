@@ -245,7 +245,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		from = filepath.Join(dir.path, name)
 		file, err = dir.openFile(name)
 	} else {
-		file, err = os.Open(from)
+		file, err = openCustomerFile(from)
 	}
 	if err != nil {
 		return printErr("Could not open incident bundle", err)
@@ -348,7 +348,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		return finishDebugVerificationReport(report, dir, output, next, false, input.followUp, afterSave, guard, render)
 	}
 	ctx := signalCtx
-	var progress io.Writer = osStderr
+	progress := osStderr
 	if jsonOutput {
 		progress = io.Discard
 	}

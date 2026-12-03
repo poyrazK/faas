@@ -750,6 +750,7 @@ func TestCmdDebugVerifyReportRejectsInvalidInputs(t *testing.T) {
 		{[]string{"--report", reportPath}, "missing the app scope or baseline"},
 		{[]string{"--report", incidentPath}, "expected a gregale.debug.recovery/v1 verification report"},
 		{[]string{"--report", reportPath, "--wait", "0s"}, "--report cannot be used with --wait"},
+		{[]string{"--from", dir, "--wait", "1s"}, "refusing non-regular file"},
 		{[]string{"--from", incidentPath, "--output", incidentPath}, "already exists"},
 		{[]string{"--from", incidentPath, "--resume", resumePath}, "use the original incident bundle"},
 		{[]string{"--from", incidentPath, "--resume", resumePath, "--startup-group", "warm"}, "Omit --startup-group"},

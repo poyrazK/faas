@@ -87,7 +87,7 @@ func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerif
 	}
 	if err != nil || !routeEvidenceMatches(evidence, out.AppID, out.Scope, out.ProjectID, out.EnvironmentID, *out.Route, until, health.ServingDeploymentIDs) {
 		out.inconclusive("route_evidence_unavailable", "Route request evidence covering the current serving releases is unavailable.")
-		return nil
+		return nil //nolint:nilerr // An advisory telemetry outage is part of the typed verification result.
 	}
 	out.Current = observeRecoveryRoute(evidence)
 	if out.Current == nil {

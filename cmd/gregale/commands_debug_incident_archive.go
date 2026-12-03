@@ -447,7 +447,7 @@ func renderDebugIncidentTransfer(receipt debugIncidentTransfer) int {
 	if receipt.Action == "imported" {
 		message = fmt.Sprintf("Restored %d incident files in %q.\n", receipt.FileCount, receipt.IncidentDir)
 	}
-	if _, err := fmt.Fprint(osStdout, mcpSafeTerminalText(message)+receipt.debugIncidentReceiptStatus.render()); err != nil {
+	if _, err := fmt.Fprint(osStdout, mcpSafeTerminalText(message)+receipt.render()); err != nil {
 		return printErr("Could not write the incident transfer result", err)
 	}
 	return 0

@@ -584,10 +584,11 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		t.Fatalf("stale preview attempted to follow a replacement: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	out.Reset()
-	code = Run(append(slices.Clone(continueArgs), "--follow-replacement", replacementID))
+	code = Run(append(slices.Clone(continueArgs), "--follow-replacement", replacementID, "--save-on-failure"))
 	var followed debugIncidentContinuation
 	if err := json.Unmarshal(out.Bytes(), &followed); err != nil || code != 0 || followed.ActionTaken != "follow_replacement" ||
-		followed.Next.Reason != "rollout_pending" || followed.Next.Kind != "resume_verification" || followed.Next.RetryAt == nil {
+		followed.Next.Reason != "rollout_pending" || followed.Next.Kind != "resume_verification" || followed.Next.RetryAt == nil ||
+		!strings.HasSuffix(followed.Next.Command, " --save-on-failure") || !strings.Contains(followed.Next.Command, " --resume ") {
 		t.Fatalf("continue did not verify the selected replacement: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	latest, err = dir.latestReport(digest)

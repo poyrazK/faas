@@ -174,7 +174,7 @@ func cmdDebugIncidentMerge(args []string) int {
 	if receipt.BaselineAdded {
 		message = "Saved the completed baseline.\n" + message
 	}
-	if _, err := fmt.Fprint(osStdout, mcpSafeTerminalText(message)+receipt.debugIncidentReceiptStatus.render()); err != nil {
+	if _, err := fmt.Fprint(osStdout, mcpSafeTerminalText(message)+receipt.render()); err != nil {
 		return printErr("Could not write the incident merge result", err)
 	}
 	return 0

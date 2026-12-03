@@ -56,7 +56,15 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 		requestRead := m.captureTopErrorFinding(ctx, out, args.Environment, report)
 		selection := out.RouteSelection
 		selection.RequestedSignal = "auto"
-		if selection.Reason == "serving_period_unconfirmed" {
+		if route := out.Route; route != nil && route.Reason == "route_finding_scope_changed" {
+			selection.Status, selection.Reason, selection.Summary = "insufficient_evidence", "route_scope_unconfirmed", route.Summary
+			if route.servingReleasesChanged {
+				selection.Reason = "serving_releases_changed"
+				selection.Summary = "The serving releases changed during capture. Retry with a fresh route discovery window."
+			}
+			selection.Finding = nil
+		}
+		if selection.Status == "insufficient_evidence" {
 			errorCheck.Status, errorCheck.Reason, errorCheck.Summary = selection.Status, selection.Reason, selection.Summary
 		}
 		selection.Checks = []TopRouteSignalCheck{errorCheck}
@@ -134,6 +142,8 @@ type RouteIncident struct {
 	Latency           *RouteLatencyIncident   `json:"latency,omitempty"`
 	FindingWindow     *RouteFindingWindow     `json:"finding_window,omitempty"`
 	Refresh           *Recovery               `json:"refresh,omitempty"`
+
+	servingReleasesChanged bool
 }
 
 // CanRefreshFinding reports when a fresh scan can replace an unavailable finding.
@@ -167,9 +177,11 @@ func (m *management) captureRouteIncident(ctx context.Context, out *scopedIncide
 	}
 	targetMatches := (environment == "" || environmentID != "") &&
 		routeEvidenceTargets(evidence, out.AppID, out.Scope, out.ProjectID, environmentID, selector, until)
-	findingMatches := finding == nil || (finding.EnvironmentID == "" || finding.EnvironmentID == environmentID) &&
-		slices.Equal(finding.ServingDeploymentIDs, sortedDeploymentIDs(evidence.ServingDeploymentIDs))
-	if err != nil || !targetMatches || !findingMatches {
+	findingScopeMatches := finding == nil || finding.EnvironmentID == "" || finding.EnvironmentID == environmentID
+	findingReleasesMatch := finding == nil || slices.Equal(finding.ServingDeploymentIDs, sortedDeploymentIDs(evidence.ServingDeploymentIDs))
+	if err != nil || !targetMatches || !findingScopeMatches || !findingReleasesMatch {
+		route.servingReleasesChanged = err == nil && targetMatches && findingScopeMatches && !findingReleasesMatch &&
+			validServingDeploymentIDs(evidence.ServingDeploymentIDs)
 		route.Reason, route.Summary = routeCaptureFailure(err, finding)
 		out.Triage = api.AppHealthTriage{Code: "unconfirmed", Summary: route.Summary}
 		return false

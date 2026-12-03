@@ -170,7 +170,7 @@ func (d *debugIncidentDirectory) readArtifact(name string) ([]byte, string, erro
 }
 
 func (d *debugIncidentDirectory) artifactNames(prefix string) ([]string, error) {
-	file, err := d.root.Open(".")
+	file, err := d.root.OpenFile(".", os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +340,7 @@ func readDebugIncidentCaptureHistory(readBundle func(string) (debugBundleReview,
 // Merge previews and incident artifact writers lock the same directory so a
 // reviewed snapshot cannot change between validation and publication.
 func (d *debugIncidentDirectory) lockArtifacts(mode int) (*os.File, error) {
-	lock, err := d.root.Open(".")
+	lock, err := d.root.OpenFile(".", os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, err
 	}

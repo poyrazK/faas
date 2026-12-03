@@ -243,6 +243,9 @@ func cmdDebugContinue(args []string) int {
 		if err != nil {
 			return printErr("Could not read the saved verification status", err)
 		}
+		if plan.SaveOnFailure && result.Next.Kind == "resume_verification" {
+			result.Next.Command += " --save-on-failure"
+		}
 		return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, report.EvidenceCollection)
 	})
 }

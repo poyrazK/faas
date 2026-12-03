@@ -205,14 +205,8 @@ func cachedHiddenCapabilities(token string) ([]string, time.Time, bool) {
 	return NewClient(apiBase(), token).CompletionCache().HiddenCapabilities()
 }
 
-// readHiddenCapabilities asks the API; the client stores the answer in the
-// completion cache on the way.
-func readHiddenCapabilities(token string) ([]string, bool) {
-	return readHiddenCapabilitiesContext(context.Background(), token)
-}
-
-// readHiddenCapabilitiesContext is readHiddenCapabilities bounded by a
-// caller's context as well as capabilityViewTimeout.
+// readHiddenCapabilitiesContext is an account capability read bounded by a
+// caller's context as well as capabilityViewTimeout. The client caches the answer.
 func readHiddenCapabilitiesContext(parent context.Context, token string) ([]string, bool) {
 	ctx, cancel := context.WithTimeout(parent, capabilityViewTimeout)
 	defer cancel()
@@ -283,7 +277,7 @@ func hiddenCommand(args []string, helpRequest bool) (string, bool) {
 		return path, false
 	}
 	capability := cliPathCapability(path)
-	if path == "debug bundle" && !helpRequest {
+	if path == "debug bundle" && !helpRequest && len(args) >= 2 {
 		// Exact request export retains its debugger gate. Scoped capture and
 		// the shared help entry use app health.
 		_, positional := normalizeDebugFlagArgs(args[2:], debugBundleValueFlags)
@@ -298,6 +292,10 @@ func hiddenCommand(args []string, helpRequest bool) (string, bool) {
 // account: by the discovery view for help, and for a run only when the
 // cached view hides it and a fresh read agrees.
 func capabilityHiddenForRun(capability string, helpRequest bool) bool {
+	return capabilityHiddenForRunContext(context.Background(), capability, helpRequest)
+}
+
+func capabilityHiddenForRunContext(ctx context.Context, capability string, helpRequest bool) bool {
 	if capability == "" || capabilityReleaseAll() {
 		return false
 	}
@@ -310,7 +308,7 @@ func capabilityHiddenForRun(capability string, helpRequest bool) bool {
 		// GREG-06). Help for a command the user names is then shown;
 		// listings still use the tier defaults, and logged out the tier
 		// defaults decide as before (ADR-20261023115741).
-		view := discoveryCapabilityView()
+		view := discoveryCapabilityViewContext(ctx)
 		return !view.unconfirmed && view.hides(capability)
 	}
 	token := loadTokenWithDiagnostics(io.Discard)
@@ -321,7 +319,7 @@ func capabilityHiddenForRun(capability string, helpRequest bool) bool {
 	if !ok || !slices.Contains(cached, capability) {
 		return false
 	}
-	fresh, read := readHiddenCapabilities(token)
+	fresh, read := readHiddenCapabilitiesContext(ctx, token)
 	if !read {
 		return true
 	}

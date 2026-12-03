@@ -167,7 +167,7 @@ func (m *management) captureScopedIncident(ctx context.Context, args scopedIncid
 	if args.Environment != "" && !api.ValidProjectEnvironmentSlug(args.Environment) {
 		return nil, invalid("invalid_argument", "environment must be a registered environment slug")
 	}
-	if args.TopRoute && (args.Route != "" || args.WindowEnd != "" || args.ServingDeploymentIDs != nil || args.RouteFindingWindow.EnvironmentID != "") {
+	if args.TopRoute && (args.Route != "" || args.WindowEnd != "" || args.ServingDeploymentIDs != nil || args.EnvironmentID != "") {
 		return nil, invalid("invalid_argument", "top_route cannot be combined with an exact route or pinned finding window")
 	}
 	if args.Signal == "auto" && !args.TopRoute {
@@ -192,7 +192,7 @@ func (m *management) captureScopedIncident(ctx context.Context, args scopedIncid
 			return nil, invalid("invalid_argument", "route must be an exact method and telemetry path such as POST /checkout, without a query, fragment, or wildcard")
 		}
 	}
-	until, err := args.RouteFindingWindow.validate(args.Route, args.Environment, time.Now())
+	until, err := args.validate(args.Route, args.Environment, time.Now())
 	if err != nil {
 		return nil, err
 	}

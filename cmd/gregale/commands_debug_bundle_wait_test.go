@@ -138,7 +138,7 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := time.Now().UTC()
 		windowEnd := api.DebugRouteRecoveryWindowEnd(at)
-		bundle := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","environment_id":"stage-one","scope":"staging","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"latency_samples_insufficient"}]}}`,
+		bundle := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","environment_id":"stage-one","scope":"staging","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"serving_releases_changed"}]}}`,
 			mcpmanagement.ScopedIncidentBundleSchema, at.Format(time.RFC3339Nano), windowEnd.Format(time.RFC3339))
 		path := filepath.Join(dir, debugIncidentBundleName)
 		if err := os.WriteFile(path, []byte(bundle), 0o600); err != nil {
@@ -153,7 +153,7 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 		want := windowEnd.Add(time.Minute + api.DebugRouteClientWindowDelay)
 		if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 0 ||
 			result.ActionTaken != "none" || result.State != "capture_pending" || result.Next.Kind != "resume_capture" ||
-			result.Next.Reason != "latency_samples_insufficient" || result.Next.RetryAt == nil || !result.Next.RetryAt.Equal(want) {
+			result.Next.Reason != "serving_releases_changed" || result.Next.RetryAt == nil || !result.Next.RetryAt.Equal(want) {
 			t.Fatalf("pending capture exit=%d decode=%v stdout=%s", code, err, &out)
 		}
 		preview := []string{"debug", "continue", "--incident-dir", dir, "--dry-run"}

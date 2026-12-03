@@ -186,8 +186,8 @@ func investigateDebugVerification(ctx context.Context, client *api.Client, incid
 		item.Request.RequestID, item.Request.Status = request.RequestID, "unavailable"
 	}
 	result := debugInvestigateResult{Status: "unavailable"}
-	readDiff := !capabilityHiddenForRun(cliPathCapability("deployment diff"), false)
-	readRequest := request != nil && !capabilityHiddenForRun(cliPathCapability("debug requests inspect"), false)
+	readDiff := !capabilityHiddenForRunContext(ctx, cliPathCapability("deployment diff"), false)
+	readRequest := request != nil && !capabilityHiddenForRunContext(ctx, cliPathCapability("debug requests inspect"), false)
 	if retry != nil {
 		readRequest = readRequest && retry.retryRequest()
 		readDiff = readDiff && retry.retryDiff()
