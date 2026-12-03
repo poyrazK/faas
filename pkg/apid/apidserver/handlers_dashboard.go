@@ -378,6 +378,10 @@ func (s *server) dashboardHandler(log *slog.Logger) http.HandlerFunc {
 			// posture as /dashboard/ handling; PR-8 review
 			// found trailing-slash 404 otherwise).
 			s.renderOrgsList(w, r, log, acct)
+		case strings.HasPrefix(path, "/dashboard/orgs/") && strings.HasSuffix(path, orgUsageSuffix) &&
+			len(path) > len("/dashboard/orgs/")+len(orgUsageSuffix):
+			// ADR-20261203075738: the organization's usage by project and member.
+			s.renderOrgUsage(w, r, log, acct, strings.TrimSuffix(strings.TrimPrefix(path, "/dashboard/orgs/"), orgUsageSuffix))
 		case len(path) > len("/dashboard/orgs/") &&
 			path[:len("/dashboard/orgs/")] == "/dashboard/orgs/":
 			slug := path[len("/dashboard/orgs/"):]

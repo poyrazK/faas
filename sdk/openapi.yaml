@@ -24486,6 +24486,11 @@ paths:
           in: query
           description: Current or historical UTC usage month; defaults to the current month.
           schema: {type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$'}
+        - name: by
+          in: query
+          description: >-
+            Also group the report's allocations (ADR-20261203075738): `project`, `creator` (the member who created each app) or `deployer` (the member who made the deployment that ran). On an organization, `creator` and `deployer` need an owner, admin or billing member (`org.view_member_usage`).
+          schema: {type: string, enum: [project, creator, deployer]}
       responses:
         '200':
           description: Account-owned cost breakdown, coverage, forecasts, and separate invoice facts.
@@ -28331,6 +28336,11 @@ paths:
           in: query
           description: UTC usage month of the organization's report; defaults to the current month.
           schema: {type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$'}
+        - name: by
+          in: query
+          description: >-
+            Also group the report's allocations (ADR-20261203075738): `project`, `creator` (the member who created each app) or `deployer` (the member who made the deployment that ran). On an organization, `creator` and `deployer` need an owner, admin or billing member (`org.view_member_usage`).
+          schema: {type: string, enum: [project, creator, deployer]}
       responses:
         '200':
           description: Organization-owned cost breakdown, coverage, forecasts, and separate invoice facts.
@@ -35641,6 +35651,32 @@ components:
           type: array
           items: {type: string}
           description: The account's managed Redis cache apps among the report's applications, so a listing can show caches on their own lines. Their cost is already in the meters. Omitted when the account has none.
+        breakdown: {$ref: '#/components/schemas/FinancialCostBreakdown'}
+    FinancialCostBreakdown:
+      type: object
+      description: The report's allocations summed by the requested grouping; present only when the request named `by`. The groups add up to the meters' allocated totals.
+      required: [by, groups]
+      properties:
+        by: {type: string, enum: [project, creator, deployer]}
+        groups: {type: array, items: {$ref: '#/components/schemas/FinancialCostGroup'}}
+    FinancialCostGroup:
+      type: object
+      description: One project, member or other bucket, largest net cost first. `id` is the project or account ID and is absent for a bucket that names no row.
+      required: [name, kind, net_millicents, meters]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string, enum: [project, member, automation, job, none, deleted]}
+        net_millicents: {type: integer, format: int64}
+        meters: {type: array, items: {$ref: '#/components/schemas/FinancialCostGroupMeter'}}
+    FinancialCostGroupMeter:
+      type: object
+      required: [meter, unit, quantity, net_millicents]
+      properties:
+        meter: {type: string}
+        unit: {type: string}
+        quantity: {type: integer, format: int64}
+        net_millicents: {type: integer, format: int64}
     FinancialForecastResponse:
       type: object
       description: Meter projections; a complete bill forecast requires all bill components.

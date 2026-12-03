@@ -200,17 +200,23 @@ export class BillingService {
    */
   public static getFinancialCosts({
     month,
+    by,
   }: {
     /**
      * Current or historical UTC usage month; defaults to the current month.
      */
     month?: string,
+    /**
+     * Also group the report's allocations (ADR-20261203075738): `project`, `creator` (the member who created each app) or `deployer` (the member who made the deployment that ran). On an organization, `creator` and `deployer` need an owner, admin or billing member (`org.view_member_usage`).
+     */
+    by?: 'project' | 'creator' | 'deployer',
   }): CancelablePromise<FinancialCostsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/billing/costs',
       query: {
         'month': month,
+        'by': by,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

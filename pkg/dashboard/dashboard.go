@@ -4162,6 +4162,36 @@ type OrgAppItem struct {
 	CreatedAt string
 }
 
+// OrgUsageData is /dashboard/orgs/{slug}/usage: the month's attributed
+// usage cost by project, and by member for owners, admins and billing
+// members (ADR-20261203075738).
+type OrgUsageData struct {
+	OrgSlug    string
+	OrgName    string
+	Month      string
+	KnownUsage string
+	// Sections are by project, then (when ShowMembers) by creator and by
+	// deployer.
+	Sections []OrgUsageSection
+	// ShowMembers is set for roles that may see members' usage.
+	ShowMembers bool
+	Error       string
+}
+
+// OrgUsageSection is one grouping of the usage page.
+type OrgUsageSection struct {
+	Title string
+	Rows  []OrgUsageRow
+}
+
+// OrgUsageRow is one project, member or other bucket of the usage page.
+type OrgUsageRow struct {
+	Name    string
+	Kind    string
+	NetCost string
+	Share   string
+}
+
 // OrgDetailData is the /dashboard/orgs/{slug} payload. The page
 // fetches apps, members, invitations, and activity via the store directly
 // (apid is the dashboard's data layer — no reverse-call needed because the

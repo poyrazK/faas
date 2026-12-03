@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — onebox faas</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 0; padding: 0 1.5rem; max-width: 920px; margin-inline: auto; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 1rem 0; border-bottom: 1px solid #ddd; }
+    nav a { margin-right: 1rem; text-decoration: none; }
+    main { padding: 1rem 0; }
+    footer { color: #888; font-size: 0.85rem; padding: 2rem 0; border-top: 1px solid #ddd; margin-top: 2rem; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 1.5rem; }
+    th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #eee; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    code { font-family: ui-monospace, Menlo, monospace; }
+    .muted { color: #888; }
+    .banner { padding: 0.6rem 0.8rem; border: 1px solid #c33; background: #fee; margin: 0.5rem 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>onebox faas</strong>
+    <nav>
+      <a href="/dashboard/">Overview</a>
+      <a href="/dashboard/apps">Apps</a>
+      {{if $.On "orgs"}}<a href="/dashboard/orgs">Organizations</a>{{end}}
+      <a href="/dashboard/usage">Usage</a>
+      <a href="/dashboard/billing">Billing</a>
+      <a href="/dashboard/pricing">Pricing</a>
+      <a href="/dashboard/invoices">Invoices</a>
+      <a href="/dashboard/account">Account</a>
+    </nav>
+  </header>
+  <main>
+    {{template "email-verification-banner" .}}
+    {{if .Data}}
+      {{$d := .Data}}
+      <h1>{{$d.OrgName}} usage <span class="muted">{{$d.Month}}</span></h1>
+      {{if $d.Error}}
+        <p class="banner">Usage could not be loaded: {{$d.Error}}</p>
+      {{else}}
+        <p>Known usage this month: <strong>{{$d.KnownUsage}}</strong>. Plan fees and seats are not included.
+          The same report: <code>gregale billing costs --org {{$d.OrgSlug}} --by project</code>.</p>
+        {{range $d.Sections}}{{template "org-usage-table" .}}{{end}}
+        {{if not $d.ShowMembers}}
+          <p class="muted">Owners, admins and billing members also see usage by member.</p>
+        {{end}}
+      {{end}}
+    {{end}}
+  </main>
+  <footer><a href="/dashboard/orgs/{{with .Data}}{{.OrgSlug}}{{end}}">Back to the organization</a> · <a href="/dashboard/orgs">All organizations</a></footer>
+</body>
+</html>
+{{define "org-usage-table"}}
+  <h2>{{.Title}}</h2>
+  {{if .Rows}}
+    <table>
+      <thead><tr><th>Name</th><th class="num">Net cost</th><th class="num">Share</th></tr></thead>
+      <tbody>
+        {{range .Rows}}
+          <tr>
+            <td>{{if eq .Kind "member" "project"}}{{.Name}}{{else}}<span class="muted">{{.Name}}</span>{{end}}</td>
+            <td class="num">{{.NetCost}}</td>
+            <td class="num">{{.Share}}</td>
+          </tr>
+        {{end}}
+      </tbody>
+    </table>
+  {{else}}
+    <p class="muted">No usage this month.</p>
+  {{end}}
+{{end}}

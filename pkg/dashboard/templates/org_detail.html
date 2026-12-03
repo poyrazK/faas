@@ -58,6 +58,7 @@
           Seats: <strong>{{$d.Org.SeatUsed}}</strong> / <strong>{{$d.Org.SeatLimit}}</strong>.
         {{- end}}
       </p>
+      {{if not $d.Org.Personal}}<p><a href="/dashboard/orgs/{{$d.Org.Slug}}/usage">Usage this month by project and member</a></p>{{end}}
 
       {{if and ($.On "customer-support") (or (eq $d.CallersRole "owner") (eq $d.CallersRole "admin"))}}
       <p><a href="/dashboard/orgs/{{$d.Org.Slug}}/support">Organization support conversations</a></p>
