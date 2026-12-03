@@ -67,7 +67,8 @@ WITH releases AS (
   LEFT JOIN deployment_first_traffic f ON f.deployment_id=d.id
   WHERE a.id=sqlc.arg(app_id)::uuid AND a.account_id=sqlc.arg(account_id)::uuid AND a.status<>'deleted'
   AND d.deleted_at IS NULL
-  AND (d.status IN ('live', 'superseded') OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
+  AND (f.deployment_id IS NOT NULL OR d.status IN ('live', 'superseded')
+       OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
   AND (d.scope=sqlc.arg(scope)::text OR (sqlc.arg(scope)::text='production' AND d.scope='default'))
   AND (d.scope='default' OR EXISTS (
     SELECT 1 FROM project_environment_workload_deployment_specs ds

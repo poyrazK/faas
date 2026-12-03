@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -19,9 +20,39 @@ type ProjectReleaseGatewayEditQuery struct {
 	BeforeID                            int64
 }
 
-type ProjectReleaseGatewayEditReader interface {
-	ListProjectReleaseGatewayEdits(context.Context, ProjectReleaseGatewayEditQuery) ([]EdgeRuleChange, error)
+type ProjectReleaseGatewayEditHistory struct {
+	Edits    []EdgeRuleChange
+	Coverage api.ProjectReleaseImpactEvidence
 }
+
+type ProjectReleaseGatewayEditReader interface {
+	ListProjectReleaseGatewayEdits(context.Context, ProjectReleaseGatewayEditQuery) (ProjectReleaseGatewayEditHistory, error)
+}
+
+// Check every captured graph in the window. Only the coverage verdict leaves
+// the store, so a missing app permission cannot disclose a historical member.
+const projectReleaseGatewayEditCoverageSQL = `
+WITH graphs AS (
+	SELECT ev.after_members
+	FROM project_release_activation_events ev
+	JOIN project_environments e ON e.id = ev.environment_id
+	WHERE e.account_id = $1 AND e.project_id = $2 AND e.id = $3
+	  AND (ev.recorded_at, ev.activation_id) >= ($4::timestamptz, $5::uuid)
+	  AND (ev.recorded_at, ev.activation_id) <= ($6::timestamptz, $7::uuid)
+	  AND ev.recorded_at <= $8::timestamptz
+), members AS (
+	SELECT DISTINCT (member->>'app_id')::uuid AS app_id
+	FROM graphs
+	CROSS JOIN LATERAL jsonb_array_elements(
+		CASE WHEN jsonb_typeof(after_members) = 'array' THEN after_members ELSE '[]'::jsonb END
+	) member
+)
+SELECT EXISTS (SELECT 1 FROM graphs),
+       EXISTS (SELECT 1 FROM graphs WHERE jsonb_typeof(after_members) <> 'array'),
+       count(*), count(a.id)
+FROM members
+LEFT JOIN apps a ON a.id = members.app_id AND a.id = ANY($9::uuid[])
+  AND a.account_id = $1 AND a.project_id = $2 AND a.status <> 'deleted' AND a.deleted_at IS NULL`
 
 // Find the graph in effect at each edit. The lateral subquery first chooses
 // the latest activation, then the join tests membership and whether it was
@@ -54,10 +85,8 @@ WHERE c.created_at > $4 AND c.created_at <= $12::timestamptz
 ORDER BY c.created_at DESC, c.id DESC
 LIMIT $11`
 
-func (s *PgStore) ListProjectReleaseGatewayEdits(ctx context.Context, q ProjectReleaseGatewayEditQuery) ([]EdgeRuleChange, error) {
-	if len(q.AppIDs) == 0 {
-		return nil, nil
-	}
+func (s *PgStore) ListProjectReleaseGatewayEdits(ctx context.Context, q ProjectReleaseGatewayEditQuery) (ProjectReleaseGatewayEditHistory, error) {
+	history := ProjectReleaseGatewayEditHistory{Coverage: api.ProjectReleaseImpactUnavailable}
 	ids := make([]pgtype.UUID, 0, len(q.AppIDs))
 	for _, id := range q.AppIDs {
 		ids = append(ids, mustPgUUID(id))
@@ -65,22 +94,45 @@ func (s *PgStore) ListProjectReleaseGatewayEdits(ctx context.Context, q ProjectR
 	if q.Through.IsZero() {
 		q.Through = q.Target.RecordedAt
 	}
-	rows, err := s.pool.Query(ctx, projectReleaseGatewayEditsSQL,
+	scope := []any{
 		mustPgUUID(q.AccountID), mustPgUUID(q.ProjectID), mustPgUUID(q.EnvironmentID),
 		q.Baseline.RecordedAt, mustPgUUID(q.Baseline.ID), q.Target.RecordedAt, mustPgUUID(q.Target.ID),
-		pgtype.Timestamptz{Time: q.BeforeAt, Valid: !q.BeforeAt.IsZero()}, q.BeforeID, ids, api.ProjectActivationInterveningPageSize+1, q.Through)
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, mapErr(err)
+		return history, mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var recorded, missingMembership bool
+	var members, visible int64
+	err = tx.QueryRow(ctx, projectReleaseGatewayEditCoverageSQL, append(scope, q.Through, ids)...).
+		Scan(&recorded, &missingMembership, &members, &visible)
+	if err != nil {
+		return history, mapErr(err)
+	}
+	switch {
+	case recorded && visible == members && !missingMembership:
+		history.Coverage = api.ProjectReleaseImpactComplete
+	case visible > 0:
+		history.Coverage = api.ProjectReleaseImpactPartial
+	}
+	if visible == 0 {
+		return history, nil
+	}
+
+	rows, err := tx.Query(ctx, projectReleaseGatewayEditsSQL, append(scope,
+		pgtype.Timestamptz{Time: q.BeforeAt, Valid: !q.BeforeAt.IsZero()}, q.BeforeID, ids, api.ProjectActivationInterveningPageSize+1, q.Through)...)
+	if err != nil {
+		return history, mapErr(err)
 	}
 	defer rows.Close()
-	changes := make([]EdgeRuleChange, 0)
 	for rows.Next() {
 		var change EdgeRuleChange
 		if err := rows.Scan(&change.ID, &change.AppID, &change.RuleID, &change.Operation, &change.CreatedAt,
 			&change.PolicyBatchID, &change.PolicyBeforeVersion, &change.PolicyAfterVersion); err != nil {
-			return nil, err
+			return history, err
 		}
-		changes = append(changes, change)
+		history.Edits = append(history.Edits, change)
 	}
-	return changes, rows.Err()
+	return history, rows.Err()
 }

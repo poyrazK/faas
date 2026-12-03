@@ -25,9 +25,10 @@ type projectGatewayLedgerFixture struct {
 	prunedVersion int
 	gateways      []state.ServingGatewayControlPlaneState
 	gatewayReads  int
+	coverage      api.ProjectReleaseImpactEvidence
 }
 
-func (f *projectGatewayLedgerFixture) ListProjectReleaseGatewayEdits(_ context.Context, q state.ProjectReleaseGatewayEditQuery) ([]state.EdgeRuleChange, error) {
+func (f *projectGatewayLedgerFixture) ListProjectReleaseGatewayEdits(_ context.Context, q state.ProjectReleaseGatewayEditQuery) (state.ProjectReleaseGatewayEditHistory, error) {
 	f.last = q
 	through := q.Through
 	if through.IsZero() {
@@ -43,7 +44,11 @@ func (f *projectGatewayLedgerFixture) ListProjectReleaseGatewayEdits(_ context.C
 		}
 		result = append(result, edit)
 	}
-	return result, nil
+	coverage := f.coverage
+	if coverage == "" {
+		coverage = api.ProjectReleaseImpactComplete
+	}
+	return state.ProjectReleaseGatewayEditHistory{Edits: result, Coverage: coverage}, nil
 }
 
 func (f *projectGatewayLedgerFixture) ListServingGatewayControlPlaneStates(_ context.Context) ([]state.ServingGatewayControlPlaneState, error) {

@@ -11,6 +11,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const hasReleasePerformanceRolloutCursor = `-- name: HasReleasePerformanceRolloutCursor :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_rollout_stages
+    WHERE app_id = $1::text::uuid AND target_id = $2::text::uuid
+      AND id = $3::text::uuid
+    UNION ALL
+    SELECT 1 FROM deployment_full_traffic_intervals
+    WHERE app_id = $1::text::uuid AND deployment_id = $2::text::uuid
+      AND last_stage_id IS NOT NULL AND id = $3::text::uuid
+)
+`
+
+type HasReleasePerformanceRolloutCursorParams struct {
+	AppID    string
+	TargetID string
+	AfterID  string
+}
+
+func (q *Queries) HasReleasePerformanceRolloutCursor(ctx context.Context, db DBTX, arg HasReleasePerformanceRolloutCursorParams) (bool, error) {
+	row := db.QueryRow(ctx, hasReleasePerformanceRolloutCursor, arg.AppID, arg.TargetID, arg.AfterID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasReleasePerformanceSnapshotCursor = `-- name: HasReleasePerformanceSnapshotCursor :one
+SELECT EXISTS (
+    SELECT 1 FROM release_performance_snapshots
+    WHERE app_id = $1::text::uuid
+      AND target_deployment_id = $2::text::uuid
+      AND id = $3::text::uuid
+)
+`
+
+type HasReleasePerformanceSnapshotCursorParams struct {
+	AppID    string
+	TargetID string
+	BeforeID string
+}
+
+func (q *Queries) HasReleasePerformanceSnapshotCursor(ctx context.Context, db DBTX, arg HasReleasePerformanceSnapshotCursorParams) (bool, error) {
+	row := db.QueryRow(ctx, hasReleasePerformanceSnapshotCursor, arg.AppID, arg.TargetID, arg.BeforeID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAutomaticPromotionSnapshot = `-- name: InsertAutomaticPromotionSnapshot :execrows
 INSERT INTO release_performance_snapshots
     (id, app_id, baseline_deployment_id, target_deployment_id, observed_at, evidence, capture_source, evidence_status, promotion_id)

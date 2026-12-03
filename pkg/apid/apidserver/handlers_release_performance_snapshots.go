@@ -102,6 +102,10 @@ func (s *server) listReleasePerformanceSnapshots(w http.ResponseWriter, r *http.
 		before = id.String()
 	}
 	rows, err := store.ListReleasePerformanceSnapshots(r.Context(), app.ID, target.String(), before, releasePerformanceSnapshotPageSize+1)
+	if errors.Is(err, state.ErrInvalidArgument) {
+		api.WriteProblem(w, api.ErrValidation("before must identify a snapshot in the selected release's history"))
+		return
+	}
 	if err != nil {
 		s.performanceSnapshotError(w, err)
 		return

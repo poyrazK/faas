@@ -20,7 +20,7 @@ func TestProjectReleaseGatewayPageMarksPrunedHistoryAndKeepsCursor(t *testing.T)
 	for i := api.ProjectActivationInterveningPageSize + 1; i > 0; i-- {
 		edits = append(edits, state.EdgeRuleChange{ID: int64(i), AppID: "app", CreatedAt: now})
 	}
-	var page api.ProjectReleaseGatewayEditPage
+	page := api.ProjectReleaseGatewayEditPage{Coverage: api.ProjectReleaseImpactComplete}
 	fillProjectGatewayEditPage(&page, edits, map[string]string{"app": "api"}, diff, now)
 	if page.Coverage != api.ProjectReleaseImpactPartial || page.RetentionCutoff == nil ||
 		!page.RetentionCutoff.Equal(now.Add(-state.EdgeRuleChangeLogRetention)) || len(page.Items) != api.ProjectActivationInterveningPageSize {

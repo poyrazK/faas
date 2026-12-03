@@ -72,6 +72,17 @@ func (s *PgStore) ListReleasePerformanceRolloutHistory(ctx context.Context, appI
 	if err != nil {
 		return nil, fmt.Errorf("list release performance rollout history: %w", err)
 	}
+	if after != "" && len(rows) == 0 {
+		valid, err := sqlc.New().HasReleasePerformanceRolloutCursor(ctx, s.pool, sqlc.HasReleasePerformanceRolloutCursorParams{
+			AppID: appID, TargetID: targetID, AfterID: after,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("validate rollout history cursor: %w", err)
+		}
+		if !valid {
+			return nil, ErrInvalidArgument
+		}
+	}
 	entries := make([]ReleasePerformanceRolloutHistoryEntry, 0, len(rows))
 	for _, row := range rows {
 		if row.LastStageID != "" {

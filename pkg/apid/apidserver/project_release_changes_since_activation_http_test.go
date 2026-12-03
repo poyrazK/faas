@@ -323,17 +323,32 @@ func TestProjectReleaseChangesSinceOneActivation(t *testing.T) {
 	initialDiff := readDiff("")
 	checkGatewayNet(initialDiff.GatewayPolicy, 3, 60)
 	fixture.missingWorkloadID = uuid.NewString()
-	gateway := readDiff("").GatewayPolicy
+	fixture.coverage = api.ProjectReleaseImpactPartial
+	partial := readDiff("")
+	gateway := partial.GatewayPolicy
 	if gateway == nil || gateway.Coverage != api.ProjectReleaseImpactPartial || len(gateway.Workloads) != 1 {
 		t.Fatalf("gateway comparison with one omitted workload = %+v", gateway)
 	}
+	checkGatewaySource := func(diff api.ProjectReleaseActivationDiff, coverage api.ProjectReleaseImpactEvidence) {
+		t.Helper()
+		if !slices.ContainsFunc(diff.ChangeTimeline.Sources, func(source api.ProjectReleaseChangeSource) bool {
+			return source.Kind == api.ProjectReleaseChangeGateway && source.Coverage == coverage
+		}) {
+			t.Fatalf("gateway timeline coverage = %+v, want %s", diff.ChangeTimeline.Sources, coverage)
+		}
+	}
+	checkGatewaySource(partial, api.ProjectReleaseImpactPartial)
 	fixture.omitWorkloads = true
-	gateway = readDiff("").GatewayPolicy
+	fixture.coverage = api.ProjectReleaseImpactUnavailable
+	unavailable := readDiff("")
+	gateway = unavailable.GatewayPolicy
 	if gateway == nil || gateway.Coverage != api.ProjectReleaseImpactUnavailable || len(gateway.Workloads) != 0 {
 		t.Fatalf("gateway comparison without readable workloads = %+v", gateway)
 	}
+	checkGatewaySource(unavailable, api.ProjectReleaseImpactUnavailable)
 	fixture.missingWorkloadID = ""
 	fixture.omitWorkloads = false
+	fixture.coverage = ""
 	checkSealedSummary(initialDiff.SealedVariables, 2, 2)
 	first := initialDiff.ChangeTimeline
 	changes := []api.ProjectReleaseEnvironmentConfigChange{{Key: "CHECKOUT_TIMEOUT_MS", Kind: "added"}}

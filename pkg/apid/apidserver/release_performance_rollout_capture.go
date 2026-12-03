@@ -93,6 +93,10 @@ func (s *server) listReleasePerformanceRolloutStages(w http.ResponseWriter, r *h
 	}
 	ctx := r.Context()
 	entries, err := store.ListReleasePerformanceRolloutHistory(ctx, app.ID, targetID, after, releasePerformanceSnapshotPageSize+1)
+	if errors.Is(err, state.ErrInvalidArgument) {
+		api.WriteProblem(w, api.ErrValidation("after must identify a rollout stage or promotion in the selected release's history"))
+		return
+	}
 	if err != nil {
 		s.performanceSnapshotError(w, err)
 		return

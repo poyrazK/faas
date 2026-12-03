@@ -116,6 +116,17 @@ func (s *PgStore) ListReleasePerformanceSnapshots(ctx context.Context, appID, ta
 	if err != nil {
 		return nil, fmt.Errorf("list performance snapshots: %w", err)
 	}
+	if before != "" && len(rows) == 0 {
+		valid, err := sqlc.New().HasReleasePerformanceSnapshotCursor(ctx, s.pool, sqlc.HasReleasePerformanceSnapshotCursorParams{
+			AppID: appID, TargetID: targetID, BeforeID: before,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("validate performance snapshot cursor: %w", err)
+		}
+		if !valid {
+			return nil, ErrInvalidArgument
+		}
+	}
 	out := make([]api.ReleasePerformanceSnapshotSummary, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, api.ReleasePerformanceSnapshotSummary{

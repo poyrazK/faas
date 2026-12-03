@@ -32,6 +32,14 @@ WHERE s.app_id = sqlc.arg(app_id)::text::uuid
 ORDER BY s.saved_at DESC, s.id DESC
 LIMIT sqlc.arg(page_limit)::int;
 
+-- name: HasReleasePerformanceSnapshotCursor :one
+SELECT EXISTS (
+    SELECT 1 FROM release_performance_snapshots
+    WHERE app_id = sqlc.arg(app_id)::text::uuid
+      AND target_deployment_id = sqlc.arg(target_id)::text::uuid
+      AND id = sqlc.arg(before_id)::text::uuid
+);
+
 -- name: ListDueReleasePerformanceHandoffs :many
 SELECT d.app_id::text AS app_id, f.deployment_id::text AS target_id, f.recorded_at,
        COALESCE(f.serving_before #>> '{0,deployment_id}', '')::text AS baseline_id
@@ -131,6 +139,17 @@ LEFT JOIN release_performance_snapshots saved ON saved.app_id = entry.app_id
 WHERE sqlc.arg(after_id)::text = '' OR (entry.started_at, entry.id) > (SELECT started_at, id FROM cursor_entry)
 ORDER BY entry.started_at, entry.id
 LIMIT sqlc.arg(page_limit)::int;
+
+-- name: HasReleasePerformanceRolloutCursor :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_rollout_stages
+    WHERE app_id = sqlc.arg(app_id)::text::uuid AND target_id = sqlc.arg(target_id)::text::uuid
+      AND id = sqlc.arg(after_id)::text::uuid
+    UNION ALL
+    SELECT 1 FROM deployment_full_traffic_intervals
+    WHERE app_id = sqlc.arg(app_id)::text::uuid AND deployment_id = sqlc.arg(target_id)::text::uuid
+      AND last_stage_id IS NOT NULL AND id = sqlc.arg(after_id)::text::uuid
+);
 
 -- name: ListDueReleasePerformancePromotions :many
 SELECT p.id::text AS id, p.app_id::text AS app_id, COALESCE(p.baseline_id::text, '')::text AS baseline_id,

@@ -55,13 +55,14 @@ func (s *server) projectReleaseGatewayEdits(r *http.Request, acct state.Account,
 		AccountID: acct.ID, ProjectID: project.ID, EnvironmentID: env.ID, AppIDs: ids,
 		Baseline: projectReleaseChangeBaseline(diff), Target: diff.Activation, Through: through, BeforeAt: before.CreatedAt, BeforeID: beforeID,
 	}
-	edits, err := reader.ListProjectReleaseGatewayEdits(ctx, q)
+	history, err := reader.ListProjectReleaseGatewayEdits(ctx, q)
 	if err != nil {
 		logCustomerFailure(s.log, "read gateway edits for activation interval", err)
 		return page
 	}
-	fillProjectGatewayEditPage(page, edits, slugs, diff, time.Now().UTC())
-	visibleEdits := edits[:len(page.Items)]
+	page.Coverage = history.Coverage
+	fillProjectGatewayEditPage(page, history.Edits, slugs, diff, time.Now().UTC())
+	visibleEdits := history.Edits[:len(page.Items)]
 	s.loadGatewayEditBatches(ctx, acct.ID, page, visibleEdits)
 	s.loadProjectGatewayRollout(ctx, page.Items, visibleEdits)
 	return page
@@ -137,13 +138,15 @@ func (s *server) loadProjectGatewayRollout(ctx context.Context, items []api.Proj
 }
 
 func fillProjectGatewayEditPage(page *api.ProjectReleaseGatewayEditPage, edits []state.EdgeRuleChange, slugs map[string]string, diff api.ProjectReleaseActivationDiff, now time.Time) {
-	page.Coverage = api.ProjectReleaseImpactComplete
-	if diff.ImpactTimeline.BaselineMembership != api.ProjectReleaseImpactComplete || diff.Membership != api.ProjectActivationMembershipComplete {
+	if page.Coverage == api.ProjectReleaseImpactComplete &&
+		(diff.ImpactTimeline.BaselineMembership != api.ProjectReleaseImpactComplete || diff.Membership != api.ProjectActivationMembershipComplete) {
 		page.Coverage = api.ProjectReleaseImpactPartial
 	}
 	if cutoff := now.Add(-state.EdgeRuleChangeLogRetention); projectReleaseChangeBaseline(diff).RecordedAt.Before(cutoff) {
 		page.RetentionCutoff = &cutoff
-		page.Coverage = api.ProjectReleaseImpactPartial
+		if page.Coverage == api.ProjectReleaseImpactComplete {
+			page.Coverage = api.ProjectReleaseImpactPartial
+		}
 	}
 	limit := min(len(edits), api.ProjectActivationInterveningPageSize)
 	for _, edit := range edits[:limit] {

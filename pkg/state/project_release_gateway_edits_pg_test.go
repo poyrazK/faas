@@ -56,19 +56,43 @@ func TestProjectReleaseGatewayEditsExcludeWeightedFallbackPG(t *testing.T) {
 	serving := insertEdit()
 	check(store.DeactivateProjectReleaseSetIfActive(ctx, account.ID, project.ID, env.Slug, first.ID, fallback))
 	duringFallback := insertEdit()
-	_, err = store.PublishProjectReleaseSetIfActive(ctx, account.ID, project.ID, env.Slug, "", fallback, 1800, members)
+	second, err := store.PublishProjectReleaseSetIfActive(ctx, account.ID, project.ID, env.Slug, "", fallback, 1800, members)
 	check(err)
 	activations, err := store.ListProjectReleaseActivationEvents(ctx, account.ID, project.ID, env.Slug, cursor.Key{}, 2)
 	check(err)
 	if len(activations) != 2 {
 		t.Fatalf("activations = %+v, want two activations", activations)
 	}
-	edits, err := store.ListProjectReleaseGatewayEdits(ctx, state.ProjectReleaseGatewayEditQuery{
+	query := state.ProjectReleaseGatewayEditQuery{
 		AccountID: account.ID, ProjectID: project.ID, EnvironmentID: env.ID, AppIDs: []string{app.ID},
 		Baseline: activations[1], Target: activations[0],
-	})
+	}
+	history, err := store.ListProjectReleaseGatewayEdits(ctx, query)
 	check(err)
-	if len(edits) != 1 || edits[0].ID != serving {
-		t.Fatalf("edits = %+v, want serving edit %d and omit fallback edit %d", edits, serving, duringFallback)
+	if history.Coverage != api.ProjectReleaseImpactComplete || len(history.Edits) != 1 || history.Edits[0].ID != serving {
+		t.Fatalf("history = %+v, want complete coverage with serving edit %d and omit fallback edit %d", history, serving, duringFallback)
+	}
+
+	// Seed a historical workload that is absent from both endpoints and
+	// can no longer be read. Use the active release to retain the fixture
+	// through the activation finalization trigger.
+	middle := query.Baseline.RecordedAt.Add(query.Target.RecordedAt.Sub(query.Baseline.RecordedAt) / 2)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO project_release_activation_events
+			(activation_id, environment_id, release_id, recorded_at, before_members, after_members)
+		VALUES ($1, $2, $3, $4, '[]'::jsonb,
+			jsonb_build_array(jsonb_build_object('app_id', $5::uuid), jsonb_build_object('app_id', $6::uuid)))`,
+		uuid.NewString(), env.ID, second.ID, middle, app.ID, uuid.NewString())
+	check(err)
+	history, err = store.ListProjectReleaseGatewayEdits(ctx, query)
+	check(err)
+	if history.Coverage != api.ProjectReleaseImpactPartial {
+		t.Fatalf("history = %+v, want partial coverage for the omitted intermediate workload", history)
+	}
+	query.AppIDs = nil
+	history, err = store.ListProjectReleaseGatewayEdits(ctx, query)
+	check(err)
+	if history.Coverage != api.ProjectReleaseImpactUnavailable || len(history.Edits) != 0 {
+		t.Fatalf("history without authorized workloads = %+v", history)
 	}
 }
