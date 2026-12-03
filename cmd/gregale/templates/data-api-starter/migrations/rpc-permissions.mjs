@@ -97,7 +97,13 @@ export async function permissions(connectionString, { role: requested, apply = f
     if (functions.length > limits.relations) throw new Error('Too many opted-in functions')
     for (const fn of functions) if (fn.owner !== owner || !supported.has(fn.name)) issues.push(`unsupported_or_unowned_function:${fn.name}`)
     const missing = functions.filter(fn => !fn.granted)
-    if (apply && issues.length) throw new Error('Permission setup blocked')
+    if (apply && issues.length) {
+      // Blockers are fixed identifiers and object names, never credentials;
+      // a release task keeps only stderr, so the message names them.
+      const error = new Error(`Permission setup blocked: ${issues.join(', ')}`)
+      error.report = { ready: false, blockers: issues }
+      throw error
+    }
     if (apply) {
       for (const fn of missing) await client.query(fn.sql)
       if ((await blockers(client, role)).length) throw new Error('Permission readiness changed')
