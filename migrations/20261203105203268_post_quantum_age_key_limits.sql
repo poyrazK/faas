@@ -1,13 +1,18 @@
 -- filename: 20261203105203268_post_quantum_age_key_limits.sql
--- migration-compat: expand
+-- migration-compat: contract
 -- ADR-20261203090749 slice 2: hybrid post-quantum age keys (ML-KEM-768 +
 -- X25519, `age1pq1…`, 1,959 characters) fit every column that stores a
 -- sealed value, a key id or a recipient. Sealed-value caps up to 64 KiB
 -- grow by 3072 bytes (a hybrid stanza adds 1,459; two add 2,918); key id and recipient
 -- columns accept `age1pq1…` up to 2048 characters. Classic rows already
--- satisfy every new CHECK. Each wider CHECK is added NOT VALID under a new
--- name and validated, then the old one dropped; re-runnable. Plaintext
--- limits do not change. 57 constraints.
+-- satisfy every new CHECK. Each wider CHECK is added NOT VALID under a
+-- temporary name and validated, the old one dropped, and the new one renamed
+-- to the old name, so code and later migrations that look a constraint up by
+-- name still find it; re-runnable. The rename makes this a contract
+-- migration: between the drop and the rename the old name is missing, so only
+-- a full release applies it. Plaintext limits do not change.
+-- 55 constraints; the two on platform_mail_producer_outbox are in
+-- 20261203105203269_post_quantum_mail_outbox_limits.sql.
 -- +goose NO TRANSACTION
 
 -- +goose Up
@@ -315,9 +320,9 @@ $pq30$;
 -- +goose StatementBegin
 DO $pq31$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'platform_mail_producer_outbox'::regclass AND conname = 'platform_mail_producer_outbox_security_alert_check_pq') THEN
-    ALTER TABLE platform_mail_producer_outbox ADD CONSTRAINT platform_mail_producer_outbox_security_alert_check_pq
-      CHECK ((((template <> ALL (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND ((octet_length(sealed_security_alert) >= 64) AND (octet_length(sealed_security_alert) <= 7168)) AND (security_alert_key_id ~ '^[0-9a-f]{64}$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)))))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_recipient_sealed_check_pq') THEN
+    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_recipient_sealed_check_pq
+      CHECK ((octet_length(recipient_sealed) <= 7168)) NOT VALID;
   END IF;
 END
 $pq31$;
@@ -325,9 +330,9 @@ $pq31$;
 -- +goose StatementBegin
 DO $pq32$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'platform_mail_producer_outbox'::regclass AND conname = 'platform_mail_producer_outbox_verification_v2_check_pq') THEN
-    ALTER TABLE platform_mail_producer_outbox ADD CONSTRAINT platform_mail_producer_outbox_verification_v2_check_pq
-      CHECK ((((template = 'account_deletion_pending'::text) AND (deletion_requested_at IS NOT NULL) AND (restore_until IS NOT NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_disable_request'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NOT NULL) AND (octet_length(verification_token_hash) = ANY (ARRAY[32, 33])) AND ((octet_length(sealed_verification) >= 64) AND (octet_length(sealed_verification) <= 7168)) AND (verification_key_id ~ '^[0-9a-f]{64}$'::text) AND ((length(verification_origin) >= 9) AND (length(verification_origin) <= 2048)) AND (verification_origin ~ '^https://[^/?#[:space:]]+$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)))))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_unsubscribe_sealed_check_pq') THEN
+    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check_pq
+      CHECK ((octet_length(unsubscribe_sealed) <= 7168)) NOT VALID;
   END IF;
 END
 $pq32$;
@@ -335,9 +340,9 @@ $pq32$;
 -- +goose StatementBegin
 DO $pq33$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_recipient_sealed_check_pq') THEN
-    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_recipient_sealed_check_pq
-      CHECK ((octet_length(recipient_sealed) <= 7168)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscription_pause_recipient_sealed_ch_pq') THEN
+    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscription_pause_recipient_sealed_ch_pq
+      CHECK ((octet_length(pause_recipient_sealed) <= 7168)) NOT VALID;
   END IF;
 END
 $pq33$;
@@ -345,9 +350,9 @@ $pq33$;
 -- +goose StatementBegin
 DO $pq34$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_unsubscribe_sealed_check_pq') THEN
-    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check_pq
-      CHECK ((octet_length(unsubscribe_sealed) <= 7168)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscriptions_grant_sealed_check_pq') THEN
+    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscriptions_grant_sealed_check_pq
+      CHECK ((octet_length(grant_sealed) <= 7168)) NOT VALID;
   END IF;
 END
 $pq34$;
@@ -355,9 +360,9 @@ $pq34$;
 -- +goose StatementBegin
 DO $pq35$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscription_pause_recipient_sealed_ch_pq') THEN
-    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscription_pause_recipient_sealed_ch_pq
-      CHECK ((octet_length(pause_recipient_sealed) <= 7168)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connec_ciphertext_ch_pq') THEN
+    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_ch_pq
+      CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 7168))) NOT VALID;
   END IF;
 END
 $pq35$;
@@ -365,9 +370,9 @@ $pq35$;
 -- +goose StatementBegin
 DO $pq36$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscriptions_grant_sealed_check_pq') THEN
-    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscriptions_grant_sealed_check_pq
-      CHECK ((octet_length(grant_sealed) <= 7168)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connection_key_id_ch_pq') THEN
+    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_ch_pq
+      CHECK (((length(key_id) >= 1) AND (length(key_id) <= 2048))) NOT VALID;
   END IF;
 END
 $pq36$;
@@ -375,8 +380,8 @@ $pq36$;
 -- +goose StatementBegin
 DO $pq37$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connec_ciphertext_ch_pq') THEN
-    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_ch_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres__ciphertext_ch_pq') THEN
+    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_ch_pq
       CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 7168))) NOT VALID;
   END IF;
 END
@@ -385,8 +390,8 @@ $pq37$;
 -- +goose StatementBegin
 DO $pq38$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connection_key_id_ch_pq') THEN
-    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_ch_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres_cred_key_id_ch_pq') THEN
+    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_ch_pq
       CHECK (((length(key_id) >= 1) AND (length(key_id) <= 2048))) NOT VALID;
   END IF;
 END
@@ -395,9 +400,9 @@ $pq38$;
 -- +goose StatementBegin
 DO $pq39$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres__ciphertext_ch_pq') THEN
-    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_ch_pq
-      CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 7168))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_archives'::regclass AND conname = 'project_environment_clone_postgres_archives_key_id_check_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_archives ADD CONSTRAINT project_environment_clone_postgres_archives_key_id_check_pq
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
 $pq39$;
@@ -405,9 +410,9 @@ $pq39$;
 -- +goose StatementBegin
 DO $pq40$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres_cred_key_id_ch_pq') THEN
-    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_ch_pq
-      CHECK (((length(key_id) >= 1) AND (length(key_id) <= 2048))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_checkpoint_selections'::regclass AND conname = 'project_environment_clone_postgres_checkpoint_sele_key_id_ch_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_checkpoint_selections ADD CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_ch_pq
+      CHECK (((key_id <> ''::text) AND (length(key_id) <= 2048))) NOT VALID;
   END IF;
 END
 $pq40$;
@@ -415,8 +420,8 @@ $pq40$;
 -- +goose StatementBegin
 DO $pq41$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_archives'::regclass AND conname = 'project_environment_clone_postgres_archives_key_id_check_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_archives ADD CONSTRAINT project_environment_clone_postgres_archives_key_id_check_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_contents'::regclass AND conname = 'project_environment_clone_postgres_contents_key_id_check_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_contents ADD CONSTRAINT project_environment_clone_postgres_contents_key_id_check_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -425,9 +430,9 @@ $pq41$;
 -- +goose StatementBegin
 DO $pq42$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_checkpoint_selections'::regclass AND conname = 'project_environment_clone_postgres_checkpoint_sele_key_id_ch_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_checkpoint_selections ADD CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_ch_pq
-      CHECK (((key_id <> ''::text) AND (length(key_id) <= 2048))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_plans'::regclass AND conname = 'project_environment_clone_postgres_database_plans_key_id_che_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_database_plans ADD CONSTRAINT project_environment_clone_postgres_database_plans_key_id_che_pq
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
 $pq42$;
@@ -435,8 +440,8 @@ $pq42$;
 -- +goose StatementBegin
 DO $pq43$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_contents'::regclass AND conname = 'project_environment_clone_postgres_contents_key_id_check_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_contents ADD CONSTRAINT project_environment_clone_postgres_contents_key_id_check_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_database_sql_pi_key_id_ch_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_database_sql_pins ADD CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_ch_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -445,8 +450,8 @@ $pq43$;
 -- +goose StatementBegin
 DO $pq44$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_plans'::regclass AND conname = 'project_environment_clone_postgres_database_plans_key_id_che_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_database_plans ADD CONSTRAINT project_environment_clone_postgres_database_plans_key_id_che_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_inventories'::regclass AND conname = 'project_environment_clone_postgres_inventories_key_id_check_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_inventories ADD CONSTRAINT project_environment_clone_postgres_inventories_key_id_check_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -455,8 +460,8 @@ $pq44$;
 -- +goose StatementBegin
 DO $pq45$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_database_sql_pi_key_id_ch_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_database_sql_pins ADD CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_ch_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_membership_plans'::regclass AND conname = 'project_environment_clone_postgres_membership_plan_key_id_ch_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_membership_plans ADD CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_ch_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -465,8 +470,8 @@ $pq45$;
 -- +goose StatementBegin
 DO $pq46$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_inventories'::regclass AND conname = 'project_environment_clone_postgres_inventories_key_id_check_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_inventories ADD CONSTRAINT project_environment_clone_postgres_inventories_key_id_check_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_role_plans'::regclass AND conname = 'project_environment_clone_postgres_role_plans_key_id_check_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_role_plans ADD CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -475,8 +480,8 @@ $pq46$;
 -- +goose StatementBegin
 DO $pq47$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_membership_plans'::regclass AND conname = 'project_environment_clone_postgres_membership_plan_key_id_ch_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_membership_plans ADD CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_ch_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_target_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_target_sql_pins_key_id_ch_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_target_sql_pins ADD CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_ch_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -485,8 +490,8 @@ $pq47$;
 -- +goose StatementBegin
 DO $pq48$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_role_plans'::regclass AND conname = 'project_environment_clone_postgres_role_plans_key_id_check_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_role_plans ADD CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verification_attempts'::regclass AND conname = 'project_environment_clone_postgres_verification_at_key_id_ch_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_verification_attempts ADD CONSTRAINT project_environment_clone_postgres_verification_at_key_id_ch_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -495,8 +500,8 @@ $pq48$;
 -- +goose StatementBegin
 DO $pq49$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_target_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_target_sql_pins_key_id_ch_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_target_sql_pins ADD CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_ch_pq
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verifications'::regclass AND conname = 'project_environment_clone_postgres_verifications_key_id_chec_pq') THEN
+    ALTER TABLE project_environment_clone_postgres_verifications ADD CONSTRAINT project_environment_clone_postgres_verifications_key_id_chec_pq
       CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
@@ -505,9 +510,9 @@ $pq49$;
 -- +goose StatementBegin
 DO $pq50$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verification_attempts'::regclass AND conname = 'project_environment_clone_postgres_verification_at_key_id_ch_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_verification_attempts ADD CONSTRAINT project_environment_clone_postgres_verification_at_key_id_ch_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_secrets'::regclass AND conname = 'project_environment_secrets_kid_shape_pq') THEN
+    ALTER TABLE project_environment_secrets ADD CONSTRAINT project_environment_secrets_kid_shape_pq
+      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 2048))) NOT VALID;
   END IF;
 END
 $pq50$;
@@ -515,9 +520,9 @@ $pq50$;
 -- +goose StatementBegin
 DO $pq51$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verifications'::regclass AND conname = 'project_environment_clone_postgres_verifications_key_id_chec_pq') THEN
-    ALTER TABLE project_environment_clone_postgres_verifications ADD CONSTRAINT project_environment_clone_postgres_verifications_key_id_chec_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_secret_key_retirements'::regclass AND conname = 'release_secret_key_retirements_kid_check_pq') THEN
+    ALTER TABLE release_secret_key_retirements ADD CONSTRAINT release_secret_key_retirements_kid_check_pq
+      CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
   END IF;
 END
 $pq51$;
@@ -525,9 +530,9 @@ $pq51$;
 -- +goose StatementBegin
 DO $pq52$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_secrets'::regclass AND conname = 'project_environment_secrets_kid_shape_pq') THEN
-    ALTER TABLE project_environment_secrets ADD CONSTRAINT project_environment_secrets_kid_shape_pq
-      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 2048))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_browser_profiles'::regclass AND conname = 'sandbox_browser_profiles_sealed_key_check_pq') THEN
+    ALTER TABLE sandbox_browser_profiles ADD CONSTRAINT sandbox_browser_profiles_sealed_key_check_pq
+      CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 7168)))) NOT VALID;
   END IF;
 END
 $pq52$;
@@ -535,9 +540,9 @@ $pq52$;
 -- +goose StatementBegin
 DO $pq53$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_secret_key_retirements'::regclass AND conname = 'release_secret_key_retirements_kid_check_pq') THEN
-    ALTER TABLE release_secret_key_retirements ADD CONSTRAINT release_secret_key_retirements_kid_check_pq
-      CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_group_values'::regclass AND conname = 'secret_group_values_kid_shape_pq') THEN
+    ALTER TABLE secret_group_values ADD CONSTRAINT secret_group_values_kid_shape_pq
+      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 2048))) NOT VALID;
   END IF;
 END
 $pq53$;
@@ -545,9 +550,9 @@ $pq53$;
 -- +goose StatementBegin
 DO $pq54$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_browser_profiles'::regclass AND conname = 'sandbox_browser_profiles_sealed_key_check_pq') THEN
-    ALTER TABLE sandbox_browser_profiles ADD CONSTRAINT sandbox_browser_profiles_sealed_key_check_pq
-      CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 7168)))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'snapshots'::regclass AND conname = 'snapshots_sealed_key_check_pq') THEN
+    ALTER TABLE snapshots ADD CONSTRAINT snapshots_sealed_key_check_pq
+      CHECK ((((sealed_key IS NULL) AND (sealed_capture_id IS NULL)) OR ((sealed_key IS NOT NULL) AND (sealed_capture_id IS NOT NULL) AND ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 7168)) AND (storage_key ~~ (('%/captures/'::text || (sealed_capture_id)::text) || '/v2/mem'::text))))) NOT VALID;
   END IF;
 END
 $pq54$;
@@ -555,32 +560,12 @@ $pq54$;
 -- +goose StatementBegin
 DO $pq55$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_group_values'::regclass AND conname = 'secret_group_values_kid_shape_pq') THEN
-    ALTER TABLE secret_group_values ADD CONSTRAINT secret_group_values_kid_shape_pq
-      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 2048))) NOT VALID;
-  END IF;
-END
-$pq55$;
--- +goose StatementEnd
--- +goose StatementBegin
-DO $pq56$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'snapshots'::regclass AND conname = 'snapshots_sealed_key_check_pq') THEN
-    ALTER TABLE snapshots ADD CONSTRAINT snapshots_sealed_key_check_pq
-      CHECK ((((sealed_key IS NULL) AND (sealed_capture_id IS NULL)) OR ((sealed_key IS NOT NULL) AND (sealed_capture_id IS NOT NULL) AND ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 7168)) AND (storage_key ~~ (('%/captures/'::text || (sealed_capture_id)::text) || '/v2/mem'::text))))) NOT VALID;
-  END IF;
-END
-$pq56$;
--- +goose StatementEnd
--- +goose StatementBegin
-DO $pq57$
-BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tool_oauth_authorizations'::regclass AND conname = 'tool_oauth_authorizations_flow_ciphertext_check_pq') THEN
     ALTER TABLE tool_oauth_authorizations ADD CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_pq
       CHECK (((flow_ciphertext IS NULL) OR ((octet_length(flow_ciphertext) >= 1) AND (octet_length(flow_ciphertext) <= 19456)))) NOT VALID;
   END IF;
 END
-$pq57$;
+$pq55$;
 -- +goose StatementEnd
 ALTER TABLE agent_execution_workflows VALIDATE CONSTRAINT agent_execution_workflows_payload_kid_check_pq;
 ALTER TABLE application_standard_log_destinations VALIDATE CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq;
@@ -612,8 +597,6 @@ ALTER TABLE object_storage_s3_credentials VALIDATE CONSTRAINT object_storage_s3_
 ALTER TABLE object_storage_workload_credentials VALIDATE CONSTRAINT object_storage_workload_credentials_kid_check_pq;
 ALTER TABLE outbound_integration_credential_keys VALIDATE CONSTRAINT outbound_integration_credential_keys_sealed_chk_pq;
 ALTER TABLE outbound_integration_credentials VALIDATE CONSTRAINT outbound_integration_credentials_authorization_sealed_check_pq;
-ALTER TABLE platform_mail_producer_outbox VALIDATE CONSTRAINT platform_mail_producer_outbox_security_alert_check_pq;
-ALTER TABLE platform_mail_producer_outbox VALIDATE CONSTRAINT platform_mail_producer_outbox_verification_v2_check_pq;
 ALTER TABLE product_control_email_deliveries VALIDATE CONSTRAINT product_control_email_deliveries_recipient_sealed_check_pq;
 ALTER TABLE product_control_email_deliveries VALIDATE CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check_pq;
 ALTER TABLE product_control_email_subscriptions VALIDATE CONSTRAINT product_control_email_subscription_pause_recipient_sealed_ch_pq;
@@ -669,8 +652,6 @@ ALTER TABLE object_storage_s3_credentials DROP CONSTRAINT IF EXISTS object_stora
 ALTER TABLE object_storage_workload_credentials DROP CONSTRAINT IF EXISTS object_storage_workload_credentials_kid_check;
 ALTER TABLE outbound_integration_credential_keys DROP CONSTRAINT IF EXISTS outbound_integration_credential_keys_sealed_chk;
 ALTER TABLE outbound_integration_credentials DROP CONSTRAINT IF EXISTS outbound_integration_credentials_authorization_sealed_check;
-ALTER TABLE platform_mail_producer_outbox DROP CONSTRAINT IF EXISTS platform_mail_producer_outbox_security_alert_check;
-ALTER TABLE platform_mail_producer_outbox DROP CONSTRAINT IF EXISTS platform_mail_producer_outbox_verification_v2_check;
 ALTER TABLE product_control_email_deliveries DROP CONSTRAINT IF EXISTS product_control_email_deliveries_recipient_sealed_check;
 ALTER TABLE product_control_email_deliveries DROP CONSTRAINT IF EXISTS product_control_email_deliveries_unsubscribe_sealed_check;
 ALTER TABLE product_control_email_subscriptions DROP CONSTRAINT IF EXISTS product_control_email_subscription_pause_recipient_sealed_check;
@@ -696,636 +677,725 @@ ALTER TABLE sandbox_browser_profiles DROP CONSTRAINT IF EXISTS sandbox_browser_p
 ALTER TABLE secret_group_values DROP CONSTRAINT IF EXISTS secret_group_values_kid_shape;
 ALTER TABLE snapshots DROP CONSTRAINT IF EXISTS snapshots_sealed_key_check;
 ALTER TABLE tool_oauth_authorizations DROP CONSTRAINT IF EXISTS tool_oauth_authorizations_flow_ciphertext_check;
+ALTER TABLE agent_execution_workflows RENAME CONSTRAINT agent_execution_workflows_payload_kid_check_pq TO agent_execution_workflows_payload_kid_check;
+ALTER TABLE application_standard_log_destinations RENAME CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq TO application_standard_log_destinations_auth_header_sealed_check;
+ALTER TABLE crash_captures RENAME CONSTRAINT crash_captures_encryption_chk_pq TO crash_captures_encryption_chk;
+ALTER TABLE data_api_mcp_keys RENAME CONSTRAINT data_api_mcp_keys_sealed_key_check_pq TO data_api_mcp_keys_sealed_key_check;
+ALTER TABLE data_pipeline_alerts RENAME CONSTRAINT data_pipeline_alerts_ciphertext_check_pq TO data_pipeline_alerts_ciphertext_check;
+ALTER TABLE data_pipeline_connections RENAME CONSTRAINT data_pipeline_connections_ciphertext_check_pq TO data_pipeline_connections_ciphertext_check;
+ALTER TABLE deployment_sidecar_env_reseals RENAME CONSTRAINT deployment_sidecar_env_reseals_kid_check_pq TO deployment_sidecar_env_reseals_kid_check;
+ALTER TABLE edge_rule_header_secrets RENAME CONSTRAINT edge_rule_header_secrets_ciphertext_check_pq TO edge_rule_header_secrets_ciphertext_check;
+ALTER TABLE edge_tls_certificates RENAME CONSTRAINT edge_tls_certificates_key_kid_check_pq TO edge_tls_certificates_key_kid_check;
+ALTER TABLE edge_tls_certificates RENAME CONSTRAINT edge_tls_certificates_key_sealed_check_pq TO edge_tls_certificates_key_sealed_check;
+ALTER TABLE execution_files RENAME CONSTRAINT execution_files_sealed_key_check_pq TO execution_files_sealed_key_check;
+ALTER TABLE execution_payloads RENAME CONSTRAINT execution_payloads_kid_check_pq TO execution_payloads_kid_check;
+ALTER TABLE execution_task_versions RENAME CONSTRAINT execution_task_versions_kid_check_pq TO execution_task_versions_kid_check;
+ALTER TABLE github_webhook_secrets RENAME CONSTRAINT github_webhook_secrets_secret_sealed_chk_pq TO github_webhook_secrets_secret_sealed_chk;
+ALTER TABLE issue_slack_installations RENAME CONSTRAINT issue_slack_installations_token_sealed_check_pq TO issue_slack_installations_token_sealed_check;
+ALTER TABLE issue_slack_interaction_policies RENAME CONSTRAINT issue_slack_interaction_policies_secret_sealed_check_pq TO issue_slack_interaction_policies_secret_sealed_check;
+ALTER TABLE issue_slack_oauth_flows RENAME CONSTRAINT issue_slack_oauth_flows_sealed_check_pq TO issue_slack_oauth_flows_sealed_check;
+ALTER TABLE managed_postgres_live_keys RENAME CONSTRAINT managed_postgres_live_keys_recipient_check_pq TO managed_postgres_live_keys_recipient_check;
+ALTER TABLE managed_postgres_live_keys RENAME CONSTRAINT managed_postgres_live_keys_sealed_secret_check_pq TO managed_postgres_live_keys_sealed_secret_check;
+ALTER TABLE managed_postgres_live_logins RENAME CONSTRAINT managed_postgres_live_logins_recipient_check_pq TO managed_postgres_live_logins_recipient_check;
+ALTER TABLE managed_postgres_live_logins RENAME CONSTRAINT managed_postgres_live_logins_sealed_login_check_pq TO managed_postgres_live_logins_sealed_login_check;
+ALTER TABLE managed_realtime_endpoints RENAME CONSTRAINT managed_realtime_tokens_len_chk_pq TO managed_realtime_tokens_len_chk;
+ALTER TABLE mcp_readiness_fallback_policies RENAME CONSTRAINT mcp_readiness_fallback_policies_integration_key_sealed_check_pq TO mcp_readiness_fallback_policies_integration_key_sealed_check;
+ALTER TABLE mcp_readiness_pagerduty_acknowledgements RENAME CONSTRAINT mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_ch_pq TO mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_check;
+ALTER TABLE mcp_readiness_pagerduty_policies RENAME CONSTRAINT mcp_readiness_pagerduty_policies_integration_key_sealed_chec_pq TO mcp_readiness_pagerduty_policies_integration_key_sealed_check;
+ALTER TABLE neon_project_keys RENAME CONSTRAINT neon_project_keys_sealed_key_check_pq TO neon_project_keys_sealed_key_check;
+ALTER TABLE object_storage_s3_credentials RENAME CONSTRAINT object_storage_s3_credentials_kid_check_pq TO object_storage_s3_credentials_kid_check;
+ALTER TABLE object_storage_workload_credentials RENAME CONSTRAINT object_storage_workload_credentials_kid_check_pq TO object_storage_workload_credentials_kid_check;
+ALTER TABLE outbound_integration_credential_keys RENAME CONSTRAINT outbound_integration_credential_keys_sealed_chk_pq TO outbound_integration_credential_keys_sealed_chk;
+ALTER TABLE outbound_integration_credentials RENAME CONSTRAINT outbound_integration_credentials_authorization_sealed_check_pq TO outbound_integration_credentials_authorization_sealed_check;
+ALTER TABLE product_control_email_deliveries RENAME CONSTRAINT product_control_email_deliveries_recipient_sealed_check_pq TO product_control_email_deliveries_recipient_sealed_check;
+ALTER TABLE product_control_email_deliveries RENAME CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check_pq TO product_control_email_deliveries_unsubscribe_sealed_check;
+ALTER TABLE product_control_email_subscriptions RENAME CONSTRAINT product_control_email_subscription_pause_recipient_sealed_ch_pq TO product_control_email_subscription_pause_recipient_sealed_check;
+ALTER TABLE product_control_email_subscriptions RENAME CONSTRAINT product_control_email_subscriptions_grant_sealed_check_pq TO product_control_email_subscriptions_grant_sealed_check;
+ALTER TABLE project_environment_clone_checkpoint_pg_connection_values RENAME CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_ch_pq TO project_environment_clone_checkpoint_pg_connec_ciphertext_check;
+ALTER TABLE project_environment_clone_checkpoint_pg_connection_values RENAME CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_ch_pq TO project_environment_clone_checkpoint_pg_connection_key_id_check;
+ALTER TABLE project_environment_clone_checkpoint_postgres_credentials RENAME CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_ch_pq TO project_environment_clone_checkpoint_postgres__ciphertext_check;
+ALTER TABLE project_environment_clone_checkpoint_postgres_credentials RENAME CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_ch_pq TO project_environment_clone_checkpoint_postgres_cred_key_id_check;
+ALTER TABLE project_environment_clone_postgres_archives RENAME CONSTRAINT project_environment_clone_postgres_archives_key_id_check_pq TO project_environment_clone_postgres_archives_key_id_check;
+ALTER TABLE project_environment_clone_postgres_checkpoint_selections RENAME CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_ch_pq TO project_environment_clone_postgres_checkpoint_sele_key_id_check;
+ALTER TABLE project_environment_clone_postgres_contents RENAME CONSTRAINT project_environment_clone_postgres_contents_key_id_check_pq TO project_environment_clone_postgres_contents_key_id_check;
+ALTER TABLE project_environment_clone_postgres_database_plans RENAME CONSTRAINT project_environment_clone_postgres_database_plans_key_id_che_pq TO project_environment_clone_postgres_database_plans_key_id_check;
+ALTER TABLE project_environment_clone_postgres_database_sql_pins RENAME CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_ch_pq TO project_environment_clone_postgres_database_sql_pi_key_id_check;
+ALTER TABLE project_environment_clone_postgres_inventories RENAME CONSTRAINT project_environment_clone_postgres_inventories_key_id_check_pq TO project_environment_clone_postgres_inventories_key_id_check;
+ALTER TABLE project_environment_clone_postgres_membership_plans RENAME CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_ch_pq TO project_environment_clone_postgres_membership_plan_key_id_check;
+ALTER TABLE project_environment_clone_postgres_role_plans RENAME CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check_pq TO project_environment_clone_postgres_role_plans_key_id_check;
+ALTER TABLE project_environment_clone_postgres_target_sql_pins RENAME CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_ch_pq TO project_environment_clone_postgres_target_sql_pins_key_id_check;
+ALTER TABLE project_environment_clone_postgres_verification_attempts RENAME CONSTRAINT project_environment_clone_postgres_verification_at_key_id_ch_pq TO project_environment_clone_postgres_verification_at_key_id_check;
+ALTER TABLE project_environment_clone_postgres_verifications RENAME CONSTRAINT project_environment_clone_postgres_verifications_key_id_chec_pq TO project_environment_clone_postgres_verifications_key_id_check;
+ALTER TABLE project_environment_secrets RENAME CONSTRAINT project_environment_secrets_kid_shape_pq TO project_environment_secrets_kid_shape;
+ALTER TABLE release_secret_key_retirements RENAME CONSTRAINT release_secret_key_retirements_kid_check_pq TO release_secret_key_retirements_kid_check;
+ALTER TABLE sandbox_browser_profiles RENAME CONSTRAINT sandbox_browser_profiles_sealed_key_check_pq TO sandbox_browser_profiles_sealed_key_check;
+ALTER TABLE secret_group_values RENAME CONSTRAINT secret_group_values_kid_shape_pq TO secret_group_values_kid_shape;
+ALTER TABLE snapshots RENAME CONSTRAINT snapshots_sealed_key_check_pq TO snapshots_sealed_key_check;
+ALTER TABLE tool_oauth_authorizations RENAME CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_pq TO tool_oauth_authorizations_flow_ciphertext_check;
 
 -- +goose Down
 SET lock_timeout = '5s';
 -- Hybrid rows written since stay; the restored narrower CHECKs are NOT VALID
 -- so the rollback deletes nothing, and they refuse new hybrid writes again.
+-- Each takes its old name back the same way the Up gave it to the wider one.
 
 -- +goose StatementBegin
 DO $restore1$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_execution_workflows'::regclass AND conname = 'agent_execution_workflows_payload_kid_check') THEN
-    ALTER TABLE agent_execution_workflows ADD CONSTRAINT agent_execution_workflows_payload_kid_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_execution_workflows'::regclass AND conname = 'agent_execution_workflows_payload_kid_check_v0') THEN
+    ALTER TABLE agent_execution_workflows ADD CONSTRAINT agent_execution_workflows_payload_kid_check_v0
       CHECK ((((payload_kid = ''::text) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text]))) OR (((length(payload_kid) >= 1) AND (length(payload_kid) <= 255)) AND (status = ANY (ARRAY['queued'::text, 'running'::text]))))) NOT VALID;
   END IF;
 END
 $restore1$;
 -- +goose StatementEnd
-ALTER TABLE agent_execution_workflows DROP CONSTRAINT IF EXISTS agent_execution_workflows_payload_kid_check_pq;
+ALTER TABLE agent_execution_workflows DROP CONSTRAINT IF EXISTS agent_execution_workflows_payload_kid_check;
+ALTER TABLE agent_execution_workflows RENAME CONSTRAINT agent_execution_workflows_payload_kid_check_v0 TO agent_execution_workflows_payload_kid_check;
 -- +goose StatementBegin
 DO $restore2$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'application_standard_log_destinations'::regclass AND conname = 'application_standard_log_destinations_auth_header_sealed_check') THEN
-    ALTER TABLE application_standard_log_destinations ADD CONSTRAINT application_standard_log_destinations_auth_header_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'application_standard_log_destinations'::regclass AND conname = 'application_standard_log_destinations_auth_header_sealed_che_v0') THEN
+    ALTER TABLE application_standard_log_destinations ADD CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_v0
       CHECK ((octet_length(auth_header_sealed) <= 8192)) NOT VALID;
   END IF;
 END
 $restore2$;
 -- +goose StatementEnd
-ALTER TABLE application_standard_log_destinations DROP CONSTRAINT IF EXISTS application_standard_log_destinations_auth_header_sealed_che_pq;
+ALTER TABLE application_standard_log_destinations DROP CONSTRAINT IF EXISTS application_standard_log_destinations_auth_header_sealed_check;
+ALTER TABLE application_standard_log_destinations RENAME CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_v0 TO application_standard_log_destinations_auth_header_sealed_check;
 -- +goose StatementBegin
 DO $restore3$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'crash_captures'::regclass AND conname = 'crash_captures_encryption_chk') THEN
-    ALTER TABLE crash_captures ADD CONSTRAINT crash_captures_encryption_chk
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'crash_captures'::regclass AND conname = 'crash_captures_encryption_chk_v0') THEN
+    ALTER TABLE crash_captures ADD CONSTRAINT crash_captures_encryption_chk_v0
       CHECK (((plaintext_state = ANY (ARRAY['present'::text, 'purging'::text, 'absent'::text, 'staging'::text, 'staged'::text, 'sealed'::text])) AND ((encrypted_at IS NULL) OR (status = ANY (ARRAY['ready'::text, 'expired'::text]))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (plaintext_state = 'present'::text))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (sealed_key IS NULL))) AND ((status <> 'expired'::text) OR ((sealed_key IS NULL) AND (plaintext_state = 'absent'::text))) AND ((plaintext_state <> 'sealed'::text) OR (status = 'ready'::text)) AND ((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096))))) NOT VALID;
   END IF;
 END
 $restore3$;
 -- +goose StatementEnd
-ALTER TABLE crash_captures DROP CONSTRAINT IF EXISTS crash_captures_encryption_chk_pq;
+ALTER TABLE crash_captures DROP CONSTRAINT IF EXISTS crash_captures_encryption_chk;
+ALTER TABLE crash_captures RENAME CONSTRAINT crash_captures_encryption_chk_v0 TO crash_captures_encryption_chk;
 -- +goose StatementBegin
 DO $restore4$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_api_mcp_keys'::regclass AND conname = 'data_api_mcp_keys_sealed_key_check') THEN
-    ALTER TABLE data_api_mcp_keys ADD CONSTRAINT data_api_mcp_keys_sealed_key_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_api_mcp_keys'::regclass AND conname = 'data_api_mcp_keys_sealed_key_check_v0') THEN
+    ALTER TABLE data_api_mcp_keys ADD CONSTRAINT data_api_mcp_keys_sealed_key_check_v0
       CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))) NOT VALID;
   END IF;
 END
 $restore4$;
 -- +goose StatementEnd
-ALTER TABLE data_api_mcp_keys DROP CONSTRAINT IF EXISTS data_api_mcp_keys_sealed_key_check_pq;
+ALTER TABLE data_api_mcp_keys DROP CONSTRAINT IF EXISTS data_api_mcp_keys_sealed_key_check;
+ALTER TABLE data_api_mcp_keys RENAME CONSTRAINT data_api_mcp_keys_sealed_key_check_v0 TO data_api_mcp_keys_sealed_key_check;
 -- +goose StatementBegin
 DO $restore5$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_pipeline_alerts'::regclass AND conname = 'data_pipeline_alerts_ciphertext_check') THEN
-    ALTER TABLE data_pipeline_alerts ADD CONSTRAINT data_pipeline_alerts_ciphertext_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_pipeline_alerts'::regclass AND conname = 'data_pipeline_alerts_ciphertext_check_v0') THEN
+    ALTER TABLE data_pipeline_alerts ADD CONSTRAINT data_pipeline_alerts_ciphertext_check_v0
       CHECK ((octet_length(ciphertext) <= 16384)) NOT VALID;
   END IF;
 END
 $restore5$;
 -- +goose StatementEnd
-ALTER TABLE data_pipeline_alerts DROP CONSTRAINT IF EXISTS data_pipeline_alerts_ciphertext_check_pq;
+ALTER TABLE data_pipeline_alerts DROP CONSTRAINT IF EXISTS data_pipeline_alerts_ciphertext_check;
+ALTER TABLE data_pipeline_alerts RENAME CONSTRAINT data_pipeline_alerts_ciphertext_check_v0 TO data_pipeline_alerts_ciphertext_check;
 -- +goose StatementBegin
 DO $restore6$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_pipeline_connections'::regclass AND conname = 'data_pipeline_connections_ciphertext_check') THEN
-    ALTER TABLE data_pipeline_connections ADD CONSTRAINT data_pipeline_connections_ciphertext_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_pipeline_connections'::regclass AND conname = 'data_pipeline_connections_ciphertext_check_v0') THEN
+    ALTER TABLE data_pipeline_connections ADD CONSTRAINT data_pipeline_connections_ciphertext_check_v0
       CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 16384))) NOT VALID;
   END IF;
 END
 $restore6$;
 -- +goose StatementEnd
-ALTER TABLE data_pipeline_connections DROP CONSTRAINT IF EXISTS data_pipeline_connections_ciphertext_check_pq;
+ALTER TABLE data_pipeline_connections DROP CONSTRAINT IF EXISTS data_pipeline_connections_ciphertext_check;
+ALTER TABLE data_pipeline_connections RENAME CONSTRAINT data_pipeline_connections_ciphertext_check_v0 TO data_pipeline_connections_ciphertext_check;
 -- +goose StatementBegin
 DO $restore7$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'deployment_sidecar_env_reseals'::regclass AND conname = 'deployment_sidecar_env_reseals_kid_check') THEN
-    ALTER TABLE deployment_sidecar_env_reseals ADD CONSTRAINT deployment_sidecar_env_reseals_kid_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'deployment_sidecar_env_reseals'::regclass AND conname = 'deployment_sidecar_env_reseals_kid_check_v0') THEN
+    ALTER TABLE deployment_sidecar_env_reseals ADD CONSTRAINT deployment_sidecar_env_reseals_kid_check_v0
       CHECK ((kid ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore7$;
 -- +goose StatementEnd
-ALTER TABLE deployment_sidecar_env_reseals DROP CONSTRAINT IF EXISTS deployment_sidecar_env_reseals_kid_check_pq;
+ALTER TABLE deployment_sidecar_env_reseals DROP CONSTRAINT IF EXISTS deployment_sidecar_env_reseals_kid_check;
+ALTER TABLE deployment_sidecar_env_reseals RENAME CONSTRAINT deployment_sidecar_env_reseals_kid_check_v0 TO deployment_sidecar_env_reseals_kid_check;
 -- +goose StatementBegin
 DO $restore8$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'edge_rule_header_secrets'::regclass AND conname = 'edge_rule_header_secrets_ciphertext_check') THEN
-    ALTER TABLE edge_rule_header_secrets ADD CONSTRAINT edge_rule_header_secrets_ciphertext_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'edge_rule_header_secrets'::regclass AND conname = 'edge_rule_header_secrets_ciphertext_check_v0') THEN
+    ALTER TABLE edge_rule_header_secrets ADD CONSTRAINT edge_rule_header_secrets_ciphertext_check_v0
       CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 16384))) NOT VALID;
   END IF;
 END
 $restore8$;
 -- +goose StatementEnd
-ALTER TABLE edge_rule_header_secrets DROP CONSTRAINT IF EXISTS edge_rule_header_secrets_ciphertext_check_pq;
+ALTER TABLE edge_rule_header_secrets DROP CONSTRAINT IF EXISTS edge_rule_header_secrets_ciphertext_check;
+ALTER TABLE edge_rule_header_secrets RENAME CONSTRAINT edge_rule_header_secrets_ciphertext_check_v0 TO edge_rule_header_secrets_ciphertext_check;
 -- +goose StatementBegin
 DO $restore9$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'edge_tls_certificates'::regclass AND conname = 'edge_tls_certificates_key_kid_check') THEN
-    ALTER TABLE edge_tls_certificates ADD CONSTRAINT edge_tls_certificates_key_kid_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'edge_tls_certificates'::regclass AND conname = 'edge_tls_certificates_key_kid_check_v0') THEN
+    ALTER TABLE edge_tls_certificates ADD CONSTRAINT edge_tls_certificates_key_kid_check_v0
       CHECK (((octet_length(key_kid) >= 1) AND (octet_length(key_kid) <= 256))) NOT VALID;
   END IF;
 END
 $restore9$;
 -- +goose StatementEnd
-ALTER TABLE edge_tls_certificates DROP CONSTRAINT IF EXISTS edge_tls_certificates_key_kid_check_pq;
+ALTER TABLE edge_tls_certificates DROP CONSTRAINT IF EXISTS edge_tls_certificates_key_kid_check;
+ALTER TABLE edge_tls_certificates RENAME CONSTRAINT edge_tls_certificates_key_kid_check_v0 TO edge_tls_certificates_key_kid_check;
 -- +goose StatementBegin
 DO $restore10$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'edge_tls_certificates'::regclass AND conname = 'edge_tls_certificates_key_sealed_check') THEN
-    ALTER TABLE edge_tls_certificates ADD CONSTRAINT edge_tls_certificates_key_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'edge_tls_certificates'::regclass AND conname = 'edge_tls_certificates_key_sealed_check_v0') THEN
+    ALTER TABLE edge_tls_certificates ADD CONSTRAINT edge_tls_certificates_key_sealed_check_v0
       CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 65536))) NOT VALID;
   END IF;
 END
 $restore10$;
 -- +goose StatementEnd
-ALTER TABLE edge_tls_certificates DROP CONSTRAINT IF EXISTS edge_tls_certificates_key_sealed_check_pq;
+ALTER TABLE edge_tls_certificates DROP CONSTRAINT IF EXISTS edge_tls_certificates_key_sealed_check;
+ALTER TABLE edge_tls_certificates RENAME CONSTRAINT edge_tls_certificates_key_sealed_check_v0 TO edge_tls_certificates_key_sealed_check;
 -- +goose StatementBegin
 DO $restore11$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'execution_files'::regclass AND conname = 'execution_files_sealed_key_check') THEN
-    ALTER TABLE execution_files ADD CONSTRAINT execution_files_sealed_key_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'execution_files'::regclass AND conname = 'execution_files_sealed_key_check_v0') THEN
+    ALTER TABLE execution_files ADD CONSTRAINT execution_files_sealed_key_check_v0
       CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))) NOT VALID;
   END IF;
 END
 $restore11$;
 -- +goose StatementEnd
-ALTER TABLE execution_files DROP CONSTRAINT IF EXISTS execution_files_sealed_key_check_pq;
+ALTER TABLE execution_files DROP CONSTRAINT IF EXISTS execution_files_sealed_key_check;
+ALTER TABLE execution_files RENAME CONSTRAINT execution_files_sealed_key_check_v0 TO execution_files_sealed_key_check;
 -- +goose StatementBegin
 DO $restore12$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'execution_payloads'::regclass AND conname = 'execution_payloads_kid_check') THEN
-    ALTER TABLE execution_payloads ADD CONSTRAINT execution_payloads_kid_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'execution_payloads'::regclass AND conname = 'execution_payloads_kid_check_v0') THEN
+    ALTER TABLE execution_payloads ADD CONSTRAINT execution_payloads_kid_check_v0
       CHECK (((length(kid) >= 1) AND (length(kid) <= 255))) NOT VALID;
   END IF;
 END
 $restore12$;
 -- +goose StatementEnd
-ALTER TABLE execution_payloads DROP CONSTRAINT IF EXISTS execution_payloads_kid_check_pq;
+ALTER TABLE execution_payloads DROP CONSTRAINT IF EXISTS execution_payloads_kid_check;
+ALTER TABLE execution_payloads RENAME CONSTRAINT execution_payloads_kid_check_v0 TO execution_payloads_kid_check;
 -- +goose StatementBegin
 DO $restore13$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'execution_task_versions'::regclass AND conname = 'execution_task_versions_kid_check') THEN
-    ALTER TABLE execution_task_versions ADD CONSTRAINT execution_task_versions_kid_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'execution_task_versions'::regclass AND conname = 'execution_task_versions_kid_check_v0') THEN
+    ALTER TABLE execution_task_versions ADD CONSTRAINT execution_task_versions_kid_check_v0
       CHECK (((length(kid) >= 1) AND (length(kid) <= 200))) NOT VALID;
   END IF;
 END
 $restore13$;
 -- +goose StatementEnd
-ALTER TABLE execution_task_versions DROP CONSTRAINT IF EXISTS execution_task_versions_kid_check_pq;
+ALTER TABLE execution_task_versions DROP CONSTRAINT IF EXISTS execution_task_versions_kid_check;
+ALTER TABLE execution_task_versions RENAME CONSTRAINT execution_task_versions_kid_check_v0 TO execution_task_versions_kid_check;
 -- +goose StatementBegin
 DO $restore14$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'github_webhook_secrets'::regclass AND conname = 'github_webhook_secrets_secret_sealed_chk') THEN
-    ALTER TABLE github_webhook_secrets ADD CONSTRAINT github_webhook_secrets_secret_sealed_chk
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'github_webhook_secrets'::regclass AND conname = 'github_webhook_secrets_secret_sealed_chk_v0') THEN
+    ALTER TABLE github_webhook_secrets ADD CONSTRAINT github_webhook_secrets_secret_sealed_chk_v0
       CHECK (((secret_sealed IS NULL) OR ((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 4096)))) NOT VALID;
   END IF;
 END
 $restore14$;
 -- +goose StatementEnd
-ALTER TABLE github_webhook_secrets DROP CONSTRAINT IF EXISTS github_webhook_secrets_secret_sealed_chk_pq;
+ALTER TABLE github_webhook_secrets DROP CONSTRAINT IF EXISTS github_webhook_secrets_secret_sealed_chk;
+ALTER TABLE github_webhook_secrets RENAME CONSTRAINT github_webhook_secrets_secret_sealed_chk_v0 TO github_webhook_secrets_secret_sealed_chk;
 -- +goose StatementBegin
 DO $restore15$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'issue_slack_installations'::regclass AND conname = 'issue_slack_installations_token_sealed_check') THEN
-    ALTER TABLE issue_slack_installations ADD CONSTRAINT issue_slack_installations_token_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'issue_slack_installations'::regclass AND conname = 'issue_slack_installations_token_sealed_check_v0') THEN
+    ALTER TABLE issue_slack_installations ADD CONSTRAINT issue_slack_installations_token_sealed_check_v0
       CHECK ((octet_length(token_sealed) <= 8192)) NOT VALID;
   END IF;
 END
 $restore15$;
 -- +goose StatementEnd
-ALTER TABLE issue_slack_installations DROP CONSTRAINT IF EXISTS issue_slack_installations_token_sealed_check_pq;
+ALTER TABLE issue_slack_installations DROP CONSTRAINT IF EXISTS issue_slack_installations_token_sealed_check;
+ALTER TABLE issue_slack_installations RENAME CONSTRAINT issue_slack_installations_token_sealed_check_v0 TO issue_slack_installations_token_sealed_check;
 -- +goose StatementBegin
 DO $restore16$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'issue_slack_interaction_policies'::regclass AND conname = 'issue_slack_interaction_policies_secret_sealed_check') THEN
-    ALTER TABLE issue_slack_interaction_policies ADD CONSTRAINT issue_slack_interaction_policies_secret_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'issue_slack_interaction_policies'::regclass AND conname = 'issue_slack_interaction_policies_secret_sealed_check_v0') THEN
+    ALTER TABLE issue_slack_interaction_policies ADD CONSTRAINT issue_slack_interaction_policies_secret_sealed_check_v0
       CHECK (((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 8192))) NOT VALID;
   END IF;
 END
 $restore16$;
 -- +goose StatementEnd
-ALTER TABLE issue_slack_interaction_policies DROP CONSTRAINT IF EXISTS issue_slack_interaction_policies_secret_sealed_check_pq;
+ALTER TABLE issue_slack_interaction_policies DROP CONSTRAINT IF EXISTS issue_slack_interaction_policies_secret_sealed_check;
+ALTER TABLE issue_slack_interaction_policies RENAME CONSTRAINT issue_slack_interaction_policies_secret_sealed_check_v0 TO issue_slack_interaction_policies_secret_sealed_check;
 -- +goose StatementBegin
 DO $restore17$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'issue_slack_oauth_flows'::regclass AND conname = 'issue_slack_oauth_flows_sealed_check') THEN
-    ALTER TABLE issue_slack_oauth_flows ADD CONSTRAINT issue_slack_oauth_flows_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'issue_slack_oauth_flows'::regclass AND conname = 'issue_slack_oauth_flows_sealed_check_v0') THEN
+    ALTER TABLE issue_slack_oauth_flows ADD CONSTRAINT issue_slack_oauth_flows_sealed_check_v0
       CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 16384))) NOT VALID;
   END IF;
 END
 $restore17$;
 -- +goose StatementEnd
-ALTER TABLE issue_slack_oauth_flows DROP CONSTRAINT IF EXISTS issue_slack_oauth_flows_sealed_check_pq;
+ALTER TABLE issue_slack_oauth_flows DROP CONSTRAINT IF EXISTS issue_slack_oauth_flows_sealed_check;
+ALTER TABLE issue_slack_oauth_flows RENAME CONSTRAINT issue_slack_oauth_flows_sealed_check_v0 TO issue_slack_oauth_flows_sealed_check;
 -- +goose StatementBegin
 DO $restore18$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_keys'::regclass AND conname = 'managed_postgres_live_keys_recipient_check') THEN
-    ALTER TABLE managed_postgres_live_keys ADD CONSTRAINT managed_postgres_live_keys_recipient_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_keys'::regclass AND conname = 'managed_postgres_live_keys_recipient_check_v0') THEN
+    ALTER TABLE managed_postgres_live_keys ADD CONSTRAINT managed_postgres_live_keys_recipient_check_v0
       CHECK ((recipient ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore18$;
 -- +goose StatementEnd
-ALTER TABLE managed_postgres_live_keys DROP CONSTRAINT IF EXISTS managed_postgres_live_keys_recipient_check_pq;
+ALTER TABLE managed_postgres_live_keys DROP CONSTRAINT IF EXISTS managed_postgres_live_keys_recipient_check;
+ALTER TABLE managed_postgres_live_keys RENAME CONSTRAINT managed_postgres_live_keys_recipient_check_v0 TO managed_postgres_live_keys_recipient_check;
 -- +goose StatementBegin
 DO $restore19$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_keys'::regclass AND conname = 'managed_postgres_live_keys_sealed_secret_check') THEN
-    ALTER TABLE managed_postgres_live_keys ADD CONSTRAINT managed_postgres_live_keys_sealed_secret_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_keys'::regclass AND conname = 'managed_postgres_live_keys_sealed_secret_check_v0') THEN
+    ALTER TABLE managed_postgres_live_keys ADD CONSTRAINT managed_postgres_live_keys_sealed_secret_check_v0
       CHECK (((octet_length(sealed_secret) >= 1) AND (octet_length(sealed_secret) <= 4096))) NOT VALID;
   END IF;
 END
 $restore19$;
 -- +goose StatementEnd
-ALTER TABLE managed_postgres_live_keys DROP CONSTRAINT IF EXISTS managed_postgres_live_keys_sealed_secret_check_pq;
+ALTER TABLE managed_postgres_live_keys DROP CONSTRAINT IF EXISTS managed_postgres_live_keys_sealed_secret_check;
+ALTER TABLE managed_postgres_live_keys RENAME CONSTRAINT managed_postgres_live_keys_sealed_secret_check_v0 TO managed_postgres_live_keys_sealed_secret_check;
 -- +goose StatementBegin
 DO $restore20$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_logins'::regclass AND conname = 'managed_postgres_live_logins_recipient_check') THEN
-    ALTER TABLE managed_postgres_live_logins ADD CONSTRAINT managed_postgres_live_logins_recipient_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_logins'::regclass AND conname = 'managed_postgres_live_logins_recipient_check_v0') THEN
+    ALTER TABLE managed_postgres_live_logins ADD CONSTRAINT managed_postgres_live_logins_recipient_check_v0
       CHECK ((recipient ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore20$;
 -- +goose StatementEnd
-ALTER TABLE managed_postgres_live_logins DROP CONSTRAINT IF EXISTS managed_postgres_live_logins_recipient_check_pq;
+ALTER TABLE managed_postgres_live_logins DROP CONSTRAINT IF EXISTS managed_postgres_live_logins_recipient_check;
+ALTER TABLE managed_postgres_live_logins RENAME CONSTRAINT managed_postgres_live_logins_recipient_check_v0 TO managed_postgres_live_logins_recipient_check;
 -- +goose StatementBegin
 DO $restore21$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_logins'::regclass AND conname = 'managed_postgres_live_logins_sealed_login_check') THEN
-    ALTER TABLE managed_postgres_live_logins ADD CONSTRAINT managed_postgres_live_logins_sealed_login_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_logins'::regclass AND conname = 'managed_postgres_live_logins_sealed_login_check_v0') THEN
+    ALTER TABLE managed_postgres_live_logins ADD CONSTRAINT managed_postgres_live_logins_sealed_login_check_v0
       CHECK (((octet_length(sealed_login) >= 1) AND (octet_length(sealed_login) <= 8192))) NOT VALID;
   END IF;
 END
 $restore21$;
 -- +goose StatementEnd
-ALTER TABLE managed_postgres_live_logins DROP CONSTRAINT IF EXISTS managed_postgres_live_logins_sealed_login_check_pq;
+ALTER TABLE managed_postgres_live_logins DROP CONSTRAINT IF EXISTS managed_postgres_live_logins_sealed_login_check;
+ALTER TABLE managed_postgres_live_logins RENAME CONSTRAINT managed_postgres_live_logins_sealed_login_check_v0 TO managed_postgres_live_logins_sealed_login_check;
 -- +goose StatementBegin
 DO $restore22$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_realtime_endpoints'::regclass AND conname = 'managed_realtime_tokens_len_chk') THEN
-    ALTER TABLE managed_realtime_endpoints ADD CONSTRAINT managed_realtime_tokens_len_chk
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_realtime_endpoints'::regclass AND conname = 'managed_realtime_tokens_len_chk_v0') THEN
+    ALTER TABLE managed_realtime_endpoints ADD CONSTRAINT managed_realtime_tokens_len_chk_v0
       CHECK (((octet_length(callback_auth_token_sealed) <= 4096) AND (octet_length(auth_token_sealed) <= 4096) AND (octet_length(auth_token_previous_sealed) <= 4096))) NOT VALID;
   END IF;
 END
 $restore22$;
 -- +goose StatementEnd
-ALTER TABLE managed_realtime_endpoints DROP CONSTRAINT IF EXISTS managed_realtime_tokens_len_chk_pq;
+ALTER TABLE managed_realtime_endpoints DROP CONSTRAINT IF EXISTS managed_realtime_tokens_len_chk;
+ALTER TABLE managed_realtime_endpoints RENAME CONSTRAINT managed_realtime_tokens_len_chk_v0 TO managed_realtime_tokens_len_chk;
 -- +goose StatementBegin
 DO $restore23$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mcp_readiness_fallback_policies'::regclass AND conname = 'mcp_readiness_fallback_policies_integration_key_sealed_check') THEN
-    ALTER TABLE mcp_readiness_fallback_policies ADD CONSTRAINT mcp_readiness_fallback_policies_integration_key_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mcp_readiness_fallback_policies'::regclass AND conname = 'mcp_readiness_fallback_policies_integration_key_sealed_check_v0') THEN
+    ALTER TABLE mcp_readiness_fallback_policies ADD CONSTRAINT mcp_readiness_fallback_policies_integration_key_sealed_check_v0
       CHECK ((octet_length(integration_key_sealed) <= 4096)) NOT VALID;
   END IF;
 END
 $restore23$;
 -- +goose StatementEnd
-ALTER TABLE mcp_readiness_fallback_policies DROP CONSTRAINT IF EXISTS mcp_readiness_fallback_policies_integration_key_sealed_check_pq;
+ALTER TABLE mcp_readiness_fallback_policies DROP CONSTRAINT IF EXISTS mcp_readiness_fallback_policies_integration_key_sealed_check;
+ALTER TABLE mcp_readiness_fallback_policies RENAME CONSTRAINT mcp_readiness_fallback_policies_integration_key_sealed_check_v0 TO mcp_readiness_fallback_policies_integration_key_sealed_check;
 -- +goose StatementBegin
 DO $restore24$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mcp_readiness_pagerduty_acknowledgements'::regclass AND conname = 'mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_check') THEN
-    ALTER TABLE mcp_readiness_pagerduty_acknowledgements ADD CONSTRAINT mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mcp_readiness_pagerduty_acknowledgements'::regclass AND conname = 'mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_ch_v0') THEN
+    ALTER TABLE mcp_readiness_pagerduty_acknowledgements ADD CONSTRAINT mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_ch_v0
       CHECK ((octet_length(signing_secret_sealed) <= 4096)) NOT VALID;
   END IF;
 END
 $restore24$;
 -- +goose StatementEnd
-ALTER TABLE mcp_readiness_pagerduty_acknowledgements DROP CONSTRAINT IF EXISTS mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_ch_pq;
+ALTER TABLE mcp_readiness_pagerduty_acknowledgements DROP CONSTRAINT IF EXISTS mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_check;
+ALTER TABLE mcp_readiness_pagerduty_acknowledgements RENAME CONSTRAINT mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_ch_v0 TO mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_check;
 -- +goose StatementBegin
 DO $restore25$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mcp_readiness_pagerduty_policies'::regclass AND conname = 'mcp_readiness_pagerduty_policies_integration_key_sealed_check') THEN
-    ALTER TABLE mcp_readiness_pagerduty_policies ADD CONSTRAINT mcp_readiness_pagerduty_policies_integration_key_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mcp_readiness_pagerduty_policies'::regclass AND conname = 'mcp_readiness_pagerduty_policies_integration_key_sealed_chec_v0') THEN
+    ALTER TABLE mcp_readiness_pagerduty_policies ADD CONSTRAINT mcp_readiness_pagerduty_policies_integration_key_sealed_chec_v0
       CHECK ((octet_length(integration_key_sealed) <= 4096)) NOT VALID;
   END IF;
 END
 $restore25$;
 -- +goose StatementEnd
-ALTER TABLE mcp_readiness_pagerduty_policies DROP CONSTRAINT IF EXISTS mcp_readiness_pagerduty_policies_integration_key_sealed_chec_pq;
+ALTER TABLE mcp_readiness_pagerduty_policies DROP CONSTRAINT IF EXISTS mcp_readiness_pagerduty_policies_integration_key_sealed_check;
+ALTER TABLE mcp_readiness_pagerduty_policies RENAME CONSTRAINT mcp_readiness_pagerduty_policies_integration_key_sealed_chec_v0 TO mcp_readiness_pagerduty_policies_integration_key_sealed_check;
 -- +goose StatementBegin
 DO $restore26$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'neon_project_keys'::regclass AND conname = 'neon_project_keys_sealed_key_check') THEN
-    ALTER TABLE neon_project_keys ADD CONSTRAINT neon_project_keys_sealed_key_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'neon_project_keys'::regclass AND conname = 'neon_project_keys_sealed_key_check_v0') THEN
+    ALTER TABLE neon_project_keys ADD CONSTRAINT neon_project_keys_sealed_key_check_v0
       CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))) NOT VALID;
   END IF;
 END
 $restore26$;
 -- +goose StatementEnd
-ALTER TABLE neon_project_keys DROP CONSTRAINT IF EXISTS neon_project_keys_sealed_key_check_pq;
+ALTER TABLE neon_project_keys DROP CONSTRAINT IF EXISTS neon_project_keys_sealed_key_check;
+ALTER TABLE neon_project_keys RENAME CONSTRAINT neon_project_keys_sealed_key_check_v0 TO neon_project_keys_sealed_key_check;
 -- +goose StatementBegin
 DO $restore27$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'object_storage_s3_credentials'::regclass AND conname = 'object_storage_s3_credentials_kid_check') THEN
-    ALTER TABLE object_storage_s3_credentials ADD CONSTRAINT object_storage_s3_credentials_kid_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'object_storage_s3_credentials'::regclass AND conname = 'object_storage_s3_credentials_kid_check_v0') THEN
+    ALTER TABLE object_storage_s3_credentials ADD CONSTRAINT object_storage_s3_credentials_kid_check_v0
       CHECK (((length(kid) >= 1) AND (length(kid) <= 255))) NOT VALID;
   END IF;
 END
 $restore27$;
 -- +goose StatementEnd
-ALTER TABLE object_storage_s3_credentials DROP CONSTRAINT IF EXISTS object_storage_s3_credentials_kid_check_pq;
+ALTER TABLE object_storage_s3_credentials DROP CONSTRAINT IF EXISTS object_storage_s3_credentials_kid_check;
+ALTER TABLE object_storage_s3_credentials RENAME CONSTRAINT object_storage_s3_credentials_kid_check_v0 TO object_storage_s3_credentials_kid_check;
 -- +goose StatementBegin
 DO $restore28$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'object_storage_workload_credentials'::regclass AND conname = 'object_storage_workload_credentials_kid_check') THEN
-    ALTER TABLE object_storage_workload_credentials ADD CONSTRAINT object_storage_workload_credentials_kid_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'object_storage_workload_credentials'::regclass AND conname = 'object_storage_workload_credentials_kid_check_v0') THEN
+    ALTER TABLE object_storage_workload_credentials ADD CONSTRAINT object_storage_workload_credentials_kid_check_v0
       CHECK (((length(kid) >= 1) AND (length(kid) <= 255))) NOT VALID;
   END IF;
 END
 $restore28$;
 -- +goose StatementEnd
-ALTER TABLE object_storage_workload_credentials DROP CONSTRAINT IF EXISTS object_storage_workload_credentials_kid_check_pq;
+ALTER TABLE object_storage_workload_credentials DROP CONSTRAINT IF EXISTS object_storage_workload_credentials_kid_check;
+ALTER TABLE object_storage_workload_credentials RENAME CONSTRAINT object_storage_workload_credentials_kid_check_v0 TO object_storage_workload_credentials_kid_check;
 -- +goose StatementBegin
 DO $restore29$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'outbound_integration_credential_keys'::regclass AND conname = 'outbound_integration_credential_keys_sealed_chk') THEN
-    ALTER TABLE outbound_integration_credential_keys ADD CONSTRAINT outbound_integration_credential_keys_sealed_chk
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'outbound_integration_credential_keys'::regclass AND conname = 'outbound_integration_credential_keys_sealed_chk_v0') THEN
+    ALTER TABLE outbound_integration_credential_keys ADD CONSTRAINT outbound_integration_credential_keys_sealed_chk_v0
       CHECK (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 65536))) NOT VALID;
   END IF;
 END
 $restore29$;
 -- +goose StatementEnd
-ALTER TABLE outbound_integration_credential_keys DROP CONSTRAINT IF EXISTS outbound_integration_credential_keys_sealed_chk_pq;
+ALTER TABLE outbound_integration_credential_keys DROP CONSTRAINT IF EXISTS outbound_integration_credential_keys_sealed_chk;
+ALTER TABLE outbound_integration_credential_keys RENAME CONSTRAINT outbound_integration_credential_keys_sealed_chk_v0 TO outbound_integration_credential_keys_sealed_chk;
 -- +goose StatementBegin
 DO $restore30$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'outbound_integration_credentials'::regclass AND conname = 'outbound_integration_credentials_authorization_sealed_check') THEN
-    ALTER TABLE outbound_integration_credentials ADD CONSTRAINT outbound_integration_credentials_authorization_sealed_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'outbound_integration_credentials'::regclass AND conname = 'outbound_integration_credentials_authorization_sealed_check_v0') THEN
+    ALTER TABLE outbound_integration_credentials ADD CONSTRAINT outbound_integration_credentials_authorization_sealed_check_v0
       CHECK (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 65536))) NOT VALID;
   END IF;
 END
 $restore30$;
 -- +goose StatementEnd
-ALTER TABLE outbound_integration_credentials DROP CONSTRAINT IF EXISTS outbound_integration_credentials_authorization_sealed_check_pq;
+ALTER TABLE outbound_integration_credentials DROP CONSTRAINT IF EXISTS outbound_integration_credentials_authorization_sealed_check;
+ALTER TABLE outbound_integration_credentials RENAME CONSTRAINT outbound_integration_credentials_authorization_sealed_check_v0 TO outbound_integration_credentials_authorization_sealed_check;
 -- +goose StatementBegin
 DO $restore31$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'platform_mail_producer_outbox'::regclass AND conname = 'platform_mail_producer_outbox_security_alert_check') THEN
-    ALTER TABLE platform_mail_producer_outbox ADD CONSTRAINT platform_mail_producer_outbox_security_alert_check
-      CHECK ((((template <> ALL (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND ((octet_length(sealed_security_alert) >= 64) AND (octet_length(sealed_security_alert) <= 4096)) AND (security_alert_key_id ~ '^[0-9a-f]{64}$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)))))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_recipient_sealed_check_v0') THEN
+    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_recipient_sealed_check_v0
+      CHECK ((octet_length(recipient_sealed) <= 4096)) NOT VALID;
   END IF;
 END
 $restore31$;
 -- +goose StatementEnd
-ALTER TABLE platform_mail_producer_outbox DROP CONSTRAINT IF EXISTS platform_mail_producer_outbox_security_alert_check_pq;
+ALTER TABLE product_control_email_deliveries DROP CONSTRAINT IF EXISTS product_control_email_deliveries_recipient_sealed_check;
+ALTER TABLE product_control_email_deliveries RENAME CONSTRAINT product_control_email_deliveries_recipient_sealed_check_v0 TO product_control_email_deliveries_recipient_sealed_check;
 -- +goose StatementBegin
 DO $restore32$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'platform_mail_producer_outbox'::regclass AND conname = 'platform_mail_producer_outbox_verification_v2_check') THEN
-    ALTER TABLE platform_mail_producer_outbox ADD CONSTRAINT platform_mail_producer_outbox_verification_v2_check
-      CHECK ((((template = 'account_deletion_pending'::text) AND (deletion_requested_at IS NOT NULL) AND (restore_until IS NOT NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_disable_request'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NOT NULL) AND (octet_length(verification_token_hash) = ANY (ARRAY[32, 33])) AND ((octet_length(sealed_verification) >= 64) AND (octet_length(sealed_verification) <= 4096)) AND (verification_key_id ~ '^[0-9a-f]{64}$'::text) AND ((length(verification_origin) >= 9) AND (length(verification_origin) <= 2048)) AND (verification_origin ~ '^https://[^/?#[:space:]]+$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)))))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_unsubscribe_sealed_check_v0') THEN
+    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check_v0
+      CHECK ((octet_length(unsubscribe_sealed) <= 4096)) NOT VALID;
   END IF;
 END
 $restore32$;
 -- +goose StatementEnd
-ALTER TABLE platform_mail_producer_outbox DROP CONSTRAINT IF EXISTS platform_mail_producer_outbox_verification_v2_check_pq;
+ALTER TABLE product_control_email_deliveries DROP CONSTRAINT IF EXISTS product_control_email_deliveries_unsubscribe_sealed_check;
+ALTER TABLE product_control_email_deliveries RENAME CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check_v0 TO product_control_email_deliveries_unsubscribe_sealed_check;
 -- +goose StatementBegin
 DO $restore33$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_recipient_sealed_check') THEN
-    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_recipient_sealed_check
-      CHECK ((octet_length(recipient_sealed) <= 4096)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscription_pause_recipient_sealed_ch_v0') THEN
+    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscription_pause_recipient_sealed_ch_v0
+      CHECK ((octet_length(pause_recipient_sealed) <= 4096)) NOT VALID;
   END IF;
 END
 $restore33$;
 -- +goose StatementEnd
-ALTER TABLE product_control_email_deliveries DROP CONSTRAINT IF EXISTS product_control_email_deliveries_recipient_sealed_check_pq;
+ALTER TABLE product_control_email_subscriptions DROP CONSTRAINT IF EXISTS product_control_email_subscription_pause_recipient_sealed_check;
+ALTER TABLE product_control_email_subscriptions RENAME CONSTRAINT product_control_email_subscription_pause_recipient_sealed_ch_v0 TO product_control_email_subscription_pause_recipient_sealed_check;
 -- +goose StatementBegin
 DO $restore34$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_deliveries'::regclass AND conname = 'product_control_email_deliveries_unsubscribe_sealed_check') THEN
-    ALTER TABLE product_control_email_deliveries ADD CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check
-      CHECK ((octet_length(unsubscribe_sealed) <= 4096)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscriptions_grant_sealed_check_v0') THEN
+    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscriptions_grant_sealed_check_v0
+      CHECK ((octet_length(grant_sealed) <= 4096)) NOT VALID;
   END IF;
 END
 $restore34$;
 -- +goose StatementEnd
-ALTER TABLE product_control_email_deliveries DROP CONSTRAINT IF EXISTS product_control_email_deliveries_unsubscribe_sealed_check_pq;
+ALTER TABLE product_control_email_subscriptions DROP CONSTRAINT IF EXISTS product_control_email_subscriptions_grant_sealed_check;
+ALTER TABLE product_control_email_subscriptions RENAME CONSTRAINT product_control_email_subscriptions_grant_sealed_check_v0 TO product_control_email_subscriptions_grant_sealed_check;
 -- +goose StatementBegin
 DO $restore35$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscription_pause_recipient_sealed_check') THEN
-    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscription_pause_recipient_sealed_check
-      CHECK ((octet_length(pause_recipient_sealed) <= 4096)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connec_ciphertext_ch_v0') THEN
+    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_ch_v0
+      CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 4096))) NOT VALID;
   END IF;
 END
 $restore35$;
 -- +goose StatementEnd
-ALTER TABLE product_control_email_subscriptions DROP CONSTRAINT IF EXISTS product_control_email_subscription_pause_recipient_sealed_ch_pq;
+ALTER TABLE project_environment_clone_checkpoint_pg_connection_values DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_pg_connec_ciphertext_check;
+ALTER TABLE project_environment_clone_checkpoint_pg_connection_values RENAME CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_ch_v0 TO project_environment_clone_checkpoint_pg_connec_ciphertext_check;
 -- +goose StatementBegin
 DO $restore36$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'product_control_email_subscriptions'::regclass AND conname = 'product_control_email_subscriptions_grant_sealed_check') THEN
-    ALTER TABLE product_control_email_subscriptions ADD CONSTRAINT product_control_email_subscriptions_grant_sealed_check
-      CHECK ((octet_length(grant_sealed) <= 4096)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connection_key_id_ch_v0') THEN
+    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_ch_v0
+      CHECK (((length(key_id) >= 1) AND (length(key_id) <= 255))) NOT VALID;
   END IF;
 END
 $restore36$;
 -- +goose StatementEnd
-ALTER TABLE product_control_email_subscriptions DROP CONSTRAINT IF EXISTS product_control_email_subscriptions_grant_sealed_check_pq;
+ALTER TABLE project_environment_clone_checkpoint_pg_connection_values DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_pg_connection_key_id_check;
+ALTER TABLE project_environment_clone_checkpoint_pg_connection_values RENAME CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_ch_v0 TO project_environment_clone_checkpoint_pg_connection_key_id_check;
 -- +goose StatementBegin
 DO $restore37$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connec_ciphertext_check') THEN
-    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres__ciphertext_ch_v0') THEN
+    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_ch_v0
       CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 4096))) NOT VALID;
   END IF;
 END
 $restore37$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_checkpoint_pg_connection_values DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_pg_connec_ciphertext_ch_pq;
+ALTER TABLE project_environment_clone_checkpoint_postgres_credentials DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_postgres__ciphertext_check;
+ALTER TABLE project_environment_clone_checkpoint_postgres_credentials RENAME CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_ch_v0 TO project_environment_clone_checkpoint_postgres__ciphertext_check;
 -- +goose StatementBegin
 DO $restore38$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_pg_connection_values'::regclass AND conname = 'project_environment_clone_checkpoint_pg_connection_key_id_check') THEN
-    ALTER TABLE project_environment_clone_checkpoint_pg_connection_values ADD CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres_cred_key_id_ch_v0') THEN
+    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_ch_v0
       CHECK (((length(key_id) >= 1) AND (length(key_id) <= 255))) NOT VALID;
   END IF;
 END
 $restore38$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_checkpoint_pg_connection_values DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_pg_connection_key_id_ch_pq;
+ALTER TABLE project_environment_clone_checkpoint_postgres_credentials DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_postgres_cred_key_id_check;
+ALTER TABLE project_environment_clone_checkpoint_postgres_credentials RENAME CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_ch_v0 TO project_environment_clone_checkpoint_postgres_cred_key_id_check;
 -- +goose StatementBegin
 DO $restore39$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres__ciphertext_check') THEN
-    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_check
-      CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 4096))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_archives'::regclass AND conname = 'project_environment_clone_postgres_archives_key_id_check_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_archives ADD CONSTRAINT project_environment_clone_postgres_archives_key_id_check_v0
+      CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore39$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_checkpoint_postgres_credentials DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_postgres__ciphertext_ch_pq;
+ALTER TABLE project_environment_clone_postgres_archives DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_archives_key_id_check;
+ALTER TABLE project_environment_clone_postgres_archives RENAME CONSTRAINT project_environment_clone_postgres_archives_key_id_check_v0 TO project_environment_clone_postgres_archives_key_id_check;
 -- +goose StatementBegin
 DO $restore40$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_checkpoint_postgres_credentials'::regclass AND conname = 'project_environment_clone_checkpoint_postgres_cred_key_id_check') THEN
-    ALTER TABLE project_environment_clone_checkpoint_postgres_credentials ADD CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_check
-      CHECK (((length(key_id) >= 1) AND (length(key_id) <= 255))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_checkpoint_selections'::regclass AND conname = 'project_environment_clone_postgres_checkpoint_sele_key_id_ch_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_checkpoint_selections ADD CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_ch_v0
+      CHECK (((key_id <> ''::text) AND (length(key_id) <= 255))) NOT VALID;
   END IF;
 END
 $restore40$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_checkpoint_postgres_credentials DROP CONSTRAINT IF EXISTS project_environment_clone_checkpoint_postgres_cred_key_id_ch_pq;
+ALTER TABLE project_environment_clone_postgres_checkpoint_selections DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_checkpoint_sele_key_id_check;
+ALTER TABLE project_environment_clone_postgres_checkpoint_selections RENAME CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_ch_v0 TO project_environment_clone_postgres_checkpoint_sele_key_id_check;
 -- +goose StatementBegin
 DO $restore41$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_archives'::regclass AND conname = 'project_environment_clone_postgres_archives_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_archives ADD CONSTRAINT project_environment_clone_postgres_archives_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_contents'::regclass AND conname = 'project_environment_clone_postgres_contents_key_id_check_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_contents ADD CONSTRAINT project_environment_clone_postgres_contents_key_id_check_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore41$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_archives DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_archives_key_id_check_pq;
+ALTER TABLE project_environment_clone_postgres_contents DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_contents_key_id_check;
+ALTER TABLE project_environment_clone_postgres_contents RENAME CONSTRAINT project_environment_clone_postgres_contents_key_id_check_v0 TO project_environment_clone_postgres_contents_key_id_check;
 -- +goose StatementBegin
 DO $restore42$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_checkpoint_selections'::regclass AND conname = 'project_environment_clone_postgres_checkpoint_sele_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_checkpoint_selections ADD CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_check
-      CHECK (((key_id <> ''::text) AND (length(key_id) <= 255))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_plans'::regclass AND conname = 'project_environment_clone_postgres_database_plans_key_id_che_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_database_plans ADD CONSTRAINT project_environment_clone_postgres_database_plans_key_id_che_v0
+      CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore42$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_checkpoint_selections DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_checkpoint_sele_key_id_ch_pq;
+ALTER TABLE project_environment_clone_postgres_database_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_plans_key_id_check;
+ALTER TABLE project_environment_clone_postgres_database_plans RENAME CONSTRAINT project_environment_clone_postgres_database_plans_key_id_che_v0 TO project_environment_clone_postgres_database_plans_key_id_check;
 -- +goose StatementBegin
 DO $restore43$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_contents'::regclass AND conname = 'project_environment_clone_postgres_contents_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_contents ADD CONSTRAINT project_environment_clone_postgres_contents_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_database_sql_pi_key_id_ch_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_database_sql_pins ADD CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_ch_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore43$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_contents DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_contents_key_id_check_pq;
+ALTER TABLE project_environment_clone_postgres_database_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_sql_pi_key_id_check;
+ALTER TABLE project_environment_clone_postgres_database_sql_pins RENAME CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_ch_v0 TO project_environment_clone_postgres_database_sql_pi_key_id_check;
 -- +goose StatementBegin
 DO $restore44$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_plans'::regclass AND conname = 'project_environment_clone_postgres_database_plans_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_database_plans ADD CONSTRAINT project_environment_clone_postgres_database_plans_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_inventories'::regclass AND conname = 'project_environment_clone_postgres_inventories_key_id_check_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_inventories ADD CONSTRAINT project_environment_clone_postgres_inventories_key_id_check_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore44$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_database_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_plans_key_id_che_pq;
+ALTER TABLE project_environment_clone_postgres_inventories DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_inventories_key_id_check;
+ALTER TABLE project_environment_clone_postgres_inventories RENAME CONSTRAINT project_environment_clone_postgres_inventories_key_id_check_v0 TO project_environment_clone_postgres_inventories_key_id_check;
 -- +goose StatementBegin
 DO $restore45$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_database_sql_pi_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_database_sql_pins ADD CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_membership_plans'::regclass AND conname = 'project_environment_clone_postgres_membership_plan_key_id_ch_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_membership_plans ADD CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_ch_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore45$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_database_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_sql_pi_key_id_ch_pq;
+ALTER TABLE project_environment_clone_postgres_membership_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_membership_plan_key_id_check;
+ALTER TABLE project_environment_clone_postgres_membership_plans RENAME CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_ch_v0 TO project_environment_clone_postgres_membership_plan_key_id_check;
 -- +goose StatementBegin
 DO $restore46$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_inventories'::regclass AND conname = 'project_environment_clone_postgres_inventories_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_inventories ADD CONSTRAINT project_environment_clone_postgres_inventories_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_role_plans'::regclass AND conname = 'project_environment_clone_postgres_role_plans_key_id_check_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_role_plans ADD CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore46$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_inventories DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_inventories_key_id_check_pq;
+ALTER TABLE project_environment_clone_postgres_role_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_role_plans_key_id_check;
+ALTER TABLE project_environment_clone_postgres_role_plans RENAME CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check_v0 TO project_environment_clone_postgres_role_plans_key_id_check;
 -- +goose StatementBegin
 DO $restore47$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_membership_plans'::regclass AND conname = 'project_environment_clone_postgres_membership_plan_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_membership_plans ADD CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_target_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_target_sql_pins_key_id_ch_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_target_sql_pins ADD CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_ch_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore47$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_membership_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_membership_plan_key_id_ch_pq;
+ALTER TABLE project_environment_clone_postgres_target_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_target_sql_pins_key_id_check;
+ALTER TABLE project_environment_clone_postgres_target_sql_pins RENAME CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_ch_v0 TO project_environment_clone_postgres_target_sql_pins_key_id_check;
 -- +goose StatementBegin
 DO $restore48$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_role_plans'::regclass AND conname = 'project_environment_clone_postgres_role_plans_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_role_plans ADD CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verification_attempts'::regclass AND conname = 'project_environment_clone_postgres_verification_at_key_id_ch_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_verification_attempts ADD CONSTRAINT project_environment_clone_postgres_verification_at_key_id_ch_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore48$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_role_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_role_plans_key_id_check_pq;
+ALTER TABLE project_environment_clone_postgres_verification_attempts DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verification_at_key_id_check;
+ALTER TABLE project_environment_clone_postgres_verification_attempts RENAME CONSTRAINT project_environment_clone_postgres_verification_at_key_id_ch_v0 TO project_environment_clone_postgres_verification_at_key_id_check;
 -- +goose StatementBegin
 DO $restore49$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_target_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_target_sql_pins_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_target_sql_pins ADD CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verifications'::regclass AND conname = 'project_environment_clone_postgres_verifications_key_id_chec_v0') THEN
+    ALTER TABLE project_environment_clone_postgres_verifications ADD CONSTRAINT project_environment_clone_postgres_verifications_key_id_chec_v0
       CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore49$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_target_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_target_sql_pins_key_id_ch_pq;
+ALTER TABLE project_environment_clone_postgres_verifications DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verifications_key_id_check;
+ALTER TABLE project_environment_clone_postgres_verifications RENAME CONSTRAINT project_environment_clone_postgres_verifications_key_id_chec_v0 TO project_environment_clone_postgres_verifications_key_id_check;
 -- +goose StatementBegin
 DO $restore50$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verification_attempts'::regclass AND conname = 'project_environment_clone_postgres_verification_at_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_verification_attempts ADD CONSTRAINT project_environment_clone_postgres_verification_at_key_id_check
-      CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_secrets'::regclass AND conname = 'project_environment_secrets_kid_shape_v0') THEN
+    ALTER TABLE project_environment_secrets ADD CONSTRAINT project_environment_secrets_kid_shape_v0
+      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))) NOT VALID;
   END IF;
 END
 $restore50$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_verification_attempts DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verification_at_key_id_ch_pq;
+ALTER TABLE project_environment_secrets DROP CONSTRAINT IF EXISTS project_environment_secrets_kid_shape;
+ALTER TABLE project_environment_secrets RENAME CONSTRAINT project_environment_secrets_kid_shape_v0 TO project_environment_secrets_kid_shape;
 -- +goose StatementBegin
 DO $restore51$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verifications'::regclass AND conname = 'project_environment_clone_postgres_verifications_key_id_check') THEN
-    ALTER TABLE project_environment_clone_postgres_verifications ADD CONSTRAINT project_environment_clone_postgres_verifications_key_id_check
-      CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_secret_key_retirements'::regclass AND conname = 'release_secret_key_retirements_kid_check_v0') THEN
+    ALTER TABLE release_secret_key_retirements ADD CONSTRAINT release_secret_key_retirements_kid_check_v0
+      CHECK ((kid ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
   END IF;
 END
 $restore51$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_clone_postgres_verifications DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verifications_key_id_chec_pq;
+ALTER TABLE release_secret_key_retirements DROP CONSTRAINT IF EXISTS release_secret_key_retirements_kid_check;
+ALTER TABLE release_secret_key_retirements RENAME CONSTRAINT release_secret_key_retirements_kid_check_v0 TO release_secret_key_retirements_kid_check;
 -- +goose StatementBegin
 DO $restore52$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_secrets'::regclass AND conname = 'project_environment_secrets_kid_shape') THEN
-    ALTER TABLE project_environment_secrets ADD CONSTRAINT project_environment_secrets_kid_shape
-      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_browser_profiles'::regclass AND conname = 'sandbox_browser_profiles_sealed_key_check_v0') THEN
+    ALTER TABLE sandbox_browser_profiles ADD CONSTRAINT sandbox_browser_profiles_sealed_key_check_v0
+      CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)))) NOT VALID;
   END IF;
 END
 $restore52$;
 -- +goose StatementEnd
-ALTER TABLE project_environment_secrets DROP CONSTRAINT IF EXISTS project_environment_secrets_kid_shape_pq;
+ALTER TABLE sandbox_browser_profiles DROP CONSTRAINT IF EXISTS sandbox_browser_profiles_sealed_key_check;
+ALTER TABLE sandbox_browser_profiles RENAME CONSTRAINT sandbox_browser_profiles_sealed_key_check_v0 TO sandbox_browser_profiles_sealed_key_check;
 -- +goose StatementBegin
 DO $restore53$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_secret_key_retirements'::regclass AND conname = 'release_secret_key_retirements_kid_check') THEN
-    ALTER TABLE release_secret_key_retirements ADD CONSTRAINT release_secret_key_retirements_kid_check
-      CHECK ((kid ~ '^age1[0-9a-z]{58}$'::text)) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_group_values'::regclass AND conname = 'secret_group_values_kid_shape_v0') THEN
+    ALTER TABLE secret_group_values ADD CONSTRAINT secret_group_values_kid_shape_v0
+      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))) NOT VALID;
   END IF;
 END
 $restore53$;
 -- +goose StatementEnd
-ALTER TABLE release_secret_key_retirements DROP CONSTRAINT IF EXISTS release_secret_key_retirements_kid_check_pq;
+ALTER TABLE secret_group_values DROP CONSTRAINT IF EXISTS secret_group_values_kid_shape;
+ALTER TABLE secret_group_values RENAME CONSTRAINT secret_group_values_kid_shape_v0 TO secret_group_values_kid_shape;
 -- +goose StatementBegin
 DO $restore54$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_browser_profiles'::regclass AND conname = 'sandbox_browser_profiles_sealed_key_check') THEN
-    ALTER TABLE sandbox_browser_profiles ADD CONSTRAINT sandbox_browser_profiles_sealed_key_check
-      CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'snapshots'::regclass AND conname = 'snapshots_sealed_key_check_v0') THEN
+    ALTER TABLE snapshots ADD CONSTRAINT snapshots_sealed_key_check_v0
+      CHECK ((((sealed_key IS NULL) AND (sealed_capture_id IS NULL)) OR ((sealed_key IS NOT NULL) AND (sealed_capture_id IS NOT NULL) AND ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)) AND (storage_key ~~ (('%/captures/'::text || (sealed_capture_id)::text) || '/v2/mem'::text))))) NOT VALID;
   END IF;
 END
 $restore54$;
 -- +goose StatementEnd
-ALTER TABLE sandbox_browser_profiles DROP CONSTRAINT IF EXISTS sandbox_browser_profiles_sealed_key_check_pq;
+ALTER TABLE snapshots DROP CONSTRAINT IF EXISTS snapshots_sealed_key_check;
+ALTER TABLE snapshots RENAME CONSTRAINT snapshots_sealed_key_check_v0 TO snapshots_sealed_key_check;
 -- +goose StatementBegin
 DO $restore55$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_group_values'::regclass AND conname = 'secret_group_values_kid_shape') THEN
-    ALTER TABLE secret_group_values ADD CONSTRAINT secret_group_values_kid_shape
-      CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))) NOT VALID;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tool_oauth_authorizations'::regclass AND conname = 'tool_oauth_authorizations_flow_ciphertext_check_v0') THEN
+    ALTER TABLE tool_oauth_authorizations ADD CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_v0
+      CHECK (((flow_ciphertext IS NULL) OR ((octet_length(flow_ciphertext) >= 1) AND (octet_length(flow_ciphertext) <= 16384)))) NOT VALID;
   END IF;
 END
 $restore55$;
 -- +goose StatementEnd
-ALTER TABLE secret_group_values DROP CONSTRAINT IF EXISTS secret_group_values_kid_shape_pq;
--- +goose StatementBegin
-DO $restore56$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'snapshots'::regclass AND conname = 'snapshots_sealed_key_check') THEN
-    ALTER TABLE snapshots ADD CONSTRAINT snapshots_sealed_key_check
-      CHECK ((((sealed_key IS NULL) AND (sealed_capture_id IS NULL)) OR ((sealed_key IS NOT NULL) AND (sealed_capture_id IS NOT NULL) AND ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)) AND (storage_key ~~ (('%/captures/'::text || (sealed_capture_id)::text) || '/v2/mem'::text))))) NOT VALID;
-  END IF;
-END
-$restore56$;
--- +goose StatementEnd
-ALTER TABLE snapshots DROP CONSTRAINT IF EXISTS snapshots_sealed_key_check_pq;
--- +goose StatementBegin
-DO $restore57$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tool_oauth_authorizations'::regclass AND conname = 'tool_oauth_authorizations_flow_ciphertext_check') THEN
-    ALTER TABLE tool_oauth_authorizations ADD CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check
-      CHECK (((flow_ciphertext IS NULL) OR ((octet_length(flow_ciphertext) >= 1) AND (octet_length(flow_ciphertext) <= 16384)))) NOT VALID;
-  END IF;
-END
-$restore57$;
--- +goose StatementEnd
-ALTER TABLE tool_oauth_authorizations DROP CONSTRAINT IF EXISTS tool_oauth_authorizations_flow_ciphertext_check_pq;
+ALTER TABLE tool_oauth_authorizations DROP CONSTRAINT IF EXISTS tool_oauth_authorizations_flow_ciphertext_check;
+ALTER TABLE tool_oauth_authorizations RENAME CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_v0 TO tool_oauth_authorizations_flow_ciphertext_check;
