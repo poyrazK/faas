@@ -32,9 +32,8 @@ func (s *Service) cacheActivity(ctx context.Context, app state.App, window strin
 		return out
 	}
 	// window is from edgeRuleStatsWindows. app.ID is resolved by the app loader.
-	query := "sum by (rule, outcome) (" + promql.CacheActivityIncrease(app.ID, window, from) + ")"
-	samples, err := client.QueryVectorStrictAt(ctx, query, until)
-	if err != nil {
+	samples, err := client.QueryVectorStrictAt(ctx, promql.CacheActivityQuery(app.ID, window, from), until)
+	if err != nil || len(samples) == 0 {
 		return out
 	}
 	out.Available = true

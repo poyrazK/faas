@@ -13,15 +13,31 @@ func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) stri
 	return cacheActivityIncrease(appID, ruleID, `,outcome="automatic_refresh_wake"`, window, fmt.Sprintf("%f", start))
 }
 
-// CacheRefreshWakeAlertQuery requires scrape health and automatic-wake
-// telemetry support across the serving gateways. Split fleets also require
-// discovery coverage.
+// CacheRefreshWakeAlertQuery returns a total when the selected window has
+// compatible wake telemetry and all serving gateways are being scraped.
 func CacheRefreshWakeAlertQuery(appID, ruleID, window string, from time.Time) string {
+	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() " + cacheGatewayTelemetryCoverage(window)
+}
+
+// CacheActivityQuery returns per-rule totals when gateway telemetry is
+// available. An unlabeled zero represents available telemetry with no activity.
+func CacheActivityQuery(appID, window string, from time.Time) string {
+	return "(sum by (rule, outcome) (" + CacheActivityIncrease(appID, window, from) +
+		") or on() vector(0)) and on() " + cacheGatewayTelemetryCoverage(window)
+}
+
+func cacheGatewayTelemetryCoverage(window string) string {
+	const targets = `up{job="gatewayd-internal"}`
 	const splitTargets = `up{job="gatewayd-internal",gateway_topology!="single-box"}`
 	const split = `(min(` + splitTargets + `) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))`
 	const singleBox = `(min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() ` + splitTargets + `)`
-	const unsupported = `(up{job="gatewayd-internal"} unless (gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"} == 1))`
-	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() ((" + split + " or on() " + singleBox + ") unless on() " + unsupported + ")"
+	const supported = `gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"}`
+	const unsupported = `(` + targets + ` unless (` + supported + ` == 1))`
+	// A compatible gateway emits one marker with value 1 per successful
+	// scrape. A surplus of successful scrapes means the window still spans
+	// an incompatible gateway, even if it has since upgraded or left.
+	historyGap := fmt.Sprintf(`(sum(sum_over_time(%s[%s])) > (sum(sum_over_time(%s[%s])) or on() vector(0)))`, targets, window, supported, window)
+	return "((" + split + " or on() " + singleBox + ") unless on() (" + unsupported + " or on() " + historyGap + "))"
 }
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.
@@ -30,11 +46,12 @@ func CacheActivityIncrease(appID, window string, from time.Time) string {
 	return cacheActivityIncrease(appID, "", "", window, fmt.Sprintf("%f", start))
 }
 
-// HourlyCacheActivityIncrease counts the selected outcomes from the start of
-// each hour evaluated by the impact report's subquery.
-func HourlyCacheActivityIncrease(appID, ruleID, outcomes string) string {
+// CacheRuleActivityIncrease counts selected outcomes for a rule over the
+// full window ending at the Prometheus evaluation time.
+func CacheRuleActivityIncrease(appID, ruleID, outcomes string, window time.Duration) string {
 	selector := fmt.Sprintf(`,outcome=~%q`, outcomes)
-	return cacheActivityIncrease(appID, ruleID, selector, "1h", "(time() - 3600)")
+	seconds := int64(window / time.Second)
+	return cacheActivityIncrease(appID, ruleID, selector, fmt.Sprintf("%ds", seconds), fmt.Sprintf("(time() - %d)", seconds))
 }
 
 func cacheActivityIncrease(appID, ruleID, outcomeSelector, window, start string) string {

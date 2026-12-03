@@ -116,7 +116,7 @@ tests:
   - series: 'up{job="gatewayd-internal",instance="healthy"}'
     values: '1x180'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="offline"}'
-    values: '1x180'
+    values: '1x60 stale _x117 1'
   - series: 'up{job="gatewayd-internal",instance="offline"}'
     values: '1x60 0x59 stale _x57 1'
   - series: 'up{job="gatewayd",instance="local"}'
@@ -177,30 +177,73 @@ tests:
 - interval: 1m
   input_series:
   - series: 'up{job="gatewayd-internal",instance="upgraded"}'
-    values: '1x70'
+    values: '1x130'
   - series: 'up{job="gatewayd-internal",instance="legacy"}'
-    values: '1x70'
+    values: '1x130'
   - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
-    values: '1x70'
+    values: '1x130'
   - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="upgraded",app="app",rule="rule",outcome="automatic_refresh_wake"}'
-    values: '0x70'
+    values: '0x130'
   - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="legacy",app="app",rule="rule",outcome="refresh_wake"}'
     values: '0x20 4x39 stale'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="upgraded"}'
-    values: '1x70'
+    values: '1x130'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd",instance="legacy"}'
-    values: '1x70'
+    values: '1x130'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="legacy"}'
-    values: '_x65 1x10'
+    values: '_x65 1x65'
   promql_expr_test:
   - expr: '%s'
     eval_time: 60m
     exp_samples: []
   - expr: '%s'
     eval_time: 70m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 130m
     exp_samples:
     - labels: '{}'
       value: 0
-`, queryAt(60), queryAt(70))
+`, queryAt(60), queryAt(70), queryAt(130))
+	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheActivityQueryDistinguishesEmptyAndIncompleteTelemetry(t *testing.T) {
+	query := CacheActivityQuery("app", "1h", time.Unix(0, 0))
+	quiet := CacheActivityQuery("quiet", "1h", time.Unix(0, 0))
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="healthy"}'
+    values: '1x60'
+  - series: 'up{job="gatewayd-internal",instance="unreachable"}'
+    values: '1x30 0x29'
+  - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+    values: '1x30 0.5x29'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="healthy"}'
+    values: '1x60'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="unreachable"}'
+    values: '1x30 stale'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="healthy",app="app",rule="rule",outcome="automatic_refresh_wake"}'
+    values: '0x60'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 20m
+    exp_samples:
+    - labels: '{outcome="automatic_refresh_wake",rule="rule"}'
+      value: 0
+  - expr: '%s'
+    eval_time: 20m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+  - expr: '%s'
+    eval_time: 60m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 60m
+    exp_samples: []
+`, query, quiet, query, quiet)
 	testCacheActivityPromQL(t, fixture)
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -233,10 +234,6 @@ func TestEdgeRuleStatsScopesCacheRefreshImpact(t *testing.T) {
 }
 
 func TestCacheRefreshImpactCountsStartupWake(t *testing.T) {
-	promtool, err := exec.LookPath("promtool")
-	if err != nil {
-		t.Skip("promtool is not installed")
-	}
 	query := cacheRefreshImpactQuery("app", "rule")
 	fixture := fmt.Sprintf(`evaluation_interval: 1m
 tests:
@@ -265,6 +262,51 @@ tests:
     - labels: '{}'
       value: 1
 `, query)
+	testCacheRefreshImpactPromQL(t, fixture)
+}
+
+func TestCacheRefreshImpactCountsWakesBeforeFirstHourlyScrape(t *testing.T) {
+	query := cacheRefreshImpactQuery("app", "rule")
+	// Scrapes occur every 15 seconds, offset 5 seconds from the hour.
+	// Each wake is reflected in the first scrape after its hour boundary.
+	values := func(counter func(step int) int) string {
+		const stepsPerDay = 24 * 60 * 60 / 5
+		samples := make([]string, stepsPerDay+1)
+		for step := range samples {
+			samples[step] = "_"
+			if step%3 == 1 {
+				samples[step] = strconv.Itoa(counter(step))
+			}
+		}
+		return strings.Join(samples, " ")
+	}
+	fixture := fmt.Sprintf(`evaluation_interval: 5s
+tests:
+- interval: 5s
+  input_series:
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="eligible_get"}'
+    values: '%s'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="route_wake"}'
+    values: '%s'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="automatic_refresh_wake"}'
+    values: '%s'
+  promql_expr_test:
+  - expr: 'round(sum((%s) and on(outcome) gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake"}))'
+    eval_time: 24h
+    exp_samples:
+    - labels: '{}'
+      value: 23
+`, values(func(step int) int { return step }), values(func(int) int { return 0 }),
+		values(func(step int) int { return step / (60 * 60 / 5) }), query)
+	testCacheRefreshImpactPromQL(t, fixture)
+}
+
+func testCacheRefreshImpactPromQL(t *testing.T, fixture string) {
+	t.Helper()
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		t.Skip("promtool is not installed")
+	}
 	path := filepath.Join(t.TempDir(), "cache-refresh-impact.yml")
 	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
 		t.Fatal(err)

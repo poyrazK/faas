@@ -91,7 +91,8 @@ func TestEvaluatorCacheWakeAlertFiresAndResolves(t *testing.T) {
 		series, created, float64(now.Add(-time.Hour).Unix()))
 	wantQuery += ` and on() (((min(up{job="gatewayd-internal",gateway_topology!="single-box"}) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))` +
 		` or on() (min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() up{job="gatewayd-internal",gateway_topology!="single-box"}))` +
-		` unless on() (up{job="gatewayd-internal"} unless (gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"} == 1)))`
+		` unless on() ((up{job="gatewayd-internal"} unless (gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"} == 1))` +
+		` or on() (sum(sum_over_time(up{job="gatewayd-internal"}[1h])) > (sum(sum_over_time(gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"}[1h])) or on() vector(0)))))`
 	if prom.query != wantQuery || !prom.at.Equal(now) {
 		t.Fatalf("query = %q at %v", prom.query, prom.at)
 	}
