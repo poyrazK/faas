@@ -38,7 +38,7 @@ func DiscoverDebugRoutes(ctx context.Context, client *api.Client, app, environme
 }
 
 func (m *management) discoverDebugRoutes(ctx context.Context, args appArgs, health api.AppHealthResponse) DebugRouteFindings {
-	return m.discoverDebugRoutesAt(ctx, args, health, api.DebugRouteRecoveryWindowEnd(time.Now()))
+	return m.discoverDebugRoutesAt(ctx, args, health, api.DebugRouteClientWindowEnd(time.Now()))
 }
 
 func (m *management) discoverDebugRoutesAt(ctx context.Context, args appArgs, health api.AppHealthResponse, until time.Time) DebugRouteFindings {

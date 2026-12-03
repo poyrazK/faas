@@ -882,13 +882,13 @@ func (o *RecoveryVerification) setRetryGuidance() {
 		}
 	case "insufficient_traffic", "insufficient_error_samples":
 		if o.Latency != nil {
-			end := api.DebugRouteRecoveryWindowEnd(o.CheckedAt)
+			end := api.DebugRouteClientWindowEnd(o.CheckedAt)
 			if o.CurrentWindow != nil {
 				end = o.CurrentWindow.End
 			} else if o.Latency.Current != nil {
 				end = o.Latency.Current.WindowEnd
 			}
-			next = end.Add(time.Minute + api.RouteHealthIngestionLag)
+			next = end.Add(time.Minute + api.DebugRouteClientWindowDelay)
 			break
 		}
 		if o.Reason == "insufficient_traffic" {
@@ -898,7 +898,7 @@ func (o *RecoveryVerification) setRetryGuidance() {
 			}
 		}
 		if o.Route != nil && o.Current != nil {
-			next = o.Current.MetricsAsOf.Add(time.Minute + api.RouteHealthIngestionLag)
+			next = o.Current.MetricsAsOf.Add(time.Minute + api.DebugRouteClientWindowDelay)
 		}
 	}
 	if next.After(o.CheckedAt) {

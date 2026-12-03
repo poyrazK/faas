@@ -22,6 +22,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 		wantStop              RecoveryWindowStopReason
 	}{
 		{name: "fails despite healthy app", requests: 100, failures: 12, verdict: "still_failing", reason: "http_5xx_threshold_met", wantRead: true, wantHandoff: true},
+		{name: "aggregate failures have no exact handoff", requests: 100, failures: 12, verdict: "still_failing", reason: "http_5xx_threshold_met", wantRead: true},
 		{name: "successful route traffic", requests: 100, verdict: "recovered", reason: "http_5xx_below_threshold", wantRead: true},
 		{name: "sparse route on older native API", requests: 25, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
 		{name: "quiet route", verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
@@ -182,7 +183,13 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 						ev.Coverage, ev.Reason = "unavailable", "route_attribution_incomplete"
 					}
 					if tc.failures > 0 {
-						ev.Example = &api.DebugRouteRecoveryExample{RequestID: "row-failing-route", DeploymentID: "fixed-release", Status: 503, ReceivedAt: until.Add(-time.Minute)}
+						ev.Example = &api.DebugRouteRecoveryExample{RequestID: "aggregate-row", DeploymentID: "fixed-release", Status: 503, ReceivedAt: until.Add(-time.Minute)}
+					}
+					if tc.wantHandoff {
+						ev.FailureSamples = []api.DebugRouteRecoveryExample{
+							{RequestID: "different-release-row", DeploymentID: "old-release", Status: 503, ReceivedAt: until.Add(-time.Minute)},
+							{RequestID: "row-failing-route", DeploymentID: "fixed-release", Status: 503, ReceivedAt: until.Add(-2 * time.Minute)},
+						}
 					}
 					_ = enc.Encode(ev)
 				default:
@@ -242,8 +249,8 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 				window := time.Duration(span) * time.Minute
 				if extension.NextWindowSeconds != span*60 || extension.NextEligibleAt == nil ||
 					(out.RetryAt != nil && !out.RetryAt.Before(*extension.NextEligibleAt)) ||
-					api.DebugRouteRecoveryWindowEnd(*extension.NextEligibleAt).Add(-window).Before(fixAt) ||
-					!api.DebugRouteRecoveryWindowEnd(extension.NextEligibleAt.Add(-time.Nanosecond)).Add(-window).Before(fixAt) {
+					api.DebugRouteClientWindowEnd(*extension.NextEligibleAt).Add(-window).Before(fixAt) ||
+					!api.DebugRouteClientWindowEnd(extension.NextEligibleAt.Add(-time.Nanosecond)).Add(-window).Before(fixAt) {
 					t.Fatalf("wrong first eligible wider observation: %+v, normal retry %v", extension, out.RetryAt)
 				}
 			} else if extension.NextEligibleAt != nil || extension.NextWindowSeconds != 0 {

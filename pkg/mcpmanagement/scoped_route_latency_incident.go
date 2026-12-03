@@ -89,7 +89,7 @@ func (m *management) captureLatencyRouteIncident(ctx context.Context, out *scope
 		return false
 	}
 	if until.IsZero() {
-		until = api.DebugRouteRecoveryWindowEnd(now)
+		until = api.DebugRouteClientWindowEnd(now)
 	}
 	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
 	var report api.DebugRouteDiscovery

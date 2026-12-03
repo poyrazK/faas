@@ -33,6 +33,15 @@ func DebugRouteRecoveryWindowEnd(now time.Time) time.Time {
 	return now.UTC().Add(-RouteHealthIngestionLag).Truncate(time.Minute)
 }
 
+// DebugRouteClientWindowDelay lets the server close the minute even when the
+// client's clock is ahead within the app-health clock-skew allowance.
+const DebugRouteClientWindowDelay = RouteHealthIngestionLag + AppHealthClockSkewAllowance
+
+// DebugRouteClientWindowEnd selects a closed window for automatic client reads.
+func DebugRouteClientWindowEnd(now time.Time) time.Time {
+	return DebugRouteRecoveryWindowEnd(now.Add(-AppHealthClockSkewAllowance))
+}
+
 type DebugRouteRecoveryExample struct {
 	RequestID    string    `json:"request_id"`
 	DeploymentID string    `json:"deployment_id"`

@@ -44,6 +44,7 @@ type (
 	// Deployments.
 	CreateDeploymentRequest          = api.CreateDeploymentRequest
 	DeploymentResponse               = api.DeploymentResponse
+	StartupProbeFailure              = api.StartupProbeFailure
 	DeploymentListResponse           = api.DeploymentListResponse
 	LatestDeploymentsByAppResponse   = api.LatestDeploymentsByAppResponse
 	PreviewStatusResponse            = api.PreviewStatusResponse

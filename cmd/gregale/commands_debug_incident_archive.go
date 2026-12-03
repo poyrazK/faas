@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 )
@@ -147,6 +148,11 @@ func (archive debugIncidentArchive) writeAt(root *os.Root, name string) error {
 
 func (d *debugIncidentDirectory) readIncidentArchive() (debugIncidentArchive, error) {
 	archive := debugIncidentArchive{SchemaVersion: debugIncidentArchiveSchema}
+	lock, err := d.lockArtifacts(syscall.LOCK_SH)
+	if err != nil {
+		return archive, err
+	}
+	defer func() { _ = lock.Close() }()
 	captures, err := d.artifactNames(debugIncidentCapturePrefix)
 	if err != nil {
 		return archive, err

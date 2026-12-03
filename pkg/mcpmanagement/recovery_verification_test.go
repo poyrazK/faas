@@ -128,6 +128,31 @@ func TestIncidentRecoveryVerdicts(t *testing.T) {
 	}
 }
 
+func TestRouteClientWindowToleratesClockSkew(t *testing.T) {
+	minute := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	serverCutoff := minute.Add(api.RouteHealthIngestionLag)
+	clientTime := serverCutoff.Add(api.AppHealthClockSkewAllowance)
+	if got := api.DebugRouteClientWindowEnd(clientTime); !got.Equal(api.DebugRouteRecoveryWindowEnd(serverCutoff)) {
+		t.Fatalf("window at server cutoff = %s, want %s", got, minute)
+	}
+	justBefore := clientTime.Add(-time.Nanosecond)
+	if got, allowed := api.DebugRouteClientWindowEnd(justBefore), api.DebugRouteRecoveryWindowEnd(serverCutoff.Add(-time.Nanosecond)); !got.Equal(allowed) {
+		t.Fatalf("ahead client chose %s before the server cutoff, want %s", got, allowed)
+	}
+	// A server-stamped app baseline may be ahead of the local clock even
+	// when the closed route window had to be chosen conservatively.
+	routeEnd := api.DebugRouteClientWindowEnd(justBefore)
+	route := recoveryRouteBaseline{Selector: api.DebugRouteSelector{Method: "GET", Path: "/checkout"},
+		Observation: recoveryObservation{ServingDeploymentIDs: []string{"deployment"}, EvaluatedAt: routeEnd,
+			MetricsAsOf: routeEnd, WindowSeconds: 300, RequestCount: 100, ServerErrors: 12}}
+	app := route.Observation
+	app.EvaluatedAt = justBefore.Add(api.AppHealthClockSkewAllowance)
+	app.MetricsAsOf = app.EvaluatedAt
+	if !route.valid(app) {
+		t.Fatal("the conservative route window no longer matches the app baseline")
+	}
+}
+
 func TestIncidentRecoveryRouteRetryGuidance(t *testing.T) {
 	minute := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	selector := api.DebugRouteSelector{Method: "POST", Path: "/checkout"}
@@ -136,15 +161,15 @@ func TestIncidentRecoveryRouteRetryGuidance(t *testing.T) {
 			out := RecoveryVerification{Route: &selector, CheckedAt: minute.Add(4 * time.Minute),
 				Change: &recoveryChange{At: minute.Add(offset)}, Verdict: "inconclusive", Reason: "post_change_window_pending"}
 			out.setRetryGuidance()
-			want := minute.Add(api.AppHealthMetricsWindow + api.RouteHealthIngestionLag)
+			want := minute.Add(api.AppHealthMetricsWindow + api.DebugRouteClientWindowDelay)
 			if offset != 0 {
 				want = want.Add(time.Minute)
 			}
 			if out.RetryAt == nil || !out.RetryAt.Equal(want) {
 				t.Fatalf("retry at %v, want %v", out.RetryAt, want)
 			}
-			if api.DebugRouteRecoveryWindowEnd(want).Add(-api.AppHealthMetricsWindow).Before(out.Change.At) ||
-				!api.DebugRouteRecoveryWindowEnd(want.Add(-time.Nanosecond)).Add(-api.AppHealthMetricsWindow).Before(out.Change.At) {
+			if api.DebugRouteClientWindowEnd(want).Add(-api.AppHealthMetricsWindow).Before(out.Change.At) ||
+				!api.DebugRouteClientWindowEnd(want.Add(-time.Nanosecond)).Add(-api.AppHealthMetricsWindow).Before(out.Change.At) {
 				t.Fatal("retry time does not match the first completely post-change route window")
 			}
 		})
@@ -152,7 +177,7 @@ func TestIncidentRecoveryRouteRetryGuidance(t *testing.T) {
 	out := RecoveryVerification{Route: &selector, CheckedAt: minute.Add(45 * time.Second),
 		Current: &recoveryObservation{RequestCount: 17, MetricsAsOf: minute}, Verdict: "inconclusive", Reason: "insufficient_traffic"}
 	out.setRetryGuidance()
-	want := minute.Add(time.Minute + api.RouteHealthIngestionLag)
+	want := minute.Add(time.Minute + api.DebugRouteClientWindowDelay)
 	if out.RetryAt == nil || !out.RetryAt.Equal(want) || out.Traffic == nil ||
 		out.Traffic.ObservedRequests == nil || *out.Traffic.ObservedRequests != 17 || out.Traffic.MinimumRequests != api.AppHealthMinRequests {
 		t.Fatalf("incorrect guidance for sparse route traffic: %+v", out)

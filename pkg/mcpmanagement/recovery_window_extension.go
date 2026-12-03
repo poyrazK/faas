@@ -41,7 +41,7 @@ func routeRecoveryWindowEligibleAt(after time.Time, span time.Duration) time.Tim
 	if closed.Before(end) {
 		closed = closed.Add(time.Minute)
 	}
-	return closed.Add(api.RouteHealthIngestionLag)
+	return closed.Add(api.DebugRouteClientWindowDelay)
 }
 
 // Expand the same closed interval by adjacent five-minute windows. Keep the

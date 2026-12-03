@@ -43,7 +43,7 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 	var until time.Time
 	if m.requestReadAllowed(out.App, out.AppID) {
 		health = m.readScopedIncidentHealth(ctx, out, args.Environment)
-		until = api.DebugRouteRecoveryWindowEnd(time.Now())
+		until = api.DebugRouteClientWindowEnd(time.Now())
 		report = m.discoverDebugRoutesAt(ctx, args, health, until)
 	}
 	if !automatic {
@@ -145,7 +145,7 @@ func (m *management) captureRouteIncident(ctx context.Context, out *scopedIncide
 		return false
 	}
 	if until.IsZero() {
-		until = api.DebugRouteRecoveryWindowEnd(time.Now())
+		until = api.DebugRouteClientWindowEnd(time.Now())
 	}
 	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
 	evidence, err := m.client.GetAppDebugRouteRecoveryWithOptions(readCtx, out.App, environment, selector, until,

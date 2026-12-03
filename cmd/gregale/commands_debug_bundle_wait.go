@@ -62,7 +62,7 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 		if debugAutoCaptureWaitReason(outcome.Selection) == "" {
 			return latest, nil
 		}
-		next := debugAutoCaptureNextWindow(api.DebugRouteRecoveryWindowEnd(time.Now()))
+		next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(time.Now()))
 		if _, err := fmt.Fprintf(progress, "Waiting — %s Next check at %s.\n", outcome.Selection.Summary, next.Format(time.RFC3339)); err != nil {
 			return latest, err
 		}
@@ -74,7 +74,7 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 }
 
 func debugAutoCaptureNextWindow(windowEnd time.Time) time.Time {
-	return windowEnd.Add(time.Minute + api.RouteHealthIngestionLag)
+	return windowEnd.Add(time.Minute + api.DebugRouteClientWindowDelay)
 }
 
 func debugAutoCaptureSavedRetryAt(review debugBundleReview) *time.Time {

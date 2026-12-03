@@ -1030,7 +1030,7 @@ func TestDebugIncidentDirectoryConcurrentWrites(t *testing.T) {
 	}
 }
 
-func TestDebugIncidentConcurrentReopen(t *testing.T) {
+func TestDebugIncidentConcurrentFollowUpTransitions(t *testing.T) {
 	output, err := newDebugBundleOutput("", filepath.Join(t.TempDir(), "incident"))
 	if err != nil {
 		t.Fatal(err)
@@ -1055,36 +1055,51 @@ func TestDebugIncidentConcurrentReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	completion, err := output.dir.appendNote(debugIncidentNote{
+	progress, err := output.dir.appendNote(debugIncidentNote{
 		SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "test_result",
-		Completes: step.NoteID, Text: "Reviewed the request",
+		ForFollowUp: step.NoteID, Text: "Reviewed the request",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for _, reason := range []string{"Timeout returned", "New errors appeared"} {
-		go func() {
-			<-start
-			_, err := output.dir.appendNote(debugIncidentNote{
-				SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "reopen",
-				Reopens: completion.NoteID, Text: reason,
-			})
-			results <- err
-		}()
-	}
-	close(start)
-	successful := 0
-	for range 2 {
-		err := <-results
-		if err == nil {
-			successful++
-		} else if !strings.Contains(err.Error(), "already open") {
-			t.Fatal(err)
+	raceNotes := func(notes []debugIncidentNote, conflict string) debugIncidentNoteReceipt {
+		t.Helper()
+		type result struct {
+			receipt debugIncidentNoteReceipt
+			err     error
 		}
+		start := make(chan struct{})
+		results := make(chan result, len(notes))
+		for _, note := range notes {
+			go func() {
+				<-start
+				receipt, err := output.dir.appendNote(note)
+				results <- result{receipt: receipt, err: err}
+			}()
+		}
+		close(start)
+		var saved debugIncidentNoteReceipt
+		successful := 0
+		for range notes {
+			out := <-results
+			if out.err == nil {
+				saved = out.receipt
+				successful++
+			} else if !strings.Contains(out.err.Error(), conflict) {
+				t.Fatal(out.err)
+			}
+		}
+		if successful != 1 {
+			t.Fatalf("saved %d competing transitions, want 1", successful)
+		}
+		return saved
 	}
-	if successful != 1 {
-		t.Fatalf("saved %d reopenings of the same completion, want 1", successful)
-	}
+	completion := raceNotes([]debugIncidentNote{
+		{SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "test_result", Completes: step.NoteID, Text: "Confirmed the timeout"},
+		{SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "test_result", Completes: step.NoteID, FromResult: progress.NoteID},
+	}, "already completed")
+	raceNotes([]debugIncidentNote{
+		{SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "reopen", Reopens: completion.NoteID, Text: "Timeout returned"},
+		{SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "reopen", Reopens: completion.NoteID, Text: "New errors appeared"},
+	}, "already open")
 }

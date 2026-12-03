@@ -27,7 +27,7 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 	selected := json.RawMessage(`{"route_selection":{"requested_signal":"auto","status":"selected","signal":"latency"}}`)
 	t.Run("next closed window", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			next := api.DebugRouteRecoveryWindowEnd(time.Now()).Add(time.Minute + api.RouteHealthIngestionLag)
+			next := api.DebugRouteClientWindowEnd(time.Now()).Add(time.Minute + api.DebugRouteClientWindowDelay)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			var progress bytes.Buffer
@@ -50,7 +50,7 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 	})
 	t.Run("keeps the latest completed capture at deadline", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			next := api.DebugRouteRecoveryWindowEnd(time.Now()).Add(time.Minute + api.RouteHealthIngestionLag)
+			next := api.DebugRouteClientWindowEnd(time.Now()).Add(time.Minute + api.DebugRouteClientWindowDelay)
 			ctx, cancel := context.WithDeadline(context.Background(), next.Add(time.Second))
 			defer cancel()
 			newer := json.RawMessage(`{"route_selection":{"requested_signal":"auto","status":"insufficient_evidence","checks":[{"reason":"latency_samples_insufficient"}]}}`)
@@ -150,7 +150,7 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 		t.Cleanup(func() { osStdout = old })
 		code := Run([]string{"--json", "debug", "continue", "--incident-dir", dir})
 		var result debugIncidentContinuation
-		want := windowEnd.Add(time.Minute + api.RouteHealthIngestionLag)
+		want := windowEnd.Add(time.Minute + api.DebugRouteClientWindowDelay)
 		if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 0 ||
 			result.ActionTaken != "none" || result.State != "capture_pending" || result.Next.Kind != "resume_capture" ||
 			result.Next.Reason != "latency_samples_insufficient" || result.Next.RetryAt == nil || !result.Next.RetryAt.Equal(want) {

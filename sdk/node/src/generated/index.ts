@@ -3854,6 +3854,7 @@ export type { StartDeploymentCacheCandidateRequest } from './models/StartDeploym
 export type { StartManagedPostgresRestoreDrillRequest } from './models/StartManagedPostgresRestoreDrillRequest.js';
 export type { StartStoredWorkflowLiveSuiteRequest } from './models/StartStoredWorkflowLiveSuiteRequest.js';
 export type { StartStoredWorkflowLiveVerificationRequest } from './models/StartStoredWorkflowLiveVerificationRequest.js';
+export type { StartupProbeFailure } from './models/StartupProbeFailure.js';
 export type { StatementInvoiceExportResponse } from './models/StatementInvoiceExportResponse.js';
 export type { StatementInvoiceListResponse } from './models/StatementInvoiceListResponse.js';
 export type { StatusIncident } from './models/StatusIncident.js';

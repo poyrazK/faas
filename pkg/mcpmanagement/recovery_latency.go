@@ -109,7 +109,7 @@ func (m *management) assessLatencyRecovery(ctx context.Context, out *RecoveryVer
 	if !out.validChange() {
 		return nil
 	}
-	until := api.DebugRouteRecoveryWindowEnd(now)
+	until := api.DebugRouteClientWindowEnd(now)
 	if until.Add(-api.AppHealthMetricsWindow).Before(out.Change.At) {
 		out.inconclusive("post_change_window_pending", "Wait for a full route request window after the recorded change.")
 		return nil

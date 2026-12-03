@@ -201,20 +201,6 @@ func cmdDebugIncidentNote(args []string) int {
 	}
 	original := debugOriginalIncident(captures)
 	note.IncidentSHA256 = original.incidentDigest
-	if note.FromResult != "" {
-		saved, err := dir.resultForCompletion(original, note.Completes, note.FromResult)
-		if err != nil {
-			return printErr("Could not complete the follow-up from the saved result", err)
-		}
-		note.reuseResult(saved)
-	} else if target := note.followUpTarget(); target != "" {
-		if err := dir.validateDebugFollowUpTarget(original, target); err != nil {
-			if completesSet {
-				return printErr("Could not complete the follow-up", err)
-			}
-			return printErr("Could not link the test result to the follow-up", err)
-		}
-	}
 	if pinSet {
 		names, err := dir.reportNames()
 		if err != nil {
@@ -233,10 +219,18 @@ func cmdDebugIncidentNote(args []string) int {
 	}
 	receipt, err := dir.appendNote(note)
 	if err != nil {
-		if note.Reopens != "" {
+		switch {
+		case note.Reopens != "":
 			return printErr("Could not reopen the follow-up", err)
+		case note.FromResult != "":
+			return printErr("Could not complete the follow-up from the saved result", err)
+		case note.Completes != "":
+			return printErr("Could not complete the follow-up", err)
+		case note.ForFollowUp != "":
+			return printErr("Could not link the test result to the follow-up", err)
+		default:
+			return printErr("Could not save the incident note", err)
 		}
-		return printErr("Could not save the incident note", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(receipt))
@@ -272,8 +266,8 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 		return debugIncidentNoteReceipt{}, err
 	}
 	defer func() { _ = lock.Close() }()
-	if note.Reopens != "" {
-		// Another writer or a merge can replace the active completion.
+	if note.Reopens != "" || note.followUpTarget() != "" {
+		// Read follow-up state and publish its transition under the same lock.
 		original, err := d.readBundleReview(debugIncidentBundleName)
 		if err != nil {
 			return debugIncidentNoteReceipt{}, err
@@ -281,7 +275,15 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 		if !note.belongsTo(original) {
 			return debugIncidentNoteReceipt{}, errors.New("the original incident capture changed")
 		}
-		if err := d.validateDebugFollowUpReopening(original, note.Reopens); err != nil {
+		switch {
+		case note.Reopens != "":
+			err = d.validateDebugFollowUpReopening(original, note.Reopens)
+		case note.Completes != "":
+			err = d.prepareFollowUpCompletion(original, &note)
+		default:
+			err = d.validateDebugFollowUpTarget(original, note.ForFollowUp)
+		}
+		if err != nil {
 			return debugIncidentNoteReceipt{}, err
 		}
 	}
@@ -331,21 +333,34 @@ func (d *debugIncidentDirectory) validateDebugFollowUpTarget(incident debugBundl
 	return fmt.Errorf("no next-step note with ID %s in this incident", noteID)
 }
 
-func (d *debugIncidentDirectory) resultForCompletion(incident debugBundleReview, stepID, resultID string) (debugIncidentNote, error) {
+func (d *debugIncidentDirectory) prepareFollowUpCompletion(incident debugBundleReview, note *debugIncidentNote) error {
 	notes, err := d.readNotes(incident)
 	if err != nil {
-		return debugIncidentNote{}, err
+		return err
 	}
-	index := slices.IndexFunc(notes, func(note debugHandoffNote) bool {
-		return note.NoteID == resultID && note.ForFollowUp == stepID
-	})
-	if index < 0 {
-		return debugIncidentNote{}, fmt.Errorf("no saved progress result %s for follow-up %s in this incident", resultID, stepID)
+	if note.FromResult != "" {
+		index := slices.IndexFunc(notes, func(saved debugHandoffNote) bool {
+			return saved.NoteID == note.FromResult && saved.ForFollowUp == note.Completes
+		})
+		if index < 0 {
+			return fmt.Errorf("no saved progress result %s for follow-up %s in this incident", note.FromResult, note.Completes)
+		}
+		note.reuseResult(notes[index].debugIncidentNote)
+	} else {
+		index := slices.IndexFunc(notes, func(saved debugHandoffNote) bool {
+			return saved.NoteID == note.Completes
+		})
+		if index < 0 {
+			return fmt.Errorf("no next-step note with ID %s in this incident", note.Completes)
+		}
+		if notes[index].Kind != "next_step" {
+			return errors.New("the selected note is not a next step")
+		}
 	}
-	if debugFollowUpStates(notes)[stepID].completed() {
-		return debugIncidentNote{}, errors.New("the follow-up is already completed")
+	if debugFollowUpStates(notes)[note.Completes].completed() {
+		return errors.New("the follow-up is already completed")
 	}
-	return notes[index].debugIncidentNote, nil
+	return nil
 }
 
 func (d *debugIncidentDirectory) validateDebugFollowUpReopening(incident debugBundleReview, completionID string) error {

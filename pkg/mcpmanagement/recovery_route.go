@@ -26,10 +26,13 @@ func incidentRouteSelector(method, label string) api.DebugRouteSelector {
 func (r *recoveryRouteBaseline) valid(app recoveryObservation) bool {
 	o := &r.Observation
 	o.setRate()
+	// Account for minute rounding, the client window delay, and an app
+	// assessment stamped just ahead of the client.
+	maxDelay := time.Minute + api.DebugRouteClientWindowDelay + api.AppHealthClockSkewAllowance
 	return r.Selector.Valid() && o.valid() && o.failing() && (r.FailureSignal == nil || r.FailureSignal.valid(*o)) &&
 		o.EvaluatedAt.Equal(o.MetricsAsOf.Truncate(time.Minute)) &&
 		o.MetricsAsOf.Equal(o.EvaluatedAt) && !o.MetricsAsOf.After(app.MetricsAsOf) &&
-		app.MetricsAsOf.Sub(o.MetricsAsOf) < time.Minute+api.RouteHealthIngestionLag &&
+		app.MetricsAsOf.Sub(o.MetricsAsOf) < maxDelay &&
 		slices.Equal(sortedDeploymentIDs(o.ServingDeploymentIDs), sortedDeploymentIDs(app.ServingDeploymentIDs))
 }
 
@@ -38,7 +41,7 @@ func (m *management) captureRecoveryRoute(ctx context.Context, baseline *recover
 		return nil
 	}
 	until := baseline.Observation.MetricsAsOf.Truncate(time.Minute)
-	if latest := api.DebugRouteRecoveryWindowEnd(time.Now()); latest.Before(until) {
+	if latest := api.DebugRouteClientWindowEnd(time.Now()); latest.Before(until) {
 		until = latest
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
@@ -71,7 +74,7 @@ func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerif
 	if !out.validChange() {
 		return nil
 	}
-	until := api.DebugRouteRecoveryWindowEnd(now)
+	until := api.DebugRouteClientWindowEnd(now)
 	if until.Add(-api.AppHealthMetricsWindow).Before(out.Change.At) {
 		out.inconclusive("post_change_window_pending", "Wait for a full route request window after the recorded change.")
 		return nil
@@ -105,8 +108,13 @@ func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerif
 	out.CurrentWindow = &scopedIncidentWindow{Start: evidence.WindowStart, End: evidence.WindowEnd}
 	out.Coverage = evidence.Coverage
 	out.assessCounts()
-	if example := routeFailureExample(evidence); out.Verdict == "still_failing" && example != nil {
-		out.Recovery = RequestEvidenceRecovery(out.App, example.RequestID)
+	if out.Verdict == "still_failing" {
+		for _, sample := range routeFailureSamples(evidence) {
+			if validRouteFailureExample(evidence, sample) {
+				out.Recovery = RequestEvidenceRecovery(out.App, sample.RequestID)
+				break
+			}
+		}
 	}
 	m.assessRecoveryFailureSignal(ctx, out, evidence)
 	return nil
