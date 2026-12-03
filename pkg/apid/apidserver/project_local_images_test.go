@@ -395,17 +395,19 @@ func localImagesAtomicRequest(t *testing.T, e apidserver.TestEnv, path string, s
 func TestProjectLocalImages_JoinAnAtomicRelease(t *testing.T) {
 	e := setupProjectLocalImages(t, true)
 	store := *e.Store()
-	// An atomic release refuses managed resources, so no datastore here.
+	// An atomic release takes source workloads only (no image: services,
+	// no managed resources), so both services build.
 	source := filesTarGz(t, map[string]string{
 		"compose.yaml": `services:
   api:
     build: ./api
     ports: ["8080:8080"]
   web:
-    image: local/web:dev
+    build: ./web
     ports: ["3000:3000"]
 `,
 		"api/Dockerfile": "FROM scratch\n",
+		"web/Dockerfile": "FROM scratch\n",
 	})
 	apiV1, _ := ociarchivetest.Canonical(t, 9000)
 	webV1, _ := ociarchivetest.Canonical(t, 0)

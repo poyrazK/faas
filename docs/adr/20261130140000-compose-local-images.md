@@ -120,7 +120,9 @@ The first version refused three things the user decided to allow:
   (`traffic_percent_explicit`, 0%) and cut over with the rest of the project.
   A release command runs in the uploaded image, as it would in a built one.
   The plan token still binds both the safe-release ID and the local-image
-  list.
+  list. An atomic release still takes source workloads only, so this covers
+  `build:` services; an `image:` service is refused there whether its image
+  is local or in a registry, as before.
 - **Previews.** `--dry-run` and `--diff` scan with the local-image names and
   show the plan, marking each such service, but do not run
   `docker compose build` and upload nothing. A preview fails, as a deploy
