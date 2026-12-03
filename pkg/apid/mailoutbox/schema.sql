@@ -1564,3 +1564,49 @@ $due_validate$;
 
 RESET lock_timeout;
 
+
+SET lock_timeout = '5s';
+
+-- +goose StatementBegin
+DO $pq_mail$
+DECLARE
+    target record;
+    constraint_name name;
+    definition text;
+BEGIN
+    FOR target IN SELECT * FROM (VALUES
+        ('^platform_mail_producer_outbox_verification(_v2)?_check$', 'sealed_verification'),
+        ('^platform_mail_producer_outbox_security_alert_check$', 'sealed_security_alert')) AS t(pattern, col)
+    LOOP
+        SELECT conname, pg_get_constraintdef(oid) INTO STRICT constraint_name, definition FROM pg_constraint
+            WHERE conrelid = 'platform_mail_producer_outbox'::regclass AND conname ~ target.pattern;
+        CONTINUE WHEN position('octet_length(' || target.col || ') <= 7168' IN definition) > 0;
+        IF (SELECT count(*) FROM regexp_matches(definition, 'octet_length\(' || target.col || '\) <= 4096', 'g')) <> 1 THEN
+            RAISE EXCEPTION '% has an unexpected shape: %', constraint_name, definition;
+        END IF;
+        EXECUTE format('ALTER TABLE platform_mail_producer_outbox DROP CONSTRAINT %I', constraint_name);
+        EXECUTE format('ALTER TABLE platform_mail_producer_outbox ADD CONSTRAINT %I %s NOT VALID', constraint_name,
+            replace(regexp_replace(definition, '(octet_length\(' || target.col || '\) <= )4096', '\17168'), ' NOT VALID', ''));
+    END LOOP;
+END
+$pq_mail$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+-- VALIDATE takes only a SHARE UPDATE EXCLUSIVE lock, so writes continue.
+DO $pq_mail_validate$
+DECLARE
+    target record;
+BEGIN
+    FOR target IN SELECT c.conname FROM pg_constraint c
+        WHERE c.conrelid = 'platform_mail_producer_outbox'::regclass AND NOT c.convalidated
+          AND c.conname ~ '^platform_mail_producer_outbox_(verification(_v2)?|security_alert)_check$'
+    LOOP
+        EXECUTE format('ALTER TABLE platform_mail_producer_outbox VALIDATE CONSTRAINT %I', target.conname);
+    END LOOP;
+END
+$pq_mail_validate$;
+-- +goose StatementEnd
+
+RESET lock_timeout;
+
