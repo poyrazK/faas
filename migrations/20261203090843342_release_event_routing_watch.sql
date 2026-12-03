@@ -38,16 +38,11 @@ JOIN release_event_handler_checks c ON c.deployment_id = w.deployment_id AND c.s
 JOIN deployments d ON d.id = w.deployment_id AND d.app_id = w.app_id
 JOIN apps a ON a.id = w.app_id AND a.status <> 'deleted'
 LEFT JOIN release_event_routing_fences f ON f.account_id = a.account_id
-WHERE w.closed_at IS NULL AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent = 100
-  AND d.scope IN ('', 'default', 'production') AND c.artifact = release_event_handler_artifact(d)
-  AND (d.scope = 'production' OR NOT EXISTS (
-    SELECT 1 FROM deployments p WHERE p.app_id = a.id AND p.scope = 'production'
-      AND p.status = 'live' AND p.deleted_at IS NULL AND p.traffic_percent > 0))
+WHERE w.closed_at IS NULL AND d.id = full_production_event_release(a.id)
+  AND c.artifact = release_event_handler_artifact(d)
   AND NOT EXISTS (
-    SELECT 1 FROM project_release_sets p
-    LEFT JOIN project_release_members m ON m.release_id = p.id AND m.app_id = a.id
-    WHERE p.project_id = a.project_id AND p.account_id = a.account_id AND p.environment_slug = 'production'
-      AND p.active AND m.deployment_id IS DISTINCT FROM d.id);
+    SELECT 1 FROM production_event_releases(a.id) r WHERE r.deployment_id <> d.id
+  );
 
 CREATE FUNCTION wake_release_event_routing_watch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

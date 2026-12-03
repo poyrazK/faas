@@ -283,6 +283,11 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 		if err := releaseMemberDeployment(ctx, tx, appRow.id, depID, environment); err != nil {
 			return ProjectReleaseSet{}, err
 		}
+		if environment == "production" {
+			if err := checkProjectReleaseEventPolicies(ctx, tx, depID); err != nil {
+				return ProjectReleaseSet{}, err
+			}
+		}
 	}
 	if !allowGitOpsReplacement {
 		if err := checkProjectRollbackReleasesTx(ctx, tx, accountID, projectID, environment, activeID, members, false); err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/bindings"
+	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -156,6 +157,9 @@ func (s *server) executeCheckedProjectRelease(r *http.Request, acct state.Accoun
 		return err
 	})
 	if err != nil {
+		if problem := trafficproblem.Policy(err, releaseEventSubscriptionQuotaProblem(err)); problem != nil {
+			return response, problem
+		}
 		if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrServiceRolloutNotReady) {
 			return response, api.NewProblem(http.StatusConflict, "release_graph_changed", "Release graph changed", "The active graph, membership, candidate eligibility or service readiness changed; prepare and qualify again.")
 		}

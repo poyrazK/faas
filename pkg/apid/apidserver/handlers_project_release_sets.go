@@ -6,6 +6,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/bindings"
+	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -76,6 +77,10 @@ func (s *server) publishProjectReleaseSet(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
+		if problem := trafficproblem.Policy(err, releaseEventSubscriptionQuotaProblem(err)); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 		api.WriteProblem(w, api.ErrCapacity("could not publish project release set"))
 		return
 	}

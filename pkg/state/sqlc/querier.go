@@ -3114,6 +3114,7 @@ type Querier interface {
 	HasPendingReleaseCommandForEventLossRollback(ctx context.Context, db DBTX, arg HasPendingReleaseCommandForEventLossRollbackParams) (bool, error)
 	HasPreparedCronActivation(ctx context.Context, db DBTX, arg HasPreparedCronActivationParams) (bool, error)
 	HasProjectEnvironmentClonePostgresVerificationAttempts(ctx context.Context, db DBTX, arg HasProjectEnvironmentClonePostgresVerificationAttemptsParams) (bool, error)
+	HasReleaseEventWatchRollbackPolicy(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error)
 	HasScopedBuildExportPublication(ctx context.Context, db DBTX, arg HasScopedBuildExportPublicationParams) (bool, error)
 	HasSourceBuildRootfs(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error)
 	HeartbeatRuntimeUpgradeGateway(ctx context.Context, db DBTX, arg HeartbeatRuntimeUpgradeGatewayParams) (int64, error)

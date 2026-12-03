@@ -20,6 +20,28 @@ import (
 
 var ErrReleaseEventHandlerCheckRequired = errors.New("the candidate's event handler check must pass before promotion")
 
+var ErrProjectEventWatchRollbackPolicy = errors.New("project release members require on_breach: alert for event loss and execution watches")
+
+func checkProjectReleaseEventPolicies(ctx context.Context, tx pgx.Tx, deploymentID string) error {
+	q := sqlc.New()
+	id := mustPgUUID(deploymentID)
+	passed, err := q.CheckReleaseEventHandlerPromotion(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if !passed.Bool {
+		return ErrReleaseEventHandlerCheckRequired
+	}
+	rollback, err := q.HasReleaseEventWatchRollbackPolicy(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if rollback {
+		return ErrProjectEventWatchRollbackPolicy
+	}
+	return nil
+}
+
 type ReleaseEventHandlerCheckStore interface {
 	ReadReleaseEventHandlerCheck(context.Context, string) (*api.ReleaseEventHandlerCheck, error)
 	StartReleaseEventHandlerCheck(context.Context, string, string, string, ...string) (*api.ReleaseEventHandlerCheck, error)

@@ -58,7 +58,7 @@ func (s *server) requestReleaseEventWatchRollback(ctx context.Context, row state
 	if err != nil {
 		return "", err
 	}
-	if current.AppID != row.AppID || current.Status != state.DeployLive || current.TrafficPercent != 100 || !state.IsProductionScope(current.Scope) {
+	if current.AppID != row.AppID || current.Status != state.DeployLive || !state.IsProductionScope(current.Scope) {
 		return state.CodeReleaseEventLossTargetChanged, nil
 	}
 	app, err := s.store.AppByID(ctx, row.AppID)
@@ -66,6 +66,24 @@ func (s *server) requestReleaseEventWatchRollback(ctx context.Context, row state
 		return "", err
 	}
 	if app.AccountID != row.AccountID {
+		return state.CodeReleaseEventLossTargetChanged, nil
+	}
+	if graph, ok := s.store.(state.ProjectReleaseSetStore); ok && app.ProjectID != "" {
+		_, serving, err := graph.ResolveProjectRelease(ctx, app.ID, "production", "")
+		if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNotFound) {
+			return state.CodeReleaseEventLossTargetChanged, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if serving == current.ID {
+			return api.CodeProjectReleaseRollbackRequired, nil
+		}
+		if serving != "" {
+			return state.CodeReleaseEventLossTargetChanged, nil
+		}
+	}
+	if current.TrafficPercent != 100 {
 		return state.CodeReleaseEventLossTargetChanged, nil
 	}
 	acct, err := s.store.AccountByID(ctx, row.AccountID)

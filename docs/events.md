@@ -1008,6 +1008,10 @@ binding checks still apply. The watched release must still serve full
 production traffic, and its exact predecessor must remain eligible. Queued or
 crossed release commands block automation.
 
+For production project release sets, use `on_breach: alert` (the default) for
+both event watches. Restoring an earlier project release requires a checked
+project rollback.
+
 Status and the timeline show the rollback request, the verified restore or the
 reason the action was blocked. Once the exact predecessor is restored, both
 views link to the recovery preview. Backfill requires operator approval.

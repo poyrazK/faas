@@ -33595,7 +33595,22 @@ BEGIN
         SELECT a.id FROM apps a
         WHERE a.project_id = NEW.project_id AND a.account_id = NEW.account_id
           AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
-        ORDER BY a.id
+        -- On reconciliation, free subscription slots before admitting
+        -- increases. Keep the pre-cutover locks in workload ID order.
+        ORDER BY CASE WHEN TG_WHEN = 'AFTER' THEN coalesce((
+            SELECT coalesce(jsonb_array_length(i.release_config->'subscriptions'), (
+                       SELECT count(*) FROM event_subscriptions s
+                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.id = ANY(i.declared_subscription_ids)
+                   )) - (
+                       SELECT count(*) FROM event_subscriptions s
+                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.enabled
+                   )
+            FROM deployment_event_subscription_intents i
+            LEFT JOIN release_event_windows w ON w.app_id = a.id AND w.closed_at IS NULL
+            WHERE i.deployment_id = full_production_event_release(a.id)
+              AND i.deployment_id IS DISTINCT FROM w.deployment_id
+              AND (i.release_config IS NOT NULL OR i.status <> 'prepared')
+        ), 0) ELSE 0 END, a.id
     LOOP
         IF TG_WHEN = 'BEFORE' THEN
             PERFORM lock_release_event_cutover(application);
@@ -68734,12 +68749,9 @@ CREATE VIEW public.serving_release_event_routing_windows AS
      JOIN public.deployments d ON (((d.id = w.deployment_id) AND (d.app_id = w.app_id))))
      JOIN public.apps a ON (((a.id = w.app_id) AND (a.status <> 'deleted'::text))))
      LEFT JOIN public.release_event_routing_fences f ON ((f.account_id = a.account_id)))
-  WHERE ((w.closed_at IS NULL) AND (d.status = 'live'::text) AND (d.deleted_at IS NULL) AND (d.traffic_percent = 100) AND (d.scope = ANY (ARRAY[''::text, 'default'::text, 'production'::text])) AND (c.artifact = public.release_event_handler_artifact(d.*)) AND ((d.scope = 'production'::text) OR (NOT (EXISTS ( SELECT 1
-           FROM public.deployments p
-          WHERE ((p.app_id = a.id) AND (p.scope = 'production'::text) AND (p.status = 'live'::text) AND (p.deleted_at IS NULL) AND (p.traffic_percent > 0)))))) AND (NOT (EXISTS ( SELECT 1
-           FROM (public.project_release_sets p
-             LEFT JOIN public.project_release_members m ON (((m.release_id = p.id) AND (m.app_id = a.id))))
-          WHERE ((p.project_id = a.project_id) AND (p.account_id = a.account_id) AND (p.environment_slug = 'production'::text) AND p.active AND (m.deployment_id IS DISTINCT FROM d.id))))));
+  WHERE ((w.closed_at IS NULL) AND (d.id = public.full_production_event_release(a.id)) AND (c.artifact = public.release_event_handler_artifact(d.*)) AND (NOT (EXISTS ( SELECT 1
+           FROM public.production_event_releases(a.id) r(deployment_id, full_traffic)
+          WHERE (r.deployment_id <> d.id)))));
 
 
 --

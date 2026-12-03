@@ -25,6 +25,10 @@ func Policy(err error, fallback *api.Problem) *api.Problem {
 	if errors.Is(err, state.ErrReleaseEventHandlerCheckRequired) {
 		return api.NewProblem(http.StatusConflict, api.CodeReleaseEventHandlerCheckRequired, "Event handler check required", err.Error())
 	}
+	if errors.Is(err, state.ErrProjectEventWatchRollbackPolicy) {
+		return api.NewProblem(http.StatusConflict, api.CodeProjectReleaseRollbackRequired, "Project release needs alert-only event watches", err.Error()).
+			WithHint("Stage a release with on_breach: alert or omit on_breach before publishing the project release.")
+	}
 	if errors.Is(err, state.ErrProjectReleaseRollbackRequired) {
 		return api.ErrProjectReleaseRollbackRequired()
 	}

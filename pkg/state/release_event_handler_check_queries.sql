@@ -9,6 +9,14 @@ SELECT NOT EXISTS (SELECT 1 FROM release_event_handler_checks c JOIN deployments
     WHERE c.deployment_id = sqlc.arg(deployment_id)::uuid
       AND (c.status <> 'passed' OR c.artifact IS DISTINCT FROM release_event_handler_artifact(d)))::bool;
 
+-- name: HasReleaseEventWatchRollbackPolicy :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_event_subscription_intents i
+    WHERE i.deployment_id = sqlc.arg(deployment_id)::uuid
+      AND (i.release_config#>>'{event_loss_watch,on_breach}' = 'rollback'
+           OR i.release_config#>>'{event_execution_watch,on_breach}' = 'rollback')
+);
+
 -- name: CreateReleaseEventHandlerSandbox :one
 INSERT INTO deployments(app_id, kind, image_digest, rootfs_path, rootfs_key, rootfs_bytes, handler,
     runtime_base, override_entrypoint, override_cmd, override_port, override_healthcheck, inferred_profile,
@@ -287,15 +295,11 @@ WHERE h.invocation_id=sqlc.arg(invocation_id)::uuid AND a.id=sqlc.arg(app_id)::u
 SELECT publisher.id AS publisher_id, coalesce(c.policy#>>'{subscriber,app}','')::text AS subscriber_slug,
     s.source_deployment_id,
     coalesce(subscriber.id::text,'')::text AS subscriber_id,
-    coalesce((source.status='live' AND source.deleted_at IS NULL AND source.traffic_percent=100
-      AND source.scope IN ('','default','production')
-      AND (source.canary_total_steps=0 OR source.rollout_state='complete')
+    coalesce((source.id=full_production_event_release(source.app_id)
       AND s.artifact=release_event_handler_artifact(source)
       AND s.subscriber_subscriptions=subscriber_intent.release_config->'subscriptions'
       AND subscriber_intent.status='activated'
-      AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=source.app_id AND d.id<>source.id
-          AND d.status='live' AND d.deleted_at IS NULL AND d.traffic_percent>0
-          AND (d.scope='production' OR (source.scope<>'production' AND d.scope IN ('','default'))))
+      AND NOT EXISTS (SELECT 1 FROM production_event_releases(source.app_id) p WHERE p.deployment_id<>source.id)
       AND NOT EXISTS (SELECT 1 FROM scenario_test_action_policies p WHERE p.app_id=subscriber.id)),false)::boolean AS serving,
     coalesce(s.publisher_subscriptions=publisher_intent.release_config->'subscriptions',false)::boolean AS publisher_pinned,
     (sqlc.arg(full_traffic)::boolean AND candidate.canary_total_steps=0

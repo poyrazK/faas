@@ -197,6 +197,22 @@ func (q *Queries) DueReleaseEventHandlerChecks(ctx context.Context, db DBTX, pag
 	return items, nil
 }
 
+const hasReleaseEventWatchRollbackPolicy = `-- name: HasReleaseEventWatchRollbackPolicy :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_event_subscription_intents i
+    WHERE i.deployment_id = $1::uuid
+      AND (i.release_config#>>'{event_loss_watch,on_breach}' = 'rollback'
+           OR i.release_config#>>'{event_execution_watch,on_breach}' = 'rollback')
+)
+`
+
+func (q *Queries) HasReleaseEventWatchRollbackPolicy(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, hasReleaseEventWatchRollbackPolicy, deploymentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertReleaseEventHandlerFixture = `-- name: InsertReleaseEventHandlerFixture :exec
 INSERT INTO release_event_handler_check_fixtures(invocation_id,deployment_id,ordinal,name,expected_result,require_ack)
 VALUES ($1::uuid, $2::uuid, $3::int, $4::text,
@@ -713,15 +729,11 @@ const readReleaseEventRoutingTarget = `-- name: ReadReleaseEventRoutingTarget :o
 SELECT publisher.id AS publisher_id, coalesce(c.policy#>>'{subscriber,app}','')::text AS subscriber_slug,
     s.source_deployment_id,
     coalesce(subscriber.id::text,'')::text AS subscriber_id,
-    coalesce((source.status='live' AND source.deleted_at IS NULL AND source.traffic_percent=100
-      AND source.scope IN ('','default','production')
-      AND (source.canary_total_steps=0 OR source.rollout_state='complete')
+    coalesce((source.id=full_production_event_release(source.app_id)
       AND s.artifact=release_event_handler_artifact(source)
       AND s.subscriber_subscriptions=subscriber_intent.release_config->'subscriptions'
       AND subscriber_intent.status='activated'
-      AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=source.app_id AND d.id<>source.id
-          AND d.status='live' AND d.deleted_at IS NULL AND d.traffic_percent>0
-          AND (d.scope='production' OR (source.scope<>'production' AND d.scope IN ('','default'))))
+      AND NOT EXISTS (SELECT 1 FROM production_event_releases(source.app_id) p WHERE p.deployment_id<>source.id)
       AND NOT EXISTS (SELECT 1 FROM scenario_test_action_policies p WHERE p.app_id=subscriber.id)),false)::boolean AS serving,
     coalesce(s.publisher_subscriptions=publisher_intent.release_config->'subscriptions',false)::boolean AS publisher_pinned,
     ($1::boolean AND candidate.canary_total_steps=0

@@ -257,10 +257,18 @@ WHERE w.id = $1::uuid AND w.app_id = $2::uuid AND w.closed_at IS NULL
   AND NOT EXISTS (
       SELECT 1 FROM production_event_releases(w.app_id) p WHERE p.deployment_id <> d.id
   )
-  AND NOT EXISTS (
-      SELECT 1 FROM apps a JOIN project_release_canaries c ON c.project_id = a.project_id AND c.account_id = a.account_id
+  AND NOT coalesce((
+      -- Match the checkpoint selected by ReadProjectCanaryRouting. An older
+      -- needs_operator checkpoint falls through once it loses the active graph.
+      SELECT c.status = 'running' OR coalesce(r.id::text, '') = CASE
+          WHEN (c.policy->>'percent')::int < 100 THEN c.policy->>'baseline_release_id'
+          ELSE c.policy->>'candidate_release_id'
+      END
+      FROM apps a JOIN project_release_canaries c ON c.project_id = a.project_id AND c.account_id = a.account_id
+      LEFT JOIN project_release_sets r ON r.project_id = a.project_id AND r.environment_slug = 'production' AND r.active
       WHERE a.id = w.app_id AND c.status IN ('running', 'needs_operator')
-  )
+      ORDER BY (c.status = 'running') DESC, c.created_at DESC LIMIT 1
+  ), false)
 `
 
 type ReleaseEventExecutionRecoveryServingParams struct {
