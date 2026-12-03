@@ -6952,22 +6952,7 @@ haveApp:
 		if !routeLabelMethodAllowed(r.Method) {
 			labelRoute = otherRouteLabel
 		}
-		pin := RouteLabelUnpinned
-		if labelRoute != otherRouteLabel && h.routeLabelPins != nil {
-			pin = h.routeLabelPins.RouteLabelPin(r.Context(), app, labelRoute)
-		}
-		labelFor := func(s *routeLabelSet) string {
-			switch pin {
-			case RouteLabelAppPin:
-				return s.admitPinned(labelRoute)
-			case RouteLabelBudgetPin:
-				// Prefer budgeted routes in the app's bounded set. Only
-				// declared routes gain a permanent reservation.
-				return s.admitEntry(labelRoute, declared, true)
-			default:
-				return s.labelBeforeResponse(labelRoute, declared)
-			}
-		}
+		pin := h.routeLabelPin(r.Context(), app, labelRoute)
 		pendingSet := set
 		if pendingSet == nil {
 			pendingSet = telemetryRouteSet
@@ -6975,7 +6960,7 @@ haveApp:
 		if h.requestTelemetry != nil {
 			telemetryRoute := otherRouteLabel
 			if telemetryRouteSet != nil {
-				telemetryRoute = labelFor(telemetryRouteSet)
+				telemetryRoute = telemetryRouteSet.labelWithPin(labelRoute, declared, pin)
 			}
 			r = withRequestTelemetryRoute(r, telemetryRoute)
 		}
@@ -6983,7 +6968,7 @@ haveApp:
 			// The histogram classes are pre-instantiated when
 			// Handler.observe first emits the route under the
 			// gateway's series budget (ADR-20261024154324).
-			routeLabel = labelFor(set)
+			routeLabel = set.labelWithPin(labelRoute, declared, pin)
 			r = withRouteLabel(r, routeLabel)
 		}
 		if pendingSet != nil {

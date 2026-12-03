@@ -69,6 +69,26 @@ func (s *routeLabelSet) labelBeforeResponse(route string, declared bool) string 
 	return ""
 }
 
+func (h *Handler) routeLabelPin(ctx context.Context, app App, route string) RouteLabelPin {
+	if h.routeLabelPins == nil || route == otherRouteLabel {
+		return RouteLabelUnpinned
+	}
+	return h.routeLabelPins.RouteLabelPin(ctx, app, route)
+}
+
+func (s *routeLabelSet) labelWithPin(route string, declared bool, pin RouteLabelPin) string {
+	switch pin {
+	case RouteLabelAppPin:
+		return s.admitPinned(route)
+	case RouteLabelBudgetPin:
+		// Budgeted routes can displace unprotected labels. Only declared
+		// routes gain a permanent reservation.
+		return s.admitEntry(route, declared, true)
+	default:
+		return s.labelBeforeResponse(route, declared)
+	}
+}
+
 // pendingRouteLabel is a request's route whose label waits for the response.
 // metrics records whether the label also names per-route series.
 type pendingRouteLabel struct {

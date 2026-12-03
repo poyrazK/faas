@@ -438,4 +438,22 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 	if err != nil || len(rows) != 2 || !rows[0].RouteUnknown || !rows[1].RouteUnknown || rows[0].SharedMinutes != 2 || rows[1].SharedMinutes != 2 {
 		t.Fatalf("fallback traffic that could add a shared minute failed to invalidate the comparison: %+v (%v)", rows, err)
 	}
+
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET route='/checkout',deployment_id=$2,status=500 WHERE app_id=$1 AND latency_ms=20000`,
+		app.ID, uuid.Nil.String())
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].Unattributed || !rows[1].Unattributed || rows[0].RouteUnknown || rows[1].RouteUnknown {
+		t.Fatalf("named failures missing a deployment in a potentially shared minute must invalidate attribution: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `DELETE FROM request_telemetry WHERE app_id=$1 AND deployment_id=$2 AND admitted_minute=$3`, app.ID, baseline.ID, until)
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET count=1 WHERE app_id=$1 AND latency_ms=20000`, app.ID)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || rows[0].Unattributed || rows[1].Unattributed {
+		t.Fatalf("one unidentified request with no counterpart cannot create a shared minute: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET count=2 WHERE app_id=$1 AND latency_ms=20000`, app.ID)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].Unattributed || !rows[1].Unattributed {
+		t.Fatalf("multiple unidentified requests could include both releases in an additional minute: %+v (%v)", rows, err)
+	}
 }

@@ -82,6 +82,92 @@ func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(
 	}
 }
 
+func TestServiceRequestTelemetryMarksExplicitDeployment(t *testing.T) {
+	accountID, appID := uuid.NewString(), uuid.NewString()
+	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
+	handler := &Handler{requestTelemetry: recorder}
+	provider := &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID, Endpoints: []ServiceEndpoint{
+		{InstanceID: "stable", NodeID: "node-1", DeploymentID: overrideStableID, Port: 8080, trafficKnown: true, trafficPercent: 100},
+		{InstanceID: "canary", NodeID: "node-1", DeploymentID: overrideCandidateID, Port: 8080, trafficKnown: true},
+	}}}
+	proxy := NewServiceProxy(ServiceProxyConfig{
+		Provider: provider, ObserveRequest: handler.RecordServiceRequest,
+		Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
+			return ServiceTarget{AppID: appID}, true, nil
+		},
+		Authorize: func(context.Context, string, string) (ServiceCaller, error) {
+			return ServiceCaller{AppID: "app-client", AccountID: accountID}, nil
+		},
+		ValidateDeployment: func(_ context.Context, app, deployment string) (bool, error) {
+			return app == appID && deployment == overrideCandidateID, nil
+		},
+		Forward: func(Target) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				recordForwardedFirstByte(r.Context())
+				w.WriteHeader(http.StatusOK)
+			})
+		},
+	})
+	for _, sample := range []struct {
+		override   []string
+		deployment string
+		pinned     bool
+	}{
+		{deployment: overrideStableID},
+		{override: []string{overrideCandidateID}, deployment: overrideCandidateID, pinned: true},
+	} {
+		response := overrideServiceRequest(proxy, sample.override...)
+		rows := recorder.DrainBatch(4)
+		if response.Code != http.StatusOK || len(rows) != 1 || rows[0].Route != "GET /health" ||
+			rows[0].DeploymentID.String() != sample.deployment || rows[0].DeploymentPinned != sample.pinned || rows[0].AdmittedMinute.IsZero() {
+			t.Fatalf("internal service telemetry for %s, want pinned=%v: status %d, rows %+v", sample.deployment, sample.pinned, response.Code, rows)
+		}
+	}
+}
+
+type stagingServiceRoutePins string
+
+func (project stagingServiceRoutePins) RouteLabelPin(_ context.Context, app App, route string) RouteLabelPin {
+	if app.ProjectID == string(project) && app.Scope == "staging" && route == "GET /checkout" {
+		return RouteLabelBudgetPin
+	}
+	return RouteLabelUnpinned
+}
+
+func TestServiceRequestTelemetryPrefersScopedRouteBudget(t *testing.T) {
+	accountID, appID, projectID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
+	handler := (&Handler{requestTelemetry: recorder}).WithRouteLabelPins(stagingServiceRoutePins(projectID))
+	proxy := NewServiceProxy(ServiceProxyConfig{ObserveRequest: handler.RecordServiceRequest})
+	for _, sample := range []struct {
+		callerEnvironment string
+		bindingScope      string
+		wantLabel         string
+	}{
+		{callerEnvironment: "staging", wantLabel: "GET /checkout"},
+		{bindingScope: "staging", wantLabel: "GET /checkout"},
+		{callerEnvironment: "production", wantLabel: otherRouteLabel},
+	} {
+		set := newRouteLabelSetWithCap(1)
+		set.admit("GET /busy")
+		handler.routeSets.Store(appID, set)
+		req := httptest.NewRequest(http.MethodGet, "/checkout", nil)
+		target := ServiceTarget{AppID: appID, ProjectID: projectID, Scope: sample.bindingScope}
+		req = req.WithContext(context.WithValue(req.Context(), pinnedServicePolicyKey{}, pinnedServicePolicy{
+			snapshot: ServicePolicySnapshot{Target: target, Routing: &ServiceRoutingSnapshot{CallerEnvironment: sample.callerEnvironment}},
+		}))
+		req, observe := proxy.withServiceRequestObservation(req, target, ServiceCaller{AccountID: accountID},
+			ServiceEndpoint{InstanceID: "selected", DeploymentID: uuid.NewString()}, false)
+		recordForwardedFirstByte(req.Context())
+		observe(http.StatusOK)
+		rows := recorder.DrainBatch(4)
+		if len(rows) != 1 || rows[0].Route != sample.wantLabel {
+			t.Fatalf("telemetry label for caller environment %q and binding scope %q = %+v, want %q",
+				sample.callerEnvironment, sample.bindingScope, rows, sample.wantLabel)
+		}
+	}
+}
+
 func TestServiceRequestObservationPublishedBeforeStreamCloses(t *testing.T) {
 	observed := make(chan ServiceRequestObservation, 1)
 	release := make(chan struct{})

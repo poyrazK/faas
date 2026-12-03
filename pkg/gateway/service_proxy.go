@@ -102,7 +102,10 @@ var (
 // proxy can pick the guest bridge (ADR-197) without a second store read on
 // the request path.
 type ServiceTarget struct {
-	AppID string
+	AppID     string
+	ProjectID string `json:",omitempty"`
+	// Scope is the target's environment when supplied by a verified binding.
+	Scope string `json:",omitempty"`
 	// ScenarioTestRunID is set only when the resolver selected a member of a
 	// registered scenario test namespace. It scopes chaos lookup to that run.
 	ScenarioTestRunID string
@@ -1053,6 +1056,7 @@ func (p *ServiceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			serviceProxyProblem(dispatchWriter, http.StatusUnprocessableEntity, "deployment is not live for the target service")
 			return
 		}
+		recordTrafficDeploymentPinned(r.Context())
 	}
 	versionKey, versionKeyOutcome := versionAffinityKeyFromRequest(r)
 	p.metrics.ObserveVersionAffinityKey(versionAffinitySurfaceService, versionKeyOutcome)

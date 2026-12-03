@@ -21,6 +21,9 @@ type ServiceRequestObservation struct {
 	AccountID         string
 	ScenarioTestRunID string
 	Target            Target
+	ProjectID         string
+	Scope             string
+	PreviewScoped     bool
 	ReceivedAt        time.Time
 	LatencyMS         int
 	Status            int
@@ -95,6 +98,11 @@ func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target Ser
 		return r, nil
 	}
 	started := p.now()
+	scope := target.Scope
+	if policy, ok := r.Context().Value(pinnedServicePolicyKey{}).(pinnedServicePolicy); scope == "" && ok &&
+		policy.snapshot.Target.AppID == target.AppID && policy.snapshot.Routing != nil {
+		scope = policy.snapshot.Routing.CallerEnvironment
+	}
 	// Each retry gets its own marker. A transport error cannot inherit proof
 	// that another endpoint responded on an earlier attempt.
 	request := r.WithContext(WithFirstByteRecorder(r.Context(), &firstByteRecorder{}))
@@ -104,6 +112,7 @@ func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target Ser
 		}
 		observation := ServiceRequestObservation{
 			AccountID: caller.AccountID, ScenarioTestRunID: target.ScenarioTestRunID,
+			ProjectID: target.ProjectID, Scope: scope, PreviewScoped: target.PreviewScoped,
 			Target: serviceEndpointTarget(target.AppID, endpoint), ReceivedAt: started,
 			LatencyMS: int(max(p.now().Sub(started), 0) / time.Millisecond), Status: status, ColdBoot: woken,
 		}
@@ -189,8 +198,8 @@ func (h *Handler) serviceRequestRoute(r *http.Request, o ServiceRequestObservati
 		return otherRouteLabel
 	}
 	path, declared := inferredObservedPath(r.URL.Path), false
+	app := App{ID: o.Target.AppID, AccountID: o.AccountID, ProjectID: o.ProjectID, Scope: o.Scope, IsPreview: o.PreviewScoped}
 	if resolver, ok := h.declaredRoutes.(ObservedRouteResolver); ok {
-		app := App{ID: o.Target.AppID, AccountID: o.AccountID}
 		if template, matched, err := resolver.ResolveObservedRoute(r.Context(), app, r.URL.Path, r.Method); err == nil && matched {
 			path, declared = template, true
 		}
@@ -199,7 +208,7 @@ func (h *Handler) serviceRequestRoute(r *http.Request, o ServiceRequestObservati
 	if route == otherRouteLabel {
 		return route
 	}
-	if label := set.labelBeforeResponse(route, declared); label != "" {
+	if label := set.labelWithPin(route, declared, h.routeLabelPin(r.Context(), app, route)); label != "" {
 		return label
 	}
 	if statusEstablishesRoute(o.Status) {
@@ -225,8 +234,9 @@ func serviceRequestTelemetryRow(r *http.Request, o ServiceRequestObservation) (R
 		AccountID: accountID, AppID: appID, DeploymentID: deploymentID,
 		Route: otherRouteLabel, Method: r.Method, Status: o.Status, LatencyMS: o.LatencyMS,
 		ColdBoot: o.ColdBoot, TraceID: traceID, TraceInferred: traceID != "" && traceInferredOf(r), ReceivedAt: o.ReceivedAt, WakeID: o.WakeID,
-		AdmittedMinute:  o.ReceivedAt.UTC().Truncate(time.Minute),
-		GuestDurationMS: o.Guest.DurationMS, GuestRuntime: o.Guest.Runtime, GuestOutcome: o.Guest.Outcome, GuestErrorClass: o.Guest.ErrorClass,
+		AdmittedMinute:   o.ReceivedAt.UTC().Truncate(time.Minute),
+		DeploymentPinned: trafficDecisionEvidence(r.Context(), o.Status, false).deploymentPinned,
+		GuestDurationMS:  o.Guest.DurationMS, GuestRuntime: o.Guest.Runtime, GuestOutcome: o.Guest.Outcome, GuestErrorClass: o.Guest.ErrorClass,
 		InstanceID: o.Target.InstanceID, NodeID: o.Target.NodeID, Region: o.Target.Region,
 		CommitSHA: o.Target.CommitSHA, DeploymentTag: o.Target.DeploymentTag,
 		DeploymentCreatedAt: o.Target.DeploymentCreatedAt, ImageDigest: o.Target.ImageDigest,

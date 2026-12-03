@@ -613,8 +613,20 @@ WITH routes AS (
 ), coverage AS (
   SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
          (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
-         EXISTS (SELECT 1 FROM exact e JOIN shared m USING (route_ordinal,bucket)
-                 WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed,
+         -- Unattributed requests can make an additional minute shared.
+         EXISTS (
+           SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
+             AND e.deployment_id IS NULL AND e.admitted_minute IS NOT NULL
+             AND e.bucket >= (
+               SELECT max(date_bin('1 minute',d.created_at,'epoch'::timestamptz))
+               FROM deployments d
+               WHERE d.app_id=$4::uuid AND d.id IN ($5::uuid, $6::uuid)
+             )
+           GROUP BY e.bucket
+           HAVING sum(e.count)>1 OR EXISTS (
+             SELECT 1 FROM attributed a WHERE a.route_ordinal=s.route_ordinal AND a.bucket=e.bucket
+           )
+         ) AS unattributed,
          -- A late row without an admission timestamp can belong to a shared
          -- minute even if its deployment is also missing.
          EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
