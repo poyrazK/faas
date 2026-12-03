@@ -1,4 +1,5 @@
-"""Unit tests for gregale-desktop's argument checks (ADR-20261124075005 §4).
+"""Unit tests for gregale-desktop's argument checks (ADR-20261124075005 §4),
+recorder (amendment 7) and live view server (amendment 8).
 
 They need no X server: they check the xdotool argv each input command
 builds and the input each command refuses. The image smoke test runs the
@@ -109,8 +110,213 @@ class Processes(unittest.TestCase):
         self.assertIn("-localhost", procs["x11vnc"])
         self.assertNotIn("-viewonly", procs["x11vnc"])
         self.assertIn("-viewonly", procs["x11vnc-viewonly"])
-        self.assertEqual(procs["novnc"][-2:], ["127.0.0.1:6080", "127.0.0.1:5900"])
-        self.assertEqual(procs["novnc-viewonly"][-2:], ["127.0.0.1:6081", "127.0.0.1:5901"])
+        # Amendment 8: the input port shares CLIPBOARD only, the view-only
+        # port no selection at all.
+        self.assertIn("-noprimary", procs["x11vnc"])
+        self.assertNotIn("-nosel", procs["x11vnc"])
+        self.assertIn("-nosel", procs["x11vnc-viewonly"])
+        self.assertEqual(procs["novnc"][-5:], ["view", "--listen", "6080", "--vnc", "5900"])
+        self.assertEqual(procs["novnc-viewonly"][-6:], ["view", "--listen", "6081", "--vnc", "5901", "--view-only"])
+        args = gd.parse(procs["novnc-viewonly"][procs["novnc-viewonly"].index("view"):])
+        self.assertEqual((args.listen, args.vnc, args.view_only), (6081, 5901, True))
+
+
+class ViewFiles(unittest.TestCase):
+    """The live view's file drop (ADR-20261124075005 amendment 8)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = os.path.join(self.tmp.name, "Desktop")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def store(self, name, data, length=None):
+        import io
+        return gd.store_upload(self.dir, name, io.BytesIO(data), len(data) if length is None else length)
+
+    def test_file_names(self):
+        for ok in ("report.pdf", "a b (1).txt", "ünïcode.md", "x" * 255):
+            self.assertEqual(gd.check_file_name(ok), ok)
+        for bad in ("", ".", "..", ".bashrc", "a/b", "a\\b", "a\nb", "a\x7fb", "x" * 256, "é" * 128):
+            with self.assertRaises(gd.UsageError, msg=repr(bad)):
+                gd.check_file_name(bad)
+
+    def test_taken_names_are_numbered(self):
+        self.assertEqual(self.store("notes.txt", b"one"), "notes.txt")
+        self.assertEqual(self.store("notes.txt", b"two"), "notes (2).txt")
+        self.assertEqual(self.store("notes.txt", b"three"), "notes (3).txt")
+        with open(os.path.join(self.dir, "notes (2).txt"), "rb") as f:
+            self.assertEqual(f.read(), b"two")
+        self.assertEqual(sorted(os.listdir(self.dir)), ["notes (2).txt", "notes (3).txt", "notes.txt"])
+
+    def test_numbered_names_stay_in_bound(self):
+        names = gd.numbered_names("x" * 251 + ".txt")
+        next(names)
+        second = next(names)
+        self.assertTrue(second.endswith(" (2).txt"))
+        self.assertLessEqual(len(second.encode()), gd.FILE_NAME_MAX_BYTES)
+
+    def test_short_or_large_upload_leaves_nothing(self):
+        with self.assertRaises(gd.UsageError):
+            self.store("cut.bin", b"abc", length=10)
+        with self.assertRaises(gd.UsageError):
+            self.store("huge.bin", b"", length=gd.UPLOAD_MAX_BYTES + 1)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_upload_limit_is_workspace_write_limit(self):
+        self.assertEqual(gd.UPLOAD_MAX_BYTES, 1 << 30)  # sandboxproto.MaxWriteBytes
+
+    def test_list_and_open(self):
+        self.store("b.txt", b"bb")
+        self.store("a.txt", b"a")
+        os.mkdir(os.path.join(self.dir, "folder"))
+        with open(os.path.join(self.dir, ".hidden"), "w", encoding="utf-8"):
+            pass
+        os.symlink("/etc/passwd", os.path.join(self.dir, "link"))
+        files = gd.list_desktop_files(self.dir)
+        self.assertEqual([(f["name"], f["size"]) for f in files], [("a.txt", 1), ("b.txt", 2)])
+        f, size = gd.open_desktop_file(self.dir, "b.txt")
+        with f:
+            self.assertEqual((f.read(), size), (b"bb", 2))
+        with self.assertRaises(OSError):
+            gd.open_desktop_file(self.dir, "link")
+        with self.assertRaises(gd.UsageError):
+            gd.open_desktop_file(self.dir, "folder")
+        with self.assertRaises(gd.UsageError):
+            gd.open_desktop_file(self.dir, "../Desktop/a.txt")
+        self.assertEqual(gd.list_desktop_files(os.path.join(self.tmp.name, "none")), [])
+
+    def test_cross_site_refusal(self):
+        cases = [
+            ({}, True),
+            ({"X-Desktop-View": "0"}, True),
+            ({"X-Desktop-View": "1"}, False),
+            ({"X-Desktop-View": "1", "Host": "p.example", "Origin": "https://p.example"}, False),
+            ({"X-Desktop-View": "1", "Host": "P.example", "Origin": "https://p.EXAMPLE"}, False),
+            ({"X-Desktop-View": "1", "Host": "p.example", "Origin": "https://evil.example"}, True),
+            ({"X-Desktop-View": "1", "Host": "p.example", "Origin": "null"}, True),
+        ]
+        for headers, refused in cases:
+            self.assertEqual(gd.cross_site_refusal(headers) is not None, refused, headers)
+
+    def test_caps(self):
+        self.assertEqual(gd.view_caps(True), {"input": False, "clipboard": False, "files": False})
+        self.assertEqual(gd.view_caps(False)["upload_max_bytes"], gd.UPLOAD_MAX_BYTES)
+
+
+def websockify_installed():
+    return importlib.util.find_spec("websockify") is not None
+
+
+@unittest.skipUnless(websockify_installed(), "the view server needs websockify (the desktop image has it)")
+class ViewServer(unittest.TestCase):
+    """The view handler's /gregale/ routes over real HTTP."""
+
+    def setUp(self):
+        import http.server
+        import tempfile
+        import threading
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved_home = os.environ.get("HOME")
+        os.environ["HOME"] = self.tmp.name
+        self.servers = {}
+        for view_only in (False, True):
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), gd.view_handler_class())
+            srv.gregale_view_only = view_only
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.servers[view_only] = srv
+
+    def tearDown(self):
+        for srv in self.servers.values():
+            srv.shutdown()
+            srv.server_close()
+        os.environ["HOME"] = self.saved_home
+        self.tmp.cleanup()
+
+    def call(self, path, body=None, headers=None, view_only=False):
+        import json
+        import urllib.error
+        import urllib.request
+        port = self.servers[view_only].server_address[1]
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=headers or {},
+                                     method="POST" if body is not None else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = r.read()
+                return r.status, (json.loads(data) if r.headers.get("Content-Type") == "application/json" else data), r.headers
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read()), e.headers
+
+    def test_drop_list_download(self):
+        ok = {"X-Desktop-View": "1"}
+        status, body, _ = self.call("/gregale/upload?name=r%C3%A9sum%C3%A9.txt", b"hello", ok)
+        self.assertEqual((status, body["name"]), (201, "résumé.txt"))
+        self.assertEqual(body["path"], os.path.join(self.tmp.name, "Desktop", "résumé.txt"))
+        status, body, _ = self.call("/gregale/upload?name=r%C3%A9sum%C3%A9.txt", b"again", ok)
+        self.assertEqual(body["name"], "résumé (2).txt")
+        status, body, _ = self.call("/gregale/files", headers=ok)
+        self.assertEqual([f["name"] for f in body["files"]], ["résumé (2).txt", "résumé.txt"])
+        status, data, headers = self.call("/gregale/files/r%C3%A9sum%C3%A9.txt", headers=ok)
+        self.assertEqual((status, data), (200, b"hello"))
+        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertEqual(self.call("/gregale/files/nope.txt", headers=ok)[0], 404)
+
+    def test_refusals(self):
+        ok = {"X-Desktop-View": "1"}
+        self.assertEqual(self.call("/gregale/upload?name=a.txt", b"x")[0], 403)
+        self.assertEqual(self.call("/gregale/files")[0], 403)
+        cross = dict(ok, Origin="https://evil.example")
+        self.assertEqual(self.call("/gregale/upload?name=a.txt", b"x", cross)[0], 403)
+        self.assertEqual(self.call("/gregale/upload?name=.profile", b"x", ok)[0], 400)
+        self.assertEqual(self.call("/gregale/upload?name=..%2Fescape", b"x", ok)[0], 400)
+        self.assertEqual(self.call("/gregale/upload?name=a.txt", b"x", ok, view_only=True)[0], 403)
+        self.assertEqual(self.call("/gregale/files", headers=ok, view_only=True)[0], 403)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "escape")))
+
+    def test_caps(self):
+        self.assertTrue(self.call("/gregale/caps")[1]["input"])
+        self.assertFalse(self.call("/gregale/caps", view_only=True)[1]["input"])
+
+
+class Clipboard(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.saved = gd.subprocess.run
+
+        class Out:
+            returncode = 0
+            stdout = b"copied"
+
+        def fake(argv, **kw):
+            self.calls.append((argv, kw.get("input")))
+            return Out()
+
+        gd.subprocess.run = fake
+
+    def tearDown(self):
+        gd.subprocess.run = self.saved
+
+    def test_set_and_get(self):
+        gd.dispatch(gd.parse(["clipboard", "set", "--", "--not-a-flag"]))
+        self.assertEqual(self.calls[-1], (["xclip", "-selection", "clipboard", "-i"], b"--not-a-flag"))
+        import contextlib
+        import io
+        out = io.TextIOWrapper(io.BytesIO())
+        with contextlib.redirect_stdout(out):
+            gd.dispatch(gd.parse(["clipboard", "get"]))
+        self.assertEqual(self.calls[-1][0], ["xclip", "-selection", "clipboard", "-o"])
+        out.flush()
+        self.assertEqual(out.buffer.getvalue(), b"copied")
+
+    def test_refused(self):
+        for argv in (["clipboard", "set"], ["clipboard", "get", "x"], ["clipboard", "cut"],
+                     ["clipboard", "set", "--", "x" * (gd.TYPE_MAX_CHARS + 1)]):
+            with self.assertRaises(gd.UsageError, msg=argv):
+                gd.dispatch(gd.parse(argv))
+        self.assertEqual(self.calls, [])
 
 
 class Wait(unittest.TestCase):

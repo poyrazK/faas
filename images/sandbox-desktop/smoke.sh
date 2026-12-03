@@ -2,8 +2,8 @@
 # Smoke test of the sandbox desktop image (ADR-20261124075005 rollout step 2):
 # start the desktop as the session's uid with no network, wait for it, and
 # drive it with gregale-desktop: size, a screenshot, pointer, keys, typing,
-# an app launch and its window, both noVNC ports, and a session recording
-# (amendment 7). Then a warm snapshot's
+# an app launch and its window, a session recording (amendment 7), and both
+# live view ports with the clipboard and a file drop (amendment 8). Then a warm snapshot's
 # prewarm (§3b): it must leave nothing running, and a start after it must
 # come up as on a fresh boot.
 #
@@ -119,10 +119,12 @@ gd recording-ack ${segments}
 [[ -z "$(docker exec "${name}" ls /tmp/rec/segments)" ]] || { echo "recording-ack left segments" >&2; exit 1; }
 echo "recording: segments ${segments}, ${frames} frames"
 
-for port in 6080 6081; do
-  body=$(docker exec "${name}" python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:${port}/').read().decode())")
-  grep -q 'vnc.html?autoconnect=1' <<<"${body}" || { echo "port ${port} does not serve noVNC" >&2; exit 1; }
-done
+# The live view ports (amendment 8): page, VNC bridge, file drop.
+docker exec -i "${name}" python3 -I - < "$(dirname "$0")/view_smoke.py"
+# Clipboard: what an agent sets is what the desktop's clipboard holds.
+gd clipboard set -- "copied by smoke"
+clip=$(gd clipboard get)
+[[ "${clip}" == "copied by smoke" ]] || { echo "clipboard get = '${clip}'" >&2; exit 1; }
 
 echo "processes (RSS MB):"
 docker exec "${name}" ps -eo rss=,comm= | awk '{t+=$1; printf "  %6.1f %s\n", $1/1024, $2} END {printf "  %6.1f total\n", t/1024}' | sort -n | tail -12
