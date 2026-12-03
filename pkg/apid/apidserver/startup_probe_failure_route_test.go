@@ -16,7 +16,7 @@ func TestStartupProbeFailureDeploymentDetail(t *testing.T) {
 	appID := apidserver.MustSeedApp(t, e, "startup-check")
 	store := *e.Store()
 	ctx := context.Background()
-	const detail = "snapshot prime failed: sched: prime: cold boot: app_startup_timeout: startup_phase=handler_healthcheck: guest i-1 answered 9 readiness probes at /readyz without a 2xx response (last status 503) before 24s"
+	const detail = "snapshot prime failed: sched: prime: cold boot: app_startup_timeout: startup_phase=handler_healthcheck: guest i-1 answered 9 readiness probes at /readyz without a 2xx response (last status 503) before 24s; initial probe status 503"
 	dep, err := store.CreateDeployment(ctx, state.Deployment{
 		AppID: appID, Kind: state.DeploymentKindImage, Status: state.DeploySnapshotting,
 	})
