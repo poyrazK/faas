@@ -59104,8 +59104,9 @@ WHERE app_id = $1
   )
   AND ($14::int = 0
        OR latency_ms >= $14::int)
+  AND (NOT $15::boolean OR count = 1)
 ORDER BY received_at DESC, id DESC
-LIMIT $15::int
+LIMIT $16::int
 `
 
 type ListRequestTelemetryByAppParams struct {
@@ -59123,6 +59124,7 @@ type ListRequestTelemetryByAppParams struct {
 	ConsumerAnonymous bool
 	ConsumerID        string
 	MinLatencyMs      int32
+	ExactOnly         bool
 	Limit             int32
 }
 
@@ -59174,6 +59176,7 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.ConsumerAnonymous,
 		arg.ConsumerID,
 		arg.MinLatencyMs,
+		arg.ExactOnly,
 		arg.Limit,
 	)
 	if err != nil {
@@ -90898,6 +90901,28 @@ func (q *Queries) ReadCustomerOperationWorkflowTarget(ctx context.Context, db DB
 		&i.AbuseHoldAt,
 	)
 	return i, err
+}
+
+const readDebugRouteFullTrafficPromotion = `-- name: ReadDebugRouteFullTrafficPromotion :one
+SELECT promoted_at FROM deployments
+WHERE id = $1::uuid AND app_id = $2::uuid
+  AND scope = $3 AND deleted_at IS NULL AND traffic_percent = 100
+  AND promoted_at IS NOT NULL
+  AND (rollout_completed_at IS NULL OR promoted_at > rollout_completed_at)
+`
+
+type ReadDebugRouteFullTrafficPromotionParams struct {
+	DeploymentID pgtype.UUID
+	AppID        pgtype.UUID
+	Scope        string
+}
+
+// A manual full-traffic assignment can be newer than the recorded rollout.
+func (q *Queries) ReadDebugRouteFullTrafficPromotion(ctx context.Context, db DBTX, arg ReadDebugRouteFullTrafficPromotionParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, readDebugRouteFullTrafficPromotion, arg.DeploymentID, arg.AppID, arg.Scope)
+	var promoted_at pgtype.Timestamptz
+	err := row.Scan(&promoted_at)
+	return promoted_at, err
 }
 
 const readDeploySettingsLatest = `-- name: ReadDeploySettingsLatest :one

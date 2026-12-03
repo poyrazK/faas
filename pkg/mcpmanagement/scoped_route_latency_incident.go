@@ -338,7 +338,7 @@ func routeLatencyCoverageFailure(reason string) (string, string) {
 		return reason, "The baseline window is outside debugger retention."
 	case "serving_release_mismatch":
 		return "route_scope_unconfirmed", "The latency windows did not match the expected releases."
-	case "telemetry_incomplete", "route_attribution_incomplete", "serving_releases_unavailable":
+	case "telemetry_incomplete", "route_attribution_incomplete", "serving_releases_unavailable", "serving_period_unconfirmed":
 		return routeCoverageFailure(reason)
 	}
 	return "route_latency_unavailable", "Scoped route latency evidence is unavailable."

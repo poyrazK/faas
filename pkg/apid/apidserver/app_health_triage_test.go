@@ -32,17 +32,25 @@ func TestAppHealthRequestEvidenceUsesServingScopeAndDebuggerAccess(t *testing.T)
 	const failureID = "71058018-7620-483c-8883-728ca4e68781"
 	now := time.Now().UTC()
 	calls := 0
+	aggregateOnly := false
 	store := appHealthRequestStore{read: func(p sqlc.ListRequestTelemetryByAppParams) []sqlc.ListRequestTelemetryByAppRow {
 		calls++
 		if uuidFromPg(p.AppID) != appID || p.DeploymentID != servingID ||
-			!p.ReceivedAt.Time.Equal(now.Add(-api.AppHealthMetricsWindow)) || !p.ReceivedAt_2.Time.Equal(now) || p.Limit <= 0 {
+			!p.ReceivedAt.Time.Equal(now.Add(-api.AppHealthMetricsWindow)) || !p.ReceivedAt_2.Time.Equal(now) ||
+			p.MinStatus != 500 || !p.ExactOnly || p.Limit <= 0 {
 			t.Fatalf("request evidence escaped the health scope or window: %+v", p)
 		}
 		deployment := stringToPgUUID(servingID)
-		return []sqlc.ListRequestTelemetryByAppRow{
-			{DeploymentID: deployment, Status: 200, ReceivedAt: pgtype.Timestamptz{Time: now.Add(-time.Second), Valid: true}},
-			{ID: stringToPgUUID(failureID), DeploymentID: deployment, Status: 503, ReceivedAt: pgtype.Timestamptz{Time: now.Add(-2 * time.Second), Valid: true}},
+		rows := []sqlc.ListRequestTelemetryByAppRow{
+			{ID: stringToPgUUID(appID), DeploymentID: deployment, Status: 503, Count: 4, ReceivedAt: pgtype.Timestamptz{Time: now.Add(-time.Second), Valid: true}},
 		}
+		if !aggregateOnly {
+			rows = append(rows, sqlc.ListRequestTelemetryByAppRow{
+				ID: stringToPgUUID(failureID), DeploymentID: deployment, Status: 503, Count: 1,
+				ReceivedAt: pgtype.Timestamptz{Time: now.Add(-2 * time.Second), Valid: true},
+			})
+		}
+		return rows
 	}}
 	s := &server{store: statetest.NewStore(store)}
 	app := state.App{ID: appID}
@@ -51,6 +59,10 @@ func TestAppHealthRequestEvidenceUsesServingScopeAndDebuggerAccess(t *testing.T)
 	health := api.AppHealthResponse{Scope: "staging", MetricsAsOf: now.Format(time.RFC3339Nano), ServingDeploymentIDs: []string{servingID}}
 	if got := s.appHealthRequestEvidence(request, acct, app, health); got == nil || got.RequestID != failureID || got.DeploymentID != servingID || got.Kind != api.AppHealthInspectRequest {
 		t.Fatalf("wrong exact handoff: %+v", got)
+	}
+	aggregateOnly = true
+	if got := s.appHealthRequestEvidence(request, acct, app, health); got != nil {
+		t.Fatalf("aggregate-only evidence produced an exact handoff: %+v", got)
 	}
 	pending := request.WithContext(middleware.WithMFAPending(request.Context(), true))
 	if got := s.appHealthRequestEvidence(pending, acct, app, health); got != nil {
@@ -64,7 +76,7 @@ func TestAppHealthRequestEvidenceUsesServingScopeAndDebuggerAccess(t *testing.T)
 	if got := s.appHealthRequestEvidence(request, acct, app, health); got != nil {
 		t.Fatalf("caller without the debugger preview received a request selector: %+v", got)
 	}
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatalf("request telemetry read %d times", calls)
 	}
 }

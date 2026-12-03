@@ -591,6 +591,23 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 		len(out.FailureSamples) != 1 || out.FailureSamples[0].DeploymentID != serving.ID {
 		t.Fatalf("extended evidence did not count its exact half-open interval: %+v", out)
 	}
+	params.Del("window_minutes")
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at=$2 WHERE id=$1`, serving.ID, start.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(); out.Coverage != "unavailable" || out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0 {
+		t.Fatalf("default evidence crossed the latest full-traffic promotion: %+v", out)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at=$2 WHERE id=$1`, serving.ID, start); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(); out.Coverage != "observed_only" || out.RequestCount != 20 || out.ServerErrors != 1 {
+		t.Fatalf("default evidence rejected a promotion at the window start: %+v", out)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at=$2 WHERE id=$1`, serving.ID, oldest); err != nil {
+		t.Fatal(err)
+	}
+	params.Set("window_minutes", "15")
 	insert(other, "PATCH", quietRoute, 503, 1, oldest.Add(time.Second), false, false)
 	if out := read(); out.Coverage != "unavailable" || out.Reason != "split_traffic" || out.Example != nil {
 		t.Fatalf("extended evidence ignored traffic from another release: %+v", out)

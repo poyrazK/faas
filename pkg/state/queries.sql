@@ -4130,8 +4130,17 @@ WHERE app_id = $1
   )
   AND (sqlc.arg('min_latency_ms')::int = 0
        OR latency_ms >= sqlc.arg('min_latency_ms')::int)
+  AND (NOT sqlc.arg('exact_only')::boolean OR count = 1)
 ORDER BY received_at DESC, id DESC
 LIMIT sqlc.arg('limit')::int;
+
+-- name: ReadDebugRouteFullTrafficPromotion :one
+-- A manual full-traffic assignment can be newer than the recorded rollout.
+SELECT promoted_at FROM deployments
+WHERE id = sqlc.arg('deployment_id')::uuid AND app_id = sqlc.arg('app_id')::uuid
+  AND scope = sqlc.arg('scope') AND deleted_at IS NULL AND traffic_percent = 100
+  AND promoted_at IS NOT NULL
+  AND (rollout_completed_at IS NULL OR promoted_at > rollout_completed_at);
 
 -- name: ListRequestTelemetryDependencySpans :many
 -- Bounded read path for route-scoped dependency analytics. The

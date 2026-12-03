@@ -12,8 +12,86 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 )
+
+func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
+	output, err := newDebugBundleOutput("", filepath.Join(t.TempDir(), "incident"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.close()
+	bundle, err := json.Marshal(debugIncidentBundle{
+		SchemaVersion: debugIncidentBundleSchema, AppSlug: "checkout",
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Request:     api.DebugTelemetryRequestItem{RequestID: "retained-request"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := output.save(bundle); err != nil {
+		t.Fatal(err)
+	}
+	incident := debugVerificationIncidentDigest(bundle)
+	save := func(dir *debugIncidentDirectory, note debugIncidentNote) debugIncidentNoteReceipt {
+		t.Helper()
+		note.SchemaVersion, note.IncidentSHA256 = debugIncidentNoteSchema, incident
+		saved, err := dir.appendNote(note)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	archive := func(dir *debugIncidentDirectory) debugIncidentArchive {
+		t.Helper()
+		saved, err := dir.readIncidentArchive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	clone := func(dir *debugIncidentDirectory) *debugIncidentDirectory {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "incident")
+		if err := archive(dir).restore(path); err != nil {
+			t.Fatal(err)
+		}
+		copy, err := openDebugIncidentDirectory(path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = copy.root.Close() })
+		return copy
+	}
+
+	step := save(output.dir, debugIncidentNote{Kind: "next_step", Text: "Check the checkout timeout"})
+	peer := clone(output.dir)
+	local := save(output.dir, debugIncidentNote{Kind: "test_result", Completes: step.NoteID, Text: "The timeout stopped"})
+	remote := save(peer, debugIncidentNote{Kind: "test_result", Completes: step.NoteID, Text: "The timeout still occurs"})
+	divergent := archive(peer)
+	for _, dryRun := range []bool{true, false} {
+		plan, _, err := output.dir.mergeIncidentReports("returned.json", divergent.Files, dryRun, "")
+		if err != nil || len(plan.WouldAdd) != 0 || len(plan.Conflicts) != 1 || plan.Conflicts[0].Code != "follow_up_conflict" ||
+			plan.Conflicts[0].Artifact != filepath.Base(remote.SavedArtifact) {
+			t.Fatalf("merge accepted competing completions (dry run %t): %+v, %v", dryRun, plan, err)
+		}
+	}
+	if _, err := output.dir.root.Stat(filepath.Base(remote.SavedArtifact)); !os.IsNotExist(err) {
+		t.Fatalf("conflicting completion was published: %v", err)
+	}
+
+	peer = clone(output.dir)
+	save(peer, debugIncidentNote{Kind: "reopen", Reopens: local.NoteID, Text: "New timeouts appeared"})
+	next := save(peer, debugIncidentNote{Kind: "test_result", Completes: step.NoteID, Text: "New timeouts stopped"})
+	plan, _, err := output.dir.mergeIncidentReports("returned.json", archive(peer).Files, false, "")
+	if err != nil || len(plan.Conflicts) != 0 || len(plan.WouldAdd) != 2 {
+		t.Fatalf("merge rejected an extension of shared history: %+v, %v", plan, err)
+	}
+	if _, err := output.dir.root.Stat(filepath.Base(next.SavedArtifact)); err != nil {
+		t.Fatalf("new completion was not published: %v", err)
+	}
+}
 
 func testDebugIncidentMergeCompletedBaseline(t *testing.T, archivePath string, completed debugIncidentArchive, handoff debugHandoffReport, out, stderr *bytes.Buffer) {
 	t.Helper()

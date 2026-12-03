@@ -7284,6 +7284,8 @@ type Querier interface {
 	ReadCustomerOperationWorkflowSteps(ctx context.Context, db DBTX, runID pgtype.UUID) ([]ReadCustomerOperationWorkflowStepsRow, error)
 	ReadCustomerOperationWorkflowTarget(ctx context.Context, db DBTX, appID pgtype.UUID) (ReadCustomerOperationWorkflowTargetRow, error)
 	ReadDataAPIPoolEvidence(ctx context.Context, db DBTX, arg ReadDataAPIPoolEvidenceParams) (ReadDataAPIPoolEvidenceRow, error)
+	// A manual full-traffic assignment can be newer than the recorded rollout.
+	ReadDebugRouteFullTrafficPromotion(ctx context.Context, db DBTX, arg ReadDebugRouteFullTrafficPromotionParams) (pgtype.Timestamptz, error)
 	ReadDependencyGateTarget(ctx context.Context, db DBTX, arg ReadDependencyGateTargetParams) (ReadDependencyGateTargetRow, error)
 	ReadDeploySettingsLatest(ctx context.Context, db DBTX, appID string) (ReadDeploySettingsLatestRow, error)
 	// ADR-605 amendment 2: a boot_failures rollback judges a completed release on

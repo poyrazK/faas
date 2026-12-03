@@ -880,6 +880,8 @@ func (o *RecoveryVerification) setRetryGuidance() {
 		} else {
 			next = routeRecoveryWindowEligibleAt(o.Change.At, api.AppHealthMetricsWindow)
 		}
+	case "serving_period_unconfirmed":
+		next = api.DebugRouteClientWindowEnd(o.CheckedAt).Add(time.Minute + api.DebugRouteClientWindowDelay)
 	case "insufficient_traffic", "insufficient_error_samples":
 		if o.Latency != nil {
 			end := api.DebugRouteClientWindowEnd(o.CheckedAt)

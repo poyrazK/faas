@@ -455,7 +455,7 @@ func debugVerificationCanWait(out mcpmanagement.RecoveryVerification) bool {
 	}
 	switch out.Reason {
 	case "rollout_pending", "rollback_pending", "rollback_operation_unavailable",
-		"post_change_window_pending", "insufficient_traffic", "insufficient_error_samples",
+		"post_change_window_pending", "serving_period_unconfirmed", "insufficient_traffic", "insufficient_error_samples",
 		"stale_health", "stale_request_evidence", "health_unavailable",
 		"request_evidence_unavailable", "incomplete_request_coverage",
 		"route_telemetry_incomplete", "route_attribution_incomplete":

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -149,17 +150,31 @@ func rolloutInWindow(rollout api.DebugRolloutExplanation, start time.Time) bool 
 // RecentFailures returns the newest sampled server errors of the serving
 // deployments, newest first.
 func (r Reader) RecentFailures(ctx context.Context, appID string, serving []string, start, end time.Time) ([]api.DebugTelemetryRequestItem, error) {
+	return r.recentFailures(ctx, appID, serving, start, end, false)
+}
+
+// RecentExactFailures returns failures retained as individual requests.
+func (r Reader) RecentExactFailures(ctx context.Context, appID string, serving []string, start, end time.Time) ([]api.DebugTelemetryRequestItem, error) {
+	return r.recentFailures(ctx, appID, serving, start, end, true)
+}
+
+func (r Reader) recentFailures(ctx context.Context, appID string, serving []string, start, end time.Time, exactOnly bool) ([]api.DebugTelemetryRequestItem, error) {
 	var failed []sqlc.ListRequestTelemetryByAppRow
 	for _, deploymentID := range serving {
-		rows, err := r.Store.ListRequestTelemetryByApp(ctx, sqlc.ListRequestTelemetryByAppParams{
+		params := sqlc.ListRequestTelemetryByAppParams{
 			AppID: pgUUID(appID), ReceivedAt: pgTime(start), ReceivedAt_2: pgTime(end), DeploymentID: deploymentID,
-			ColdBootFilter: -1, Limit: failureScan,
-		})
+			ColdBootFilter: -1, Limit: failureScan, ExactOnly: exactOnly,
+		}
+		if exactOnly {
+			params.MinStatus = http.StatusInternalServerError
+			params.Limit = api.DebugStatusMaxFailures
+		}
+		rows, err := r.Store.ListRequestTelemetryByApp(ctx, params)
 		if err != nil {
 			return nil, fmt.Errorf("rolloutevidence: recent failures: %w", err)
 		}
 		for _, row := range rows {
-			if row.Status >= 500 && row.Status < 600 {
+			if row.Status >= 500 && row.Status < 600 && (!exactOnly || row.Count == 1) {
 				failed = append(failed, row)
 			}
 		}

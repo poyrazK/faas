@@ -16,6 +16,22 @@ type AppHealthResponse struct {
 	Capacity             AppHealthCapacity  `json:"capacity"`
 	Checks               []AppHealthCheck   `json:"checks"`
 	Requests             *AppHealthRequests `json:"requests,omitempty"`
+	Triage               *AppHealthTriage   `json:"triage,omitempty"`
+}
+
+// AppHealthTriage describes the most useful current finding for the app.
+type AppHealthTriage struct {
+	Code       string               `json:"code"`
+	Summary    string               `json:"summary"`
+	ObservedAt string               `json:"observed_at,omitempty"`
+	Next       *AppHealthNextAction `json:"next,omitempty"`
+}
+
+// AppHealthNextAction names the read-only evidence suggested by app health.
+type AppHealthNextAction struct {
+	Kind         string `json:"kind"`
+	DeploymentID string `json:"deployment_id,omitempty"`
+	RequestID    string `json:"request_id,omitempty"`
 }
 
 type AppHealthCapacity struct {

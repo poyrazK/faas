@@ -39,6 +39,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 		{name: "extension has an unknown reason", requests: 20, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopEvidenceUnavailable},
 		{name: "sparse split traffic", requests: 20, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, wantStop: RecoveryWindowStopSplitTraffic},
 		{name: "known gap", verdict: "inconclusive", reason: "route_telemetry_incomplete", wantRead: true},
+		{name: "full traffic period still pending", verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
 		{name: "unattributed route", verdict: "inconclusive", reason: "route_attribution_incomplete", wantRead: true},
 		{name: "unsupported route API", verdict: "inconclusive", reason: "route_evidence_unavailable", wantRead: true},
 		{name: "wrong serving release", requests: 100, verdict: "inconclusive", reason: "route_evidence_unavailable", wantRead: true},
@@ -179,6 +180,8 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 						ev.EnvironmentID = "another-env"
 					case "known gap":
 						ev.Coverage, ev.Reason = "unavailable", "telemetry_incomplete"
+					case "full traffic period still pending":
+						ev.Coverage, ev.Reason = "unavailable", "serving_period_unconfirmed"
 					case "unattributed route":
 						ev.Coverage, ev.Reason = "unavailable", "route_attribution_incomplete"
 					}
@@ -230,6 +233,9 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 			}
 			if tc.wantRead != (routeReads.Load() == 1) || int(lastRead.Load()) != tc.lastRead {
 				t.Fatalf("unexpected route reads: %d, last extension %d", routeReads.Load(), lastRead.Load())
+			}
+			if tc.reason == "serving_period_unconfirmed" && (out.RetryAt == nil || out.Next == nil || out.Current != nil) {
+				t.Fatalf("pending serving window must offer a retry without a measured verdict: %+v", out)
 			}
 			if tc.wantHandoff != (out.Recovery != nil) || out.Recovery != nil && out.Recovery.Arguments["request_id"] != "row-failing-route" {
 				t.Fatalf("wrong request handoff: %+v", out.Recovery)

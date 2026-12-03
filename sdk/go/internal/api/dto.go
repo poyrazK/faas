@@ -671,9 +671,23 @@ type StartupProbeFailure struct {
 	HTTPStatus int    `json:"http_status"`
 }
 
+// DeploymentFailureEvidence describes the failed stage and currently serving releases.
+type DeploymentFailureEvidence struct {
+	Stage string `json:"stage,omitempty"`
+	// Nil means traffic could not be read. An empty list means no release was serving.
+	ServingReleases *[]DeploymentServingRelease `json:"serving_releases,omitempty"`
+}
+
+type DeploymentServingRelease struct {
+	DeploymentID   string `json:"deployment_id"`
+	Revision       int    `json:"revision,omitempty"`
+	TrafficPercent int    `json:"traffic_percent"`
+}
+
 // DeploymentResponse is a deployment as returned by the API.
 type DeploymentResponse struct {
-	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
+	StartupProbeFailure *StartupProbeFailure       `json:"startup_probe_failure,omitempty"`
+	FailureEvidence     *DeploymentFailureEvidence `json:"failure_evidence,omitempty"`
 
 	DurableEntityValidator *DurableEntityValidatorDeploymentInfo `json:"durable_entity_validator,omitempty"`
 	ID                     string                                `json:"id"`

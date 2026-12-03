@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -316,6 +317,7 @@ func (d *debugIncidentDirectory) planIncidentMerge(input string, incoming []debu
 	}
 	var additions, investigationAdditions, followUpResultAdditions, derivedCompletionAdditions []debugIncidentArchiveFile
 	var reopeningAdditions []debugIncidentArchiveFile
+	checkFollowUpTransitions := false
 	for _, file := range incoming {
 		investigation := strings.HasPrefix(file.Name, debugVerificationInvestigationPrefix)
 		if !investigation && !strings.HasPrefix(file.Name, debugIncidentVerificationPrefix) {
@@ -344,6 +346,7 @@ func (d *debugIncidentDirectory) planIncidentMerge(input string, incoming []debu
 					})
 					continue
 				}
+				checkFollowUpTransitions = checkFollowUpTransitions || note.Completes != "" || note.Reopens != ""
 				if note.Reopens != "" {
 					evidence = &reopeningAdditions
 				} else if note.FromResult != "" {
@@ -384,6 +387,18 @@ func (d *debugIncidentDirectory) planIncidentMerge(input string, incoming []debu
 		preview.WouldAdd = append(preview.WouldAdd, file.Name)
 		seen[file.SHA256] = true
 	}
+	if checkFollowUpTransitions && len(preview.Conflicts) == 0 {
+		conflicts, err := d.followUpMergeConflicts(original, incoming)
+		if err != nil {
+			return preview, nil, err
+		}
+		preview.Conflicts = append(preview.Conflicts, conflicts...)
+		blocked := make(map[string]bool, len(conflicts))
+		for _, conflict := range conflicts {
+			blocked[conflict.Artifact] = true
+		}
+		preview.WouldAdd = slices.DeleteFunc(preview.WouldAdd, func(name string) bool { return blocked[name] })
+	}
 	// Publish reports and follow-ups before their dependent artifacts.
 	artifacts := append(additions, investigationAdditions...)
 	artifacts = append(artifacts, followUpResultAdditions...)
@@ -397,6 +412,63 @@ func (d *debugIncidentDirectory) planIncidentMerge(input string, incoming []debu
 	preview.WouldAddBaseline = baseline.Name != ""
 	preview.setPlanFingerprint(saved, incoming)
 	return preview, artifacts, nil
+}
+
+func (d *debugIncidentDirectory) followUpMergeConflicts(original debugBundleReview, incoming []debugIncidentArchiveFile) ([]debugIncidentMergeConflict, error) {
+	local, err := d.readNotes(original)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	files := make(map[string][]byte)
+	fileByID := make(map[string]string)
+	for _, file := range incoming {
+		if strings.HasPrefix(file.Name, debugIncidentNotePrefix) {
+			names = append(names, file.Name)
+			files[file.Name] = file.Data
+			if fileByID[file.SHA256] == "" {
+				fileByID[file.SHA256] = file.Name
+			}
+		}
+	}
+	slices.Sort(names)
+	returned, err := readDebugIncidentNotes(original, names, func(name string) ([]byte, error) {
+		return files[name], nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Immutable transition IDs identify shared history even when older notes
+	// are copied under other filenames or operators' clocks differ.
+	localIDs, returnedIDs := debugFollowUpTransitionIDs(local), debugFollowUpTransitionIDs(returned)
+	localChanges := make(map[string]bool)
+	for id, step := range localIDs {
+		if returnedIDs[id] == "" {
+			localChanges[step] = true
+		}
+	}
+	var conflicts []debugIncidentMergeConflict
+	for _, note := range returned {
+		step := returnedIDs[note.NoteID]
+		if localChanges[step] && localIDs[note.NoteID] == "" {
+			conflicts = append(conflicts, debugIncidentMergeConflict{
+				Code: "follow_up_conflict", Artifact: fileByID[note.NoteID],
+				Message: fmt.Sprintf("the destination and archive both changed the state of follow-up %s", step),
+			})
+		}
+	}
+	return conflicts, nil
+}
+
+func debugFollowUpTransitionIDs(notes []debugHandoffNote) map[string]string {
+	ids := make(map[string]string)
+	for _, note := range notes {
+		if step := cmp.Or(note.Completes, note.reopenedFollowUpID); step != "" {
+			ids[note.NoteID] = step
+		}
+	}
+	return ids
 }
 
 func (preview *debugIncidentMergePreview) setPlanFingerprint(saved []debugIncidentMergeArtifactPin, incoming []debugIncidentArchiveFile) {

@@ -162,6 +162,8 @@ func routeCoverageFailure(reason string) (string, string) {
 		return "route_attribution_incomplete", "Some requests for this method could not be attributed to a route."
 	case "telemetry_incomplete":
 		return "route_telemetry_incomplete", "Request telemetry has a known coverage gap in the route window."
+	case "serving_period_unconfirmed":
+		return reason, "Wait for a full request window after the release returned to full traffic."
 	default:
 		return "route_evidence_unavailable", "Fresh request counts for the affected route are unavailable."
 	}

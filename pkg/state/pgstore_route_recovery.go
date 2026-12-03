@@ -47,6 +47,19 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 		if err := checkExtendedRouteRecoveryWindow(ctx, tx, accountID, &out); err != nil || out.Reason != "" {
 			return out, err
 		}
+	} else if len(out.ServingDeploymentIDs) == 1 {
+		// A return to full traffic starts a new serving period even if the
+		// original rollout completed before this window.
+		promotion, err := sqlc.New().ReadDebugRouteFullTrafficPromotion(ctx, tx, sqlc.ReadDebugRouteFullTrafficPromotionParams{
+			DeploymentID: mustPgUUID(out.ServingDeploymentIDs[0]), AppID: mustPgUUID(appID), Scope: scope,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("read full-traffic promotion for route recovery: %w", err)
+		}
+		if promotion.Valid && promotion.Time.After(out.WindowStart) {
+			out.Reason = "serving_period_unconfirmed"
+			return out, nil
+		}
 	}
 	if opts.Signal == "latency" {
 		err := readDebugRouteLatencyRecovery(ctx, tx, accountID, opts.StartupGroup, &out)

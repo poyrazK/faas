@@ -77,7 +77,7 @@ func (s *server) appHealthRequestEvidence(r *http.Request, acct state.Account, a
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
-	rows, err := s.rolloutEvidence().RecentFailures(ctx, app.ID, assessment.ServingDeploymentIDs,
+	rows, err := s.rolloutEvidence().RecentExactFailures(ctx, app.ID, assessment.ServingDeploymentIDs,
 		asOf.Add(-api.AppHealthMetricsWindow), asOf)
 	if err != nil || len(rows) == 0 || rows[0].ID == "" || rows[0].DeploymentID == "" {
 		return nil
