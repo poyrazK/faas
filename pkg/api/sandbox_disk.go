@@ -5,9 +5,10 @@ package api
 // Nothing reserves that space: vmmd refuses a new session for capacity while
 // the filesystem holding its drive1 has less than the operator's
 // sandbox_node_min_free_disk_gb free, so schedd places it elsewhere or
-// later. 0 turns the floor off.
+// later. 0 turns the floor off. The default is twice the largest workspace
+// (Scale's 10 GB), low enough for small dev and test hosts.
 const (
-	SandboxNodeMinFreeDiskGBDefault = 50
+	SandboxNodeMinFreeDiskGBDefault = 20
 	SandboxNodeMinFreeDiskGBMax     = 10_000
 )
 

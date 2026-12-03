@@ -1,0 +1,129 @@
+//go:build metal
+
+// adr: 20261027090013 rollout item 18 (amendment "workspace disk") — an
+// ephemeral session's drive1 grows to its plan's workspace after a cold boot
+// and after a warm restore (Firecracker rescans the drive, guest-init grows
+// ext4 online), a warm capture keeps the layer's size, and a node below the
+// free-disk floor refuses the session for capacity.
+package fcvm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/wire"
+)
+
+func TestMetalSandboxWorkspaceDisk(t *testing.T) {
+	kernel := os.Getenv("FAAS_TEST_KERNEL")
+	base := os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
+	if kernel == "" || base == "" {
+		t.Skip("set FAAS_TEST_KERNEL and FAAS_TEST_AGENT_RUN_BASE")
+	}
+	withCgroupRootAt(t, "/sys/fs/cgroup")
+	snapRoot := t.TempDir()
+	if err := os.Mkdir(filepath.Join(snapRoot, "snap"), 0o2770); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.NewLocalStorageBackend(snapRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmm := newMetalVMM(t, 120*time.Second).WithStorage(store)
+	if err := vmm.SetSandboxMinFreeDiskGB(0); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	ctx := context.Background()
+	layer := sandboxRootLayer(t)
+	machine := func(instance string, plan api.Plan) SandboxWakeRequest {
+		return SandboxWakeRequest{Instance: instance, SandboxID: instance + "-session", AccountID: "acct-sandbox", Plan: plan,
+			BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000, Network: api.SandboxNetworkNone}
+	}
+	wake := func(t *testing.T, req SandboxWakeRequest, method WakeMethod) {
+		t.Helper()
+		inst, err := m.WakeSandbox(ctx, req)
+		if err != nil {
+			t.Fatalf("wake %s: %v", req.Instance, err)
+		}
+		t.Cleanup(func() { _ = m.Destroy(context.Background(), req.Instance) })
+		if inst.Method != method {
+			t.Fatalf("%s woke by %s, want %s: %q (%s)", req.Instance, inst.Method, method, inst.RestoreError, inst.RestoreFallbackReason)
+		}
+	}
+	// workspaceBytes is /workspace's filesystem size as the guest sees it.
+	workspaceBytes := func(t *testing.T, instance string) int64 {
+		t.Helper()
+		out, code := userExec(t, m, instance, instance+"-session", "df -B1 --output=size /workspace | tail -1")
+		var size int64
+		if _, err := fmt.Sscan(strings.TrimSpace(out), &size); code != 0 || err != nil {
+			t.Fatalf("%s: df %q exit %d", instance, out, code)
+		}
+		return size
+	}
+	// near reports a filesystem of roughly mb: ext4 keeps a few percent for
+	// its journal and metadata.
+	near := func(size int64, mb int) bool {
+		want := int64(mb) << 20
+		return size > want*90/100 && size <= want
+	}
+
+	t.Run("a cold-booted session has its plan's workspace and can fill past 512 MB", func(t *testing.T) {
+		req := machine("sbx-disk-cold", api.PlanPro)
+		wake(t, req, WakeColdBoot)
+		size := workspaceBytes(t, req.Instance)
+		if !near(size, api.SandboxWorkspaceMaxMB[api.PlanPro.PlanIndex()]) {
+			t.Fatalf("pro workspace = %d bytes, want about %d MB", size, api.SandboxWorkspaceMaxMB[api.PlanPro.PlanIndex()])
+		}
+		out, code := userExec(t, m, req.Instance, req.Instance+"-session",
+			"dd if=/dev/zero of=/workspace/big bs=1M count=1536 conv=fsync status=none && du -m /workspace/big | cut -f1")
+		if code != 0 || strings.TrimSpace(out) != "1536" {
+			t.Fatalf("writing 1.5 GB: %q exit %d", out, code)
+		}
+	})
+
+	t.Run("one warm capture keeps 512 MB and each restore grows to its own plan", func(t *testing.T) {
+		snap, _, err := m.CaptureSandboxSnapshot(ctx, SandboxCapture{Namespace: "sandbox-disk-metal", CaptureID: "capture-1",
+			Wake: machine("sbx-disk-capture", api.PlanPro)})
+		if err != nil {
+			t.Fatalf("capture: %v", err)
+		}
+		for _, plan := range []api.Plan{api.PlanHobby, api.PlanScale} {
+			req := machine("sbx-disk-"+string(plan), plan)
+			req.Snapshot = snap
+			begun := time.Now()
+			wake(t, req, WakeRestore)
+			size := workspaceBytes(t, req.Instance)
+			mb := api.SandboxWorkspaceMaxMB[plan.PlanIndex()]
+			if !near(size, mb) {
+				t.Fatalf("%s restore: workspace = %d bytes, want about %d MB (did the rescan or the resize fail?)", plan, size, mb)
+			}
+			t.Logf("%s: restored with a %d MB workspace in %d ms", plan, size>>20, time.Since(begun).Milliseconds())
+		}
+	})
+
+	t.Run("a node below the free-disk floor refuses the session for capacity", func(t *testing.T) {
+		if err := vmm.SetSandboxMinFreeDiskGB(api.SandboxNodeMinFreeDiskGBMax); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = vmm.SetSandboxMinFreeDiskGB(0) })
+		req := machine("sbx-disk-floor", api.PlanHobby)
+		_, err := m.WakeSandbox(ctx, req)
+		_ = m.Destroy(context.Background(), req.Instance)
+		if !errors.Is(err, ErrSandboxDiskLow) {
+			t.Fatalf("wake below the floor = %v, want ErrSandboxDiskLow", err)
+		}
+		if m.LiveCount() != 0 {
+			t.Fatalf("a refused session left %d VMs", m.LiveCount())
+		}
+	})
+}
