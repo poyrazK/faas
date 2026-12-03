@@ -5,6 +5,9 @@
 import type { ReleaseEventRecoveryReceipt } from './ReleaseEventRecoveryReceipt.js';
 import type { ReleaseEventRoutingReceiptRecovery } from './ReleaseEventRoutingReceiptRecovery.js';
 import type { ReleaseEventRoutingRecoveryGroup } from './ReleaseEventRoutingRecoveryGroup.js';
+/**
+ * Retained evidence for one original receipt reviewed during routing recovery.
+ */
 export type ReleaseEventRoutingReceiptEvidence = {
   receipt: ReleaseEventRecoveryReceipt;
   /**

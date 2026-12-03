@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The result of a request to stop pending work in a routing retry batch.
+ */
 export type ReleaseEventRoutingRetryBatchCancellation = {
   actor_account_id: string;
   cancelled_at: string;

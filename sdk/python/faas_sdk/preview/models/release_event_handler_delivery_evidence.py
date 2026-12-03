@@ -22,6 +22,8 @@ T = TypeVar("T", bound="ReleaseEventHandlerDeliveryEvidence")
 
 @_attrs_define
 class ReleaseEventHandlerDeliveryEvidence:
+    """Delivery evidence collected for the subscriber in a handler-hop fixture."""
+
     stage: ReleaseEventHandlerDeliveryEvidenceStage
     status: ReleaseEventHandlerDeliveryEvidenceStatus
     attempts: int

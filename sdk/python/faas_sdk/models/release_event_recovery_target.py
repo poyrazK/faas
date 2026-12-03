@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ReleaseEventRecoveryTarget")
 
 @_attrs_define
 class ReleaseEventRecoveryTarget:
+    """A restored subscription eligible to receive recovered events."""
+
     subscription_id: UUID
     source: str
     type_: str

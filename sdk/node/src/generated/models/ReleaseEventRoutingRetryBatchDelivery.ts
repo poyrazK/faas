@@ -16,7 +16,7 @@ export type ReleaseEventRoutingRetryBatchDelivery = {
   status: 'routing_pending' | 'routing_terminal' | 'handler_pending' | 'handler_terminal' | 'unknown';
   routing_state?: 'pending' | 'processing' | 'failed' | 'filtered' | 'cancelled' | 'enqueued';
   /**
-   * Recorded routing failure code when available.
+   * Failure code recorded for the routing attempt in this batch generation.
    */
   routing_reason?: string;
   execution?: EventRecoveryExecution;

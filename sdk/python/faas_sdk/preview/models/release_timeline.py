@@ -66,6 +66,7 @@ class ReleaseTimeline:
     event_execution_watch: ReleaseEventExecutionWatch | Unset = UNSET
     """Confirmed outcomes for original event deliveries after a production cutover."""
     event_handler_check: ReleaseEventHandlerCheck | Unset = UNSET
+    """Status and results of a contained handler check for a release candidate."""
     event_recovery: ReleaseEventRecoveryStatus | Unset = UNSET
     """Newest retained event recovery jobs for the release, including approved routing incident backfills."""
     approval: ReleaseApprovalStatus | Unset = UNSET

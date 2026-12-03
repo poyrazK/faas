@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An original event receipt with evidence relevant to release recovery.
+ */
 export type ReleaseEventRecoveryReceipt = {
   event_source: string;
   event_id: string;

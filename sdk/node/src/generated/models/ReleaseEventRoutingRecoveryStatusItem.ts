@@ -5,6 +5,9 @@
 import type { EventRecoveryExecution } from './EventRecoveryExecution.js';
 import type { ReleaseEventRoutingDeferredRetry } from './ReleaseEventRoutingDeferredRetry.js';
 import type { ReleaseEventRoutingRecoveryRetryRequest } from './ReleaseEventRoutingRecoveryRetryRequest.js';
+/**
+ * Routing and handler progress for one delivery approved during incident recovery.
+ */
 export type ReleaseEventRoutingRecoveryStatusItem = {
   job_id: string;
   event_source: string;
@@ -15,7 +18,7 @@ export type ReleaseEventRoutingRecoveryStatusItem = {
    */
   receipt_available: boolean;
   /**
-   * Metadata endpoint filtered to the exact backfill item.
+   * Relative URL for inspecting the approved receipt in its backfill job.
    */
   item_url: string;
   /**

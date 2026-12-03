@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ReleaseEventHandlerSubscriber")
 
 @_attrs_define
 class ReleaseEventHandlerSubscriber:
+    """The subscriber app and release exercised by a handler-hop fixture."""
+
     app: str
     deployment_id: UUID
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

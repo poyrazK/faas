@@ -16,6 +16,8 @@ T = TypeVar("T", bound="ReleaseEventHandlerEventEvidence")
 
 @_attrs_define
 class ReleaseEventHandlerEventEvidence:
+    """Identity and routing evidence for an event observed during a handler check."""
+
     source: str
     type_: str
     accepted_count: int

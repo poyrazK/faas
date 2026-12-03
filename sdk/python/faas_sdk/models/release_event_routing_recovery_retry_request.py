@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRecoveryRetryRequest")
 
 @_attrs_define
 class ReleaseEventRoutingRecoveryRetryRequest:
+    """Confirms a retry of eligible routing failures in the selected incident recovery job."""
+
     job_id: UUID
     acceptance_id: str
     """Exact receipt acceptance ID as a decimal string."""

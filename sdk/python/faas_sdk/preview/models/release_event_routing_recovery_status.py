@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRecoveryStatus")
 
 @_attrs_define
 class ReleaseEventRoutingRecoveryStatus:
+    """Progress of approved deliveries for a restored routing incident."""
+
     incident_id: UUID
     observed_at: datetime.datetime
     items: list[ReleaseEventRoutingRecoveryStatusItem]

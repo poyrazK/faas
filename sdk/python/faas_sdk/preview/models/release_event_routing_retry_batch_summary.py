@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRetryBatchSummary")
 
 @_attrs_define
 class ReleaseEventRoutingRetryBatchSummary:
+    """The identity and aggregate progress of a saved routing retry batch."""
+
     batch_id: UUID
     created_at: datetime.datetime
     item_count: int
@@ -28,6 +30,7 @@ class ReleaseEventRoutingRetryBatchSummary:
     stopped_count: int
     """Includes items cancelled by an operator."""
     cancellation: ReleaseEventRoutingRetryBatchCancellation | Unset = UNSET
+    """The result of a request to stop pending work in a routing retry batch."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -19,11 +19,15 @@ T = TypeVar("T", bound="ReleaseEventRoutingRetryBatch")
 
 @_attrs_define
 class ReleaseEventRoutingRetryBatch:
+    """A saved routing retry batch and its item-level results."""
+
     batch: ReleaseEventRoutingRetryBatchSummary
+    """The identity and aggregate progress of a saved routing retry batch."""
     items: list[ReleaseEventRoutingRetryBatchItem]
     can_cancel: bool | Unset = UNSET
     """Present and true when retries remain pending or waiting and the caller has deploy access to both apps."""
     latest_handler_retry: ReleaseEventRoutingHandlerRetrySelection | Unset = UNSET
+    """An approved handler retry selection with the status of its items."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

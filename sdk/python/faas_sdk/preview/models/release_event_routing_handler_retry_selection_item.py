@@ -44,6 +44,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingHandlerRetrySelectionItem")
 
 @_attrs_define
 class ReleaseEventRoutingHandlerRetrySelectionItem:
+    """The scheduling and execution status of a single selected handler replay."""
+
     position: int
     """One-based position in the original routing retry batch."""
     state: ReleaseEventRoutingHandlerRetrySelectionItemState
@@ -69,6 +71,7 @@ class ReleaseEventRoutingHandlerRetrySelectionItem:
     """Outcome used in the selection completion counts. Failed includes dead-lettered, expired, and superseded
     replays."""
     recovery: ReleaseEventRoutingHandlerRetryItemRecovery | Unset = UNSET
+    """Recovery details for the original invocation and the exact retry generation."""
     replay_invocation_id: UUID | Unset = UNSET
     """Replay linked to the batch item when this selection processed it."""
     replay_execution: EventRecoveryExecution | Unset = UNSET

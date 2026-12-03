@@ -113,7 +113,8 @@ def sync_detailed(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRoutingRetryBatchRequest):
+        body (ReleaseEventRoutingRetryBatchRequest): Confirms the incident recovery items to retry
+            in a saved routing batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,7 +153,8 @@ def sync(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRoutingRetryBatchRequest):
+        body (ReleaseEventRoutingRetryBatchRequest): Confirms the incident recovery items to retry
+            in a saved routing batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,7 +188,8 @@ async def asyncio_detailed(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRoutingRetryBatchRequest):
+        body (ReleaseEventRoutingRetryBatchRequest): Confirms the incident recovery items to retry
+            in a saved routing batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -223,7 +226,8 @@ async def asyncio(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRoutingRetryBatchRequest):
+        body (ReleaseEventRoutingRetryBatchRequest): Confirms the incident recovery items to retry
+            in a saved routing batch.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

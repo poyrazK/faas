@@ -19,13 +19,17 @@ T = TypeVar("T", bound="EventLossPromotionReport")
 
 @_attrs_define
 class EventLossPromotionReport:
+    """Retained-event evidence and the gate decision for a production promotion."""
+
     deployment_id: str
     active_sha256: str
     """Fingerprint of the active matching configuration."""
     proposed_sha256: str
     """Fingerprint of the stored release subscription declaration."""
     gate: EventLossGate
+    """The outcome and loss budget of a production event matching check."""
     history: EventRoutingImpactResponse
+    """How a proposed subscription set changes matches in the retained production sample."""
     min_events: int | Unset = UNSET
     """For cumulative canaries, the minimum number of events to examine. The history covers the canary so far and
     is truncated while receipts are waiting to be checked."""

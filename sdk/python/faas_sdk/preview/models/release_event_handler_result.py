@@ -22,13 +22,17 @@ T = TypeVar("T", bound="ReleaseEventHandlerResult")
 
 @_attrs_define
 class ReleaseEventHandlerResult:
+    """Execution and acknowledgement results for a declared handler-check fixture."""
+
     name: str
     status: ReleaseEventHandlerResultStatus
     attempts: int
     acknowledged: bool
     code: str | Unset = UNSET
     event_assertion: ReleaseEventHandlerEventEvidence | Unset = UNSET
+    """Identity and routing evidence for an event observed during a handler check."""
     delivery: ReleaseEventHandlerDeliveryEvidence | Unset = UNSET
+    """Delivery evidence collected for the subscriber in a handler-hop fixture."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -32,6 +32,7 @@ class ReleaseTimelineEvent:
     routing_incident_id: UUID | Unset = UNSET
     """Incident identifier for the delivery impact report."""
     routing_receipt_watch: ReleaseEventRoutingReceiptWatch | Unset = UNSET
+    """A saved watch that tracks changes to the evidence for an unresolved receipt."""
     traffic_percent: int | Unset = UNSET
     """The release's traffic share after this event."""
     repeats: int | Unset = UNSET

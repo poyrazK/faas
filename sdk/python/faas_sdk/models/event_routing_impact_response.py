@@ -18,6 +18,8 @@ T = TypeVar("T", bound="EventRoutingImpactResponse")
 
 @_attrs_define
 class EventRoutingImpactResponse:
+    """How a proposed subscription set changes matches in the retained production sample."""
+
     from_: datetime.datetime
     until: datetime.datetime
     cutoff_at: datetime.datetime

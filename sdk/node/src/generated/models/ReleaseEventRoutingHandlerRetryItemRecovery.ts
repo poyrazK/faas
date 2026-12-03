@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Recovery details for the original invocation and the exact retry generation.
+ */
 export type ReleaseEventRoutingHandlerRetryItemRecovery = {
   /**
    * Whether a stored follow-up is in progress or has a confirmed success for the exact replay.

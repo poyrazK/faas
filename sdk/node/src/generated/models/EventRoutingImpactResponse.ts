@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { EventRoutingImpactExample } from './EventRoutingImpactExample.js';
+/**
+ * How a proposed subscription set changes matches in the retained production sample.
+ */
 export type EventRoutingImpactResponse = {
   from: string;
   until: string;

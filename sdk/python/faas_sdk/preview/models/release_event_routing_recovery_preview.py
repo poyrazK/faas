@@ -20,6 +20,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRecoveryPreview")
 
 @_attrs_define
 class ReleaseEventRoutingRecoveryPreview:
+    """Receipts eligible for recovery after the tested subscriber route was restored."""
+
     incident_id: UUID
     subscriber_app: str
     subscriber_deployment_id: UUID

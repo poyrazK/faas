@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A change in match counts for one source and event-type pattern.
+ */
 export type EventRoutingImpactChange = {
   source: string;
   type: string;

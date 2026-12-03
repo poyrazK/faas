@@ -21,7 +21,7 @@ export type EventReceiptRoutingResponse = {
    */
   filter_reason?: 'schema_version_mismatch';
   /**
-   * Recorded filter decision code. Known values include schema_version_mismatch, content_filter_mismatch, and subscription_disabled_or_removed.
+   * Reason the receipt was filtered, such as a schema mismatch, a content mismatch, or an unavailable subscription.
    */
   filter_reason_code?: string;
   /**

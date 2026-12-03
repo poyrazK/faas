@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRetryBatchHandlerRequest")
 
 @_attrs_define
 class ReleaseEventRoutingRetryBatchHandlerRequest:
+    """Identifies the confirmed batch item whose terminal handler should be replayed."""
+
     position: int
     """One-based position of the item in the batch."""
     expected_accepted_at: datetime.datetime

@@ -20,6 +20,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingHandlerFollowupPreview")
 
 @_attrs_define
 class ReleaseEventRoutingHandlerFollowupPreview:
+    """Eligible follow-up handler replays after a newer release restored a tested route."""
+
     items: list[ReleaseEventRoutingHandlerFollowupPreviewItem]
     target_window_id: UUID | Unset = UNSET
     """Serving release window to confirm."""

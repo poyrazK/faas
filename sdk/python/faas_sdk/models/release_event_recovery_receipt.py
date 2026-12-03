@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseEventRecoveryReceipt")
 
 @_attrs_define
 class ReleaseEventRecoveryReceipt:
+    """An original event receipt with evidence relevant to release recovery."""
+
     event_source: str
     event_id: str
     accepted_at: datetime.datetime

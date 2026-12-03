@@ -18,6 +18,8 @@ T = TypeVar("T", bound="EventRoutingImpactRequest")
 
 @_attrs_define
 class EventRoutingImpactRequest:
+    """A retention window and proposed subscription set for a routing comparison."""
+
     from_: datetime.datetime
     """Inclusive platform acceptance time."""
     until: datetime.datetime

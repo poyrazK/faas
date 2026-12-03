@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { EventRecoveryExecutionSummary } from './EventRecoveryExecutionSummary.js';
+/**
+ * Routing and execution progress for a job approved after a release rollback.
+ */
 export type ReleaseEventRecoveryJob = {
   job_id: string;
   /**

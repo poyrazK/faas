@@ -20,7 +20,10 @@ T = TypeVar("T", bound="ReleaseEventRoutingReceiptEvidence")
 
 @_attrs_define
 class ReleaseEventRoutingReceiptEvidence:
+    """Retained evidence for one original receipt reviewed during routing recovery."""
+
     receipt: ReleaseEventRecoveryReceipt
+    """An original event receipt with evidence relevant to release recovery."""
     status: str
     """Current evidence status. Values include unverified, verified_delivery, eligible_for_recovery, ineligible and
     recovery_approved."""
@@ -30,6 +33,7 @@ class ReleaseEventRoutingReceiptEvidence:
     """Why the receipt is unverified. Values include routing_pending, handler_pending, history_missing,
     deployment_unverified and evidence_limit."""
     recovery: ReleaseEventRoutingRecoveryGroup | Unset = UNSET
+    """A group of related approved jobs in the incident recovery history."""
     approved_recovery: ReleaseEventRoutingReceiptRecovery | Unset = UNSET
     """Current routing and handler evidence for the backfill item that recovered the watched acceptance."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

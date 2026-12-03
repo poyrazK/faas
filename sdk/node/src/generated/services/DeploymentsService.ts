@@ -3513,6 +3513,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
   }): CancelablePromise<ReleaseEventRoutingImpact> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3551,6 +3554,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     /**
      * Continuation cursor returned by the previous page for this incident window.
@@ -3602,6 +3608,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     requestBody: ReleaseEventRecoveryRequest,
   }): CancelablePromise<EventReplayBackfillJobResponse> {
@@ -3651,11 +3660,17 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     /**
      * Continuation cursor for the same incident and filter.
      */
     after?: string,
+    /**
+     * Maximum number of approved recovery items returned on this page.
+     */
     limit?: number,
     /**
      * Return failures with a retained routing retry path and deferred retries waiting for capacity.
@@ -3708,6 +3723,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     requestBody: ReleaseEventRoutingRecoveryRetryRequest,
   }): CancelablePromise<EventReplayBackfillRetryResponse> {
@@ -3756,6 +3774,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     /**
      * Match selections with at least one item in the requested outcome. The needs_attention filter matches historical failures without a confirmed follow-up success, including failures with a follow-up still pending. Omit to list all selections.
@@ -3811,6 +3832,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     /**
      * Continuation cursor from a previous batch page for the same incident.
@@ -3861,6 +3885,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     requestBody: ReleaseEventRoutingRetryBatchRequest,
   }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
@@ -3908,7 +3935,13 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
   }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3952,7 +3985,13 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
   }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3997,7 +4036,13 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
     requestBody: ReleaseEventRoutingRetryBatchHandlerRequest,
   }): CancelablePromise<ReleaseEventRoutingRetryBatch> {
@@ -4047,7 +4092,13 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
     /**
      * The next_cursor from the previous page for this batch.
@@ -4100,7 +4151,13 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
     requestBody: ReleaseEventRoutingHandlerRetrySelectionRequest,
   }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
@@ -4150,8 +4207,17 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
+    /**
+     * ID of the handler replay selection within the batch.
+     */
     selectionId: string,
   }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -4197,8 +4263,17 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
+    /**
+     * ID of the handler replay selection within the batch.
+     */
     selectionId: string,
   }): CancelablePromise<ReleaseEventRoutingHandlerFollowupPreview> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -4245,8 +4320,17 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
+    /**
+     * ID of the handler replay selection within the batch.
+     */
     selectionId: string,
     requestBody: ReleaseEventRoutingHandlerFollowupRequest,
   }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
@@ -4297,8 +4381,17 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of a saved routing retry batch for the incident.
+     */
     batchId: string,
+    /**
+     * ID of the handler replay selection within the batch.
+     */
     selectionId: string,
   }): CancelablePromise<ReleaseEventRoutingHandlerRetrySelection> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -4345,8 +4438,17 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * Source of the original accepted event.
+     */
     source: string,
+    /**
+     * ID the publisher assigned to the original event.
+     */
     eventId: string,
     /**
      * Acceptance timestamp from the previously reviewed receipt.
@@ -4400,6 +4502,9 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
     requestBody: ReleaseEventRoutingReceiptWatchRequest,
   }): CancelablePromise<ReleaseEventRoutingReceiptWatch> {
@@ -4447,7 +4552,13 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the routing incident recorded for this deployment.
+     */
     incidentId: string,
+    /**
+     * ID of the saved watch for the unresolved receipt.
+     */
     watchId: string,
   }): CancelablePromise<ReleaseEventRoutingReceiptEvidence> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -4574,6 +4685,9 @@ export class DeploymentsService {
      * Continuation cursor for the same window and subscription revision.
      */
     after?: string,
+    /**
+     * Maximum number of retained event receipts examined on this page.
+     */
     limit?: number,
   }): CancelablePromise<ReleaseEventRecoveryPreview> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -4662,6 +4776,9 @@ export class DeploymentsService {
      * Continuation cursor for the same release window.
      */
     after?: string,
+    /**
+     * Maximum number of terminal handler failures examined on this page.
+     */
     limit?: number,
   }): CancelablePromise<ReleaseEventExecutionRecoveryPreview> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -4747,11 +4864,17 @@ export class DeploymentsService {
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
+    /**
+     * ID of the approved execution recovery job for this rollback.
+     */
     jobId: string,
     /**
      * Return items after this position.
      */
     after?: number,
+    /**
+     * Maximum number of saved execution replay items returned on this page.
+     */
     limit?: number,
   }): CancelablePromise<EventRecoveryItems> {
     return __request(this?.clientConfig ?? OpenAPI, {

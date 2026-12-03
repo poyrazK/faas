@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEventRecoveryReceipt } from './ReleaseEventRecoveryReceipt.js';
+/**
+ * A saved watch that tracks changes to the evidence for an unresolved receipt.
+ */
 export type ReleaseEventRoutingReceiptWatch = {
   id: string;
   incident_id: string;

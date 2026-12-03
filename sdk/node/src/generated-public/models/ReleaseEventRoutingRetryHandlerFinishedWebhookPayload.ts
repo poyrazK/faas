@@ -23,7 +23,7 @@ export type ReleaseEventRoutingRetryHandlerFinishedWebhookPayload = {
   original: ReleaseEventRoutingRetryBatchHandlerReplay;
   replay: ReleaseEventRoutingRetryBatchHandlerReplay;
   /**
-   * Authenticated relative API URL for the saved batch results.
+   * Authenticated relative URL for the batch that contains this completed handler replay.
    */
   results_url: string;
 };

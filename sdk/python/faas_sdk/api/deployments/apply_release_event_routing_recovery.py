@@ -112,7 +112,8 @@ def sync_detailed(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRecoveryRequest):
+        body (ReleaseEventRecoveryRequest): Confirms the exact receipts in a release recovery
+            selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -150,7 +151,8 @@ def sync(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRecoveryRequest):
+        body (ReleaseEventRecoveryRequest): Confirms the exact receipts in a release recovery
+            selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,7 +185,8 @@ async def asyncio_detailed(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRecoveryRequest):
+        body (ReleaseEventRecoveryRequest): Confirms the exact receipts in a release recovery
+            selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -219,7 +222,8 @@ async def asyncio(
     Args:
         id (str):
         incident_id (UUID):
-        body (ReleaseEventRecoveryRequest):
+        body (ReleaseEventRecoveryRequest): Confirms the exact receipts in a release recovery
+            selection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

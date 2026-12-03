@@ -11,6 +11,8 @@ T = TypeVar("T", bound="EventRoutingImpactChange")
 
 @_attrs_define
 class EventRoutingImpactChange:
+    """A change in match counts for one source and event-type pattern."""
+
     source: str
     type_: str
     active_matches: int

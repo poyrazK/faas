@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ReleaseEventRecoveryJob")
 
 @_attrs_define
 class ReleaseEventRecoveryJob:
+    """Routing and execution progress for a job approved after a release rollback."""
+
     job_id: UUID
     subscription_id: UUID
     items_url: str

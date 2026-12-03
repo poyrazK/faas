@@ -52,8 +52,8 @@ class EventReceiptRoutingResponse:
     """Filter reason in the event receipt routing response: why routing was filtered without consuming a routing
     attempt."""
     filter_reason_code: str | Unset = UNSET
-    """Recorded filter decision code. Known values include schema_version_mismatch, content_filter_mismatch, and
-    subscription_disabled_or_removed."""
+    """Reason the receipt was filtered, such as a schema mismatch, a content mismatch, or an unavailable
+    subscription."""
     retry_stop_reason: EventReceiptRoutingResponseRetryStopReason | Unset = UNSET
     """Retry stop reason in the event receipt routing response: why automatic routing retries stopped; failure_code
     retains the underlying cause."""

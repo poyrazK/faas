@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEventRoutingRetryBatchCancellation } from './ReleaseEventRoutingRetryBatchCancellation.js';
+/**
+ * The identity and aggregate progress of a saved routing retry batch.
+ */
 export type ReleaseEventRoutingRetryBatchSummary = {
   batch_id: string;
   created_at: string;

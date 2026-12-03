@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEventRoutingImpactFinding } from './ReleaseEventRoutingImpactFinding.js';
+/**
+ * Receipt coverage and delivery impact for a production routing incident.
+ */
 export type ReleaseEventRoutingImpact = {
   incident_id: string;
   deployment_id: string;

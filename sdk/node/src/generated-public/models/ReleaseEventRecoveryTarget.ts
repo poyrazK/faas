@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A restored subscription eligible to receive recovered events.
+ */
 export type ReleaseEventRecoveryTarget = {
   subscription_id: string;
   source: string;

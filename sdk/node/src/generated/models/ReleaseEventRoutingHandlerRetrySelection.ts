@@ -5,6 +5,9 @@
 import type { ReleaseEventRoutingHandlerRetrySelectionItem } from './ReleaseEventRoutingHandlerRetrySelectionItem.js';
 import type { ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts } from './ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts.js';
 import type { ReleaseEventRoutingRetryBatchCancellation } from './ReleaseEventRoutingRetryBatchCancellation.js';
+/**
+ * An approved handler retry selection with the status of its items.
+ */
 export type ReleaseEventRoutingHandlerRetrySelection = {
   selection_id: string;
   created_at: string;

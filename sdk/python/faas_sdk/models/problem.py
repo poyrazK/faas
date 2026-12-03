@@ -60,6 +60,7 @@ class Problem:
     code: str
     """Stable machine-readable error code. See StatusForCode."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
     run_budget: RunBudgetRefusal | Unset = UNSET

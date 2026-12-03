@@ -23,6 +23,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingImpact")
 
 @_attrs_define
 class ReleaseEventRoutingImpact:
+    """Receipt coverage and delivery impact for a production routing incident."""
+
     incident_id: UUID
     deployment_id: UUID
     window_start: datetime.datetime

@@ -20,6 +20,8 @@ T = TypeVar("T", bound="ReleaseEventExecutionRecoveryPreview")
 
 @_attrs_define
 class ReleaseEventExecutionRecoveryPreview:
+    """Confirmed terminal handler failures eligible for replay after a release rollback."""
+
     deployment_id: UUID
     restored_deployment_id: UUID
     cutover_at: datetime.datetime

@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRetryBatchRequest")
 
 @_attrs_define
 class ReleaseEventRoutingRetryBatchRequest:
+    """Confirms the incident recovery items to retry in a saved routing batch."""
+
     idempotency_key: UUID
     """Reuse this key with the same items in the same order to recover the same batch. Scoped to the confirming
     actor and incident."""

@@ -14,6 +14,8 @@ T = TypeVar("T", bound="EventLossGate")
 
 @_attrs_define
 class EventLossGate:
+    """The outcome and loss budget of a production event matching check."""
+
     status: EventLossGateStatus
     max_event_loss: int
     lost_event_count: int

@@ -98,6 +98,7 @@ class DeploymentResponse:
     status: str
     created_at: datetime.datetime
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     canary_cache_preflight: DeploymentCachePreflight | Unset = UNSET
     """The saved cache routes checked on a running deployment candidate and any preparation deadline."""
     canary_cache_preparation: CanaryCachePreparation | Unset = UNSET

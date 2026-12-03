@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A handler failure verified against the release and receipt evidence for a follow-up.
+ */
 export type ReleaseEventRoutingHandlerFollowupPreviewItem = {
   /**
    * One-based routing batch position.

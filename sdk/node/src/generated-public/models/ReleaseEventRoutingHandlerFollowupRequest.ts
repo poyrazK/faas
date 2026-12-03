@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Approves the exact handler replays in a retained follow-up preview.
+ */
 export type ReleaseEventRoutingHandlerFollowupRequest = {
   /**
    * Unique request key scoped to the retry batch and actor.

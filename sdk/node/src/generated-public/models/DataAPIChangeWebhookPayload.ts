@@ -11,7 +11,7 @@ export type DataAPIChangeWebhookPayload = {
    */
   id: string;
   /**
-   * SCHEMA.TABLE.inserted, .updated or .deleted.
+   * Change webhook event type containing the schema, table, and row operation.
    */
   type: string;
   time?: string;

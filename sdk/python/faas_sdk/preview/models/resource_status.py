@@ -37,11 +37,13 @@ class ResourceStatus:
     """When the evidence behind the conditions was read."""
     conditions: list[Condition]
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     event_loss_watch: ReleaseEventLossWatch | Unset = UNSET
     """Observed event routing losses after production cutover."""
     event_execution_watch: ReleaseEventExecutionWatch | Unset = UNSET
     """Confirmed outcomes for original event deliveries after a production cutover."""
     event_handler_check: ReleaseEventHandlerCheck | Unset = UNSET
+    """Status and results of a contained handler check for a release candidate."""
     event_recovery: ReleaseEventRecoveryStatus | Unset = UNSET
     """Newest retained event recovery jobs for the release, including approved routing incident backfills."""
     storage: ManagedPostgresStorageStatus | Unset = UNSET

@@ -5,6 +5,9 @@
 import type { ReleaseEventRoutingHandlerRetrySelection } from './ReleaseEventRoutingHandlerRetrySelection.js';
 import type { ReleaseEventRoutingRetryBatchItem } from './ReleaseEventRoutingRetryBatchItem.js';
 import type { ReleaseEventRoutingRetryBatchSummary } from './ReleaseEventRoutingRetryBatchSummary.js';
+/**
+ * A saved routing retry batch and its item-level results.
+ */
 export type ReleaseEventRoutingRetryBatch = {
   batch: ReleaseEventRoutingRetryBatchSummary;
   items: Array<ReleaseEventRoutingRetryBatchItem>;

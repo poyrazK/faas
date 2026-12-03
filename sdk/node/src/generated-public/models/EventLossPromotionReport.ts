@@ -5,6 +5,9 @@
 import type { EventLossCanaryHold } from './EventLossCanaryHold.js';
 import type { EventLossGate } from './EventLossGate.js';
 import type { EventRoutingImpactResponse } from './EventRoutingImpactResponse.js';
+/**
+ * Retained-event evidence and the gate decision for a production promotion.
+ */
 export type EventLossPromotionReport = {
   deployment_id: string;
   /**

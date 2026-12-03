@@ -55,6 +55,7 @@ class RolloutDecision:
     gates: list[ReleaseGateResult] | Unset = UNSET
     """The release gates judged with this decision."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     rollback_skipped: str | Unset = UNSET
     """Post-release decisions only: why an automatic rollback did not take the release off: the problem code that
     refused it, such as rollback_crosses_release, or rollback_failed when it ran and did not restore the previous

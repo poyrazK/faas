@@ -23,10 +23,13 @@ T = TypeVar("T", bound="ReleaseEventRoutingReceiptWatch")
 
 @_attrs_define
 class ReleaseEventRoutingReceiptWatch:
+    """A saved watch that tracks changes to the evidence for an unresolved receipt."""
+
     id: UUID
     incident_id: UUID
     deployment_id: UUID
     receipt: ReleaseEventRecoveryReceipt
+    """An original event receipt with evidence relevant to release recovery."""
     status: ReleaseEventRoutingReceiptWatchStatus
     started_at: datetime.datetime
     finished_at: datetime.datetime | Unset = UNSET

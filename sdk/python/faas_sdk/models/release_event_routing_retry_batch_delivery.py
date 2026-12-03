@@ -34,7 +34,7 @@ class ReleaseEventRoutingRetryBatchDelivery:
     """Exact routing generation started by the batch."""
     routing_state: ReleaseEventRoutingRetryBatchDeliveryRoutingState | Unset = UNSET
     routing_reason: str | Unset = UNSET
-    """Recorded routing failure code when available."""
+    """Failure code recorded for the routing attempt in this batch generation."""
     execution: EventRecoveryExecution | Unset = UNSET
     """Read-only observation of the exact admitted replay, workflow resume, or release recovery backfill
     invocation. Invocation mode prefers saved confirmed terminal results, retained with the recovery job. Workflow
@@ -45,6 +45,7 @@ class ReleaseEventRoutingRetryBatchDelivery:
     for the recovery job retention period; the first confirmed terminal result wins across later resumes. Omitted
     for routing recovery and items not admitted."""
     handler_retry: ReleaseEventRoutingRetryBatchHandlerRequest | Unset = UNSET
+    """Identifies the confirmed batch item whose terminal handler should be replayed."""
     handler_replay: ReleaseEventRoutingRetryBatchHandlerReplay | Unset = UNSET
     """A subscriber invocation identifier and its observed execution outcome."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

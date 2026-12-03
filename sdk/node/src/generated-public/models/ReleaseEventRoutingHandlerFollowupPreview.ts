@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEventRoutingHandlerFollowupPreviewItem } from './ReleaseEventRoutingHandlerFollowupPreviewItem.js';
+/**
+ * Eligible follow-up handler replays after a newer release restored a tested route.
+ */
 export type ReleaseEventRoutingHandlerFollowupPreview = {
   /**
    * Serving release window to confirm.

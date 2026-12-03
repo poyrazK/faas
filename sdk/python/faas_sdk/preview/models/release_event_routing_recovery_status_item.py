@@ -25,6 +25,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRecoveryStatusItem")
 
 @_attrs_define
 class ReleaseEventRoutingRecoveryStatusItem:
+    """Routing and handler progress for one delivery approved during incident recovery."""
+
     job_id: UUID
     event_source: str
     event_id: str
@@ -32,7 +34,7 @@ class ReleaseEventRoutingRecoveryStatusItem:
     receipt_available: bool
     """Whether the exact original acceptance is still retained."""
     item_url: str
-    """Metadata endpoint filtered to the exact backfill item."""
+    """Relative URL for inspecting the approved receipt in its backfill job."""
     status: ReleaseEventRoutingRecoveryStatusItemStatus
     """Unknown means the item was enqueued and its handler outcome cannot be verified with retained evidence."""
     routing_state: str
@@ -50,6 +52,7 @@ class ReleaseEventRoutingRecoveryStatusItem:
     for the recovery job retention period; the first confirmed terminal result wins across later resumes. Omitted
     for routing recovery and items not admitted."""
     retry: ReleaseEventRoutingRecoveryRetryRequest | Unset = UNSET
+    """Confirms a retry of eligible routing failures in the selected incident recovery job."""
     deferred_retry: ReleaseEventRoutingDeferredRetry | Unset = UNSET
     """Latest saved capacity-deferred retry for this approved item."""
     retry_batch_id: UUID | Unset = UNSET

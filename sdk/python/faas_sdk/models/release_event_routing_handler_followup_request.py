@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingHandlerFollowupRequest")
 
 @_attrs_define
 class ReleaseEventRoutingHandlerFollowupRequest:
+    """Approves the exact handler replays in a retained follow-up preview."""
+
     idempotency_key: UUID
     """Unique request key scoped to the retry batch and actor."""
     target_window_id: UUID

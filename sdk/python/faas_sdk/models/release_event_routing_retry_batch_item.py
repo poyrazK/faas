@@ -27,6 +27,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRetryBatchItem")
 
 @_attrs_define
 class ReleaseEventRoutingRetryBatchItem:
+    """One position in a routing retry batch with its original event and observed outcomes."""
+
     job_id: UUID
     acceptance_id: str
     generation: str

@@ -16,7 +16,10 @@ T = TypeVar("T", bound="ReleaseEventRoutingRecoveryGroup")
 
 @_attrs_define
 class ReleaseEventRoutingRecoveryGroup:
+    """A group of related approved jobs in the incident recovery history."""
+
     target: ReleaseEventRecoveryTarget
+    """A restored subscription eligible to receive recovered events."""
     receipts: list[ReleaseEventRecoveryReceipt]
     selection: str
     """Identifies the exact receipts in this group for approval."""

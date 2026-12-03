@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ReleaseEventRecoveryPreview")
 
 @_attrs_define
 class ReleaseEventRecoveryPreview:
+    """One page of confirmed misses during a release window that ended in rollback."""
+
     deployment_id: str
     restored_deployment_id: str
     cutover_at: datetime.datetime

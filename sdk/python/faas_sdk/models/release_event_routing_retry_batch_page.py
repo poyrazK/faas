@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRetryBatchPage")
 
 @_attrs_define
 class ReleaseEventRoutingRetryBatchPage:
+    """A page of routing retry batches saved for an incident."""
+
     batches: list[ReleaseEventRoutingRetryBatchSummary]
     next_cursor: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

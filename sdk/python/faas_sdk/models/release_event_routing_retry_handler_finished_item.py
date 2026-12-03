@@ -16,7 +16,7 @@ class ReleaseEventRoutingRetryHandlerFinishedItem:
     """The exact batch item that linked the replay to the original subscriber invocation."""
 
     position: int
-    """One-based position of the item in the batch."""
+    """One-based position of the replayed handler's item in the original routing batch."""
     job_id: UUID
     acceptance_id: str
     accepted_at: datetime.datetime

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Identifies the original event receipt and acceptance time to watch.
+ */
 export type ReleaseEventRoutingReceiptWatchRequest = {
   event_source: string;
   event_id: string;

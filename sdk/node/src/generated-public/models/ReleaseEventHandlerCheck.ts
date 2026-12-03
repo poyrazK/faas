@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseEventHandlerResult } from './ReleaseEventHandlerResult.js';
 import type { ReleaseEventHandlerSubscriber } from './ReleaseEventHandlerSubscriber.js';
+/**
+ * Status and results of a contained handler check for a release candidate.
+ */
 export type ReleaseEventHandlerCheck = {
   deployment_id: string;
   subscriber?: ReleaseEventHandlerSubscriber;

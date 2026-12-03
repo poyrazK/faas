@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingHandlerRetryItemRecovery")
 
 @_attrs_define
 class ReleaseEventRoutingHandlerRetryItemRecovery:
+    """Recovery details for the original invocation and the exact retry generation."""
+
     status: ReleaseEventRoutingHandlerRetryItemRecoveryStatus
     """Whether a stored follow-up is in progress or has a confirmed success for the exact replay."""
     followup_selection_id: UUID | Unset = UNSET

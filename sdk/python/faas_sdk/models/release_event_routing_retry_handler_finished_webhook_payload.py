@@ -37,7 +37,7 @@ class ReleaseEventRoutingRetryHandlerFinishedWebhookPayload:
     replay: ReleaseEventRoutingRetryBatchHandlerReplay
     """A subscriber invocation identifier and its observed execution outcome."""
     results_url: str
-    """Authenticated relative API URL for the saved batch results."""
+    """Authenticated relative URL for the batch that contains this completed handler replay."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

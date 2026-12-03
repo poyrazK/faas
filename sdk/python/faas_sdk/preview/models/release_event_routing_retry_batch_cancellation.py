@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingRetryBatchCancellation")
 
 @_attrs_define
 class ReleaseEventRoutingRetryBatchCancellation:
+    """The result of a request to stop pending work in a routing retry batch."""
+
     actor_account_id: UUID
     cancelled_at: datetime.datetime
     cancelled_count: int

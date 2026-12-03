@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingReceiptWatchRequest")
 
 @_attrs_define
 class ReleaseEventRoutingReceiptWatchRequest:
+    """Identifies the original event receipt and acceptance time to watch."""
+
     event_source: str
     event_id: str
     expected_accepted_at: datetime.datetime

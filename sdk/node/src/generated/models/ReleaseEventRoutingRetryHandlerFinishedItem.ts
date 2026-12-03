@@ -7,7 +7,7 @@
  */
 export type ReleaseEventRoutingRetryHandlerFinishedItem = {
   /**
-   * One-based position of the item in the batch.
+   * One-based position of the replayed handler's item in the original routing batch.
    */
   position: number;
   job_id: string;

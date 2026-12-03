@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { EventRoutingImpactChange } from './EventRoutingImpactChange.js';
+/**
+ * One retained event that gains or loses a matching subscription.
+ */
 export type EventRoutingImpactExample = {
   event_id: string;
   event_source: string;

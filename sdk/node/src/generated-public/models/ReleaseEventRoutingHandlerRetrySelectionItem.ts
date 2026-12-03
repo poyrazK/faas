@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { EventRecoveryExecution } from './EventRecoveryExecution.js';
 import type { ReleaseEventRoutingHandlerRetryItemRecovery } from './ReleaseEventRoutingHandlerRetryItemRecovery.js';
+/**
+ * The scheduling and execution status of a single selected handler replay.
+ */
 export type ReleaseEventRoutingHandlerRetrySelectionItem = {
   /**
    * One-based position in the original routing retry batch.

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEventRoutingRetryBatchDelivery } from './ReleaseEventRoutingRetryBatchDelivery.js';
+/**
+ * One position in a routing retry batch with its original event and observed outcomes.
+ */
 export type ReleaseEventRoutingRetryBatchItem = {
   job_id: string;
   acceptance_id: string;

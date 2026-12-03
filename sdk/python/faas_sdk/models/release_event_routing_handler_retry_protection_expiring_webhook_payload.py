@@ -30,7 +30,7 @@ class ReleaseEventRoutingHandlerRetryProtectionExpiringWebhookPayload:
     protected_item_count: int
     """Items that still held receipts when the warning was queued."""
     results_url: str
-    """Authenticated relative API URL for the saved selection."""
+    """Authenticated relative URL for the selection whose receipt protection is expiring."""
     dashboard_url: str
     """Relative release dashboard URL for this selection with the Protected and waiting filter enabled."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

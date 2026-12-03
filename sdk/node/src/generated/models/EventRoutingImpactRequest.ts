@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { EventSubscriptionSpec } from './EventSubscriptionSpec.js';
+/**
+ * A retention window and proposed subscription set for a routing comparison.
+ */
 export type EventRoutingImpactRequest = {
   /**
    * Inclusive platform acceptance time.

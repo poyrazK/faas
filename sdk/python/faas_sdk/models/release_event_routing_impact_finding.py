@@ -20,8 +20,11 @@ T = TypeVar("T", bound="ReleaseEventRoutingImpactFinding")
 
 @_attrs_define
 class ReleaseEventRoutingImpactFinding:
+    """A categorized finding for an original event affected by a routing incident."""
+
     kind: ReleaseEventRoutingImpactFindingKind
     receipt: ReleaseEventRecoveryReceipt
+    """An original event receipt with evidence relevant to release recovery."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

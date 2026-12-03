@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseEventRecoveryReceipt } from './ReleaseEventRecoveryReceipt.js';
 import type { ReleaseEventRecoveryTarget } from './ReleaseEventRecoveryTarget.js';
+/**
+ * One page of confirmed misses during a release window that ended in rollback.
+ */
 export type ReleaseEventRecoveryPreview = {
   deployment_id: string;
   restored_deployment_id: string;

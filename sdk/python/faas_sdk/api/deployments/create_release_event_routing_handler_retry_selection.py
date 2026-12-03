@@ -119,7 +119,8 @@ def sync_detailed(
         id (str):
         incident_id (UUID):
         batch_id (UUID):
-        body (ReleaseEventRoutingHandlerRetrySelectionRequest):
+        body (ReleaseEventRoutingHandlerRetrySelectionRequest): Confirms the batch positions
+            selected for handler replay.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -161,7 +162,8 @@ def sync(
         id (str):
         incident_id (UUID):
         batch_id (UUID):
-        body (ReleaseEventRoutingHandlerRetrySelectionRequest):
+        body (ReleaseEventRoutingHandlerRetrySelectionRequest): Confirms the batch positions
+            selected for handler replay.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -198,7 +200,8 @@ async def asyncio_detailed(
         id (str):
         incident_id (UUID):
         batch_id (UUID):
-        body (ReleaseEventRoutingHandlerRetrySelectionRequest):
+        body (ReleaseEventRoutingHandlerRetrySelectionRequest): Confirms the batch positions
+            selected for handler replay.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -238,7 +241,8 @@ async def asyncio(
         id (str):
         incident_id (UUID):
         batch_id (UUID):
-        body (ReleaseEventRoutingHandlerRetrySelectionRequest):
+        body (ReleaseEventRoutingHandlerRetrySelectionRequest): Confirms the batch positions
+            selected for handler replay.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

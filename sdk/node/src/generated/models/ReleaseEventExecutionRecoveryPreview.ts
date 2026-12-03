@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { EventRecoveryItem } from './EventRecoveryItem.js';
+/**
+ * Confirmed terminal handler failures eligible for replay after a release rollback.
+ */
 export type ReleaseEventExecutionRecoveryPreview = {
   deployment_id: string;
   restored_deployment_id: string;

@@ -16,6 +16,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingHandlerRetrySelectionRequest")
 
 @_attrs_define
 class ReleaseEventRoutingHandlerRetrySelectionRequest:
+    """Confirms the batch positions selected for handler replay."""
+
     idempotency_key: UUID
     """Unique request key scoped to this retry batch and actor."""
     items: list[ReleaseEventRoutingRetryBatchHandlerRequest]

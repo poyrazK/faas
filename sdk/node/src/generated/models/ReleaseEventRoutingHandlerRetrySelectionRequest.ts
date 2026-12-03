@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEventRoutingRetryBatchHandlerRequest } from './ReleaseEventRoutingRetryBatchHandlerRequest.js';
+/**
+ * Confirms the batch positions selected for handler replay.
+ */
 export type ReleaseEventRoutingHandlerRetrySelectionRequest = {
   /**
    * Unique request key scoped to this retry batch and actor.

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Identifies the confirmed batch item whose terminal handler should be replayed.
+ */
 export type ReleaseEventRoutingRetryBatchHandlerRequest = {
   /**
    * One-based position of the item in the batch.

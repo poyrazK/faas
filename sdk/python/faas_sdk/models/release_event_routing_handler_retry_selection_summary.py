@@ -25,6 +25,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingHandlerRetrySelectionSummary")
 
 @_attrs_define
 class ReleaseEventRoutingHandlerRetrySelectionSummary:
+    """The identity and aggregate state of an approved handler replay selection."""
+
     selection_id: UUID
     created_at: datetime.datetime
     item_count: int

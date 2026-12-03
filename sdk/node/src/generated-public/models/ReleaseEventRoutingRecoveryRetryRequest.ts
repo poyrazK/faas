@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Confirms a retry of eligible routing failures in the selected incident recovery job.
+ */
 export type ReleaseEventRoutingRecoveryRetryRequest = {
   job_id: string;
   /**

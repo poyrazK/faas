@@ -24,11 +24,14 @@ T = TypeVar("T", bound="ReleaseEventHandlerCheck")
 
 @_attrs_define
 class ReleaseEventHandlerCheck:
+    """Status and results of a contained handler check for a release candidate."""
+
     deployment_id: UUID
     fixtures_sha256: str
     status: ReleaseEventHandlerCheckStatus
     fixtures: list[ReleaseEventHandlerResult]
     subscriber: ReleaseEventHandlerSubscriber | Unset = UNSET
+    """The subscriber app and release exercised by a handler-hop fixture."""
     artifact_sha256: str | Unset = UNSET
     code: str | Unset = UNSET
     started_at: datetime.datetime | Unset = UNSET

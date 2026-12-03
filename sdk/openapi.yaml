@@ -12109,10 +12109,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/impact:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     get:
       tags: [deployments]
       operationId: getReleaseEventRoutingImpact
@@ -12131,10 +12128,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     get:
       tags: [deployments]
       operationId: previewReleaseEventRoutingRecovery
@@ -12187,10 +12181,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/status:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     get:
       tags: [deployments]
       operationId: getReleaseEventRoutingRecoveryStatus
@@ -12203,6 +12194,7 @@ paths:
           description: Continuation cursor for the same incident and filter.
         - in: query
           name: limit
+          description: "Maximum number of approved recovery items returned on this page."
           schema: {type: integer, minimum: 1, maximum: 100, default: 50}
         - in: query
           name: retryable_only
@@ -12223,10 +12215,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     post:
       tags: [deployments]
       operationId: retryReleaseEventRoutingRecoveryItem
@@ -12253,10 +12242,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     get:
       tags: [deployments]
       operationId: listReleaseEventRoutingIncidentHandlerRetrySelections
@@ -12286,10 +12272,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     get:
       tags: [deployments]
       operationId: listReleaseEventRoutingRetryBatches
@@ -12341,14 +12324,8 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: batch_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingRetryBatchID'
     get:
       tags: [deployments]
       operationId: getReleaseEventRoutingRetryBatch
@@ -12368,14 +12345,8 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/cancel:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: batch_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingRetryBatchID'
     post:
       tags: [deployments]
       operationId: cancelReleaseEventRoutingRetryBatch
@@ -12395,14 +12366,8 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handler:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: batch_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingRetryBatchID'
     post:
       tags: [deployments]
       operationId: retryReleaseEventRoutingBatchHandler
@@ -12433,14 +12398,8 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: batch_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingRetryBatchID'
     get:
       tags: [deployments]
       operationId: listReleaseEventRoutingHandlerRetrySelections
@@ -12493,18 +12452,9 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: batch_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: selection_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingRetryBatchID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingHandlerRetrySelectionID'
     get:
       tags: [deployments]
       operationId: getReleaseEventRoutingHandlerRetrySelection
@@ -12524,18 +12474,9 @@ paths:
   ? /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up
   : parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: batch_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: selection_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingRetryBatchID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingHandlerRetrySelectionID'
     get:
       tags: [deployments]
       operationId: previewReleaseEventRoutingHandlerFollowup
@@ -12582,18 +12523,9 @@ paths:
   ? /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/cancel
   : parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: batch_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: selection_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingRetryBatchID'
+      - $ref: '#/components/parameters/ReleaseEventRoutingHandlerRetrySelectionID'
     post:
       tags: [deployments]
       operationId: cancelReleaseEventRoutingHandlerRetrySelection
@@ -12613,10 +12545,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     get:
       tags: [deployments]
       operationId: recheckReleaseEventRoutingReceipt
@@ -12624,10 +12553,12 @@ paths:
       description: Reads the retained receipt scoped to the incident publisher and window. A currently eligible receipt can return a selection for separate approval. Requires read access to the publisher and tested subscriber.
       parameters:
         - name: source
+          description: "Source of the original accepted event."
           in: query
           required: true
           schema: {type: string, minLength: 1, maxLength: 256}
         - name: event_id
+          description: "ID the publisher assigned to the original event."
           in: query
           required: true
           schema: {type: string, minLength: 1, maxLength: 256}
@@ -12651,10 +12582,7 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
     post:
       tags: [deployments]
       operationId: startReleaseEventRoutingReceiptWatch
@@ -12681,11 +12609,9 @@ paths:
   /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review:
     parameters:
       - $ref: '#/components/parameters/Id32'
-      - name: incident_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
+      - $ref: '#/components/parameters/ReleaseEventRoutingIncidentID'
       - name: watch_id
+        description: "ID of the saved watch for the unresolved receipt."
         in: path
         required: true
         schema: {type: string, format: uuid}
@@ -12765,6 +12691,7 @@ paths:
           description: Continuation cursor for the same window and subscription revision.
         - in: query
           name: limit
+          description: "Maximum number of retained event receipts examined on this page."
           schema: {type: integer, minimum: 1, maximum: 100, default: 50}
       responses:
         '200':
@@ -12818,6 +12745,7 @@ paths:
           description: Continuation cursor for the same release window.
         - in: query
           name: limit
+          description: "Maximum number of terminal handler failures examined on this page."
           schema: {type: integer, minimum: 1, maximum: 100, default: 50}
       responses:
         '200':
@@ -12865,6 +12793,7 @@ paths:
       - $ref: '#/components/parameters/Id32'
       - in: path
         name: jobID
+        description: "ID of the approved execution recovery job for this rollback."
         required: true
         schema: {type: string, format: uuid}
     get:
@@ -12878,6 +12807,7 @@ paths:
           description: Return items after this position.
         - in: query
           name: limit
+          description: "Maximum number of saved execution replay items returned on this page."
           schema: {type: integer, minimum: 1, maximum: 100}
       responses:
         '200':
@@ -31392,6 +31322,24 @@ components:
       required: true
       schema: {type: string, pattern: '^[a-f0-9]{32}$'}
       description: 32-hex-char opaque ID (NOT canonical UUID).
+    ReleaseEventRoutingIncidentID:
+      name: incident_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: "ID of the routing incident recorded for this deployment."
+    ReleaseEventRoutingRetryBatchID:
+      name: batch_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: "ID of a saved routing retry batch for the incident."
+    ReleaseEventRoutingHandlerRetrySelectionID:
+      name: selection_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: "ID of the handler replay selection within the batch."
     AppTaskID:
       name: id
       in: path
@@ -47716,6 +47664,7 @@ components:
           items: {$ref: '#/components/schemas/EventRecoveryItem'}
         next_after: {type: integer, format: int64, minimum: 1, description: Last item position for the next page; absent on the final page.}
     EventLossGate:
+      description: "The outcome and loss budget of a production event matching check."
       type: object
       required: [status, max_event_loss, lost_event_count]
       properties:
@@ -47734,6 +47683,7 @@ components:
         limit: {type: integer, minimum: 1, maximum: 100, default: 50}
         max_event_loss: {type: integer, minimum: 0, description: Maximum examined events that may lose a subscription match.}
     EventLossPromotionReport:
+      description: "Retained-event evidence and the gate decision for a production promotion."
       type: object
       required: [deployment_id, active_sha256, proposed_sha256, gate, history]
       properties:
@@ -47829,6 +47779,7 @@ components:
         requested_at: {type: string, format: date-time}
         resolved_at: {type: string, format: date-time}
     ReleaseEventRecoveryTarget:
+      description: "A restored subscription eligible to receive recovered events."
       type: object
       required: [subscription_id, source, type]
       properties:
@@ -47836,6 +47787,7 @@ components:
         source: {type: string}
         type: {type: string}
     ReleaseEventRecoveryReceipt:
+      description: "An original event receipt with evidence relevant to release recovery."
       type: object
       required: [event_source, event_id, accepted_at, receipt_url]
       properties:
@@ -47846,6 +47798,7 @@ components:
         routing_failure_code: {type: string, description: Original pre-enqueue routing failure confirmed by an incident recovery preview.}
         routing_failed_at: {type: string, format: date-time, description: When the original pre-enqueue routing attempt failed.}
     ReleaseEventRoutingImpact:
+      description: "Receipt coverage and delivery impact for a production routing incident."
       type: object
       required: [incident_id, deployment_id, window_start, window_end, observed_at, coverage, examined_count, matched_count, missed_subscriber_count, extra_subscriber_count, unverified_count, findings]
       properties:
@@ -47865,12 +47818,14 @@ components:
         unverified_count: {type: integer, minimum: 0}
         findings: {type: array, items: {$ref: '#/components/schemas/ReleaseEventRoutingImpactFinding'}}
     ReleaseEventRoutingImpactFinding:
+      description: "A categorized finding for an original event affected by a routing incident."
       type: object
       required: [kind, receipt]
       properties:
         kind: {type: string, enum: [missed_subscriber, extra_subscriber, unverified]}
         receipt: {$ref: '#/components/schemas/ReleaseEventRecoveryReceipt'}
     ReleaseEventRecoveryPreview:
+      description: "One page of confirmed misses during a release window that ended in rollback."
       type: object
       required: [deployment_id, restored_deployment_id, cutover_at, rollback_at, retention_gap, targets, examined_count, skipped, receipts]
       properties:
@@ -47894,11 +47849,13 @@ components:
         next_cursor: {type: string}
         selection: {type: string, description: Opaque identifier for the confirmed receipts on this page.}
     ReleaseEventRecoveryRequest:
+      description: "Confirms the exact receipts in a release recovery selection."
       type: object
       required: [selection]
       properties:
         selection: {type: string, maxLength: 4096}
     ReleaseEventExecutionRecoveryPreview:
+      description: "Confirmed terminal handler failures eligible for replay after a release rollback."
       type: object
       required: [deployment_id, restored_deployment_id, cutover_at, rollback_at, examined_count, skipped, executions]
       properties:
@@ -47916,6 +47873,7 @@ components:
         next_cursor: {type: string}
         selection: {type: string, description: Selection for the eligible deliveries on this page.}
     ReleaseEventRoutingRecoveryPreview:
+      description: "Receipts eligible for recovery after the tested subscriber route was restored."
       type: object
       required: [incident_id, subscriber_app, subscriber_deployment_id, groups]
       properties:
@@ -47943,6 +47901,7 @@ components:
         next_cursor: {type: string, description: Fetch older receipts for this incident with the after query parameter.}
         partial: {type: boolean, description: Additional pages remain or this page encountered a historical coverage gap or an unverified outcome.}
     ReleaseEventRoutingReceiptEvidence:
+      description: "Retained evidence for one original receipt reviewed during routing recovery."
       type: object
       required: [receipt, status, observed_at]
       properties:
@@ -47965,6 +47924,7 @@ components:
         execution: {$ref: '#/components/schemas/EventRecoveryExecution'}
         invocation_url: {type: string, format: uri-reference, description: Link to the exact retained handler invocation when the caller has access.}
     ReleaseEventRoutingRecoveryStatus:
+      description: "Progress of approved deliveries for a restored routing incident."
       type: object
       required: [incident_id, observed_at, items]
       properties:
@@ -47975,6 +47935,7 @@ components:
           items: {$ref: '#/components/schemas/ReleaseEventRoutingRecoveryStatusItem'}
         next_cursor: {type: string, maxLength: 512}
     ReleaseEventRoutingRecoveryStatusItem:
+      description: "Routing and handler progress for one delivery approved during incident recovery."
       type: object
       required: [job_id, event_source, event_id, accepted_at, receipt_available, item_url, status, routing_state, routing_attempts]
       properties:
@@ -47983,7 +47944,7 @@ components:
         event_id: {type: string}
         accepted_at: {type: string, format: date-time}
         receipt_available: {type: boolean, description: Whether the exact original acceptance is still retained.}
-        item_url: {type: string, format: uri-reference, description: Metadata endpoint filtered to the exact backfill item.}
+        item_url: {type: string, format: uri-reference, description: "Relative URL for inspecting the approved receipt in its backfill job."}
         status: {type: string, enum: [routing_pending, routing_retryable, routing_terminal, handler_pending, handler_terminal, unknown], description: Unknown means the item was enqueued and its handler outcome cannot be verified with retained evidence.}
         routing_state: {type: string, description: Current backfill item routing state.}
         routing_attempts: {type: integer, minimum: 0}
@@ -48002,6 +47963,7 @@ components:
         state: {type: string, enum: [waiting, queued, stopped]}
         reason: {type: string, enum: [receipt_expired, route_changed, authorization_changed, attempt_changed], description: Reason a deferred retry stopped.}
     ReleaseEventRoutingRecoveryRetryRequest:
+      description: "Confirms a retry of eligible routing failures in the selected incident recovery job."
       type: object
       additionalProperties: false
       required: [job_id, acceptance_id, expected_accepted_at, expected_generation]
@@ -48012,6 +47974,7 @@ components:
         expected_generation: {type: string, pattern: '^[1-9][0-9]{0,18}$', description: Failed routing generation as a decimal string.}
         defer_on_capacity: {type: boolean, description: Save the confirmed retry if the active backfill limit is reached. Defaults to false.}
     ReleaseEventRoutingRetryBatchRequest:
+      description: "Confirms the incident recovery items to retry in a saved routing batch."
       type: object
       additionalProperties: false
       required: [idempotency_key, items]
@@ -48024,6 +47987,7 @@ components:
           description: Distinct attempts with exact acceptance timestamps at microsecond precision. Batches always wait when capacity is full.
           items: {$ref: '#/components/schemas/ReleaseEventRoutingRecoveryRetryRequest'}
     ReleaseEventRoutingRetryBatchSummary:
+      description: "The identity and aggregate progress of a saved routing retry batch."
       type: object
       required: [batch_id, created_at, item_count, pending_count, waiting_count, queued_count, stopped_count]
       properties:
@@ -48036,6 +48000,7 @@ components:
         stopped_count: {type: integer, minimum: 0, description: Includes items cancelled by an operator.}
         cancellation: {$ref: '#/components/schemas/ReleaseEventRoutingRetryBatchCancellation'}
     ReleaseEventRoutingRetryBatchCancellation:
+      description: "The result of a request to stop pending work in a routing retry batch."
       type: object
       required: [actor_account_id, cancelled_at, cancelled_count]
       properties:
@@ -48043,6 +48008,7 @@ components:
         cancelled_at: {type: string, format: date-time}
         cancelled_count: {type: integer, minimum: 1}
     ReleaseEventRoutingRetryBatchItem:
+      description: "One position in a routing retry batch with its original event and observed outcomes."
       type: object
       required: [job_id, acceptance_id, generation, accepted_at, state]
       properties:
@@ -48065,7 +48031,7 @@ components:
         routing_generation: {type: string, pattern: '^[1-9][0-9]{0,18}$', description: Exact routing generation started by the batch.}
         status: {type: string, enum: [routing_pending, routing_terminal, handler_pending, handler_terminal, unknown]}
         routing_state: {type: string, enum: [pending, processing, failed, filtered, cancelled, enqueued]}
-        routing_reason: {type: string, description: Recorded routing failure code when available.}
+        routing_reason: {type: string, description: "Failure code recorded for the routing attempt in this batch generation."}
         execution: {$ref: '#/components/schemas/EventRecoveryExecution'}
         handler_retry:
           allOf:
@@ -48073,6 +48039,7 @@ components:
           description: Present for an eligible retained handler failure when the caller has deploy access to both apps.
         handler_replay: {$ref: '#/components/schemas/ReleaseEventRoutingRetryBatchHandlerReplay'}
     ReleaseEventRoutingRetryBatchHandlerRequest:
+      description: "Identifies the confirmed batch item whose terminal handler should be replayed."
       type: object
       required: [position, expected_accepted_at, expected_routing_generation, expected_invocation_id, expected_invocation_created_at, expected_replay_generation]
       properties:
@@ -48090,6 +48057,7 @@ components:
         invocation_id: {type: string, format: uuid}
         execution: {$ref: '#/components/schemas/EventRecoveryExecution'}
     ReleaseEventRoutingRetryBatch:
+      description: "A saved routing retry batch and its item-level results."
       type: object
       required: [batch, items]
       properties:
@@ -48100,6 +48068,7 @@ components:
         can_cancel: {type: boolean, description: Present and true when retries remain pending or waiting and the caller has deploy access to both apps.}
         latest_handler_retry: {$ref: '#/components/schemas/ReleaseEventRoutingHandlerRetrySelection'}
     ReleaseEventRoutingHandlerRetrySelectionRequest:
+      description: "Confirms the batch positions selected for handler replay."
       type: object
       required: [idempotency_key, items]
       properties:
@@ -48111,6 +48080,7 @@ components:
           description: Exact handler retry objects from distinct positions in the routing batch.
           items: {$ref: '#/components/schemas/ReleaseEventRoutingRetryBatchHandlerRequest'}
     ReleaseEventRoutingHandlerRetrySelection:
+      description: "An approved handler retry selection with the status of its items."
       type: object
       required: [selection_id, created_at, items]
       properties:
@@ -48131,6 +48101,7 @@ components:
         can_cancel: {type: boolean, description: Present and true when items remain pending or waiting and the caller has deploy access to both apps.}
         cancellation: {$ref: '#/components/schemas/ReleaseEventRoutingRetryBatchCancellation'}
     ReleaseEventRoutingHandlerRetrySelectionItem:
+      description: "The scheduling and execution status of a single selected handler replay."
       type: object
       required: [position, state]
       properties:
@@ -48174,6 +48145,7 @@ components:
         replay_execution: {$ref: '#/components/schemas/EventRecoveryExecution', description: Execution evidence for the exact linked replay. Saved terminal evidence survives invocation pruning.}
         cancelled_by_operator: {type: boolean, description: True when the item was skipped because an operator cancelled the selection.}
     ReleaseEventRoutingHandlerRetryItemRecovery:
+      description: "Recovery details for the original invocation and the exact retry generation."
       type: object
       required: [status]
       properties:
@@ -48183,6 +48155,7 @@ components:
         followup_results_url: {type: string, format: uri-reference, description: Relative API URL for the supporting follow-up selection.}
         followup_dashboard_url: {type: string, format: uri-reference, description: Relative release dashboard URL for the supporting follow-up selection.}
     ReleaseEventRoutingHandlerFollowupPreview:
+      description: "Eligible follow-up handler replays after a newer release restored a tested route."
       type: object
       required: [items]
       properties:
@@ -48195,6 +48168,7 @@ components:
           maxItems: 100
           items: {$ref: '#/components/schemas/ReleaseEventRoutingHandlerFollowupPreviewItem'}
     ReleaseEventRoutingHandlerFollowupPreviewItem:
+      description: "A handler failure verified against the release and receipt evidence for a follow-up."
       type: object
       required: [position, eligible]
       properties:
@@ -48203,6 +48177,7 @@ components:
         eligible: {type: boolean}
         reason: {type: string, enum: [outcome_not_retryable, receipt_unavailable, replay_unavailable, target_unavailable, already_replayed]}
     ReleaseEventRoutingHandlerFollowupRequest:
+      description: "Approves the exact handler replays in a retained follow-up preview."
       type: object
       required: [idempotency_key, target_window_id, positions]
       properties:
@@ -48219,6 +48194,7 @@ components:
           description: Eligible batch positions explicitly chosen from the preview.
           items: {type: integer, minimum: 1, maximum: 100}
     ReleaseEventRoutingHandlerRetrySelectionSummary:
+      description: "The identity and aggregate state of an approved handler replay selection."
       type: object
       required: [selection_id, created_at, item_count, status, results_url, dashboard_url]
       properties:
@@ -48236,6 +48212,7 @@ components:
         results_url: {type: string, format: uri-reference, description: Relative API URL for the exact saved selection.}
         dashboard_url: {type: string, format: uri-reference, description: Relative release dashboard URL for the exact saved selection.}
     ReleaseEventRoutingHandlerRetrySelectionPage:
+      description: "A page of saved handler retry selections for a routing retry batch."
       type: object
       required: [selections]
       properties:
@@ -48245,6 +48222,7 @@ components:
           items: {$ref: '#/components/schemas/ReleaseEventRoutingHandlerRetrySelectionSummary'}
         next_cursor: {type: string, format: uuid}
     ReleaseEventRoutingRetryBatchPage:
+      description: "A page of routing retry batches saved for an incident."
       type: object
       required: [batches]
       properties:
@@ -48253,6 +48231,7 @@ components:
           items: {$ref: '#/components/schemas/ReleaseEventRoutingRetryBatchSummary'}
         next_cursor: {type: string, format: uuid}
     ReleaseEventRoutingReceiptWatch:
+      description: "A saved watch that tracks changes to the evidence for an unresolved receipt."
       type: object
       required: [id, incident_id, deployment_id, receipt, status, started_at]
       properties:
@@ -48265,6 +48244,7 @@ components:
         finished_at: {type: string, format: date-time}
         review_url: {type: string, format: uri-reference, description: Dashboard-relative path to recheck the exact watched receipt. Present for watches that became eligible for recovery.}
     ReleaseEventRoutingReceiptWatchRequest:
+      description: "Identifies the original event receipt and acceptance time to watch."
       type: object
       required: [event_source, event_id, expected_accepted_at]
       properties:
@@ -48311,7 +48291,7 @@ components:
         observed_at: {type: string, format: date-time, description: When Gregale observed that protection was within one hour of expiry.}
         receipt_protection_until: {type: string, format: date-time}
         protected_item_count: {type: integer, minimum: 1, maximum: 100, description: Items that still held receipts when the warning was queued.}
-        results_url: {type: string, format: uri-reference, description: Authenticated relative API URL for the saved selection.}
+        results_url: {type: string, format: uri-reference, description: "Authenticated relative URL for the selection whose receipt protection is expiring."}
         dashboard_url: {type: string, format: uri-reference, description: Relative release dashboard URL for this selection with the Protected and waiting filter enabled.}
     ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts:
       type: object
@@ -48337,13 +48317,13 @@ components:
         item: {$ref: '#/components/schemas/ReleaseEventRoutingRetryHandlerFinishedItem'}
         original: {$ref: '#/components/schemas/ReleaseEventRoutingRetryBatchHandlerReplay'}
         replay: {$ref: '#/components/schemas/ReleaseEventRoutingRetryBatchHandlerReplay'}
-        results_url: {type: string, format: uri-reference, description: Authenticated relative API URL for the saved batch results.}
+        results_url: {type: string, format: uri-reference, description: "Authenticated relative URL for the batch that contains this completed handler replay."}
     ReleaseEventRoutingRetryHandlerFinishedItem:
       type: object
       description: The exact batch item that linked the replay to the original subscriber invocation.
       required: [position, job_id, acceptance_id, accepted_at, routing_generation]
       properties:
-        position: {type: integer, minimum: 1, maximum: 100, description: One-based position of the item in the batch.}
+        position: {type: integer, minimum: 1, maximum: 100, description: "One-based position of the replayed handler's item in the original routing batch."}
         job_id: {type: string, format: uuid}
         acceptance_id: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
         accepted_at: {type: string, format: date-time}
@@ -48382,6 +48362,7 @@ components:
         item_url: {type: string, format: uri-reference}
         review_url: {type: string, format: uri-reference}
     ReleaseEventRoutingRecoveryGroup:
+      description: "A group of related approved jobs in the incident recovery history."
       type: object
       required: [target, receipts, selection]
       properties:
@@ -48407,6 +48388,7 @@ components:
           items: {$ref: '#/components/schemas/EventRecoveryJob'}
         executions_truncated: {type: boolean, description: More retained execution recovery jobs exist for this deployment.}
     ReleaseEventRecoveryJob:
+      description: "Routing and execution progress for a job approved after a release rollback."
       type: object
       required: [job_id, subscription_id, items_url, state, created_at, selected_count, routing_pending, routing_failed, routing_cancelled, routing_skipped, execution]
       properties:
@@ -48425,6 +48407,7 @@ components:
         routing_skipped: {type: integer, format: int64, minimum: 0}
         execution: {$ref: '#/components/schemas/EventRecoveryExecutionSummary'}
     EventRoutingImpactResponse:
+      description: "How a proposed subscription set changes matches in the retained production sample."
       type: object
       required: [from, until, cutoff_at, examined_count, active_match_count, proposed_match_count, gained_event_count, lost_event_count, gain_reasons, loss_reasons, examples, truncated]
       properties:
@@ -48448,6 +48431,7 @@ components:
           items: {$ref: '#/components/schemas/EventRoutingImpactExample'}
         truncated: {type: boolean, description: More retained events fell within the acceptance window than were examined.}
     EventRoutingImpactExample:
+      description: "One retained event that gains or loses a matching subscription."
       type: object
       required: [event_id, event_source, event_type, accepted_at, receipt_url, changes]
       properties:
@@ -48460,6 +48444,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/EventRoutingImpactChange'}
     EventRoutingImpactChange:
+      description: "A change in match counts for one source and event-type pattern."
       type: object
       required: [source, type, active_matches, proposed_matches, reasons]
       properties:
@@ -56962,6 +56947,7 @@ components:
         expires_at: {type: string, format: date-time, description: "When a release still waiting is aborted."}
         decisions: {type: array, items: {$ref: '#/components/schemas/ReleaseApprovalDecision'}}
     ReleaseEventHandlerCheck:
+      description: "Status and results of a contained handler check for a release candidate."
       type: object
       required: [deployment_id, fixtures_sha256, status, fixtures]
       properties:
@@ -56976,6 +56962,7 @@ components:
         finished_at: {type: string, format: date-time}
         fixtures: {type: array, items: {$ref: '#/components/schemas/ReleaseEventHandlerResult'}}
     ReleaseEventHandlerResult:
+      description: "Execution and acknowledgement results for a declared handler-check fixture."
       type: object
       required: [name, status, attempts, acknowledged]
       properties:
@@ -56987,12 +56974,14 @@ components:
         event_assertion: {$ref: '#/components/schemas/ReleaseEventHandlerEventEvidence'}
         delivery: {$ref: '#/components/schemas/ReleaseEventHandlerDeliveryEvidence'}
     ReleaseEventHandlerSubscriber:
+      description: "The subscriber app and release exercised by a handler-hop fixture."
       type: object
       required: [app, deployment_id]
       properties:
         app: {type: string}
         deployment_id: {type: string, format: uuid}
     ReleaseEventHandlerDeliveryEvidence:
+      description: "Delivery evidence collected for the subscriber in a handler-hop fixture."
       type: object
       required: [stage, status, attempts, acknowledged]
       properties:
@@ -57004,6 +56993,7 @@ components:
         acknowledged: {type: boolean}
         code: {type: string}
     ReleaseEventHandlerEventEvidence:
+      description: "Identity and routing evidence for an event observed during a handler check."
       type: object
       required: [source, type, accepted_count, status]
       properties:
@@ -61618,7 +61608,7 @@ components:
       required: [id, type, data]
       properties:
         id: {type: string, format: uuid, description: Stable change event ID.}
-        type: {type: string, description: 'SCHEMA.TABLE.inserted, .updated or .deleted.'}
+        type: {type: string, description: "Change webhook event type containing the schema, table, and row operation."}
         time: {type: string, format: date-time}
         data:
           description: 'The change: schema, table, op, key, new, old, changed, sequence and txid.'

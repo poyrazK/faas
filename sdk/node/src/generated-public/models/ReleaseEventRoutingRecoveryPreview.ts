@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseEventRoutingReceiptEvidence } from './ReleaseEventRoutingReceiptEvidence.js';
 import type { ReleaseEventRoutingRecoveryGroup } from './ReleaseEventRoutingRecoveryGroup.js';
+/**
+ * Receipts eligible for recovery after the tested subscriber route was restored.
+ */
 export type ReleaseEventRoutingRecoveryPreview = {
   incident_id: string;
   subscriber_app: string;

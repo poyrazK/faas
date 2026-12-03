@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseEventRecoveryReceipt } from './ReleaseEventRecoveryReceipt.js';
 import type { ReleaseEventRecoveryTarget } from './ReleaseEventRecoveryTarget.js';
+/**
+ * A group of related approved jobs in the incident recovery history.
+ */
 export type ReleaseEventRoutingRecoveryGroup = {
   target: ReleaseEventRecoveryTarget;
   receipts: Array<ReleaseEventRecoveryReceipt>;

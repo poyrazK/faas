@@ -16,6 +16,8 @@ T = TypeVar("T", bound="EventRoutingImpactExample")
 
 @_attrs_define
 class EventRoutingImpactExample:
+    """One retained event that gains or loses a matching subscription."""
+
     event_id: str
     event_source: str
     event_type: str

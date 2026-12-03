@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ReleaseEventRoutingHandlerFollowupPreviewItem")
 
 @_attrs_define
 class ReleaseEventRoutingHandlerFollowupPreviewItem:
+    """A handler failure verified against the release and receipt evidence for a follow-up."""
+
     position: int
     """One-based routing batch position."""
     eligible: bool

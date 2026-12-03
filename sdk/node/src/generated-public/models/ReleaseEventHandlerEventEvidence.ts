@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Identity and routing evidence for an event observed during a handler check.
+ */
 export type ReleaseEventHandlerEventEvidence = {
   source: string;
   type: string;

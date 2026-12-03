@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts } from './ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts.js';
+/**
+ * The identity and aggregate state of an approved handler replay selection.
+ */
 export type ReleaseEventRoutingHandlerRetrySelectionSummary = {
   selection_id: string;
   /**

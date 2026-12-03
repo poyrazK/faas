@@ -31,7 +31,7 @@ export type ReleaseEventRoutingHandlerRetryProtectionExpiringWebhookPayload = {
    */
   protected_item_count: number;
   /**
-   * Authenticated relative API URL for the saved selection.
+   * Authenticated relative URL for the selection whose receipt protection is expiring.
    */
   results_url: string;
   /**
