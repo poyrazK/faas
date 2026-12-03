@@ -8664,6 +8664,11 @@ haveApp:
 				h.observeCustomerRequest(request, status, string(app.Plan), cold, target, elapsed, pendingRoute, RouteLabelFrom(request), decision)
 			})
 		}
+		defer func() {
+			if status := rec.forwardAbortStatus; status != 0 {
+				h.observe(r, status, app.ID, string(app.Plan), cold, target)
+			}
+		}()
 		h.rawByNode(target).ServeHTTP(w, r)
 		// Per-request accounting still fires for the raw path
 		// (issue #676 / ADR-080): the upgrade request is one

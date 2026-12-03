@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/circuit"
 	"github.com/onebox-faas/faas/pkg/gateway/activity"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"google.golang.org/grpc"
@@ -138,6 +140,87 @@ func TestRawUpgradeRequiresSocketOwnership(t *testing.T) {
 	if writer.Code != http.StatusBadGateway || writer.Header().Get("Upgrade") != "" {
 		t.Fatalf("unsupported writer must refuse an upgrade: %d %v", writer.Code, writer.Header())
 	}
+}
+
+type failedUpgradeWriter struct {
+	*httptest.ResponseRecorder
+	attempts int
+}
+
+func (w *failedUpgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.attempts++
+	return nil, nil, io.ErrClosedPipe
+}
+
+func TestFailedRawUpgradeHandoffDoesNotRecordSuccess(t *testing.T) {
+	appID, accountID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	raw := func(target Target) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rawStreamOnceWithEvents(w, r, &upgradeWireClient{}, nopLog(), target, nil, nil)
+		})
+	}
+	serveFailedHandoff := func(t *testing.T, handler http.Handler, path string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set(ServiceProxyCallerAppHeader, "caller")
+		writer := &failedUpgradeWriter{ResponseRecorder: httptest.NewRecorder()}
+		abort := func() (recovered any) {
+			defer func() { recovered = recover() }()
+			handler.ServeHTTP(writer, req)
+			return nil
+		}()
+		if writer.attempts != 1 || abort != http.ErrAbortHandler || writer.Body.Len() != 0 {
+			t.Fatalf("failed handoff must abort the staged upgrade: attempts=%d abort=%v body=%q", writer.attempts, abort, writer.Body)
+		}
+	}
+
+	t.Run("public gateway", func(t *testing.T) {
+		backend := &fakeBackend{app: App{ID: appID, AccountID: accountID, Plan: api.PlanPro, WebSocketEnabled: true}, host: "customer.example", upstream: "node"}
+		backend.AddTarget(Target{NodeID: "node", InstanceID: uuid.NewString(), DeploymentID: deploymentID, Port: 3000})
+		h := NewHandlerWith(backend, NewMetrics(), nopLog()).WithRawForwarding(raw)
+		h.requestTelemetry = makeTestRecorder()
+		serveFailedHandoff(t, h, "http://customer.example/ws")
+		rows := h.requestTelemetry.DrainBatch(10)
+		if len(rows) != 1 || rows[0].Status != http.StatusBadGateway || rows[0].LongLived || !rows[0].PlatformRefusal {
+			t.Fatalf("failed handoff must be excluded from release comparisons: %+v", rows)
+		}
+	})
+
+	t.Run("internal service", func(t *testing.T) {
+		const instanceID = "socket-instance"
+		now := time.Unix(100, 0)
+		config := circuit.DefaultConfig()
+		config.MinRequests, config.FailureThreshold, config.OpenDuration = 1, 1, time.Second
+		breaker := circuit.NewGroup(config, func() time.Time { return now })
+		key := serviceProxyEndpointKey(appID, instanceID)
+		breaker.Failure(key)
+		now = now.Add(2 * time.Second)
+		h := &Handler{requestTelemetry: makeTestRecorder()}
+		proxy := NewServiceProxy(ServiceProxyConfig{
+			Provider: &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID, Endpoints: []ServiceEndpoint{
+				{InstanceID: instanceID, NodeID: "node", DeploymentID: deploymentID, Port: 3000},
+			}}},
+			Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
+				return ServiceTarget{AppID: appID, WebSocketEnabled: true}, true, nil
+			},
+			Authorize: func(context.Context, string, string) (ServiceCaller, error) {
+				return ServiceCaller{AppID: "caller", AccountID: accountID}, nil
+			},
+			ObserveRequest: h.RecordServiceRequest,
+			Forward:        raw,
+			RawForward:     raw,
+			Breaker:        breaker,
+		})
+		serveFailedHandoff(t, proxy, "/v1/internal/services/worker/ws")
+		if rows := h.requestTelemetry.DrainBatch(10); len(rows) != 0 {
+			t.Fatalf("failed handoff published an internal service outcome: %+v", rows)
+		}
+		if breaker.State(key) != circuit.StateHalfOpen || !breaker.Allow(key) {
+			t.Fatal("failed handoff should release its half-open probe without closing the breaker")
+		}
+	})
 }
 
 func TestRawUpgradeUsageRefusalStaysHTTP(t *testing.T) {

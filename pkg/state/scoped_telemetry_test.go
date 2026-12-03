@@ -378,7 +378,28 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 		t.Fatalf("unrestricted baseline lookup did not see both deployments: %+v (%v)", bases, err)
 	}
 
+	productionMonitorExec(t, pool, "UPDATE deployments SET status='superseded' WHERE id=$1", baseline.ID)
+	if err := store.ClearDeployment(ctx, baseline.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	bases, err = store.ReadRouteReleaseWindow(ctx, params)
+	if err != nil || len(bases) != 2 {
+		t.Fatalf("clearing an overlapping release should preserve baseline ambiguity: %+v (%v)", bases, err)
+	}
+	releasesParams := sqlc.ListRouteTrafficReleasesParams{
+		AccountID: params.AccountID, AppID: params.AppID, Scope: params.Scope, WindowUntil: params.WindowUntil,
+		CandidateID: params.CandidateID,
+	}
+	releases, err := store.ListRouteTrafficReleases(ctx, releasesParams)
+	if err != nil || slices.ContainsFunc(releases, func(row sqlc.ListRouteTrafficReleasesRow) bool { return row.ID == baseline.ID }) {
+		t.Fatalf("ordinary release history included the cleared baseline: %+v (%v)", releases, err)
+	}
 	params.BaselineID = state.NewPgtypeUUID(uuid.MustParse(baseline.ID))
+	releasesParams.BaselineID = params.BaselineID
+	releases, err = store.ListRouteTrafficReleases(ctx, releasesParams)
+	if err != nil || len(releases) != 2 || !slices.ContainsFunc(releases, func(row sqlc.ListRouteTrafficReleasesRow) bool { return row.ID == baseline.ID }) {
+		t.Fatalf("explicit release history lost the cleared baseline: %+v (%v)", releases, err)
+	}
 	bases, err = store.ReadRouteReleaseWindow(ctx, params)
 	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID {
 		t.Fatalf("project baseline lookup returned other deployments: %+v (%v)", bases, err)

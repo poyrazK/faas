@@ -187,7 +187,9 @@ WITH releases AS (
          (d.id IN ($2::uuid, $3::uuid)) AS selected
   FROM deployments d JOIN apps a ON a.id=d.app_id
   WHERE a.id=$4::uuid AND a.account_id=$5::uuid AND a.status<>'deleted'
-  AND d.deleted_at IS NULL
+  -- A selected historical baseline can still have retained comparison
+  -- evidence after it is cleared from deployment history.
+  AND (d.deleted_at IS NULL OR d.id=$2::uuid)
   AND (d.status IN ('live', 'superseded') OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
   AND (d.scope=$6::text OR ($6::text='production' AND d.scope='default'))
   AND (d.scope='default' OR EXISTS (
@@ -880,7 +882,7 @@ JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
-  AND d.id<>$5::uuid AND d.deleted_at IS NULL
+  AND d.id<>$5::uuid
   AND d.id=coalesce($6::uuid,d.id)
   AND (d.scope=$7::text OR ($7::text='production' AND d.scope='default'))
   -- The baseline's traffic in the closed canary window is the serving

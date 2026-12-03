@@ -1831,7 +1831,7 @@ func (p *ServiceProxy) attachCallerAssertion(request *http.Request, target Servi
 // hijacked connection, so the first endpoint chosen is the only one, and a
 // stale-target signal cannot be acted on after bytes have flowed.
 func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, targetPath string, target ServiceTarget, caller ServiceCaller, endpoints []ServiceEndpoint, woken bool) {
-	endpoint, ok, eligible := p.pickForAttempt(target.AppID, endpoints)
+	endpoint, ok, eligible, reservedProbe := p.pickForAttempt(target.AppID, endpoints)
 	p.recordEndpointPick(r.Context(), ok, eligible, len(endpoints))
 	if !ok {
 		serviceProxyProblem(w, http.StatusServiceUnavailable, "service has no healthy replicas")
@@ -1842,14 +1842,17 @@ func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, ta
 	ctx = p.prepareGuestRequest(ctx, request, targetPath, target, caller)
 	request = request.WithContext(ctx)
 	request = requestForServiceEndpoint(ctx, request, target, endpoint, caller)
+	key := serviceProxyEndpointKey(target.AppID, endpoint.InstanceID)
 	if enrollTrafficScopes(w, request, p.trafficRevocations, trafficrevocation.Scope{Kind: "deployment", ID: endpoint.DeploymentID}) {
+		if reservedProbe {
+			p.breaker.Release(key)
+		}
 		return
 	}
 	// Mirrors the public edge (ADR-080): the wake-timeline vocabulary marks a
 	// raw-bytes session so observability does not have to re-derive it from
 	// the Connection/Upgrade pair.
 	request.Header.Set("X-Faas-Upgrade", "true")
-	key := serviceProxyEndpointKey(target.AppID, endpoint.InstanceID)
 	signal := &staleTargetSignal{}
 	signal.onStale = func() { p.retireEndpoint(target.AppID, endpoint.InstanceID, signal.frozen.Load()) }
 	request = request.WithContext(withStaleTargetSignal(request.Context(), signal)) //nolint:contextcheck // request-local stale-target state inherits the prepared inbound context.
@@ -1859,6 +1862,14 @@ func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, ta
 		onHandshake:    func() { p.healthy(target.AppID, endpoint.InstanceID) },
 		onResponse:     observe,
 	}
+	request = withRawUpgradeObservation(request, func() { probeWriter.recordResponse(http.StatusSwitchingProtocols) })
+	defer func() {
+		// Release a reserved half-open probe when the caller leaves or the
+		// downstream socket handoff aborts.
+		if reservedProbe && !signal.stale.Load() && probeWriter.status == 0 {
+			p.breaker.Release(key)
+		}
+	}()
 	recordTrafficAttempt(ctx)
 	forwardTarget := serviceEndpointTarget(target.AppID, endpoint)
 	oteltrace.SpanFromContext(ctx).SetAttributes(completionTargetAttributes(forwardTarget)...)
@@ -1870,36 +1881,40 @@ func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, ta
 		// A completed non-101 answer is application behavior, not a dead
 		// transport. It still settles a half-open probe.
 		p.healthy(target.AppID, endpoint.InstanceID)
-		return
 	}
-	// The caller left before an answer. Give up the probe without recording
-	// either a success or a failure.
-	p.breaker.Release(key)
 }
 
 // serviceProxyUpgradeProbeWriter settles a half-open breaker as soon as a
-// successful handshake is written. The raw session may then live for hours;
+// successful handshake is observed. The raw session may then live for hours;
 // waiting for ServeHTTP to return would reject every other call meanwhile.
 type serviceProxyUpgradeProbeWriter struct {
 	http.ResponseWriter
-	onHandshake func()
-	onResponse  func(int)
-	status      int
-	handshake   bool
+	onHandshake         func()
+	onResponse          func(int)
+	status              int
+	handshake           bool
+	rawHandshakePending bool
 }
 
 func (w *serviceProxyUpgradeProbeWriter) WriteHeader(status int) {
-	if w.status == 0 && !isInformationalStatus(status) {
-		w.status = status
-		if w.onResponse != nil {
-			w.onResponse(status)
-		}
-		if status == http.StatusSwitchingProtocols {
-			w.handshake = true
-			w.onHandshake()
-		}
+	if status != http.StatusSwitchingProtocols || !w.rawHandshakePending {
+		w.recordResponse(status)
 	}
 	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *serviceProxyUpgradeProbeWriter) recordResponse(status int) {
+	if w.status != 0 || isInformationalStatus(status) {
+		return
+	}
+	w.status = status
+	if w.onResponse != nil {
+		w.onResponse(status)
+	}
+	if status == http.StatusSwitchingProtocols {
+		w.handshake = true
+		w.onHandshake()
+	}
 }
 
 func (w *serviceProxyUpgradeProbeWriter) Write(body []byte) (int, error) {
@@ -1975,7 +1990,7 @@ func (p *ServiceProxy) forwardOnce(w http.ResponseWriter, r *http.Request, targe
 	var previous *serviceProxyResponseWriter
 	retryMinRemaining := policy.MinRemaining
 	for attempt := 0; attempt < limit; attempt++ {
-		endpoint, ok, eligible := p.pickForAttempt(appID, endpoints)
+		endpoint, ok, eligible, _ := p.pickForAttempt(appID, endpoints)
 		candidates := len(endpoints)
 		if !ok && !rerouted {
 			// Every endpoint in the lease is benched. When an instance
@@ -1991,7 +2006,7 @@ func (p *ServiceProxy) forwardOnce(w http.ResponseWriter, r *http.Request, targe
 			}
 			endpoints, woken = fresh, woken || freshWoken
 			rerouteWoke = freshWoken
-			endpoint, ok, eligible = p.pickForAttempt(appID, endpoints)
+			endpoint, ok, eligible, _ = p.pickForAttempt(appID, endpoints)
 			// The registry omits withdrawn replicas, so an empty refresh of a
 			// non-empty lease is still a capacity refusal, not an unknown one.
 			candidates = max(candidates, len(endpoints))
@@ -2268,7 +2283,7 @@ func serviceEndpointTarget(appID string, endpoint ServiceEndpoint) Target {
 // before asking the breaker. In half-open exactly one caller is admitted as a probe,
 // so a recovering endpoint receives a single trial request rather than the
 // full share the ring would otherwise hand it.
-func (p *ServiceProxy) pickForAttempt(appID string, endpoints []ServiceEndpoint) (ServiceEndpoint, bool, bool) {
+func (p *ServiceProxy) pickForAttempt(appID string, endpoints []ServiceEndpoint) (endpoint ServiceEndpoint, ok, eligible, probe bool) {
 	p.mu.Lock()
 	start := p.next[appID]
 	p.next[appID]++
@@ -2283,22 +2298,21 @@ func (p *ServiceProxy) pickForAttempt(appID string, endpoints []ServiceEndpoint)
 	// Round-robin still runs within each tier, so local replicas share load
 	// evenly and a benched local endpoint falls through to a remote one
 	// rather than failing the call.
-	endpoint, ok, localEligible := p.pickFrom(appID, endpoints, start, true)
+	endpoint, ok, localEligible, probe := p.pickFrom(appID, endpoints, start, true)
 	if ok {
-		return endpoint, true, true
+		return endpoint, true, true, probe
 	}
-	endpoint, ok, eligible := p.pickFrom(appID, endpoints, start, false)
-	return endpoint, ok, localEligible || eligible
+	endpoint, ok, eligible, probe = p.pickFrom(appID, endpoints, start, false)
+	return endpoint, ok, localEligible || eligible, probe
 }
 
 // pickFrom walks the rotation once, considering only endpoints that match the
 // requested locality. localOnly=false considers every endpoint, so the second
 // pass is a superset of the first and no target is unreachable.
-func (p *ServiceProxy) pickFrom(appID string, endpoints []ServiceEndpoint, start uint64, localOnly bool) (ServiceEndpoint, bool, bool) {
+func (p *ServiceProxy) pickFrom(appID string, endpoints []ServiceEndpoint, start uint64, localOnly bool) (endpoint ServiceEndpoint, ok, eligible, probe bool) {
 	if localOnly && p.localNodeID == "" {
-		return ServiceEndpoint{}, false, false
+		return ServiceEndpoint{}, false, false, false
 	}
-	eligible := false
 	validator, validates := p.provider.(ServiceEndpointRoutability)
 	for i := 0; i < len(endpoints); i++ {
 		endpoint := endpoints[(int(start)+i)%len(endpoints)]
@@ -2309,11 +2323,11 @@ func (p *ServiceProxy) pickFrom(appID string, endpoints []ServiceEndpoint, start
 			continue
 		}
 		eligible = true
-		if p.breaker.Allow(serviceProxyEndpointKey(appID, endpoint.InstanceID)) {
-			return endpoint, true, true
+		if ok, probe := p.breaker.Admit(serviceProxyEndpointKey(appID, endpoint.InstanceID)); ok {
+			return endpoint, true, true, probe
 		}
 	}
-	return ServiceEndpoint{}, false, eligible
+	return ServiceEndpoint{}, false, eligible, false
 }
 
 func (p *ServiceProxy) recordEndpointPick(ctx context.Context, picked, eligible bool, candidates int) {

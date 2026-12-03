@@ -17,6 +17,7 @@ import (
 
 type routeStatusTestOptions struct {
 	telemetryErr                  bool
+	graphUnavailable              bool
 	graphDeploymentID, selectedID string
 	graphCandidateID              string
 	changedMonitorRevision        bool
@@ -41,14 +42,19 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 		switch r.URL.Path {
 		case "/v1/apps/demo/deployments":
 			graphID := opts.graphDeploymentID
-			if r.URL.Query().Get("include_production_graph") != "true" {
+			if r.URL.Query().Get("include_production_graph") == "true" {
+				if opts.graphUnavailable {
+					api.WriteProblem(w, api.ErrCapacity("could not resolve the active Production release graph"))
+					return
+				}
+			} else if !opts.graphUnavailable {
 				t.Errorf("deployment list did not request the Production graph: %s", r.URL.RawQuery)
 				graphID = ""
 			}
 			main.WriteJSONTest(w, api.DeploymentListResponse{ProductionGraphDeploymentID: graphID, ProductionGraphCandidateDeploymentID: opts.graphCandidateID, Items: []api.DeploymentResponse{
 				{ID: "11111111-1111-4111-8111-111111111111", Status: "live", Scope: "production", TrafficPercent: 90},
 				{ID: "22222222-2222-4222-8222-222222222222", Status: "live", Scope: "production", TrafficPercent: 10, CanaryStep: 1, CanaryTotalSteps: 4},
-				{ID: "33333333-3333-4333-8333-333333333333", Status: "superseded"},
+				{ID: "33333333-3333-4333-8333-333333333333", Status: "superseded", Revision: 3},
 				{ID: "44444444-4444-4444-8444-444444444444", Status: "live", Scope: "default", TrafficPercent: 100},
 				{ID: "55555555-5555-4555-8555-555555555555", Status: "live", Scope: "staging", TrafficPercent: 100},
 				{ID: "66666666-6666-4666-8666-666666666666", Status: "live", Scope: "production", TrafficPercent: 0},
@@ -70,6 +76,9 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 		case "/v1/apps/demo/deployments/" + serving + "/openapi":
 			main.WriteJSONTest(w, api.OpenAPIDocResponse{Doc: map[string]any{"paths": map[string]any{"/checkout": map[string]any{"post": map[string]any{"operationId": "checkout"}}}}})
 		case "/v1/apps/demo/route-health/gate":
+			if opts.graphUnavailable {
+				t.Error("unavailable Production graph fell back to the current canary gate")
+			}
 			if opts.graphDeploymentID != "" {
 				t.Error("project graph borrowed the app route-health gate")
 			}
@@ -241,6 +250,27 @@ func TestRoutesStatusCLISelectsHistoricalDeploymentWithoutCanary(t *testing.T) {
 	if status.SelectedDeploymentID != historical || status.ServingDeploymentID != "" || status.CandidateDeployment != "" ||
 		len(status.Routes) == 0 || status.Routes[0].Canary != nil || status.Routes[0].Requests != 900 {
 		t.Fatalf("historical traffic did not stay scoped to the selected release: %+v", status)
+	}
+}
+
+func TestRoutesStatusCLISelectsHistoricalDeploymentWhenGraphIsUnavailable(t *testing.T) {
+	const historical = "33333333-3333-4333-8333-333333333333"
+	for _, ref := range []string{historical, "v3"} {
+		t.Run(ref, func(t *testing.T) {
+			server := routeStatusTestServer(t, routeStatusTestOptions{selectedID: historical, graphUnavailable: true})
+			defer server.Close()
+			code, out := runRouteStatusCLI(t, server, "--deployment", ref, "--json")
+			var status routestatus.Status
+			if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil {
+				t.Fatalf("exit %d, decode error %v: %s", code, err, out)
+			}
+			if status.SelectedDeploymentID != historical || status.CandidateDeployment != "" ||
+				status.Unavailable["canary"] != "could not resolve the active Production release graph" ||
+				len(status.Routes) == 0 || status.Routes[0].Requests != 900 || !status.Routes[0].InContract || status.Routes[0].Canary != nil ||
+				status.Unavailable["contract"] != "" || status.Unavailable["traffic"] != "" {
+				t.Fatalf("historical status lost traffic or contract evidence: %+v", status)
+			}
+		})
 	}
 }
 

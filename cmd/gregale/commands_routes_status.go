@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,45 +83,44 @@ func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, cand
 
 func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deploymentRef, since string) (routestatus.Inputs, error) {
 	in := routestatus.Inputs{App: slug, Since: since, Unavailable: map[string]string{}}
-	deployments, graphDeploymentID, graphCandidateID, err := client.ListAppDeploymentsWithProductionCanary(ctx, slug)
-	if err != nil {
-		return in, err
+	unavailable := func(section string, err error) {
+		in.Unavailable[section] = routeStatusReason(err)
 	}
-	in.ServingDeploymentID, in.CandidateDeployment = routeStatusDeployments(deployments)
-	if graphDeploymentID != "" {
-		in.ServingDeploymentID, in.CandidateDeployment = graphDeploymentID, graphCandidateID
-	}
+	graphCtx, cancelGraphRead := ctx, func() {}
 	if deploymentRef != "" {
 		id, err := resolveDeploymentRef(ctx, client, slug, deploymentRef)
 		if err != nil {
 			return in, err
 		}
 		in.SelectedDeploymentID = id
-		in.ServingDeploymentID = ""
-		if in.CandidateDeployment != id {
-			in.CandidateDeployment = ""
-		}
+		fetchRouteStatusDeploymentEvidence(ctx, client, slug, id, &in, unavailable)
+		graphCtx, cancelGraphRead = context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
 	}
-	unavailable := func(section string, err error) {
-		in.Unavailable[section] = routeStatusReason(err)
+	deployments, graphDeploymentID, graphCandidateID, graphErr := client.ListAppDeploymentsWithProductionCanary(graphCtx, slug)
+	cancelGraphRead()
+	if graphErr != nil && (in.SelectedDeploymentID == "" || isNotFound(graphErr) ||
+		isHTTPStatus(graphErr, http.StatusUnauthorized) || isHTTPStatus(graphErr, http.StatusForbidden)) {
+		return in, graphErr
+	}
+	if graphErr == nil {
+		serving, candidate := routeStatusDeployments(deployments)
+		if graphDeploymentID != "" {
+			serving, candidate = graphDeploymentID, graphCandidateID
+		}
+		if in.SelectedDeploymentID == "" {
+			in.ServingDeploymentID, in.CandidateDeployment = serving, candidate
+		} else if candidate == in.SelectedDeploymentID {
+			in.CandidateDeployment = candidate
+		}
 	}
 	target := cmp.Or(in.SelectedDeploymentID, in.ServingDeploymentID)
-	if target == "" {
-		in.Unavailable["traffic"], in.Unavailable["contract"] = "no live deployment serves traffic", "no live deployment serves traffic"
-	} else {
-		if usage, err := client.GetAppRouteCustomerUsage(ctx, slug, api.RouteCustomerUsageOptions{DeploymentID: target, Since: since}); err != nil {
-			unavailable("traffic", err)
-		} else {
-			in.Usage = &usage
-		}
-		if doc, err := client.GetAppsDeploymentOpenAPIDoc(ctx, slug, target); err != nil {
-			unavailable("contract", err)
-		} else {
-			in.Contract, in.ContractCaptured = routestatus.OperationsFromDoc(doc.Doc), true
-		}
+	if in.SelectedDeploymentID == "" {
+		fetchRouteStatusDeploymentEvidence(ctx, client, slug, target, &in, unavailable)
 	}
 	usingProjectGraph := graphDeploymentID != "" && (deploymentRef == "" || target == graphDeploymentID || target == graphCandidateID)
-	if usingProjectGraph {
+	if graphErr != nil {
+		unavailable("canary", graphErr)
+	} else if usingProjectGraph {
 		in.Unavailable["canary"] = "project graphs use project release verification"
 	} else if in.SelectedDeploymentID == "" || in.CandidateDeployment == in.SelectedDeploymentID {
 		if gate, err := client.GetRouteHealthGate(ctx, slug); err != nil {
@@ -158,6 +158,25 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 		in.Unavailable = nil
 	}
 	return in, nil
+}
+
+func fetchRouteStatusDeploymentEvidence(ctx context.Context, client *api.Client, slug, target string, in *routestatus.Inputs, unavailable func(string, error)) {
+	if target == "" {
+		err := errors.New("no live deployment serves traffic")
+		unavailable("traffic", err)
+		unavailable("contract", err)
+		return
+	}
+	if usage, err := client.GetAppRouteCustomerUsage(ctx, slug, api.RouteCustomerUsageOptions{DeploymentID: target, Since: in.Since}); err != nil {
+		unavailable("traffic", err)
+	} else {
+		in.Usage = &usage
+	}
+	if doc, err := client.GetAppsDeploymentOpenAPIDoc(ctx, slug, target); err != nil {
+		unavailable("contract", err)
+	} else {
+		in.Contract, in.ContractCaptured = routestatus.OperationsFromDoc(doc.Doc), true
+	}
 }
 
 func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug, target string, in *routestatus.Inputs, requireDeploymentMatch bool, unavailable func(string, error)) {

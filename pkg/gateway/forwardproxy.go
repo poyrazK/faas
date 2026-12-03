@@ -1211,8 +1211,8 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				<-bodyErrCh
 				return
 			}
-			recordForwardedFirstByte(r.Context())
 			if init.GetStatus() != http.StatusSwitchingProtocols {
+				recordForwardedFirstByte(r.Context())
 				stopResponseWrites = guardResponseWrites(ctx, w)
 			}
 			for _, h := range init.GetHeaders() {
@@ -1220,7 +1220,7 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			}
 			stampInstanceNode(r.Context(), w.Header(), t.NodeID)
 			if init.GetStatus() == http.StatusSwitchingProtocols {
-				conn, reader, err := beginRawUpgrade(w)
+				conn, reader, responseStarted, err := beginRawUpgrade(w)
 				if err != nil {
 					cancel()
 					<-bodyErrCh
@@ -1230,12 +1230,19 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 						return
 					}
 					log.Error("gateway: raw upgrade failed", "err", err)
-					w.Header().Del("Connection")
-					w.Header().Del("Upgrade")
+					recordTrafficRefusal(r.Context(), "upgrade_handoff_failed")
+					if responseStarted {
+						recordForwardResponseAbort(w, http.StatusBadGateway)
+						panic(http.ErrAbortHandler)
+					}
+					for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Accept", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
+						w.Header().Del(name)
+					}
 					writeForwarderProblem(w, http.StatusBadGateway)
 					return
 				}
 				defer func() { _ = conn.Close() }()
+				recordForwardedFirstByte(r.Context())
 				rawOutput, upgraded = &rawUpgradeOutput{Conn: conn, response: w}, true
 				upgradeReader <- reader
 			} else {
