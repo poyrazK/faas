@@ -92,7 +92,10 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 		}
 		out, code, err := tryExec(m, req.Instance, req.Instance+"-session", "user",
 			"dd if=/dev/zero of=/workspace/big bs=1M count=1536 conv=fsync status=none && du -m /workspace/big | cut -f1")
-		if err != nil || code != 0 || strings.TrimSpace(out) != "1536" {
+		// du rounds up and counts the file's extent blocks, so 1536 MB of
+		// data reads as 1536 or 1537.
+		var mb int
+		if _, serr := fmt.Sscan(strings.TrimSpace(out), &mb); err != nil || code != 0 || serr != nil || mb < 1536 {
 			diag, _, derr := tryExec(m, req.Instance, req.Instance+"-session", "root",
 				"df -k /workspace /; ls -la /workspace; dmesg | tail -40")
 			t.Fatalf("writing 1.5 GB: %q exit %d err %v\nafter:\n%s (diag err %v)", out, code, err, diag, derr)

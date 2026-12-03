@@ -362,6 +362,11 @@ type ColdBootSpec struct {
 	// Networkless execution guests use the vsock execution protocol instead of
 	// binding port 8080.
 	SkipReady bool
+	// ExecutionGuest marks a disposable execution or sandbox session guest
+	// (WakeRequest.ExecutionOnly). Its drive1 is the node-cached execution
+	// or sandbox layer, shared by every session on the node, so it always
+	// gets a private copy, networked or not.
+	ExecutionGuest bool `json:"-"`
 	// Workloads (issue #463 / ADR-069 / PR-B) is the per-workload
 	// drive set. Non-empty → BootColdBoot emits one FC Drive per
 	// entry (in addition to the base drive); the manager threads
@@ -592,13 +597,15 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 		NetworkInterfaces: network,
 		Entropy:           &Entropy{},
 		VsockDevice:       NewVsockDevice(slot),
-		// SkipReady is also used by networkless execution guests and app
-		// tasks. An execution layer is caller-supplied runtime state, and an
-		// app task boots the deployment's signed, node-cached layer: both must
-		// get a private copy. A hard link would let the task write into the
-		// cached layer, which the next prime then refuses as tampered. Only
-		// builder scratch images may use the hard-link optimization.
-		EphemeralWritable: s.SkipReady && !s.Networkless && !s.AppTask,
+		// SkipReady is also used by execution guests (sandbox sessions among
+		// them, networked or not) and app tasks. Their layers are node-cached
+		// and shared: an execution or sandbox layer serves every session on
+		// the node, and an app task boots the deployment's signed layer. All
+		// must get a private copy. A hard link would let one session write
+		// into the layer the next session boots, and the next prime refuse an
+		// app layer as tampered. Only builder scratch images may use the
+		// hard-link optimization.
+		EphemeralWritable: s.SkipReady && !s.Networkless && !s.AppTask && !s.ExecutionGuest,
 	}
 }
 
