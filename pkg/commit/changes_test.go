@@ -98,7 +98,7 @@ func changesFixture(t *testing.T) (*pgxpool.Pool, string) {
 func install(t *testing.T, pool *pgxpool.Pool, in ChangesInstall) (ChangesInstallResult, error) {
 	t.Helper()
 	ctx := t.Context()
-	if in.RelayPassword == "" {
+	if in.RelayPassword == "" && !in.PreserveRelayPassword {
 		pw, err := NewRelayPassword()
 		if err != nil {
 			t.Fatal(err)
@@ -304,9 +304,18 @@ func TestPostgresChangesReconcileAndRefusals(t *testing.T) {
 		t.Fatalf("triggers=%d err=%v", triggers, err)
 	}
 	// A feed moved to another table leaves nothing behind on the old one.
+	// A reconfiguration with a working login reuses that login's password.
+	var verifier string
+	if err := pool.QueryRow(ctx, `SELECT rolpassword FROM pg_authid WHERE rolname=$1`, res.RelayRole).Scan(&verifier); err != nil {
+		t.Fatal(err)
+	}
 	moved := []ChangeFeed{{Name: "orders", Table: "public.invoices", Columns: []string{"id", "amount"}}}
-	if res, err = install(t, pool, ChangesInstall{SourceID: source, Feeds: moved}); err != nil || len(res.Removed) != 1 {
+	if res, err = install(t, pool, ChangesInstall{SourceID: source, Feeds: moved, PreserveRelayPassword: true}); err != nil || len(res.Removed) != 1 {
 		t.Fatalf("move: removed=%v err=%v", res.Removed, err)
+	}
+	var unchanged bool
+	if err := pool.QueryRow(ctx, `SELECT rolpassword=$2 FROM pg_authid WHERE rolname=$1`, res.RelayRole, verifier).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("reconfigured relay password unchanged=%t: %v", unchanged, err)
 	}
 	// One database feeds exactly one source.
 	if _, err := install(t, pool, ChangesInstall{SourceID: uuid.NewString(), Feeds: moved}); !errors.Is(err, ErrDatabaseBound) {
@@ -375,6 +384,213 @@ func TestPostgresChangesSchemaOwnerAndUnsafeRole(t *testing.T) {
 	}
 }
 
+func TestPostgresChangesKeepsEquivalentNumericKeysInOneLane(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	// An already installed feed can have queued keys containing numeric scale.
+	if _, err := pool.Exec(ctx, Schema+`
+ ALTER TABLE public.gregale_outbox ADD COLUMN group_key text;
+ CREATE TABLE public.numeric_orders(id numeric, metadata jsonb, status text, PRIMARY KEY(id,metadata));
+ INSERT INTO public.numeric_orders VALUES (1.00,'[2.0,{"x":3.00}]','original');
+ INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key) VALUES
+   (gen_random_uuid(), 'database.orders.insert', '{"feed":"orders","operation":"insert","key":{"id":1.00,"metadata":[2.0,{"x":3.00}]}}',
+    'orders:{"id": 1.00, "metadata": [2.0, {"x": 3.00}]}');`); err != nil {
+		t.Fatal(err)
+	}
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.numeric_orders", Columns: []string{"id", "metadata", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE public.numeric_orders SET id=1,metadata='[2,{"x":3}]',status='first' WHERE id=1;
+ UPDATE public.numeric_orders SET id=1.0,metadata='[2.000,{"x":3.0}]',status='second' WHERE id=1;`); err != nil {
+		t.Fatal(err)
+	}
+	var count, groups int
+	if err := pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT group_key) FROM public.gregale_outbox
+ WHERE group_key='orders:{"id": 1, "metadata": [2, {"x": 3}]}'`).Scan(&count, &groups); err != nil || count != 3 || groups != 1 {
+		t.Fatalf("old and new events use different lanes: count=%d groups=%d err=%v", count, groups, err)
+	}
+}
+
+func TestPostgresChangesTimestampKeyUsesOneLaneAcrossZones(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `CREATE TABLE public.temporal(id timestamptz PRIMARY KEY, status text)`); err != nil {
+		t.Fatal(err)
+	}
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.temporal", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `SET LOCAL TIME ZONE 'UTC'; INSERT INTO public.temporal VALUES('2026-12-02 12:00:00+00','first');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `SET LOCAL TIME ZONE 'America/New_York'; UPDATE public.temporal SET status='second';
+ INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key) VALUES(gen_random_uuid(),'database.orders.update',
+ '{"feed":"orders","table":"public.temporal","key":{"id":"2026-12-02T07:00:00-05:00"}}',
+ 'orders:{"id": "2026-12-02T07:00:00-05:00"}');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	var count, groups, historical int
+	if err := pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT group_key),
+ count(*) FILTER (WHERE payload->'key'->>'id'='2026-12-02T07:00:00-05:00') FROM public.gregale_outbox`).
+		Scan(&count, &groups, &historical); err != nil || count != 3 || groups != 1 || historical != 1 {
+		t.Fatalf("timestamp keys diverged or historical payload changed: count=%d groups=%d historical=%d err=%v", count, groups, historical, err)
+	}
+}
+
+func TestPostgresChangesKeepsOrderingLaneAcrossPrimaryKeyChanges(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	source := uuid.NewString()
+	in := ChangesInstall{SourceID: source, Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status,total) VALUES(1,'created',10);
+ UPDATE public.gregale_outbox SET next_attempt_at=now()+interval '1 day';
+ UPDATE public.orders SET id=2,status='moved' WHERE id=1;
+ UPDATE public.orders SET status='paid' WHERE id=2;
+ DELETE FROM public.orders WHERE id=2;
+ INSERT INTO public.orders(id,status,total) VALUES(3,'unrelated',10)`); err != nil {
+		t.Fatal(err)
+	}
+	var groups int
+	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT group_key) FROM public.gregale_outbox WHERE payload->'key'->>'id' IN ('1','2')`).Scan(&groups); err != nil || groups != 1 {
+		t.Fatalf("moved row has %d lanes, error %v", groups, err)
+	}
+	relay := Relay{Pool: pool, SourceID: source, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		if event.GroupKey != `orders:{"id": 3}` {
+			t.Errorf("delivered blocked lane %s", event.GroupKey)
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	if n, err := relay.Tick(ctx); n != 1 || err != nil {
+		t.Fatalf("unrelated deliveries: %d, %v", n, err)
+	}
+}
+
+func TestPostgresChangesReinstallLetsCaptureWriterFinish(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback(ctx) }()
+	if _, err := writer.Exec(ctx, `LOCK TABLE public.orders IN ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	in.PreserveRelayPassword = true
+	done := make(chan error, 1)
+	go func() {
+		refresh, err := pool.Begin(ctx)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer func() { _ = refresh.Rollback(ctx) }()
+		if _, err := InstallChanges(ctx, refresh, in); err != nil {
+			done <- err
+			return
+		}
+		done <- refresh.Commit(ctx)
+	}()
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks
+ WHERE relation='public.orders'::regclass AND mode='AccessExclusiveLock' AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("reinstall exited before waiting for the writer: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := writer.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(42,'concurrent')`); err != nil {
+		t.Fatalf("capture aborted the writer: %v", err)
+	}
+	if err := writer.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("reinstall did not resume: %v", err)
+	}
+}
+
+func TestPostgresChangesKeepsReusedKeyIndependent(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(1,'original');
+ UPDATE public.orders SET id=2 WHERE id=1;
+ INSERT INTO public.orders(id,status) VALUES(1,'replacement');
+ UPDATE public.orders SET status='replacement update' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	var total, natural, replacement, replacementGroups int
+	if err := pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE group_key='orders:{"id": 1}'),
+ count(*) FILTER(WHERE group_key LIKE 'orders:row:%'),
+ count(DISTINCT group_key) FILTER(WHERE group_key LIKE 'orders:row:%') FROM public.gregale_outbox`).
+		Scan(&total, &natural, &replacement, &replacementGroups); err != nil || total != 4 || natural != 2 || replacement != 2 || replacementGroups != 1 {
+		t.Fatalf("wrong lanes: total=%d natural=%d replacement=%d groups=%d err=%v", total, natural, replacement, replacementGroups, err)
+	}
+}
+
+func TestPostgresChangesReusesKeyAfterMovedRowWasDeleted(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(1,'first incarnation');
+ UPDATE public.orders SET id=2 WHERE id=1;
+ DELETE FROM public.orders WHERE id=2;
+ UPDATE public.gregale_outbox SET blocked_code='invalid_event' WHERE event_type='database.orders.insert';
+ INSERT INTO public.orders(id,status) VALUES(1,'second incarnation');`); err != nil {
+		t.Fatal(err)
+	}
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		if !strings.HasPrefix(event.GroupKey, "orders:row:") {
+			t.Errorf("replacement row inherited ordering group %q", event.GroupKey)
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	if delivered, err := relay.Tick(ctx); err != nil || delivered != 1 {
+		t.Fatalf("replacement row blocked by old row: delivered=%d err=%v", delivered, err)
+	}
+}
+
 func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	pool, writer := changesFixture(t)
 	ctx := t.Context()
@@ -394,6 +610,9 @@ func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := RemoveChanges(ctx, tx, uuid.NewString(), ""); !errors.Is(err, ErrDatabaseBound) {
+		t.Fatalf("remove with a different source: %v", err)
 	}
 	removed, err := RemoveChanges(ctx, tx, source, "")
 	if err != nil {
@@ -508,4 +727,148 @@ type recordingAcceptor struct{ events []Event }
 func (a *recordingAcceptor) Accept(_ context.Context, e Event) (Receipt, error) {
 	a.events = append(a.events, e)
 	return Receipt{ID: uuid.NewString(), InvocationID: uuid.NewString()}, nil
+}
+
+func TestPostgresChangesReinstallRepairsOrderingIndex(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	importTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = importTx.Rollback(ctx) }()
+	if _, err := importTx.Exec(ctx, "SET LOCAL session_replication_role=replica"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importTx.Exec(ctx, `INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key)
+ VALUES ($1,'database.orders.insert','{}','orders:imported')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := importTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var heads int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM public.gregale_changes_heads").Scan(&heads); err != nil || heads != 0 {
+		t.Fatalf("import should bypass the ordering index: heads=%d err=%v", heads, err)
+	}
+	in.PreserveRelayPassword = true
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		if event.ID != id {
+			t.Errorf("received %s, want %s", event.ID, id)
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	if delivered, err := relay.Tick(ctx); err != nil || delivered != 1 {
+		t.Fatalf("imported event remained invisible: delivered=%d err=%v", delivered, err)
+	}
+}
+
+func TestPostgresChangesBatchLeaseDoesNotWaitForWriterGroups(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES (2,'initial'); INSERT INTO public.orders(id,status) VALUES (1,'initial');`); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := writer.Exec(ctx, `UPDATE public.orders SET status='writer' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	accepting, resume, done := make(chan struct{}, 1), make(chan struct{}), make(chan error, 1)
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Batch: 2, Acceptor: acceptFunc(func(ctx context.Context, _ Event) (Receipt, error) {
+		select {
+		case accepting <- struct{}{}:
+		default:
+		}
+		select {
+		case <-resume:
+		case <-ctx.Done():
+			return Receipt{}, ctx.Err()
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	go func() {
+		count, err := relay.Tick(ctx)
+		if err == nil && count != 2 {
+			err = errors.New("relay did not drain the leased batch")
+		}
+		done <- err
+	}()
+	select {
+	case <-accepting:
+	case <-ctx.Done():
+		t.Fatal("leasing waited on a group held by a customer writer")
+	}
+	if _, err := writer.Exec(ctx, `UPDATE public.orders SET status='writer' WHERE id=2`); err != nil {
+		t.Fatalf("capture aborted the writer's second row: %v", err)
+	}
+	if err := writer.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPostgresChangesBusyGroupDoesNotStopOtherCheckpoints(t *testing.T) {
+	pool, writerRole := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES (1,'initial'),(2,'initial');
+ UPDATE public.gregale_outbox SET next_attempt_at=next_attempt_at - interval '10 seconds' WHERE group_key='orders:{"id": 1}'`); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback(ctx) }()
+	if _, err := writer.Exec(ctx, "SET LOCAL ROLE "+writerRole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec(ctx, "UPDATE public.orders SET status='writer' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+
+	var groups []string
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Batch: 2, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		groups = append(groups, event.GroupKey)
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	poll, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	delivered, err := relay.Tick(poll)
+	if delivered != 1 || err == nil || poll.Err() != nil || len(groups) != 2 {
+		t.Fatalf("relay did not checkpoint the free group: delivered=%d groups=%q err=%v", delivered, groups, err)
+	}
+	var acceptedGroup string
+	if err := pool.QueryRow(ctx, `SELECT group_key FROM public.gregale_outbox WHERE accepted_at IS NOT NULL`).Scan(&acceptedGroup); err != nil || acceptedGroup != `orders:{"id": 2}` {
+		t.Fatalf("checkpointed group=%q err=%v", acceptedGroup, err)
+	}
 }

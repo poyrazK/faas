@@ -15,6 +15,19 @@ with Sandbox.create(timeout=300, ports=[3000]) as sbx:  # GREGALE_API_KEY
     server.kill()
 ```
 
+Gregale extension: the sandbox browser (ADR-20261201180101). E2B has no browser call; `browser()` starts headless Chromium and hands back its DevTools endpoint, privately, for playwright-python or browser-use:
+
+```python
+from playwright.sync_api import sync_playwright
+
+with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
+    b = sbx.browser()
+    with sync_playwright() as p:
+        page = p.chromium.connect_over_cdp(b.cdp_url, headers=b.headers).contexts[0].new_page()
+        page.goto("https://example.com")
+    print(sbx.files.list("downloads"))  # files the browser downloaded
+```
+
 `docs/sandbox-migration.md` lists every call and difference. In short:
 
 - Synchronous only: `Sandbox`, not `AsyncSandbox`. Times are in seconds, as in E2B's Python SDK.
@@ -26,6 +39,7 @@ with Sandbox.create(timeout=300, ports=[3000]) as sbx:  # GREGALE_API_KEY
 - `Sandbox.create(envs=...)` sets the envs in the session once it runs (`PUT .../env`, kept in the session's memory only), so `Sandbox.connect` from another process sees them; `sandbox.set_envs(envs)` replaces them.
 - `pty.create(PtySize(rows, cols))` starts a login shell on a terminal as a background command; `send_stdin`, `resize` and `kill` drive it, and its output comes from iterating the handle (the third item) or `handle.wait(on_pty=...)`. Background commands take input with `commands.send_stdin` and `close_stdin`; a foreground command takes none.
 - `pause`/`beta_pause` work on sessions created with `kind="persistent"` (memory and `/workspace` kept; `Sandbox.connect` resumes); `fork(n)` is Gregale-only. In a fork, commands see `GREGALE_FORKED_FROM`, and a background command run with `reseed_on_fork=True` gets `SIGUSR2` to reseed its own random state. An ephemeral session freezes on its own instead.
+- `Desktop.create(resolution=(1280, 800))` (Pro and Scale) is E2B Desktop's sandbox: `screenshot()`, `left_click(x, y)`, `write`, `press(["ctrl", "c"])`, `scroll`, `drag`, `launch("chromium", url)`, windows, and `stream.get_url(view_only=...)` for the noVNC live view behind a private preview token. Every action runs `gregale-desktop` in the session as an argv, never shell text.
 - Unsupported calls (`files.watch_dir`, `pause` on an ephemeral session, MCP) raise `UnsupportedException` naming the call and the alternative.
 
 Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

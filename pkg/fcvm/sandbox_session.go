@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // ErrSandboxNotFound is an instance that is not a live VM of the sandbox.
@@ -169,6 +170,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return nil, errors.New("fcvm: the vmm cannot dial sandbox sessions")
 	}
 	layer := req.LayerKey
+	// The desktop base's commands have no manifest: the platform sandbox
+	// layer is its drive1 (ADR-20261124075005 amendment 2).
+	desktopBase := req.ImageKey == "" && storagekey.IsSandboxDesktopBase(req.BaseKey)
 	var manifest string
 	if req.ImageKey != "" {
 		layer = req.ImageKey
@@ -177,19 +181,25 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, fmt.Errorf("fcvm: sandbox manifest: %w", err)
 		}
 		manifest = string(encoded)
-	} else if req.StartCmd != "" || req.ReadyCmd != "" {
-		return nil, errors.New("fcvm: sandbox commands need an image drive")
+	} else if (req.StartCmd != "" || req.ReadyCmd != "") && !desktopBase {
+		return nil, errors.New("fcvm: sandbox commands need an image drive or the desktop base")
 	}
 	if req.Browser && (req.ImageKey != "" || req.StartCmd != "" || req.ReadyCmd != "") {
 		return nil, errors.New("fcvm: the sandbox browser goes with a preset session, without commands of its own")
 	}
+	// Every session restored from a snapshot tracks dirty pages
+	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
+	// session can be forked, and a persistent session (it has a volume) never
+	// restores a warm snapshot, so tracking only persistent sessions would
+	// track no warm-started one. Tracking's cost was within run-to-run noise
+	// (ADR-20261122132055).
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
 		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
-		sandboxVolume: req.Volume, sandboxSessionCapture: req.SessionCapture,
+		sandboxVolume: req.Volume, sandboxTrackDirty: req.Snapshot != nil,
 	})
 	if err != nil {
 		return nil, err
@@ -208,10 +218,15 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return destroy(err)
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
-	// captured before them. The browser's commands have no manifest, so they
-	// run here after either. A restored pause capture already runs them.
+	// captured before them. The browser's and the desktop base's commands
+	// have no manifest, so they run here after either. A restored pause
+	// capture already runs them.
 	switch {
 	case req.SessionCapture && inst.Method == WakeRestore:
+	case desktopBase && (req.StartCmd != "" || req.ReadyCmd != ""):
+		if err := startSandboxTemplate(ctx, dialer, req); err != nil {
+			return destroy(err)
+		}
 	case req.Browser:
 		if err := startSandboxTemplate(ctx, dialer, sandboxBrowserCommands(req)); err != nil {
 			return destroy(err)
@@ -265,7 +280,10 @@ const (
 
 // sandboxBrowserCommands is req with the browser's commands.
 // The start command names the plan's live view limits (ADR-20261128180713
-// §1); a plan without a live view starts no live server.
+// §1), where a plan without a live view starts no live server, and its
+// download cap (ADR-20261201180101 §2). The cap goes in the environment,
+// which guest-init's /bin/sh -c reads: a guest from before downloads
+// ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
 	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
@@ -274,11 +292,12 @@ func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
 // sandboxBrowserStartCommand is the browser's start command on plan.
 func sandboxBrowserStartCommand(plan api.Plan) string {
 	i := plan.PlanIndex()
+	env := fmt.Sprintf("GREGALE_BROWSER_DOWNLOAD_MAX_MB=%d ", api.SandboxBrowserDownloadMaxMB[i])
 	if api.SandboxLiveViewersMax[i] < 1 {
 		// Explicit: the guest's own default starts a live server.
-		return sandboxBrowserStartCmd + " --live-viewers 0"
+		return env + sandboxBrowserStartCmd + " --live-viewers 0"
 	}
-	return fmt.Sprintf("%s --live-viewers %d --live-fps %d", sandboxBrowserStartCmd, api.SandboxLiveViewersMax[i], api.SandboxLiveViewFPS[i])
+	return env + fmt.Sprintf("%s --live-viewers %d --live-fps %d", sandboxBrowserStartCmd, api.SandboxLiveViewersMax[i], api.SandboxLiveViewFPS[i])
 }
 
 // prewarmSandboxBrowser runs gregale-browser --prewarm in a capture's VM:
@@ -286,21 +305,77 @@ func sandboxBrowserStartCommand(plan api.Plan) string {
 // Chromium's files are in the snapshot's page cache and nothing that runs is
 // (ADR-20261116182615 §2).
 func prewarmSandboxBrowser(ctx context.Context, dialer SandboxDialer, instance string) error {
-	ctx, cancel := context.WithTimeout(ctx, sandboxBrowserPrewarmTimeout+sandboxTemplateStartSlack)
+	return prewarmSandbox(ctx, dialer, instance, "browser", []string{sandboxBrowserStartCmd, "--prewarm"}, sandboxBrowserPrewarmTimeout)
+}
+
+// The desktop's prewarm (ADR-20261124075005 §3b): gregale-desktop in the
+// platform desktop image starts the desktop, waits for it, opens and closes
+// Chromium, then stops everything and removes the X server's socket and
+// lock, so a restored desktop starts fresh from a warm page cache.
+const (
+	sandboxDesktopCmd            = "/usr/local/bin/gregale-desktop"
+	sandboxDesktopPrewarmTimeout = 120 * time.Second
+)
+
+// prewarmSandboxDesktop runs gregale-desktop prewarm in a capture's VM as
+// the session's user.
+func prewarmSandboxDesktop(ctx context.Context, dialer SandboxDialer, instance string) error {
+	if err := prewarmSandbox(ctx, dialer, instance, "desktop", []string{sandboxDesktopCmd, "prewarm"}, sandboxDesktopPrewarmTimeout); err != nil {
+		return err
+	}
+	if !desktopPrewarmDropCaches {
+		return nil
+	}
+	return dropSandboxCaches(ctx, dialer, instance)
+}
+
+// desktopPrewarmDropCaches drops the guest's page cache after the desktop's
+// prewarm (ADR-20261124075005 amendment 5): the restored desktop then reads
+// its files from the shared base drive, which every desktop on the node
+// keeps in the host's page cache, instead of faulting the prewarm's cached
+// copies in from the snapshot's memory file. A variable only so the warm
+// restore benchmark can compare both captures.
+var desktopPrewarmDropCaches = true
+
+// dropSandboxCaches syncs and drops the guest's clean page cache as root.
+func dropSandboxCaches(ctx context.Context, dialer SandboxDialer, instance string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	conn, err := dialer.DialSandbox(ctx, instance)
 	if err != nil {
-		return fmt.Errorf("fcvm: sandbox %s browser prewarm: %w", instance, err)
+		return fmt.Errorf("fcvm: sandbox %s drop caches: %w", instance, err)
 	}
 	defer func() { _ = conn.Close() }()
 	var res sandboxproto.ExecResult
-	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{sandboxBrowserStartCmd, "--prewarm"},
-		TimeoutMillis: sandboxBrowserPrewarmTimeout.Milliseconds(), MaxOutputBytes: sandboxBrowserPrewarmOutputBytes}
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", "sync && echo 1 > /proc/sys/vm/drop_caches"},
+		RunAs: sandboxproto.RunAsRoot, TimeoutMillis: 20_000, MaxOutputBytes: 4096}
 	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
-		return fmt.Errorf("fcvm: sandbox %s browser prewarm: %w", instance, err)
+		return fmt.Errorf("fcvm: sandbox %s drop caches: %w", instance, err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("fcvm: sandbox %s drop caches exited %d", instance, res.ExitCode)
+	}
+	return nil
+}
+
+// prewarmSandbox runs one prewarm command in a capture's VM with a plain
+// exec and needs it to exit 0 within timeout.
+func prewarmSandbox(ctx context.Context, dialer SandboxDialer, instance, what string, argv []string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout+sandboxTemplateStartSlack)
+	defer cancel()
+	conn, err := dialer.DialSandbox(ctx, instance)
+	if err != nil {
+		return fmt.Errorf("fcvm: sandbox %s %s prewarm: %w", instance, what, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: argv,
+		TimeoutMillis: timeout.Milliseconds(), MaxOutputBytes: sandboxBrowserPrewarmOutputBytes}
+	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+		return fmt.Errorf("fcvm: sandbox %s %s prewarm: %w", instance, what, err)
 	}
 	if res.ExitCode != 0 || res.TimedOut || res.Signal != 0 {
-		return fmt.Errorf("fcvm: sandbox %s browser prewarm exited %d (signal %d, timed out %v)", instance, res.ExitCode, res.Signal, res.TimedOut)
+		return fmt.Errorf("fcvm: sandbox %s %s prewarm exited %d (signal %d, timed out %v)", instance, what, res.ExitCode, res.Signal, res.TimedOut)
 	}
 	return nil
 }

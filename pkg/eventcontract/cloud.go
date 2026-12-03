@@ -51,6 +51,10 @@ type Envelope struct {
 	// subscriptions of its own environment, and only production events reach
 	// workflows (ADR-20261104120000).
 	EnvironmentID string `json:"environmentid,omitempty"`
+	// AsyncHop is the server-stamped async hop count the event's deliveries
+	// carry: one past the delivery whose handler published it, 0 (read as 1)
+	// for an event published from outside a delivery (ADR-20261201020000).
+	AsyncHop int `json:"gregaleasynchop,omitempty"`
 }
 
 // ProducerPersonal marks an event published outside any company: a personal

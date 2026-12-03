@@ -17,10 +17,11 @@ export function uploadSessionRoute(req, storage) {
 }
 
 // Scope sessions to the complete verified authorization context, including
-// tenant claims, rather than just sub. Token refresh timestamps can change.
+// tenant claims, rather than just sub. Token refresh timestamps can change,
+// and every request carries its own gregale_request_id.
 export function storageActor(claims) {
   const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value
-  const transient = new Set(['exp','iat','nbf','gregale_storage','gregale_storage_actor','gregale_sql_deadline','gregale_refresh_hash','gregale_serving_fingerprint'])
+  const transient = new Set(['exp','iat','nbf','gregale_storage','gregale_storage_actor','gregale_sql_deadline','gregale_refresh_hash','gregale_serving_fingerprint','gregale_request_id'])
   const kept = Object.fromEntries(Object.entries(claims).filter(([key]) => !transient.has(key)))
   return createHash('sha256').update(JSON.stringify(stable(kept))).digest('hex')
 }

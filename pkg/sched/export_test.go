@@ -1500,6 +1500,9 @@ func StaticEgressNodesForTest(ctx context.Context, store state.Store, accountID,
 	return staticEgressNodes(ctx, store, accountID, ip)
 }
 
+// SandboxCaptureTimeout exposes sandboxCaptureTimeout (ADR-20261124075005 amendment 5).
+func SandboxCaptureTimeout(spec SandboxSpec) time.Duration { return sandboxCaptureTimeout(spec) }
+
 // PrewarmHasHeadroom exposes prewarmHasHeadroom (ADR-20261128180407 amendment 2 §5).
 func PrewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return prewarmHasHeadroom(residentMB, ceilingMB, ramMB)

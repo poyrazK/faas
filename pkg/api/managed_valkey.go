@@ -124,16 +124,12 @@ var ManagedValkeyClientDeniedCommands = append([]string{
 // after the window starts empty, like any cache cold boot.
 const ManagedValkeyHandoffWindowS = 15 * 60
 
-// ManagedValkeyCachesFor is the number of caches a plan includes. Free has
-// none (owner, 2026-11-16: Hobby and up).
+// ManagedValkeyCachesFor is the number of caches a plan includes
+// (RedisCachesMax). Free has none (owner, 2026-11-16: Hobby and up).
 func ManagedValkeyCachesFor(plan Plan) int {
 	switch plan {
-	case PlanHobby:
-		return 1
-	case PlanPro:
-		return 3
-	case PlanScale:
-		return 10
+	case PlanFree, PlanHobby, PlanPro, PlanScale:
+		return RedisCachesMax[plan.PlanIndex()]
 	default:
 		return 0
 	}
@@ -161,6 +157,16 @@ func ManagedValkeyMaxMemoryFor(plan Plan) int {
 // ManagedValkeyVMRAMMB is the instance RAM for a cache of memoryMB.
 func ManagedValkeyVMRAMMB(memoryMB int) int {
 	return memoryMB + ManagedValkeyVMOverheadMB + memoryMB/ManagedValkeyFragmentationDivisor
+}
+
+// ManagedValkeyAlwaysOnGBHours is the GB-h a cache of memoryMB uses in an
+// average month (AgentBudgetHoursPerMonth) if it never parks: billing
+// counts its VM's RAM plus 8 MB per running second, like any app (spec
+// §4.7). Rounded to the nearest GB-h; create and get print it so the cost of
+// a long idle timeout is visible (ADR-20261116192126 amendment 4).
+func ManagedValkeyAlwaysOnGBHours(memoryMB int) int64 {
+	mbHours := int64(ManagedValkeyVMRAMMB(memoryMB)+8) * AgentBudgetHoursPerMonth
+	return (mbHours + 512) / 1024
 }
 
 // ManagedValkeyHost is a cache's private service host name.
@@ -295,14 +301,14 @@ func IsManagedValkeyHandoffCommand(entrypoint []string) bool {
 
 // ErrManagedValkeyNotInPlan is the plan refusal for managed caches.
 func ErrManagedValkeyNotInPlan(plan Plan) *Problem {
-	return NewProblem(403, CodeManagedRedisNotInPlan, "Managed Redis is not included in this plan",
-		fmt.Sprintf("The %s plan includes no managed Redis caches; upgrade to Hobby or above.", plan))
+	return NewProblem(403, CodeManagedRedisNotInPlan, "Redis-compatible caches are not included in this plan",
+		fmt.Sprintf("The %s plan includes no Redis-compatible caches; upgrade to Hobby or above.", plan))
 }
 
 // ErrManagedValkeyLimit is the per-plan cache count refusal.
 func ErrManagedValkeyLimit(plan Plan, limit int) *Problem {
-	return NewProblem(403, CodeManagedRedisLimit, "Managed Redis cache limit reached",
-		fmt.Sprintf("The %s plan includes %d managed Redis cache(s); delete one or upgrade.", plan, limit)).
+	return NewProblem(403, CodeManagedRedisLimit, "Redis cache limit reached",
+		fmt.Sprintf("The %s plan includes %d Redis-compatible cache(s); delete one or upgrade.", plan, limit)).
 		WithLimit(int64(limit), int64(limit+1))
 }
 
@@ -333,6 +339,9 @@ type RedisCache struct {
 	// BoundApps are the apps bound to the cache, sorted. Only GET
 	// /v1/redis/{name} fills it.
 	BoundApps []string `json:"bound_apps,omitempty"`
+	// Bindings are the cache's bindings with the variable each set and
+	// what made it. GET /v1/redis and GET /v1/redis/{name} fill it.
+	Bindings []RedisCacheBindingInfo `json:"bindings,omitempty"`
 	// Usage is the cache's latest usage sample. Only GET /v1/redis/{name}
 	// fills it, and only once a client has used the cache: samples are
 	// taken on client connections, at most once a minute
@@ -396,6 +405,26 @@ type BindRedisCacheRequest struct {
 	// Replace lets the binding overwrite a variable the app already has
 	// that an earlier binding to this cache did not set.
 	Replace bool `json:"replace,omitempty"`
+	// Source is what made the binding: empty or "cli" for a binding made
+	// by hand, "manifest" for one a deploy of gregale.yaml `caches:` made.
+	// A deploy removes only manifest bindings (ADR-20261116192126
+	// amendment 3).
+	Source string `json:"source,omitempty"`
+}
+
+// Sources of a cache binding.
+const (
+	RedisBindingSourceCLI      = "cli"
+	RedisBindingSourceCompose  = "compose"
+	RedisBindingSourceManifest = "manifest"
+)
+
+// RedisCacheBindingInfo is one binding of a cache in a cache listing.
+type RedisCacheBindingInfo struct {
+	App    string `json:"app"`
+	EnvKey string `json:"env_key,omitempty"`
+	// Source is cli, compose or manifest.
+	Source string `json:"source"`
 }
 
 // managedValkeyBindingDeniedEnvKeys are variables the runtime, the shell or
@@ -430,10 +459,13 @@ type RedisCacheBinding struct {
 }
 
 // RedisCacheUnbinding answers DELETE /v1/redis/{name}/bindings/{app}: the
-// app may no longer call the cache. Its connection variable stays set.
+// app may no longer call the cache. Its connection variable stays set
+// unless the request asked to unset it (?unset_env=true); EnvUnset names
+// the variable removed then.
 type RedisCacheUnbinding struct {
-	Cache string `json:"cache"`
-	App   string `json:"app"`
+	Cache    string `json:"cache"`
+	App      string `json:"app"`
+	EnvUnset string `json:"env_unset,omitempty"`
 }
 
 // ManagedValkeyEffectiveIdleTimeoutS is a cache's idle timeout: the default

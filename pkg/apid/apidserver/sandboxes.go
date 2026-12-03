@@ -27,6 +27,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	h := &sandboxes.Handler{
 		PreviewDomain: domain,
+		// ADR-20261027090013 item 17: public TCP ports are on once the
+		// operator names the edge host gatewayd-public's sandbox tcpd
+		// listens on.
+		TCPHost: strings.TrimSpace(getenv("FAAS_SANDBOX_TCP_HOST")),
 		// ADR-20261112121456 §6: web egress is on only where the operator
 		// says the fleet routes tenant egress through its gateway.
 		WebNetwork: strings.TrimSpace(getenv("FAAS_SANDBOX_WEB_NETWORK")) == "1",
@@ -39,6 +43,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
 		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
 		EphemeralShape: s.sandboxEphemeralShape,
+		// ADR-20261124075005 amendment 2: desktops are on once agent-pool
+		// imaged stages the desktop base and schedd enables it.
+		DesktopBase: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_BASE")) == "1",
 		// ADR-20261122132055: persistent sessions are on once agentd,
 		// schedd and vmmd pause and resume them.
 		Persistent: strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
@@ -57,6 +64,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// loads and saves them and agentd reserves their saves.
 		BrowserProfiles: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
 			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_PROFILES")) == "1",
+		// ADR-20261201081510 rollout: browser recordings are on once vmmd
+		// uploads them and agentd reserves their segments.
+		BrowserRecording: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECORDING")) == "1",
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",
@@ -87,6 +98,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261117065818 §3: gregale_browser opens its sessions the
 		// same way.
 		s.agentAPI.BrowserOpen = h.AdmitBrowserSession
+		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
+		// are on.
+		if h.DesktopBase {
+			s.agentAPI.DesktopOpen = h.AdmitDesktopSession
+		}
 	}
 	return nil
 }

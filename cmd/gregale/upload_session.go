@@ -479,6 +479,18 @@ func validateDiscoveredUpload(state resumableUploadState, remote api.UploadSessi
 }
 
 func uploadSessionChunks(ctx context.Context, c *Client, session api.ResumableUploadSession, f *os.File, progress resumableUploadProgress) error {
+	return uploadChunksWith(ctx, session, f, progress, func(ctx context.Context, offset int64, chunk []byte) (int64, error) {
+		return c.AppendUpload(ctx, session.UploadID, offset, chunk)
+	})
+}
+
+// uploadAppendFunc appends one chunk at offset and returns the server's new
+// offset: an app upload session or a session staged for a project apply.
+type uploadAppendFunc func(ctx context.Context, offset int64, chunk []byte) (int64, error)
+
+// uploadChunksWith sends f from the session's offset with appendChunk,
+// retrying each chunk with appendWithRetry.
+func uploadChunksWith(ctx context.Context, session api.ResumableUploadSession, f *os.File, progress resumableUploadProgress, appendChunk uploadAppendFunc) error {
 	if session.ReceivedBytes < 0 || session.ReceivedBytes > session.TotalSize {
 		return fmt.Errorf("upload session returned invalid received offset %d", session.ReceivedBytes)
 	}
@@ -506,7 +518,7 @@ func uploadSessionChunks(ctx context.Context, c *Client, session api.ResumableUp
 			operation := "resumable-append-" + session.UploadID + "-" + strconv.FormatInt(offset, 10)
 			appendCtx = api.ContextWithIdempotencyKey(ctx, deployOperationIdempotencyKey(baseKey, operation))
 		}
-		next, err := appendUploadWithRetry(appendCtx, c, session.UploadID, offset, chunk)
+		next, err := appendWithRetry(appendCtx, appendChunk, offset, chunk)
 		if err != nil {
 			return err
 		}
@@ -518,9 +530,9 @@ func uploadSessionChunks(ctx context.Context, c *Client, session api.ResumableUp
 	return nil
 }
 
-func appendUploadWithRetry(ctx context.Context, c *Client, uploadID string, offset int64, chunk []byte) (int64, error) {
+func appendWithRetry(ctx context.Context, appendChunk uploadAppendFunc, offset int64, chunk []byte) (int64, error) {
 	for attempt := 0; attempt < resumableUploadMaxAttempts; attempt++ {
-		next, err := c.AppendUpload(ctx, uploadID, offset, chunk)
+		next, err := appendChunk(ctx, offset, chunk)
 		if err == nil {
 			return next, nil
 		}

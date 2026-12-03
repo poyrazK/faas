@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -521,6 +522,8 @@ const UploadSessionOffsetConflictCode = uploadSessionOffsetConflictCode
 
 // Package-level vars
 var TerminalSafe = terminalSafe
+var AppCopyFallbackDest = appCopyFallbackDest
+var PostgresDisplayState = postgresDisplayState
 var ParsePostgresSuspendTimeout = parsePostgresSuspendTimeout
 var RenderPostgresSuspendTimeout = renderPostgresSuspendTimeout
 var RenderPostgresActivity = renderPostgresActivity
@@ -538,6 +541,13 @@ var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+
+// SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
+func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
+	f := &sandboxForward{client: api.NewClient(apiURL, token), id: id, port: port}
+	return f.serve(ctx, ln)
+}
+
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -737,6 +747,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount
@@ -856,6 +867,7 @@ var CmdDashboard = cmdDashboard
 var CmdDashboards = cmdDashboards
 var CmdIncidents = cmdIncidents
 var CmdDataAPI = cmdDataAPI
+var DefaultDataAPIAuthApp = defaultDataAPIAuthApp
 var CmdDataAPIConfigure = cmdDataAPIConfigure
 var CmdDataAPICreate = cmdDataAPICreate
 var CmdDataAPIDev = cmdDataAPIDev
@@ -1345,7 +1357,7 @@ var EnableDataAPILive = enableDataAPILive
 var EncodeCustomerOperationRecoveryReceipt = encodeCustomerOperationRecoveryReceipt
 var EndpointRecoveryReport = endpointRecoveryReport
 var EndpointRecoverySpec = endpointRecoverySpec
-var EnsurePostgresEgress = ensurePostgresEgress
+var AnnouncePostgresEgress = announcePostgresEgress
 var EnsureSourceRefApp = ensureSourceRefApp
 var DeployPreviewSource = deployPreviewSource
 var ErrAuth = errAuth
@@ -2156,6 +2168,7 @@ var ValidateProductCustomerActivity = validateProductCustomerActivity
 var ValidateProductOnboardingPreview = validateProductOnboardingPreview
 var ValidateProjectEnvironmentFlag = validateProjectEnvironmentFlag
 var ValidateProjectManifestConfig = validateProjectManifestConfig
+var ProjectManifestDatabaseWarnings = projectManifestDatabaseWarnings
 var ValidateQueueRetryPolicy = validateQueueRetryPolicy
 var ValidateRepoDeployFlags = validateRepoDeployFlags
 var ValidateRollbackFlags = validateRollbackFlags
@@ -2250,6 +2263,7 @@ var WriteGitOpsPlanMarkdown = writeGitOpsPlanMarkdown
 var WriteJSON = writeJSON
 var WriteJSONProblem = writeJSONProblem
 var WriteJSONTest = writeJSONTest
+var AuthLegacyDigestError = authLegacyDigestError
 var WriteJSONTestStatus = writeJSONTestStatus
 var WriteLegacyToken = writeLegacyToken
 var WriteMCPAdmissionExplanation = writeMCPAdmissionExplanation
@@ -3347,6 +3361,7 @@ var (
 	AddPackageDependency  = addPackageDependency
 	AuthDatabaseCost      = authDatabaseCost
 	WireAuthProject       = wireAuthProject
+	AuthNextSteps         = authNextSteps
 	DefaultAuthAppName    = defaultAuthAppName
 	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
@@ -3357,6 +3372,89 @@ var (
 	}
 )
 
+// Data API search status (ADR-20261129170000).
+type DataAPISearchStatusReceipt = dataAPISearchStatusReceipt
+
+func DataAPISearchStatus(ctx context.Context, client *api.Client, slug string) (DataAPISearchStatusReceipt, error) {
+	return dataAPISearchStatus(ctx, client, slug)
+}
+
+func DataAPISearchStatusText(r DataAPISearchStatusReceipt) string { return dataAPISearchStatusText(r) }
+
+// Data API search drain (ADR-20261129170000 amendment 1).
+type DataAPISearchDrainReceipt = dataAPISearchDrainReceipt
+
+func SetDataAPISearchDrain(ctx context.Context, client *api.Client, slug, every string) (DataAPISearchDrainReceipt, error) {
+	schedule, err := dataAPISearchDrainSchedule(every)
+	if err != nil {
+		return DataAPISearchDrainReceipt{}, err
+	}
+	return setDataAPISearchDrain(ctx, client, slug, schedule, every)
+}
+
+func DataAPISearchDrainText(r DataAPISearchDrainReceipt) string { return dataAPISearchDrainText(r) }
+
+type DataAPIHookActionsReceipt = dataAPIHookActionsReceipt
+
+var (
+	DataAPIHooksOn         = dataAPIHooksOn
+	DataAPIHooksOff        = dataAPIHooksOff
+	DataAPIHookActionsText = dataAPIHookActionsText
+)
+
+type DataAPIHookAction = dataAPIHookAction
+
+var (
+	DataAPIHookWhen       = dataAPIHookWhen
+	DataAPIHooksTest      = dataAPIHooksTest
+	DataAPISearchTest     = dataAPISearchTest
+	DataAPISearchTestText = dataAPISearchTestText
+	DataAPISearchCost     = dataAPISearchCost
+	DataAPISearchCostText = dataAPISearchCostText
+)
+
+// Data API scheduled jobs (ADR-20261130160000).
+type DataAPIJobSpec = dataAPIJobSpec
+
+var (
+	DataAPIJobSpecFromFlags = dataAPIJobSpecFromFlags
+	DataAPICronAdd          = dataAPICronAdd
+	DataAPICronAddText      = dataAPICronAddText
+	DataAPIJobs             = dataAPIJobs
+	DataAPICronListText     = dataAPICronListText
+	DataAPICronRun          = dataAPICronRun
+	DataAPICronRunText      = dataAPICronRunText
+	DataAPICronRuns         = dataAPICronRuns
+	DataAPICronRunsText     = dataAPICronRunsText
+	DataAPICronRemove       = dataAPICronRemove
+)
+
+// Data API row history (ADR-20261130180000).
+var (
+	DataAPIHistoryShow        = dataAPIHistoryShow
+	DataAPIHistoryText        = dataAPIHistoryText
+	DataAPIHistoryRestore     = dataAPIHistoryRestore
+	DataAPIHistoryRestoreText = dataAPIHistoryRestoreText
+	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
+)
+
+type (
+	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
+	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
+)
+
+// DataAPIHistoryMigration renders history add's migration from its flags.
+func DataAPIHistoryMigration(relation, exclude, keep string) (string, error) {
+	spec, err := parseDataAPIHistorySpec(relation, exclude, keep)
+	if err != nil {
+		return "", err
+	}
+	return renderDataAPIHistory(spec)
+}
+
+var EmptyBucket = emptyBucket
+var CommittedProjectName = committedProjectName
+
 // MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
 var MCPListingRunChecks = mcpListingRunChecks
 
@@ -3366,3 +3464,18 @@ var DeclaredHealthPath = declaredHealthPath
 func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
 	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
 }
+
+// gregale.yaml caches: (ADR-20261116192126 amendment 3).
+var DeployManifestRedisCaches = deployManifestRedisCaches
+var MergeManifestRedisEntry = mergeManifestRedisEntry
+var ManifestRedisDrift = manifestRedisDrift
+var ManifestRedisPlanLines = manifestRedisPlanLines
+
+// ComposeBootDatastoreURL is the URL a Compose project boot gives a consumer
+// of the datastore service of kind with its Compose env.
+func ComposeBootDatastoreURL(service, kind string, env map[string]string) string {
+	return composeBootDatastoreURL(composeBootDatastore{service: service, kind: kind, env: env})
+}
+
+// ReadDockerEnvFile reads a boot env file as a Compose project boot does.
+func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }

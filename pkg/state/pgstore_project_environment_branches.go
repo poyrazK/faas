@@ -445,24 +445,5 @@ func retireProjectEnvironmentBranchDeploymentsTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return mapErr(err)
 	}
-	if _, err := tx.Exec(ctx, `
-		update deployments d
-		   set status = 'cancelled', cancelled_at = clock_timestamp(),
-		       cancelled_by_principal = 'system:environment-branch', cancel_reason = 'system'
-		  from apps a
-		 where d.app_id = a.id and a.account_id = $1 and a.project_id = $2 and d.scope = $3
-		   and d.status in ('pending', 'building', 'imaging', 'snapshotting')
-	`, accountID, projectID, slug); err != nil {
-		return mapErr(err)
-	}
-	if _, err := tx.Exec(ctx, `
-		update deployments d
-		   set status = 'superseded', traffic_percent = 0
-		  from apps a
-		 where d.app_id = a.id and a.account_id = $1 and a.project_id = $2 and d.scope = $3
-		   and d.status = 'live'
-	`, accountID, projectID, slug); err != nil {
-		return mapErr(err)
-	}
-	return nil
+	return retireProjectEnvironmentDeploymentsTx(ctx, tx, accountID, projectID, slug, "system:environment-branch")
 }

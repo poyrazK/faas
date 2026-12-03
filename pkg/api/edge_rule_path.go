@@ -190,6 +190,15 @@ func MatchProtectiveEdgeRulePath(glob, requestPath string) (bool, error) {
 		}
 		cleaned = bare
 	}
+	// Servers that trim a segment's trailing NUL, space or dot, or cut a
+	// raw "#", serve /admin%00, /admin%20, /admin. and /admin#x as /admin
+	// (prod hunt r87).
+	if trimmed := trimIgnoredPathSuffixes(cleaned); trimmed != cleaned {
+		if ok, _ := MatchEdgeRulePath(glob, trimmed); ok {
+			return true, nil
+		}
+		cleaned = trimmed
+	}
 	foldedGlob := strings.ToLower(glob)
 	if folded := strings.ToLower(cleaned); folded != cleaned || foldedGlob != glob {
 		return MatchEdgeRulePath(foldedGlob, folded)
@@ -235,11 +244,30 @@ func ProtectiveEdgeRulePaths(requestPath string) []string {
 	}
 	cleaned := path.Clean("/" + strings.ReplaceAll(requestPath, "\\", "/"))
 	bare := stripPathParameters(cleaned)
+	trimmed := trimIgnoredPathSuffixes(bare)
 	add(cleaned)
 	add(bare)
+	add(trimmed)
 	add(strings.ToLower(cleaned))
 	add(strings.ToLower(bare))
+	add(strings.ToLower(trimmed))
 	return out
+}
+
+// trimIgnoredPathSuffixes cuts a raw "#" fragment and drops each segment's
+// trailing NUL, whitespace and dots, which Windows file servers, some WSGI
+// servers and string-trimming routers ignore: /admin%00, /admin%20, /admin.
+// and /admin#x all become /admin.
+func trimIgnoredPathSuffixes(p string) string {
+	p, _, _ = strings.Cut(p, "#")
+	if !strings.ContainsAny(p, "\x00 \t.") {
+		return p
+	}
+	segments := strings.Split(p, "/")
+	for i, s := range segments {
+		segments[i] = strings.TrimRight(s, "\x00 \t.")
+	}
+	return path.Clean("/" + strings.Join(segments, "/"))
 }
 
 // stripPathParameters drops each segment's ";" parameters (RFC 3986 section

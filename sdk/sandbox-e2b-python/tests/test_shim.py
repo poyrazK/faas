@@ -58,6 +58,7 @@ class FakeGregale:
     def __init__(self) -> None:
         self.state = "queued"
         self.kind = "ephemeral"
+        self.links: List[Dict[str, Any]] = []
         self.controls: List[str] = []
         self.fork_req: Optional[Dict[str, Any]] = None
         self.created: Optional[Dict[str, Any]] = None
@@ -70,6 +71,7 @@ class FakeGregale:
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
+        self.browser_running = False
 
     def view(self) -> Dict[str, Any]:
         v: Dict[str, Any] = {
@@ -142,6 +144,11 @@ class FakeGregale:
                 return js(201, view)
             if method == "GET" and path == f"{base}/ports":
                 return js(200, {"items": [{"port": 8080, "url": f"https://8080-{ID}.preview.test"}]})
+            if method == "POST" and path == f"{base}/file-links":
+                req = json.loads(text)
+                self.links.append(req)
+                route = "files:upload" if req["op"] == "write" else "files:download"
+                return js(201, {**req, "url": f"{base}/{route}?gregale_file_token=sbxf1.tok", "expires_at": "2026-11-05T01:00:00Z"})
         if auth != "Bearer sbx-1" or not path.startswith(base):
             return FakeResponse(404, b"404 page not found", "text/plain")
         sub = path[len(base):]
@@ -150,12 +157,16 @@ class FakeGregale:
             req = json.loads(text)
             self.execs.append(req)
             script = req["cmd"][-1]
+            if script == "gregale-browser" and req.get("background"):
+                self.browser_running = True
             if req.get("background"):
                 handle = f"c{len(self.background) + 1}"
                 out = "$ " if req.get("tty") else "serving\n"
                 self.background[handle] = {"out": out, "polls": 0, "finish_after": 2 if req.get("tty") else 100 if "server" in script else 1, "exit": 0}
                 return js(202, {"handle": handle, "exit_code": 0, "wall_time_ms": 0})
             code = 1 if "false" in script else 0
+            if script.startswith("gregale-browser --wait") and not self.browser_running:
+                code = 1
             if "base64 < " in script:
                 return js(200, {"stdout": base64.b64encode(b"outside").decode() + "\n", "stderr": "", "exit_code": 0, "wall_time_s": 0})
             if headers.get("Accept") == "text/event-stream":
@@ -266,6 +277,21 @@ class ShimTest(unittest.TestCase):
         custom = Sandbox("my-template", **self.opts)
         self.assertEqual(custom.sandbox_id, ID)
         self.assertEqual(self.fake.created, {"template": "my-template"})
+
+    def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
+        # adr: 20261201180101 §1 — browser() starts Chromium once and hands
+        # back a private CDP URL with its preview token.
+        sbx = Sandbox.create("base", network="web", ram_mb=1024, browser=True, browser_profile="shop", record=True, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "ram_mb": 1024, "network": {"mode": "web"}, "browser": True,
+                                             "browser_profile": {"name": "shop"}, "record": True})
+        b = sbx.browser(timeout=500)
+        scripts = [(e["cmd"][-1], bool(e.get("background"))) for e in self.fake.execs]
+        self.assertEqual(scripts, [("gregale-browser --wait 1", False), ("gregale-browser", True), ("gregale-browser --wait 120", False)])
+        self.assertEqual(b.cdp_url, f"https://9222-{ID}.preview.test")
+        self.assertEqual(b.headers, {"Authorization": "Bearer sbxp1.tok"})
+        self.assertEqual(self.fake.ports[-1], {"port": 9222, "visibility": "private"})
+        sbx.browser()
+        self.assertEqual(len(self.fake.execs), 4, "a running browser is not started again")
 
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
@@ -382,6 +408,62 @@ class ShimTest(unittest.TestCase):
         forks = back.fork(1, metadata={"run": "a"})
         self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
+
+    # adr: 20261122132055 §1 — an answer whose call resumed the session
+    # carries a fresh token, which the next calls use without reading the
+    # session; an upload refused with a fresh token is sent again with it.
+    def test_a_fresh_token_from_the_data_plane_is_used_for_the_next_calls(self) -> None:
+        seen: List[str] = []
+        reads = [0]
+        refuse_upload = [True]
+        expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
+        fresh = {"x-gregale-sandbox-token": "sbx-2", "x-gregale-sandbox-token-expires-at": expires}
+
+        def transport(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Optional[float]) -> FakeResponse:
+            auth = headers.get("Authorization", "")
+            path = urlsplit(url).path
+            if auth == "Bearer key-1" and method == "GET" and path == f"/v1/sandboxes/{ID}":
+                reads[0] += 1
+            if not auth.startswith("Bearer sbx-"):
+                return self.fake(method, url, headers, body, timeout)
+            seen.append(auth[7:])
+            if method == "PUT" and path.endswith("/files") and refuse_upload[0]:
+                refuse_upload[0] = False
+                res = js(503, {"status": 503, "code": "sandbox_not_ready"})
+                res.headers.update({"Retry-After": "0", **fresh})
+                return res
+            res = self.fake(method, url, {**headers, "Authorization": "Bearer sbx-1"}, body, timeout)
+            if auth == "Bearer sbx-1":
+                res.headers.update(fresh)  # this call resumed the session onto a new VM
+            return res
+
+        sbx = Sandbox.create(**{**self.opts, "transport": transport})
+        seen.clear()
+        sbx.commands.run("echo one")
+        sbx.commands.run("echo two")
+        self.assertEqual(seen, ["sbx-1", "sbx-2"])
+        before = reads[0]
+        sbx.files.write("notes/b.txt", "hi")
+        self.assertEqual(seen[2:], ["sbx-2", "sbx-2"])
+        self.assertEqual(reads[0], before, "the retry read the session")
+
+    # adr: 20261027090013 amendment "file links" — download_url and upload_url
+    # give an absolute link to one /workspace file; other paths are refused.
+    def test_download_url_and_upload_url_link_one_workspace_file(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        self.assertEqual(sbx.download_url("/workspace/out/report.pdf"), f"{API}/v1/sandboxes/{ID}/files:download?gregale_file_token=sbxf1.tok")
+        self.assertEqual(sbx.upload_url("in/data.csv", use_signature_expiration=60), f"{API}/v1/sandboxes/{ID}/files:upload?gregale_file_token=sbxf1.tok")
+        self.assertEqual(self.fake.links, [{"path": "out/report.pdf", "op": "read"}, {"path": "in/data.csv", "op": "write", "expires_in_s": 60}])
+        with self.assertRaises(UnsupportedException):
+            sbx.download_url("/etc/passwd")
+        with self.assertRaises(UnsupportedException):
+            sbx.upload_url("/workspace")
+        # E2B's order: path, user, use_signature_expiration. A user passed
+        # positionally is ignored, not sent as the expiry.
+        self.assertEqual(sbx.download_url("/workspace/out/report.pdf", "user"), f"{API}/v1/sandboxes/{ID}/files:download?gregale_file_token=sbxf1.tok")
+        self.assertEqual(self.fake.links[-1], {"path": "out/report.pdf", "op": "read"})
+        with self.assertRaises(UnsupportedException):
+            sbx.upload_url()
 
     def test_a_terminal_is_driven_through_its_input(self) -> None:
         sbx = Sandbox.create(**self.opts)

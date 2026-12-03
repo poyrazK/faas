@@ -200,12 +200,30 @@ func seedRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, com
 // tests that need several accounts in one store.
 func seedRuleForApp(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, comparison state.AlertComparison, threshold float64) (state.AlertRule, *age.X25519Identity, []byte) {
 	t.Helper()
+	return seedAnomalyRule(t, store, slug, metric, comparison, threshold, false)
+}
+
+func seedAnomalyRule(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, comparison state.AlertComparison, threshold float64, scoped bool) (state.AlertRule, *age.X25519Identity, []byte) {
+	t.Helper()
 	acct, err := store.CreateAccount(context.Background(), "alerts-"+fmt.Sprint(time.Now().UnixNano())+"@example.com", api.PlanHobby)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
+	var projectID string
+	if scoped {
+		created := time.Now().AddDate(0, 0, -30)
+		project, err := store.CreateProject(t.Context(), state.Project{AccountID: acct.ID, Slug: "scoped-alerts", CreatedAt: created})
+		if err != nil {
+			t.Fatal(err)
+		}
+		projectID = project.ID
+		_, err = store.CreateProjectEnvironment(t.Context(), state.ProjectEnvironment{AccountID: acct.ID, ProjectID: projectID, Slug: "staging", CreatedAt: created})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	app, err := store.CreateApp(context.Background(), state.App{
-		AccountID: acct.ID, Slug: slug, Type: state.AppTypeApp,
+		AccountID: acct.ID, ProjectID: projectID, Slug: slug, Type: state.AppTypeApp,
 		RAMMB: 256, MaxConcurrency: 1, IdleTimeoutS: 30,
 	})
 	if err != nil {

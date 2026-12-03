@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type tarEntry struct {
@@ -230,7 +232,18 @@ func TestUploadDeployRunsTheCLIOnASanitizedCopy(t *testing.T) {
 		t.Fatalf("a one-time URL accepted a second upload: %d", again.Code)
 	}
 
-	plan := callTool(t, ctx, cs, "gregale_plan_upload_deploy", map[string]any{"app": "alpha", "reason": "first deploy", "upload_id": received.UploadID}, false)
+	planArgs := map[string]any{"app": "alpha", "reason": "first deploy", "upload_id": received.UploadID}
+	f.mu.Lock()
+	f.account.Plan, f.account.AppCount, f.account.Limits.DeployedApps = "free", 1, 1
+	f.mu.Unlock()
+	blocked := callTool(t, ctx, cs, "gregale_plan_upload_deploy", planArgs, true)
+	if toolCode(t, blocked) != api.CodePlanLimitApps {
+		t.Fatalf("expected quota blocker before consuming the archive: %v", blocked)
+	}
+	f.mu.Lock()
+	f.account.AppCount = 0
+	f.mu.Unlock()
+	plan := callTool(t, ctx, cs, "gregale_plan_upload_deploy", planArgs, false)
 	mu.Lock()
 	slices.Sort(planned)
 	got := slices.Clone(planned)

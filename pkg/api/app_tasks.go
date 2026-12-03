@@ -12,13 +12,15 @@ import (
 )
 
 // AppTaskKind identifies why a deployment-attached command runs. Direct API
-// admission creates manual tasks; release and cron tasks are scheduler-owned.
+// admission creates manual tasks, and schema tasks for the reserved SQL
+// built-in (ADR-20261201151132); release and cron tasks are scheduler-owned.
 type AppTaskKind string
 
 const (
 	AppTaskKindManual  AppTaskKind = "manual"
 	AppTaskKindRelease AppTaskKind = "release"
 	AppTaskKindCron    AppTaskKind = "cron"
+	AppTaskKindSchema  AppTaskKind = "schema"
 )
 
 // AppTaskStatus is the customer-visible lifecycle for a deployment-attached
@@ -102,6 +104,9 @@ type CreateAppTaskRequest struct {
 	// process's stdin and output. TTY allocates a pseudo-terminal.
 	Interactive bool `json:"interactive,omitempty"`
 	TTY         bool `json:"tty,omitempty"`
+	// Environment runs the task on the deployment serving that project
+	// environment ("staging"); empty means production (prod hunt r89).
+	Environment string `json:"environment,omitempty"`
 }
 
 // ResolvedCreateAppTaskRequest contains validated limits and defensive copies
@@ -115,6 +120,7 @@ type ResolvedCreateAppTaskRequest struct {
 	MaxOutputBytes           int
 	Interactive              bool
 	TTY                      bool
+	Environment              string
 }
 
 // Resolve validates all caller-controlled fields and fills bounded defaults.
@@ -126,6 +132,17 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 	}
 	if r.TTY && !r.Interactive {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("tty requires interactive")
+	}
+	if IsAppTaskSQLCommand(r.Command) {
+		if !ValidAppTaskSQLCommand(r.Command, r.CommandShell, r.Interactive, r.TTY) || r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("schema runs require an interactive, non-tty request: __gregale_sql_v1__ ENV_KEY SHA256_HEX BYTES")
+		}
+		if r.TimeoutSeconds == 0 {
+			r.TimeoutSeconds = PostgresSchemaRunDefaultTimeoutSeconds
+		}
+		if r.TimeoutSeconds > PostgresSchemaRunMaxTimeoutSeconds {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid(fmt.Sprintf("schema runs time out after at most %d seconds", PostgresSchemaRunMaxTimeoutSeconds))
+		}
 	}
 	if r.Interactive {
 		if r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
@@ -214,6 +231,15 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("command_shell requires exactly one command string")
 	}
 
+	environment := strings.TrimSpace(r.Environment)
+	if environment != "" {
+		if r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("environment cannot be combined with a verification or smoke deployment")
+		}
+		if problem := ValidateScope(environment); problem != nil {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("environment: " + problem.Detail)
+		}
+	}
 	timeoutSeconds := r.TimeoutSeconds
 	if timeoutSeconds == 0 {
 		timeoutSeconds = AppTaskDefaultTimeoutSeconds
@@ -238,6 +264,7 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 		MaxOutputBytes:           maxOutputBytes,
 		Interactive:              r.Interactive,
 		TTY:                      r.TTY,
+		Environment:              environment,
 	}, nil
 }
 

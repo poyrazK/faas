@@ -23,6 +23,10 @@ type ProjectEnvironmentSecret struct {
 	Kid, ValueHash                             string
 	SecretVersion                              int64
 	CreatedAt, UpdatedAt                       time.Time
+	// Source is empty for a project environment secret and "group:NAME" for
+	// a linked secret group's value in a runtime snapshot
+	// (ADR-20261130214124).
+	Source string
 }
 
 // ProjectEnvironmentSecretStore keeps project environment secrets. A set
@@ -173,6 +177,23 @@ func (m *MemStore) deleteProjectEnvironmentSecretsLocked(projectID, environmentS
 	for id, secret := range m.projectEnvironmentSecrets {
 		if secret.ProjectID == projectID && secret.EnvironmentSlug == environmentSlug {
 			delete(m.projectEnvironmentSecrets, id)
+		}
+	}
+	// Mirrors secret_group_links_follow_environment (ADR-20261130214124).
+	for id, link := range m.secretGroupLinks {
+		if link.Target.Kind == SecretGroupTargetEnvironment && link.Target.ProjectID == projectID &&
+			link.Target.EnvironmentSlug == environmentSlug {
+			delete(m.secretGroupLinks, id)
+		}
+	}
+}
+
+// dropAppSecretGroupLinksLocked mirrors secret_group_links_follow_app: an
+// app's secret group links leave when it is deleted (ADR-20261130214124).
+func (m *MemStore) dropAppSecretGroupLinksLocked(appID string) {
+	for id, link := range m.secretGroupLinks {
+		if link.Target.Kind == SecretGroupTargetApp && link.Target.AppID == appID {
+			delete(m.secretGroupLinks, id)
 		}
 	}
 }

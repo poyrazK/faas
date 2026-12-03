@@ -47,6 +47,9 @@ import (
 // pkg/api for api.Plans, creating a cycle).
 const docsBase = "https://gregale.dev/docs"
 
+// PlansDocsURL is the plan limits page every limit problem links to.
+const PlansDocsURL = docsBase + "/plans"
+
 const CodeApplicationStandardVersionStale = "application_standard_version_stale"
 
 const CodeApplicationStandardsPending = "application_standards_pending"
@@ -2738,7 +2741,7 @@ func StatusForCode(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case CodePlanFeatureGated:
 		return http.StatusPaymentRequired
-	case CodePlanCronsNotAllowed:
+	case CodePlanCronsNotAllowed, CodePlanCronTooFrequent:
 		return http.StatusPaymentRequired
 	case CodePlanCronQuota, CodePlanEventSubscriptionQuota:
 		return http.StatusForbidden
@@ -3484,13 +3487,11 @@ func ErrNotificationChannelInUseBy(rules, releases []string) *Problem {
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
 
-// ErrPagerDutyKeyHasOpenIncidents refuses replacing a PagerDuty routing key
-// while rules using the channel are firing (ADR-20261109153000): their
-// resolves would go to the new key's service and leave the incidents the
-// old key opened open for good.
+// ErrPagerDutyKeyHasOpenIncidents keeps a destination available until its
+// incidents have received their terminal events.
 func ErrPagerDutyKeyHasOpenIncidents(rules []string) *Problem {
 	return NewProblem(http.StatusConflict, CodeNotificationChannelInUse, "Channel has open incidents",
-		fmt.Sprintf("%d alert rule(s) using this channel are firing: %s. Their PagerDuty incidents were opened with the current routing key and are closed with it. Wait for them to recover, or disable the rules to close the incidents now, then replace the key.",
+		fmt.Sprintf("%d alert rule(s) have pending PagerDuty incidents on this channel: %s. Their resolves use the current routing key. Wait for those incidents to close before replacing the key or deleting the channel.",
 			len(rules), strings.Join(rules, ", "))).
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
@@ -4155,6 +4156,10 @@ const CodePlanCronsNotAllowed = "plan_crons_not_allowed"
 // Distinct from CodePlanCronsNotAllowed so the CLI can branch on
 // upsell-vs-delete copy without parsing the body.
 const CodePlanCronQuota = "plan_cron_quota"
+
+// CodePlanCronTooFrequent is the 402 for a cron schedule that fires more
+// often than the plan's CronMaxRunsPerHour (ADR-20261130160000).
+const CodePlanCronTooFrequent = "plan_cron_too_frequent"
 
 // CodePlanEventSubscriptionQuota is the 403 a deploy gets when its
 // event_triggers would leave more enabled event subscriptions than the plan's
@@ -4958,11 +4963,30 @@ func ErrPlanCronsNotAllowed(p Plan) *Problem {
 // because the plan DOES unlock crons — the right copy is
 // "delete a cron to add another", not "upgrade to Hobby".
 func ErrPlanCronQuota(plan Plan, scope string, limit, observed int) *Problem {
+	if scope == CronQuotaScopeFrequency {
+		return ErrPlanCronTooFrequent(plan, limit, observed)
+	}
 	scopeName := PlanQuotaScopeDisplayName(scope)
 	return NewProblem(http.StatusForbidden, CodePlanCronQuota,
 		"Cron limit reached",
 		fmt.Sprintf("%s plan caps crons at %d for %s; you have %d. Delete one to add another.",
 			plan, limit, scopeName, observed)).
+		WithLimit(int64(limit), int64(observed)).
+		WithDocs(docsBase + "/crons")
+}
+
+// CronQuotaScopeFrequency is the state.CronQuotaError scope for a schedule
+// that fires more often than the plan's CronMaxRunsPerHour.
+const CronQuotaScopeFrequency = "frequency"
+
+// ErrPlanCronTooFrequent refuses a cron schedule that may fire more often
+// in an hour than the plan allows (ADR-20261130160000: Free runs one cron at
+// most hourly). limit and observed are runs per hour.
+func ErrPlanCronTooFrequent(plan Plan, limit, observed int) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodePlanCronTooFrequent,
+		"Cron runs too often for this plan",
+		fmt.Sprintf("%s plan runs a cron at most %d time(s) an hour; this schedule runs up to %d times an hour. Use an hourly or rarer schedule such as \"0 * * * *\", or upgrade to Hobby.",
+			plan, limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
 		WithDocs(docsBase + "/crons")
 }
@@ -7993,7 +8017,7 @@ func ErrOrgInvitationExpired() *Problem {
 func ErrOrgLastOwner() *Problem {
 	return NewProblem(http.StatusConflict, CodeOrgLastOwner,
 		"Cannot remove the last owner",
-		"transfer ownership to another member before removing or demoting this role.").
+		"make another member an owner, or transfer ownership, before removing, demoting or leaving as the last owner.").
 		WithDocs(docsBase + "/orgs#changing-roles-removing-members-and-ownership")
 }
 

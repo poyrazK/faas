@@ -402,7 +402,7 @@ func (q *Queries) FinancialBudgetChannelsInsert(ctx context.Context, db DBTX, ar
 }
 
 const financialBudgetChannelsList = `-- name: FinancialBudgetChannelsList :many
-SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at FROM financial_budget_channels b
+SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, c.pagerduty_route_generation FROM financial_budget_channels b
 JOIN notification_channels c ON c.id = b.channel_id AND c.account_id = b.account_id
 WHERE b.account_id = $1::uuid AND b.policy_id = $2::uuid
 ORDER BY c.name, c.id
@@ -436,6 +436,7 @@ func (q *Queries) FinancialBudgetChannelsList(ctx context.Context, db DBTX, arg 
 			&i.LastErrorAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PagerdutyRouteGeneration,
 		); err != nil {
 			return nil, err
 		}

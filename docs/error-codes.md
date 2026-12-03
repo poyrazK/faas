@@ -1388,7 +1388,7 @@ See [Event-driven workloads](event-driven.md#inbound-webhook-backlog).
 
 ### `inbound_webhook_bad_signature`
 
-HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook timestamp; Webhook timestamp outside the window
+HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook delivery; Invalid webhook timestamp
 
 ### `inbound_webhook_invalid`
 
@@ -1816,7 +1816,7 @@ See [Event-driven workloads](event-driven.md).
 
 ### `managed_cache_app`
 
-HTTP 409 Conflict · Managed Redis cache
+HTTP 409 Conflict · Redis-compatible cache
 
 ### `managed_postgres_ambiguous`
 
@@ -1868,7 +1868,7 @@ HTTP 422 Unprocessable Entity · Managed PostgreSQL plan unknown
 
 ### `managed_postgres_quota_exceeded`
 
-HTTP 403 Forbidden · Managed PostgreSQL quota exceeded
+HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in plan; Database limit reached
 
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
@@ -1890,11 +1890,11 @@ HTTP 409 Conflict · Cache missing
 
 ### `managed_redis_limit`
 
-HTTP 403 Forbidden · Managed Redis cache limit reached
+HTTP 403 Forbidden · Redis cache limit reached
 
 ### `managed_redis_not_in_plan`
 
-HTTP 403 Forbidden · Managed Redis is not included in this plan
+HTTP 403 Forbidden · Redis-compatible caches are not included in this plan
 
 ### `max_min_instances_exceeded`
 
@@ -2110,7 +2110,7 @@ See [Account and organization management](account.md#invitations).
 
 ### `org_last_owner`
 
-HTTP 409 Conflict · Cannot remove the last owner; Owner cannot leave
+HTTP 409 Conflict · Cannot remove the last owner
 
 See [Account and organization management](account.md#changing-roles-removing-members-and-ownership).
 
@@ -2466,6 +2466,12 @@ HTTP 403 Forbidden · Cron limit reached; Cron over plan limit
 
 See [Crons](crons.md).
 
+### `plan_cron_too_frequent`
+
+HTTP 402 Payment Required · Cron runs too often for this plan
+
+See [Crons](crons.md).
+
 ### `plan_crons_not_allowed`
 
 HTTP 402 Payment Required · Crons unavailable on this plan
@@ -2588,7 +2594,7 @@ See [Apps](apps.md#task-history).
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
 
 ### `plan_limit_build_minutes`
 
@@ -2655,6 +2661,24 @@ See [Secrets](secrets.md#project-environment-secrets).
 HTTP 403 Forbidden · RAM over plan limit
 
 See [Plans and pricing](plans.md#at-a-glance).
+
+### `plan_limit_secret_group_keys`
+
+HTTP 403 Forbidden · Secret group key limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_group_links`
+
+HTTP 403 Forbidden · Secret group link limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_groups`
+
+HTTP 403 Forbidden · Secret group limit reached
+
+See [Secrets](secrets.md#secret-groups).
 
 ### `plan_limit_secrets`
 
@@ -3476,7 +3500,7 @@ HTTP 409 Conflict · Release cannot be scheduled
 
 ### `release_outcome_uncertain`
 
-HTTP 422 Unprocessable Entity
+HTTP 409 Conflict · Release outcome unknown
 
 See [Safe releases](releases.md).
 
@@ -3687,6 +3711,20 @@ HTTP 404 Not Found · No persisted exclusion matches
 ### `secret_entry_unavailable`
 
 HTTP 410 Gone · Secret entry unavailable
+
+### `secret_group_key_conflict`
+
+HTTP 409 Conflict · Secret group key conflict
+
+See [Secrets](secrets.md).
+
+### `secret_group_linked`
+
+HTTP 409 Conflict · Secret group is linked
+
+### `secret_group_ownership_required`
+
+HTTP 409 Conflict · Organization billing adoption required
 
 ### `secret_invalid_key`
 
@@ -3949,6 +3987,34 @@ HTTP 409 Conflict · Stored workflow changed; Suite target changed; Verification
 ### `streaming_not_available`
 
 HTTP 413 Request Entity Too Large · Streaming response exceeded plan cap
+
+### `supabase_parent_unavailable`
+
+HTTP 409 Conflict · Production configuration unavailable
+
+### `supabase_preview_binding_path`
+
+HTTP 409 Conflict · Use the preview binding flow
+
+### `supabase_preview_changed`
+
+HTTP 409 Conflict · Preview selection changed
+
+### `supabase_preview_shadowed`
+
+HTTP 409 Conflict · Preview configuration conflicts
+
+### `supabase_preview_unavailable`
+
+HTTP 409 Conflict · Preview binding unavailable
+
+### `supabase_production_unknown`
+
+HTTP 409 Conflict · Production project not identified
+
+### `supabase_target_is_production`
+
+HTTP 409 Conflict · Production project blocked
 
 ### `suspend_timeout_always_on`
 

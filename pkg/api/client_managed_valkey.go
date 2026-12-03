@@ -68,3 +68,11 @@ func (c *Client) UnbindRedisCache(ctx context.Context, name, app string) (RedisC
 	err := c.do(ctx, http.MethodDelete, "/v1/redis/"+url.PathEscape(name)+"/bindings/"+url.PathEscape(app), nil, &out)
 	return out, err
 }
+
+// UnbindRedisCacheUnsetEnv revokes an app's grant to call a cache and
+// removes the variable the binding set while it still holds the cache's URL.
+func (c *Client) UnbindRedisCacheUnsetEnv(ctx context.Context, name, app string) (RedisCacheUnbinding, error) {
+	var out RedisCacheUnbinding
+	err := c.do(ctx, http.MethodDelete, "/v1/redis/"+url.PathEscape(name)+"/bindings/"+url.PathEscape(app)+"?unset_env=true", nil, &out)
+	return out, err
+}

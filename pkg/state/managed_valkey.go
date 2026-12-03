@@ -45,14 +45,43 @@ var _ ManagedValkeyStore = (*MemStore)(nil)
 // cache to an app grants the call (ADR-20261124174500): a project workload
 // reaches a cache outside its project only through a grant.
 type ManagedValkeyGrantStore interface {
-	// GrantManagedValkeyCache is idempotent.
-	GrantManagedValkeyCache(ctx context.Context, cacheAppID, appID, accountID string) error
-	// RevokeManagedValkeyCacheGrant reports whether a grant existed.
-	RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (bool, error)
+	// GrantManagedValkeyCache is idempotent; a repeat replaces the grant's
+	// variable and source.
+	GrantManagedValkeyCache(ctx context.Context, grant ManagedValkeyCacheGrant) error
+	// RevokeManagedValkeyCacheGrant returns the removed grant, or
+	// ErrNotFound when there was none.
+	RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (ManagedValkeyCacheGrant, error)
 	// ListManagedValkeyCacheGrantees lists the slugs of the live apps bound
 	// to the cache, sorted.
 	ListManagedValkeyCacheGrantees(ctx context.Context, cacheAppID string) ([]string, error)
+	// ListAccountManagedValkeyCacheGrants lists every binding of the
+	// account's caches to its live apps, by cache then app slug.
+	ListAccountManagedValkeyCacheGrants(ctx context.Context, accountID string) ([]ManagedValkeyCacheGrant, error)
+	// ListManagedValkeyCacheGrants lists one cache's bindings to live
+	// apps, by app slug.
+	ListManagedValkeyCacheGrants(ctx context.Context, cacheAppID string) ([]ManagedValkeyCacheGrant, error)
+	// GetManagedValkeyCacheGrant returns ErrNotFound when appID holds no
+	// grant to the cache.
+	GetManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (ManagedValkeyCacheGrant, error)
 	ManagedValkeyCacheGrantReader
+}
+
+// Sources of a cache binding (ADR-20261116192126 amendment 3).
+const (
+	ManagedValkeyGrantSourceCLI      = "cli"
+	ManagedValkeyGrantSourceCompose  = "compose"
+	ManagedValkeyGrantSourceManifest = "manifest"
+)
+
+// ManagedValkeyCacheGrant is one binding of a cache to an app: the variable
+// it set and what made it. AppSlug is filled by the list read only.
+type ManagedValkeyCacheGrant struct {
+	CacheAppID string
+	AppID      string
+	AppSlug    string
+	AccountID  string
+	EnvKey     string
+	Source     string
 }
 
 // ManagedValkeyCacheGrantReader is the read half the service authorizer
@@ -68,19 +97,66 @@ var _ ManagedValkeyGrantStore = (*MemStore)(nil)
 var _ ManagedValkeyCacheGrantReader = servicePolicyReader{}
 
 // GrantManagedValkeyCache records that appID may call the cache.
-func (s *PgStore) GrantManagedValkeyCache(ctx context.Context, cacheAppID, appID, accountID string) error {
+func (s *PgStore) GrantManagedValkeyCache(ctx context.Context, grant ManagedValkeyCacheGrant) error {
 	return mapErr(sqlc.New().GrantManagedValkeyCache(ctx, s.pool, sqlc.GrantManagedValkeyCacheParams{
-		CacheAppID: uuidToPgtype(cacheAppID), AppID: uuidToPgtype(appID), AccountID: uuidToPgtype(accountID)}))
+		CacheAppID: uuidToPgtype(grant.CacheAppID), AppID: uuidToPgtype(grant.AppID), AccountID: uuidToPgtype(grant.AccountID),
+		EnvKey: grant.EnvKey, Source: managedValkeyGrantSource(grant.Source)}))
+}
+
+// managedValkeyGrantSource defaults an empty source to a hand binding.
+func managedValkeyGrantSource(source string) string {
+	if source == "" {
+		return ManagedValkeyGrantSourceCLI
+	}
+	return source
 }
 
 // RevokeManagedValkeyCacheGrant removes appID's grant to the cache.
-func (s *PgStore) RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (bool, error) {
-	n, err := sqlc.New().RevokeManagedValkeyCacheGrant(ctx, s.pool, sqlc.RevokeManagedValkeyCacheGrantParams{
+func (s *PgStore) RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (ManagedValkeyCacheGrant, error) {
+	row, err := sqlc.New().RevokeManagedValkeyCacheGrant(ctx, s.pool, sqlc.RevokeManagedValkeyCacheGrantParams{
 		CacheAppID: uuidToPgtype(cacheAppID), AppID: uuidToPgtype(appID)})
 	if err != nil {
-		return false, mapErr(err)
+		return ManagedValkeyCacheGrant{}, mapErr(err)
 	}
-	return n > 0, nil
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source}, nil
+}
+
+// ListManagedValkeyCacheGrants lists one cache's bindings to live apps.
+func (s *PgStore) ListManagedValkeyCacheGrants(ctx context.Context, cacheAppID string) ([]ManagedValkeyCacheGrant, error) {
+	rows, err := sqlc.New().ListManagedValkeyCacheGrants(ctx, s.pool, uuidToPgtype(cacheAppID))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppSlug: row.AppSlug, EnvKey: row.EnvKey, Source: row.Source})
+	}
+	return out, nil
+}
+
+// GetManagedValkeyCacheGrant reads appID's grant to the cache.
+func (s *PgStore) GetManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (ManagedValkeyCacheGrant, error) {
+	row, err := sqlc.New().GetManagedValkeyCacheGrant(ctx, s.pool, sqlc.GetManagedValkeyCacheGrantParams{
+		CacheAppID: uuidToPgtype(cacheAppID), AppID: uuidToPgtype(appID)})
+	if err != nil {
+		return ManagedValkeyCacheGrant{}, mapErr(err)
+	}
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source}, nil
+}
+
+// ListAccountManagedValkeyCacheGrants lists the account's cache bindings
+// to live apps.
+func (s *PgStore) ListAccountManagedValkeyCacheGrants(ctx context.Context, accountID string) ([]ManagedValkeyCacheGrant, error) {
+	rows, err := sqlc.New().ListAccountManagedValkeyCacheGrants(ctx, s.pool, uuidToPgtype(accountID))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: uuidString(row.CacheAppID), AppSlug: row.AppSlug,
+			AccountID: accountID, EnvKey: row.EnvKey, Source: row.Source})
+	}
+	return out, nil
 }
 
 // ListManagedValkeyCacheGrantees lists the slugs of live apps bound to the
@@ -116,18 +192,98 @@ func (s servicePolicyReader) ManagedValkeyCacheGranted(ctx context.Context, cach
 func managedValkeyGrantKey(cacheAppID, appID string) string { return cacheAppID + "\x00" + appID }
 
 // GrantManagedValkeyCache records that appID may call the cache.
-func (m *MemStore) GrantManagedValkeyCache(ctx context.Context, cacheAppID, appID, accountID string) error {
-	if cacheAppID == appID {
-		return fmt.Errorf("grant cache %s to itself: %w", cacheAppID, ErrConflict)
+func (m *MemStore) GrantManagedValkeyCache(ctx context.Context, grant ManagedValkeyCacheGrant) error {
+	if grant.CacheAppID == grant.AppID {
+		return fmt.Errorf("grant cache %s to itself: %w", grant.CacheAppID, ErrConflict)
 	}
-	m.managedValkeyCacheGrants.LoadOrStore(managedValkeyGrantKey(cacheAppID, appID), accountID)
+	grant.Source = managedValkeyGrantSource(grant.Source)
+	grant.AppSlug = ""
+	key := managedValkeyGrantKey(grant.CacheAppID, grant.AppID)
+	m.managedValkeyGrantMu.Lock()
+	defer m.managedValkeyGrantMu.Unlock()
+	if old, ok := m.managedValkeyCacheGrants.Load(key); ok && grant.Source == ManagedValkeyGrantSourceManifest {
+		// A hand or Compose binding keeps its source, as in PgStore.
+		grant.Source = old.(ManagedValkeyCacheGrant).Source
+	}
+	m.managedValkeyCacheGrants.Store(key, grant)
 	return nil
 }
 
+// GetManagedValkeyCacheGrant reads appID's grant to the cache.
+func (m *MemStore) GetManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (ManagedValkeyCacheGrant, error) {
+	value, ok := m.managedValkeyCacheGrants.Load(managedValkeyGrantKey(cacheAppID, appID))
+	if !ok {
+		return ManagedValkeyCacheGrant{}, ErrNotFound
+	}
+	return value.(ManagedValkeyCacheGrant), nil
+}
+
+// ListManagedValkeyCacheGrants lists one cache's bindings to live apps.
+func (m *MemStore) ListManagedValkeyCacheGrants(ctx context.Context, cacheAppID string) ([]ManagedValkeyCacheGrant, error) {
+	grant, ok := m.managedValkeyCacheGrantAccount(cacheAppID)
+	if !ok {
+		return nil, nil
+	}
+	all, err := m.ListAccountManagedValkeyCacheGrants(ctx, grant)
+	if err != nil {
+		return nil, err
+	}
+	var out []ManagedValkeyCacheGrant
+	for _, g := range all {
+		if g.CacheAppID == cacheAppID {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// managedValkeyCacheGrantAccount returns the account of any grant to the
+// cache.
+func (m *MemStore) managedValkeyCacheGrantAccount(cacheAppID string) (string, bool) {
+	var account string
+	m.managedValkeyCacheGrants.Range(func(_, value any) bool {
+		if g := value.(ManagedValkeyCacheGrant); g.CacheAppID == cacheAppID {
+			account = g.AccountID
+			return false
+		}
+		return true
+	})
+	return account, account != ""
+}
+
 // RevokeManagedValkeyCacheGrant removes appID's grant to the cache.
-func (m *MemStore) RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (bool, error) {
-	_, existed := m.managedValkeyCacheGrants.LoadAndDelete(managedValkeyGrantKey(cacheAppID, appID))
-	return existed, nil
+func (m *MemStore) RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID, appID string) (ManagedValkeyCacheGrant, error) {
+	value, existed := m.managedValkeyCacheGrants.LoadAndDelete(managedValkeyGrantKey(cacheAppID, appID))
+	if !existed {
+		return ManagedValkeyCacheGrant{}, ErrNotFound
+	}
+	grant, _ := value.(ManagedValkeyCacheGrant)
+	return grant, nil
+}
+
+// ListAccountManagedValkeyCacheGrants lists the account's cache bindings
+// to live apps.
+func (m *MemStore) ListAccountManagedValkeyCacheGrants(ctx context.Context, accountID string) ([]ManagedValkeyCacheGrant, error) {
+	var out []ManagedValkeyCacheGrant
+	m.managedValkeyCacheGrants.Range(func(_, value any) bool {
+		grant, _ := value.(ManagedValkeyCacheGrant)
+		if grant.AccountID != accountID {
+			return true
+		}
+		app, err := m.AppByID(ctx, grant.AppID)
+		if err == nil && app.Status != "deleted" && app.DeletedAt == nil {
+			grant.AppSlug = app.Slug
+			out = append(out, grant)
+		}
+		return true
+	})
+	slices.SortFunc(out, func(a, b ManagedValkeyCacheGrant) int {
+		if c := strings.Compare(a.CacheAppID, b.CacheAppID); c != 0 {
+			return c
+		}
+		return strings.Compare(a.AppSlug, b.AppSlug)
+	})
+	return out, nil
 }
 
 // ListManagedValkeyCacheGrantees lists the slugs of live apps bound to the

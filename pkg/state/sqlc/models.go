@@ -631,6 +631,8 @@ type AlertChannelResolveRetry struct {
 	Attempts      int32
 	NextAttemptAt pgtype.Timestamptz
 	LastError     string
+	LeasedUntil   pgtype.Timestamptz
+	RecoveryDueAt pgtype.Timestamptz
 }
 
 type AlertChannelStandDown struct {
@@ -648,6 +650,8 @@ type AlertChannelStandDown struct {
 	ObservationTransition bool
 	PagerdutyTargetSealed []byte
 	PagerdutyRegion       pgtype.Text
+	LeasedUntil           pgtype.Timestamptz
+	RecoveryDueAt         pgtype.Timestamptz
 }
 
 type AlertDeferredFire struct {
@@ -658,6 +662,9 @@ type AlertDeferredFire struct {
 	ChannelOnly   bool
 	Started       bool
 	NextAttemptAt pgtype.Timestamptz
+	OrdinaryDueAt pgtype.Timestamptz
+	LeasedUntil   pgtype.Timestamptz
+	Superseded    bool
 }
 
 type AlertDelivery struct {
@@ -678,17 +685,23 @@ type AlertDelivery struct {
 	ReadinessEventID        string
 	ReadinessDestination    string
 	ReadinessFailoverReason string
+	WebhookUrl              pgtype.Text
+	WebhookRecovered        bool
 }
 
 type AlertEpisode struct {
-	ID         pgtype.UUID
-	RuleID     pgtype.UUID
-	AccountID  pgtype.UUID
-	OpenedAt   pgtype.Timestamptz
-	ResolvedAt pgtype.Timestamptz
-	RuleName   pgtype.Text
-	RuleMetric pgtype.Text
-	AppID      pgtype.UUID
+	ID                           pgtype.UUID
+	RuleID                       pgtype.UUID
+	AccountID                    pgtype.UUID
+	OpenedAt                     pgtype.Timestamptz
+	ResolvedAt                   pgtype.Timestamptz
+	RuleName                     pgtype.Text
+	RuleMetric                   pgtype.Text
+	AppID                        pgtype.UUID
+	WebhookFireReceipts          []byte
+	DeliveredPagerdutyChannelIds []pgtype.UUID
+	UnsettledPagerdutyFires      []byte
+	LegacyPagerdutyChannelIds    []pgtype.UUID
 }
 
 type AlertHistoricalRollbackClaim struct {
@@ -697,9 +710,12 @@ type AlertHistoricalRollbackClaim struct {
 }
 
 type AlertObservationCheck struct {
-	RuleID      pgtype.UUID
-	EvaluatedAt pgtype.Timestamptz
-	SkipReason  string
+	RuleID          pgtype.UUID
+	EvaluatedAt     pgtype.Timestamptz
+	SkipReason      string
+	ScheduledAt     pgtype.Timestamptz
+	ScheduleAnchor  pgtype.Timestamptz
+	IntervalSeconds pgtype.Int4
 }
 
 type AlertPreset struct {
@@ -770,6 +786,13 @@ type AlertRule struct {
 	EnvironmentID                   pgtype.UUID
 	JobName                         pgtype.Text
 	CronID                          pgtype.UUID
+	ObservationStartedAt            pgtype.Timestamptz
+	ObservationEndedAt              pgtype.Timestamptz
+	ObservationIntervalSeconds      int32
+	ObservationScheduleAt           pgtype.Timestamptz
+	AnomalyCheckedAt                pgtype.Timestamptz
+	AnomalyEpisodeChannels          pgtype.Bool
+	EnvironmentScopeID              pgtype.UUID
 }
 
 type AlertRuleChannel struct {
@@ -793,20 +816,29 @@ type AlertTestSend struct {
 }
 
 type AlertWebhookStandDown struct {
-	ID                  pgtype.UUID
-	RuleID              pgtype.UUID
-	AppID               pgtype.UUID
-	RuleName            string
-	Metric              string
-	Comparison          string
-	Threshold           float64
-	WindowSpec          string
-	EnvironmentScope    string
-	WebhookUrl          string
-	WebhookSecretSealed []byte
-	QueuedAt            pgtype.Timestamptz
-	NextAttemptAt       pgtype.Timestamptz
-	Attempts            int32
+	ID                     pgtype.UUID
+	RuleID                 pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleName               string
+	Metric                 string
+	Comparison             string
+	Threshold              float64
+	WindowSpec             string
+	EnvironmentScope       string
+	WebhookUrl             string
+	WebhookSecretSealed    []byte
+	QueuedAt               pgtype.Timestamptz
+	NextAttemptAt          pgtype.Timestamptz
+	Attempts               int32
+	LeasedUntil            pgtype.Timestamptz
+	RecoveryDueAt          pgtype.Timestamptz
+	Observed               pgtype.Float8
+	EnvironmentID          pgtype.UUID
+	Reason                 string
+	EpisodeOpenedAt        pgtype.Timestamptz
+	AccountID              pgtype.UUID
+	RecipientAccepted      bool
+	PendingFireDeliveryIds []pgtype.UUID
 }
 
 type AnalyticsCohort struct {
@@ -2517,6 +2549,8 @@ type AppWebhook struct {
 	CreatedByAccountID              pgtype.UUID
 	PreviousSecretSealed            []byte
 	PreviousSecretExpiresAt         pgtype.Timestamptz
+	// ADR-20261129210000 Data API change rules {"rules":[{"table","ops","changed"}]} for event data_api.change; NULL otherwise.
+	DataChangeFilter []byte
 }
 
 type AppWebhookDelivery struct {
@@ -3600,6 +3634,23 @@ type CommitBlockedEvent struct {
 	ObservedAt  pgtype.Timestamptz
 }
 
+type CommitChangesActivatedCapture struct {
+	SourceID  pgtype.UUID
+	CaptureID pgtype.UUID
+}
+
+type CommitChangesReceiptLimitOverride struct {
+	AccountID         pgtype.UUID
+	ReceiptLimit      int64
+	PayloadBytesLimit int64
+}
+
+type CommitChangesReceiptUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+	PayloadBytes int64
+}
+
 type CommitReceipt struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -3617,6 +3668,17 @@ type CommitReceipt struct {
 	PublicationSource       pgtype.Text
 	PublicationEventID      pgtype.Text
 	SchemaVersion           string
+	CountsTowardCommitLimit pgtype.Bool
+}
+
+type CommitReceiptAccountUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+}
+
+type CommitReceiptLimitOverride struct {
+	AccountID    pgtype.UUID
+	ReceiptLimit int32
 }
 
 type CommitReceiptUsage struct {
@@ -3673,6 +3735,11 @@ type CommitSource struct {
 	RelayReservedDeferredCheckAt pgtype.Timestamptz
 	RelayConnectMs               pgtype.Int4
 	RelayConnectObservedAt       pgtype.Timestamptz
+	ChangesPendingInstall        []byte
+	ChangesCaptureID             pgtype.UUID
+	ChangesManifestManaged       bool
+	ChangesManifestPaused        bool
+	ChangesOperatorPaused        bool
 }
 
 // Accounts given a paid plan without a subscription; not billed, held to the plan allowance; written only by apid (ADR-20261111140000).
@@ -4410,6 +4477,13 @@ type DataApiChangeHookReport struct {
 	LastDroppedAt pgtype.Timestamptz
 }
 
+// ADR-20261129170000 embedding progress last reported by each Data API runtime (counts and codes only).
+type DataApiEmbeddingReport struct {
+	AppID      pgtype.UUID
+	ReportedAt pgtype.Timestamptz
+	Report     []byte
+}
+
 type DataApiInspectionAdmission struct {
 	TaskID               pgtype.UUID
 	AccountID            pgtype.UUID
@@ -4432,6 +4506,15 @@ type DataApiInspectionExecution struct {
 	ProtocolVersion int16
 	StdoutSha256    []byte
 	FinishedAt      pgtype.Timestamptz
+}
+
+// ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
+type DataApiMcpKey struct {
+	AppID     pgtype.UUID
+	SealedKey []byte
+	Subject   string
+	ReadOnly  bool
+	UpdatedAt pgtype.Timestamptz
 }
 
 type DataApiRuntimeConnectionObservation struct {
@@ -4943,6 +5026,9 @@ type Deployment struct {
 	RollbackReleaseReview      []byte
 	BeforeCheckpointHook       pgtype.Bool
 	BuildRegistryScope         []string
+	CommitChangesIntent        []byte
+	CommitChangesReconciledAt  pgtype.Timestamptz
+	CommitChangesAttemptAt     pgtype.Timestamptz
 }
 
 type DeploymentAlias struct {
@@ -10927,6 +11013,8 @@ type ManagedValkeyCacheGrant struct {
 	AppID      pgtype.UUID
 	AccountID  pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
+	EnvKey     string
+	Source     string
 }
 
 type ManagedValkeyCacheSample struct {
@@ -11662,19 +11750,20 @@ type NodeMemoryReport struct {
 }
 
 type NotificationChannel struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	Name            string
-	Kind            string
-	TargetSealed    []byte
-	TargetHint      string
-	PagerdutyRegion pgtype.Text
-	Email           pgtype.Text
-	LastDeliveredAt pgtype.Timestamptz
-	LastError       pgtype.Text
-	LastErrorAt     pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                       pgtype.UUID
+	AccountID                pgtype.UUID
+	Name                     string
+	Kind                     string
+	TargetSealed             []byte
+	TargetHint               string
+	PagerdutyRegion          pgtype.Text
+	Email                    pgtype.Text
+	LastDeliveredAt          pgtype.Timestamptz
+	LastError                pgtype.Text
+	LastErrorAt              pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	PagerdutyRouteGeneration int64
 }
 
 type NotificationOutbox struct {
@@ -12676,6 +12765,18 @@ type OrgMembership struct {
 	JoinedAt           pgtype.Timestamptz
 	RemovedAt          pgtype.Timestamptz
 	AccessRevision     int64
+}
+
+type OrgResourceMove struct {
+	ID             pgtype.UUID
+	Kind           string
+	SubjectID      pgtype.UUID
+	FromOrgID      pgtype.UUID
+	ToOrgID        pgtype.UUID
+	ActorAccountID pgtype.UUID
+	AppIds         []pgtype.UUID
+	DatabaseIds    []pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
 }
 
 type OrgSecurityPolicy struct {
@@ -17563,6 +17664,40 @@ type SandboxBrowserProfileSafe struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261201081510 browser session recordings; agentd inserts, updates and deletes rows; apid sets delete_requested_at.
+type SandboxBrowserRecording struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	SandboxID         pgtype.UUID
+	State             string
+	MaxBytes          int64
+	Bytes             int64
+	Frames            int32
+	DurationMs        int64
+	Truncated         bool
+	RetentionDays     int32
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	ExpiresAt         pgtype.Timestamptz
+	DeleteRequestedAt pgtype.Timestamptz
+}
+
+// ADR-20261201081510 recording segments agentd reserved (pending) and vmmd stored (stored); agentd inserts, updates and deletes rows.
+type SandboxBrowserRecordingSegment struct {
+	RecordingID   pgtype.UUID
+	N             int32
+	AccountID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	Bytes         int64
+	Sha256        pgtype.Text
+	StartMs       int64
+	EndMs         int64
+	Frames        int32
+	CreatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
@@ -17578,6 +17713,8 @@ type SandboxPort struct {
 	Port       int32
 	Visibility string
 	CreatedAt  pgtype.Timestamptz
+	// ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.
+	TcpPublicPort pgtype.Int4
 }
 
 // ADR-20261027090013 sandbox sessions; apid inserts queued intents, closes queued ones and requests the close of live ones; agentd (ADR-20261027090014) owns every other transition.
@@ -17637,6 +17774,9 @@ type SandboxSession struct {
 	ForkLocalRefusedAt pgtype.Timestamptz
 	BrowserProfileID   pgtype.UUID
 	BrowserProfileMode pgtype.Text
+	Record             bool
+	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
+	DesktopResolution pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -17697,13 +17837,14 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxStorageHour struct {
-	AccountID           pgtype.UUID
-	Hour                pgtype.Timestamptz
-	PausedSessions      int32
-	CaptureBytes        int64
-	VolumeBytes         int64
-	CreatedAt           pgtype.Timestamptz
-	BrowserProfileBytes int64
+	AccountID             pgtype.UUID
+	Hour                  pgtype.Timestamptz
+	PausedSessions        int32
+	CaptureBytes          int64
+	VolumeBytes           int64
+	CreatedAt             pgtype.Timestamptz
+	BrowserProfileBytes   int64
+	BrowserRecordingBytes int64
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.
@@ -18087,6 +18228,53 @@ type SecretGrant struct {
 	GrantedByNodeID pgtype.UUID
 	GrantedAt       pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type SecretGroupLink struct {
+	ID              pgtype.UUID
+	GroupID         pgtype.UUID
+	AccountID       pgtype.UUID
+	TargetKind      string
+	ProjectID       pgtype.UUID
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	Scope           pgtype.Text
+	CreatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+}
+
+type SecretGroupValue struct {
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type SecretGroupValueVersion struct {
+	ID            int64
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	ReplacedBy    string
+	ReplacedAt    pgtype.Timestamptz
 }
 
 type SecretOpenAudit struct {

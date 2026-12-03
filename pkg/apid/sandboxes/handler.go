@@ -42,7 +42,8 @@ type Store interface {
 	SandboxSnapshot(ctx context.Context, accountID, id string) (agentstore.SandboxSnapshot, error)
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
-	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int) (agentstore.SandboxPort, error)
+	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (agentstore.SandboxPort, error)
+	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (agentstore.SandboxPort, error)
 	SandboxPorts(ctx context.Context, accountID, sandboxID string) ([]agentstore.SandboxPort, error)
 	UnexposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int) error
 }
@@ -59,6 +60,10 @@ type Handler struct {
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
 	PreviewDomain string
+	// TCPHost is FAAS_SANDBOX_TCP_HOST: the edge host public sandbox TCP
+	// ports listen on (ADR-20261027090013 item 17). Without it tcp: true is
+	// sandbox_unsupported.
+	TCPHost string
 	// EnsureImage gets or creates the image-run runner job caching a
 	// seller image and returns its ID and the normalized reference. Nil
 	// makes image sessions sandbox_unsupported.
@@ -82,6 +87,11 @@ type Handler struct {
 	// loads and saves profiles and agentd reserves their saves. Off, they
 	// are sandbox_unsupported.
 	BrowserProfiles bool
+	// BrowserRecording is FAAS_SANDBOX_BROWSER_RECORDING: record at create
+	// and the recording routes (ADR-20261201081510), once vmmd uploads
+	// recordings and agentd reserves their segments. Off, they are
+	// sandbox_unsupported.
+	BrowserRecording bool
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool
@@ -105,6 +115,11 @@ type Handler struct {
 	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
 	// caps.
 	EphemeralShape func(api.Plan) api.SandboxEphemeralShape
+	// DesktopBase is FAAS_SANDBOX_DESKTOP_BASE=1: preset desktop is a preset
+	// session booting the desktop base that agent-pool imaged stages
+	// (ADR-20261124075005 amendment 2). Off, the preset is
+	// sandbox_unsupported.
+	DesktopBase bool
 	// Files is the artifact store gregale_browser's screenshots are kept in
 	// (ADR-20261117065818 §5); nil: they cannot be read from this host.
 	Files storage.StorageBackend
@@ -112,6 +127,9 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+
+	// implicitResumes throttles implicit resume requests per session.
+	implicitResumes resumeThrottle
 }
 
 // platformImage turns a preset the platform serves from its own image into
@@ -159,17 +177,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if prob := h.platformImage(&body); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	admission, prob := h.admission(r.Context(), acct, body)
-	if prob == nil && body.Image != "" {
-		prob = h.image(r.Context(), acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
-	}
-	if prob == nil && body.Template != "" {
-		prob = h.template(r.Context(), acct, body.Template, &admission)
-	}
+	admission, prob := h.createAdmission(r.Context(), acct, &body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -181,6 +189,25 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	h.audit(r.Context(), "sandbox.created", sb)
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
+}
+
+// createAdmission checks a create request and returns the session to admit:
+// the platform image, the plan, then the seller image and the template.
+func (h *Handler) createAdmission(ctx context.Context, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
+	if prob := h.platformImage(body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	if prob := h.desktop(body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	admission, prob := h.admission(ctx, acct, *body)
+	if prob == nil && body.Image != "" {
+		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
+	}
+	if prob == nil && body.Template != "" {
+		prob = h.template(ctx, acct, body.Template, &admission)
+	}
+	return admission, prob
 }
 
 // image caches a seller image for the session after every other check
@@ -228,24 +255,57 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		api.WriteProblem(w, prob)
 		return
 	}
-	limit := f.Limit
-	f.Limit++
-	rows, err := h.Store.Sandboxes(r.Context(), acct.ID, f)
+	out, err := h.listPage(r.Context(), acct, f, selector)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.list", err))
 		return
 	}
-	out := api.SandboxList{Items: []api.Sandbox{}}
-	for i, sb := range rows {
-		if i == limit {
-			out.NextBefore = rows[i-1].ID
-			break
-		}
-		if selector.Matches(sb.Labels) {
-			out.Items = append(out.Items, h.view(acct, sb, false))
-		}
-	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// sandboxListScanMax bounds the rows one filtered page reads. A selector
+// that matches rarely answers a shorter page with next_before set, and the
+// next page goes on from where this one stopped.
+const sandboxListScanMax = 1000
+
+// listPage reads rows in batches until the page holds f.Limit sessions the
+// selector matches, so a selector filters before the page is cut, not after.
+func (h *Handler) listPage(ctx context.Context, acct state.Account, f agentstore.SandboxFilter, selector labels.Selector) (api.SandboxList, error) {
+	out := api.SandboxList{Items: []api.Sandbox{}}
+	limit, batch := f.Limit, f.Limit+1
+	if !selector.Empty() {
+		batch = max(batch, 100)
+	}
+	var lastItem string
+	scanned := 0
+	for {
+		rows, err := h.Store.Sandboxes(ctx, acct.ID, agentstore.SandboxFilter{State: f.State, Before: f.Before, Limit: batch})
+		if err != nil {
+			return out, err
+		}
+		for i := range rows {
+			scanned++
+			if !selector.Matches(rows[i].Labels) {
+				continue
+			}
+			if len(out.Items) == limit {
+				// One more match exists: the next page starts after the last item.
+				out.NextBefore = lastItem
+				return out, nil
+			}
+			out.Items = append(out.Items, h.view(acct, rows[i], false))
+			lastItem = rows[i].ID
+		}
+		if len(rows) < batch {
+			return out, nil
+		}
+		last := rows[len(rows)-1]
+		if scanned >= sandboxListScanMax {
+			out.NextBefore = last.ID
+			return out, nil
+		}
+		f.Before = &last
+	}
 }
 
 // Get handles GET /v1/sandboxes/{id}. A live session's view carries a
@@ -434,10 +494,15 @@ var sandboxStates = map[string]bool{agentstore.SandboxQueued: true, agentstore.S
 // live session; it ends with the session at the latest. A placed session's
 // token names its node and instance, and carries the plan's command caps.
 func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool) api.Sandbox {
+	return h.viewUntil(acct, sb, withToken, time.Time{})
+}
+
+// viewUntil is view with the token expiring by notAfter when it is set.
+func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
 	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
-		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser,
+		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
 		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes}
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
@@ -458,6 +523,9 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 	expires := now.Add(api.SandboxTokenTTLSec * time.Second)
 	if sb.ExpiresAt.Before(expires) {
 		expires = sb.ExpiresAt
+	}
+	if !notAfter.IsZero() && notAfter.Before(expires) {
+		expires = notAfter.UTC()
 	}
 	idx := acct.Plan.PlanIndex()
 	token, err := h.Tokens.Sign(sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
@@ -502,6 +570,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")
+	case errors.Is(err, agentstore.ErrSandboxPlanNoPersistent):
+		// The session stays paused with its capture, so an upgrade resumes it.
+		return api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", api.SandboxPersistentMax[acct.Plan.PlanIndex()], 1)
 	}
 	return httpkit.CustomerInternalProblem(h.Log, operation, "the sandbox request could not be completed", "retry the request", err)
 }

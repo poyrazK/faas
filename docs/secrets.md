@@ -166,6 +166,66 @@ plan limits the shared secrets per project environment (`ProjectSecretCountMax`:
 Free 8, Hobby 25, Pro 50, Scale 100); a value's size limit is the plan's
 per-secret limit.
 
+## Secret groups
+
+A secret group is a named set of sealed values you keep once and link into
+many projects and apps, such as the Stripe keys every product uses or an SMTP
+login. A group holds one value per key; keep live and test credentials in two
+groups (`stripe-live`, `stripe-test`) and link each where it belongs.
+
+```bash
+gregale secret-group create stripe-live
+printf 'STRIPE_KEY=%s\n' "$STRIPE_KEY" | gregale secret-group set stripe-live --from-stdin
+gregale secret-group link stripe-live --project shop --env production
+gregale secret-group link stripe-live --app billing-worker
+gregale secret-group get stripe-live
+```
+
+A link reaches either every service of a project environment (`--project P
+--env E`, including services added later; `default` deployments read
+`production`) or one app in one deployment scope (`--app A`, with `--env SCOPE`
+for a scope other than `default`). Apps outside a project use app links.
+
+Anything closer to the app wins. From lowest to highest: the project
+environment's configuration, groups linked to the environment, the
+environment's own shared secrets, groups linked to the app, and the app's own
+variables, secrets and references. Two groups linked to the same target may
+not provide the same key: the second link, or the new key, is refused with
+`secret_group_key_conflict`. Deployments that list their secrets explicitly
+(`env_secrets`) receive nothing from groups.
+
+Changes reach each service at its next boot, like every other secret.
+`secret-group set` and `rotate` print every app the group reaches and how many
+of its instances still run an older value; pass `--restart` to restart those
+apps now:
+
+```bash
+printf 'STRIPE_KEY=%s\n' "$NEW_KEY" | gregale secret-group rotate stripe-live --from-stdin --restart
+```
+
+A bad rotation is one command to take back. Each key keeps its earlier values,
+sealed, for 30 days (at most 10 per key); `rotate --undo` restores the previous
+one everywhere the group reaches. Running it again swaps back, so undo toggles
+between the last two values. `secret-group history` lists them, metadata only:
+
+```bash
+gregale secret-group history stripe-live STRIPE_KEY
+gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart
+```
+
+`secret-group unset` keeps the removed value for undo too; after a leak, pass
+`--purge-history` to destroy every earlier value of the key as well. Deleting
+the group destroys its history.
+
+Groups belong to your account, or to an organization with `--org ORG`: an
+organization's groups link only into its own projects and apps, and creating,
+changing or linking them needs `org.manage_secret_groups` (owners and admins).
+An organization still being moved onto organization billing cannot hold groups
+yet. A linked group cannot be deleted; unlink it first, or pass `--unlink` to
+`secret-group delete`. Each plan limits the groups per owner
+(`SecretGroupCountMax`: Free 2, Hobby 10, Pro 50, Scale 200) and the keys per
+group (the plan's `ProjectSecretCountMax`); a group has at most 100 links.
+
 ## Reload secrets without a restart
 
 This section is for apps that swap credentials inside a running process, such

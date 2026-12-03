@@ -42,6 +42,16 @@ const (
 // rows.
 const EnvExecOpensPerHour = 30
 
+// AsyncHopLimit is the most async enqueues a chain of deliveries may take on
+// every plan; schedd dead-letters a delivery past it as async_loop_detected
+// (ADR-20261201020000).
+const AsyncHopLimit = 16
+
+// MaxProjectLocalImages bounds how many services one `deploy --local-images`
+// may supply from local Docker, on every plan (ADR-20261130140000). Each
+// image still counts against the plan's app layer cap.
+const MaxProjectLocalImages = 32
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -6190,6 +6200,13 @@ type Limits struct {
 	// ProjectSecretCountMax bounds the secrets one project environment shares
 	// with its services (ADR-1139); each value uses SecretValueMaxBytes.
 	ProjectSecretCountMax int // (Free 8, Hobby 25, Pro 50, Scale 100)
+	// SecretGroupCountMax bounds the secret groups one owner (personal
+	// account or organization) keeps; SecretGroupKeyCountMax the keys of one
+	// group, each value using SecretValueMaxBytes; SecretGroupLinkCountMax the
+	// targets one group is linked into (ADR-20261130214124).
+	SecretGroupCountMax     int // (Free 2, Hobby 10, Pro 50, Scale 200)
+	SecretGroupKeyCountMax  int // = ProjectSecretCountMax (Free 8, Hobby 25, Pro 50, Scale 100)
+	SecretGroupLinkCountMax int // 100 on every plan
 	// PostgresBindingsPerAppMax bounds the live managed PostgreSQL bindings
 	// one app holds across every scope. Each binding issues its own provider
 	// role, so the count is capped on its own now that managed values left
@@ -6431,6 +6448,12 @@ type Limits struct {
 	// pkg/state.PgStore.CreateCronIfUnderQuota.
 	CronLimitPerApp     int
 	CronLimitPerAccount int
+	// CronMaxRunsPerHour caps how often one cron may fire: the most
+	// minutes of an hour its schedule may select (cronexpr.RunsPerHour).
+	// 0 means no cap. Free's 1 allows hourly or rarer schedules
+	// (ADR-20261130160000). Checked when a cron is written and again by
+	// schedd's plan gate, so a downgrade pauses a more frequent cron.
+	CronMaxRunsPerHour int
 
 	// AppTaskConcurrency caps how many app tasks (`app exec`, interactive
 	// sessions, `app cp`, `app port-forward`) one account may have running at
@@ -7730,6 +7753,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   16,
 		SecretCountMax:                 8,
 		ProjectSecretCountMax:          8,
+		SecretGroupCountMax:            2,
+		SecretGroupKeyCountMax:         8,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      8,
 		SecretValueMaxBytes:            4 * 1024,
 		EnvVarsMax:                     16,
@@ -7769,12 +7795,12 @@ var planLimits = map[Plan]Limits{
 		// up" trigger on a 1-concurrency plan is meaningless.
 		ScaleUpTargetRPSAllowed: false,
 		ScaleUpTargetCPUAllowed: false,
-		// Cron: Free has no crons (spec §4.4 paid-only, like async
-		// invoke). Handler returns 402 ErrPlanCronsNotAllowed before
-		// the store is touched; the 0/0 here is a defence-in-depth
-		// value the store still reads.
-		CronLimitPerApp:              0,
-		CronLimitPerAccount:          0,
+		// Cron: Free gets one HTTP or command cron per account that runs
+		// at most once an hour (ADR-20261130160000). Each run is an
+		// ordinary wake billed against the Free GB-h allowance.
+		CronLimitPerApp:              1,
+		CronLimitPerAccount:          1,
+		CronMaxRunsPerHour:           1,
 		AppTaskConcurrency:           2,
 		AppTaskQueueDepth:            10,
 		AppTaskRetentionDays:         7,
@@ -8153,6 +8179,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   64,
 		SecretCountMax:                 25,
 		ProjectSecretCountMax:          25,
+		SecretGroupCountMax:            10,
+		SecretGroupKeyCountMax:         25,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      25,
 		SecretValueMaxBytes:            8 * 1024,
 		EnvVarsMax:                     32,
@@ -8173,7 +8202,7 @@ var planLimits = map[Plan]Limits{
 		MaxQueueDepth:                  10_000,
 		MaxQueueBacklogBytesPerAccount: 100 << 20,
 		QueueMessageRetentionSeconds:   86_400,
-		MaxDelayedTasksPerApp:          5,
+		MaxDelayedTasksPerApp:          100,
 		MaxSourceBytesPerInvocation:    64 * 1024,
 		AsyncInvokeAllowed:             true,
 		Operations:                     OperationPlanLimits{Allowed: true, DefinitionsPerApp: 10, PendingPerAccount: 1000, ReportsPerOperation: 1024, RecoveriesPerOperation: 32, ReportBytes: 4096, SchemaBytes: 65536, ProgressStages: 16, SubscriptionsPerAccount: 100, ReportMinIntervalMS: 100, ResultRetentionSeconds: 604800, EventRetentionSeconds: 86400, IdempotencyRetentionSeconds: 2592000, ArtifactsPerOperation: 8, ArtifactMaxBytes: 8 << 20, ArtifactTotalMaxBytes: 32 << 20, RetainedArtifactBytesPerAccount: 256 << 20, RetainedArtifactsPerAccount: 256, DeadlineSecondsMax: 86400, AttemptsMax: 3, ExecutionSecondsMax: 3600, SchedulesPerAccount: 10, ScheduleMinIntervalSeconds: 300, ChildrenPerOperation: 10, ConcurrencyPoliciesPerApp: 10, ApprovalFormsPerApp: 10},
@@ -8610,6 +8639,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   256,
 		SecretCountMax:                 50,
 		ProjectSecretCountMax:          50,
+		SecretGroupCountMax:            50,
+		SecretGroupKeyCountMax:         50,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      50,
 		SecretValueMaxBytes:            16 * 1024,
 		EnvVarsMax:                     64,
@@ -8638,7 +8670,7 @@ var planLimits = map[Plan]Limits{
 		MaxQueueDepth:                  100_000,
 		MaxQueueBacklogBytesPerAccount: 1 << 30,
 		QueueMessageRetentionSeconds:   4 * 86_400,
-		MaxDelayedTasksPerApp:          50,
+		MaxDelayedTasksPerApp:          1000,
 		MaxSourceBytesPerInvocation:    256 * 1024,
 		AsyncInvokeAllowed:             true,
 		Operations:                     OperationPlanLimits{Allowed: true, DefinitionsPerApp: 50, PendingPerAccount: 10000, ReportsPerOperation: 4096, RecoveriesPerOperation: 128, ReportBytes: 8192, SchemaBytes: 65536, ProgressStages: 32, SubscriptionsPerAccount: 1000, ReportMinIntervalMS: 100, ResultRetentionSeconds: 2592000, EventRetentionSeconds: 604800, IdempotencyRetentionSeconds: 7776000, ArtifactsPerOperation: 16, ArtifactMaxBytes: 32 << 20, ArtifactTotalMaxBytes: 128 << 20, RetainedArtifactBytesPerAccount: 1024 << 20, RetainedArtifactsPerAccount: 1024, DeadlineSecondsMax: 604800, AttemptsMax: 10, ExecutionSecondsMax: 86400, SchedulesPerAccount: 100, ScheduleMinIntervalSeconds: 60, ChildrenPerOperation: 100, ConcurrencyPoliciesPerApp: 100, ApprovalFormsPerApp: 100},
@@ -9033,6 +9065,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   1024,
 		SecretCountMax:                 100,
 		ProjectSecretCountMax:          100,
+		SecretGroupCountMax:            200,
+		SecretGroupKeyCountMax:         100,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      100,
 		SecretValueMaxBytes:            32 * 1024,
 		EnvVarsMax:                     256,
@@ -10646,6 +10681,12 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
+	// must be before suggestions offer to switch it to block
+	// (ADR-20261020105000 amendment 2). The review behind the offer reads
+	// the plan's event window (7 days on Pro and Scale), and the rule must
+	// be unchanged across all of it.
+	EdgeWAFPromotionMinRuleAgeDays = 14
 	// EdgeWAFReviewMinClients is how many distinct clients one CRS rule
 	// must flag on one path, none of them sending most of the detections,
 	// before the review says the group is spread like a false positive. It
@@ -12383,14 +12424,13 @@ var (
 	SandboxBrowseMaxChars     = 100_000
 	SandboxBrowseDefaultChars = 20_000
 	// Interactive browser sessions (ADR-20261117065818). A session gregale_browser
-	// opens closes after SandboxBrowserIdleCloseSec with no action, and at
-	// SandboxBrowserLifetimeSec at the latest; it runs at most
-	// SandboxBrowserActionsMax actions, each within
+	// opens closes after SandboxBrowserIdleCloseSec with no action, and at the
+	// plan's SandboxMaxLifetimeSec at the latest (ADR-20261201180101 §3); it
+	// runs at most SandboxBrowserActionsMax actions, each within
 	// SandboxBrowserActionTimeoutSec. A snapshot's page text defaults to
 	// SandboxBrowserSnapshotDefaultChars, and type enters at most
 	// SandboxBrowserTypeMaxChars.
 	SandboxBrowserIdleCloseSec         = [4]int{0, 300, 600, 600}
-	SandboxBrowserLifetimeSec          = [4]int{0, 1800, 3600, 3600}
 	SandboxBrowserActionsMax           = [4]int{0, 200, 500, 500}
 	SandboxBrowserActionTimeoutSec     = [4]int{0, 30, 30, 30}
 	SandboxBrowserSnapshotDefaultChars = 4000
@@ -12428,11 +12468,75 @@ var (
 	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
 	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
 	SandboxBrowserProfileDowngradeGraceDays = 30
+	// ADR-20261201081510 §4: a browser session started with record: true
+	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
+	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
+	// (frames stop there, events go on). A recording is kept
+	// SandboxBrowserRecordingRetentionDays after its session ends. An account
+	// stores at most SandboxBrowserRecordingGBPerAccount of recordings; a
+	// recording started past it is truncated from the start. Free records
+	// nothing (MaxMB 0). Recordings do not count toward
+	// SandboxSnapshotBytesPerAccount.
+	SandboxBrowserRecordingMaxMB         = [4]int{0, 100, 250, 500}
+	SandboxBrowserRecordingRetentionDays = [4]int{0, 7, 30, 90}
+	SandboxBrowserRecordingGBPerAccount  = [4]int{0, 5, 50, 200}
+	SandboxBrowserRecordingFPS           = 2
+	SandboxBrowserRecordingSegmentSec    = 10
+	// ADR-20261201180101 §2: the session browser saves downloads into the
+	// workspace, each at most SandboxBrowserDownloadMaxMB (a larger one is
+	// canceled and its partial file deleted). Downloads count toward
+	// SandboxWorkspaceMaxMB like any workspace file. A browser started
+	// without the plan's value (from an SDK) uses
+	// SandboxBrowserDownloadDefaultMB.
+	SandboxBrowserDownloadMaxMB     = [4]int{0, 100, 500, 1024}
+	SandboxBrowserDownloadDefaultMB = 100
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
 	SandboxScreenshotMaxBytes     = 1 << 20
 	SandboxScreenshotRetentionSec = 86_400
+	// Sandbox desktops (ADR-20261124075005). SandboxDesktopEnabled admits
+	// preset desktop on the plan. A desktop has at least
+	// SandboxDesktopRAMMBMin and defaults to SandboxDesktopDefaultRAMMB, within
+	// the plan's RAM cap: an idle desktop resides near 500 MB and one with
+	// Chromium open near 950 MB, so the minimum leaves Chromium about 600 MB
+	// of headroom and the default room for a heavier page. Its screen
+	// is SandboxDesktopDefaultResolution unless the create names one from
+	// SandboxDesktopWidthMin x SandboxDesktopHeightMin to
+	// SandboxDesktopWidthMax x SandboxDesktopHeightMax. The desktop must be
+	// ready within SandboxDesktopReadyTimeoutSec, and one gregale-desktop type
+	// call enters at most SandboxDesktopTypeMaxChars.
+	SandboxDesktopEnabled           = [4]bool{false, false, true, true}
+	SandboxDesktopRAMMBMin          = 1536
+	SandboxDesktopDefaultRAMMB      = 2048
+	SandboxDesktopDefaultResolution = "1024x768"
+	SandboxDesktopWidthMin          = 640
+	SandboxDesktopHeightMin         = 480
+	SandboxDesktopWidthMax          = 1920
+	SandboxDesktopHeightMax         = 1080
+	SandboxDesktopReadyTimeoutSec   = 45
+	SandboxDesktopTypeMaxChars      = 8192
+	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
+	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
+	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
+	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
+	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
+	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
+	// with at most SandboxDesktopAppArgsMax arguments of at most
+	// SandboxDesktopArgMaxBytes each, and opens a target of at most
+	// SandboxDesktopTargetMaxBytes. The MCP act tool runs gregale-desktop
+	// through a 50 s exec rather than a 30 s action, so one call types up to
+	// SandboxDesktopMCPTypeMaxChars.
+	SandboxDesktopActionTypeMaxChars = 1000
+	SandboxDesktopMCPTypeMaxChars    = 4096
+	SandboxDesktopSettleMaxMS        = 5000
+	SandboxDesktopSettleDefaultMS    = 500
+	SandboxDesktopActionKeysMax      = 16
+	SandboxDesktopScrollMax          = 50
+	SandboxDesktopAppArgsMax         = 16
+	SandboxDesktopArgMaxBytes        = 1024
+	SandboxDesktopTargetMaxBytes     = 2048
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run
@@ -12497,12 +12601,31 @@ var (
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
 	SandboxResumeWaitSec          = 30
+	// SandboxTCPConnsPerSession bounds a session's open TCP tunnels per
+	// gateway, and SandboxTCPMaxMessageBytes one tunnel message
+	// (ADR-20261027090013 item 17).
+	SandboxTCPConnsPerSession = 32
+	SandboxTCPMaxMessageBytes = 1 << 20
+	// SandboxFileLinkDefaultSec is a sandbox file link's lifetime when none
+	// is asked for, and SandboxFileLinkMaxSec the longest one may ask for
+	// (ADR-20261027090013 amendment "file links"); a link also stops working
+	// when its session ends. SandboxFileLinkMaxPathBytes bounds the
+	// workspace path a link names, which rides in the link.
+	SandboxFileLinkDefaultSec   = 900
+	SandboxFileLinkMaxSec       = 86_400
+	SandboxFileLinkMaxPathBytes = 512
 	// SandboxReattachGraceSec is how long vmmd keeps a persistent session's VM
 	// running after its stream ended without a close or a pause, for agentd
 	// to take it over again (§7: schedd and agentd restarts).
 	SandboxReattachGraceSec = 120
 	// SandboxForkMax bounds the forks one request makes (§3).
 	SandboxForkMax = [4]int{0, 1, 10, 100}
+	// SandboxBatchCreateMax bounds the sessions one batch create starts
+	// (ADR-20261027090013 item 16); the queued and persistent caps still
+	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
+	// clients wait for every session of a batch to run, so a larger batch
+	// would leave some queued until the clients gave up on all of it.
+	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.
@@ -12534,6 +12657,11 @@ var (
 	SandboxExposedPortsMax       = [4]int{0, 2, 5, 10}
 	SandboxPreviewRequestsPerSec = [4]int{0, 20, 50, 200}
 	SandboxPublicPreview         = [4]bool{false, false, true, true}
+	// SandboxTCPPublicPortsMax bounds an account's public TCP ports: raw TCP
+	// listeners on the edge, from 50000-59999, in front of live sessions'
+	// exposed ports (ADR-20261027090013 item 17). Anyone who knows the
+	// address connects; the preview token does not apply to them.
+	SandboxTCPPublicPortsMax = [4]int{0, 2, 10, 50}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
@@ -12542,6 +12670,11 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// RedisCachesMax caps an account's managed Redis caches by plan
+	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
+	// platform-managed app counted in this pool instead of DeployedApps
+	// (amendment 4, owner 2026-12-01).
+	RedisCachesMax = [4]int{0, 1, 3, 10}
 	// SandboxTemplateReadyTimeoutSecMax bounds how long a template's ready
 	// command may hold a new session in starting.
 	SandboxTemplateReadyTimeoutSecMax = 600
@@ -18414,6 +18547,32 @@ const (
 	DataAPIChangeHookReportClockSkew = 5 * time.Minute
 	DataAPIChangeHookReportInterval  = time.Minute
 	DataAPIChangeHookReportHeartbeat = 10 * time.Minute
+
+	// Embedding progress reports (ADR-20261129170000), mirrored in the
+	// runtime: the body bound and the most embedded tables one lists.
+	DataAPIEmbeddingReportMaxBytes  = 16 << 10
+	DataAPIEmbeddingReportTablesMax = 64
+
+	// The runtime's embedder (ADR-20261129170000), mirrored in its limits:
+	// rows claimed per batch and their lease, one embedding call's deadline,
+	// idle backoff, the per-minute row rate, the text sent per row and per
+	// search query, the largest provider response, how often it rereads the
+	// embedded tables, the query-embedding cache, and the report cadence.
+	DataAPIEmbedBatch               = 32
+	DataAPIEmbedLease               = 2 * time.Minute
+	DataAPIEmbedRequestTimeout      = 30 * time.Second
+	DataAPIEmbedIdleMin             = time.Second
+	DataAPIEmbedIdleMax             = 30 * time.Second
+	DataAPIEmbedRowsPerMinute       = 600
+	DataAPIEmbedTextMaxChars        = 24000
+	DataAPIEmbedQueryMaxChars       = 4000
+	DataAPIEmbedResponseMaxBytes    = 8 << 20
+	DataAPIEmbedTargetsRefresh      = time.Minute
+	DataAPIEmbedQueryCacheEntries   = 256
+	DataAPIEmbedQueryCacheTTL       = 10 * time.Minute
+	DataAPIEmbeddingReportInterval  = time.Minute
+	DataAPIEmbeddingReportHeartbeat = 10 * time.Minute
+
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
 	// DataAPIChangeHooksDrainWait for the backlog and the cron allows
@@ -18422,6 +18581,21 @@ const (
 	DataAPIChangeHooksDrainWait        = 45 * time.Second
 	DataAPIChangeHooksDrainCronTimeout = 60 * time.Second
 	DataAPIChangeHooksDrainPath        = "/__gregale/hooks/drain"
+	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
+	// app whose path starts with DataAPIJobsPathPrefix. A job name is at
+	// most DataAPIJobNameMaxLen of [a-z0-9_] and its arguments a JSON object
+	// of at most DataAPIJobArgsMaxBytes. A job runs within the request
+	// deadline; its cron allows DataAPIJobCronTimeout. A failure alert counts
+	// failed runs over DataAPIJobAlertWindow.
+	DataAPIJobsPathPrefix  = "/__gregale/jobs/"
+	DataAPIJobNameMaxLen   = 32
+	DataAPIJobArgsMaxBytes = 4096
+	// A job's stored definition (function, args, subject) and the part of
+	// its result the runtime logs (ADR-20261130160000).
+	DataAPIJobDefinitionMaxBytes = 8192
+	DataAPIJobResultMaxBytes     = 1024
+	DataAPIJobCronTimeout        = 30 * time.Second
+	DataAPIJobAlertWindow        = "24h"
 	// The change event table stops recording while this many changes wait to
 	// publish (ADR-20261022121642 amendment 2): a stage or an installation
 	// without workload identity never publishes, and the trigger would
@@ -18430,6 +18604,19 @@ const (
 	// DataAPIChangeHooksBacklogWarnPercent of it.
 	DataAPIChangeHooksBacklogMax         = 100_000
 	DataAPIChangeHooksBacklogWarnPercent = 90
+	// A webhook's data_change filter (ADR-20261129210000) holds at most
+	// this many rules, each naming at most this many changed columns. The
+	// migration's CHECK repeats the rule bound.
+	AppWebhookDataChangeRulesMax   = 16
+	AppWebhookDataChangeColumnsMax = 32
+	// A rule's when filter (ADR-20261130140000) names at most this many
+	// columns, each with a JSON scalar of at most this many bytes.
+	AppWebhookDataChangeWhenMax           = 8
+	AppWebhookDataChangeWhenValueMaxBytes = 256
+	// The whole filter, as compact JSON, is at most this many bytes. The
+	// migration's CHECK allows 16 KiB of jsonb text, which prints a space
+	// after every ':' and ',', so twice this always fits.
+	AppWebhookDataChangeMaxBytes = 8 << 10
 	// The runtime rereads its access gate (which relations are row-secured,
 	// whether public reads and RPCs are still safe) at most this often while
 	// it serves, and after every snapshot restore (ADR 20261026140223
@@ -18525,9 +18712,37 @@ const (
 	DataAPIHealthHTTPTimeout    = 5 * time.Second
 	DataAPIHealthReportTimeout  = 30 * time.Second
 	DataAPIHealthMaxTimeout     = time.Hour
-	DataAPIMaxRelations         = 1000
-	DataAPIMaxColumns           = 10000
-	DataAPIMaxTypes             = 20000
+
+	// MCP data tools (ADR-20261129150000): one request apid sends to a Data
+	// API with the key it holds for the app, and what it hands back.
+	DataAPIMCPQueryMaxBytes    = 4 << 10
+	DataAPIMCPBodyMaxBytes     = 256 << 10
+	DataAPIMCPResponseMaxBytes = 1 << 20
+	DataAPIMCPTimeout          = 20 * time.Second
+	DataAPIMCPSubjectMaxBytes  = 255
+	DataAPIMCPKeyMaxBytes      = 256
+	// A select that names no limit gets DataAPIMCPDefaultRows; one may ask
+	// for at most DataAPIMCPMaxRows, the Data API's own row cap. A request
+	// envelope adds at most DataAPIMCPEnvelopeBytes to its query and body.
+	DataAPIMCPDefaultRows   = 100
+	DataAPIMCPMaxRows       = 1000
+	DataAPIMCPEnvelopeBytes = 4 << 10
+	// Query insights (ADR-20261130200000): shapes shown by default and at
+	// most (the MCP tool returns fewer than the CLI), the p95 below which a
+	// shape gets no index advice, and the lookback window. The runtime lists
+	// at most DataAPIIndexesMaxTables tables in its index inventory.
+	DataAPIInsightsDefaultShapes   = 10
+	DataAPIInsightsMaxShapes       = 100
+	DataAPIInsightsMCPMaxShapes    = 50
+	DataAPIInsightsDefaultMinMS    = 20
+	DataAPIInsightsDefaultLookback = 24 * time.Hour
+	DataAPIInsightsMinLookback     = time.Minute
+	DataAPIInsightsMaxLookback     = 7 * 24 * time.Hour
+	DataAPIIndexesMaxTables        = 500
+
+	DataAPIMaxRelations = 1000
+	DataAPIMaxColumns   = 10000
+	DataAPIMaxTypes     = 20000
 	// Optional per-subject token buckets are local to one Data API runtime.
 	DataAPIRateLimitDefaultPerSecond = 10
 	DataAPIRateLimitDefaultBurst     = 20
@@ -18671,6 +18886,67 @@ const (
 	AuthEmailBodyMaxBytes    = 4000
 	// AuthImportFileMaxBytes bounds a `gregale auth import` file.
 	AuthImportFileMaxBytes = 256 << 20
+	// Legacy passwords (ADR-20261130090000 slice 2): an imported digest GoTrue
+	// cannot verify is at most AuthLegacyDigestMaxBytes, and its cost is
+	// bounded so one sign-in cannot tie up an Auth app instance (PBKDF2
+	// iterations; scrypt memory, 128·N·r·p bytes). A check against the old
+	// provider waits AuthLegacyCheckTimeoutMs; its client secret is at most
+	// AuthLegacyClientSecretMaxBytes.
+	AuthLegacyDigestMaxBytes       = 1024
+	AuthLegacyPBKDF2MaxIterations  = 2_000_000
+	AuthLegacyScryptMaxBytes       = 64 << 20
+	AuthLegacyCheckTimeoutMs       = 5000
+	AuthLegacyClientSecretMaxBytes = 512
+	// AuthLegacySignInMaxDays bounds how far ahead `gregale auth legacy set
+	// --until` may put the cutoff for checking passwords with the old provider.
+	AuthLegacySignInMaxDays = 365
+	// AuthLegacyResetBatch is how many reset links one `gregale auth legacy
+	// send-resets` request to the Auth app emails, AuthLegacyResetWorkers how
+	// many at once.
+	AuthLegacyResetBatch   = 50
+	AuthLegacyResetWorkers = 4
+	// AuthLegacyChecksConcurrent bounds the legacy digests one Auth app
+	// instance verifies at once (PBKDF2 and scrypt share Node's small
+	// threadpool), one per client address; a check waits up to
+	// AuthLegacyCheckWaitMs for a turn and is then refused.
+	// AuthLegacyRetryTimeoutMs bounds the sign-in the front sends GoTrue
+	// again after an upgrade.
+	AuthLegacyChecksConcurrent = 2
+	AuthLegacyCheckWaitMs      = 2000
+	AuthLegacyRetryTimeoutMs   = 10000
+	// AuthLegacyRemoteConcurrent bounds the checks one Auth app instance
+	// sends the old provider at once. After AuthLegacyRemoteFailuresMax
+	// wrong passwords for one user within the sign-in attempt window, no
+	// more are sent for them (the provider would lock its own account);
+	// AuthLegacyRemoteTracked bounds the users those counts are kept for.
+	AuthLegacyRemoteConcurrent  = 8
+	AuthLegacyRemoteFailuresMax = 3
+	AuthLegacyRemoteTracked     = 10000
+	// AuthLegacyProviderDownMs is how long after the old provider failed to
+	// answer every refused password is answered busy, alike for all accounts.
+	AuthLegacyProviderDownMs = 5000
+	// AuthLegacyNoRowsCacheMs is how long an Auth app trusts that it has no
+	// legacy passwords at all; AuthLegacyRedirectMaxBytes bounds the
+	// redirect a reset link names.
+	AuthLegacyNoRowsCacheMs    = 5000
+	AuthLegacyRedirectMaxBytes = 2048
+	// AuthImportIdentitiesMax bounds the social identities one imported
+	// user brings; AuthOrgImportMembersMax bounds the members one imported
+	// organization brings (`gregale auth import-orgs`), the team page's own
+	// limit, which an organization must stay within to be managed.
+	AuthImportIdentitiesMax = 10
+	AuthOrgImportMembersMax = ProductControlTeamMaxMembers
+	// AuthOrgImportRoleMaxChars bounds a member's role name in an imported
+	// organization; AuthRoleNameMaxChars bounds the roles an Auth app defines
+	// (gregale_auth.roles), which an imported role is cut to.
+	AuthOrgImportRoleMaxChars = 64
+	AuthRoleNameMaxChars      = 32
+	// An imported user's authenticator secret is base32 of
+	// AuthImportTOTPSecretMinChars..MaxChars; a social identity's provider
+	// id is at most AuthImportProviderIDMaxChars.
+	AuthImportTOTPSecretMinChars = 16
+	AuthImportTOTPSecretMaxChars = 128
+	AuthImportProviderIDMaxChars = 255
 	// AuthMaxSigningKeys bounds an Auth app's ES256 keys: the signer, a
 	// standby key and previous keys whose tokens have not yet expired.
 	AuthMaxSigningKeys = 4
@@ -21617,4 +21893,55 @@ const (
 	SandboxPersistentOverrunSec = 1800
 	SandboxCaptureUploadSec     = 86_400
 	SandboxResumeRetrySec       = 30
+)
+
+// On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on
+// every plan: the script is at most PostgresSchemaRunMaxBytes, and the task
+// runs PostgresSchemaRunDefaultTimeoutSeconds unless the caller asks for up
+// to PostgresSchemaRunMaxTimeoutSeconds.
+const (
+	PostgresSchemaRunMaxBytes              = 1 << 20
+	PostgresSchemaRunDefaultTimeoutSeconds = 600
+	PostgresSchemaRunMaxTimeoutSeconds     = 1800
+)
+
+// Sandbox MCP tool limits are constants so the tools compare them with
+// any integer type.
+const (
+	// The management MCP's sandbox tools (ADR-20261128213000): a wait for a
+	// session waits at most SandboxMCPWaitMaxSec; a foreground command runs
+	// at most SandboxMCPForegroundMaxSec, a background one
+	// SandboxMCPBackgroundMaxSec; a command answers at most
+	// SandboxMCPOutputMaxBytes of output, a background command's read
+	// SandboxMCPStreamMaxBytes; a file read returns at most
+	// SandboxMCPReadMaxBytes and a write takes SandboxMCPWriteMaxBytes; a
+	// listing holds SandboxMCPListEntriesMax entries; a code cell is at most
+	// SandboxMCPCodeMaxBytes and answers values of
+	// SandboxMCPCodeValueMaxBytes; a command is at most
+	// SandboxMCPCommandArgsMax arguments of SandboxMCPCommandArgMaxBytes, or
+	// SandboxMCPShellMaxBytes of shell.
+	SandboxMCPWaitMaxSec         = 45
+	SandboxMCPForegroundMaxSec   = 60
+	SandboxMCPBackgroundMaxSec   = 3600
+	SandboxMCPOutputMaxBytes     = 96 << 10
+	SandboxMCPStreamMaxBytes     = 48 << 10
+	SandboxMCPReadMaxBytes       = 64 << 10
+	SandboxMCPWriteMaxBytes      = 256 << 10
+	SandboxMCPListEntriesMax     = 500
+	SandboxMCPCodeMaxBytes       = 64 << 10
+	SandboxMCPCodeValueMaxBytes  = 16 << 10
+	SandboxMCPCommandArgsMax     = 64
+	SandboxMCPCommandArgMaxBytes = 4096
+	SandboxMCPShellMaxBytes      = 16 << 10
+	// The MCP desktop tools (ADR-20261124075005 amendment 3) run each
+	// gregale-desktop command within SandboxDesktopMCPRunTimeoutSec, take a
+	// JPEG quality from SandboxDesktopMCPQualityMin to
+	// SandboxDesktopMCPQualityMax, answer a screenshot of at most
+	// SandboxDesktopMCPScreenshotMaxBytes as base64 and list at most
+	// SandboxDesktopMCPWindowsMax windows.
+	SandboxDesktopMCPRunTimeoutSec      = 50
+	SandboxDesktopMCPQualityMin         = 30
+	SandboxDesktopMCPQualityMax         = 95
+	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
+	SandboxDesktopMCPWindowsMax         = 100
 )

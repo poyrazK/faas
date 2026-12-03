@@ -20,3 +20,11 @@ CREATE TABLE public.gregale_realtime_outbox (
 CREATE INDEX gregale_realtime_outbox_pending
  ON public.gregale_realtime_outbox(next_attempt_at,created_at,event_id)
  WHERE published_at IS NULL AND blocked_code IS NULL;
+CREATE INDEX gregale_realtime_outbox_pending_age
+ ON public.gregale_realtime_outbox(created_at,event_id) WHERE published_at IS NULL AND blocked_code IS NULL;
+CREATE INDEX gregale_realtime_outbox_blocked_age
+ ON public.gregale_realtime_outbox(created_at,event_id) WHERE published_at IS NULL AND blocked_code IS NOT NULL;
+CREATE INDEX gregale_realtime_outbox_inspector
+ ON public.gregale_realtime_outbox((blocked_code IS NULL),created_at,event_id) WHERE published_at IS NULL;
+CREATE INDEX gregale_realtime_outbox_retention
+ ON public.gregale_realtime_outbox(published_at,event_id) WHERE published_at IS NOT NULL;

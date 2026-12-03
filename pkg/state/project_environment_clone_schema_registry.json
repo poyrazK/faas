@@ -848,8 +848,10 @@
       "attempts",
       "channel_id",
       "last_error",
+      "leased_until",
       "next_attempt_at",
       "observed",
+      "recovery_due_at",
       "resolved_at",
       "rule_id"
     ],
@@ -863,12 +865,14 @@
       "attempts",
       "channel_id",
       "last_error",
+      "leased_until",
       "next_attempt_at",
       "observation_transition",
       "pagerduty_region",
       "pagerduty_target_sealed",
       "queued_at",
       "reason",
+      "recovery_due_at",
       "rule_id",
       "rule_metric",
       "rule_name"
@@ -882,8 +886,11 @@
       "channel_only",
       "delivery_id",
       "id",
+      "leased_until",
       "next_attempt_at",
+      "ordinary_due_at",
       "started",
+      "superseded",
       "webhook_url"
     ],
     "kind": "operational"
@@ -907,7 +914,9 @@
       "readiness_event_id",
       "readiness_failover_reason",
       "rule_id",
-      "status"
+      "status",
+      "webhook_recovered",
+      "webhook_url"
     ],
     "kind": "operational"
   },
@@ -916,12 +925,16 @@
     "columns": [
       "account_id",
       "app_id",
+      "delivered_pagerduty_channel_ids",
       "id",
+      "legacy_pagerduty_channel_ids",
       "opened_at",
       "resolved_at",
       "rule_id",
       "rule_metric",
-      "rule_name"
+      "rule_name",
+      "unsettled_pagerduty_fires",
+      "webhook_fire_receipts"
     ],
     "kind": "operational"
   },
@@ -937,7 +950,10 @@
     "table": "alert_observation_checks",
     "columns": [
       "evaluated_at",
+      "interval_seconds",
       "rule_id",
+      "schedule_anchor",
+      "scheduled_at",
       "skip_reason"
     ],
     "kind": "operational"
@@ -1000,6 +1016,8 @@
     "columns": [
       "account_id",
       "action",
+      "anomaly_checked_at",
+      "anomaly_episode_channels",
       "app_id",
       "comparison",
       "cooldown_minutes",
@@ -1012,6 +1030,7 @@
       "enabled",
       "environment_id",
       "environment_scope",
+      "environment_scope_id",
       "event_subscription_id",
       "failure_source",
       "id",
@@ -1027,6 +1046,10 @@
       "name",
       "notify_resolved",
       "observation_enabled",
+      "observation_ended_at",
+      "observation_interval_seconds",
+      "observation_schedule_at",
+      "observation_started_at",
       "observe_only",
       "observed_incidents",
       "org_id",
@@ -1053,14 +1076,23 @@
   {
     "table": "alert_webhook_stand_downs",
     "columns": [
+      "account_id",
       "app_id",
       "attempts",
       "comparison",
+      "environment_id",
       "environment_scope",
+      "episode_opened_at",
       "id",
+      "leased_until",
       "metric",
       "next_attempt_at",
+      "observed",
+      "pending_fire_delivery_ids",
       "queued_at",
+      "reason",
+      "recipient_accepted",
+      "recovery_due_at",
       "rule_id",
       "rule_name",
       "threshold",
@@ -3137,6 +3169,7 @@
       "app_id",
       "created_at",
       "created_by_account_id",
+      "data_change_filter",
       "delivery_format",
       "enabled",
       "event_filter",
@@ -4550,6 +4583,48 @@
     "kind": "operational"
   },
   {
+    "table": "commit_changes_activated_captures",
+    "columns": [
+      "capture_id",
+      "source_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_changes_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "payload_bytes_limit",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_changes_receipt_usage",
+    "columns": [
+      "account_id",
+      "payload_bytes",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_receipt_account_usage",
+    "columns": [
+      "account_id",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_receipt_usage",
     "columns": [
       "initialized",
@@ -4572,6 +4647,7 @@
       "accepted_at",
       "account_id",
       "completed_at",
+      "counts_toward_commit_limit",
       "event_id",
       "event_type",
       "id",
@@ -4608,7 +4684,12 @@
       "allow_tenant_selection",
       "app_id",
       "blocked_events",
+      "changes_capture_id",
       "changes_feeds",
+      "changes_manifest_managed",
+      "changes_manifest_paused",
+      "changes_operator_paused",
+      "changes_pending_install",
       "cleanup_eligible_events",
       "cleanup_observed_at",
       "contract_version",
@@ -5556,6 +5637,26 @@
       "requests",
       "window_end",
       "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_embedding_reports",
+    "columns": [
+      "app_id",
+      "reported_at",
+      "report"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_keys",
+    "columns": [
+      "app_id",
+      "sealed_key",
+      "subject",
+      "read_only",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -6515,6 +6616,9 @@
       "cancel_reason",
       "cancelled_at",
       "cancelled_by_principal",
+      "commit_changes_attempt_at",
+      "commit_changes_intent",
+      "commit_changes_reconciled_at",
       "commit_sha",
       "created_at",
       "deleted_at",
@@ -13748,6 +13852,7 @@
       "last_error_at",
       "name",
       "pagerduty_region",
+      "pagerduty_route_generation",
       "target_hint",
       "target_sealed",
       "updated_at"
@@ -14090,12 +14195,20 @@
   },
   {
     "table": "object_lifecycle_multipart_releases",
-    "columns": ["released_part_bytes", "upload_id"],
+    "columns": [
+      "released_part_bytes",
+      "upload_id"
+    ],
     "kind": "operational"
   },
   {
     "table": "object_lifecycle_protection_deferrals",
-    "columns": ["deletion_id", "observed_at", "reason", "retain_until"],
+    "columns": [
+      "deletion_id",
+      "observed_at",
+      "reason",
+      "retain_until"
+    ],
     "kind": "operational"
   },
   {
@@ -14973,6 +15086,21 @@
       "source_id",
       "source_type",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "org_resource_moves",
+    "columns": [
+      "actor_account_id",
+      "app_ids",
+      "created_at",
+      "database_ids",
+      "from_org_id",
+      "id",
+      "kind",
+      "subject_id",
+      "to_org_id"
     ],
     "kind": "operational"
   },
@@ -19117,6 +19245,7 @@
       "created_at",
       "port",
       "sandbox_id",
+      "tcp_public_port",
       "visibility"
     ],
     "kind": "operational"
@@ -19172,6 +19301,7 @@
       "close_requested_at",
       "closed_at",
       "created_at",
+      "desktop_resolution",
       "durability",
       "egress_allow",
       "egress_deny",
@@ -19200,6 +19330,7 @@
       "placed_node_id",
       "preset",
       "ram_mb",
+      "record",
       "resume_not_before",
       "resume_requested_at",
       "resumed_cold",
@@ -19276,6 +19407,7 @@
     "columns": [
       "account_id",
       "browser_profile_bytes",
+      "browser_recording_bytes",
       "capture_bytes",
       "created_at",
       "hour",
@@ -20995,6 +21127,65 @@
       "updated_at"
     ],
     "kind": "platform_configuration"
+  },
+  {
+    "table": "secret_groups",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "id",
+      "name",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_values",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "created_at",
+      "group_id",
+      "key",
+      "kid",
+      "secret_version",
+      "updated_at",
+      "value_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "created_by",
+      "environment_slug",
+      "group_id",
+      "id",
+      "project_id",
+      "scope",
+      "target_kind"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_value_versions",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "group_id",
+      "id",
+      "key",
+      "kid",
+      "replaced_at",
+      "replaced_by",
+      "secret_version",
+      "value_hash"
+    ],
+    "kind": "operational"
   },
   {
     "table": "secret_grants",
@@ -24162,7 +24353,9 @@
       "account_id",
       "app_id",
       "cache_app_id",
-      "created_at"
+      "created_at",
+      "env_key",
+      "source"
     ],
     "kind": "operational"
   },
@@ -24458,6 +24651,44 @@
       "profile_id",
       "reserved_bytes",
       "sandbox_id",
+      "state",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recordings",
+    "columns": [
+      "account_id",
+      "bytes",
+      "delete_requested_at",
+      "duration_ms",
+      "ended_at",
+      "expires_at",
+      "frames",
+      "id",
+      "max_bytes",
+      "retention_days",
+      "sandbox_id",
+      "started_at",
+      "state",
+      "truncated"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recording_segments",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "end_ms",
+      "frames",
+      "n",
+      "recording_id",
+      "reserved_bytes",
+      "sha256",
+      "start_ms",
       "state",
       "storage_key"
     ],

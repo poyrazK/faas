@@ -73,7 +73,7 @@ class AlertRuleResponse:
     observed_incidents: list[AlertObservedIncident] | Unset = UNSET
     """Latest observation-only incidents, most recent first. Included in the individual rule response."""
     observation_coverage: AlertObservationCoverage | Unset = UNSET
-    """Recorded live Observe only checks during the 24 hours before this response."""
+    """Live Observe only coverage for the current observation session over the preceding 24 hours."""
     mcp_readiness_scope: str | Unset = UNSET
     """Immutable readiness environment selector. Omitted or empty means every environment; default selects only
     default. Valid only for mcp_readiness_unhealthy."""

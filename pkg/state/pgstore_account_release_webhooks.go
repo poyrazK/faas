@@ -50,7 +50,7 @@ func (s *PgStore) CreateAccountReleaseWebhookIfUnderQuota(ctx context.Context, i
 		values (null, $1, 'account', $2, $3, $4::text[], $5, $6, $7)
 		returning id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
 		          event_filter, retry_policy, delivery_format, enabled,
-		          created_at, updated_at
+		          created_at, updated_at, data_change_filter
 	`, in.AccountID, in.TargetURL, in.SecretSealed, in.EventFilter,
 		string(in.RetryPolicy), string(in.DeliveryFormat), in.Enabled)
 	hook, err := scanAppWebhook(row)

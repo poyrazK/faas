@@ -1395,6 +1395,9 @@ type runDeps struct {
 	// sandboxTokens verifies sandbox session tokens with apid's public keys
 	// (ADR-20261027090013); nil keeps the sandbox data plane off.
 	sandboxTokens *sandboxtoken.Verifier
+	// sandboxResumes asks apid to resume a data-plane call's paused session
+	// (ADR-20261122132055 §1); nil keeps such calls failing.
+	sandboxResumes sandboxResumeClient
 	// sandboxPreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN (ADR-20261027090013
 	// §11); "" keeps sandbox previews off.
 	sandboxPreviewDomain string
@@ -1726,6 +1729,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// key, fetched over the same channel; the gateway can mint none.
 	deps.sandboxTokens = sandboxtoken.NewVerifier()
 	go apidgrpc.RefreshSandboxKeys(ctx, credentialAuth, deps.sandboxTokens, log)
+	deps.sandboxResumes = credentialAuth
 	if deps.sandboxPreviewDomain, err = api.NormalizeSandboxPreviewDomain(osGetenv("FAAS_SANDBOX_PREVIEW_DOMAIN")); err != nil {
 		return fmt.Errorf("gatewayd-internal: %w", err)
 	}
@@ -4915,7 +4919,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					if strings.TrimSpace(cfg.ServiceTCPListen) == "" || deps.pgStore == nil {
 						return errors.New("gatewayd: service_tcp_dns requires service_tcp_listen and the state store")
 					}
-					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, log))
+					var booting bootingServiceAddressCallerLookup
+					if deps.nodeCache != nil && cfg.NodeName != "" {
+						booting = newBootingServiceAddressCallerLookup(deps.pgStore, deps.nodeCache.cache, newLocalNodeID(deps.pgStore, cfg.NodeName))
+					}
+					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, booting, log))
 					log.Info("gatewayd: service DNS answers private service addresses", "service_address_cidr", api.ServiceAddressCIDR().String())
 				}
 				// ADR-1027: app guests reach managed databases through the

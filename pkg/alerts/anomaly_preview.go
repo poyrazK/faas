@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -20,6 +21,7 @@ const (
 // AnomalyPreviewComparison describes the selected rule and its optional comparator.
 type AnomalyPreviewComparison struct {
 	EnvironmentScope     string
+	EnvironmentCreatedAt time.Time
 	Metric               string
 	Comparison           string
 	Threshold            float64
@@ -67,22 +69,25 @@ func PreviewAnomaly(ctx context.Context, fetcher appmetrics.PromQL, appID, windo
 			return api.AlertAnomalyPreviewResponse{}, err
 		}
 	}
+	samples.excludePreEnvironmentHistory(appmetrics.AnomalyScopeReadyAt(config.EnvironmentCreatedAt, window))
 	if config.ZeroBaselineFallback {
 		if err := samples.fetchCurrentFailures(ctx, fetcher, appID, config.EnvironmentScope, window, step); err != nil {
 			return api.AlertAnomalyPreviewResponse{}, err
 		}
 	}
-	return buildAnomalyPreview(samples, config, step, nil), nil
+	return buildAnomalyPreview(samples, config, step, nil, time.Time{}), nil
 }
 
-// ReplayAnomalyIncidents replays two hours of minute checks. It
-// reads only those minutes and the same minutes on the baseline days.
+// ReplayAnomalyIncidents replays two hours of minute checks. The preceding
+// cooldown and recovery checks establish whether an incident carries in.
 func ReplayAnomalyIncidents(ctx context.Context, fetcher appmetrics.PromQL, appID, window string, config AnomalyPreviewComparison, start time.Time, cooldownMinutes int) (api.AlertAnomalyPreviewResponse, error) {
 	const step = api.AnomalyIncidentReplayStep
+	lookback := cooldownMinutes + api.AnomalyReplayRecoveryChecks
+	firstCheck := start.Add(-time.Duration(lookback) * step)
 	var samples anomalyPreviewSamples
 	for day := range samples.daily {
-		first := start.Add(-time.Duration(day) * anomalyPreviewDay)
-		counts, err := appmetrics.FetchAnomalySamples(ctx, fetcher, appID, config.EnvironmentScope, window, config.metric(), first, step, api.AnomalyIncidentReplayChecks)
+		first := firstCheck.Add(-time.Duration(day) * anomalyPreviewDay)
+		counts, err := appmetrics.FetchAnomalySamples(ctx, fetcher, appID, config.EnvironmentScope, window, config.metric(), first, step, api.AnomalyIncidentReplayChecks+lookback)
 		if err != nil {
 			return api.AlertAnomalyPreviewResponse{}, err
 		}
@@ -93,13 +98,14 @@ func ReplayAnomalyIncidents(ctx context.Context, fetcher appmetrics.PromQL, appI
 			return api.AlertAnomalyPreviewResponse{}, err
 		}
 	}
+	samples.excludePreEnvironmentHistory(appmetrics.AnomalyScopeReadyAt(config.EnvironmentCreatedAt, window))
 	if config.ZeroBaselineFallback {
 		if err := samples.fetchCurrentFailures(ctx, fetcher, appID, config.EnvironmentScope, window, step); err != nil {
 			return api.AlertAnomalyPreviewResponse{}, err
 		}
 	}
 	replay := &api.AlertAnomalyIncidentReplay{CooldownMinutes: cooldownMinutes}
-	return buildAnomalyPreview(samples, config, step, replay), nil
+	return buildAnomalyPreview(samples, config, step, replay, start), nil
 }
 
 func (s *anomalyPreviewSamples) fetchCurrentFailures(ctx context.Context, fetcher appmetrics.PromQL, appID, scope, window string, step time.Duration) error {
@@ -126,6 +132,26 @@ func (s *anomalyPreviewSamples) fetchWeekdayHistory(ctx context.Context, fetcher
 	return nil
 }
 
+func excludeAnomalySamplesBefore(samples []appmetrics.AnomalyPreviewSample, readyAt time.Time) {
+	for i := range samples {
+		if samples[i].At.Before(readyAt) {
+			samples[i].Covered = false
+		}
+	}
+}
+
+func (s *anomalyPreviewSamples) excludePreEnvironmentHistory(readyAt time.Time) {
+	if readyAt.IsZero() {
+		return
+	}
+	for _, day := range s.daily {
+		excludeAnomalySamplesBefore(day, readyAt)
+	}
+	for _, week := range s.weekday {
+		excludeAnomalySamplesBefore(week, readyAt)
+	}
+}
+
 func anomalyBaselineAt(history [][]appmetrics.AnomalyPreviewSample, i int, minimumRequests int64) anomalyBaseline {
 	values := make([]float64, 0, len(history))
 	for _, day := range history {
@@ -137,7 +163,7 @@ func anomalyBaselineAt(history [][]appmetrics.AnomalyPreviewSample, i int, minim
 	return anomalyBaseline{value: median(values), days: len(values)}
 }
 
-func buildAnomalyPreview(samples anomalyPreviewSamples, config AnomalyPreviewComparison, step time.Duration, replay *api.AlertAnomalyIncidentReplay) api.AlertAnomalyPreviewResponse {
+func buildAnomalyPreview(samples anomalyPreviewSamples, config AnomalyPreviewComparison, step time.Duration, replay *api.AlertAnomalyIncidentReplay, replayStart time.Time) api.AlertAnomalyPreviewResponse {
 	currentSamples := samples.daily[0]
 	metric := config.metric()
 	requiresEligibleRequests := metric != "request_count"
@@ -182,15 +208,14 @@ func buildAnomalyPreview(samples anomalyPreviewSamples, config AnomalyPreviewCom
 			Breaches:  []api.AlertAnomalyPreviewBreach{},
 		}
 	}
+	var candidateSkipped []api.AlertAnomalyPreviewSkippedWindow
 	for i, current := range currentSamples {
 		if !current.Covered {
 			skipped := api.AlertAnomalyPreviewSkippedWindow{
 				EvaluatedAt: current.At, Reason: api.AlertAnomalyTelemetryMissing,
 			}
 			preview.SkippedWindows = append(preview.SkippedWindows, skipped)
-			if weekday != nil {
-				weekday.SkippedWindows = append(weekday.SkippedWindows, skipped)
-			}
+			candidateSkipped = append(candidateSkipped, skipped)
 			continue
 		}
 		var eligibleRequests *int64
@@ -198,10 +223,12 @@ func buildAnomalyPreview(samples anomalyPreviewSamples, config AnomalyPreviewCom
 			requests := current.Requests
 			eligibleRequests = &requests
 			if requests < api.AnomalyAlertMinRequests {
-				preview.SkippedWindows = append(preview.SkippedWindows, api.AlertAnomalyPreviewSkippedWindow{
+				skipped := api.AlertAnomalyPreviewSkippedWindow{
 					EvaluatedAt: current.At, Reason: api.AlertAnomalyInsufficientTraffic,
 					EligibleRequests: eligibleRequests, RequiredRequests: api.AnomalyAlertMinRequests,
-				})
+				}
+				preview.SkippedWindows = append(preview.SkippedWindows, skipped)
+				candidateSkipped = append(candidateSkipped, skipped)
 				continue
 			}
 		}
@@ -212,7 +239,9 @@ func buildAnomalyPreview(samples anomalyPreviewSamples, config AnomalyPreviewCom
 				EvaluatedAt: current.At, Reason: decision.evidence.Reason, EligibleRequests: eligibleRequests,
 			})
 		} else {
-			preview.Evaluated++
+			if !current.At.Before(replayStart) {
+				preview.Evaluated++
+			}
 			preview.Breaches = appendPreviewBreach(preview.Breaches, current.At, decision, eligibleRequests)
 		}
 		if preview.Candidate == nil {
@@ -228,67 +257,89 @@ func buildAnomalyPreview(samples anomalyPreviewSamples, config AnomalyPreviewCom
 			}
 		}
 		candidateDecision := evaluateAnomaly(current.Value, candidateBaseline, requiredDays, metric, config.Comparison, preview.Candidate.Threshold)
-		if candidateDecision.skip != "" {
-			if weekday != nil {
-				weekday.SkippedWindows = append(weekday.SkippedWindows, api.AlertAnomalyPreviewSkippedWindow{
-					EvaluatedAt: current.At, Reason: candidateDecision.evidence.Reason,
+		if fallback != nil && candidateDecision.evidence.Reason == api.AlertAnomalyZeroBaseline {
+			if current.Value >= fallback.MinimumErrorRatePct && samples.failures[i] >= fallback.MinimumFailedRequests {
+				preview.Candidate.Breaches = append(preview.Candidate.Breaches, api.AlertAnomalyPreviewBreach{
+					EvaluatedAt:          current.At,
+					Observed:             current.Value,
+					Baseline:             candidateBaseline.value,
+					TriggerValue:         fallback.MinimumErrorRatePct,
+					EligibleRequests:     eligibleRequests,
+					FailedRequests:       &samples.failures[i],
+					ZeroBaselineFallback: true,
 				})
 			}
 			continue
 		}
-		if weekday != nil {
-			weekday.Evaluated++
-		}
-		if fallback != nil && candidateDecision.evidence.Reason == api.AlertAnomalyZeroBaseline &&
-			current.Value >= fallback.MinimumErrorRatePct && samples.failures[i] >= fallback.MinimumFailedRequests {
-			preview.Candidate.Breaches = append(preview.Candidate.Breaches, api.AlertAnomalyPreviewBreach{
-				EvaluatedAt:          current.At,
-				Observed:             current.Value,
-				Baseline:             candidateBaseline.value,
-				TriggerValue:         fallback.MinimumErrorRatePct,
-				EligibleRequests:     eligibleRequests,
-				FailedRequests:       &samples.failures[i],
-				ZeroBaselineFallback: true,
+		if candidateDecision.skip != "" {
+			candidateSkipped = append(candidateSkipped, api.AlertAnomalyPreviewSkippedWindow{
+				EvaluatedAt: current.At, Reason: candidateDecision.evidence.Reason,
 			})
 			continue
 		}
+		if weekday != nil && !current.At.Before(replayStart) {
+			weekday.Evaluated++
+		}
 		preview.Candidate.Breaches = appendPreviewBreach(preview.Candidate.Breaches, current.At, candidateDecision, eligibleRequests)
 	}
-	preview.Skipped = len(preview.SkippedWindows)
-	if replay != nil {
-		populateReplayIncidents(&preview, currentSamples, config.ConfirmRecovery)
+	if weekday != nil && len(candidateSkipped) != 0 {
+		weekday.SkippedWindows = candidateSkipped
 	}
+	if replay != nil {
+		populateReplayIncidents(&preview, currentSamples, candidateSkipped, replayStart, config.ConfirmRecovery)
+		clipAnomalyPreview(&preview, replayStart)
+	}
+	preview.Skipped = len(preview.SkippedWindows)
 	return preview
 }
 
-func populateReplayIncidents(preview *api.AlertAnomalyPreviewResponse, samples []appmetrics.AnomalyPreviewSample, confirmRecovery bool) {
+func clipAnomalyPreview(preview *api.AlertAnomalyPreviewResponse, start time.Time) {
+	beforeStart := func(b api.AlertAnomalyPreviewBreach) bool { return b.EvaluatedAt.Before(start) }
+	skippedBeforeStart := func(w api.AlertAnomalyPreviewSkippedWindow) bool { return w.EvaluatedAt.Before(start) }
+	preview.FirstCheckAt = start
+	preview.Breaches = slices.DeleteFunc(preview.Breaches, beforeStart)
+	preview.SkippedWindows = slices.DeleteFunc(preview.SkippedWindows, skippedBeforeStart)
+	if candidate := preview.Candidate; candidate != nil {
+		candidate.Breaches = slices.DeleteFunc(candidate.Breaches, beforeStart)
+		if weekday := candidate.WeekdayBaseline; weekday != nil {
+			weekday.SkippedWindows = slices.DeleteFunc(weekday.SkippedWindows, skippedBeforeStart)
+			weekday.FallbackAt = slices.DeleteFunc(weekday.FallbackAt, func(at time.Time) bool { return at.Before(start) })
+		}
+	}
+}
+
+func populateReplayIncidents(preview *api.AlertAnomalyPreviewResponse, samples []appmetrics.AnomalyPreviewSample, candidateSkipped []api.AlertAnomalyPreviewSkippedWindow, start time.Time, confirmRecovery bool) {
 	replay := preview.IncidentReplay
 	cooldown := replay.CooldownMinutes
-	replay.Incidents = replayAnomalyIncidents(samples, preview.Breaches, preview.SkippedWindows, cooldown, 1)
+	replay.Incidents = replayAnomalyIncidents(samples, start, preview.Breaches, preview.SkippedWindows, cooldown, 1)
 	if confirmRecovery {
 		replay.RecoveryConfirmation = &api.AlertAnomalyRecoveryComparison{
 			RequiredHealthyChecks: api.AnomalyReplayRecoveryChecks,
-			Incidents:             replayAnomalyIncidents(samples, preview.Breaches, preview.SkippedWindows, cooldown, api.AnomalyReplayRecoveryChecks),
+			Incidents:             replayAnomalyIncidents(samples, start, preview.Breaches, preview.SkippedWindows, cooldown, api.AnomalyReplayRecoveryChecks),
 		}
 	}
 	if candidate := preview.Candidate; candidate != nil {
-		skipped := preview.SkippedWindows
-		if candidate.WeekdayBaseline != nil {
-			skipped = candidate.WeekdayBaseline.SkippedWindows
-		}
-		replay.CandidateIncidents = replayAnomalyIncidents(samples, candidate.Breaches, skipped, cooldown, 1)
+		replay.CandidateIncidents = replayAnomalyIncidents(samples, start, candidate.Breaches, candidateSkipped, cooldown, 1)
 		if confirmation := replay.RecoveryConfirmation; confirmation != nil {
-			confirmation.CandidateIncidents = replayAnomalyIncidents(samples, candidate.Breaches, skipped, cooldown, confirmation.RequiredHealthyChecks)
+			confirmation.CandidateIncidents = replayAnomalyIncidents(samples, start, candidate.Breaches, candidateSkipped, cooldown, confirmation.RequiredHealthyChecks)
 		}
 	}
 }
 
 // Breaches and skips are ordered subsets of the same minute checkpoints.
-func replayAnomalyIncidents(samples []appmetrics.AnomalyPreviewSample, breaches []api.AlertAnomalyPreviewBreach, skipped []api.AlertAnomalyPreviewSkippedWindow, cooldownMinutes, requiredHealthyChecks int) []api.AlertObservedIncident {
+func replayAnomalyIncidents(samples []appmetrics.AnomalyPreviewSample, start time.Time, breaches []api.AlertAnomalyPreviewBreach, skipped []api.AlertAnomalyPreviewSkippedWindow, cooldownMinutes, requiredHealthyChecks int) []api.AlertObservedIncident {
 	incidents := []api.AlertObservedIncident{}
 	healthyChecks := 0
 	for _, sample := range samples {
 		at := sample.At
+		if at.Equal(start) && len(incidents) > 0 {
+			if incidents[0].EndedAt == nil {
+				incidents = incidents[:1]
+				incidents[0].EligibleNotifications = 0
+			} else {
+				incidents = incidents[:0]
+			}
+		}
 		switch {
 		case len(skipped) > 0 && skipped[0].EvaluatedAt.Equal(at):
 			skipped = skipped[1:]

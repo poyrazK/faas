@@ -21,6 +21,14 @@ func (a *acceptor) acceptChange(ctx context.Context, e commitwork.Event) (commit
 	if e.Routing != nil {
 		return commitwork.Receipt{}, &commitwork.PermanentError{Code: "invalid_routing"}
 	}
+	// A committed receipt must remain checkpointable after the current plan,
+	// release or ordering policy changes. The state store compares identity.
+	if _, err := a.store.CommitReceiptByEvent(ctx, a.source.AccountID, a.source.ID, e.ID); err == nil {
+		r, err := a.store.AcceptCommitChange(ctx, a.source.AccountID, a.source.ID, e.ID, e.Type, e.Data, state.Invocation{}, nil)
+		return convert(r, err)
+	} else if !errors.Is(err, state.ErrNotFound) {
+		return commitwork.Receipt{}, err
+	}
 	app, err := a.store.AppByID(ctx, a.source.AppID)
 	if errors.Is(err, state.ErrNotFound) {
 		return commitwork.Receipt{}, &commitwork.PermanentError{Code: "destination_unqualified"}

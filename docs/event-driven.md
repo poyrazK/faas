@@ -600,12 +600,25 @@ later steps would read it.
 
 ### Loops between functions
 
-Gregale does not detect loops between your functions. A function that
-`send()`s to itself, or that handles an event and publishes the same event
-again, runs until a plan limit stops it (the async backlog or the target's
-request rate), and every run is billed. Give such chains
-an end condition, for example a hop counter in the payload that the handler
-checks before sending again.
+Every async delivery carries `X-Gregale-Async-Hop`: how many async enqueues
+led to it. Work enqueued from outside a delivery (the CLI, a cron, a public
+async route) is hop 1. When a handler sends to a queue, publishes an event,
+calls `invoke/async` or `send()`s to a function, the new work is one hop past
+the delivery it is handling. A delivery past hop 16 is not run. It moves
+to the dead-letter queue with an error that starts `async_loop_detected`, so a
+function that `send()`s to itself, or that publishes the event it handles,
+stops after 16 turns instead of running and billing until a plan limit stops
+it.
+
+- The Node and Python SDKs forward the hop for you on the calls a handler
+  makes. Without the SDK, forward the header yourself:
+  `X-Gregale-Async-Hop: <the value your handler received>`. A call that does
+  not forward it starts again at hop 1, so the guard cannot see the loop.
+- Gregale drops the header from public requests, so a caller cannot set it.
+- Replaying an `async_loop_detected` message keeps its hop and dead-letters it
+  again. Fix the loop, then send the work afresh.
+- Workflows are not counted: a workflow's step invocations start at hop 1 and
+  workflows have their own step limits.
 
 ### Message expiry
 
@@ -843,8 +856,8 @@ side effects must be idempotent. Use a stable `Idempotency-Key` (or the CLI's
 `--idempotency-key`) when retrying creation after an uncertain response; that
 prevents duplicate task rows during the API's 24-hour replay window.
 
-Paid plans support delayed tasks. The per-app pending limits are Hobby 5, Pro
-50, and Scale 1,000,000. A purpose-built API key can use
+Paid plans support delayed tasks. The per-app pending limits are Hobby 100, Pro
+1,000, and Scale 1,000,000. A purpose-built API key can use
 `delayed_tasks:write` to create/cancel and `delayed_tasks:read` to list/get;
 existing `deploy:write` and `apps:read` keys remain compatible.
 

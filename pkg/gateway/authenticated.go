@@ -80,6 +80,11 @@ type Authenticated struct {
 	// the stable attribution dimension.
 	ConsumerKeyID string
 
+	// ProductionConsumer marks a preview request verified with its
+	// production app's consumer key rather than one minted on the preview
+	// itself (a developer or scenario-test environment's own consumers).
+	ProductionConsumer bool
+
 	// PlatformTenantID is the account-level customer resolved from a verified
 	// consumer key or an authoritative tenant-surface route, never a client header.
 	PlatformTenantID string

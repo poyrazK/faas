@@ -128,7 +128,7 @@ type webhookWorkflowEnvelope struct {
 
 func prepareWebhookWorkflow(endpoint InboundWebhookEndpoint, binding WebhookWorkflowBinding, spec *api.WorkflowSpec, reason, eventID, eventType string, body json.RawMessage, now time.Time) (WebhookWorkflowReceipt, webhookWorkflowEnvelope, []PublishedEventRecipient, error) {
 	if strings.TrimSpace(eventID) == "" || len(eventID) > api.WorkflowWebhookEventMaxBytes || !api.ValidInboundWebhookEventType(eventType) ||
-		(endpoint.Provider == InboundWebhookProviderGeneric && !api.ValidInboundWebhookEventID(eventID)) {
+		(endpoint.Provider.strictEventID() && !api.ValidInboundWebhookEventID(eventID)) {
 		return WebhookWorkflowReceipt{}, webhookWorkflowEnvelope{}, nil, ErrStoredWorkflowInvalid
 	}
 	envelope := webhookWorkflowEnvelope{SpecVersion: "1.0", ID: eventID, Source: webhookWorkflowSource(endpoint.Provider, endpoint.ID), Type: eventType, Data: body, AccountID: canonicalMemUUID(endpoint.AccountID), Time: now.UTC(), DataContentType: "application/json"}
@@ -177,7 +177,7 @@ func webhookWorkflowBodyHash(body json.RawMessage) ([]byte, error) {
 }
 func webhookWorkflowBodyHashForEvent(provider InboundWebhookProvider, eventType string, body json.RawMessage) ([]byte, error) {
 	bodyHash, err := webhookWorkflowBodyHash(body)
-	if err != nil || provider != InboundWebhookProviderGeneric {
+	if err != nil || !provider.typeOutsideBody() {
 		return bodyHash, err
 	}
 	hash := sha256.New()

@@ -1,7 +1,7 @@
-# Managed Redis
+# Redis-compatible caches (Valkey)
 
-> Preview. Managed Redis is available on Hobby, Pro and Scale once it is
-> enabled for your account.
+> Preview. Redis-compatible caches are available on Hobby, Pro and Scale
+> once they are enabled for your account.
 
 Gregale runs Redis-compatible caches on [Valkey](https://valkey.io), the
 open-source fork of Redis. Every Redis client library and `redis-cli` work
@@ -34,9 +34,59 @@ gregale redis create sessions --memory 128
 | Pro | 3 |
 | Scale | 10 |
 
-A cache counts as an app towards your plan's app limit.
+Caches have their own limit and do not use any of your plan's app slots.
 
-## Connect an app
+A running cache is billed like an app: its VM's memory plus 8 MB for every
+second it runs, counted against your plan's included GB-h. A parked cache
+costs nothing but snapshot storage. `gregale redis create` and `gregale redis
+get` print the VM size and how many GB-h a month the cache uses if it never
+parks (a 128 MB cache: a 208 MB VM, about 154 GB-h). `gregale billing costs`
+lists each cache on its own line, marked `(Redis cache)`, with a subtotal.
+
+## Declare it in gregale.yaml
+
+The easiest way to give an app a cache is to declare it next to the app's
+code:
+
+```bash
+gregale add redis sessions
+```
+
+This adds the entry to the checkout's `gregale.yaml` (creating the file when
+there is none):
+
+```yaml
+caches:
+  - cache: sessions
+    create: true
+```
+
+`--memory`, `--eviction-policy` and `--idle-timeout` go into `create:`, and
+`--environment-key` sets `env:`.
+
+Every production deploy then creates `sessions` if it does not exist yet and
+sets `REDIS_URL` on the app before the upload, so even a brand-new app starts
+with it. When the app already exists, `gregale add redis` also creates and
+binds the cache right away.
+
+- `cache`: the cache's name. Without `create`, a cache of that name must
+  exist, or the deploy fails.
+- `env`: the variable that gets the URL. Default `REDIS_URL`.
+- `app`: limit the entry to one app when several apps deploy from the same
+  `gregale.yaml`.
+- `create`: create the cache when it is missing, with `memory`,
+  `eviction_policy` and `idle_timeout` as in `gregale redis create`
+  (`create: true` takes the defaults). It applies only when the cache is
+  created: a deploy never resizes a cache. If the cache's settings differ,
+  the deploy prints the `gregale redis resize` that changes them.
+
+Remove an entry and the next deploy unbinds the cache and removes the
+variable it set, if it still holds the cache's address. A deploy removes only
+bindings that `gregale.yaml` made: a cache you bound with `gregale redis bind`
+or through Compose stays bound. Deploys to an environment (`--environment`)
+do not apply `caches:`.
+
+## Connect an app by hand
 
 ```bash
 gregale redis bind sessions --app web
@@ -47,9 +97,8 @@ This sets `REDIS_URL` on `web` (use `--env` for another name) to
 `LD_PRELOAD` or `NODE_OPTIONS` are refused. If `web` already has the variable
 and is not bound to this cache, the bind is refused with
 `409 redis_binding_env_exists`; bind under another name or pass `--replace`. The app picks it up at its next deploy or
-wake. A cache binds only to an app that exists, so for a new app deploy once,
-bind, and deploy again. An app that needs Redis to start fails that first
-deploy's health check; the deploy after binding fixes it.
+wake. A cache binds only to an app that exists; for a new app, declare the
+cache in `gregale.yaml` instead, so its first deploy has the URL.
 
 Binding also lets a project app call the cache. An app in a project reaches
 only its own project's services under the default `project` policy, and a

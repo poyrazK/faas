@@ -32,9 +32,10 @@ const (
 	browserResultElements = 40
 )
 
-// BrowserOpener admits a gregale_browser session; the sandboxes handler's
-// AdmitBrowserSession is one.
-type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int,
+// BrowserOpener admits a gregale_browser session, recorded when record
+// (ADR-20261201081510 §2); the sandboxes handler's AdmitBrowserSession is
+// one.
+type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
 	call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem)
 
 // BrowserSessionStore records gregale_browser actions and settles ended
@@ -79,6 +80,8 @@ type browserArguments struct {
 	WaitFor string   `json:"wait_for"`
 	WaitMS  int64    `json:"wait_ms"`
 	Tab     int      `json:"tab"`
+	// Record records an opened session (ADR-20261201081510 §2).
+	Record bool `json:"record"`
 }
 
 func browserTool() rapTool {
@@ -112,6 +115,8 @@ func browserTool() rapTool {
 				"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}, "description": "scroll's direction"},
 				"screenshot": map[string]any{"type": "boolean",
 					"description": "Also capture the viewport as a JPEG; the result's screenshot_url serves it for a day after the session ends"},
+				"record": map[string]any{"type": "boolean",
+					"description": "open records the session: its frames and a timeline of its actions; close returns recording_url, a replay page"},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -185,7 +190,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
 	if args.Action == "open" {
-		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, call)
+		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, args.Record, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))
@@ -205,6 +210,10 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	if err != nil {
 		return h.problem(caller.Account, "browser session", err)
 	}
+	if th.Desktop {
+		return h.answerTool(ctx, grant, inv, toolBrowser+": session "+strconv.Quote(args.SessionID)+
+			" is a gregale_desktop session, not a browser; use gregale_desktop for it")
+	}
 	if browserSessionEnded(th.State) {
 		return h.answerTool(ctx, grant, inv, toolBrowser+": the session ended; open a new one")
 	}
@@ -212,7 +221,11 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		if _, err := h.BrowserSessions.CloseSandbox(ctx, caller.Account.ID, args.SessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 			return h.problem(caller.Account, "close browser session", err)
 		}
-		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
+		out := map[string]any{"session_id": args.SessionID, "action": "close", "closed": true}
+		if th.Record {
+			out["recording_url"] = "/v1/sandboxes/" + args.SessionID + "/recording/player"
+		}
+		text, _ := json.Marshal(out)
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
 	if limit := api.SandboxBrowserActionsMax[caller.Account.Plan.PlanIndex()]; th.Actions >= limit {
@@ -264,6 +277,9 @@ func (h *Handler) deliverActionEnd(ctx context.Context, end agentstore.SandboxAc
 	}
 	if live {
 		post := h.browserEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
+		if agentstore.IsDesktopAction(end.Kind) {
+			post = h.desktopEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
+		}
 		_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 			callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
@@ -295,7 +311,10 @@ type browserToolResult struct {
 	Tabs          []json.RawMessage `json:"tabs,omitempty"`
 	WaitMet       *bool             `json:"wait_met,omitempty"`
 	PopupsBlocked int               `json:"popups_blocked,omitempty"`
-	ResultURL     string            `json:"result_url,omitempty"`
+	// Downloads are the files the action downloaded into the workspace
+	// (ADR-20261201180101 §2).
+	Downloads []json.RawMessage `json:"downloads,omitempty"`
+	ResultURL string            `json:"result_url,omitempty"`
 	// ScreenshotURL serves the action's screenshot; ScreenshotError says
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
@@ -315,6 +334,7 @@ type browserSnapshot struct {
 	Tabs          []json.RawMessage `json:"tabs"`
 	WaitMet       *bool             `json:"wait_met"`
 	PopupsBlocked int               `json:"popups_blocked"`
+	Downloads     []json.RawMessage `json:"downloads"`
 }
 
 // browserEndResult reads what the action left: the snapshot when the
@@ -330,7 +350,7 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 	case end.ExitCode != nil && *end.ExitCode == 0 && json.Unmarshal(end.Output, &snap) == nil:
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
-		result.Tabs, result.WaitMet, result.PopupsBlocked = snap.Tabs, snap.WaitMet, snap.PopupsBlocked
+		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"
 		if end.OutcomeCode != "" {
@@ -373,6 +393,9 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 		case len(result.Tabs) > 0:
 			// result_url still lists them.
 			result.Tabs = nil
+		case len(result.Downloads) > 0:
+			// result_url still lists them all.
+			result.Downloads = result.Downloads[:len(result.Downloads)/2]
 		case result.Title != "" || result.Error != "":
 			result.Title, result.Error = shorten(result.Title), shorten(result.Error)
 		case len(result.URL) > 256:

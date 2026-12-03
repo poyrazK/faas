@@ -409,7 +409,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		for _, raw := range *req.EgressAllowlist {
 			prefix, err := netip.ParsePrefix(raw)
 			if err != nil {
-				return api.ErrInvalidEgressAllowlist(raw, err)
+				// Prod hunt r93: a hostname answered with Go's
+				// netip.ParsePrefix error text.
+				return api.ErrInvalidEgressAllowlist(raw, egressAllowlistParseError(raw))
 			}
 			if prefix.Bits() == 0 {
 				// "parse failed" for a valid CIDR read as a typo (prod
@@ -1054,6 +1056,11 @@ func egressAllowlistBlockedRange(p netip.Prefix) (netip.Prefix, bool) {
 		if d.Addr().Is4() == p.Addr().Is4() && d.Bits() <= p.Bits() && d.Contains(p.Addr()) {
 			return d, true
 		}
+	}
+	// The service address block (ADR-576) is reached through bindings,
+	// never the allowlist (prod hunt r93).
+	if svc := api.ServiceAddressCIDR(); p.Addr().Is4() && svc.Bits() <= p.Bits() && svc.Contains(p.Addr()) {
+		return svc, true
 	}
 	return netip.Prefix{}, false
 }
@@ -4903,6 +4910,12 @@ func (s *server) updateCron(w http.ResponseWriter, r *http.Request, acct state.A
 		}
 		retryOptions = append(retryOptions, opts)
 	}
+	if req.Schedule != nil {
+		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	var timezonePatch *string
 	if req.Timezone != nil {
 		timezonePatch = &timezone
@@ -8144,6 +8157,22 @@ func cronScheduleProblem(s string) *api.Problem {
 	return api.ErrCronInvalid("expected a 5-field cron expression (m h dom mon dow): " + reason)
 }
 
+// cronFrequencyProblem refuses a schedule that fires more often than the
+// app's plan allows (CronMaxRunsPerHour, ADR-20261130160000). The plan is the
+// app's resource account's, as for the cron caps; fallback is used when that
+// account cannot be read.
+func (s *server) cronFrequencyProblem(ctx context.Context, app state.App, fallback api.Plan, schedule string) *api.Problem {
+	plan := fallback
+	if owner, err := state.AppResourceAccount(ctx, s.store, app); err == nil {
+		plan = owner.Plan
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return nil
+	}
+	return state.CronFrequencyProblem(plan, limits, schedule)
+}
+
 // streamDeploymentLogs serves the build log for a deployment as a
 // real Server-Sent Event stream backed by the deployment_logs table
 // (M7.5 slice 5; spec §14 + ADR-011). Two phases:
@@ -8793,4 +8822,16 @@ func writeFutureUsageMonth(w http.ResponseWriter, month time.Time, monthStr stri
 	api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 		"Bad month", fmt.Sprintf("month %s has not started; the latest month with usage is %s", monthStr, current)))
 	return true
+}
+
+// egressAllowlistParseError explains an entry that is not a CIDR prefix.
+func egressAllowlistParseError(raw string) error {
+	if addr, err := netip.ParseAddr(raw); err == nil {
+		bits := 32
+		if !addr.Is4() {
+			bits = 128
+		}
+		return fmt.Errorf("entries are CIDR prefixes; write %s/%d for one address", addr, bits)
+	}
+	return errors.New("entries are CIDR prefixes such as 203.0.113.0/24, not hostnames; names your app resolves are already reachable on the allowed ports")
 }
