@@ -21162,7 +21162,16 @@
       "scope",
       "target_kind"
     ],
-    "kind": "account_identity"
+    "kind": "configuration",
+    "capabilities": [
+      "capture",
+      "materialize",
+      "qualify"
+    ],
+    "clone": {
+      "owner": "environment",
+      "slug_column": "environment_slug"
+    }
   },
   {
     "table": "secret_group_value_versions",

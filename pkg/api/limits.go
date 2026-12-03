@@ -2458,6 +2458,11 @@ const PostReleaseWatchBatchSize = 100
 // Plan-independent, like the first-wake rollback.
 const ConfigRevisionsRetained = 100
 const ConfigRevisionsListMax = 100
+
+// ProjectEnvironmentConfigVersionsListDefault is how many configuration
+// versions `environment env history` lists without --limit
+// (ADR-20261128195037 §1.6); at most ConfigRevisionsListMax.
+const ProjectEnvironmentConfigVersionsListDefault = 20
 const ConfigGuardWindowMinutes = 10
 const ConfigGuardMaxWait = 24 * time.Hour
 const ConfigGuardBaseline = time.Hour
@@ -12545,6 +12550,11 @@ var (
 	SandboxDesktopAppArgsMax         = 16
 	SandboxDesktopArgMaxBytes        = 1024
 	SandboxDesktopTargetMaxBytes     = 2048
+	// A desktop's accessibility tree (amendment 9) lists at most
+	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
+	// rest and says so. A tree's refs number its elements from 1, so an
+	// element action's ref is at most this too.
+	SandboxDesktopTreeMaxElements = 400
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run

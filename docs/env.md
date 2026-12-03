@@ -166,6 +166,15 @@ gregale env unset LEAKED_TOKEN --app my-api --purge-history
 Retained values are never shown or returned. After a leak, remove the key with
 `--purge-history` so its earlier values are deleted too.
 
+A project environment's configuration document keeps every version.
+`gregale environment env history` lists them newest first, with the keys each
+version added, changed or removed (`--json` includes the plain values before
+and after). Sealed variables are not part of the document and are not listed.
+
+```bash
+gregale environment env history shop staging --limit 5
+```
+
 ## Run locally with an environment
 
 ```bash
