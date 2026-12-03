@@ -114,14 +114,14 @@ Checks:
 
 ### Implementation notes (2026-12-02)
 
-- The first CAPTCHA alert emails the account's own verified address only. Org owners and admins, and notification channels bound to the event, follow in a later change on the same rows.
+- The first CAPTCHA alert emails the account's own verified address only. Notification channels follow (see the follow-up notes below).
 - Port 80 goes through the proxy as `CONNECT host:80` too, so the proxy must allow CONNECT to ports 80 and 443. Commercial proxy services do; a stock Squid allows only 443 (`deny CONNECT !SSL_ports`) and plain-HTTP fetches through it end `proxy_refused`. Sending port 80 as absolute-form HTTP would mean parsing every request on a kept-alive connection, which the gateway's byte splice does not do.
 - Fail-closed across versions: vmmd reports `egress_proxy` in `RunSandboxBooted` (schedd relays it in `AgentRunBooted`), and agentd fails a proxied session that boots without it, as with `egress_policy`. vmmd also requires `agentproxyd` to echo the proxy in its registration response and unregisters the VM if it does not, so an older gateway never sends a proxied VM out directly.
 - The proxy's own host is checked against the gateway's blocklist before it is dialed.
 - A fetch task (`gregale_browse`) reports `challenge` in its result but raises no alert: its session closes when the fetch ends, so there is no live view to solve it in. Alerts come from browser actions on a live session.
 - The Booted check catches an older vmmd only after the VM booted, and a cold boot has run the session's start commands by then. So `FAAS_SANDBOX_EGRESS_PROXIES` goes on only after every vmmd, schedd and agentd carries proxies (the env contract says so); the Booted check is the backstop, not the gate.
 - The connection log records the proxy's answer to CONNECT as `proxy_status`, so a 407 (bad credentials) reads differently from a 403 or 502.
-- Slice 3 ships the HTTP API (`/v1/sandbox-egress-proxies`, `network.egress_proxy`). `egress_proxy` in the SDKs, the CLI and `gregale_browser` follows, as the account egress policy's did.
+- Slice 3 ships the HTTP API (`/v1/sandbox-egress-proxies`, `network.egress_proxy`). `egress_proxy` in the SDKs, the CLI and `gregale_browser` followed (see the follow-up notes below).
 
 ### Implementation notes, slice 4 (2026-12-03)
 
@@ -147,3 +147,13 @@ Checks:
 - **Contract-only proxies** (ADR-20261027090018 as written): owner chose paid plans with the AUP addendum.
 - **Fingerprint spoofing or CAPTCHA solvers**: evasion, against the AUP and ADR-20261027090014; owner declined.
 - **A raw Playwright MCP port on the preview URL**: less code, but no audit, cap or recording.
+
+### Implementation notes, follow-ups (2026-12-03)
+
+- `egress_proxy` is in the SDKs (`egressProxy` in the agents-sandbox and E2B TypeScript clients, `egress_proxy` in the E2B Python client), the CLI (`gregale sandbox session create --egress-proxy NAME` and `gregale sandbox browser proxies list|add|rm`) and `gregale_browser`'s `open`. A proxy name implies network `web`; any other mode is refused before the request. `proxies add` reads the URL from stdin, or a hidden prompt, never from an argument, because it can carry the proxy's password.
+- CAPTCHA alerts also go to notification channels: `PUT /v1/sandbox-browser-challenge-channels` (`gregale sandbox browser captcha-channels set|list|clear`) binds the account's channels by name, and meterd sends each challenge to them once, beside the email. `channels_notified_at` keeps an email retry from sending to them again. A challenge counts as sent when a channel took it, so an account without a verified email is still told.
+- There are no org owners or admins to tell: a sandbox session belongs to an account, which is a person, and never to an organization. If sessions become org resources, the notifier adds the org's owners and admins as the approval notifier does.
+- A wake that vmmd refuses because the node cannot use the session's proxy ends the session with `egress_proxy_unavailable` instead of requeueing it forever. vmmd answers the Problem code `egress_proxy_unavailable` (FailedPrecondition), schedd relays the Problem, and agentd ends the session on its code. An agentd from before reads FailedPrecondition and ends the session as `rejected`, so it never loops either.
+- Admission re-reads the proxy under the account lock that delete also holds, so a session never names a proxy deleted after apid resolved its name; it is refused as `sandbox_egress_proxy_not_found`.
+- Port 80 stays `CONNECT host:80`. Absolute-form HTTP needs the gateway to parse requests, which its byte splice does not do; no customer has asked for a proxy that refuses CONNECT to 80.
+- The journey `TestSandboxBrowserAccess` drives a browser session over Gregale MCP (create, navigate, snapshot with refs, screenshot) and, when the operator supplies a proxy (`GREGALE_E2E_EGRESS_PROXY_URL`, `GREGALE_E2E_EGRESS_PROXY_IP`), registers it with the CLI and sees its address from a command and from the browser.

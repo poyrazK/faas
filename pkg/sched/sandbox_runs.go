@@ -262,6 +262,11 @@ type SandboxDesktopAction struct {
 	AppArgs        []string
 	Target         string
 	SettleMS       int
+	// ADR-20261124075005 amendment 9: an element action's Ref and
+	// ElementAction, a tree's Scope.
+	Ref           int
+	ElementAction string
+	Scope         string
 }
 
 // SandboxActionDone is a browser action's end as vmmd reports it.
@@ -1139,5 +1144,6 @@ func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopActio
 	}
 	return &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
 		Button: d.Button, Double: d.Double, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
-		Target: d.Target, SettleMs: int32(d.SettleMS)} //nolint:gosec // G115: bounded settle wait.
+		Target: d.Target, SettleMs: int32(d.SettleMS), //nolint:gosec // G115: bounded settle wait.
+		Ref: int32(d.Ref), ElementAction: d.ElementAction, Scope: d.Scope} //nolint:gosec // G115: agentd bounds the tree ref.
 }

@@ -5240,7 +5240,10 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
-			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7"}},
+				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
+				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
+			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
+				"gregale sandbox session create --network web --egress-proxy office"}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -5291,6 +5294,23 @@ var cliCommands = []cliCommand{
 					Flags:    []cliFlag{{Name: "out", Short: "the folder to write (default: recording-<sandbox-id>)", Value: "DIR"}},
 					Examples: []string{"gregale sandbox browser recordings download 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --out ./run-42"}},
 				{Name: subRm, Short: "Delete a recording", Positionals: []string{"<sandbox-id>"}},
+			}},
+			// ADR-20261202083459 §1: customer egress proxies.
+			{Name: "proxies", Short: "Add, list or delete egress proxies web sessions leave through", Subcommands: []cliSub{
+				{Name: subList, Short: "List egress proxies, without their URLs"},
+				{Name: "add", Short: "Add an egress proxy; its URL is read from stdin", Positionals: []string{"<name>"},
+					Notes: []string{"Paid plans only. The URL may carry credentials, so it is never an argument; it is sealed at rest and never shown again.",
+						"Gregale's blocked ranges and mail ports still apply before traffic reaches the proxy."},
+					Flags:    []cliFlag{{Name: "accept-aup", Short: "accept the AUP's egress proxy addendum (required)", Bool: true}},
+					Examples: []string{"gregale sandbox browser proxies add office --accept-aup < proxy-url.txt"}},
+				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261202083459 §3: CAPTCHA alerts also go to channels.
+			{Name: "captcha-channels", Short: "Choose the notification channels that get CAPTCHA alerts, beside the email", Subcommands: []cliSub{
+				{Name: subList, Short: "List the channels that get CAPTCHA alerts"},
+				{Name: "set", Short: "Replace them with these channels, by name", Positionals: []string{"<channel>..."},
+					Examples: []string{"gregale sandbox browser captcha-channels set ops-slack"}},
+				{Name: "clear", Short: "Send CAPTCHA alerts by email only"},
 			}},
 		},
 	},
@@ -6263,6 +6283,9 @@ var cliCommands = []cliCommand{
 				{Name: "dir", Value: "DIR", Short: "project directory (default .)"},
 				{Name: "site-url", Value: "URL", Short: "application URL users return to after sign-in (default: the framework's local dev URL)"},
 				{Name: "region", Value: "REGION", Short: "region for a new database"},
+				{Name: "email-provider", Value: "PROVIDER", Short: "HTTPS email provider for a new Auth app (without one, sign-up confirmations and password resets fail)", ClosedSet: []string{"resend", "postmark"}},
+				{Name: "email-from", Value: "SENDER", Short: "with --email-provider: sender address, or a display name with the address in angle brackets"},
+				{Name: "email-api-key-stdin", Short: "with --email-provider: read the provider API key from stdin (prompted on a terminal)"},
 				{Name: "typescript", Short: "write TypeScript files (default: when tsconfig.json exists)"},
 				{Name: "src", Short: "put Next.js or Node files under src/ (default: when the project uses src/)"},
 				{Name: "next-major", Value: "N", Short: "Next.js major version (default: from package.json); 16 and later get proxy instead of middleware"},
@@ -6675,7 +6698,7 @@ var cliCommands = []cliCommand{
 				{Name: "release-command", Value: "COMMAND", Short: "release command (default node migrations/release.mjs)"},
 			}, Notes: []string{"One app serves the API and runs migrations as its release task; --separate-migrations and --read-only keep the schema owned elsewhere."}, Examples: []string{"gregale data-api create shop-data --database shop-db --issuer https://id.example.com/ --jwks-url https://id.example.com/jwks.json --audience shop"}},
 			{Name: "policy", Short: "Write starter row-level security policies as a migration", Subcommands: []cliSub{
-				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy.", "Tokens carry org_id and org_role once the Auth app has org claims on (gregale auth config AUTH --org-claims on)."}, Flags: []cliFlag{
+				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy.", "Tokens carry org_id and org_role once the Auth app turns on org claims."}, Flags: []cliFlag{
 					{Name: "owner-column", Value: "COLUMN", Short: "column holding the owning user's JWT sub"},
 					{Name: "tenant-column", Value: "COLUMN", Short: "column holding the tenant"},
 					{Name: "tenant-claim", Value: "CLAIM", Short: "JWT claim compared with --tenant-column (default org_id, a Gregale Auth app's organization)"},

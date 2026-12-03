@@ -571,6 +571,71 @@ jobs:
           fi
           npm publish
 
+  # @gregale/auth (Apache-2.0), the client `gregale auth init` adds to
+  # projects and its HTML helper loads from esm.sh, publishes only while
+  # PUBLISH_AUTH_SDK is 'true'. A published version must keep exactly the
+  # same bytes. See sdk/README-publishing.md.
+  publish-auth-sdk:
+    name: Publish @gregale/auth
+    if: vars.PUBLISH_AUTH_SDK == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: gregale-npm-publish-auth-sdk
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Build and test the SDK
+        working-directory: sdk/auth
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+      - name: Verify the package contents
+        working-directory: sdk/auth
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > "$RUNNER_TEMP/auth-pack.json"
+          node -e '
+            const files = require(process.argv[1])[0].files.map(f => f.path)
+            for (const f of ["dist/index.js", "dist/index.d.ts", "dist/server.js", "dist/server.d.ts", "dist/react.js", "dist/react.d.ts", "README.md", "LICENSE"]) if (!files.includes(f)) throw new Error("missing " + f)
+            const extra = files.filter(f => f.startsWith("src/") || f.startsWith("test/"))
+            if (extra.length) throw new Error("unexpected " + extra.join(", "))
+          ' "$RUNNER_TEMP/auth-pack.json"
+
+      - name: Publish unless this version exists
+        working-directory: sdk/auth
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error title=npm channel unavailable::Set NPM_TOKEN to publish @gregale/auth."
+            exit 1
+          fi
+          version=$(node -p 'require("./package.json").version')
+          npm pack --json > "$RUNNER_TEMP/auth-sdk-release-pack.json"
+          local_integrity=$(node -p 'require(process.argv[1])[0].integrity' "$RUNNER_TEMP/auth-sdk-release-pack.json")
+          if published_integrity=$(npm view "@gregale/auth@$version" dist.integrity 2>/dev/null); then
+            if [ "$published_integrity" != "$local_integrity" ]; then
+              echo "::error::Published SDK bytes differ. Bump sdk/auth/package.json before releasing."
+              exit 1
+            fi
+            echo "@gregale/auth@$version already contains these exact bytes."
+            exit 0
+          fi
+          npm publish
+
   # The Node and Python SDKs (Apache-2.0) publish only while
   # PUBLISH_SDK_NODE / PUBLISH_SDK_PYTHON is 'true'; unset means off. Each job
   # publishes the artifact that scripts/sdk_install_check.py built from the

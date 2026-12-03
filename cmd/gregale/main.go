@@ -568,7 +568,7 @@ func run(args []string) (status int) {
 	case "secret-group":
 		return cmdSecretGroup(args[1:])
 	case "auth":
-		if !applicationAuthCLI() {
+		if !applicationAuthForAccount() {
 			return unknownCommand(args[0])
 		}
 		return cmdAuth(args[1:])
