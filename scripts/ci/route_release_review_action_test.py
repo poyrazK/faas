@@ -112,7 +112,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertEqual(calls[0], calls[1])
         self.assertEqual(
             calls[1]
-            + ["--save-review", "--evidence-sha256", DIGEST, "--fail-on-regression", "--fail-on-incomplete"],
+            + ["--save-review", "--evidence-sha256", DIGEST, "--require-current", "--fail-on-regression", "--fail-on-incomplete"],
             calls[2],
         )
         self.assertEqual(calls[0][calls[0].index("--until") + 1], UNTIL)
@@ -150,10 +150,10 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         artifact_names = set()
         for mode, flags, code, status, summary_status in (
             ("report-only", [], 0, "passed", "Reported"),
-            ("regression-only", ["--fail-on-regression"], 1, "blocked", "Blocked"),
+            ("regression-only", ["--require-current", "--fail-on-regression"], 1, "blocked", "Blocked"),
             (
                 "strict",
-                ["--fail-on-regression", "--fail-on-incomplete"],
+                ["--require-current", "--fail-on-regression", "--fail-on-incomplete"],
                 1,
                 "blocked",
                 "Blocked",

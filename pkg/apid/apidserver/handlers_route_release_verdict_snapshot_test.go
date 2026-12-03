@@ -57,8 +57,9 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 	}
 	store.markers[1].TrafficPercent = 50
 	const retention = 24 * time.Hour
-	save := func(digest string) (api.RouteReleaseVerdictSnapshot, *api.Problem) {
-		return s.saveRouteVerdictSnapshot(t.Context(), acct, app, env, scope, selection, window, retention, testRouteBaseline, testRouteCandidate, digest)
+	save := func(digest string, requireCurrent bool) (api.RouteReleaseVerdictSnapshot, *api.Problem) {
+		request := api.SaveRouteReleaseVerdictRequest{EvidenceSHA256: digest, RequireCurrent: requireCurrent}
+		return s.saveRouteVerdictSnapshot(t.Context(), acct, app, env, scope, selection, window, retention, testRouteBaseline, testRouteCandidate, request)
 	}
 	window.From = window.From.Add(time.Second)
 	partial, problem := s.readAppRouteReleases(t.Context(), acct.ID, app.ID, "", scope, selection, window, testRouteBaseline, testRouteCandidate)
@@ -69,25 +70,29 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, problem := save(partialDigest); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
+	if _, problem := save(partialDigest, false); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
 		t.Fatalf("partial-minute evidence was accepted: %v, writes %d", problem, store.writes)
 	}
 	window.From = window.From.Add(-time.Second)
-	if _, problem := save(strings.Repeat("a", 64)); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
+	if _, problem := save(strings.Repeat("a", 64), false); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
 		t.Fatalf("unreviewed evidence was accepted: %v, writes %d", problem, store.writes)
 	}
-	saved, problem := save(digest)
+	saved, problem := save(digest, false)
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 {
 		t.Fatalf("reviewed evidence did not save after a traffic weight change: %+v %v", saved, problem)
 	}
+	store.gaps = []string{"telemetry_window_incomplete"}
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
+		t.Fatalf("gate reused a saved verdict after the telemetry changed: %v, writes %d", problem, store.writes)
+	}
 	window.AsOf = window.AsOf.Add(2 * retention)
 	store.markers = nil
-	read, problem := save(digest)
+	read, problem := save(digest, false)
 	if problem != nil || !read.SavedAt.Equal(saved.SavedAt) || store.writes != 1 {
 		t.Fatalf("retry did not return the original save after expiration: %+v %v", read, problem)
 	}
 	selection.path = "/other"
-	if _, problem := save(digest); problem == nil || problem.Status != http.StatusConflict {
+	if _, problem := save(digest, false); problem == nil || problem.Status != http.StatusConflict {
 		t.Fatalf("digest accepted for another route: %v", problem)
 	}
 }

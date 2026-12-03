@@ -28,12 +28,13 @@ func cmdRoutesCompare(args []string) int {
 	failOnIncomplete := fs.Bool("fail-on-incomplete", false, "exit 1 when the release review lacks comparison evidence")
 	saveVerdict := fs.Bool("save-verdict", false, "save the exact verdict and emit the saved artifact with --json")
 	saveReview := fs.Bool("save-review", false, "save the budgeted route review and emit the saved artifact with --json")
+	requireCurrent := fs.Bool("require-current", false, "revalidate saved evidence against current budgets and telemetry")
 	evidenceDigest := fs.String("evidence-sha256", "", "pin --save-review to a digest from an exact window and release pair")
 	budgeted := fs.Bool("budgeted", false, "review all routes with a budget for one candidate release")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
-	checks := routeReleaseChecks{failOnRegression: *failOnRegression, failOnIncomplete: *failOnIncomplete}
+	checks := routeReleaseChecks{failOnRegression: *failOnRegression, failOnIncomplete: *failOnIncomplete, requireCurrent: *requireCurrent}
 	method, path, _ := strings.Cut(strings.TrimSpace(*route), " ")
 	opts.Method, opts.Path = strings.ToUpper(method), path
 	if len(positional) != 1 || !validCLISlug(positional[0]) || (!*budgeted && (method == "" || !strings.HasPrefix(path, "/"))) {
@@ -46,6 +47,9 @@ func cmdRoutesCompare(args []string) int {
 	}
 	if *evidenceDigest != "" && (!*budgeted || !*saveReview || !validSavedRouteReviewDigest(*evidenceDigest)) {
 		return printErr("Invalid review digest", errors.New("provide a lowercase SHA256 digest with --budgeted --save-review"))
+	}
+	if *requireCurrent && !*saveReview && !*saveVerdict {
+		return printErr("Invalid route comparison", errors.New("--require-current requires --save-review or --save-verdict"))
 	}
 	if *budgeted {
 		if *route != "" || *saveVerdict {
@@ -182,7 +186,9 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 		}
 		opts.Since = report.From.UTC().Format(time.RFC3339Nano)
 		opts.Until = report.Until.UTC().Format(time.RFC3339Nano)
-		saved, err := client.SaveAppRouteReleaseVerdict(ctx, slug, opts, api.SaveRouteReleaseVerdictRequest{EvidenceSHA256: pair.EvidenceSHA256})
+		saved, err := client.SaveAppRouteReleaseVerdict(ctx, slug, opts, api.SaveRouteReleaseVerdictRequest{
+			EvidenceSHA256: pair.EvidenceSHA256, RequireCurrent: checks.revalidateSave(),
+		})
 		if err != nil {
 			return printErr("Could not save route verdict", err)
 		}

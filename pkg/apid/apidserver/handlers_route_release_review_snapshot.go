@@ -64,7 +64,7 @@ func (s *server) saveAppRouteReleaseReview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	snapshot, problem := s.saveRouteReviewSnapshot(r.Context(), acct, target, window, retention, baseline, request.EvidenceSHA256)
+	snapshot, problem := s.saveRouteReviewSnapshot(r.Context(), acct, target, window, retention, baseline, request)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -73,7 +73,7 @@ func (s *server) saveAppRouteReleaseReview(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
-func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, window requestAnalyticsWindow, retention time.Duration, baseline, digest string) (api.RouteReleaseReviewSnapshot, *api.Problem) {
+func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, window requestAnalyticsWindow, retention time.Duration, baseline string, request api.SaveRouteReleaseReviewRequest) (api.RouteReleaseReviewSnapshot, *api.Problem) {
 	var empty api.RouteReleaseReviewSnapshot
 	from, until := wholeRouteMinutes(window.From, window.Until)
 	if !window.From.Equal(from) || !window.Until.Equal(until) {
@@ -83,17 +83,19 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	if !ok {
 		return empty, api.ErrCapacity("saved route reviews unavailable")
 	}
-	existing, err := store.GetRouteReleaseReviewSnapshot(ctx, acct.ID, target.app.ID, digest)
-	if err == nil {
+	digest := request.EvidenceSHA256
+	existing, lookupErr := store.GetRouteReleaseReviewSnapshot(ctx, acct.ID, target.app.ID, digest)
+	if lookupErr == nil {
 		evidence := existing.Evidence
 		if evidence.Scope != target.scope || evidence.EnvironmentID != target.env.ID ||
 			evidence.BaselineDeployment != baseline || evidence.CandidateDeployment != target.candidate.ID ||
 			!evidence.From.Equal(window.From) || !evidence.Until.Equal(window.Until) {
 			return empty, staleRouteReview()
 		}
-		return existing, s.scopedTelemetryIdentity(ctx, acct, target.app, target.env)
-	}
-	if !errors.Is(err, state.ErrNotFound) {
+		if !request.RequireCurrent {
+			return existing, s.scopedTelemetryIdentity(ctx, acct, target.app, target.env)
+		}
+	} else if !errors.Is(lookupErr, state.ErrNotFound) {
 		return empty, api.ErrCapacity("could not read saved route review")
 	}
 	if retention > 0 && (!window.Until.After(window.AsOf.Add(-retention)) || window.Until.Sub(window.From) > retention) {
@@ -113,6 +115,9 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	}
 	if problem := s.scopedTelemetryIdentity(ctx, acct, target.app, target.env); problem != nil {
 		return empty, problem
+	}
+	if lookupErr == nil {
+		return existing, nil
 	}
 	saved, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, evidence)
 	if errors.Is(err, state.ErrNotFound) {

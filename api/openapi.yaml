@@ -29816,7 +29816,7 @@ paths:
           schema: { type: string }
         - name: until
           in: query
-          description: Exclusive end of the release traffic window. The service bounds recent data to settled telemetry.
+          description: Exclusive end of the release traffic window. Comparisons without an explicit end use the latest whole minute settled for release evidence.
           schema: { type: string, format: date-time }
         - name: environment
           in: query
@@ -140868,6 +140868,7 @@ components:
       required: [evidence_sha256]
       properties:
         evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        require_current: { type: boolean, description: Revalidate the evidence digest against current budgets and telemetry even if the review is already saved. }
 
     RouteReleaseReviewRow:
       type: object
@@ -140920,6 +140921,7 @@ components:
       required: [evidence_sha256]
       properties:
         evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        require_current: { type: boolean, description: Revalidate the evidence digest against current budgets and telemetry even if the verdict is already saved. }
 
     RouteReleaseTraffic:
       type: object

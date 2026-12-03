@@ -3,7 +3,8 @@
 Add these steps after a deploy step with `id: deploy` in a workflow whose
 candidate serves traffic alongside a baseline. The runner needs Python 3
 and a trusted Gregale CLI that supports `api route reviews prepare` and
-`api route compare --budgeted --save-review --evidence-sha256`.
+`api route compare --budgeted --save-review --evidence-sha256` with
+`--require-current` for release gates.
 
 ```yaml
 - name: Prepare Routes review window
@@ -49,9 +50,11 @@ bounds aligned to whole UTC minutes directly to the review step.
 
 The check polls for up to 33 minutes for the exact requested window to
 settle and any pending telemetry to arrive. It pins the save to the digest
-from the polling read. If the evidence changes during a save, the check
-reads the same window again within that time limit. It saves the review on
-the candidate release before applying the selected gate.
+from the polling read. Gated saves revalidate that digest against current
+budgets and telemetry, including when the review is already saved. If the
+evidence changes during a gated save, the check reads the same window
+again within that time limit. It saves the review on the candidate release
+before applying the selected gate.
 Both steps retry temporary API failures within their polling deadlines.
 A temporary save failure retries the same pinned digest.
 The job summary shows the mode, release link, and each route's verdict and

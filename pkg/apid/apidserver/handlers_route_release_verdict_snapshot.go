@@ -96,7 +96,7 @@ func (s *server) saveAppRouteReleaseVerdict(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	snapshot, problem := s.saveRouteVerdictSnapshot(r.Context(), acct, app, env, scope, selection, window, retention, baseline, candidate, request.EvidenceSHA256)
+	snapshot, problem := s.saveRouteVerdictSnapshot(r.Context(), acct, app, env, scope, selection, window, retention, baseline, candidate, request)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -105,14 +105,15 @@ func (s *server) saveAppRouteReleaseVerdict(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
-func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, retention time.Duration, baseline, candidate, digest string) (api.RouteReleaseVerdictSnapshot, *api.Problem) {
+func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, retention time.Duration, baseline, candidate string, request api.SaveRouteReleaseVerdictRequest) (api.RouteReleaseVerdictSnapshot, *api.Problem) {
 	var empty api.RouteReleaseVerdictSnapshot
 	store, ok := s.store.(routeVerdictSnapshotStore)
 	if !ok {
 		return empty, api.ErrCapacity("saved route verdicts unavailable")
 	}
-	existing, err := store.GetRouteReleaseVerdictSnapshot(ctx, acct.ID, app.ID, digest)
-	if err == nil {
+	digest := request.EvidenceSHA256
+	existing, lookupErr := store.GetRouteReleaseVerdictSnapshot(ctx, acct.ID, app.ID, digest)
+	if lookupErr == nil {
 		evidence := existing.Evidence
 		if evidence.EnvironmentID != env.ID || evidence.Scope != scope || evidence.Method != selection.method ||
 			evidence.Path != selection.path || evidence.Comparison.BaselineDeployment != baseline ||
@@ -120,9 +121,10 @@ func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Accoun
 			!evidence.Until.Equal(window.Until) {
 			return empty, staleRouteVerdict()
 		}
-		return existing, s.scopedTelemetryIdentity(ctx, acct, app, env)
-	}
-	if !errors.Is(err, state.ErrNotFound) {
+		if !request.RequireCurrent {
+			return existing, s.scopedTelemetryIdentity(ctx, acct, app, env)
+		}
+	} else if !errors.Is(lookupErr, state.ErrNotFound) {
 		return empty, api.ErrCapacity("could not read saved route verdict")
 	}
 	from, until := wholeRouteMinutes(window.From, window.Until)
@@ -142,6 +144,9 @@ func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Accoun
 	}
 	if problem := s.scopedTelemetryIdentity(ctx, acct, app, env); problem != nil {
 		return empty, problem
+	}
+	if lookupErr == nil {
+		return existing, nil
 	}
 	saved, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, evidence)
 	if errors.Is(err, state.ErrNotFound) {

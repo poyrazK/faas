@@ -7,5 +7,9 @@
  */
 export type SaveRouteReleaseVerdictRequest = {
   evidence_sha256: string;
+  /**
+   * Revalidate the evidence digest against current budgets and telemetry even if the verdict is already saved.
+   */
+  require_current?: boolean;
 };
 

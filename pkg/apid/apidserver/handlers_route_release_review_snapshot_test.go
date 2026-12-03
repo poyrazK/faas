@@ -64,8 +64,9 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	if err != nil || !validRouteVerdictDigest(digest) {
 		t.Fatalf("invalid review digest %q: %v", digest, err)
 	}
-	save := func(digest string) (api.RouteReleaseReviewSnapshot, *api.Problem) {
-		return s.saveRouteReviewSnapshot(t.Context(), acct, target, window, 24*time.Hour, testRouteBaseline, digest)
+	save := func(digest string, requireCurrent bool) (api.RouteReleaseReviewSnapshot, *api.Problem) {
+		request := api.SaveRouteReleaseReviewRequest{EvidenceSHA256: digest, RequireCurrent: requireCurrent}
+		return s.saveRouteReviewSnapshot(t.Context(), acct, target, window, 24*time.Hour, testRouteBaseline, request)
 	}
 	oldEvidence := review.Evidence()
 	oldEvidence.Until = oldEvidence.Until.Add(time.Second)
@@ -74,29 +75,35 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	window.Until = oldEvidence.Until
-	if _, problem := save(oldDigest); problem == nil || problem.Status != http.StatusBadRequest || store.writes != 0 {
+	if _, problem := save(oldDigest, false); problem == nil || problem.Status != http.StatusBadRequest || store.writes != 0 {
 		t.Fatalf("saved evidence with a partial admission minute: %v, writes %d", problem, store.writes)
 	}
 	window.Until = review.Until
 	store.policy.Config.Revision++
-	if _, problem := save(digest); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
+	if _, problem := save(digest, false); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
 		t.Fatalf("saved stale review after the budget revision changed: %v, writes %d", problem, store.writes)
 	}
 	store.policy.Config.Revision--
 	store.markers[1].TrafficPercent = 50
-	saved, problem := save(digest)
+	saved, problem := save(digest, false)
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 ||
 		!reflect.DeepEqual(saved.Evidence, review.Evidence()) {
 		t.Fatalf("save did not retain the exact reviewed evidence: %+v %v", saved, problem)
 	}
+	if again, problem := save(digest, true); problem != nil || !reflect.DeepEqual(again, saved) || store.writes != 1 {
+		t.Fatalf("current saved review was not reusable: %+v %v", again, problem)
+	}
 	store.policy.Config.Revision++
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
+		t.Fatalf("gate reused a saved review after the budget revision changed: %v, writes %d", problem, store.writes)
+	}
 	window.AsOf = window.AsOf.Add(48 * time.Hour)
-	retry, problem := save(digest)
+	retry, problem := save(digest, false)
 	if problem != nil || !reflect.DeepEqual(retry, saved) || store.writes != 1 {
 		t.Fatalf("retry did not return original saved review: %+v %v", retry, problem)
 	}
 	window.From = window.From.Add(time.Minute)
-	if _, problem := save(digest); problem == nil || problem.Status != http.StatusConflict {
+	if _, problem := save(digest, false); problem == nil || problem.Status != http.StatusConflict {
 		t.Fatalf("reused digest against another window: %v", problem)
 	}
 }

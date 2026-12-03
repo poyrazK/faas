@@ -135,6 +135,11 @@ WITH routes AS (
          coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM routes r
   JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
+), fallback AS (
+  SELECT DISTINCT t.method, t.admitted_minute AS bucket,
+         nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id
+  FROM telemetry t
+  WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
 ), attributed AS (
   SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=sqlc.arg(app_id)::uuid
   -- Overlap is historical. Rolling back to a deployment rewrites its
@@ -170,10 +175,20 @@ WITH routes AS (
          -- minute even if its deployment is also missing.
          EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
                  AND e.admitted_minute IS NULL) AS admission_unknown,
-         -- Unclassified requests can change latency or the error rate,
-         -- even when their responses succeeded.
-         (r.method IN (SELECT DISTINCT t.method FROM telemetry t
-           WHERE t.route IN ('__route_other__', t.method || ' __route_other__')))::boolean AS route_unknown
+         -- A timed fallback can only change a shared minute if the other
+         -- release could have served this route during the same minute.
+         -- Missing admission or deployment attribution remains uncertain.
+         EXISTS (
+           SELECT 1 FROM fallback f WHERE f.method=r.method AND (
+             f.bucket IS NULL OR f.deployment_id IS NULL
+             OR EXISTS (SELECT 1 FROM exact e
+                        WHERE e.route_ordinal=s.route_ordinal AND e.bucket=f.bucket
+                          AND e.deployment_id IS DISTINCT FROM f.deployment_id)
+             OR EXISTS (SELECT 1 FROM fallback other
+                        WHERE other.method=f.method AND other.bucket=f.bucket
+                          AND other.deployment_id IS DISTINCT FROM f.deployment_id)
+           )
+         ) AS route_unknown
   FROM shared s JOIN routes r USING (route_ordinal)
   GROUP BY s.route_ordinal,r.method
 )

@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -73,6 +74,30 @@ func TestRouteReleaseQuery(t *testing.T) {
 	if selection, base, candidate, problem := routeReleaseQuery(valid); problem != nil || base != testRouteBaseline ||
 		candidate != testRouteCandidate || selection.selector.Get("environment") != "staging" {
 		t.Fatalf("valid release pair rejected: %v %s %s %v", selection, base, candidate, problem)
+	}
+}
+
+func TestRouteReleaseTrafficWindowDefaultsToSettledEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 30, 0, time.UTC)
+	const retention = 48 * time.Hour
+	request := httptest.NewRequest(http.MethodGet, "/?since=1h", nil)
+	window, problem := routeReleaseTrafficWindow(request, now, retention, true)
+	wantUntil := now.Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
+	if problem != nil || !window.Until.Equal(wantUntil) || window.Until.Sub(window.From) != time.Hour {
+		t.Fatalf("comparison defaults to %v, want one hour ending %s: %v", window, wantUntil, problem)
+	}
+	complete, gaps, err := readRouteReleaseCoverage(t.Context(), &routeReleaseTestStore{}, testRouteEnvID, window)
+	if err != nil || complete == nil || !*complete || len(gaps) != 0 {
+		t.Fatalf("the default window is still settling: %v (%v)", gaps, err)
+	}
+	markers, problem := routeReleaseTrafficWindow(request, now, retention, false)
+	if problem != nil || !markers.Until.Equal(now.Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute)) {
+		t.Fatalf("marker listing should use the ordinary telemetry window: %v (%v)", markers, problem)
+	}
+	explicit := httptest.NewRequest(http.MethodGet, "/?since=1h&until=2026-12-01T11:55:00Z", nil)
+	window, problem = routeReleaseTrafficWindow(explicit, now, retention, true)
+	if problem != nil || !window.Until.Equal(time.Date(2026, 12, 1, 11, 55, 0, 0, time.UTC)) {
+		t.Fatalf("explicit end changed: %v (%v)", window, problem)
 	}
 }
 

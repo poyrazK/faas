@@ -34,6 +34,7 @@ type RouteReleaseVerdictSnapshotPage struct {
 
 type SaveRouteReleaseVerdictRequest struct {
 	EvidenceSHA256 string `json:"evidence_sha256"`
+	RequireCurrent bool   `json:"require_current,omitempty"`
 }
 
 func (c *Client) SaveAppRouteReleaseVerdict(ctx context.Context, slug string, opts RouteReleaseOptions, request SaveRouteReleaseVerdictRequest) (RouteReleaseVerdictSnapshot, error) {

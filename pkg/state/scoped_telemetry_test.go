@@ -422,4 +422,20 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 			t.Fatalf("unclassified status %d must invalidate the route comparison without joining either release's samples: %+v (%v)", sample.status, rows, err)
 		}
 	}
+
+	// The fallback moved to a minute with no eligible traffic on the other
+	// release. A named request on that release makes the minute ambiguous again.
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET admitted_minute=$2,status=404 WHERE app_id=$1 AND latency_ms=20000`, app.ID, until)
+	params.WindowUntil = state.NewPgtypeTime(until.Add(time.Minute))
+	params.CompletionUntil = state.NewPgtypeTime(params.WindowUntil.Time.Add(api.CustomerRequestEnvelopeTimeout))
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || rows[0].RouteUnknown || rows[1].RouteUnknown {
+		t.Fatalf("fallback traffic without a possible shared minute invalidated the comparison: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+		VALUES($1,$2,$3,'/checkout','GET',200,20,$4,$4,1)`, acct.ID, app.ID, baseline.ID, until)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].RouteUnknown || !rows[1].RouteUnknown || rows[0].SharedMinutes != 2 || rows[1].SharedMinutes != 2 {
+		t.Fatalf("fallback traffic that could add a shared minute failed to invalidate the comparison: %+v (%v)", rows, err)
+	}
 }

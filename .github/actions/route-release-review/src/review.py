@@ -33,8 +33,8 @@ VERDICT_LABELS = {
 }
 GATE_FLAGS = {
     "report-only": (),
-    "regression-only": ("--fail-on-regression",),
-    "strict": ("--fail-on-regression", "--fail-on-incomplete"),
+    "regression-only": ("--require-current", "--fail-on-regression"),
+    "strict": ("--require-current", "--fail-on-regression", "--fail-on-incomplete"),
 }
 
 

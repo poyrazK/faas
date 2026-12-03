@@ -70,12 +70,7 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	window, err := parseRequestAnalyticsWindowInput(r, time.Now().UTC().Truncate(time.Microsecond), retention, "24h")
-	if err != nil {
-		api.WriteProblem(w, api.ErrValidation(err.Error()))
-		return
-	}
-	window, problem = settledWholeRouteTrafficWindow(window)
+	window, problem := routeReleaseTrafficWindow(r, time.Now().UTC().Truncate(time.Microsecond), retention, baseline != "")
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -96,6 +91,22 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
+}
+
+func routeReleaseTrafficWindow(r *http.Request, now time.Time, retention time.Duration, compare bool) (requestAnalyticsWindow, *api.Problem) {
+	query := r.URL.Query()
+	if compare && !query.Has("until") {
+		// Leave time for requests admitted at the end of the window to finish.
+		end := now.UTC().Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
+		r = r.Clone(r.Context())
+		query.Set("until", end.Format(time.RFC3339))
+		r.URL.RawQuery = query.Encode()
+	}
+	window, err := parseRequestAnalyticsWindowInput(r, now, retention, "24h")
+	if err != nil {
+		return window, api.ErrValidation(err.Error())
+	}
+	return settledWholeRouteTrafficWindow(window)
 }
 
 func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, environmentID, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, baseline, candidate string) (api.RouteReleaseTraffic, *api.Problem) {

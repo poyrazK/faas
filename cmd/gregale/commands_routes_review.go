@@ -14,10 +14,19 @@ import (
 type routeReleaseChecks struct {
 	failOnRegression bool
 	failOnIncomplete bool
+	requireCurrent   bool
+}
+
+func (checks routeReleaseChecks) enabled() bool {
+	return checks.failOnRegression || checks.failOnIncomplete
+}
+
+func (checks routeReleaseChecks) revalidateSave() bool {
+	return checks.requireCurrent || checks.enabled()
 }
 
 func (checks routeReleaseChecks) validateWindow(since, until string, actualFrom, actualUntil time.Time) error {
-	if !checks.failOnRegression && !checks.failOnIncomplete {
+	if !checks.enabled() {
 		return nil
 	}
 	from, fromErr := time.Parse(time.RFC3339Nano, since)
@@ -63,7 +72,9 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 		}
 		opts.Since, opts.Until = review.From.UTC().Format(time.RFC3339Nano), review.Until.UTC().Format(time.RFC3339Nano)
 		opts.BaselineDeployment = review.BaselineDeployment
-		saved, err := client.SaveAppRouteReleaseReview(ctx, slug, candidate, opts, api.SaveRouteReleaseReviewRequest{EvidenceSHA256: review.EvidenceSHA256})
+		saved, err := client.SaveAppRouteReleaseReview(ctx, slug, candidate, opts, api.SaveRouteReleaseReviewRequest{
+			EvidenceSHA256: review.EvidenceSHA256, RequireCurrent: checks.revalidateSave(),
+		})
 		if err != nil {
 			return printErr("Could not save route review", err)
 		}
@@ -81,7 +92,9 @@ func savePinnedRouteReleaseReview(ctx context.Context, client *api.Client, slug,
 	if fromErr != nil || untilErr != nil || !until.After(from) || opts.BaselineDeployment == "" {
 		return printErr("Could not save route review", errors.New("--evidence-sha256 requires --baseline and exact RFC3339 --since and --until bounds"))
 	}
-	saved, err := client.SaveAppRouteReleaseReview(ctx, slug, candidate, opts, api.SaveRouteReleaseReviewRequest{EvidenceSHA256: digest})
+	saved, err := client.SaveAppRouteReleaseReview(ctx, slug, candidate, opts, api.SaveRouteReleaseReviewRequest{
+		EvidenceSHA256: digest, RequireCurrent: checks.revalidateSave(),
+	})
 	if err != nil {
 		return printErr("Could not save route review", err)
 	}

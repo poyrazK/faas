@@ -94,6 +94,7 @@ type RouteReleaseReviewSnapshotPage struct {
 
 type SaveRouteReleaseReviewRequest struct {
 	EvidenceSHA256 string `json:"evidence_sha256"`
+	RequireCurrent bool   `json:"require_current,omitempty"`
 }
 
 func routeReleaseReviewPath(slug, deploymentID string, opts RouteReleaseReviewOptions) string {

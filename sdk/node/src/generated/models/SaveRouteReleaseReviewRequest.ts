@@ -7,5 +7,9 @@
  */
 export type SaveRouteReleaseReviewRequest = {
   evidence_sha256: string;
+  /**
+   * Revalidate the evidence digest against current budgets and telemetry even if the review is already saved.
+   */
+  require_current?: boolean;
 };
 

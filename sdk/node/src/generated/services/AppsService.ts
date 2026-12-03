@@ -4853,7 +4853,7 @@ export class AppsService {
      */
     since?: string,
     /**
-     * Exclusive end of the release traffic window. The service bounds recent data to settled telemetry.
+     * Exclusive end of the release traffic window. Comparisons without an explicit end use the latest whole minute settled for release evidence.
      */
     until?: string,
     /**

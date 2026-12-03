@@ -4708,6 +4708,7 @@ var cliCommands = []cliCommand{
 			{Name: "save-verdict", Short: "save the exact verdict and emit the saved artifact with --json"},
 			{Name: "save-review", Short: "save the budgeted route review and emit the saved artifact with --json"},
 			{Name: "evidence-sha256", Value: "SHA256", Short: "pin --save-review to a digest from an exact window and release pair"},
+			{Name: "require-current", Short: "revalidate saved evidence against current budgets and telemetry"},
 			{Name: "budgeted", Short: "review all routes with a budget for --candidate"},
 		}}, {Name: "reviews", Short: "Prepare or read route evidence for a candidate release", Subcommands: []cliSub{
 			{Name: "prepare", Positionals: []string{"<slug>"}, Short: "Find the baseline and closed window for a canary review", Flags: []cliFlag{
