@@ -402,6 +402,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                            true,
 	"POST /v1/sandbox-egress-proxies":                           true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-browser-challenge-channels":                true,
+	"PUT /v1/sandbox-browser-challenge-channels":                true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,

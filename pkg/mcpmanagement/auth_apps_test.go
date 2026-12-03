@@ -107,10 +107,15 @@ func TestAuthSetupCommandValidates(t *testing.T) {
 
 func TestAuthWarnings(t *testing.T) {
 	settings := map[string]any{"signup": map[string]any{"enabled": true}, "password": map[string]any{"leaked_password_check": false}}
-	if got := authWarnings(settings); len(got) != 2 {
+	if got := authWarnings(settings); len(got) != 3 || !strings.Contains(got[0], "No email provider") {
 		t.Fatalf("warnings = %v", got)
 	}
-	settings = map[string]any{"signup": map[string]any{"enabled": true}, "captcha": map[string]any{"provider": "turnstile"}, "password": map[string]any{"leaked_password_check": true}}
+	settings = map[string]any{"signup": map[string]any{"enabled": true}, "captcha": map[string]any{"provider": "turnstile"}, "password": map[string]any{"leaked_password_check": true}, "email": map[string]any{"configured": true}}
+	if got := authWarnings(settings); len(got) != 0 {
+		t.Fatalf("warnings = %v", got)
+	}
+	// Autoconfirm needs no email to sign people up.
+	settings = map[string]any{"signup": map[string]any{"enabled": true, "autoconfirm": true}, "captcha": map[string]any{"provider": "turnstile"}, "password": map[string]any{"leaked_password_check": true}}
 	if got := authWarnings(settings); len(got) != 0 {
 		t.Fatalf("warnings = %v", got)
 	}

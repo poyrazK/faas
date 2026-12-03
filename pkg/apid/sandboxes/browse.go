@@ -132,7 +132,7 @@ type BrowserStore interface {
 // plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3). A call already
 // linked returns its session
 // with existing set.
-func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
+func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool, egressProxy string,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
 	store, ok := h.Store.(BrowserStore)
 	if !ok || h.Store == nil {
@@ -147,7 +147,8 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, u
 		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
 	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
-		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})
+		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: egressProxy},
+		IdleTimeoutS: idle, LifetimeS: lifetime}})
 	if prob != nil {
 		return sb, false, prob
 	}
