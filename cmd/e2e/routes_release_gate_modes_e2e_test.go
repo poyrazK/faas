@@ -38,7 +38,15 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load seeded account: %v", err)
 	}
-	org := h.SeedOrg(ctx, owner.ID, slug, "Route review organization", state.OrgRoleOwner)
+	org, err := store.CreateOrg(ctx, state.Org{
+		Slug: slug, Name: "Route review organization", Plan: api.PlanPro, Status: state.OrgStatusActive,
+	})
+	if err != nil {
+		t.Fatalf("create organization: %v", err)
+	}
+	if err := store.AddOrgMember(ctx, org.ID, owner.ID, state.OrgRoleOwner, nil); err != nil {
+		t.Fatalf("add organization owner: %v", err)
+	}
 	project, err := store.CreateProject(ctx, state.Project{
 		AccountID: owner.ID, OrgID: org.ID, Slug: slug, ProductionBranch: "main", ScanSource: state.ProjectScanSourceConvention,
 	})
