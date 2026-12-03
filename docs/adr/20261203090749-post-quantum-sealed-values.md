@@ -201,8 +201,12 @@ What changes are the limits that assume a 62-character classic recipient:
   `^age1[0-9a-z]{58}$`, `^age1[a-z0-9]+$ AND length(kid) <= 128`, and
   `length(...)` caps of 200, 255 and 256. One migration replaces each with
   `^age1(pq1)?[0-9a-z]+$` and a length of at most
-  `api.AgeRecipientMaxBytes` (2,048). The new constraint is added `NOT VALID`,
-  then validated. Every existing row already satisfies it.
+  `api.AgeRecipientMaxBytes` (2,048). The new constraint is added `NOT VALID`
+  under a temporary name and validated; the old one is dropped and the new
+  one takes its name, because apid's mail readiness queries and later
+  migrations look constraints up by name. Every existing row already
+  satisfies it. The rename is a contract change, so the slice 2 migrations
+  ship in a full release.
 - Go validators with the same assumption: `executionpayload` caps a kid at
   255 bytes. It moves to `api.AgeRecipientMaxBytes`.
 
@@ -216,8 +220,8 @@ any of these caps today would not fit once it is sealed to a hybrid key.
 
 - `api.SealedHybridOverheadBytes` (3,072: two hybrid stanzas add 2,918) is
   added to every such cap: the 32 `CHECK (octet_length(...))` constraints in
-  the slice 2 migration, the six limits.go constants, and the
-  outbound-credential check in `pkg/state`. Plaintext caps, which customers
+  the slice 2 migrations, the six limits.go constants, and the
+  outbound-credential and snapshot sealed-key checks in `pkg/state`. Plaintext caps, which customers
   see, do not change.
 - `secretbox.TestHybridOverheadFitsEveryClassicValue` seals the largest value
   that fit each old cap (4 KiB, 8 KiB, 16 KiB, 64 KiB) to one and two classic
@@ -320,7 +324,7 @@ No code changes for TLS. The custom lint check of §1 also fails on:
 |---|---|---|
 | 0 | cp-state operator recipients to `age1pq1…` (config) | — |
 | 1 | `pkg/agekey` (`*agekey.Identity`/`*agekey.Recipient`, both kinds), every caller moved to it, generation still classic, `dual`/mixed-kind refusal, `pqcryptocheck`, escrow, CD and manifest-credential checks accept `AGE-SECRET-KEY-PQ-1…` (§1, §7) | — |
-| 2 | One migration widening 57 CHECKs (25 kid/recipient, 32 sealed-value caps over 34 columns), `api.AgeRecipientMaxBytes` and `api.SealedHybridOverheadBytes` in limits.go and the Go validators, size tests (§3, §4) | 1 |
+| 2 | Two contract migrations widening 57 CHECKs under their existing names (25 kid/recipient, 32 sealed-value caps over 34 columns; the two `platform_mail_producer_outbox` caps in their own migration), `api.AgeRecipientMaxBytes` and `api.SealedHybridOverheadBytes` in limits.go and the Go validators, size tests (§3, §4) | 1 |
 | 3 | Probe per kind (`<d>-pq` row), `migrate --check --previous` and `faas_seal_domain_classical_envelopes{domain}`, re-seal classical to hybrid through the rotation path, `seal-domain init --kind` defaulting to `pq` (so escrow `rotate` too) | 1 out of the rollback window, 2 |
 | 4 | `outbound`: rotate, switch writers, re-seal, contract | 1–3, slice 1 out of the rollback window |
 | 5 | `runtime`, then the §5 order, one domain per release | 4 |
