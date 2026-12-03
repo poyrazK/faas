@@ -73,7 +73,7 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 	if err != nil {
 		return nil, nil, fmt.Errorf("read session browser profile: %w", err)
 	}
-	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes()}
+	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes(p.Kind)}
 	if p.Kind == agentstore.ProfileKindDesktop {
 		out.Kind = agentstore.ProfileKindDesktop
 	}
@@ -84,10 +84,13 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 }
 
 // browserProfileLoadMaxBytes bounds a profile load: the largest plan's
-// profile size of either kind (ADR-20261124075005 amendment 10), which any
-// save fit under.
-func browserProfileLoadMaxBytes() int64 {
-	return int64(max(slices.Max(api.SandboxBrowserProfileMaxMB[:]), slices.Max(api.SandboxDesktopProfileMaxMB[:]))) << 20
+// profile size of its kind (ADR-20261124075005 amendment 10), which any
+// save of that kind fit under.
+func browserProfileLoadMaxBytes(kind string) int64 {
+	if kind == agentstore.ProfileKindDesktop {
+		return int64(slices.Max(api.SandboxDesktopProfileMaxMB[:])) << 20
+	}
+	return int64(slices.Max(api.SandboxBrowserProfileMaxMB[:])) << 20
 }
 
 // profileSaveMaxMB is the plan's size for a save of the profile's kind.
