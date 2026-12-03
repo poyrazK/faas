@@ -10,6 +10,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // TestSealOpenRoundTrip exercises the happy path: Seal → Open returns the
@@ -634,5 +635,45 @@ func TestSealHybridAndRefuseMixedKinds(t *testing.T) {
 	}
 	if _, err := SealBytesTo([]*agekey.Recipient{classic.Recipient(), hybrid.Recipient()}, "ns", []byte("x"), 64); !errors.Is(err, agekey.ErrMixedKinds) {
 		t.Fatalf("SealBytesTo(mixed) err = %v, want ErrMixedKinds", err)
+	}
+}
+
+// Any value that fit a sealed-value cap under a classic key still fits once
+// the cap grows by api.SealedHybridOverheadBytes and the key is hybrid
+// (ADR-20261203090749 §4). Covers single- and two-recipient envelopes.
+func TestHybridOverheadFitsEveryClassicValue(t *testing.T) {
+	classic, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := agekey.GenerateClassicIdentity()
+	hybrid, _ := agekey.GenerateHybridIdentity()
+	hybrid2, _ := agekey.GenerateHybridIdentity()
+	for _, recipients := range [][2][]*agekey.Recipient{
+		{{classic.Recipient()}, {hybrid.Recipient()}},
+		{{classic.Recipient(), other.Recipient()}, {hybrid.Recipient(), hybrid2.Recipient()}},
+	} {
+		for _, oldCap := range []int{4096, 8192, 16384, 65536} {
+			// The largest plaintext whose classic envelope fit oldCap.
+			probe, err := SealBytesTo(recipients[0], "ns", nil, oldCap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plaintext := bytes.Repeat([]byte("x"), oldCap-len(probe))
+			classicBlob, err := SealBytesTo(recipients[0], "ns", plaintext, oldCap)
+			if err != nil || len(classicBlob) > oldCap {
+				t.Fatalf("cap %d: classic envelope %d bytes, %v", oldCap, len(classicBlob), err)
+			}
+			hybridBlob, err := SealBytesTo(recipients[1], "ns", plaintext, oldCap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if newCap := oldCap + api.SealedHybridOverheadBytes; len(hybridBlob) > newCap {
+				t.Errorf("cap %d, %d recipients: hybrid envelope %d bytes exceeds %d", oldCap, len(recipients[1]), len(hybridBlob), newCap)
+			}
+		}
+	}
+	if r := hybrid.Recipient().String(); len(r) > api.AgeRecipientMaxBytes {
+		t.Errorf("hybrid recipient %d bytes exceeds api.AgeRecipientMaxBytes", len(r))
 	}
 }

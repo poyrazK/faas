@@ -377,7 +377,7 @@ func validateCreateExecution(params CreateExecutionParams) error {
 		return fmt.Errorf("%w: plaintext byte counts are outside hard bounds", ErrExecutionInvalid)
 	}
 	if len(params.SealedPayload) == 0 || len(params.SealedPayload) > api.ExecutionSealedPayloadMaxBytes ||
-		strings.TrimSpace(params.PayloadKID) == "" || len(params.PayloadKID) > 255 {
+		strings.TrimSpace(params.PayloadKID) == "" || len(params.PayloadKID) > api.AgeRecipientMaxBytes {
 		return fmt.Errorf("%w: sealed payload or key id is outside hard bounds", ErrExecutionInvalid)
 	}
 	for _, redemption := range params.ArtifactGrantRedemptions {
