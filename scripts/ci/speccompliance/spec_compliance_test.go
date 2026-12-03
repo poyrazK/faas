@@ -899,6 +899,7 @@ var dtoExclude = map[string]bool{
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
 	"WorkspaceRouteRegressionHistoryQuery": true,
+	"DebugRouteRecoveryOptions":            true, // Client query parameters are declared on the route.
 	// ADR-20261130140000: the slice of a change event apid reads to match
 	// webhook rules; the payload's data is documented as an open object.
 	"DataAPIChangeData": true,
@@ -1382,6 +1383,7 @@ var schemaSpecOnly = map[string]bool{
 	"KafkaSASLMechanism":           true,
 	"EnvDiffKind":                  true, // ADR-117 PR-C: typed-string discriminator in pkg/api/env_diff.go (scanner only sees *ast.StructType)
 	"RequestAnalyticsTelemetryGap": true, // closed string enum for RequestAnalytics*Response.telemetry_gaps ([]string in pkg/api)
+	"DebugRouteStartupGroup":       true, // String field validated by api.ValidDebugRouteStartupGroup.
 	"ResourceProfile":              true, // Named resource profile is a typed string; the scanner registers struct DTOs only.
 	"ServiceBindingPolicy":         true, // Typed-string enum in pkg/api/service_bindings.go; the schema is still part of the wire contract.
 	"ServiceBindingTransport":      true, // Typed-string enum in pkg/api/service_bindings.go; the schema is part of the binding transport wire contract.
@@ -1917,7 +1919,11 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", dtoFile),
 		filepath.Join(root, "pkg", "api", "support.go"),
 		filepath.Join(root, "pkg", "api", "deleted_apps.go"),
+		filepath.Join(root, "pkg", "api", "app_health_triage.go"),
+		filepath.Join(root, "pkg", "api", "debug_route_discovery.go"),
+		filepath.Join(root, "pkg", "api", "deployment_failure.go"),
 		filepath.Join(root, "pkg", "api", "deployment_response_check.go"),
+		filepath.Join(root, "pkg", "api", "route_recovery.go"),
 		filepath.Join(root, "pkg", "api", devBucketsFile),
 		filepath.Join(root, "pkg", "api", "mcp_policy.go"),
 		filepath.Join(root, "pkg", "api", "mcp_access_fingerprint.go"),
@@ -2440,6 +2446,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// The preview response embeds the stable database switch's fields.
 	for field := range dtos["DatabaseSwitch"] {
 		dtos["MigrationDatabaseSwitch"][field] = true
+	}
+	// The latency sample also serializes the embedded request evidence fields.
+	for field := range dtos["DebugRouteRecoveryExample"] {
+		dtos["DebugRouteLatencySample"][field] = true
 	}
 	addRuntimeBuildSchemas(t, root, spec, dtos)
 	// The guest, scheduler and API share diagnostic DTOs. Check their
