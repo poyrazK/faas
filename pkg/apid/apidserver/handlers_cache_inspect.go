@@ -51,9 +51,11 @@ func (s *server) inspectCacheMetadata(ctx context.Context, app state.App, ruleID
 }
 
 func (s *server) inspectCacheAcrossGateways(ctx context.Context, app state.App, ruleID string, input api.CacheInspectRequest) []api.CacheSavedCheckGatewayResult {
-	ctx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
-	defer cancel()
-	targets, err := s.cacheInspectionTargets(ctx)
+	// Bound discovery separately so the probe scheduler can apply its
+	// roster-dependent budget within the caller's deadline.
+	discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
+	targets, err := s.cacheInspectionTargets(discoveryCtx)
+	cancel()
 	if err != nil || len(targets) == 0 {
 		return nil
 	}

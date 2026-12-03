@@ -546,3 +546,51 @@ func TestClientRecheckAllCacheRefreshRoutesAcceptsFullRoster(t *testing.T) {
 		}
 	}
 }
+
+func TestClientListCacheSavedChecksAcceptsFullRosters(t *testing.T) {
+	checkedAt := time.Date(2026, 12, 3, 12, 1, 1, 123456789, time.UTC)
+	version := strings.Repeat("c", CacheRefreshReleaseIDMaxBytes)
+	age, freshness := int64(3), int64(120)
+	gateways := make([]CacheSavedCheckGatewayResult, TrafficRuntimeObservationMaxNodes)
+	for i := range gateways {
+		gateways[i] = CacheSavedCheckGatewayResult{CheckedAt: checkedAt, Responded: true, Result: CacheInspectResult{
+			ContentVersion: version, State: "fresh", Tier: "local", AgeSeconds: &age, FreshForSeconds: &freshness,
+		}}
+	}
+	checks := make([]CacheSavedCheck, CacheSavedChecksMaxPerApp)
+	for i := range checks {
+		checks[i] = CacheSavedCheck{
+			ID: "check-" + string(rune('a'+i)),
+			CacheSavedCheckRequest: CacheSavedCheckRequest{
+				RuleID: "rule", Inspection: CacheInspectRequest{Host: "shop.example.com", Path: "/api/route-" + string(rune('a'+i))},
+			},
+			ExpectedContentVersion: version,
+			LastRun:                &CacheSavedCheckRun{ExpectedContentVersion: version, CheckedAt: checkedAt, Gateways: gateways},
+		}
+	}
+	body, err := json.Marshal(checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(body)) <= maxResponseBodyBytes {
+		t.Fatalf("fixture has only %d bytes", len(body))
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	got, err := NewClient(server.URL, "test").ListCacheSavedChecks(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != CacheSavedChecksMaxPerApp {
+		t.Fatalf("got %d saved checks", len(got))
+	}
+	for _, check := range got {
+		if check.LastRun == nil || len(check.LastRun.Gateways) != TrafficRuntimeObservationMaxNodes ||
+			check.LastRun.Gateways[len(check.LastRun.Gateways)-1].Result.ContentVersion != version {
+			t.Fatalf("check %s returned an incomplete gateway roster", check.ID)
+		}
+	}
+}

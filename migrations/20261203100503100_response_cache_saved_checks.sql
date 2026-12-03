@@ -4,7 +4,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE response_cache_saved_checks (
+CREATE TABLE IF NOT EXISTS response_cache_saved_checks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     -- Keep the selected rule identifier after its deletion so a saved check
@@ -18,7 +18,7 @@ CREATE TABLE response_cache_saved_checks (
     CONSTRAINT response_cache_saved_checks_run_check CHECK ((checked_at IS NULL) = (last_run IS NULL))
 );
 
-CREATE INDEX response_cache_saved_checks_app_idx
+CREATE INDEX IF NOT EXISTS response_cache_saved_checks_app_idx
     ON response_cache_saved_checks (app_id, created_at, id);
 
 -- +goose Down

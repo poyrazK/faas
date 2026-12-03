@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +229,47 @@ func TestEdgeRuleStatsScopesCacheRefreshImpact(t *testing.T) {
 	if err := json.Unmarshal(check(own.ID, http.StatusOK).Body.Bytes(), &out); err != nil ||
 		out.CacheRefreshImpact == nil || out.CacheRefreshImpact.State != "baseline_unavailable" {
 		t.Fatalf("stats = %+v, decode %v", out, err)
+	}
+}
+
+func TestCacheRefreshImpactCountsStartupWake(t *testing.T) {
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		t.Skip("promtool is not installed")
+	}
+	query := cacheRefreshImpactQuery("app", "rule")
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="eligible_get",cache_activity_generation="before"}'
+    values: '0+1x749 stale'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="eligible_get",cache_activity_generation="after"}'
+    values: '_x749 0+1x750'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="refresh_wake",cache_activity_generation="before"}'
+    values: '3x749 stale'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="refresh_wake",cache_activity_generation="after"}'
+    values: '_x749 1x750'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",instance="node",cache_activity_generation="before"}'
+    values: '10x749 stale'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",instance="node",cache_activity_generation="after"}'
+    values: '_x749 45000x750'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="route_wake",cache_activity_generation="before"}'
+    values: '0x749 stale'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="route_wake",cache_activity_generation="after"}'
+    values: '_x749 0x750'
+  promql_expr_test:
+  - expr: 'round(sum((%s) and on(outcome) gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="refresh_wake"}))'
+    eval_time: 25h
+    exp_samples:
+    - labels: '{}'
+      value: 1
+`, query)
+	path := filepath.Join(t.TempDir(), "cache-refresh-impact.yml")
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), promtool, "test", "rules", path).CombinedOutput(); err != nil {
+		t.Fatalf("promtool: %v\n%s", err, out)
 	}
 }

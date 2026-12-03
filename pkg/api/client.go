@@ -75,10 +75,11 @@ const cookieOnlyAdminStatusPath = "/v1/admin/status/incidents"
 const (
 	maxResponseBodyBytes  = int64(4 << 20)
 	maxAccountExportBytes = int64(1 << 30)
-	// A grouped recheck can report every gateway for every route. Allow 1 KiB
-	// per observation, including a fully JSON-escaped content version, and
-	// space for the receipt and route paths.
-	cacheRefreshGroupRecheckMaxResponseBytes = int64(CacheRefreshMaxRoutes*TrafficRuntimeObservationMaxNodes*1024 + 128<<10)
+	// A gateway observation can include a fully JSON-escaped content version.
+	// The response limits also reserve space for receipt and saved check metadata.
+	cacheGatewayObservationMaxBytes          = 1 << 10
+	cacheRefreshGroupRecheckMaxResponseBytes = int64(CacheRefreshMaxRoutes*TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (128 << 10))
+	cacheSavedCheckListMaxResponseBytes      = int64(CacheSavedChecksMaxPerApp * (TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (32 << 10)))
 	// rollbackRequestTimeout covers the server-side durability check for a
 	// historical rootfs. On an OCI cache miss apid downloads and hashes the
 	// signed layer before accepting the rollback; the normal 30s JSON timeout
@@ -586,6 +587,8 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 			limit = RouteCheckHistoryEntryMaxBytes
 		case *CacheRefreshGroupRecheckResult:
 			limit = cacheRefreshGroupRecheckMaxResponseBytes
+		case *[]CacheSavedCheck:
+			limit = cacheSavedCheckListMaxResponseBytes
 		}
 	}
 	data, err := readBoundedResponse(resp, limit)
