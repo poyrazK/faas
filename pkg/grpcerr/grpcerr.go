@@ -87,7 +87,7 @@ func codeToGRPC(code string) codes.Code {
 		// CodeInstanceFrozen (ADR-1151): the gateway treats Unavailable as a
 		// stale route and wakes the instance through schedd.
 		return codes.Unavailable
-	case api.CodeBeforeCheckpointFailed, api.CodeDatabaseCutoverFenced, api.CodeEgressCircuitRevision, api.CodeEnvironmentQualificationUnconfirmed,
+	case api.CodeBeforeCheckpointFailed, api.CodeDatabaseCutoverFenced, api.CodeSandboxEgressProxyUnavailable, api.CodeEgressCircuitRevision, api.CodeEnvironmentQualificationUnconfirmed,
 		api.CodeInstanceNotFreezable, api.CodeInstanceBusy, api.CodeFrozenInstanceRefused, api.CodeFrozenCompressUnavailable:
 		return codes.FailedPrecondition
 	case api.CodeBillingPastDue,

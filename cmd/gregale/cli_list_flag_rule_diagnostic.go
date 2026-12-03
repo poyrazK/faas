@@ -20,7 +20,7 @@ func listFlagRuleDiagnosticForError(err error) *cliFlagRuleDiagnostic {
 
 func listFlagRuleHelpArgv(command string) []string {
 	argv := []string{"gregale", "--json", "help"}
-	commands := offlineCapabilityView().discoverableCommands(visibleCliCommands())
+	commands := offlineDiscoverableCliCommands()
 	if document, ok := jsonHelpLookup(cliTreeManifest(commands), strings.Fields(command)); ok {
 		return append(argv, strings.Fields(strings.TrimPrefix(document.Command, "gregale "))...)
 	}
