@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from ..models.scheduled_release import ScheduledRelease
     from ..models.secret_scan_result import SecretScanResult
     from ..models.service_rollout_handoff_response import ServiceRolloutHandoffResponse
+    from ..models.startup_probe_failure import StartupProbeFailure
     from ..models.workflow_spec import WorkflowSpec
     from ..models.workload_dependency import WorkloadDependency
 
@@ -145,6 +146,9 @@ class DeploymentResponse:
     """Human-readable cause with observed value."""
     error_fix: None | str | Unset = UNSET
     """Prescriptive remediation (1-3 lines)."""
+    startup_probe_failure: StartupProbeFailure | Unset = UNSET
+    """A non-2xx HTTP response observed by the deployment's startup probe. This is not a post-start readiness or
+    liveness result."""
     error_relevant_logs: list[LogExcerpt] | Unset = UNSET
     """Per-line log excerpts explaining the failure (error-explanations cluster). Capped at 20 entries × 512 bytes
     by the CLI tripwire."""
@@ -424,6 +428,10 @@ class DeploymentResponse:
             error_fix = UNSET
         else:
             error_fix = self.error_fix
+
+        startup_probe_failure: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.startup_probe_failure, Unset):
+            startup_probe_failure = self.startup_probe_failure.to_dict()
 
         error_relevant_logs: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.error_relevant_logs, Unset):
@@ -743,6 +751,8 @@ class DeploymentResponse:
             field_dict["error_why"] = error_why
         if error_fix is not UNSET:
             field_dict["error_fix"] = error_fix
+        if startup_probe_failure is not UNSET:
+            field_dict["startup_probe_failure"] = startup_probe_failure
         if error_relevant_logs is not UNSET:
             field_dict["error_relevant_logs"] = error_relevant_logs
         if source_url is not UNSET:
@@ -874,6 +884,7 @@ class DeploymentResponse:
         from ..models.scheduled_release import ScheduledRelease
         from ..models.secret_scan_result import SecretScanResult
         from ..models.service_rollout_handoff_response import ServiceRolloutHandoffResponse
+        from ..models.startup_probe_failure import StartupProbeFailure
         from ..models.workflow_spec import WorkflowSpec
         from ..models.workload_dependency import WorkloadDependency
 
@@ -1038,6 +1049,13 @@ class DeploymentResponse:
             return cast(None | str | Unset, data)
 
         error_fix = _parse_error_fix(d.pop("error_fix", UNSET))
+
+        _startup_probe_failure = d.pop("startup_probe_failure", UNSET)
+        startup_probe_failure: StartupProbeFailure | Unset
+        if isinstance(_startup_probe_failure, Unset):
+            startup_probe_failure = UNSET
+        else:
+            startup_probe_failure = StartupProbeFailure.from_dict(_startup_probe_failure)
 
         _error_relevant_logs = d.pop("error_relevant_logs", UNSET)
         error_relevant_logs: list[LogExcerpt] | Unset = UNSET
@@ -1562,6 +1580,7 @@ class DeploymentResponse:
             error_hint=error_hint,
             error_why=error_why,
             error_fix=error_fix,
+            startup_probe_failure=startup_probe_failure,
             error_relevant_logs=error_relevant_logs,
             source_url=source_url,
             commit_sha=commit_sha,

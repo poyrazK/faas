@@ -6835,6 +6835,8 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		len(d.OverrideReadinessProbe) > 0 ||
 		len(d.OverrideMainDependsOn) > 0
 	resp := api.DeploymentResponse{
+		StartupProbeFailure: deploymentStartupProbeFailure(d),
+
 		StagedReview:      d.StagedReview,
 		PromotionHold:     promotionHold,
 		WorkerDrain:       workerDrain,
