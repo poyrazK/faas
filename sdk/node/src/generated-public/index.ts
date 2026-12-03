@@ -1260,6 +1260,8 @@ export type { ProjectDeploymentReadiness } from './models/ProjectDeploymentReadi
 export type { ProjectEnvironmentConfigChange } from './models/ProjectEnvironmentConfigChange.js';
 export type { ProjectEnvironmentConfigDiffResponse } from './models/ProjectEnvironmentConfigDiffResponse.js';
 export type { ProjectEnvironmentConfigResponse } from './models/ProjectEnvironmentConfigResponse.js';
+export type { ProjectEnvironmentConfigVersion } from './models/ProjectEnvironmentConfigVersion.js';
+export type { ProjectEnvironmentConfigVersionsResponse } from './models/ProjectEnvironmentConfigVersionsResponse.js';
 export type { ProjectEnvironmentSharedSecret } from './models/ProjectEnvironmentSharedSecret.js';
 export type { ProjectEnvironmentSharedSecretResponse } from './models/ProjectEnvironmentSharedSecretResponse.js';
 export type { ProjectEnvironmentSharedSecretsResponse } from './models/ProjectEnvironmentSharedSecretsResponse.js';

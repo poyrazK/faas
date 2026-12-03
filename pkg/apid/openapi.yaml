@@ -49211,6 +49211,39 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/environments/{environment}/config/versions:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug whose environment configuration history is listed.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Environment whose configuration versions are listed.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: limit
+        in: query
+        required: false
+        description: Most versions to list, newest first (default 20).
+        schema: { type: integer, minimum: 1, maximum: 100 }
+    get:
+      tags: [projects]
+      operationId: listProjectEnvironmentConfigVersions
+      summary: List an environment's configuration versions.
+      description: Each stored configuration version, newest first, with the keys it added, changed or removed. Sealed keys are not configuration and are not listed.
+      responses:
+        '200':
+          description: Configuration versions with their key-level changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentConfigVersionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/projects/{slug}/environments/{environment}/approval-requests:
     parameters:
       - name: slug
@@ -78410,6 +78443,31 @@ paths:
 
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: limit
+        in: query
+        required: false
+        description: Most company configuration versions to list, newest first (default 20).
+        schema: { type: integer, minimum: 1, maximum: 100 }
+    get:
+      tags: [projects]
+      operationId: listOrgProjectEnvironmentConfigVersions
+      summary: "List a company environment's configuration versions."
+      responses:
+        '200':
+          description: "Company configuration versions with their key-level changes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentConfigVersionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -130957,6 +131015,29 @@ components:
         changes:
           type: array
           items: { $ref: '#/components/schemas/ProjectEnvironmentConfigChange' }
+
+    ProjectEnvironmentConfigVersion:
+      description: One stored configuration version and the keys it changed from the version before it.
+      type: object
+      required: [version, config_hash, created_at, changes]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        config_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        created_at: { type: string, format: date-time }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentConfigChange' }
+
+    ProjectEnvironmentConfigVersionsResponse:
+      description: An environment's configuration versions, newest first.
+      type: object
+      required: [project_slug, environment, versions]
+      properties:
+        project_slug: { type: string }
+        environment: { type: string }
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentConfigVersion' }
 
     ProjectEnvironmentPromotionChange:
       description: One workload's live release identity in a source and target environment.

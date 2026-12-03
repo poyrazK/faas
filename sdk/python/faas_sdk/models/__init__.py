@@ -2485,6 +2485,8 @@ from .project_environment_config_change_kind import ProjectEnvironmentConfigChan
 from .project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
 from .project_environment_config_response import ProjectEnvironmentConfigResponse
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
+from .project_environment_config_version import ProjectEnvironmentConfigVersion
+from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
 from .project_environment_shared_secret import ProjectEnvironmentSharedSecret
 from .project_environment_shared_secret_response import ProjectEnvironmentSharedSecretResponse
 from .project_environment_shared_secrets_response import ProjectEnvironmentSharedSecretsResponse
@@ -5793,6 +5795,8 @@ __all__ = (
     "ProjectEnvironmentConfigDiffResponse",
     "ProjectEnvironmentConfigResponse",
     "ProjectEnvironmentConfigResponseValues",
+    "ProjectEnvironmentConfigVersion",
+    "ProjectEnvironmentConfigVersionsResponse",
     "ProjectEnvironmentSharedSecret",
     "ProjectEnvironmentSharedSecretResponse",
     "ProjectEnvironmentSharedSecretsResponse",
