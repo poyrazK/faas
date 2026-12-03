@@ -91,6 +91,13 @@ func (p *slotPool) acquire(tenant string, wait time.Duration) (ok, overShare boo
 }
 
 // release frees tenant's slot, handing it straight to the next waiter.
+// inUse is the number of slots held now.
+func (p *slotPool) inUse() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.busy
+}
+
 func (p *slotPool) release(tenant string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

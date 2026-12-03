@@ -79,13 +79,12 @@ func TestEdgeWAFInlineSlots(t *testing.T) {
 	}
 }
 
-// adr: 20261202210153 decision 5 — emergency slots come out of the in-path
-// slots, so the two pools together never exceed them.
+// adr: 20261202210153 decision 5 — a quarter of the in-path slots, at
+// least one.
 func TestEdgeWAFEmergencySlots(t *testing.T) {
-	for _, procs := range []int{0, 1, 2, 4, 8, 16, 64} {
-		e, w := EdgeWAFEmergencySlots(procs), EdgeWAFInlineRuleSlots(procs)
-		if e < 1 || w < 1 || e+w != EdgeWAFInlineSlots(procs) {
-			t.Errorf("procs %d: emergency %d + waf %d, want both >= 1 summing to %d", procs, e, w, EdgeWAFInlineSlots(procs))
+	for procs, want := range map[int]int{1: 1, 4: 1, 8: 1, 16: 3, 64: 4} {
+		if got := EdgeWAFEmergencySlots(procs); got != want {
+			t.Errorf("EdgeWAFEmergencySlots(%d) = %d, want %d", procs, got, want)
 		}
 	}
 }

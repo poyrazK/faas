@@ -242,6 +242,13 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	}
 	start := time.Now()
 	tenant := inlineTenant(s)
+	// kind=waf and emergency checks together hold at most the in-path
+	// slots, so they leave a processor to proxying (ADR-20261202210153
+	// decision 5): with every in-path slot busy the check fails open.
+	if i.inlineSlots.inUse()+i.emergencySlots.inUse() >= i.inlineSlots.size {
+		i.settleEmergency(s.AppID, estimate, 0)
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipBusy}
+	}
 	if ok, overShare := i.emergencySlots.acquire(tenant, i.inlineWait); !ok {
 		i.settleEmergency(s.AppID, estimate, 0)
 		reason := gateway.WAFInlineSkipBusy

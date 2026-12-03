@@ -92,7 +92,7 @@ func New(obs Observer, log *slog.Logger) *Inspector {
 		now:     time.Now,
 		budgets: newBudgets(sampleRate),
 
-		inlineSlots:   newSlotPool(api.EdgeWAFInlineRuleSlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
+		inlineSlots:   newSlotPool(api.EdgeWAFInlineSlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
 		inlineWait:    api.EdgeWAFInlineSlotWait,
 		inlineBudgets: newBudgets(inlineRate),
 

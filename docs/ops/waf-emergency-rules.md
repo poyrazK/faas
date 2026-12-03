@@ -57,10 +57,11 @@ with `[running v0]`.
 ## Cost
 
 Emergency checks have their own check slots on each gateway (a quarter of the
-`kind=waf` slots, at least one) and their own
+in-path check slots, at least one, used only while the gateway's in-path
+checks together hold fewer than its in-path slots) and their own
 budget per app (250 ms of checking a second), apart from the slots and budget
-of apps' `kind=waf` rules, so an active rule never makes an app's own WAF rule
-skip more often. A check that cannot get a slot or budget lets the request
+of apps' `kind=waf` rules, so a flood of emergency checks never takes an app's own
+WAF rule's slots or budget. A check that cannot get a slot or budget lets the request
 through and counts `gateway_waf_emergency_checks_total{outcome="skipped"}`;
 `gateway_waf_emergency_skips_total{app,reason}` says why (`budget`, `busy` or
 `account_share`).

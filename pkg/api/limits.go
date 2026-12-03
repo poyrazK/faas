@@ -10694,7 +10694,7 @@ const (
 	// EdgeWAFEmergencyMsPerAppPerSecond and EdgeWAFEmergencyMsPerAppBurst
 	// bound one app's in-path emergency checks in worker milliseconds. They
 	// are a budget of their own, with slots of their own
-	// (EdgeWAFEmergencySlots per node, out of EdgeWAFInlineSlots), so emergency checks never spend what an
+	// (EdgeWAFEmergencySlots per node, within EdgeWAFInlineSlots), so emergency checks never spend what an
 	// app's kind=waf rule needs (ADR-20261202210153 decision 5). The full
 	// 50-rule set costs about 0.06 ms a request without a body, so 250 ms/s
 	// checks a few thousand requests a second per app.
@@ -12278,20 +12278,14 @@ func EdgeWAFInlineSlots(procs int) int {
 
 // EdgeWAFEmergencySlots is the number of in-path WAF emergency check slots
 // for a gatewayd-internal with procs processors: a quarter of the in-path
-// slots (EdgeWAFInlineSlots), at least one, and EdgeWAFInlineRuleSlots the
-// kind=waf checks' share of the rest (ADR-20261202210153 decision 5). The
-// two pools together are EdgeWAFInlineSlots, so in-path checks still leave
-// a processor to proxying, and each pool is its own, so a flood of one kind
-// of check cannot take the other's slots. Emergency checks are short (about
-// 0.06 ms for the full set), so a few slots carry them.
+// slots (EdgeWAFInlineSlots), at least one (ADR-20261202210153 decision 5).
+// kind=waf checks keep all EdgeWAFInlineSlots; an emergency check takes a
+// slot only while kind=waf and emergency checks together hold fewer than
+// EdgeWAFInlineSlots, so in-path checks still leave a processor to
+// proxying. Emergency checks are short (about 0.06 ms for the full set), so
+// a few slots carry them.
 func EdgeWAFEmergencySlots(procs int) int {
 	return max(EdgeWAFInlineSlots(procs)/4, 1)
-}
-
-// EdgeWAFInlineRuleSlots is the kind=waf in-path check slots: the in-path
-// slots the emergency checks do not have.
-func EdgeWAFInlineRuleSlots(procs int) int {
-	return EdgeWAFInlineSlots(procs) - EdgeWAFEmergencySlots(procs)
 }
 
 // EffectiveRetryMaxAttempts resolves a requested durable-invocation attempt

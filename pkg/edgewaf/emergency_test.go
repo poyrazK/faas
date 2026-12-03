@@ -260,16 +260,22 @@ func TestCheckEmergency(t *testing.T) {
 		t.Errorf("no rules = %+v, want clean", res)
 	}
 
-	// Emergency checks have their own slots and budget: kind=waf checks
-	// that hold every inline slot and spent the app's inline budget do not
-	// stop them, and they spend nothing kind=waf checks need.
+	// Emergency checks have their own budget: kind=waf checks that spent
+	// the app's inline budget do not stop them, and they spend nothing
+	// kind=waf checks need. kind=waf checks holding every in-path slot do:
+	// in-path checks together leave a processor to proxying.
+	budgetSpent, _ := newClockedInspector(&recordingObserver{})
+	budgetSpent.WithEmergencyRules(rules)
+	for budgetSpent.admitInline(attack.AppID, estimateInline(0)) {
+	}
+	if res := budgetSpent.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineDetected {
+		t.Errorf("inline budget spent = %+v, want detected", res)
+	}
 	inlineFull, _ := newClockedInspector(&recordingObserver{})
 	inlineFull.WithEmergencyRules(rules)
 	fillInlineSlots(inlineFull)
-	for inlineFull.admitInline(attack.AppID, estimateInline(0)) {
-	}
-	if res := inlineFull.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineDetected {
-		t.Errorf("inline slots and budget spent = %+v, want detected", res)
+	if res := inlineFull.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBusy {
+		t.Errorf("every in-path slot busy = %+v, want skipped busy", res)
 	}
 	fresh, _ := newClockedInspector(&recordingObserver{})
 	fresh.WithEmergencyRules(rules)
