@@ -4,7 +4,9 @@ package state_test
 import (
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -136,6 +138,107 @@ func testSecretGroupLinkLanes(t *testing.T, store secretGroupLinkTestStore) {
 	}
 }
 
+func TestMemSecretGroupReachStaleInstances(t *testing.T) {
+	testSecretGroupReachStaleInstances(t, state.NewMemStore())
+}
+
+// An instance that booted before a group value changed counts as stale until
+// it boots again, and an unset keeps it stale after its retained version is
+// purged.
+func testSecretGroupReachStaleInstances(t *testing.T, store secretGroupLinkTestStore) {
+	f := seedRuntimeAppEnv(t, store)
+	ctx := t.Context()
+	kid := newAgeRecipient(t)
+	if _, err := store.CreateSecretGroup(ctx, state.SecretGroup{AccountID: f.account.ID, Name: "stale"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	set := func(key, hash string) {
+		t.Helper()
+		if _, err := store.SetSecretGroupValue(ctx, "stale", state.SecretGroupValue{AccountID: f.account.ID, Key: key,
+			Ciphertext: []byte(hash), Kid: kid, ValueHash: hash}, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("STALE_KEY", "v1")
+	set("GONE_KEY", "g1")
+	if _, _, err := store.LinkSecretGroup(ctx, "stale", state.SecretGroupLink{AccountID: f.account.ID,
+		Target: state.SecretGroupLinkTarget{Kind: state.SecretGroupTargetApp, AppID: f.app.ID, Scope: "stage"}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	node := runtimeSecretNodeForTest(t, store)
+	guarded := state.WithRuntimeGenerationGuard(ctx, f.app.ID, secretGroupTestGeneration(t, store, f.app.ID))
+	inst, err := store.CreateInstance(guarded, f.app.ID, f.deployments["stage"].ID, string(state.StateColdBooting), 256, node, uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateInstanceState(ctx, inst.ID, string(state.StateRunning)); err != nil {
+		t.Fatal(err)
+	}
+	stale := func() (booted, stale int) {
+		t.Helper()
+		reach, err := store.SecretGroupReach(ctx, f.account.ID, "stale")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range reach {
+			if row.Scope == "stage" {
+				return row.Booted, row.Stale
+			}
+		}
+		t.Fatalf("reach = %+v; want the stage scope", reach)
+		return 0, 0
+	}
+	if booted, n := stale(); booted != 1 || n != 0 {
+		t.Fatalf("after boot: booted %d stale %d; want 1 and 0", booted, n)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if err := store.DeleteSecretGroupValue(ctx, f.account.ID, "stale", "GONE_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PurgeSecretGroupValueVersions(ctx, f.account.ID, "stale", "GONE_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if booted, n := stale(); booted != 1 || n != 1 {
+		t.Fatalf("after an unset with its history purged: booted %d stale %d; want 1 and 1", booted, n)
+	}
+}
+
+func TestMemSecretGroupCloneLinks(t *testing.T) {
+	testSecretGroupCloneLinks(t, state.NewMemStore())
+}
+
+// A clone of an environment is linked to the groups its source is linked to,
+// so its services boot with the same group keys (ADR-20261130214124
+// amendment 1); the source keeps its links.
+func testSecretGroupCloneLinks(t *testing.T, store secretGroupLinkTestStore) {
+	f := seedRuntimeAppEnv(t, store)
+	ctx := t.Context()
+	if _, err := store.CreateSecretGroup(ctx, state.SecretGroup{AccountID: f.account.ID, Name: "cloned"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	stage := state.SecretGroupLinkTarget{Kind: state.SecretGroupTargetEnvironment, ProjectID: f.project.ID, EnvironmentSlug: "stage"}
+	if _, _, err := store.LinkSecretGroup(ctx, "cloned", state.SecretGroupLink{AccountID: f.account.ID, Target: stage}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CloneProjectEnvironment(ctx, state.ProjectEnvironmentClone{
+		AccountID: f.account.ID, ProjectID: f.project.ID, SourceSlug: "stage", TargetSlug: "qa",
+	}, api.MustLimitsFor(api.PlanPro)); err != nil {
+		t.Fatal(err)
+	}
+	links, err := store.ListSecretGroupLinks(ctx, f.account.ID, "cloned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	envs := map[string]bool{}
+	for _, link := range links {
+		envs[link.Target.EnvironmentSlug] = true
+	}
+	if len(links) != 2 || !envs["stage"] || !envs["qa"] {
+		t.Fatalf("links after cloning stage to qa = %+v; want stage and qa", links)
+	}
+}
+
 func TestMemSecretGroupRotateMustExist(t *testing.T) {
 	testSecretGroupRotateMustExist(t, state.NewMemStore())
 }
@@ -170,4 +273,13 @@ func testSecretGroupRotateMustExist(t *testing.T, store secretGroupLinkTestStore
 	if values, err := store.ListSecretGroupValues(ctx, f.account.ID, "rotate"); err != nil || len(values) != 0 {
 		t.Fatalf("values after a refused rotate = %+v, %v; want none", values, err)
 	}
+}
+
+func secretGroupTestGeneration(t *testing.T, store secretGroupLinkTestStore, appID string) int64 {
+	t.Helper()
+	g, err := any(store).(state.AppRuntimeGenerationReader).AppRuntimeGeneration(t.Context(), appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
 }

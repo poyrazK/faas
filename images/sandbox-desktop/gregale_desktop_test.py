@@ -319,6 +319,189 @@ class Clipboard(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class FakeNode:
+    """An accessible element for the tree tests."""
+
+    def __init__(self, role, name="", box=(0, 0, 100, 20), states=("showing",), actions=(), value="", children=(),
+                 editable=False):
+        self.r, self.n, self.b, self.s = role, name, box, set(states)
+        self.a, self.v, self.kids, self.editable = list(actions), value, list(children), editable
+        self.done, self.focused_now, self.text = [], False, None
+
+    def role(self):
+        return self.r
+
+    def name(self):
+        return self.n
+
+    def child_count(self):
+        return len(self.kids)
+
+    def child(self, i):
+        return self.kids[i]
+
+    def states(self):
+        return self.s
+
+    def box(self):
+        return self.b
+
+    def actions(self):
+        return self.a
+
+    def value(self):
+        return self.v
+
+    def do_action(self, i):
+        self.done.append(self.a[i])
+        return True
+
+    def grab_focus(self):
+        self.focused_now = True
+        return True
+
+    def set_text(self, text):
+        if not self.editable:
+            return False
+        self.text = text
+        return True
+
+
+class Tree(unittest.TestCase):
+    """The accessibility tree and element actions (ADR-20261124075005
+    amendment 9), on fake elements: the image smoke test reads a real one."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved_file = gd.TREE_FILE
+        gd.TREE_FILE = os.path.join(self.tmp.name, "tree.json")
+        self.save = FakeNode("push button", "Save", (10, 40, 80, 24), ("showing", "focusable"), ["click"])
+        self.field = FakeNode("text", "Name", (10, 70, 200, 24), ("showing", "focusable", "editable", "focused"),
+                              value="Ada", editable=True)
+        self.secret = FakeNode("password text", "Password", (10, 100, 200, 24), ("showing", "editable"), value="hunter2")
+        hidden = FakeNode("push button", "Hidden", states=())
+        offscreen = FakeNode("push button", "Far", (5000, 5000, 10, 10))
+        filler = FakeNode("filler", "", children=[self.save, self.field, self.secret, hidden, offscreen])
+        self.frame = FakeNode("frame", "Editor", (0, 0, 1024, 768), ("showing", "active"), children=[filler])
+        other = FakeNode("frame", "Other", (0, 0, 1024, 768), ("showing",))
+        self.app = FakeNode("application", "mousepad", children=[other, self.frame])
+        self.apps = [(42, "mousepad", self.app), (7, "xfce4-panel", FakeNode("application", "xfce4-panel"))]
+
+    def tearDown(self):
+        gd.TREE_FILE = self.saved_file
+        self.tmp.cleanup()
+
+    def tree(self, *argv, active_pid=42):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_tree(gd.parse(["tree", *argv]), apps=self.apps, active_pid=active_pid, screen=(1024, 768))
+        return out.getvalue().splitlines()
+
+    def element(self, *argv, xdo=None):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_element(gd.parse(["element", *argv]), apps=self.apps, screen=(1024, 768),
+                           xdo=(xdo if xdo is not None else []).append)
+        return out.getvalue().strip()
+
+    def test_tree_lists_the_active_window(self):
+        lines = self.tree()
+        self.assertEqual(lines, [
+            "screen 1024x768, 4 elements",
+            '[1] frame "Editor" @0,0 1024x768',
+            '  [2] push button "Save" @10,40 80x24 actions=click',
+            '  [3] text "Name" @10,70 200x24 value="Ada" focused editable',
+            '  [4] password text "Password" @10,100 200x24 editable',
+        ])
+
+    def test_scope_all_and_app_filter(self):
+        lines = self.tree("--scope", "all")
+        self.assertIn("# mousepad (pid 42)", lines)
+        self.assertIn('[1] frame "Other" @0,0 1024x768', lines)
+        self.assertNotIn("# xfce4-panel (pid 7)", lines)  # it shows no window
+        with self.assertRaises(RuntimeError):
+            self.tree("--scope", "all", "--app", "panel")
+        with self.assertRaises(RuntimeError):
+            self.tree(active_pid=None)
+        with self.assertRaises(RuntimeError):
+            self.tree(active_pid=999)
+        with self.assertRaises(gd.UsageError):
+            self.tree("--scope", "screen")
+
+    def test_truncates(self):
+        many = FakeNode("list", "", children=[FakeNode("list item", f"item {i}") for i in range(500)])
+        self.apps = [(42, "big", FakeNode("application", "big", children=[FakeNode("frame", "Big", children=[many],
+                                                                                  states=("showing", "active"))]))]
+        lines = self.tree()
+        self.assertEqual(lines[0], f"screen 1024x768, {gd.TREE_MAX_ELEMENTS} elements")
+        self.assertTrue(lines[-1].startswith("(truncated"))
+
+    def test_element_actions(self):
+        self.tree()
+        self.assertEqual(self.element("2", "click"), '[2] push button "Save": click (accessibility)')
+        self.assertEqual(self.save.done, ["click"])
+        xdo = []
+        self.assertEqual(self.element("2", "mouse_click", xdo=xdo), '[2] push button "Save": clicked at 50,52')
+        self.assertEqual(xdo, [["xdotool", "mousemove", "50", "52", "click", "1"]])
+        self.element("3", "click", xdo=xdo)  # no click action: the mouse
+        self.assertEqual(xdo[-1][2:4], ["110", "82"])
+        self.assertEqual(self.element("3", "set_text", "--", "Grace"), '[3] text "Name": text set')
+        self.assertEqual(self.field.text, "Grace")
+        self.element("3", "focus")
+        self.assertTrue(self.field.focused_now)
+        self.save.a = ["press", "Expand or contract"]
+        self.element("2", "expand_or_contract")
+        self.assertEqual(self.save.done[-1], "Expand or contract")
+
+    def test_element_refusals(self):
+        self.tree()
+        with self.assertRaises(RuntimeError):
+            self.element("9", "click")  # not in the tree
+        with self.assertRaises(RuntimeError):
+            self.element("2", "toggle")  # not one of its actions
+        with self.assertRaises(RuntimeError):
+            self.element("2", "set_text", "--", "x")  # not editable
+        # Editable but without EditableText, as Chromium's fields: focus,
+        # select all and type.
+        xdo = []
+        self.assertEqual(self.element("4", "set_text", "--", "s3cret", xdo=xdo), '[4] password text "Password": text typed')
+        self.assertEqual(xdo, [["xdotool", "key", "--clearmodifiers", "ctrl+a"],
+                               ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "s3cret"]])
+        for argv in (("x", "click"), ("0", "click"), ("2", "do;rm"), ("2", "-x"), ("3", "set_text"), ("2", "click", "--", "x"),
+                     ("3", "set_text", "--", "x" * (gd.TYPE_MAX_CHARS + 1))):
+            with self.assertRaises(gd.UsageError, msg=argv):
+                self.element(*argv)
+        self.save.n = "Save as"
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            self.element("2", "click")
+        self.app.kids[1].kids = []
+        with self.assertRaisesRegex(RuntimeError, "gone"):
+            self.element("3", "focus")
+        self.apps = self.apps[1:]
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            self.element("3", "focus")
+
+    def test_chromium_noise(self):
+        # Chromium gives every element doDefault and showContextMenu and
+        # stands U+FFFC in a container's text for each child.
+        go = FakeNode("push button", "Go", (10, 40, 30, 20), actions=["press", "showContextMenu"], value="￼")
+        panel = FakeNode("panel", "", (0, 0, 500, 500), actions=["doDefault", "showContextMenu"], value="￼￼",
+                         children=[go])
+        frame = FakeNode("frame", "Page", (0, 0, 500, 500), ("showing", "active"), children=[panel])
+        self.apps = [(42, "Chromium", FakeNode("application", "Chromium", children=[frame]))]
+        self.assertEqual(self.tree()[1:], ['[1] frame "Page" @0,0 500x500', '  [2] push button "Go" @10,40 30x20 actions=press'])
+        self.assertEqual(self.element("2", "click"), '[2] push button "Go": press (accessibility)')
+
+    def test_act_runs_tree_and_element(self):
+        self.assertIn("tree", gd.ACT_COMMANDS)
+        self.assertIn("element", gd.ACT_COMMANDS)
+
+
 class Wait(unittest.TestCase):
     def run_wait(self, answers, *cli):
         calls = []

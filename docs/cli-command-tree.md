@@ -603,6 +603,7 @@ touch them. The tables below map each earlier name.
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |
+| `gregale projects environments env history` | `gregale environment env history` |
 | `gregale projects environments env list` | `gregale environment env list` |
 | `gregale projects environments env push` | `gregale environment env push` |
 | `gregale projects environments env set` | `gregale environment env set` |

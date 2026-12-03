@@ -3,7 +3,8 @@
 # start the desktop as the session's uid with no network, wait for it, and
 # drive it with gregale-desktop: size, a screenshot, pointer, keys, typing,
 # an app launch and its window, a session recording (amendment 7), and both
-# live view ports with the clipboard and a file drop (amendment 8). Then a warm snapshot's
+# live view ports with the clipboard and a file drop (amendment 8), and the
+# accessibility tree with element actions (amendment 9). Then a warm snapshot's
 # prewarm (§3b): it must leave nothing running, and a start after it must
 # come up as on a fresh boot.
 #
@@ -125,6 +126,32 @@ docker exec -i "${name}" python3 -I - < "$(dirname "$0")/view_smoke.py"
 gd clipboard set -- "copied by smoke"
 clip=$(gd clipboard get)
 [[ "${clip}" == "copied by smoke" ]] || { echo "clipboard get = '${clip}'" >&2; exit 1; }
+
+# The accessibility tree (amendment 9): a GTK program's text, then a page's
+# field and button in Chromium, set and pressed through accessibility.
+gd tree --scope all --app mousepad > "${out}/mousepad-tree"
+grep -q 'hello from gregale' "${out}/mousepad-tree" || { echo "mousepad's tree lacks its text:" >&2; cat "${out}/mousepad-tree" >&2; exit 1; }
+gd launch chromium -- 'data:text/html,<title>a11y</title><input aria-label="Query"><button onclick="document.title=document.querySelector(`input`).value">Go</button>'
+for _ in $(seq 1 40); do
+  gd tree --scope all --app chromium > "${out}/page-tree" 2>&1 || true
+  if grep -q '"Query"' "${out}/page-tree" && grep -q -E '(push )?button "Go"' "${out}/page-tree"; then break; fi
+  sleep 0.5
+done
+field=$(sed -n -E 's/^ *\[([0-9]+)\] [a-z ]+ "Query".*/\1/p' "${out}/page-tree" | head -1)
+go=$(sed -n -E 's/^ *\[([0-9]+)\] (push )?button "Go".*/\1/p' "${out}/page-tree" | head -1)
+[[ -n "${field}" && -n "${go}" ]] || { echo "the page's tree lacks its field or button:" >&2; cat "${out}/page-tree" >&2; exit 1; }
+gd element "${field}" set_text -- "typed by a11y"
+gd element "${go}" click
+for _ in $(seq 1 20); do
+  if gd windows --app chromium | grep -q 'typed by a11y'; then break; fi
+  sleep 0.25
+done
+gd windows --app chromium | grep -q 'typed by a11y' ||
+  { echo "the page's button did not see the text set through accessibility:" >&2; gd windows >&2; exit 1; }
+set +e
+gd element 9999 click 2>/dev/null; [[ $? == 1 ]] || { echo "an unknown ref did not exit 1" >&2; exit 1; }
+set -e
+echo "tree: $(head -1 "${out}/page-tree"); field ${field} set, button ${go} pressed"
 
 echo "processes (RSS MB):"
 docker exec "${name}" ps -eo rss=,comm= | awk '{t+=$1; printf "  %6.1f %s\n", $1/1024, $2} END {printf "  %6.1f total\n", t/1024}' | sort -n | tail -12
