@@ -295,7 +295,7 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 		t.Fatalf("debug usage with the debugger hidden = %q", usage)
 	}
 	help := debugUsageOutput(t, "debug", "--help")
-	if strings.Contains(help, "requests list") || strings.Contains(help, "  compare ") ||
+	if strings.Contains(help, "\n  requests ") || strings.Contains(help, "\n  compare ") ||
 		!strings.Contains(help, "  coverage ") || !strings.Contains(help, "  investigate ") {
 		t.Fatalf("debug --help with the debugger hidden:\n%s", help)
 	}
@@ -326,8 +326,8 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 		t.Fatalf("debug usage with every capability shown = %q", usage)
 	}
 	help = debugUsageOutput(t, "debug", "--help")
-	for _, exposed := range []string{"  requests list ", "  compare ", "  bundle ", "  evidence "} {
-		if !strings.Contains(help, exposed) {
+	for _, exposed := range []string{"requests", "compare", "bundle", "evidence"} {
+		if !strings.Contains(help, "\n  "+exposed+" ") {
 			t.Fatalf("debug --help with every capability shown is missing %q:\n%s", exposed, help)
 		}
 	}
