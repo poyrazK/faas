@@ -133,7 +133,7 @@ func (r realtimeEndpointReconcile) desiredPolicy(ctx context.Context, want grega
 	case want.Auth == gregalemanifest.RealtimeAuthNone:
 		p.authMode = api.RealtimeAuthModeNone
 	default:
-		if !applicationAuthForAccount() {
+		if !applicationAuthForAccountContext(ctx) {
 			return p, fmt.Errorf("auth: %s names an Auth app, which is not available", want.Auth)
 		}
 		issuer, err := resolveAuthIssuer(ctx, r.client, want.Auth)

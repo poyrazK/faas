@@ -13,6 +13,7 @@ package main
 // the reference.
 
 import (
+	"context"
 	"flag"
 	"os"
 	"strings"
@@ -49,10 +50,16 @@ func applicationAuthInView(view capabilityView) bool {
 // unconfirmed view (the capability read failed) runs them and lets apid
 // answer, rather than calling a released account's command unknown.
 func applicationAuthForAccount() bool {
+	return applicationAuthForAccountContext(context.Background())
+}
+
+// applicationAuthForAccountContext is applicationAuthForAccount for a caller
+// holding a context, which bounds the account view read.
+func applicationAuthForAccountContext(ctx context.Context) bool {
 	if applicationAuthCLI() {
 		return true
 	}
-	view := discoveryCapabilityView()
+	view := discoveryCapabilityViewContext(ctx)
 	return view.unconfirmed || applicationAuthInView(view)
 }
 
@@ -138,7 +145,13 @@ func releasedFlags(flags []cliFlag) []cliFlag {
 // unreleasedStringFlag registers an application Auth flag only while Auth
 // is turned on; otherwise the flag does not exist.
 func unreleasedStringFlag(fs *flag.FlagSet, name, usage string) *string {
-	if applicationAuthForAccount() {
+	return unreleasedStringFlagContext(context.Background(), fs, name, usage)
+}
+
+// unreleasedStringFlagContext is unreleasedStringFlag for a caller holding a
+// context.
+func unreleasedStringFlagContext(ctx context.Context, fs *flag.FlagSet, name, usage string) *string {
+	if applicationAuthForAccountContext(ctx) {
 		return fs.String(name, "", usage)
 	}
 	return new(string)
@@ -147,7 +160,13 @@ func unreleasedStringFlag(fs *flag.FlagSet, name, usage string) *string {
 // templateAvailable reports whether a template name may be materialized by
 // init and deploy: the Auth template only while Auth is turned on.
 func templateAvailable(name string) bool {
-	return templates.Exists(name) && (name != "auth" || applicationAuthForAccount())
+	return templateAvailableContext(context.Background(), name)
+}
+
+// templateAvailableContext is templateAvailable for a caller holding a
+// context.
+func templateAvailableContext(ctx context.Context, name string) bool {
+	return templates.Exists(name) && (name != "auth" || applicationAuthForAccountContext(ctx))
 }
 
 // dataAPICreateUsage names --auth only while application Auth is on.
