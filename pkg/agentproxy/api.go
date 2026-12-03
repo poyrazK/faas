@@ -13,6 +13,10 @@ import (
 type RegistrationRequest struct {
 	AccountID string `json:"account_id"`
 	SandboxID string `json:"sandbox_id"`
+	// Upstream is the customer proxy URL, with its credentials, the VM
+	// leaves through (ADR-20261202083459 §1). It travels only inside the
+	// agent tunnel and is never answered back.
+	Upstream string `json:"upstream,omitempty"`
 }
 
 // RegistrationResponse is a stored registration.
@@ -21,6 +25,8 @@ type RegistrationResponse struct {
 	AccountID string    `json:"account_id"`
 	SandboxID string    `json:"sandbox_id"`
 	Expires   time.Time `json:"expires"`
+	// Upstream is the customer proxy without its credentials.
+	Upstream string `json:"upstream,omitempty"`
 }
 
 // Handler is the registration API vmmd calls over the agent tunnel
@@ -35,18 +41,30 @@ func Handler(reg *Registry) http.Handler {
 			return
 		}
 		var body RegistrationRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 			http.Error(w, "body must be a registration", http.StatusBadRequest)
 			return
 		}
-		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID)
+		var upstream *Upstream
+		if body.Upstream != "" {
+			var err error
+			if upstream, err = ParseUpstream(body.Upstream); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream)
 		if err != nil {
 			registrationError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(RegistrationResponse{Addr: stored.Addr.String(), AccountID: stored.AccountID,
-			SandboxID: stored.SandboxID, Expires: stored.Expires})
+		resp := RegistrationResponse{Addr: stored.Addr.String(), AccountID: stored.AccountID, SandboxID: stored.SandboxID,
+			Expires: stored.Expires}
+		if stored.Upstream != nil {
+			resp.Upstream = stored.Upstream.Display()
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 	mux.HandleFunc("DELETE /v1/registrations/{addr}", func(w http.ResponseWriter, r *http.Request) {
 		peer, addr, ok := registrationTarget(w, r)

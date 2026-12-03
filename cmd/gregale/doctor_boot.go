@@ -77,6 +77,9 @@ type doctorBootOptions struct {
 	command    []string
 	user       string
 	workdir    string
+	// hostPort publishes the serving port at this loopback port instead of
+	// a free one (`dev --local` in a Compose project, dev_compose.go).
+	hostPort int
 }
 
 // protocol is what the boot expects the app to serve on $PORT.
@@ -197,7 +200,11 @@ func doctorBootRunArgs(name string, opts doctorBootOptions) []string {
 	args := []string{"run", "--detach", "--name", name, "--platform", "linux/amd64", "--label", "dev.gregale.doctor=boot",
 		"--env", "PORT=" + portSpec}
 	if !doctorBootNoListener(opts.mode) {
-		args = append(args, "--publish", "127.0.0.1::"+portSpec)
+		host := ""
+		if opts.hostPort > 0 {
+			host = strconv.Itoa(opts.hostPort)
+		}
+		args = append(args, "--publish", "127.0.0.1:"+host+":"+portSpec)
 	}
 	if opts.network != "" {
 		args = append(args, "--network", opts.network)

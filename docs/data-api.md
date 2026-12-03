@@ -1856,6 +1856,10 @@ gregale postgres extensions enable shop-db vector
 gregale data-api search add api.docs --dimensions 1536
 ```
 
+`postgres extensions enable` works on native PostgreSQL. On other databases,
+put `CREATE EXTENSION IF NOT EXISTS vector;` in a migration that runs before
+the search migration.
+
 `search add` writes the next numbered migration. The migration:
 
 - adds an `embedding vector(1536)` column (`--embedding NAME`) and an HNSW

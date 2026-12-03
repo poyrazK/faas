@@ -99,6 +99,14 @@ E2B has no raw TCP access. On Gregale, `gregale sandbox session port-forward <id
 
 A port can also take a public TCP port, for a client that cannot run the CLI: `POST /v1/sandboxes/{id}/ports` with `{"port": 5432, "tcp": true}` answers `tcp_address`, a `host:port` from 50000–59999 anyone can connect to, without a token, whatever the port's preview visibility. Exposing the port again keeps its TCP port when `tcp` is left out (so an SDK helper that exposes the port again does not drop the address); `"tcp": false`, removing the port, or ending the session gives it up. A paused session refuses public TCP connections until it is resumed. Plans hold 0 / 2 / 10 / 50 public TCP ports per account (`SandboxTCPPublicPortsMax`).
 
+The SDKs ask for one the same way:
+
+- E2B client, TypeScript: `await sbx.exposePort(5432, { tcp: true })`, then `sbx.getTcpAddress(5432)`. `{ tcp: false }` gives it up.
+- E2B client, Python: `sbx.expose_port(5432, tcp=True)`, then `sbx.get_tcp_address(5432)`. `tcp=False` gives it up.
+- Agents SDK client: `await session.exposeTcpPort(5432)` answers `{ host, publicPort, address }`. `session.releaseTcpPort(5432)` gives it up.
+
+The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
+
 ## Pause, resume and fork
 
 A persistent session keeps its memory and its `/workspace` volume when it pauses, for days, and picks up where it was when it resumes: a running dev server, a loaded model or a REPL's state is still there. Ephemeral sessions (the default) end with their lifetime. Persistent sessions are off until they are switched on.
@@ -146,8 +154,9 @@ await desktop.kill();
 
 - **Size:** a desktop gets the plan's vCPUs and 2048 MB of RAM by default; you can lower that to 1536 MB. An idle desktop uses about 500 MB, and about 950 MB with Chromium open. It is billed like any session: RAM + 8 MB per running second.
 - **Screen:** `resolution` is from 640x480 to 1920x1080, 1024x768 by default. Computer-use models work best near 1024x768.
-- **Actions:** every SDK call runs `gregale-desktop` in the session: `screenshot`, `click X Y`, `move`, `down`/`up`, `drag`, `scroll`, `type -- TEXT`, `key ctrl+c`, `cursor`, `size`, `launch APP`, `open FILE_OR_URL`, `windows`, `window`. You can run it yourself through `commands.run` or `/exec`. Your own GUI programs need `DISPLAY=:0`.
+- **Actions:** every SDK call runs `gregale-desktop` in the session: `screenshot`, `click X Y`, `move`, `down`/`up`, `drag`, `scroll`, `type -- TEXT`, `key ctrl+c`, `cursor`, `size`, `launch APP`, `open FILE_OR_URL`, `windows`, `window`, and `clipboard get` / `clipboard set -- TEXT` (at most 8192 characters). You can run it yourself through `commands.run` or `/exec`. Your own GUI programs need `DISPLAY=:0`.
 - **Live view:** the desktop exposes two private preview ports: 6080 (interactive) and 6081 (view only, its server ignores input). Each URL carries its own preview token, and a token opens only its port. A tab left open keeps the session from freezing; close it to let the session idle. `stream.stop()` unexposes both views; `stream.start()` brings them back.
+- **Clipboard and files:** in the interactive view, text copied on the desktop lands in your clipboard, and your clipboard reaches the desktop when the tab gains focus (the browser asks once) or when you paste. Drop files on the screen to copy them into `~/Desktop` (at most 1 GiB each; a preview behind Cloudflare takes at most 100 MB per request), and **Files on the desktop** downloads what is there. The view-only port shares neither the clipboard nor files.
 - **Pause and fork:** with `kind: 'persistent'`, a paused desktop resumes with its windows open, and forks start with the same screen.
 - **Record and replay:** create the desktop with `"record": true` (`Desktop.create({ record: true })`) to keep its screen, two frames a second and only when it changes, with a timeline of focused windows and `gregale-desktop act` actions. Recording pauses while anyone is connected to the interactive live view (6080), never for the view-only one, so what a person types there is not kept. It is read, replayed and limited like a browser recording (below).
 - **Start time:** a new desktop is ready in about 5 s; a resume or fork restores in about 2–3 s.
