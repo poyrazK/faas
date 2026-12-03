@@ -1,4 +1,4 @@
--- filename: 20261202212615100_sandbox_browser_challenges.sql
+-- filename: 20261203080756100_sandbox_browser_challenges.sql
 -- migration-compat: expand
 
 -- +goose Up
