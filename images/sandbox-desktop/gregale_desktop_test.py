@@ -931,7 +931,7 @@ class Profile(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             gd.cmd_profile_handback(None)
             gd.cmd_profile_handback(None)
-        self.assertEqual(out.getvalue().split(), ['{"handback":', "true}", '{"handback":', "false}"])
+        self.assertEqual(out.getvalue().split(), ['{"handback":true}', '{"handback":false}'])
 
     def test_profile_commands_parse(self):
         for name in ("profile-save", "profile-save-clear", "profile-load", "profile-handback"):
