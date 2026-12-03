@@ -93,6 +93,11 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	if again, problem := save(digest, true); problem != nil || !reflect.DeepEqual(again, saved) || store.writes != 1 {
 		t.Fatalf("current saved review was not reusable: %+v %v", again, problem)
 	}
+	window.AsOf = window.From.Add(24*time.Hour + time.Minute)
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
+		t.Fatalf("gate revalidated a review with a partially expired window: %v, writes %d", problem, store.writes)
+	}
+	window.AsOf = now
 	store.policy.Config.Revision++
 	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
 		t.Fatalf("gate reused a saved review after the budget revision changed: %v, writes %d", problem, store.writes)

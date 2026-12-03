@@ -55,6 +55,7 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		skipGate     bool
 		clipped      bool
 		lookback     string
+		implicitEnd  bool
 		flags        []string
 		want         int
 	}{
@@ -68,6 +69,7 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		{name: "exact route with too few shared minutes", verdict: &shortWindow, want: 1},
 		{name: "exact route rejects a clipped end", verdict: &measured, clipped: true, want: 1},
 		{name: "exact route rejects a clipped duration", verdict: &measured, clipped: true, lookback: "48h", want: 1},
+		{name: "exact route rejects a clipped duration with an implicit end", verdict: &measured, clipped: true, lookback: "48h", implicitEnd: true, want: 1},
 		{name: "exact route accepts a whole-minute duration window", verdict: &measured, lookback: "1h59s"},
 		{name: "budgeted review with missing baseline", budgeted: true, reviewReason: "baseline_unavailable", want: 1},
 		{name: "budgeted review with missing budgets", budgeted: true, reviewReason: "budgets_unconfigured", want: 1},
@@ -88,9 +90,15 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 			}
 			args = append(args, "demo", "--environment", "staging", "--candidate", candidate, "--json")
 			if tt.lookback != "" {
-				args = append(args, "--since", tt.lookback, "--until", window.Until.Format(time.RFC3339))
-			} else if tt.clipped {
-				args = append(args, "--until", window.Until.Add(time.Second).Format(time.RFC3339))
+				args = append(args, "--since", tt.lookback)
+				if !tt.implicitEnd {
+					args = append(args, "--until", window.Until.Format(time.RFC3339))
+				}
+			} else {
+				args = append(args, "--since", "1h")
+				if tt.clipped {
+					args = append(args, "--until", window.Until.Add(time.Second).Format(time.RFC3339))
+				}
 			}
 			var expected any = api.RouteReleaseTraffic{
 				AppID: "app-id", Scope: "staging", EnvironmentID: "stage-id", Method: "GET", Path: "/orders",

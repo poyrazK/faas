@@ -497,6 +497,15 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].RouteUnknown || rows[1].RouteUnknown {
 		t.Fatalf("fallback traffic without a possible shared minute invalidated the comparison: %+v (%v)", rows, err)
 	}
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count,long_lived)
+		VALUES($1,$2,$3,'GET __route_other__','GET',200,20,$4,$4,1,true)`, acct.ID, app.ID, baseline.ID, until)
+	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || !rows[0].RouteUnknown || !rows[1].RouteUnknown ||
+		rows[0].LatencyRouteUnknown || rows[1].LatencyRouteUnknown {
+		t.Fatalf("unclassified traffic on both releases should invalidate only the signal with samples on both: %+v (%v)", rows, err)
+	}
+	productionMonitorExec(t, pool, `DELETE FROM request_telemetry WHERE app_id=$1 AND deployment_id=$2 AND admitted_minute=$3 AND route='GET __route_other__'`,
+		app.ID, baseline.ID, until)
 	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
 		VALUES($1,$2,$3,'/checkout','GET',200,20,$4,$4,1)`, acct.ID, app.ID, baseline.ID, until)
 	rows, err = store.ReadRouteReleaseOverlap(ctx, params)

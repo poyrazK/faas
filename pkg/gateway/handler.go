@@ -8733,6 +8733,13 @@ haveApp:
 				req, _ = stampTargetIdentity(req, app, tgt)
 				req, endTracking := h.trackSlowRequest(req, app, tgt, isStreaming)
 				defer endTracking()
+				defer func() {
+					// The terminal outcome belongs to this dispatched
+					// target, including when forwarding aborts the wire.
+					if status := rec.forwardAbortStatus; status != 0 {
+						h.observe(req, status, app.ID, string(app.Plan), cold, tgt)
+					}
+				}()
 				h.proxyByNode(tgt).ServeHTTP(w, req)
 			}, app)
 	} else {
@@ -9217,7 +9224,15 @@ func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan strin
 				row.AdmittedMinute = started.UTC().Truncate(time.Minute)
 			}
 			unbillable := usageUnbillable(r, status)
-			if commit := usageCommitFrom(r.Context()); commit != nil {
+			commit := usageCommitFrom(r.Context())
+			if rec, _ := r.Context().Value(responseRecorderKey{}).(*statusRecorder); rec != nil && rec.forwardAbortStatus != 0 {
+				// The abort outcome is telemetry. The response's existing
+				// usage commit owns the financial record.
+				row.UsageOutboxed = true
+				if commit != nil {
+					row.EventID = commit.eventID
+				}
+			} else if commit != nil {
 				// ADR-1505: the response's completion already waited for (or
 				// is aborted by) this event; never append it twice.
 				row.EventID = commit.eventID
@@ -9730,6 +9745,8 @@ type statusRecorder struct {
 	// responseTruncated is set when the body passed the plan's cap after
 	// the status went out (truncated_response_telemetry.go).
 	responseTruncated bool
+	// A forwarder abort can have a distinct outcome after headers were sent.
+	forwardAbortStatus int
 
 	// Capture the final rebound request context when the response commits.
 	trafficResponseCommittedContext context.Context

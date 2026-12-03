@@ -2493,26 +2493,19 @@ func serviceProxyGRPCStatus(header http.Header) (string, bool) {
 }
 
 type serviceProxyResponseWriter struct {
-	onResponse  func(int)
-	dst         http.ResponseWriter
-	header      http.Header
-	status      int
-	abortStatus int
-	committed   bool
-	interimSent bool
-	buffer      bytes.Buffer
+	onResponse        func(int)
+	dst               http.ResponseWriter
+	header            http.Header
+	status            int
+	abortStatus       int
+	committed         bool
+	interimSent       bool
+	clientWriteFailed bool
+	buffer            bytes.Buffer
 }
 
 func newServiceProxyResponseWriter(dst http.ResponseWriter) *serviceProxyResponseWriter {
 	return &serviceProxyResponseWriter{dst: dst, header: make(http.Header)}
-}
-
-// recordServiceResponseAbort keeps the classified outcome for telemetry when
-// the forwarder must tear down the wire response after sending its headers.
-func recordServiceResponseAbort(w http.ResponseWriter, status int) {
-	if buffer, ok := w.(*serviceProxyResponseWriter); ok {
-		buffer.abortStatus = status
-	}
 }
 
 func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http.Request, observe func(int)) {
@@ -2536,7 +2529,7 @@ func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http
 		}
 	}()
 	forward.ServeHTTP(w, r)
-	if observedSession || w.abortStatus != 0 {
+	if observedSession || w.abortStatus != 0 || w.clientWriteFailed {
 		return
 	}
 	status := w.status
@@ -2578,14 +2571,15 @@ func (w *serviceProxyResponseWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.committed {
-		return w.dst.Write(p)
-	}
-	if w.buffer.Len()+len(p) > serviceProxyErrorBodyLimit {
+	if !w.committed {
+		if w.buffer.Len()+len(p) <= serviceProxyErrorBodyLimit {
+			return w.buffer.Write(p)
+		}
 		w.commit()
-		return w.dst.Write(p)
 	}
-	return w.buffer.Write(p)
+	n, err := w.dst.Write(p)
+	w.clientWriteFailed = w.clientWriteFailed || err != nil
+	return n, err
 }
 
 func (w *serviceProxyResponseWriter) Flush() {

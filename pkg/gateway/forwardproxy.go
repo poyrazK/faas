@@ -410,6 +410,25 @@ func fwdStreamOnce(w http.ResponseWriter, r *http.Request, cli vmmdpb.VmmdClient
 	fwdStreamOnceWithEvents(w, r, cli, log, t, nil)
 }
 
+// recordForwardResponseAbort carries a classified failure to the observer
+// while net/http tears down the already-started wire response.
+func recordForwardResponseAbort(w http.ResponseWriter, status int) {
+	for w != nil {
+		switch writer := w.(type) {
+		case *serviceProxyResponseWriter:
+			writer.abortStatus = status
+			return
+		case *statusRecorder:
+			writer.forwardAbortStatus = status
+			return
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = writer.Unwrap()
+		default:
+			return
+		}
+	}
+}
+
 // fwdStreamOnceWithEvents (issue #517 / PR-C / ADR-064) is the
 // events-aware variant of fwdStreamOnce. wake.proxy_first_byte is
 // emitted on the first downstream byte (the Response Init
@@ -624,7 +643,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				// A partial ordinary response must be visibly truncated,
 				// never terminated as a complete short body.
 				if budgetExpired && !errors.Is(r.Context().Err(), context.Canceled) {
-					recordServiceResponseAbort(w, http.StatusGatewayTimeout)
+					recordForwardResponseAbort(w, http.StatusGatewayTimeout)
 				}
 				panic(http.ErrAbortHandler)
 			}
@@ -647,7 +666,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				}
 				log.Warn("gateway: forwarder stream failed after response commit; aborting",
 					"node", t.NodeID, "err", err.Error())
-				recordServiceResponseAbort(w, http.StatusBadGateway)
+				recordForwardResponseAbort(w, http.StatusBadGateway)
 				panic(http.ErrAbortHandler)
 			}
 			if writeNodeAdmissionRefusal(w, r, err) {
@@ -818,7 +837,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 					<-bodyErrCh
 					log.Warn("gateway: streamed response exceeded its body cap after commit; aborting",
 						"node", t.NodeID, "instance", t.InstanceID)
-					recordServiceResponseAbort(w, http.StatusBadGateway)
+					recordForwardResponseAbort(w, http.StatusBadGateway)
 					panic(http.ErrAbortHandler)
 				}
 				// Client disconnect mid-stream. The
@@ -838,7 +857,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				}
 				if !budgetDetached && requestBudgetExpired(r.Context()) {
 					if !errors.Is(r.Context().Err(), context.Canceled) {
-						recordServiceResponseAbort(w, http.StatusGatewayTimeout)
+						recordForwardResponseAbort(w, http.StatusGatewayTimeout)
 					}
 					panic(http.ErrAbortHandler)
 				}

@@ -98,7 +98,7 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	} else if !errors.Is(lookupErr, state.ErrNotFound) {
 		return empty, api.ErrCapacity("could not read saved route review")
 	}
-	if retention > 0 && (!window.Until.After(window.AsOf.Add(-retention)) || window.Until.Sub(window.From) > retention) {
+	if retention > 0 && window.From.Before(window.AsOf.Add(-retention)) {
 		return empty, staleRouteReview()
 	}
 	current, problem := s.readAppRouteReleaseReview(ctx, acct, target, baseline, window)

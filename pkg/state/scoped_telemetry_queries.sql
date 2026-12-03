@@ -137,11 +137,6 @@ WITH routes AS (
          coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
   FROM routes r
   JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
-), fallback AS (
-  SELECT DISTINCT t.method, t.admitted_minute AS bucket, t.long_lived,
-         nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id
-  FROM telemetry t
-  WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
 ), attributed AS (
   SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=sqlc.arg(app_id)::uuid
   -- Overlap is historical. Rolling back to a deployment rewrites its
@@ -184,6 +179,30 @@ WITH routes AS (
   FROM shared s GROUP BY s.route_ordinal
 ), signals AS (
   SELECT false AS latency_only UNION ALL SELECT true AS latency_only
+), fallback_minutes AS (
+  -- Group unclassified traffic once per signal. A missing minute or
+  -- deployment, or traffic from both releases, leaves every route for
+  -- that method uncertain. A known release needs an opposing sample.
+  SELECT t.method, t.admitted_minute AS bucket, signal.latency_only,
+         min(t.deployment_id::text)::uuid AS deployment_id,
+         (t.admitted_minute IS NULL
+           OR bool_or(t.deployment_id='00000000-0000-0000-0000-000000000000'::uuid)
+           OR count(DISTINCT t.deployment_id)>1) AS ambiguous
+  FROM telemetry t CROSS JOIN signals signal
+  WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
+    AND (NOT signal.latency_only OR NOT t.long_lived)
+  GROUP BY t.method, t.admitted_minute, signal.latency_only
+), fallback_route_gaps AS (
+  SELECT r.route_ordinal, f.latency_only
+  FROM routes r JOIN (
+    SELECT DISTINCT method, latency_only FROM fallback_minutes WHERE ambiguous
+  ) f USING (method)
+  UNION
+  SELECT e.route_ordinal, f.latency_only
+  FROM exact e JOIN routes r USING (route_ordinal)
+  JOIN fallback_minutes f ON f.method=r.method AND f.bucket=e.bucket
+  WHERE NOT f.ambiguous AND e.deployment_id IS DISTINCT FROM f.deployment_id
+    AND (NOT f.latency_only OR NOT e.long_lived)
 ), coverage AS (
   SELECT r.route_ordinal, signal.latency_only,
          -- Unattributed requests can make an additional minute shared.
@@ -206,23 +225,9 @@ WITH routes AS (
          -- minute even if its deployment is also missing.
          EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
                  AND e.admitted_minute IS NULL AND (NOT signal.latency_only OR NOT e.long_lived)) AS admission_unknown,
-         -- A timed fallback can only change a shared minute if the other
-         -- release could have served this route during the same minute.
-         -- Missing admission or deployment attribution remains uncertain.
-         EXISTS (
-           SELECT 1 FROM fallback f WHERE f.method=r.method AND (NOT signal.latency_only OR NOT f.long_lived) AND (
-             f.bucket IS NULL OR f.deployment_id IS NULL
-             OR EXISTS (SELECT 1 FROM exact e
-                        WHERE e.route_ordinal=r.route_ordinal AND e.bucket=f.bucket
-                          AND e.deployment_id IS DISTINCT FROM f.deployment_id
-                          AND (NOT signal.latency_only OR NOT e.long_lived))
-             OR EXISTS (SELECT 1 FROM fallback other
-                        WHERE other.method=f.method AND other.bucket=f.bucket
-                          AND other.deployment_id IS DISTINCT FROM f.deployment_id
-                          AND (NOT signal.latency_only OR NOT other.long_lived))
-           )
-         ) AS route_unknown
+         (f.route_ordinal IS NOT NULL)::boolean AS route_unknown
   FROM routes r CROSS JOIN signals signal
+  LEFT JOIN fallback_route_gaps f ON f.route_ordinal=r.route_ordinal AND f.latency_only=signal.latency_only
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
        sum(requests)::bigint AS requests,

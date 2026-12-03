@@ -121,7 +121,7 @@ func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
 	}
 	output.Reset()
 	code = main.Run([]string{"api", "route", "compare", "demo", "--route", "GET /orders", "--environment", "staging",
-		"--baseline", baseline, "--fail-on-regression", "--candidate", candidate, "--json"})
+		"--baseline", baseline, "--fail-on-regression", "--candidate", candidate, "--since", until.Sub(from).String(), "--json"})
 	if code != 1 || json.Unmarshal(output.Bytes(), &report) != nil || report.Comparison == nil ||
 		report.Comparison.Verdict == nil || report.Comparison.Verdict.Status != "regressed" {
 		t.Fatalf("flag must preserve the payload and exit 1: %d %s", code, &output)
@@ -129,7 +129,7 @@ func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
 	for _, flag := range []string{"--fail-on-regression", "--fail-on-incomplete"} {
 		output.Reset()
 		code = main.Run([]string{"api", "route", "compare", "demo", "--route", "GET /orders", "--environment", "staging",
-			"--baseline", baseline, "--candidate", candidate, "--save-verdict", flag, "--json"})
+			"--baseline", baseline, "--candidate", candidate, "--since", until.Sub(from).String(), "--save-verdict", flag, "--json"})
 		var saved api.RouteReleaseVerdictSnapshot
 		if code != 1 || json.Unmarshal(output.Bytes(), &saved) != nil || saved.EvidenceSHA256 != digest ||
 			!saved.SavedAt.Equal(until.Add(time.Hour)) || saved.Evidence.Comparison.Verdict == nil || saved.Evidence.Comparison.Verdict.Status != "regressed" {

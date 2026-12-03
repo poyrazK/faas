@@ -13,6 +13,7 @@ import (
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -107,22 +108,61 @@ func TestForwarder_MidStreamFailureAbortsCommittedResponse(t *testing.T) {
 	}
 }
 
+func TestPublicRequestObservationRecordsCommittedResponseAbort(t *testing.T) {
+	const appID = "11111111-1111-4111-8111-111111111111"
+	const accountID = "22222222-2222-4222-8222-222222222222"
+	const deploymentID = "33333333-3333-4333-8333-333333333333"
+	stream := &failAfterFramesStream{
+		frames: []*vmmdpb.ForwardHTTPStreamResponse{
+			{Frame: &vmmdpb.ForwardHTTPStreamResponse_Init{Init: &vmmdpb.ForwardHTTPResponseInit{Status: http.StatusOK}}},
+			{Frame: &vmmdpb.ForwardHTTPStreamResponse_BodyChunk{BodyChunk: []byte("partial")}},
+		},
+		err: status.Error(codes.Internal, "guest connection reset"),
+	}
+	backend := &fakeBackend{app: App{ID: appID, AccountID: accountID, Plan: api.PlanPro}, host: "customer.example", upstream: "node"}
+	backend.AddTarget(Target{NodeID: "node", InstanceID: "44444444-4444-4444-8444-444444444444", DeploymentID: deploymentID})
+	h := NewHandlerWith(backend, NewMetrics(), nopLog())
+	h.requestTelemetry = makeTestRecorder()
+	h.WithForwarding(ForwardingReverseProxy(singleClientLookup{cli: &failAfterFramesClient{stream: stream}}, nopLog()))
+	out := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://customer.example/orders", nil)
+	var abort any
+	func() {
+		defer func() { abort = recover() }()
+		h.ServeHTTP(out, req)
+	}()
+	if abort != http.ErrAbortHandler || out.Code != http.StatusOK || out.Body.String() != "partial" {
+		t.Fatalf("unexpected wire outcome: status=%d body=%q abort=%v", out.Code, out.Body, abort)
+	}
+	rows := h.requestTelemetry.DrainBatch(10)
+	if len(rows) != 1 || rows[0].Status != http.StatusBadGateway || rows[0].DeploymentID.String() != deploymentID ||
+		rows[0].Route != "GET /orders" || !rows[0].UsageOutboxed || rows[0].PlatformRefusal || rows[0].AdmittedMinute.IsZero() {
+		t.Fatalf("unexpected public abort evidence: %+v", rows)
+	}
+}
+
+type disconnectedBodyWriter struct{ *httptest.ResponseRecorder }
+
+func (disconnectedBodyWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 func TestServiceRequestObservationRecordsCommittedResponseOutcome(t *testing.T) {
 	const accountID = "11111111-1111-4111-8111-111111111111"
 	const appID = "22222222-2222-4222-8222-222222222222"
 	const deploymentID = "33333333-3333-4333-8333-333333333333"
 	for _, tc := range []struct {
-		name       string
-		streamErr  error
-		timeout    bool
-		disconnect bool
-		session    bool
-		wantStatus int
+		name        string
+		streamErr   error
+		timeout     bool
+		disconnect  bool
+		failedWrite bool
+		session     bool
+		wantStatus  int
 	}{
 		{name: "completed", streamErr: io.EOF, wantStatus: http.StatusOK},
 		{name: "truncated", streamErr: status.Error(codes.Internal, "guest connection reset"), wantStatus: http.StatusBadGateway},
 		{name: "timed out", streamErr: context.DeadlineExceeded, timeout: true, wantStatus: http.StatusGatewayTimeout},
 		{name: "caller disconnected", streamErr: context.Canceled, disconnect: true},
+		{name: "caller disconnected during write", streamErr: io.EOF, failedWrite: true},
 		{name: "event stream", streamErr: status.Error(codes.Internal, "guest connection reset"), session: true, wantStatus: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -181,13 +221,19 @@ func TestServiceRequestObservationRecordsCommittedResponseOutcome(t *testing.T) 
 			req := httptest.NewRequest(http.MethodGet, "/v1/internal/services/worker/orders", nil)
 			req.Header.Set(ServiceProxyCallerAppHeader, "caller")
 			out := httptest.NewRecorder()
+			var dst http.ResponseWriter = out
+			wantBody := "body"
+			if tc.failedWrite {
+				dst = disconnectedBodyWriter{out}
+				wantBody = ""
+			}
 			var abort any
 			func() {
 				defer func() { abort = recover() }()
-				proxy.ServeHTTP(out, req)
+				proxy.ServeHTTP(dst, req)
 			}()
 			wantAbort := tc.streamErr != io.EOF
-			if out.Code != http.StatusOK || out.Body.String() != "body" || (wantAbort && abort != http.ErrAbortHandler) || (!wantAbort && abort != nil) {
+			if out.Code != http.StatusOK || out.Body.String() != wantBody || (wantAbort && abort != http.ErrAbortHandler) || (!wantAbort && abort != nil) {
 				t.Fatalf("unexpected wire outcome: status=%d body=%q abort=%v", out.Code, out.Body, abort)
 			}
 			rows := recorder.DrainBatch(10)

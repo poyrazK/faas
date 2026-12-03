@@ -131,7 +131,7 @@ func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Accoun
 	if !window.From.Equal(from) || !window.Until.Equal(until) {
 		return empty, staleRouteVerdict()
 	}
-	if retention > 0 && !window.Until.After(window.AsOf.Add(-retention)) {
+	if retention > 0 && window.From.Before(window.AsOf.Add(-retention)) {
 		return empty, staleRouteVerdict()
 	}
 	current, problem := s.readAppRouteReleases(ctx, acct.ID, app.ID, env.ID, scope, selection, window, baseline, candidate)

@@ -175,7 +175,13 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 		!pair.Candidate.From.Equal(report.From) || !pair.Candidate.Until.Equal(report.Until) {
 		return printErr("Invalid release comparison response", errors.New("response did not match the selected releases, route, scope and shared window"))
 	}
-	if err := checks.validateWindow(opts.Since, opts.Until, report.From, report.Until); err != nil {
+	requestedEnd := opts.Until
+	if requestedEnd == "" {
+		// For an exact route comparison, the API chooses the end before
+		// resolving a duration lookback against it.
+		requestedEnd = report.Until.Format(time.RFC3339Nano)
+	}
+	if err := checks.validateWindow(opts.Since, requestedEnd, report.From, report.Until); err != nil {
 		return printErr("Release comparison window changed", err)
 	}
 	var output any = report

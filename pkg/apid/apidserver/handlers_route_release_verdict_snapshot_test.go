@@ -81,6 +81,11 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 {
 		t.Fatalf("reviewed evidence did not save after a traffic weight change: %+v %v", saved, problem)
 	}
+	window.AsOf = window.From.Add(retention + time.Minute)
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
+		t.Fatalf("gate revalidated a verdict with a partially expired window: %v, writes %d", problem, store.writes)
+	}
+	window.AsOf = now
 	store.gaps = []string{"telemetry_window_incomplete"}
 	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
 		t.Fatalf("gate reused a saved verdict after the telemetry changed: %v, writes %d", problem, store.writes)
