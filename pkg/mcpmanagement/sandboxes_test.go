@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,11 @@ type sandboxAPI struct {
 	dataAuth []string
 	// execAnswer, when set, answers foreground execs instead of "hello".
 	execAnswer func(body map[string]any) (int, any)
+	// actions are the browser actions posted; actionAnswer ends each one
+	// (sandbox_browser_test.go), and shot is the screenshot it kept.
+	actions      []api.SandboxActionRequest
+	actionAnswer func(req api.SandboxActionRequest) api.SandboxActionResult
+	shot         []byte
 }
 
 func newSandboxAPI() *sandboxAPI {
@@ -142,6 +148,20 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		f.written[r.URL.Query().Get("path")] = string(body)
 		_ = json.NewEncoder(w).Encode(sandboxproto.TransferResult{Bytes: int64(len(body))})
+	case op == "/actions" && r.Method == http.MethodPost:
+		var req api.SandboxActionRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.actions = append(f.actions, req)
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(api.SandboxActionAccepted{SandboxID: id, Seq: len(f.actions), Kind: req.Kind, State: "pending"})
+	case strings.HasPrefix(op, "/actions/") && strings.HasSuffix(op, "/screenshot"):
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(f.shot)
+	case strings.HasPrefix(op, "/actions/") && f.actionAnswer != nil:
+		seq, _ := strconv.Atoi(strings.TrimPrefix(op, "/actions/"))
+		res := f.actionAnswer(f.actions[seq-1])
+		res.SandboxID, res.Seq, res.Kind, res.State = id, seq, f.actions[seq-1].Kind, "done"
+		_ = json.NewEncoder(w).Encode(res)
 	case op == "/files:list":
 		_ = json.NewEncoder(w).Encode(sandboxproto.FileList{Entries: []sandboxproto.FileInfo{{Path: "/workspace/main.go", Type: "file", Size: 13, Mode: 0o644}}})
 	case op == "/code":

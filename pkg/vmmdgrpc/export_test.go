@@ -17,6 +17,12 @@ func SessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 // RecordOnArgs is the record-on command for a start's recording.
 var RecordOnArgs = recordOnArgs
 
+// RecorderCmd is the guest command that records a session.
+var RecorderCmd = recorderCmd
+
+// WithActionID adds --action-id to an action's command.
+var WithActionID = withActionID
+
 // WithSandboxUsageEvery shortens how often RunSandbox reports a session's
 // usage, for tests.
 func (s *Server) WithSandboxUsageEvery(d time.Duration) *Server {

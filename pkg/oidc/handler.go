@@ -301,12 +301,17 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 	// named, so a GitHub token minted for another relying party (Sigstore,
 	// PyPI, AWS) could create or satisfy it. Those policies take Gregale's
 	// audience only; a customer's explicit policy keeps its own (H68).
-	if (createPolicy || policy.AuditLogin == autoPolicyLogin) && !PlatformAudience(req.Audience) {
+	if req.Capability != CapabilityLogWindowRead && (createPolicy || policy.AuditLogin == autoPolicyLogin) && !PlatformAudience(req.Audience) {
 		api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized,
 			"Invalid audience", "aud must be \""+DefaultAudience+"\" unless the account's trust policy names another"))
 		return
 	}
-	verifyPolicy, err := h.withRepositoryIDs(r.Context(), policy, acct.ID, issuerURL, subject)
+	profile, problem := logWindowVerificationPolicy(policy, req, issuerURL, createPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	verifyPolicy, err := h.withRepositoryIDs(r.Context(), profile, acct.ID, issuerURL, subject)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("repository binding lookup failed"))
 		return
@@ -321,13 +326,27 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 			"Invalid token", detail))
 		return
 	}
+	// Never let a log-window assertion (including a multi-audience assertion)
+	// become a deployment or any other profile's credential.
+	if req.Capability != CapabilityLogWindowRead && containsAudience(claims.Aud, LogWindowAudience) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+			"Log audience is read-only", "request the log-window-read capability"))
+		return
+	}
 	// A policy Gregale created trusts every workflow of a bound repository;
 	// its deploy bearers are held to the refs and app the GitHub App would
 	// deploy (ADR-20261101100000). A policy the customer wrote is
 	// authoritative and keeps account-wide bearers. Checked before the
 	// policy is written, so a refused first use creates nothing.
 	var boundAppID string
-	if policy.AuditLogin == autoPolicyLogin && grantsDeploy(scopes) {
+	if req.Capability == CapabilityLogWindowRead {
+		appID, problem := h.logWindowTarget(r.Context(), acct.ID, issuerURL, subject, req, profile, claims)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		boundAppID = appID
+	} else if policy.AuditLogin == autoPolicyLogin && grantsDeploy(scopes) {
 		appID, problem := h.deployTarget(r.Context(), acct.ID, issuerURL, subject, req.App, claims)
 		if problem != nil {
 			api.WriteProblem(w, problem)

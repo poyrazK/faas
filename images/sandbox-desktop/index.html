@@ -1,7 +1,201 @@
 <!doctype html>
-<!-- ADR-20261124075005 §5: the preview host's root opens the noVNC client,
-     scaled to the window and connected to this port's own websockify. -->
+<!-- ADR-20261124075005 §5 and amendment 8: the preview host's root is the
+     live view, noVNC's client module connected to this port's own server.
+     On the input port (6080) it also syncs the clipboard, takes dropped
+     files into ~/Desktop and lists them for download; on the view-only port
+     (6081) it only watches. -->
+<html lang="en">
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&amp;resize=scale&amp;reconnect=1&amp;path=websockify">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gregale desktop</title>
-<a href="vnc.html?autoconnect=1&amp;resize=scale&amp;reconnect=1&amp;path=websockify">Open the desktop</a>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1f21; color: #e6e6e6;
+               font: 13px system-ui, sans-serif; overflow: hidden; }
+  #screen { position: absolute; inset: 0; }
+  #status { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            padding: 10px 16px; background: #000c; border-radius: 6px; }
+  #status:empty, #toasts:empty { display: none; }
+  #bar { position: absolute; top: 8px; right: 8px; display: none; gap: 6px; z-index: 2; }
+  #bar button { font: inherit; color: inherit; background: #000a; border: 1px solid #fff3;
+                border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  #files { position: absolute; top: 40px; right: 8px; width: 320px; max-height: 60%; overflow: auto;
+           background: #111e; border: 1px solid #fff3; border-radius: 6px; z-index: 2; }
+  #files[hidden] { display: none; }
+  #files p { margin: 0; padding: 10px; color: #aaa; }
+  #files button { display: flex; width: 100%; justify-content: space-between; gap: 8px; font: inherit;
+                  color: inherit; background: none; border: 0; border-bottom: 1px solid #fff1;
+                  padding: 7px 10px; cursor: pointer; text-align: left; }
+  #files button:hover { background: #fff1; }
+  #files span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #files span:last-child { color: #aaa; flex: none; }
+  #drop { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+          background: #2a6fdb55; border: 3px dashed #8bb4ff; font-size: 18px; z-index: 3; pointer-events: none; }
+  body.dragging #drop { display: flex; }
+  #toasts { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex;
+            flex-direction: column; gap: 6px; z-index: 4; }
+  #toasts div { background: #000d; padding: 7px 12px; border-radius: 5px; }
+  #toasts div.error { background: #8b1d1dee; }
+</style>
+<div id="screen"></div>
+<div id="status">Connecting…</div>
+<div id="bar"><button id="files-button" type="button">Files on the desktop</button></div>
+<div id="files" hidden></div>
+<div id="drop">Drop to copy into ~/Desktop</div>
+<div id="toasts"></div>
+<script type="module">
+import RFB from "./core/rfb.js";
+
+const $ = (id) => document.getElementById(id);
+const desktopHeader = { "X-Desktop-View": "1" };
+
+function toast(text, error = false, ms = 4000) {
+  const el = document.createElement("div");
+  el.textContent = text;
+  if (error) el.className = "error";
+  $("toasts").append(el);
+  if (ms) setTimeout(() => el.remove(), ms);
+  return el;
+}
+
+function size(n) {
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + " " + units[i];
+}
+
+async function caps() {
+  try {
+    const r = await fetch("gregale/caps", { cache: "no-store" });
+    if (r.ok) return await r.json();
+  } catch { /* an older server: watch only */ }
+  return { input: false, clipboard: false, files: false };
+}
+
+async function failure(r) {
+  try { return (await r.json()).error || r.statusText; } catch { return r.statusText || String(r.status); }
+}
+
+const can = await caps();
+let rfb = null;
+let retry = 500;
+let lastFromDesktop = null;
+let lastToDesktop = null;
+
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  rfb = new RFB($("screen"), `${scheme}//${location.host}/websockify`, { shared: true });
+  rfb.viewOnly = !can.input;
+  rfb.scaleViewport = true;
+  rfb.resizeSession = false;
+  rfb.addEventListener("connect", () => { $("status").textContent = ""; retry = 500; if (can.input) rfb.focus(); });
+  rfb.addEventListener("disconnect", () => {
+    $("status").textContent = "Disconnected; reconnecting…";
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 8000);
+  });
+  if (can.clipboard) {
+    // Text copied on the desktop goes to this browser's clipboard.
+    rfb.addEventListener("clipboard", (e) => {
+      lastFromDesktop = e.detail.text;
+      navigator.clipboard?.writeText(e.detail.text).catch(() => {});
+    });
+  }
+}
+
+function offer(text) {
+  if (!rfb || typeof text !== "string" || text === lastToDesktop || text === lastFromDesktop) return;
+  lastToDesktop = text;
+  rfb.clipboardPasteFrom(text);
+}
+
+if (can.clipboard) {
+  // This browser's clipboard goes to the desktop when the page gains focus
+  // (the browser asks permission once) and on a paste into the page.
+  window.addEventListener("focus", () => {
+    navigator.clipboard?.readText().then(offer).catch(() => {});
+  });
+  document.addEventListener("paste", (e) => offer(e.clipboardData?.getData("text/plain")), true);
+}
+
+async function upload(file) {
+  if (file.size > can.upload_max_bytes) {
+    toast(`${file.name}: a dropped file is at most ${size(can.upload_max_bytes)}`, true);
+    return;
+  }
+  const note = toast(`Copying ${file.name} (${size(file.size)})…`, false, 0);
+  try {
+    const r = await fetch("gregale/upload?name=" + encodeURIComponent(file.name),
+                          { method: "POST", headers: desktopHeader, body: file });
+    note.remove();
+    if (!r.ok) { toast(`${file.name}: ${await failure(r)}`, true, 8000); return; }
+    toast(`Saved to ~/Desktop/${(await r.json()).name}`);
+    if (!$("files").hidden) listFiles();
+  } catch (err) {
+    note.remove();
+    toast(`${file.name}: ${err.message}`, true, 8000);
+  }
+}
+
+async function download(name) {
+  const r = await fetch("gregale/files/" + encodeURIComponent(name), { headers: desktopHeader, cache: "no-store" });
+  if (!r.ok) { toast(`${name}: ${await failure(r)}`, true); return; }
+  const url = URL.createObjectURL(await r.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function listFiles() {
+  const panel = $("files");
+  const r = await fetch("gregale/files", { headers: desktopHeader, cache: "no-store" });
+  panel.replaceChildren();
+  const files = r.ok ? (await r.json()).files : [];
+  if (!r.ok || !files.length) {
+    const p = document.createElement("p");
+    p.textContent = r.ok ? "~/Desktop has no files. Drop one on the screen to copy it there." : await failure(r);
+    panel.append(p);
+    return;
+  }
+  for (const f of files) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.title = "Download " + f.name;
+    const name = document.createElement("span");
+    name.textContent = f.name;
+    const bytes = document.createElement("span");
+    bytes.textContent = size(f.size);
+    b.append(name, bytes);
+    b.addEventListener("click", () => download(f.name));
+    panel.append(b);
+  }
+}
+
+if (can.files) {
+  $("bar").style.display = "flex";
+  $("files-button").addEventListener("click", () => {
+    $("files").hidden = !$("files").hidden;
+    if (!$("files").hidden) listFiles();
+  });
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  document.addEventListener("dragenter", (e) => { if (hasFiles(e)) { depth++; document.body.classList.add("dragging"); } });
+  document.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+  document.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    document.body.classList.remove("dragging");
+    for (const item of e.dataTransfer.items) {
+      const entry = item.webkitGetAsEntry?.();
+      const file = item.getAsFile();
+      if (entry?.isDirectory) { toast(`${file?.name || "A folder"}: drop files, not folders`, true); continue; }
+      if (file) upload(file);
+    }
+  });
+}
+
+connect();
+</script>
+</html>

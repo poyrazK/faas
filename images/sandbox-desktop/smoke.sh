@@ -2,7 +2,8 @@
 # Smoke test of the sandbox desktop image (ADR-20261124075005 rollout step 2):
 # start the desktop as the session's uid with no network, wait for it, and
 # drive it with gregale-desktop: size, a screenshot, pointer, keys, typing,
-# an app launch and its window, and both noVNC ports. Then a warm snapshot's
+# an app launch and its window, a session recording (amendment 7), and both
+# live view ports with the clipboard and a file drop (amendment 8). Then a warm snapshot's
 # prewarm (§3b): it must leave nothing running, and a start after it must
 # come up as on a fresh boot.
 #
@@ -20,9 +21,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The recording area is guest-init's in a VM; here it is a directory of the
+# container's own.
 docker run -d --name "${name}" --platform "${platform}" --network none --user 1000:1000 \
-  -e HOME=/home/app --shm-size 256m --entrypoint /usr/local/bin/gregale-desktop "${image_ref}" \
-  start --resolution 1280x800 >/dev/null
+  -e HOME=/home/app -e GREGALE_BROWSER_RECORDING_AREA=/tmp/rec --shm-size 256m \
+  --entrypoint /usr/local/bin/gregale-desktop "${image_ref}" start --resolution 1280x800 >/dev/null
 
 gd() { docker exec "${name}" /usr/local/bin/gregale-desktop "$@"; }
 
@@ -71,6 +74,13 @@ gd click 5000 10 2>/dev/null; [[ $? == 2 ]] || { echo "an off-screen click did n
 gd key '$(reboot)' 2>/dev/null; [[ $? == 2 ]] || { echo "a bad key did not exit 2" >&2; exit 1; }
 set -e
 
+# Session recording: from here the recorder keeps the frames that change,
+# the focused window and act's actions.
+docker exec "${name}" mkdir -p -m 700 /tmp/rec
+gd record-on --max-bytes 104857600 --fps 2 --segment-sec 10
+action=0b9f3c2e-1d4a-4c8b-9e2f-123456789abc
+gd act --action-id "${action}" -- key Escape
+
 gd launch mousepad
 for _ in $(seq 1 40); do
   if gd windows --app mousepad | grep -q .; then break; fi
@@ -90,10 +100,31 @@ for _ in $(seq 1 60); do
 done
 gd windows --app chromium | grep -q . || { echo "chromium has no window" >&2; exit 1; }
 
-for port in 6080 6081; do
-  body=$(docker exec "${name}" python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:${port}/').read().decode())")
-  grep -q 'vnc.html?autoconnect=1' <<<"${body}" || { echo "port ${port} does not serve noVNC" >&2; exit 1; }
+sleep 2
+take=$(gd recording-take --final)
+segments=$(python3 -c 'import json,sys; t=json.load(sys.stdin); assert t["recording"], t; print(" ".join(str(s["n"]) for s in t["segments"])); print(sum(s["frames"] for s in t["segments"]), file=sys.stderr)' <<<"${take}" 2>"${out}/frames")
+frames=$(cat "${out}/frames")
+if [[ -z "${segments}" ]] || (( frames < 2 )); then
+  echo "recording: segments '${segments}', ${frames} frames: ${take}" >&2
+  exit 1
+fi
+events=$(docker exec "${name}" sh -c 'cat /tmp/rec/segments/*/events.jsonl')
+for want in '"type":"started"' '"type":"window"' "\"action_id\":\"${action}\"" '"type":"action_end"'; do
+  grep -qF "${want}" <<<"${events}" || { echo "recording timeline lacks ${want}: ${events}" >&2; exit 1; }
 done
+docker exec "${name}" sh -c 'ls /tmp/rec/segments/*/*.jpg | head -1 | xargs head -c 3' | od -An -tx1 | grep -q 'ff d8 ff' ||
+  { echo "recording frames are not JPEGs" >&2; exit 1; }
+# shellcheck disable=SC2086 # one argument per segment number
+gd recording-ack ${segments}
+[[ -z "$(docker exec "${name}" ls /tmp/rec/segments)" ]] || { echo "recording-ack left segments" >&2; exit 1; }
+echo "recording: segments ${segments}, ${frames} frames"
+
+# The live view ports (amendment 8): page, VNC bridge, file drop.
+docker exec -i "${name}" python3 -I - < "$(dirname "$0")/view_smoke.py"
+# Clipboard: what an agent sets is what the desktop's clipboard holds.
+gd clipboard set -- "copied by smoke"
+clip=$(gd clipboard get)
+[[ "${clip}" == "copied by smoke" ]] || { echo "clipboard get = '${clip}'" >&2; exit 1; }
 
 echo "processes (RSS MB):"
 docker exec "${name}" ps -eo rss=,comm= | awk '{t+=$1; printf "  %6.1f %s\n", $1/1024, $2} END {printf "  %6.1f total\n", t/1024}' | sort -n | tail -12

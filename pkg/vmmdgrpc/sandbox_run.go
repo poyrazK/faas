@@ -338,6 +338,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	}
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
+		EgressProxy: wake.EgressProxyID != "",
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -803,6 +804,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 	if wake.Browser && wake.ImageKey != "" {
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
 	}
+	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
+		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
+	}
 	if problem := sandboxEgressPolicy(start, &wake, invalid); problem != nil {
 		return fcvm.SandboxWakeRequest{}, problem
 	}
@@ -1110,6 +1115,21 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--direction", a.GetDirection())
 	case "back", "snapshot":
+	case api.SandboxBrowserActionMCP:
+		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
+		// arguments are one JSON object after "--", with only the names
+		// the tool's entry allows.
+		if problem := api.ValidateSandboxBrowserMCPCall(a.GetMcpTool(), a.GetMcpArguments(), network); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if a.GetMcpTool() == api.SandboxBrowserMCPScreenshotTool && !a.GetScreenshot() {
+			return nil, 0, 0, api.SandboxBrowserMCPScreenshotTool + " keeps the viewport as the action's screenshot"
+		}
+		args := a.GetMcpArguments()
+		if args == "" {
+			args = "{}"
+		}
+		argv = append(argv, "--tool", a.GetMcpTool(), "--", args)
 	default:
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -1145,12 +1165,12 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		return actionDone(a.GetActionId(), problem)
 	}
 	// A recorded session's timeline names each action (ADR-20261201081510
-	// §5); only a guest whose recorder started knows the flag. The flag goes
-	// at gregale-browser's argv position, so a desktop action never takes it
-	// (recordings are browser-only; gregale-desktop would refuse it).
-	if act.uploadRecording != nil && !slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()) {
+	// §5); only a guest whose recorder started knows the flag. It goes after
+	// gregale-browser's action kind, or after gregale-desktop's act
+	// (ADR-20261124075005 amendment 7).
+	if act.uploadRecording != nil {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
-			argv = append(argv[:3:3], append([]string{"--action-id", a.GetActionId()}, argv[3:]...)...)
+			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
 		}
 	}
 	if err := act.lockActions(ctx); err != nil {

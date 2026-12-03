@@ -2998,6 +2998,8 @@ from .start_deployment_cache_candidate_request import StartDeploymentCacheCandid
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
+from .startup_probe_failure import StartupProbeFailure
+from .startup_probe_failure_method import StartupProbeFailureMethod
 from .status_incident import StatusIncident
 from .status_incident_severity import StatusIncidentSeverity
 from .status_page import StatusPage
@@ -6288,6 +6290,8 @@ __all__ = (
     "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
+    "StartupProbeFailure",
+    "StartupProbeFailureMethod",
     "StatusIncident",
     "StatusIncidentSeverity",
     "StatusPage",

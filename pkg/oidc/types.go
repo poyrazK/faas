@@ -98,6 +98,11 @@ const CapabilityEnvironmentPreflight = "environment-preflight"
 // pull request workflow may have it.
 const CapabilityPreviewRead = "preview-read"
 
+// CapabilityLogWindowRead is intentionally opt-in, with a distinct audience
+// that can never be exchanged for a deploy bearer.
+const CapabilityLogWindowRead = "log-window-read"
+const LogWindowAudience = "gregale-ci-logs"
+
 // OIDCBearerScopes is the default closed scope set for an OIDC-derived
 // bearer. The historical default remains deploy-only.
 func OIDCBearerScopes() []string {
@@ -116,6 +121,8 @@ func OIDCBearerScopesForCapability(capability string) ([]string, error) {
 		return []string{"project_environments:read", "project_environments:qualify"}, nil
 	case CapabilityPreviewRead:
 		return []string{api.ScopePreviewsRead}, nil
+	case CapabilityLogWindowRead:
+		return []string{api.ScopeLogsWindowRead}, nil
 	default:
 		return nil, errors.New("unsupported OIDC capability")
 	}
