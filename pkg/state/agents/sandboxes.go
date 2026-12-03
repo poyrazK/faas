@@ -232,6 +232,16 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", err
 		}
 	}
+	if a.EgressProxyID != "" {
+		// Delete holds the same lock (ADR-20261202083459 §3).
+		present, err := s.q.SandboxEgressProxyExists(ctx, tx, sqlc.SandboxEgressProxyExistsParams{ID: a.EgressProxyID, AccountID: a.AccountID})
+		if err != nil {
+			return "", fmt.Errorf("check egress proxy: %w", err)
+		}
+		if !present {
+			return "", ErrEgressProxyGone
+		}
+	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return "", fmt.Errorf("count queued runs: %w", err)

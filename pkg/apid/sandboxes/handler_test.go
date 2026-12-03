@@ -83,6 +83,8 @@ type fakeStore struct {
 	// live session uses.
 	proxies    []agentstore.NewEgressProxy
 	proxyInUse map[string]bool
+	// challengeChannels are each account's CAPTCHA alert channel IDs.
+	challengeChannels map[string][]string
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {

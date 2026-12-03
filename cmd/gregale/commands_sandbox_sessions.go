@@ -19,7 +19,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -68,6 +68,8 @@ func cmdSandboxSessionCreate(args []string) int {
 	template := fs.String("template", "", "start from this sandbox template's newest build")
 	kind := fs.String("kind", "", "ephemeral (default) or persistent")
 	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
+	network := fs.String("network", "", "egress: none, registries (default) or web")
+	egressProxy := fs.String("egress-proxy", "", "a web session leaves through this egress proxy")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {
@@ -77,12 +79,22 @@ func cmdSandboxSessionCreate(args []string) int {
 		PrintUsage(os.Stderr, sandboxSessionCreateUsage, "sandbox-sessions")
 		return 1
 	}
+	if *egressProxy != "" && *network == "" {
+		*network = api.SandboxNetworkWeb
+	}
+	if *egressProxy != "" && *network != api.SandboxNetworkWeb {
+		printCommandValidation(os.Stderr, "--egress-proxy needs --network web\n")
+		return 1
+	}
 	labels, err := sandboxSessionLabels(labelArgs)
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
 	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels}
+	if *network != "" {
+		req.Network = &api.SandboxNetwork{Mode: *network, EgressProxy: *egressProxy}
+	}
 	if req.Preset == "" && req.Template == "" {
 		req.Preset = "codex"
 	}
