@@ -115,10 +115,13 @@ const (
 )
 
 // estimateEmergency is what an emergency check is charged on admission: the
-// full 50-rule set measured about 0.06 ms without a body, and a body costs
-// at most what it costs a kind=waf check per byte. settle trues it up.
-func estimateEmergency(bodyBytes int) float64 {
-	return estimateEmergencyMs + estimateInlineMsPerBodyByte*float64(bodyBytes)
+// full 50-rule set measured about 0.06 ms. A body is not charged up front:
+// the kind=waf per-byte worst case (12 ms for 2 KiB) is two orders of
+// magnitude above what the narrow emergency rules spend, so a few dozen
+// concurrent POSTs would drain an app's budget and skip every check, the
+// exploit's included. settle charges the measured time.
+func estimateEmergency() float64 {
+	return estimateEmergencyMs
 }
 
 // estimateInline is an in-path check's admission estimate.

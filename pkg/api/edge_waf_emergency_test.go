@@ -26,3 +26,25 @@ func TestParseEdgeWAFEmergencyRuleSetChecksFrame(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261202210153 — the frame check splits lines as Coraza does: blank
+// and comment lines inside a line continuation are skipped and the lines
+// joined with no space, so a "second rule" after a trailing backslash is
+// read as the first rule's actions, ctl included, and refused.
+func TestEdgeWAFEmergencyRuleFrameContinuations(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rule string
+		ok   bool
+	}{
+		"continued rule":                   {"SecRule ARGS \"@rx x\" \\\n  \"id:10001,phase:1,t:none\"", true},
+		"comment between rules of a chain": {"SecRule ARGS \"@rx x\" \"id:10001,phase:1,chain\"\n# second\nSecRule ARGS \"@rx y\" \"t:none\"", true},
+		"continuation over a blank line":   {`SecRule ARGS "@rx x" "id:10001,phase:1,chain,tag:x"\` + "\n\n" + `SecRule ARGS "@rx ,ctl:ruleRemoveById=10002,tag:" "t:none"`, false},
+		"continuation over a comment line": {`SecRule ARGS "@rx x" "id:10001,phase:1,chain,tag:x"\` + "\n# note\n" + `SecRule ARGS "@rx ,ctl:ruleRemoveById=10002,tag:" "t:none"`, false},
+		"backticks":                        {"SecRule ARGS \"@rx x\" `\n\"id:10001,phase:1\"\n`", false},
+	} {
+		_, err := EdgeWAFEmergencyRuleFrame(EdgeWAFEmergencyRule{ID: "GM-0001", Mode: EdgeWAFEmergencyModeObserve, Rule: tc.rule})
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", name, err, tc.ok)
+		}
+	}
+}

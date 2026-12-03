@@ -66,23 +66,32 @@ as quickly.
    SecLang does not compile, such as a bad regular expression, gets past
    apid and is refused by the gateways. What customers see and may exclude
    is the newest version a gatewayd-internal runs, from the apply receipts,
-   not the stored value (a gateway keeps one receipt per key, so a failed
-   version N is read as N-1 still running); a customer may also exclude a
-   stored rule the gateways do not run yet. Each gatewayd compiles the set again when
-   it applies the new version. A set that fails to compile is not applied:
-   the gateway keeps the previous set and reports a failed receipt, so a
-   bad edit never leaves part of a set running or a node without rules.
+   not the stored value; a customer may also exclude a stored rule the
+   gateways do not run yet. Each gatewayd compiles the set again when
+   it applies the new version, rules in `off` included, so switching a rule
+   on cannot fail. A set that fails to compile is not applied: the gateway
+   keeps the previous set, or, just after a restart, runs the newest earlier
+   version that compiles, so a bad edit never leaves part of a set running
+   or a node without rules. Its failed receipt names the version it runs
+   instead (`[running vK] …`, v0 for none), since a gateway keeps one
+   receipt per key. A gateway with in-path checks disabled reports every
+   version failed, running none.
    Operators see receipts per daemon, as for platform flags.
 
 5. **One small engine per gateway, in the request path.** gatewayd keeps
    one compiled emergency engine, shared by every app, and checks each
-   request against it before the app's own edge rules. Emergency checks
+   request against it after the app's access and rate edge rules (JWT, IP,
+   limit, body cap, throttle), which refuse a request before any WAF check,
+   and before the app's own `kind=waf` rule. Emergency checks
    have check slots (`EdgeWAFEmergencySlots`, a quarter of the `kind=waf`
    slots, at least one) and a per-app time budget of their own
    (`EdgeWAFEmergencyMsPerAppPerSecond`), apart from the `kind=waf` ones
    (ADR-831 amendment 21), so an active emergency rule never makes an
    app's own block rule skip more often; a check skipped over budget lets
-   the request through and is counted by reason, as for `kind=waf` block. The latency gate is measured before rollout:
+   the request through and is counted by reason, as for `kind=waf` block.
+   A check is charged its body-free estimate up front and its measured
+   time when it ends, so request bodies cannot drain the budget faster
+   than the rules spend. The latency gate is measured before rollout:
    with the full 50-rule set, the added p95 must stay under 0.3 ms at 500
    req/s on the reference test box. With no rule in observe or block the
    check is skipped entirely, and so is it for an app that excludes every

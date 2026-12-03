@@ -119,6 +119,12 @@ func TestEmergencyFrameRefusals(t *testing.T) {
 		"quoted variables":         `SecRule "ARGS" "@rx x" "id:10001,phase:1"`,
 		"text after actions":       `SecRule ARGS "@rx x" "id:10001,phase:1" "deny"`,
 		"leading quote":            `SecRule ARGS "@rx x" "'x,deny',id:10001,phase:1"`,
+		// Coraza skips blank and comment lines inside a continuation and
+		// joins with no space: the second "rule" becomes part of the
+		// first one's action list, ctl included.
+		"continuation over a blank line":   `SecRule ARGS "@rx x" "id:10001,phase:1,chain,tag:x"\` + "\n\n" + `SecRule ARGS "@rx ,ctl:ruleRemoveById=10002,tag:" "t:none"`,
+		"continuation over a comment line": `SecRule ARGS "@rx x" "id:10001,phase:1,chain,tag:x"\` + "\n# note\n" + `SecRule ARGS "@rx ,ctl:ruleRemoveById=10002,tag:" "t:none"`,
+		"backticks":                        "SecRule ARGS \"@rx x\" `\n\"id:10001,phase:1\"\n`",
 	} {
 		if _, err := CompileEmergency(api.EdgeWAFEmergencyRuleSet{Rules: []api.EdgeWAFEmergencyRule{
 			emergencyRule("GM-0001", api.EdgeWAFEmergencyModeObserve, rule),
@@ -192,6 +198,8 @@ func TestEmergencyRulesSet(t *testing.T) {
 		"bad SecLang":   emergencyJSON(t, emergencyRule("GM-0001", api.EdgeWAFEmergencyModeBlock, `SecRule ARGS "@rx x" "id:10001,phase:1,deny"`)),
 		"unknown field": json.RawMessage(`{"rules":[],"mode":"block"}`),
 		"not json":      json.RawMessage(`{`),
+		// An off rule is compiled too, so turning it on cannot fail.
+		"off rule that does not compile": emergencyJSON(t, emergencyRule("GM-0001", api.EdgeWAFEmergencyModeOff, `SecRule ARGS "@rx (" "id:10001,phase:1"`)),
 	} {
 		if err := rules.Set(raw); err == nil {
 			t.Errorf("%s: applied, want an error", name)
@@ -215,6 +223,15 @@ func TestEmergencyRulesSet(t *testing.T) {
 	}
 	if active, _ := i.EmergencyRulesActive(nil); active {
 		t.Error("off rule still active")
+	}
+	if err := rules.SetVersion(emergencyJSON(t, emergencyRule("GM-0002", api.EdgeWAFEmergencyModeOff, body)), 7); err != nil {
+		t.Fatal(err)
+	}
+	if v, loaded := rules.Running(); v != 7 || !loaded {
+		t.Errorf("running = %d, %v; want 7", v, loaded)
+	}
+	if _, loaded := NewEmergencyRules(nil).Running(); loaded {
+		t.Error("a new set reports a loaded version")
 	}
 }
 
@@ -275,7 +292,7 @@ func TestCheckEmergency(t *testing.T) {
 
 	broke, _ := newClockedInspector(&recordingObserver{})
 	broke.WithEmergencyRules(rules)
-	for broke.admitEmergency(attack.AppID, estimateEmergency(0)) {
+	for broke.admitEmergency(attack.AppID, estimateEmergency()) {
 	}
 	if res := broke.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBudget {
 		t.Errorf("budget spent = %+v, want skipped (budget)", res)

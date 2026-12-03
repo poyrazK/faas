@@ -41,6 +41,9 @@ type EmergencyEngine struct {
 	// bodyIDs those of them in phase 2 (the request body).
 	activeIDs []string
 	bodyIDs   []string
+	// version is the edge_waf_emergency_rules version it was compiled
+	// from; 0 when unknown.
+	version int64
 }
 
 // Active is the number of rules in observe or block.
@@ -52,8 +55,8 @@ func (e *EmergencyEngine) Active() int {
 }
 
 // CompileEmergency validates set and compiles its active rules. A rule that
-// is off is still framed, so a rule can be switched on without recompiling
-// errors; an error names the rule.
+// is off is framed and compiled too (and then dropped), so switching it on
+// cannot fail on every gateway; an error names the rule.
 func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error) {
 	if prob := set.Validate(); prob != nil {
 		return nil, errors.New(prob.Detail)
@@ -66,6 +69,9 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 			return nil, fmt.Errorf("%s: %w", r.ID, err)
 		}
 		if !r.Active() {
+			if err := compileEmergencyRules([]string{r.Rule}); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.ID, err)
+			}
 			continue
 		}
 		e.byID[r.SecLangID()] = r
@@ -79,6 +85,16 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 	if e.active == 0 {
 		return e, nil
 	}
+	waf, err := newEmergencyWAF(rules)
+	if err != nil {
+		return nil, err
+	}
+	e.waf = waf
+	return e, nil
+}
+
+// newEmergencyWAF compiles rules into a Coraza WAF that only detects.
+func newEmergencyWAF(rules []string) (coraza.WAF, error) {
 	directives := fmt.Sprintf(`Include @coraza.conf-recommended
 SecRuleEngine DetectionOnly
 SecAuditEngine Off
@@ -91,8 +107,13 @@ SecRequestBodyLimitAction ProcessPartial
 	if err != nil {
 		return nil, fmt.Errorf("compile WAF emergency rules: %w", err)
 	}
-	e.waf = waf
-	return e, nil
+	return waf, nil
+}
+
+// compileEmergencyRules only checks that rules compile.
+func compileEmergencyRules(rules []string) error {
+	_, err := newEmergencyWAF(rules)
+	return err
 }
 
 // Check returns the active rules s matches, leaving out the GM ids in
@@ -141,6 +162,11 @@ func NewEmergencyRules(log *slog.Logger) *EmergencyRules {
 // the previous set stays, so the gateway's apply receipt reports the failure
 // (ADR-20261202210153 decision 4).
 func (r *EmergencyRules) Set(raw json.RawMessage) error {
+	return r.SetVersion(raw, 0)
+}
+
+// SetVersion is Set for the stored version version, which Running reports.
+func (r *EmergencyRules) SetVersion(raw json.RawMessage, version int64) error {
 	set, err := api.ParseEdgeWAFEmergencyRuleSet(raw)
 	if err != nil {
 		return err
@@ -149,11 +175,22 @@ func (r *EmergencyRules) Set(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
+	e.version = version
 	r.engine.Store(e)
 	if r.log != nil {
-		r.log.Info("edge waf emergency rules applied", "rules", len(set.Rules), "active", e.Active())
+		r.log.Info("edge waf emergency rules applied", "version", version, "rules", len(set.Rules), "active", e.Active())
 	}
 	return nil
+}
+
+// Running is the version of the set checks run, and whether any set was
+// loaded since the gateway started.
+func (r *EmergencyRules) Running() (int64, bool) {
+	e := r.load()
+	if e == nil {
+		return 0, false
+	}
+	return e.version, true
 }
 
 func (r *EmergencyRules) load() *EmergencyEngine {
@@ -199,7 +236,7 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	if b, cut := boundBodyFields(s.Body, s.Header.Get("Content-Type"), api.EdgeWAFMaxInlineBodyFields); cut {
 		s.Body, s.BodyTruncated = b, true
 	}
-	estimate := estimateEmergency(len(s.Body))
+	estimate := estimateEmergency()
 	if !i.admitEmergency(s.AppID, estimate) {
 		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipBudget}
 	}

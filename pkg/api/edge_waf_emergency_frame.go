@@ -112,16 +112,21 @@ func checkEmergencyOperator(op string) error {
 // seclangDirectives splits SecLang text into directives: backslash-newline
 // continues a line, and blank and comment lines are dropped.
 func seclangDirectives(text string) ([]string, error) {
+	// This is Coraza's parseString line for line: blank and comment lines
+	// are skipped everywhere, inside a continuation too, and a continued
+	// line is joined with no separator. Backtick blocks are refused.
 	var out []string
 	var cur strings.Builder
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if cur.Len() == 0 && (trimmed == "" || strings.HasPrefix(trimmed, "#")) {
+		if trimmed == "" || trimmed[0] == '#' {
 			continue
+		}
+		if strings.ContainsRune(trimmed, '`') {
+			return nil, errors.New("backticks are not allowed in an emergency rule")
 		}
 		if strings.HasSuffix(trimmed, `\`) {
 			cur.WriteString(strings.TrimSuffix(trimmed, `\`))
-			cur.WriteByte(' ')
 			continue
 		}
 		cur.WriteString(trimmed)

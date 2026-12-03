@@ -161,3 +161,33 @@ func ParseEdgeWAFEmergencyRuleSet(raw json.RawMessage) (EdgeWAFEmergencyRuleSet,
 	}
 	return set, nil
 }
+
+// edgeWAFEmergencyRunningPrefix starts a gateway's failed apply receipt for
+// edge_waf_emergency_rules: "[running v7] <error>" says which version the
+// gateway runs instead (v0: none). A gateway keeps one receipt per key, so
+// without it apid could not tell (ADR-20261202210153 decision 4).
+const edgeWAFEmergencyRunningPrefix = "[running v"
+
+// EdgeWAFEmergencyReceiptError is a failed apply's receipt error text,
+// naming the version the gateway runs.
+func EdgeWAFEmergencyReceiptError(running int64, err error) string {
+	return fmt.Sprintf("%s%d] %v", edgeWAFEmergencyRunningPrefix, running, err)
+}
+
+// EdgeWAFEmergencyReceiptRunning reads the version a failed receipt says
+// the gateway runs; ok is false for a receipt without it (an older gateway).
+func EdgeWAFEmergencyReceiptRunning(errText string) (int64, bool) {
+	rest, ok := strings.CutPrefix(errText, edgeWAFEmergencyRunningPrefix)
+	if !ok {
+		return 0, false
+	}
+	num, _, ok := strings.Cut(rest, "]")
+	if !ok {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
+}

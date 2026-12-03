@@ -750,9 +750,8 @@ const gatewayReceiptDaemon = "gatewayd-internal"
 // gatewayd-internal reported applied. apid checks a value's frame but cannot
 // compile its SecLang, and a gateway keeps its previous set when a value
 // does not compile, so the stored value alone could show customers a rule
-// nothing runs. A gateway keeps one receipt per key, so a failed apply
-// overwrites the receipt of the version it still runs; a failed version N
-// is read as N-1 still running. Without gateway receipts (no gateway reports
+// nothing runs. Each gateway's receipt names the version it runs
+// (runningGatewayVersion). Without gateway receipts (no gateway reports
 // them, or they cannot be read) it is the stored value.
 func (s *server) wafEmergencyRuleSet(ctx context.Context) api.EdgeWAFEmergencyRuleSet {
 	current := s.configuredWAFEmergencyRuleSet()
@@ -787,30 +786,30 @@ func (s *server) wafEmergencyRuleSet(ctx context.Context) api.EdgeWAFEmergencyRu
 }
 
 // runningGatewayVersion is the newest version a gatewayd-internal runs,
-// from its global-scope receipts: the newest applied version, or the one
-// before the oldest newer failed version (the gateway kept it; its receipt
-// was overwritten by the failure). ok is false without gateway receipts.
+// from its global-scope receipts. A gateway keeps one receipt per key: an
+// applied receipt names the version it runs; a failed one names it in its
+// error (api.EdgeWAFEmergencyReceiptRunning: the previous set, an earlier
+// version a restarted gateway fell back to, or v0 for none). A failed
+// receipt from a gateway too old to name it reads as the version before.
+// ok is false without gateway receipts.
 func runningGatewayVersion(receipts []state.RuntimeConfigApplyReceipt) (int64, bool) {
-	reported, applied, failed := false, int64(-1), int64(-1)
+	reported, running := false, int64(-1)
 	for _, rc := range receipts {
 		if rc.Daemon != gatewayReceiptDaemon || rc.Scope != state.RuntimeConfigScopeGlobal {
 			continue
 		}
 		reported = true
-		if rc.Status == state.RuntimeConfigReceiptApplied && rc.Version > applied {
-			applied = rc.Version
+		v := rc.Version
+		if rc.Status != state.RuntimeConfigReceiptApplied {
+			if named, ok := api.EdgeWAFEmergencyReceiptRunning(rc.Error); ok {
+				v = named
+			} else {
+				v = rc.Version - 1
+			}
 		}
+		running = max(running, v)
 	}
-	for _, rc := range receipts {
-		if rc.Daemon == gatewayReceiptDaemon && rc.Scope == state.RuntimeConfigScopeGlobal &&
-			rc.Status != state.RuntimeConfigReceiptApplied && rc.Version > applied && (failed < 0 || rc.Version < failed) {
-			failed = rc.Version
-		}
-	}
-	if failed > 0 {
-		return max(applied, failed-1), reported
-	}
-	return applied, reported
+	return running, reported
 }
 
 // configuredWAFEmergencyRuleSet is the stored edge_waf_emergency_rules

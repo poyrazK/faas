@@ -2319,9 +2319,11 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		deps.awaitingResponseMax = new(atomic.Int64)
 		deps.awaitingResponseMax.Store(api.GatewayAwaitingResponseMax)
 		deps.wafEmergencyRules = edgewaf.NewEmergencyRules(log)
+		wafEmergency := wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
+			disabled: os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") == "1", log: log}
 		keys, apply := runtimeconfig.WithPlatformFlags(
 			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
-			func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
+			func(ctx context.Context, key string, value json.RawMessage, version int64) error {
 				if handled, err := requestConcurrency.Apply(key, value); handled {
 					return err
 				}
@@ -2329,7 +2331,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 					return err
 				}
 				if key == api.EdgeWAFEmergencyRulesKey {
-					return deps.wafEmergencyRules.Set(value)
+					return wafEmergency.apply(ctx, value, version)
 				}
 				enabled, err := runtimeconfig.Bool(value)
 				if err != nil {
@@ -3311,7 +3313,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") != "1" {
 		handler.WithWAFInlineChecker(wafInspector)
 		// ADR-20261202210153: WAF emergency rules share the in-path
-		// slots and kill switch.
+		// kill switch (their slots and budget are their own).
 		handler.WithWAFEmergencyChecker(wafInspector)
 		log.Info("edge waf in-path checks armed", "slots", wafInspector.InlineSlots(), "slot_wait", api.EdgeWAFInlineSlotWait)
 	} else {

@@ -46,10 +46,13 @@ gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf
 4. Kill switch: `--mode off` stops the rule within seconds and keeps it in
    the set. `remove` deletes it.
 
-Every write compiles the whole set first and is stored with the version it
-read. A gateway that cannot compile a value keeps its previous set and
-reports a failed apply; `gregalectl config show --key edge_waf_emergency_rules`
-shows the status.
+Every write compiles the whole set first, `off` rules included, and is
+stored with the version it read. A gateway that cannot compile a value keeps
+its previous set (just after a restart: the newest earlier version that
+compiles) and reports a failed apply that starts `[running vK]`;
+`gregalectl config show --key edge_waf_emergency_rules` shows the status. A
+gateway with `FAAS_EDGE_WAF_INLINE_DISABLED=1` reports every version failed
+with `[running v0]`.
 
 ## Cost
 
