@@ -32,6 +32,7 @@ type debugIncidentContinuationPlan struct {
 	Fingerprint   string `json:"plan_fingerprint,omitempty"`
 	Outcome       string `json:"outcome,omitempty"`
 	SaveOnFailure bool   `json:"save_on_failure,omitempty"`
+	apiBase       string
 }
 
 // A guarded stage validates its actual inputs before starting a live check.
@@ -229,11 +230,11 @@ func cmdDebugContinue(args []string) int {
 		}
 	}
 	if plan.Action == "resume_capture" {
-		return resumeDebugIncidentCaptureIn(dir, *wait, status.Next.RetryAt, func() int { return saved(nil) }, beforeCheck)
+		return resumeDebugIncidentCaptureIn(dir, *wait, status.Next.RetryAt, plan.apiBase, func() int { return saved(nil) }, beforeCheck)
 	}
 	input := debugVerificationInput{
 		resumeLatest: plan.Action == "resume_verification", wait: *wait, options: verificationOptions, beforeCheck: beforeCheck,
-		saveOnFailure: plan.SaveOnFailure,
+		saveOnFailure: plan.SaveOnFailure, apiBase: plan.apiBase,
 	}
 	if plan.Action == "follow_replacement" {
 		input.replacementOf = status.RolloutReplacement.PreviousDeploymentID
@@ -274,16 +275,17 @@ func planDebugIncidentContinuation(path string, status debugIncidentStatus, opti
 		return debugIncidentContinuationPlan{Action: "none", Reason: "manual_action"}, options
 	}
 	// A slice of strings marshals deterministically and cannot fail.
+	endpoint := apiBase()
 	inputs := []string{
-		"gregale.debug.incident-continuation-plan/v1", path, status.captureFingerprint, status.verificationFingerprint,
-		action, options.After, options.RollbackOperationID, options.StartupGroup, wait.String(), currentProfile(), projectOrganization,
+		"gregale.debug.incident-continuation-plan/v2", path, status.captureFingerprint, status.verificationFingerprint,
+		action, options.After, options.RollbackOperationID, options.StartupGroup, wait.String(), currentProfile(), projectOrganization, endpoint,
 	}
 	if options.ExpectedRollout != nil {
 		inputs = append(inputs, options.ExpectedRollout.DeploymentID)
 	}
 	plan := debugIncidentContinuationPlan{
 		Action: action, Command: debugIncidentContinuationCommand(path, options, wait),
-		SaveOnFailure: saveOnFailure && action != "resume_capture",
+		SaveOnFailure: saveOnFailure && action != "resume_capture", apiBase: endpoint,
 	}
 	if plan.SaveOnFailure {
 		inputs = append(inputs, "--save-on-failure")

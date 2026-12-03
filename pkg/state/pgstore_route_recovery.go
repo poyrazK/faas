@@ -43,7 +43,7 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 	if out.Reason != "" {
 		return out, nil
 	}
-	if window.serviceAbortPending {
+	if window.servingPeriodUnconfirmed {
 		out.Reason = "serving_period_unconfirmed"
 		return out, nil
 	}
@@ -51,9 +51,7 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 		if err := checkExtendedRouteRecoveryWindow(ctx, tx, accountID, &out); err != nil || out.Reason != "" {
 			return out, err
 		}
-	} else if len(out.ServingDeploymentIDs) == 1 && window.fullTrafficPromotion.After(out.WindowStart) {
-		// A return to full traffic starts a new serving period even if the
-		// original rollout completed before this window.
+	} else if len(out.ServingDeploymentIDs) == 1 && window.fullTrafficSince.After(out.WindowStart) {
 		out.Reason = "serving_period_unconfirmed"
 		return out, nil
 	}
@@ -133,8 +131,8 @@ type debugRouteWindow struct {
 	projectID, environmentID string
 	serving                  []string
 	reason                   string
-	fullTrafficPromotion     time.Time
-	serviceAbortPending      bool
+	fullTrafficSince         time.Time
+	servingPeriodUnconfirmed bool
 }
 
 func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scope string, start, end time.Time) (debugRouteWindow, error) {
@@ -160,14 +158,26 @@ func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scop
 	if err != nil {
 		return out, err
 	}
-	out.serviceAbortPending = ServiceAbortPending(deployments, scope)
+	out.servingPeriodUnconfirmed = ServiceAbortPending(deployments, scope)
 	for _, d := range deployments {
-		if cmp.Or(d.Scope, api.DefaultEnvScope) == scope && d.TrafficPercent > 0 {
-			out.serving = append(out.serving, d.ID)
-			if d.TrafficPercent == 100 && d.DeletedAt == nil && d.PromotedAt != nil &&
-				(d.RolloutCompletedAt == nil || d.PromotedAt.After(*d.RolloutCompletedAt)) {
-				out.fullTrafficPromotion = *d.PromotedAt
+		if cmp.Or(d.Scope, api.DefaultEnvScope) != scope || d.TrafficPercent <= 0 {
+			continue
+		}
+		out.serving = append(out.serving, d.ID)
+		if d.TrafficPercent != 100 || d.DeletedAt != nil {
+			continue
+		}
+		handoff := d.ServiceRolloutHandoff
+		if handoff.Action == ServiceRolloutActionPromote {
+			if handoff.Phase != ServiceRolloutPhaseComplete || handoff.CompletedAt == nil || handoff.CompletedAt.IsZero() || len(handoff.MissingGateways) != 0 {
+				out.servingPeriodUnconfirmed = true
+			} else {
+				out.fullTrafficSince = *handoff.CompletedAt
 			}
+		}
+		// A return to full traffic can start a new serving period.
+		if d.PromotedAt != nil && (d.RolloutCompletedAt == nil || d.PromotedAt.After(*d.RolloutCompletedAt)) && d.PromotedAt.After(out.fullTrafficSince) {
+			out.fullTrafficSince = *d.PromotedAt
 		}
 	}
 	if len(out.serving) == 0 || len(out.serving) > api.AppHealthMetricsDeploymentLimit {

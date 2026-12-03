@@ -54,12 +54,12 @@ type recoveryChange struct {
 	At           time.Time `json:"at"`
 	Basis        string    `json:"basis"`
 	DeploymentID string    `json:"deployment_id,omitempty"`
-	promotedAt   *time.Time
+	servingSince *time.Time
 }
 
 func (c *recoveryChange) appObservationAfter() time.Time {
-	if c.promotedAt != nil && c.promotedAt.After(c.At) {
-		return c.promotedAt.UTC()
+	if c.servingSince != nil && c.servingSince.After(c.At) {
+		return c.servingSince.UTC()
 	}
 	return c.At
 }
@@ -661,7 +661,7 @@ func (m *management) inspectRecoveryRollout(ctx context.Context, out *RecoveryVe
 				completed = handoff.CompletedAt.UTC()
 			}
 		}
-		return &recoveryChange{At: completed, Basis: "serving_rollout_completed", DeploymentID: id, promotedAt: d.PromotedAt}, nil
+		return &recoveryChange{At: completed, Basis: "serving_rollout_completed", DeploymentID: id, servingSince: d.PromotedAt}, nil
 	}
 	return nil, nil
 }
@@ -798,7 +798,18 @@ func (m *management) confirmAppRecoveryServingPeriod(ctx context.Context, out *R
 		out.inconclusive("serving_period_unconfirmed", "The current serving period could not be verified. Refresh the scoped health assessment.")
 		return nil
 	}
-	out.Change.promotedAt = d.PromotedAt
+	servingSince := d.PromotedAt
+	if handoff := d.ServiceRolloutHandoff; handoff != nil && handoff.Action == "promote" {
+		if handoff.Phase != "complete" || handoff.CompletedAt == nil || handoff.CompletedAt.IsZero() || len(handoff.MissingGateways) != 0 {
+			out.ServingDeploymentIDs = serving
+			out.inconclusive("serving_period_unconfirmed", "Wait for the serving release's gateway handoff to complete.")
+			return nil
+		}
+		if servingSince == nil || handoff.CompletedAt.After(*servingSince) {
+			servingSince = handoff.CompletedAt
+		}
+	}
+	out.Change.servingSince = servingSince
 	return nil
 }
 

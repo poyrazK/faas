@@ -242,7 +242,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		t.Fatalf("expected a verification fingerprint: exit=%d decode=%v stdout=%s", code, err, &out)
 	}
 	guarded := append(verificationArgs, "--expect-plan", approved.Fingerprint)
-	checkChanged := func(args []string) debugIncidentContinuationPreview {
+	checkChanged := func(t *testing.T, args []string) debugIncidentContinuationPreview {
 		t.Helper()
 		out.Reset()
 		code := Run(args)
@@ -255,7 +255,20 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		}
 		return changed
 	}
-	checkChanged(append(guarded, "--wait", "1m"))
+	checkChanged(t, append(guarded, "--wait", "1m"))
+	t.Run("recheck after changing the API endpoint", func(t *testing.T) {
+		var otherReads atomic.Int32
+		otherServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			otherReads.Add(1)
+			http.NotFound(w, r)
+		}))
+		defer otherServer.Close()
+		t.Setenv("GREGALE_API_URL", otherServer.URL)
+		checkChanged(t, guarded)
+		if otherReads.Load() != 0 {
+			t.Fatal("the guarded command contacted the new endpoint before rejecting the plan")
+		}
+	})
 	reportPath := filepath.Join(path, reports[0])
 	reportBytes, err := os.ReadFile(reportPath)
 	if err != nil {
@@ -265,7 +278,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if err := os.WriteFile(reportPath, append(reportBytes, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	refreshed := checkChanged(guarded)
+	refreshed := checkChanged(t, guarded)
 	if current, err := dir.reportNames(); err != nil || len(current) != 1 {
 		t.Fatalf("a stale plan wrote verification artifacts: %v %v", current, err)
 	}

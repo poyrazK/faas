@@ -38,6 +38,7 @@ type debugBundleOutput struct {
 	resumeScope   *debugCaptureScope
 	resumeRetryAt *time.Time
 	beforeCapture func() error
+	apiBase       string
 }
 
 func newDebugBundleOutput(path, directory string) (debugBundleOutput, error) {

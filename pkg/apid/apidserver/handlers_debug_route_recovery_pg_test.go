@@ -604,7 +604,34 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 	if out := read(); out.Coverage != "observed_only" || out.RequestCount != 20 || out.ServerErrors != 1 {
 		t.Fatalf("default evidence rejected a promotion at the window start: %+v", out)
 	}
-	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at=$2 WHERE id=$1`, serving.ID, oldest); err != nil {
+	for _, tc := range []struct {
+		phase       string
+		completedAt *time.Time
+		confirmed   bool
+	}{
+		{phase: state.ServiceRolloutPhaseRouting},
+		{phase: state.ServiceRolloutPhaseComplete, completedAt: new(start.Add(time.Second))},
+		{phase: state.ServiceRolloutPhaseComplete, completedAt: &start, confirmed: true},
+	} {
+		handoff, err := json.Marshal(state.ServiceRolloutHandoff{
+			Action: state.ServiceRolloutActionPromote, Phase: tc.phase, CompletedAt: tc.completedAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.pool.Exec(ctx, `UPDATE deployments SET service_rollout_handoff=$2 WHERE id=$1`, serving.ID, handoff); err != nil {
+			t.Fatal(err)
+		}
+		out := read()
+		if tc.confirmed {
+			if out.Coverage != "observed_only" || out.RequestCount != 20 || out.ServerErrors != 1 {
+				t.Fatalf("default evidence rejected a handoff completed at the window start: %+v", out)
+			}
+		} else if out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0 {
+			t.Fatalf("default evidence crossed the service promotion handoff: %+v", out)
+		}
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET promoted_at=$2, service_rollout_handoff='{}'::jsonb WHERE id=$1`, serving.ID, oldest); err != nil {
 		t.Fatal(err)
 	}
 	params.Set("window_minutes", "15")

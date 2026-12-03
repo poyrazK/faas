@@ -188,6 +188,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 	for _, mode := range []string{"native", "explicit time", "same release", "split traffic", "rolling out", "missing completion", "pending service handoff",
 		"pinned ongoing", "pinned split after completion", "pinned completed", "pinned aborted", "pinned failed", "pinned replaced",
 		"recent promotion", "pinned recent promotion", "earlier promotion", "explicit recent promotion", "rollback recent promotion",
+		"explicit pending service promotion", "explicit recent service handoff", "explicit settled service handoff",
 		"recreated environment", "health access denied", "MCP allowed", "MCP denied"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
@@ -263,6 +264,18 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					switch mode {
 					case "recent promotion", "pinned recent promotion", "explicit recent promotion", "rollback recent promotion":
 						deployment.PromotedAt = &promotedAt
+					case "explicit pending service promotion":
+						deployment.RolloutState, deployment.RolloutCompletedAt = "rolling_out", nil
+						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{
+							Action: "promote", Phase: "routing", MissingGateways: []string{"gateway-one"},
+						}
+					case "explicit recent service handoff", "explicit settled service handoff":
+						completed := promotedAt
+						if mode == "explicit settled service handoff" {
+							completed = fixAt.Add(time.Minute)
+						}
+						deployment.PromotedAt, deployment.RolloutCompletedAt = &fixAt, &completed
+						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "promote", Phase: "complete", CompletedAt: &completed}
 					case "earlier promotion":
 						deployment.PromotedAt = new(now.Add(-8 * time.Minute))
 					case "rolling out", "pinned ongoing":
@@ -305,7 +318,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				}
 			} else {
 				options := RecoveryVerificationOptions{}
-				if mode == "explicit time" || mode == "explicit recent promotion" {
+				if strings.HasPrefix(mode, "explicit ") {
 					options.After = fixAt.Format(time.RFC3339Nano)
 				}
 				if mode == "rollback recent promotion" {
@@ -335,7 +348,13 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if mode == "explicit recent promotion" || mode == "rollback recent promotion" {
+				if mode == "explicit pending service promotion" {
+					if out.Verdict != "inconclusive" || out.Reason != "serving_period_unconfirmed" || out.RetryAt == nil || rolloutReads.Load() != 1 {
+						t.Fatalf("expected to wait for the serving release's gateway handoff: %+v", out)
+					}
+					return
+				}
+				if mode == "explicit recent promotion" || mode == "rollback recent promotion" || mode == "explicit recent service handoff" {
 					if out.Verdict != "inconclusive" || out.Reason != "post_change_window_pending" ||
 						out.RetryAt == nil || !out.RetryAt.Equal(appRecoveryWindowEnd(promotedAt, api.AppHealthMetricsWindow)) ||
 						out.Change == nil || !out.Change.At.Equal(fixAt) || rolloutReads.Load() != 1 {
@@ -405,7 +424,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				}
 			}
 			wantBasis := "serving_rollout_completed"
-			if mode == "explicit time" {
+			if strings.HasPrefix(mode, "explicit ") {
 				wantBasis = "supplied_completion_time"
 			}
 			if out.Change == nil || out.ChangeDetection != nil || out.Change.Basis != wantBasis || !out.Change.At.Equal(fixAt) ||

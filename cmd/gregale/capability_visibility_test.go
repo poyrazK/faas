@@ -291,7 +291,7 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 	api.setHidden("production-debugger", "signed-deploys")
 
 	usage := debugUsageOutput(t, "debug")
-	if !strings.Contains(usage, "usage: gregale debug <status|start|incidents|coverage|dependencies|running|regressions|bundle|verify|continue|investigate|handoff>") {
+	if !strings.Contains(usage, "usage: gregale debug <status|start|incidents|coverage|dependencies|running|regressions|bundle|verify|continue|investigate|handoff|evidence>") {
 		t.Fatalf("debug usage with the debugger hidden = %q", usage)
 	}
 	help := debugUsageOutput(t, "debug", "--help")
@@ -321,7 +321,7 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 
 	api.setHidden()
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache2.json"))
-	if usage := debugUsageOutput(t, "debug"); !strings.Contains(usage, "<status|start|incidents|rollout|requests|coverage|dependencies|running|regressions|compare|bundle|verify|continue|investigate|handoff>") {
+	if usage := debugUsageOutput(t, "debug"); !strings.Contains(usage, "<status|start|incidents|rollout|requests|coverage|dependencies|running|regressions|compare|bundle|verify|continue|investigate|handoff|evidence>") {
 		t.Fatalf("debug usage with every capability shown = %q", usage)
 	}
 }

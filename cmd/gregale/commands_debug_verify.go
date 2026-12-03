@@ -228,6 +228,7 @@ type debugVerificationInput struct {
 	options       mcpmanagement.RecoveryVerificationOptions
 	replacementOf string
 	beforeCheck   debugIncidentContinuationCheck
+	apiBase       string
 }
 
 func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInput, render func(debugVerificationReport, bool) int) int {
@@ -371,7 +372,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		}
 		return finishDebugVerificationReport(previous, dir, output, next, true, nil, nil, guard, render)
 	}
-	client, err = authedClient()
+	client, err = authedClientForBase(input.apiBase)
 	if err != nil {
 		return printErr("Not logged in", err)
 	}

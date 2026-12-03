@@ -44,10 +44,14 @@ func (action debugFollowUpAction) command() string {
 
 func writeDebugFollowUpReview(report debugHandoffReport, selector, path, noteID string, until *time.Time) int {
 	notes := debugFollowUpNotesBefore(report.Notes, until)
-	index := slices.IndexFunc(notes, func(note debugHandoffNote) bool {
+	isFollowUpResult := func(note debugHandoffNote) bool {
+		return note.followUpTarget() == noteID || note.reopenedFollowUpID == noteID
+	}
+	index := slices.IndexFunc(report.Notes, func(note debugHandoffNote) bool {
 		return note.Kind == "next_step" && note.NoteID == noteID
 	})
-	if index < 0 {
+	// An in-window result can reference a next step from a faster clock.
+	if index < 0 || (until != nil && !report.Notes[index].RecordedAt.Before(*until) && !slices.ContainsFunc(notes, isFollowUpResult)) {
 		if until != nil {
 			return printErr("Could not open the follow-up", fmt.Errorf("no next-step note with ID %s before %s in this incident", noteID, until.Format(time.RFC3339Nano)))
 		}
@@ -55,7 +59,7 @@ func writeDebugFollowUpReview(report debugHandoffReport, selector, path, noteID 
 	}
 	review := debugFollowUpReview{
 		SchemaVersion: debugFollowUpReviewSchema, App: report.Incident.App, Scope: report.Incident.Scope,
-		Status: "open", Until: until, FollowUp: notes[index], Results: []debugFollowUpReviewResult{},
+		Status: "open", Until: until, FollowUp: report.Notes[index], Results: []debugFollowUpReviewResult{},
 	}
 	switch selector {
 	case "--incident-dir":
@@ -69,7 +73,7 @@ func writeDebugFollowUpReview(report debugHandoffReport, selector, path, noteID 
 		review.Status = "completed"
 	}
 	for _, note := range notes {
-		if note.followUpTarget() == noteID || note.reopenedFollowUpID == noteID {
+		if isFollowUpResult(note) {
 			note.setCommands(selector, path)
 			review.Results = append(review.Results, debugFollowUpReviewResult{debugHandoffNote: note})
 		}

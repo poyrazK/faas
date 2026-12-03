@@ -211,10 +211,10 @@ func resumeDebugIncidentCapture(path string, wait time.Duration) int {
 		return printErr("Could not open incident directory", err)
 	}
 	defer func() { _ = dir.root.Close() }()
-	return resumeDebugIncidentCaptureIn(dir, wait, nil, nil, nil)
+	return resumeDebugIncidentCaptureIn(dir, wait, nil, "", nil, nil)
 }
 
-func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duration, retryAt *time.Time, saved func() int, beforeCheck debugIncidentContinuationCheck) int {
+func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duration, retryAt *time.Time, apiBase string, saved func() int, beforeCheck debugIncidentContinuationCheck) int {
 	_, active, err := dir.captureHistory()
 	if err != nil {
 		return printErr("Could not read capture history", err)
@@ -230,13 +230,13 @@ func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duratio
 	if environment == api.DefaultEnvScope {
 		environment = ""
 	}
-	destination := debugBundleOutput{path: dir.bundlePath(), dir: dir, resumeScope: &scope, resumeRetryAt: retryAt}
+	destination := debugBundleOutput{path: dir.bundlePath(), dir: dir, resumeScope: &scope, resumeRetryAt: retryAt, apiBase: apiBase}
 	destination.beforeCapture = beforeCheck.guard(active.incidentDigest, "")
 	return exportScopedIncident(scope.App, environment, "", destination, mcpmanagement.RouteFindingWindow{}, true, "auto", "", wait, saved)
 }
 
 func exportScopedIncident(slug, environment, route string, destination debugBundleOutput, finding mcpmanagement.RouteFindingWindow, topRoute bool, signal, startupGroup string, wait time.Duration, saved func() int) int {
-	client, err := authedClient()
+	client, err := authedClientForBase(destination.apiBase)
 	if err != nil {
 		return printErr("Not logged in", err)
 	}

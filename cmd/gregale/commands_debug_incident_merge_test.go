@@ -92,10 +92,20 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 		t.Fatalf("new completion was not published: %v", err)
 	}
 
-	skewedStep := save(output.dir, debugIncidentNote{Kind: "next_step", Text: "Review the proxy timeout"})
 	future := time.Now().UTC().Add(time.Hour)
+	futureStep, err := json.Marshal(debugIncidentNote{
+		Kind: "next_step", Text: "Review the proxy timeout", SchemaVersion: debugIncidentNoteSchema,
+		IncidentSHA256: incident, RecordedAt: future.Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNewDebugArtifact(output.dir.root, debugIncidentArtifactName(debugIncidentNotePrefix), futureStep); err != nil {
+		t.Fatal(err)
+	}
+	skewedStepID := debugVerificationIncidentDigest(futureStep)
 	futureCompletion, err := json.Marshal(debugIncidentNote{
-		Kind: "test_result", Text: "Proxy responding", Completes: skewedStep.NoteID,
+		Kind: "test_result", Text: "Proxy responding", Completes: skewedStepID,
 		SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, RecordedAt: future,
 	})
 	if err != nil {
@@ -108,7 +118,7 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 	peer = clone(output.dir)
 	firstID := debugVerificationIncidentDigest(futureCompletion)
 	reopened := save(peer, debugIncidentNote{Kind: "reopen", Reopens: firstID, Text: "New proxy timeouts appeared"})
-	completed := save(peer, debugIncidentNote{Kind: "test_result", Completes: skewedStep.NoteID, Text: "New proxy timeouts stopped"})
+	completed := save(peer, debugIncidentNote{Kind: "test_result", Completes: skewedStepID, Text: "New proxy timeouts stopped"})
 	if !reopened.transitionTime().After(future) || !completed.transitionTime().After(reopened.transitionTime()) {
 		t.Fatalf("handoff transitions did not follow their predecessors: reopened=%s completed=%s", reopened.transitionTime(), completed.transitionTime())
 	}
@@ -127,11 +137,12 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := debugFollowUpStates(notes)[skewedStep.NoteID]
+	state := debugFollowUpStates(notes)[skewedStepID]
 	if !state.completed() || state.completion.NoteID != completed.NoteID {
 		t.Fatalf("merged completion did not close the follow-up: %+v", state)
 	}
-	handoff, err := archive(output.dir).handoff()
+	shiftArchive := archive(output.dir)
+	handoff, err := shiftArchive.handoff()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +150,21 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 		Since: &reopened.RecordedAt, Until: &until,
 	}, "shift.incident.json")
 	if len(shift) != 1 || shift[0].Status != "completed" || shift[0].EventCount != 2 ||
-		shift[0].LatestEvent.FollowUpNoteID != skewedStep.NoteID {
+		shift[0].LatestEvent.FollowUpNoteID != skewedStepID {
 		t.Fatalf("shift export lost the local reopening or completion: %+v", shift)
+	}
+	archivePath := filepath.Join(t.TempDir(), "shift.incident.json")
+	if err := shiftArchive.write(archivePath); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, restore := swapIO(t)
+	defer restore()
+	code := Run([]string{"--json", "debug", "handoff", "--archive", archivePath, "--follow-up", skewedStepID, "--until", until.Format(time.RFC3339Nano)})
+	var review debugFollowUpReview
+	if err := json.Unmarshal(stdout.Bytes(), &review); code != 0 || err != nil || review.FollowUp.NoteID != skewedStepID ||
+		review.Status != "completed" || len(review.Results) != 2 || len(review.Actions) != 0 ||
+		review.Results[0].NoteID != completed.NoteID || review.Results[1].NoteID != reopened.NoteID {
+		t.Fatalf("historical review lost the skewed opening or changed the shift results: exit=%d decode=%v stdout=%s stderr=%s", code, err, stdout, stderr())
 	}
 	// Earlier archives can already contain a continuation timestamped before
 	// the completion it replaced. The reopening still retires its exact target.
@@ -150,7 +174,7 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 		}
 	}
 	slices.SortStableFunc(notes, func(a, b debugHandoffNote) int { return b.RecordedAt.Compare(a.RecordedAt) })
-	state = debugFollowUpStates(notes)[skewedStep.NoteID]
+	state = debugFollowUpStates(notes)[skewedStepID]
 	if !state.completed() || state.completion.NoteID != completed.NoteID {
 		t.Fatalf("an older clock-skewed archive did not resolve the completion: %+v", state)
 	}
