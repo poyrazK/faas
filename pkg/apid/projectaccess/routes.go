@@ -36,6 +36,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/projects/{slug}/environments/{environment}/diff":                        authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/config":                      authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/config/diff":                 authz.OrgActionReadProject,
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":             authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/secrets":                     authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/promotion-preview":           authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/approvals/{approval}":        authz.OrgActionReadProject,

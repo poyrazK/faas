@@ -22,8 +22,14 @@ import (
 type SandboxClaim struct {
 	ID        string
 	AccountID string
-	Plan      string
-	RAMMB     int
+	// EgressProxyID and EgressProxySealed are a web session's customer
+	// egress proxy, its URL sealed to the fleet recipient
+	// (ADR-20261202083459 §1). An id without a sealed URL is a proxy
+	// deleted since: the session must not start.
+	EgressProxyID     string
+	EgressProxySealed []byte
+	Plan              string
+	RAMMB             int
 	// Network is the session's network mode (ADR-20261027090013 §6).
 	Network string
 	// WorkspaceKey is the archive of the persisted workspace the session
@@ -222,7 +228,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 			Remote: row.CaptureUploaded}
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
-	return SandboxClaim{ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,

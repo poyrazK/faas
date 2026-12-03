@@ -2545,6 +2545,14 @@ func (c *Client) GetProjectEnvironmentConfigDiff(ctx context.Context, projectSlu
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// ListProjectEnvironmentConfigVersions lists an environment's configuration
+// versions, newest first, with the keys each changed (at most limit).
+func (c *Client) ListProjectEnvironmentConfigVersions(ctx context.Context, projectSlug, environmentSlug string, limit int) (ProjectEnvironmentConfigVersionsResponse, error) {
+	var out ProjectEnvironmentConfigVersionsResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "/config/versions?limit=" + strconv.Itoa(limit)
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // GetProjectsSlugEnvironmentsEnvironmentConfig is the route-shaped alias
 // used by the SDK coverage contract. Prefer GetProjectEnvironmentConfig for
 // new Go callers.
@@ -6982,6 +6990,14 @@ func (c *Client) RemoveOrgMember(ctx context.Context, slug, accountID string) er
 func (c *Client) TransferOrgOwnership(ctx context.Context, slug string, req TransferOwnershipRequest) (OrgResponse, error) {
 	var out OrgResponse
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/transfer_ownership", req, &out)
+}
+
+// MoveIntoOrg moves a project with its apps, or a standalone app, from
+// req.FromOrg into the organization slug. It needs a browser session, so an
+// API key is refused; moving back is the undo.
+func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveRequest) (OrgMoveResponse, error) {
+	var out OrgMoveResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
 }
 
 // AddOrgOwner makes an active member another owner (ADR-20261201201442).

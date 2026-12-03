@@ -32,6 +32,7 @@ type localFixture struct {
 	env         map[string]string
 	calls       [][]string
 	stdins      []string
+	account     api.AccountResponse
 	cliProblem  *api.Problem
 	failAfter   bool
 }
@@ -87,7 +88,9 @@ func (f *localFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/v1/account":
-		_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-one"})
+		account := f.account
+		account.ID = "account-one"
+		_ = json.NewEncoder(w).Encode(account)
 	case "/v1/apps/alpha":
 		_ = json.NewEncoder(w).Encode(f.app)
 	case "/v1/apps/alpha/health":

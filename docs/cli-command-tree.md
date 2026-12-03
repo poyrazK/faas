@@ -189,6 +189,7 @@ touch them. The tables below map each earlier name.
 | `gregale approvals approve` | `gregale release approve` |
 | `gregale approvals off` | `gregale release approval disable` |
 | `gregale approvals reject` | `gregale release reject` |
+| `gregale apps move` | `gregale app move` |
 | `gregale apps purge` | `gregale app purge` |
 | `gregale apps restore` | `gregale app restore` |
 | `gregale apps rm` | `gregale app delete` |
@@ -602,6 +603,7 @@ touch them. The tables below map each earlier name.
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |
+| `gregale projects environments env history` | `gregale environment env history` |
 | `gregale projects environments env list` | `gregale environment env list` |
 | `gregale projects environments env push` | `gregale environment env push` |
 | `gregale projects environments env set` | `gregale environment env set` |

@@ -4597,6 +4597,48 @@
     "kind": "operational"
   },
   {
+    "table": "commit_changes_activated_captures",
+    "columns": [
+      "capture_id",
+      "source_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_changes_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "payload_bytes_limit",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_changes_receipt_usage",
+    "columns": [
+      "account_id",
+      "payload_bytes",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_receipt_account_usage",
+    "columns": [
+      "account_id",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_receipt_usage",
     "columns": [
       "initialized",
@@ -4619,6 +4661,7 @@
       "accepted_at",
       "account_id",
       "completed_at",
+      "counts_toward_commit_limit",
       "event_id",
       "event_type",
       "id",
@@ -4655,7 +4698,12 @@
       "allow_tenant_selection",
       "app_id",
       "blocked_events",
+      "changes_capture_id",
       "changes_feeds",
+      "changes_manifest_managed",
+      "changes_manifest_paused",
+      "changes_operator_paused",
+      "changes_pending_install",
       "cleanup_eligible_events",
       "cleanup_observed_at",
       "contract_version",
@@ -6582,6 +6630,9 @@
       "cancel_reason",
       "cancelled_at",
       "cancelled_by_principal",
+      "commit_changes_attempt_at",
+      "commit_changes_intent",
+      "commit_changes_reconciled_at",
       "commit_sha",
       "created_at",
       "deleted_at",
@@ -15053,6 +15104,21 @@
     "kind": "operational"
   },
   {
+    "table": "org_resource_moves",
+    "columns": [
+      "actor_account_id",
+      "app_ids",
+      "created_at",
+      "database_ids",
+      "from_org_id",
+      "id",
+      "kind",
+      "subject_id",
+      "to_org_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "org_app_quota_fences",
     "columns": [
       "generation",
@@ -19169,6 +19235,7 @@
     "columns": [
       "account_id",
       "created_at",
+      "default_preview_mode",
       "id",
       "install_id",
       "org_id",
@@ -19253,6 +19320,7 @@
       "durability",
       "egress_allow",
       "egress_deny",
+      "egress_proxy_id",
       "expires_at",
       "fork_capture_id",
       "fork_local_refused_at",
@@ -21091,7 +21159,16 @@
       "scope",
       "target_kind"
     ],
-    "kind": "account_identity"
+    "kind": "configuration",
+    "capabilities": [
+      "capture",
+      "materialize",
+      "qualify"
+    ],
+    "clone": {
+      "owner": "environment",
+      "slug_column": "environment_slug"
+    }
   },
   {
     "table": "secret_group_value_versions",
@@ -24561,6 +24638,51 @@
       "storage_key",
       "updated_at",
       "writer_session_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_challenges",
+    "columns": [
+      "account_id",
+      "attempts",
+      "available_at",
+      "channels_delivered",
+      "channels_notified_at",
+      "created_at",
+      "finished_at",
+      "id",
+      "last_error",
+      "lease_until",
+      "page_origin",
+      "provider",
+      "sandbox_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_challenge_channels",
+    "columns": [
+      "account_id",
+      "channel_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_egress_proxies",
+    "columns": [
+      "account_id",
+      "aup_accepted_at",
+      "aup_accepted_by",
+      "created_at",
+      "host",
+      "id",
+      "name",
+      "port",
+      "scheme",
+      "sealed_url"
     ],
     "kind": "operational"
   },

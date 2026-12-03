@@ -926,6 +926,10 @@ HTTP 400 Bad Request · Too many egress ports
 
 See [Networking](networking.md#outbound-connections).
 
+### `egress_proxy_unavailable`
+
+HTTP 409 Conflict · Egress proxy unavailable
+
 ### `email_missing`
 
 HTTP 400 Bad Request · Missing Email
@@ -1868,7 +1872,7 @@ HTTP 422 Unprocessable Entity · Managed PostgreSQL plan unknown
 
 ### `managed_postgres_quota_exceeded`
 
-HTTP 403 Forbidden · Managed PostgreSQL quota exceeded
+HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in plan; Database limit reached
 
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
@@ -2594,7 +2598,7 @@ See [Apps](apps.md#task-history).
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
 
 ### `plan_limit_build_minutes`
 

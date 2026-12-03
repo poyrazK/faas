@@ -1,4 +1,4 @@
--- filename: 20261203010000100_app_waf_emergency_exclusions.sql
+-- filename: 20261203211913100_app_waf_emergency_exclusions.sql
 
 -- ADR-20261202210153 decision 6: a customer can exclude a Gregale WAF
 -- emergency rule (GM-NNNN) for one app. apid owns the rows; gateways read an

@@ -70,6 +70,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/webhookout"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -1236,6 +1237,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// meterd holds the alerting key.
 	go runAlertTestSends(ctx, evaluator, log)
 	startAgentApprovalNotifications(ctx, store, mailer, evaluator, ops.Registry(), log)
+	if pool != nil {
+		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
+	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log)
 	startFlagNotifications(ctx, store, evaluator, release, ops.Registry(), log)
 	startPlatformAlerts(ctx, store, mailer, promClient, ops.Registry(), log, dashboardURL, release)

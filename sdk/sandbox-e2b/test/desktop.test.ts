@@ -75,6 +75,11 @@ class FakeDesktop {
         return ok(rest.includes('mousepad') ? '41943043\tmousepad.Mousepad\tUntitled 1 - Mousepad\n' : '41943043\tmousepad.Mousepad\tUntitled 1 - Mousepad\n52428803\tchromium.Chromium\tNew Tab\n');
       case 'window':
         return ok('52428803\t\tNew Tab\n');
+      case 'tree':
+        return ok('screen 1280x800, 2 elements\n[1] frame "Page" @0,0 1280x800\n  [2] entry "Query" @22,132 185x21 editable\n');
+      case 'element':
+        if (rest[0] === '9') return json(200, { stdout: '', stderr: 'gregale-desktop: ref 9 is not in the last tree; take a new tree\n', exit_code: 1, wall_time_s: 0 });
+        return ok(`[${rest[0]}] entry "Query": text typed\n`);
       case 'click':
         if (rest[0] === '5000') return json(200, { stdout: '', stderr: 'gregale-desktop: (5000, 1) is outside the 1280x800 screen\n', exit_code: 2, wall_time_s: 0 });
         return ok('');
@@ -96,6 +101,13 @@ test('Desktop.create asks for preset desktop at its resolution', async () => {
   const { fake, d } = await desktop();
   assert.ok(d instanceof Desktop);
   assert.deepEqual(fake.created, { preset: 'desktop', resolution: '1280x800' });
+});
+
+// adr: 20261124075005 amendment 7 — record: true records the desktop.
+test('Desktop.create with record asks for a recording', async () => {
+  const fake = new FakeDesktop();
+  await Desktop.create({ apiKey: 'key-1', apiBase: API, fetch: fake.fetch as typeof fetch, record: true });
+  assert.deepEqual(fake.created, { preset: 'desktop', record: true });
 });
 
 test('actions run gregale-desktop as an argv with DISPLAY', async () => {
@@ -149,6 +161,20 @@ test('reads: screenshot bytes, cursor, size and windows', async () => {
   assert.equal(await d.getCurrentWindowId(), '52428803');
   assert.equal(await d.getWindowTitle('41943043'), 'Untitled 1 - Mousepad');
   await assert.rejects(d.getWindowTitle('1'), InvalidArgumentError);
+});
+
+test('the accessibility tree and element actions (amendment 9)', async () => {
+  const { fake, d } = await desktop();
+  assert.match(await d.tree({ scope: 'all', app: 'chromium' }), /\[2\] entry "Query"/);
+  assert.equal(await d.element(2, 'set_text', '--not-a-flag'), '[2] entry "Query": text typed');
+  assert.deepEqual(argv(fake), [
+    ['tree', '--scope', 'all', '--app', 'chromium'],
+    ['element', '2', 'set_text', '--', '--not-a-flag'],
+  ]);
+  await assert.rejects(d.element(9, 'click'), (e: unknown) => e instanceof CommandExitError && /take a new tree/.test(String(e.message)));
+  await assert.rejects(d.element(0, 'click'), InvalidArgumentError);
+  await assert.rejects(d.element(1, '--x'), InvalidArgumentError);
+  await assert.rejects(d.element(1, 'press', 'x'), InvalidArgumentError);
 });
 
 test('bad input fails before or in the guest', async () => {

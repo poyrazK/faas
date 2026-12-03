@@ -71,7 +71,7 @@ func (p *ProjectSubmission) Complete(builds []api.AppliedBuild) {
 	p.complete = true
 	p.Receipt.Apply.Builds = nil
 	for _, row := range builds {
-		safe := api.AppliedBuild{Slug: row.Slug, AppID: row.AppID, DeploymentID: row.DeploymentID, BuildID: row.BuildID}
+		safe := api.AppliedBuild{Slug: row.Slug, AppID: row.AppID, DeploymentID: row.DeploymentID, BuildID: row.BuildID, PostgresChanges: row.PostgresChanges}
 		if row.Error != "" {
 			safe.Error = "workload admission or enqueue did not complete; inspect deployment status"
 		}

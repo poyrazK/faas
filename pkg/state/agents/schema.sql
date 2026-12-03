@@ -7,6 +7,10 @@ CREATE TABLE accounts (
  id uuid NOT NULL,
  plan text NOT NULL
 );
+CREATE TABLE notification_channels (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL
+);
 CREATE TABLE platform_tenants (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
@@ -272,7 +276,8 @@ CREATE TABLE sandbox_sessions (
  durability text,
  resumed_cold boolean NOT NULL DEFAULT false,
  forked_from uuid,
- resume_not_before timestamptz
+ resume_not_before timestamptz,
+ egress_proxy_id uuid
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -462,6 +467,41 @@ CREATE TABLE sandbox_browser_recording_segments (
  frames integer NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (recording_id, n)
+);
+CREATE TABLE sandbox_egress_proxies (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ scheme text NOT NULL,
+ sealed_url bytea NOT NULL,
+ aup_accepted_by uuid NOT NULL,
+ aup_accepted_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, name)
+);
+CREATE TABLE sandbox_browser_challenges (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ provider text NOT NULL,
+ page_origin text NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ attempts integer NOT NULL DEFAULT 0,
+ available_at timestamptz NOT NULL DEFAULT now(),
+ lease_until timestamptz,
+ finished_at timestamptz,
+ last_error text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ channels_notified_at timestamptz,
+ channels_delivered boolean NOT NULL DEFAULT false
+);
+CREATE TABLE sandbox_browser_challenge_channels (
+ account_id uuid NOT NULL,
+ channel_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, channel_id)
 );
 CREATE TABLE sandbox_ports (
  sandbox_id uuid NOT NULL,

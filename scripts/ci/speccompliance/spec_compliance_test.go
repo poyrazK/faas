@@ -282,6 +282,7 @@ var routeExclude = map[string]bool{
 	"GET /dashboard/apps/{slug}/issues/responses":          true, // ADR-1495 authenticated browser-only response inbox
 	"GET /dashboard/orgs/{slug}/transfer":                  true, // ADR-20261128150000 browser-only ownership transfer confirm page
 	"GET /dashboard/orgs/{slug}/delete":                    true, // ADR-20261128150000 browser-only organization delete confirm page
+	"GET /dashboard/orgs/{slug}/move":                      true, // ADR-20261129140000 browser-only org resource move confirm page
 	"GET /dashboard/orgs/{slug}/owners/add":                true, // ADR-20261201201442 browser-only add-owner confirm page
 	"GET /dashboard/orgs/{slug}/owners/remove":             true, // ADR-20261201201442 browser-only remove-owner confirm page
 	"GET /dashboard/apps/{slug}/issues/{issue_id}/triage":  true, // ADR-1492 authenticated browser-only native response surface
@@ -541,6 +542,11 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
+	"GET /v1/sandbox-egress-proxies":                            true,
+	"POST /v1/sandbox-egress-proxies":                           true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-browser-challenge-channels":                true,
+	"PUT /v1/sandbox-browser-challenge-channels":                true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,

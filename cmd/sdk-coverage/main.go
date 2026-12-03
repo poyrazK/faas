@@ -399,6 +399,11 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
+	"GET /v1/sandbox-egress-proxies":                            true,
+	"POST /v1/sandbox-egress-proxies":                           true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-browser-challenge-channels":                true,
+	"PUT /v1/sandbox-browser-challenge-channels":                true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,
@@ -883,6 +888,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "GetOrgProjectEnvironmentConfig",
 	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "UpdateOrgProjectEnvironmentConfig",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff":                 "GetOrgProjectEnvironmentConfigDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions":             "ListOrgProjectEnvironmentConfigVersions",
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":                                 "ListProjectEnvironmentConfigVersions", // ADR-20261128195037 §1.6
 	"GET /v1/projects/{slug}/environments/{environment}/secrets":                                         "ListProjectEnvironmentSecrets",
 	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                   "SetProjectEnvironmentSecret",
 	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                           "RotateProjectEnvironmentSecret",
@@ -3293,6 +3300,7 @@ var methodRouteMap = map[string]string{
 	"PATCH /v1/orgs/{slug}/members/{user_id}":    "ChangeOrgMemberRole",
 	"DELETE /v1/orgs/{slug}/members/{user_id}":   "RemoveOrgMember",
 	"POST /v1/orgs/{slug}/transfer_ownership":    "TransferOrgOwnership",
+	"POST /v1/orgs/{slug}/moves":                 "MoveIntoOrg",
 	"POST /v1/orgs/{slug}/owners":                "AddOrgOwner",
 	"GET /v1/orgs/{slug}/security-policy":        "GetOrgSecurityPolicy", // literal hyphen; follows operationId getOrgSecurityPolicy (ADR-20261114170352)
 	"PUT /v1/orgs/{slug}/security-policy":        "PutOrgSecurityPolicy", // follows operationId putOrgSecurityPolicy

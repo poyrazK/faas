@@ -3556,7 +3556,17 @@ type DeploymentWorkerDrainStatus struct {
 	Deadline  *time.Time `json:"deadline,omitempty"`
 }
 
+// StartupProbeFailure is an observed, unsuccessful HTTP startup probe.
+type StartupProbeFailure struct {
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	HTTPStatus int    `json:"http_status"`
+}
+
 type DeploymentResponse struct {
+	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
+	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
+
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
@@ -8301,17 +8311,25 @@ type ApplyResponseApp struct {
 // On staging or enqueue failure, Error is non-empty and the
 // deployment/build IDs are empty. Partial failure is by design.
 type AppliedBuild struct {
-	Configuration *DeploymentConfigurationStatus `json:"configuration,omitempty"`
-	Slug          string                         `json:"slug"`
-	AppID         string                         `json:"app_id"`
-	DeploymentID  string                         `json:"deployment_id,omitempty"`
-	BuildID       string                         `json:"build_id,omitempty"`
+	Configuration   *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	PostgresChanges *ProjectPostgresChangesInstall `json:"postgres_changes,omitempty"`
+	Slug            string                         `json:"slug"`
+	AppID           string                         `json:"app_id"`
+	DeploymentID    string                         `json:"deployment_id,omitempty"`
+	BuildID         string                         `json:"build_id,omitempty"`
 	// DeploymentStatus and BuildStatus are populated by clients that wait for
 	// project readiness. They are omitted in the immediate server enqueue
 	// response, preserving the original apply wire shape for --no-wait users.
 	DeploymentStatus string `json:"deployment_status,omitempty"`
 	BuildStatus      string `json:"build_status,omitempty"`
 	Error            string `json:"error,omitempty"`
+}
+
+// ProjectPostgresChangesInstall lets a CLI finish a workload's owner-side
+// installation after production rollout. It contains no connection URL.
+type ProjectPostgresChangesInstall struct {
+	OwnerEnv string                    `json:"owner_env"`
+	Request  PutPostgresChangesRequest `json:"request"`
 }
 
 // --- cosign trusted-publisher wire types (issue #472 / ADR-054) -------------

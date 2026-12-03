@@ -472,6 +472,7 @@ sql:
       - "pkg/state/profile_capture_queries.sql"
       - "pkg/state/profile_gate_queries.sql"
       - "pkg/state/project_environment_secret_queries.sql"
+      - "pkg/state/project_environment_clone_pr_branch_queries.sql"
       - "pkg/state/secret_group_queries.sql"
       - "pkg/state/waf_emergency_exclusion_queries.sql"
       - "pkg/state/edge_rule_event_queries.sql"
@@ -771,6 +772,16 @@ sql:
       go:
         package: sqlc
         out: pkg/state/supportgrants/sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/state/orgmoves/queries.sql
+    schema: pkg/state/orgmoves/schema.sql
+    gen:
+      go:
+        package: sqlc
+        out: pkg/state/orgmoves/sqlc
         sql_package: pgx/v5
         emit_methods_with_db_argument: true
         omit_unused_structs: true

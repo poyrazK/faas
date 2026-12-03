@@ -375,7 +375,19 @@ func discoverableCliCommands() []cliCommand {
 // with a request context, which bounds the capability read.
 func discoverableCliCommandsContext(ctx context.Context) []cliCommand {
 	view := discoveryCapabilityViewContext(ctx)
-	return view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view)))
+	return discoverableCliCommandsIn(view)
+}
+
+// offlineDiscoverableCliCommands is discoverableCliCommands for usage, help
+// JSON and error text: the run's view or the cached one, never a new API
+// read (Hunt 14 H14-89), so an account the view releases Auth, the realtime
+// preview or monetization to finds their commands there too.
+func offlineDiscoverableCliCommands() []cliCommand {
+	return discoverableCliCommandsIn(offlineCapabilityView())
+}
+
+func discoverableCliCommandsIn(view capabilityView) []cliCommand {
+	return view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view)))
 }
 
 // publicReferenceCommands is the manifest the public reference documents:

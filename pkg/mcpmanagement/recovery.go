@@ -265,6 +265,16 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 		}
 		return errorResult(p)
 	}
+	if p.Code == api.CodePlanLimitApps && (name == "gregale_plan_upload_deploy" || name == "gregale_plan_local_deploy" ||
+		name == "gregale_apply_upload_deploy" || name == "gregale_apply_local_deploy") {
+		// Replaying unchanged inputs cannot create capacity. Never recommend
+		// a destructive cleanup or a different target automatically.
+		p.Recovery = Recovery{Action: "stop"}
+		if p.Hint == "" {
+			p.Hint = "Have the owner make capacity available before planning this new app again."
+		}
+		return errorResult(p)
+	}
 	if lookup.PlanID != "" {
 		m.mu.Lock()
 		plan := m.plans[lookup.PlanID]

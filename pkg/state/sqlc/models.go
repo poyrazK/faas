@@ -3641,6 +3641,23 @@ type CommitBlockedEvent struct {
 	ObservedAt  pgtype.Timestamptz
 }
 
+type CommitChangesActivatedCapture struct {
+	SourceID  pgtype.UUID
+	CaptureID pgtype.UUID
+}
+
+type CommitChangesReceiptLimitOverride struct {
+	AccountID         pgtype.UUID
+	ReceiptLimit      int64
+	PayloadBytesLimit int64
+}
+
+type CommitChangesReceiptUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+	PayloadBytes int64
+}
+
 type CommitReceipt struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -3658,6 +3675,17 @@ type CommitReceipt struct {
 	PublicationSource       pgtype.Text
 	PublicationEventID      pgtype.Text
 	SchemaVersion           string
+	CountsTowardCommitLimit pgtype.Bool
+}
+
+type CommitReceiptAccountUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+}
+
+type CommitReceiptLimitOverride struct {
+	AccountID    pgtype.UUID
+	ReceiptLimit int32
 }
 
 type CommitReceiptUsage struct {
@@ -3714,6 +3742,11 @@ type CommitSource struct {
 	RelayReservedDeferredCheckAt pgtype.Timestamptz
 	RelayConnectMs               pgtype.Int4
 	RelayConnectObservedAt       pgtype.Timestamptz
+	ChangesPendingInstall        []byte
+	ChangesCaptureID             pgtype.UUID
+	ChangesManifestManaged       bool
+	ChangesManifestPaused        bool
+	ChangesOperatorPaused        bool
 }
 
 // Accounts given a paid plan without a subscription; not billed, held to the plan allowance; written only by apid (ADR-20261111140000).
@@ -5000,6 +5033,9 @@ type Deployment struct {
 	RollbackReleaseReview      []byte
 	BeforeCheckpointHook       pgtype.Bool
 	BuildRegistryScope         []string
+	CommitChangesIntent        []byte
+	CommitChangesReconciledAt  pgtype.Timestamptz
+	CommitChangesAttemptAt     pgtype.Timestamptz
 }
 
 type DeploymentAlias struct {
@@ -12738,6 +12774,18 @@ type OrgMembership struct {
 	AccessRevision     int64
 }
 
+type OrgResourceMove struct {
+	ID             pgtype.UUID
+	Kind           string
+	SubjectID      pgtype.UUID
+	FromOrgID      pgtype.UUID
+	ToOrgID        pgtype.UUID
+	ActorAccountID pgtype.UUID
+	AppIds         []pgtype.UUID
+	DatabaseIds    []pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+}
+
 type OrgSecurityPolicy struct {
 	OrgID              pgtype.UUID
 	RequireMfa         bool
@@ -14480,16 +14528,17 @@ type ProfileRouteAlertState struct {
 }
 
 type Project struct {
-	ID               pgtype.UUID
-	AccountID        pgtype.UUID
-	Slug             string
-	RepoFullName     pgtype.Text
-	ProductionBranch pgtype.Text
-	InstallID        pgtype.Int8
-	ScanSource       string
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	OrgID            pgtype.UUID
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	Slug               string
+	RepoFullName       pgtype.Text
+	ProductionBranch   pgtype.Text
+	InstallID          pgtype.Int8
+	ScanSource         string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	OrgID              pgtype.UUID
+	DefaultPreviewMode string
 }
 
 type ProjectAppStageAdmission struct {
@@ -17574,6 +17623,31 @@ type SandboxAction struct {
 	IdempotencyKey pgtype.Text
 }
 
+// ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
+type SandboxBrowserChallenge struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	SandboxID          pgtype.UUID
+	Provider           string
+	PageOrigin         string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
+}
+
+// ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.
+type SandboxBrowserChallengeChannel struct {
+	AccountID pgtype.UUID
+	ChannelID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.
 type SandboxBrowserProfile struct {
 	ID                pgtype.UUID
@@ -17643,6 +17717,20 @@ type SandboxEgressPolicy struct {
 	AllowRules []string
 	DenyRules  []string
 	UpdatedAt  pgtype.Timestamptz
+}
+
+// ADR-20261202083459 customer egress proxies for web sandbox sessions; apid is the only writer.
+type SandboxEgressProxy struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	SealedUrl     []byte
+	AupAcceptedBy pgtype.UUID
+	AupAcceptedAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
@@ -17716,6 +17804,8 @@ type SandboxSession struct {
 	Record             bool
 	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
 	DesktopResolution pgtype.Text
+	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
+	EgressProxyID pgtype.UUID
 }
 
 type SandboxSessionCapture struct {

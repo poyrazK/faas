@@ -179,6 +179,7 @@ class Sandbox:
         request_timeout: Optional[float] = None,
         *,
         network: Optional[str] = None,
+        egress_proxy: Optional[str] = None,
         ram_mb: Optional[int] = None,
         lifetime: Optional[float] = None,
         ports: Optional[List[int]] = None,
@@ -207,6 +208,7 @@ class Sandbox:
             metadata=metadata,
             allow_internet_access=allow_internet_access,
             network=network,
+            egress_proxy=egress_proxy,
             ram_mb=ram_mb,
             lifetime=lifetime,
             snapshot_id=snapshot_id,
@@ -354,9 +356,12 @@ class Sandbox:
         """Closes the session; its VM and workspace go with it. False when it was gone."""
         try:
             self._conn.control("DELETE", "")
-            return True
+            gone = True
         except NotFoundException:
-            return False
+            gone = False
+        # A closed session's public TCP ports may go to another session.
+        self._ports.clear()
+        return gone
 
     @staticmethod
     def _kill_by_id(cls: Any, sandbox_id: str, **opts: Any) -> bool:
@@ -490,14 +495,40 @@ class Sandbox:
             f._conn.wait_ready()
         return forks
 
-    def expose_port(self, port: int, visibility: Optional[str] = None) -> str:
+    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None) -> str:
         """Exposes a port at its preview URL and answers its host.
 
         A private port's preview token is what preview_token(port) returns.
+
+        tcp=True also gives the port a public TCP port on the edge, for
+        Postgres, Redis or SSH (get_tcp_address(port) answers it); tcp=False
+        gives it up. Left out, a TCP port the port holds is kept. A public
+        TCP port is open to anyone who knows its address, whatever the
+        visibility; a paused session refuses its connections until it
+        resumes.
         """
-        view = self._conn.control("POST", "/ports", json_body={"port": port, "visibility": visibility or self._port_visibility})
+        body: Dict[str, Any] = {"port": port, "visibility": visibility or self._port_visibility}
+        if tcp is not None:
+            body["tcp"] = tcp
+        view = self._conn.control("POST", "/ports", json_body=body)
         self._ports[port] = view
+        if tcp is True and not view.get("tcp_address"):
+            raise SandboxException(f"this Gregale gives sandbox port {port} no public TCP port; the port stays exposed at its preview URL")
+        if tcp is False and view.get("tcp_address"):
+            # An apid that ignores tcp keeps the port open to anyone.
+            raise SandboxException(f"this Gregale did not give up sandbox port {port}'s public TCP port {view['tcp_address']}")
         return urlsplit(view["url"]).netloc
+
+    def get_tcp_address(self, port: int) -> str:
+        """The public TCP address (host:port) of a port exposed with tcp=True.
+
+        An IPv6 host comes in brackets. It is valid while the session runs:
+        once it ends, the public port may go to another session.
+        """
+        address = (self._ports.get(port) or {}).get("tcp_address")
+        if not address:
+            raise SandboxException(f"sandbox port {port} has no public TCP port: call sandbox.expose_port({port}, tcp=True) first")
+        return str(address)
 
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.
@@ -615,6 +646,7 @@ def _create_body(
     metadata: Optional[Dict[str, str]] = None,
     allow_internet_access: Optional[bool] = None,
     network: Optional[str] = None,
+    egress_proxy: Optional[str] = None,
     ram_mb: Optional[int] = None,
     lifetime: Optional[float] = None,
     snapshot_id: Optional[str] = None,
@@ -629,10 +661,18 @@ def _create_body(
     source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
     if network is None and allow_internet_access is not None:
         network = "web" if allow_internet_access else "none"
+    if egress_proxy:
+        # A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+        if network not in (None, "web"):
+            raise InvalidArgumentException("egress_proxy needs network='web'")
+        network = "web"
+    net: Optional[Dict[str, Any]] = None
+    if network:
+        net = {"mode": network, **({"egress_proxy": egress_proxy} if egress_proxy else {})}
     return {
         **source,
         "ram_mb": ram_mb,
-        "network": {"mode": network} if network else None,
+        "network": net,
         "idle_timeout_s": math.ceil(timeout) if timeout else None,
         "lifetime_s": math.ceil(lifetime) if lifetime else None,
         "labels": metadata,

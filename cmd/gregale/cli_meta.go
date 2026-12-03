@@ -1855,6 +1855,10 @@ var cliCommands = []cliCommand{
 				{Name: "delete-bindings", Short: "revoke the app's managed PostgreSQL bindings first (deleting the app otherwise refuses while any is live)", Bool: true},
 			}},
 			{Name: "restore", Short: "Restore an app during its deletion grace window", Positionals: []string{"<slug>"}},
+			{Name: "move", Short: "Move an app that is not in a project into another organization, in your signed-in browser", Positionals: []string{"<slug>"}, Notes: []string{"The browser page lists what moves with it and asks you to confirm. You must be an owner or admin of both organizations.", "To undo, move it back."}, Examples: []string{"gregale app move api --to-org acme"}, Flags: []cliFlag{
+				{Name: "to-org", Short: "organization to move into", Value: "ORG", Req: true},
+				{Name: "from-org", Short: "organization it is in now (default: the app's own)", Value: "ORG"},
+			}},
 			{Name: "purge", Short: "Permanently remove a deleted app now and free its name", Positionals: []string{"<slug>"}, Notes: []string{"A deleted app keeps its name for seven days so it can be restored; purge ends that window at once, so a redeploy (for example the same Compose file under a new project) can reuse the name.", "Purging cannot be undone. Delete the app's object storage buckets first."}, Examples: []string{"gregale app delete api --yes && gregale app purge api --yes"}, Flags: []cliFlag{
 				{Name: "yes", Short: "purge without prompting; required in non-interactive and JSON mode", Bool: true},
 			}},
@@ -2131,7 +2135,7 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "status", Short: "Show subscription status"},
 			{Name: "egress-overage", Short: "Show or set billing for egress above the monthly allowance", Positionals: []string{"[on|off]"}, Flags: []cliFlag{{Name: "org", Short: "Use the election of an organization that owns its resources", Value: "SLUG"}}, Examples: []string{"gregale billing egress-overage", "gregale billing egress-overage on", "gregale billing egress-overage off --org acme"}},
-			{Name: "costs", Short: "Explain retained usage costs and source coverage", Flags: []cliFlag{{Name: "month", Short: "UTC usage month (defaults to current)", Value: "YYYY-MM"}, {Name: "org", Short: "Read the costs of an organization that owns its resources", Value: "SLUG"}, {Name: "json", Short: "Print the machine-readable cost report"}}, Examples: []string{"gregale billing costs --month 2026-10 --json", "gregale billing costs --org acme"}},
+			{Name: "costs", Short: "Explain retained usage costs and source coverage", Flags: []cliFlag{{Name: "month", Short: "UTC usage month (defaults to current)", Value: "YYYY-MM"}, {Name: "org", Short: "Read the costs of an organization that owns its resources", Value: "SLUG"}, {Name: "by", Short: "Group the costs by project, the member who created each app, or the member who deployed it", Value: "project|creator|deployer"}, {Name: "json", Short: "Print the machine-readable cost report"}}, Examples: []string{"gregale billing costs --month 2026-10 --json", "gregale billing costs --org acme", "gregale billing costs --org acme --by project"}},
 			{Name: "forecast", Short: "Show usage cost forecasts and their availability", Flags: []cliFlag{{Name: "month", Short: "UTC usage month (defaults to current)", Value: "YYYY-MM"}, {Name: "json", Short: "Print the machine-readable forecast"}}, Examples: []string{"gregale billing forecast --json"}},
 			{Name: "budget-preview", Short: "Preview a budget's cost and workload consequences without writes", Flags: []cliFlag{{Name: "file", Short: "Budget spec JSON file", Value: "PATH"}, {Name: "org", Short: "Preview an organization budget", Value: "SLUG"}, {Name: "json", Short: "Print the machine-readable preview"}}, Examples: []string{"gregale billing budget-preview --file budget.json --json"}},
 			{Name: "budgets", Short: "Manage monitored alerts, preview stopping and budget drafts", Subcommands: []cliSub{
@@ -3100,7 +3104,7 @@ var cliCommands = []cliCommand{
 			"gregale deployment latest --app my-api",
 		},
 		Subcommands: []cliSub{
-			{Name: "verify", Short: "Verify an application response from an exact live deployment", Positionals: []string{"<deployment-uuid>"}, Notes: []string{"Available on every plan with deployment-write access. Sends an owner-authorized GET; public access is not verified."}, Examples: []string{"gregale release verify DEPLOYMENT_UUID --app my-api --path /", "gregale --non-interactive --json release verify DEPLOYMENT_UUID --app my-api"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug (defaults to the linked app)"}, {Name: "path", Value: "PATH", Short: "app-relative GET path (default /)"}, {Name: "project-id", Value: "UUID", Short: "project identity for a named environment (looked up when omitted)"}, {Name: "environment-id", Value: "UUID", Short: "environment identity for a named environment (looked up when omitted)"}}},
+			{Name: "verify", Short: "Verify an application response from an exact live deployment", Positionals: []string{"<deployment-uuid>"}, Notes: []string{"Available on every plan with deployment-write access. Sends an owner-authorized GET; public access is not verified."}, Examples: []string{"gregale release verify DEPLOYMENT_UUID --app my-api --path /", "gregale --non-interactive --json release verify DEPLOYMENT_UUID --app my-api"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug (defaults to the linked app)"}, {Name: "path", Value: "PATH", Short: "app-relative GET path (default /)"}, {Name: "expect-json", Value: "JSON", Short: "require the response body to match this JSON value"}, {Name: "project-id", Value: "UUID", Short: "project identity for a named environment (looked up when omitted)"}, {Name: "environment-id", Value: "UUID", Short: "environment identity for a named environment (looked up when omitted)"}}},
 			{Name: "retry-hold", Positionals: []string{"<ID|vN>"}, Short: "Schedule an MCP promotion hold retry with all activation checks", Examples: []string{"gregale deployment retry-hold v42 --app my-api"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug, to resolve a vN revision"}}},
 			{Name: "runtime", Positionals: []string{"<ID|vN>"}, Short: "Inspect runtime identity or preview a published runtime change", Examples: []string{"gregale release runtime v42 --app my-function", "gregale release runtime v42 --app my-function --target RELEASE_ID --json"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug for a vN revision"}, {Name: "target", Value: "RELEASE_ID", Short: "published runtime release to preview without applying"}}},
 			{Name: "advance", Positionals: []string{"<ID|vN>"}, Short: "Advance a canary by one stage with route enforcement", Examples: []string{"gregale deployment advance DEPLOYMENT_UUID --expected-step 1", "gregale deployment advance v42 --app my-api --expected-step 1"}, Flags: []cliFlag{{Name: "expected-step", Value: "N", Short: "observed current canary step (see deployment summary)", Req: true}, {Name: "app", Value: "SLUG", Short: "app slug, to resolve a vN revision"}}},
@@ -3457,6 +3461,7 @@ var cliCommands = []cliCommand{
 		Examples: []string{"gregale dev --once", "gregale dev --path ./api --once", "gregale dev --all", "gregale dev --local"},
 		HelpNotes: []string{
 			"--local runs HTTP apps on this machine at http://localhost:<port>, using their development or start command and restarting on source edits. --watch-command overrides the app command. Functions use the production adapters and runner at http://<function>.localhost:<port>. Nothing is uploaded.",
+			"In a Compose project with a Dockerfile or image service, --local runs every service with local Docker as Gregale wires it: containers on one network, source services as local processes, datastores from the developer session (Postgres) or as local containers whose data is kept (--offline runs them all locally, --reset wipes their data). Saving a build service's source rebuilds and restarts that container.",
 			"Remote development automatically selects hot reload for supported Node.js and Python apps. Explicit flags override dev.watch, and dev.watch overrides detection. Use --watch=false for production-shaped builds. Automatic selection falls back when the environment cannot support watch mode; explicit watch requests report the error.",
 		},
 		Flags: []cliFlag{
@@ -3467,8 +3472,8 @@ var cliCommands = []cliCommand{
 			{Name: "watch", Short: "remote hot reload (automatic for supported apps; false uses production builds)", Bool: true},
 			{Name: "watch-command", Short: "development server command (with --local: HTTP app command)", Value: "CMD"},
 			{Name: "no-remote", Short: "with --local, do not connect to the developer session's database and buckets"},
-			{Name: "offline", Short: "with --local, run Postgres and buckets in Docker instead (with --postgres, --bucket)"},
-			{Name: "reset", Short: "with --local --offline, wipe the local database and bucket files first"},
+			{Name: "offline", Short: "with --local, run Postgres and buckets in Docker instead (with --postgres, --bucket; in a Compose project, its datastores)"},
+			{Name: "reset", Short: "with --local --offline (or --local in a Compose project), wipe the local datastore data first"},
 			{Name: "all", Short: "run one developer loop per deployable workspace app"},
 			{Name: "name", Short: "developer-session project name", Value: "PROJECT"},
 			{Name: "env-file", Short: "KEY=VALUE file (default: dev.env_file; local process settings or remote developer secrets)", Value: "PATH"},
@@ -5253,7 +5258,10 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
-			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7"}},
+				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
+				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
+			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
+				"gregale sandbox session create --network web --egress-proxy office"}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -5304,6 +5312,23 @@ var cliCommands = []cliCommand{
 					Flags:    []cliFlag{{Name: "out", Short: "the folder to write (default: recording-<sandbox-id>)", Value: "DIR"}},
 					Examples: []string{"gregale sandbox browser recordings download 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --out ./run-42"}},
 				{Name: subRm, Short: "Delete a recording", Positionals: []string{"<sandbox-id>"}},
+			}},
+			// ADR-20261202083459 §1: customer egress proxies.
+			{Name: "proxies", Short: "Add, list or delete egress proxies web sessions leave through", Subcommands: []cliSub{
+				{Name: subList, Short: "List egress proxies, without their URLs"},
+				{Name: "add", Short: "Add an egress proxy; its URL is read from stdin", Positionals: []string{"<name>"},
+					Notes: []string{"Paid plans only. The URL may carry credentials, so it is never an argument; it is sealed at rest and never shown again.",
+						"Gregale's blocked ranges and mail ports still apply before traffic reaches the proxy."},
+					Flags:    []cliFlag{{Name: "accept-aup", Short: "accept the AUP's egress proxy addendum (required)", Bool: true}},
+					Examples: []string{"gregale sandbox browser proxies add office --accept-aup < proxy-url.txt"}},
+				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261202083459 §3: CAPTCHA alerts also go to channels.
+			{Name: "captcha-channels", Short: "Choose the notification channels that get CAPTCHA alerts, beside the email", Subcommands: []cliSub{
+				{Name: subList, Short: "List the channels that get CAPTCHA alerts"},
+				{Name: "set", Short: "Replace them with these channels, by name", Positionals: []string{"<channel>..."},
+					Examples: []string{"gregale sandbox browser captcha-channels set ops-slack"}},
+				{Name: "clear", Short: "Send CAPTCHA alerts by email only"},
 			}},
 		},
 	},
@@ -6044,6 +6069,9 @@ var cliCommands = []cliCommand{
 				{Name: "dir", Value: "DIR", Short: "project directory (default .)"},
 				{Name: "site-url", Value: "URL", Short: "application URL users return to after sign-in (default: the framework's local dev URL)"},
 				{Name: "region", Value: "REGION", Short: "region for a new database"},
+				{Name: "email-provider", Value: "PROVIDER", Short: "HTTPS email provider for a new Auth app (without one, sign-up confirmations and password resets fail)", ClosedSet: []string{"resend", "postmark"}},
+				{Name: "email-from", Value: "SENDER", Short: "with --email-provider: sender address, or a display name with the address in angle brackets"},
+				{Name: "email-api-key-stdin", Short: "with --email-provider: read the provider API key from stdin (prompted on a terminal)"},
 				{Name: "typescript", Short: "write TypeScript files (default: when tsconfig.json exists)"},
 				{Name: "src", Short: "put Next.js or Node files under src/ (default: when the project uses src/)"},
 				{Name: "next-major", Value: "N", Short: "Next.js major version (default: from package.json); 16 and later get proxy instead of middleware"},
@@ -6456,7 +6484,7 @@ var cliCommands = []cliCommand{
 				{Name: "release-command", Value: "COMMAND", Short: "release command (default node migrations/release.mjs)"},
 			}, Notes: []string{"One app serves the API and runs migrations as its release task; --separate-migrations and --read-only keep the schema owned elsewhere."}, Examples: []string{"gregale data-api create shop-data --database shop-db --issuer https://id.example.com/ --jwks-url https://id.example.com/jwks.json --audience shop"}},
 			{Name: "policy", Short: "Write starter row-level security policies as a migration", Subcommands: []cliSub{
-				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy.", "Tokens carry org_id and org_role once the Auth app has org claims on (gregale auth config AUTH --org-claims on)."}, Flags: []cliFlag{
+				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy.", "Tokens carry org_id and org_role once the Auth app turns on org claims."}, Flags: []cliFlag{
 					{Name: "owner-column", Value: "COLUMN", Short: "column holding the owning user's JWT sub"},
 					{Name: "tenant-column", Value: "COLUMN", Short: "column holding the tenant"},
 					{Name: "tenant-claim", Value: "CLAIM", Short: "JWT claim compared with --tenant-column (default org_id, a Gregale Auth app's organization)"},
@@ -6467,7 +6495,7 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale data-api policy add api.notes --owner-column subject", "gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin", "gregale data-api policy add api.countries --public-read --print"}},
 			}},
 			{Name: "search", Short: "Add vector similarity search to a table as a migration", Subcommands: []cliSub{
-				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector.", "With --embed-with the Data API embeds --source columns through the app's AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text."}, Flags: []cliFlag{
+				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector on native PostgreSQL, otherwise CREATE EXTENSION IF NOT EXISTS vector in an earlier migration.", "With --embed-with the Data API embeds --source columns through the app's AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text."}, Flags: []cliFlag{
 					{Name: "dimensions", Value: "N", Short: "embedding length of your model, at most 2000 (known for text-embedding-3-small)"},
 					{Name: "embed-with", Value: "MODEL", Short: "embedding model the Data API calls through the AI gateway"},
 					{Name: "text", Value: "COLUMNS", Short: "full-text search over these columns, most important first (search_<table>)"},
@@ -7750,6 +7778,7 @@ var cliCommands = []cliCommand{
 					{Name: "set", Short: "Set variables, sealed unless plain", Positionals: []string{"<project-slug>", "<environment-slug>", "[KEY=VALUE...]"}, Flags: []cliFlag{{Name: "plain", Short: "store readable values in the configuration document", Bool: true}, {Name: "from-stdin", Short: "read KEY=VALUE pairs from stdin (one per line)", Bool: true}, {Name: "file", Short: "read KEY=VALUE pairs from a dotenv file", Value: "PATH"}}},
 					{Name: "push", Short: "Set variables from a dotenv file", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "file", Short: "dotenv file", Value: "PATH", Req: true}, {Name: "plain", Short: "store readable values in the configuration document", Bool: true}}},
 					{Name: "unset", Short: "Remove variables (sealed unless plain)", Positionals: []string{"<project-slug>", "<environment-slug>", "<KEY...>"}, Flags: []cliFlag{{Name: "plain", Short: "remove plain variables from the configuration document", Bool: true}}},
+					{Name: "history", Short: "List configuration versions and the plain keys each changed", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "limit", Short: "most versions to list, newest first (1-100, default 20)", Value: "N"}}, Examples: []string{"gregale environment env history shop staging --limit 5"}},
 				}},
 				{Name: "routes", Short: "Manage environment routes"},
 				{Name: "policies", Short: "Manage environment policies"},
@@ -7873,6 +7902,10 @@ var cliCommands = []cliCommand{
 			{Name: "health", Short: "Check serving health of every app in a project", Positionals: []string{"<project>"}, Notes: []string{"Same as `app health --project <project>`; takes the same flags."}},
 			{Name: "wake", Short: "Wake every app in a project before traffic arrives", Positionals: []string{"<project>"}, Notes: []string{"Same as `app wake --project <project>`; takes the same flags, such as --wait."}},
 			{Name: "restart", Short: "Restart every app in a project", Positionals: []string{"<project>"}, Notes: []string{"Same as `app restart --project <project>`; takes the same flags."}},
+			{Name: "move", Short: "Move a project and its apps into another organization, in your signed-in browser", Positionals: []string{"<project>"}, Notes: []string{"Its apps' crons, domains, alert rules, buckets, queues, managed PostgreSQL databases, secrets and environment variables move with it. The browser page lists them and asks you to confirm. You must be an owner or admin of both organizations.", "To undo, move it back."}, Examples: []string{"gregale project move shop --to-org acme"}, Flags: []cliFlag{
+				{Name: "to-org", Short: "organization to move into", Value: "ORG", Req: true},
+				{Name: "from-org", Short: "organization it is in now (default: your personal account)", Value: "ORG"},
+			}},
 			{Name: "export", Short: "Write the project's services as a plain Compose file", Positionals: []string{"<project>"}, Notes: []string{"Env values stay sealed: each variable is referenced by name, as ${NAME}.", "Gregale settings are written as x-gregale-* keys; other Compose tools ignore them, and gregale deploy reads them back. Every key: gregale guide compose-keys."}, Flags: []cliFlag{
 				{Name: "format", Short: "output format (compose)", Value: "FORMAT"},
 				{Name: "out", Short: "write to PATH instead of stdout", Value: "PATH"},

@@ -149,6 +149,9 @@ if [[ "$run_unit_tests" == true ]]; then
   # Pure validation tests only: the device tests create TAP devices and need
   # root, so they run on test-metal (deploy/firecracker/README.md).
   cargo "+$toolchain" test --locked -p vmm --lib offload_guard
+  # The vsock connection tests (patch 0002) use only eventfds. One thread:
+  # vsock tests read process-wide metrics, as upstream runs them.
+  cargo "+$toolchain" test --locked -p vmm --lib devices::virtio::vsock::csm -- --test-threads=1
 fi
 cargo "+$toolchain" build --locked --release --target "$target" -p firecracker
 

@@ -170,6 +170,9 @@ func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnviro
 	if copied > 0 {
 		m.projectRuntimeChangeLocked(clone.ProjectID, clone.TargetSlug, at)
 	}
+	// Mirrors CopyProjectEnvironmentSecretGroupLinks (ADR-20261130214124
+	// amendment 1).
+	m.linkCloneSecretGroupsLocked(clone, m.environmentSecretGroupIDsLocked(clone.AccountID, clone.ProjectID, clone.SourceSlug), at)
 	return copied
 }
 

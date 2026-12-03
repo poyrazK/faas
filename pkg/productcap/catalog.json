@@ -85,7 +85,9 @@
         "/v1/agents",
         "/v1/browser-profiles",
         "/v1/browser-recordings",
+        "/v1/sandbox-browser-challenge-channels",
         "/v1/sandbox-egress-policy",
+        "/v1/sandbox-egress-proxies",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
@@ -2853,7 +2855,7 @@
       "plans": [],
       "docs_url": "/docs/gregale-commit",
       "operator_flag": "FAAS_COMMIT_RELAY_ENABLED",
-      "acceptance_test": "cmd/e2e/commit_e2e_test.go::TestE2E_CommitProducerDeathReachesCompletedInvocation",
+      "acceptance_test": "cmd/e2e/commit_e2e_test.go::TestE2E_CommitProducerDeathReachesCompletedOperation",
       "routes": [
         "/dashboard/apps/{}/commit-sources",
         "/v1/apps/{}/commit-sources",

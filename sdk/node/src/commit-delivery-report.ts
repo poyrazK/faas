@@ -122,8 +122,16 @@ export async function getCommitDeliveryReport(source: string, options: {
       for (const item of (baseline ?? report).items) {
         const a = item.acceptance, p = a.publication;
         if (!p || a.source_id.toLowerCase() !== source.toLowerCase() || !uuid.test(a.event_id) || ids.has(a.event_id.toLowerCase())
-          || p.source !== `app.${binding.app_id}` || p.id !== `commit.${source.toLowerCase()}.${a.event_id.toLowerCase()}` || !p.accepted_at
+          || p.id !== `commit.${source.toLowerCase()}.${a.event_id.toLowerCase()}` || !p.accepted_at
           || !['available', 'partial', 'unavailable', 'acceptance_replaced', 'not_read', 'read_error'].includes(item.evidence_status)) throw new TypeError('saved publication identity mismatch');
+        if (p.source !== `app.${binding.app_id}`) {
+          const receipt = await read(QueuesService.getCommitReceipt({ source, event: a.event_id }));
+          const current = receipt.publication;
+          if (!current || current.source !== p.source || current.id !== p.id
+            || current.acceptance_id !== p.acceptance_id || current.accepted_at !== p.accepted_at) {
+            throw new TypeError('saved publication identity mismatch');
+          }
+        }
         ids.add(a.event_id.toLowerCase());
         const subs = new Set<string>();
         for (const row of item.subscribers) {

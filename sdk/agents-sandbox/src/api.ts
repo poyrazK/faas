@@ -33,6 +33,9 @@ export type SandboxPortView = {
   created_at: string;
   preview_token?: string;
   preview_token_expires_at?: string;
+  /** The port's public TCP port and its host:port, when it holds one. */
+  tcp_public_port?: number;
+  tcp_address?: string;
 };
 
 /** An RFC 7807 problem from the API. */

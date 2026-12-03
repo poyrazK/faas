@@ -2297,6 +2297,9 @@ CREATE TABLE public.deployments (
     rollback_release_review jsonb DEFAULT '{}'::jsonb NOT NULL,
     before_checkpoint_hook boolean,
     build_registry_scope text[],
+    commit_changes_intent jsonb,
+    commit_changes_reconciled_at timestamp with time zone,
+    commit_changes_attempt_at timestamp with time zone,
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -6687,7 +6690,15 @@ CREATE FUNCTION public.bind_managed_postgres_resource_owner() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- IF TG_OP='UPDATE' AND (NEW.org_id IS DISTINCT FROM OLD.org_id OR NEW.account_id<>OLD.account_id) THEN
+ IF TG_OP='UPDATE' AND NEW.account_id<>OLD.account_id THEN
+  RAISE EXCEPTION 'database ownership is immutable' USING ERRCODE='23514', CONSTRAINT='managed_postgres_resource_owner';
+ END IF;
+ IF TG_OP='UPDATE' AND NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+   SELECT 1 FROM org_resource_moves m
+   WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+     AND NEW.id = ANY (m.database_ids)
+     AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+     AND m.created_at = now()) THEN
   RAISE EXCEPTION 'database ownership is immutable' USING ERRCODE='23514', CONSTRAINT='managed_postgres_resource_owner';
  END IF;
  IF NEW.org_id IS NULL AND NEW.environment_clone_operation_id IS NOT NULL THEN
@@ -6715,7 +6726,12 @@ CREATE FUNCTION public.bind_object_bucket_organization() RETURNS trigger
     AS $$
 DECLARE parent_org uuid; parent_account uuid;
 BEGIN
- IF TG_OP='UPDATE' AND (NEW.org_id IS DISTINCT FROM OLD.org_id OR NEW.account_id<>OLD.account_id OR NEW.app_id<>OLD.app_id) THEN
+ IF TG_OP='UPDATE' AND (NEW.account_id<>OLD.account_id OR NEW.app_id<>OLD.app_id OR (NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+   SELECT 1 FROM org_resource_moves m
+   WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+     AND NEW.app_id = ANY (m.app_ids)
+     AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+     AND m.created_at = now()))) THEN
   RAISE EXCEPTION 'bucket ownership is immutable' USING ERRCODE='23514',CONSTRAINT='object_bucket_organization';
  END IF;
  SELECT a.org_id,a.account_id INTO parent_org,parent_account FROM apps a WHERE a.id=NEW.app_id;
@@ -6737,7 +6753,15 @@ CREATE FUNCTION public.bind_project_resource_owner() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- IF TG_OP='UPDATE' AND (NEW.org_id IS DISTINCT FROM OLD.org_id OR NEW.account_id<>OLD.account_id) THEN
+ IF TG_OP='UPDATE' AND NEW.account_id<>OLD.account_id THEN
+  RAISE EXCEPTION 'project ownership is immutable' USING ERRCODE='23514', CONSTRAINT='project_resource_owner';
+ END IF;
+ IF TG_OP='UPDATE' AND NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+   SELECT 1 FROM org_resource_moves m
+   WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+     AND m.kind = 'project' AND m.subject_id = NEW.id
+     AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+     AND m.created_at = now()) THEN
   RAISE EXCEPTION 'project ownership is immutable' USING ERRCODE='23514', CONSTRAINT='project_resource_owner';
  END IF;
  IF NEW.org_id IS NULL THEN
@@ -6787,7 +6811,13 @@ BEGIN
    OR (NEW.org_id IS NOT NULL AND NEW.org_id IS DISTINCT FROM owner_org) THEN
   RAISE EXCEPTION 'queue binding organization does not match its app' USING ERRCODE='23514';
  END IF;
- IF TG_OP='UPDATE' AND (NEW.account_id,NEW.app_id,NEW.org_id) IS DISTINCT FROM (OLD.account_id,OLD.app_id,OLD.org_id) THEN
+ IF TG_OP='UPDATE' AND ((NEW.account_id,NEW.app_id) IS DISTINCT FROM (OLD.account_id,OLD.app_id)
+   OR (NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+     SELECT 1 FROM org_resource_moves m
+     WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+       AND NEW.app_id = ANY (m.app_ids)
+       AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+       AND m.created_at = now()))) THEN
   RAISE EXCEPTION 'queue binding ownership is immutable' USING ERRCODE='23514';
  END IF;
  NEW.org_id:=owner_org;
@@ -7785,6 +7815,127 @@ $$;
 
 
 --
+-- Name: commit_adjust_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_adjust_receipt_capacity() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ PERFORM set_config('search_path',format('pg_catalog, %I, pg_temp',TG_TABLE_SCHEMA),true);
+ IF TG_OP = 'INSERT' THEN
+  INSERT INTO commit_receipt_account_usage AS usage(account_id,receipt_count)
+   SELECT account_id,count(*) FROM inserted WHERE counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count;
+  INSERT INTO commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
+   SELECT account_id,count(*),sum(octet_length(convert_to(payload::text,'UTF8')))
+    FROM inserted WHERE NOT counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count,
+     payload_bytes=usage.payload_bytes+excluded.payload_bytes;
+ ELSIF TG_OP='UPDATE' THEN
+  INSERT INTO commit_receipt_account_usage AS usage(account_id,receipt_count)
+   SELECT n.account_id,count(*) FROM inserted n WHERE n.counts_toward_commit_limit
+     AND EXISTS (SELECT 1 FROM removed o WHERE o.id=n.id AND o.counts_toward_commit_limit IS NULL)
+   GROUP BY n.account_id ORDER BY n.account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count;
+  INSERT INTO commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
+   SELECT n.account_id,count(*),sum(octet_length(convert_to(n.payload::text,'UTF8')))
+    FROM inserted n WHERE NOT n.counts_toward_commit_limit
+     AND EXISTS (SELECT 1 FROM removed o WHERE o.id=n.id AND o.counts_toward_commit_limit IS NULL)
+   GROUP BY n.account_id ORDER BY n.account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count,
+     payload_bytes=usage.payload_bytes+excluded.payload_bytes;
+ ELSE
+  UPDATE commit_receipt_account_usage usage SET receipt_count=usage.receipt_count-deleted.n
+   FROM (SELECT account_id,count(*) AS n FROM removed WHERE counts_toward_commit_limit GROUP BY account_id) deleted
+   WHERE usage.account_id=deleted.account_id;
+  UPDATE commit_changes_receipt_usage usage SET receipt_count=usage.receipt_count-deleted.n,payload_bytes=usage.payload_bytes-deleted.bytes
+   FROM (SELECT account_id,count(*) AS n,sum(octet_length(convert_to(payload::text,'UTF8'))) AS bytes
+     FROM removed WHERE NOT counts_toward_commit_limit GROUP BY account_id) deleted
+   WHERE usage.account_id=deleted.account_id;
+ END IF;
+ RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: commit_changes_note_promotion(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_changes_note_promotion() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.commit_changes_intent IS NULL OR NEW.scope NOT IN ('','default','production')
+    OR NEW.status <> 'live' OR NEW.traffic_percent <> 100
+    OR NEW.rollout_state IN ('aborted','rolling_out')
+    OR (NEW.canary_total_steps <> 0 AND NEW.rollout_state <> 'complete') THEN
+  RETURN NEW;
+ END IF;
+ IF TG_OP = 'UPDATE' AND OLD.scope IN ('','default','production')
+    AND OLD.status = 'live' AND OLD.traffic_percent = 100
+    AND OLD.rollout_state NOT IN ('aborted','rolling_out')
+    AND (OLD.canary_total_steps = 0 OR OLD.rollout_state = 'complete') THEN
+  IF OLD.commit_changes_intent IS NOT NULL THEN
+   RETURN NEW;
+  END IF;
+  -- A declaration saved after promotion still belongs to that promotion.
+  NEW.promoted_at := COALESCE(OLD.promoted_at, OLD.rollout_completed_at, OLD.created_at);
+ ELSE
+  NEW.promoted_at := clock_timestamp();
+ END IF;
+ NEW.commit_changes_reconciled_at := NULL;
+ NEW.commit_changes_attempt_at := NULL;
+ RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: commit_changes_record_activation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_changes_record_activation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ INSERT INTO commit_changes_activated_captures(source_id,capture_id)
+ VALUES (NEW.id,NEW.changes_capture_id) ON CONFLICT DO NOTHING;
+ RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: commit_classify_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_classify_receipt_capacity() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ PERFORM set_config('search_path',format('pg_catalog, %I, pg_temp',TG_TABLE_SCHEMA),true);
+ IF TG_OP = 'UPDATE' THEN
+  IF (NEW.account_id,NEW.source_id) IS DISTINCT FROM (OLD.account_id,OLD.source_id)
+    OR (OLD.counts_toward_commit_limit IS NOT NULL
+      AND NEW.counts_toward_commit_limit IS DISTINCT FROM OLD.counts_toward_commit_limit) THEN
+   RAISE EXCEPTION 'Commit receipt quota scope is immutable';
+  END IF;
+  IF NEW.counts_toward_commit_limit IS NOT DISTINCT FROM OLD.counts_toward_commit_limit THEN
+   RETURN NEW;
+  END IF;
+ END IF;
+ NEW.counts_toward_commit_limit := COALESCE((SELECT queue_name IS NULL FROM commit_sources
+   WHERE account_id=NEW.account_id AND id=NEW.source_id), true);
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: commit_migration_source_retirement(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7800,6 +7951,30 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: commit_pause_detached_source(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_pause_detached_source() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ NEW.enabled := false;
+ NEW.sealed_connection := NULL;
+ NEW.credential_revision := OLD.credential_revision + 1;
+ NEW.relay_poll_token := NULL;
+ NEW.relay_status := 'unconfigured';
+ NEW.last_checked_at := NULL;
+ NEW.pending_events := NULL;
+ NEW.blocked_events := NULL;
+ NEW.oldest_pending_at := NULL;
+ NEW.cleanup_eligible_events := NULL;
+ NEW.cleanup_observed_at := NULL;
+ RETURN NEW;
+END;
+$$;
 
 
 --
@@ -25340,6 +25515,187 @@ END $$;
 
 
 --
+-- Name: org_resource_move_apply(uuid, text, uuid, uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.org_resource_move_apply(p_move_id uuid, p_kind text, p_subject uuid, p_from uuid, p_to uuid, p_actor uuid) RETURNS uuid[]
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    project uuid;
+    moving uuid[];
+    databases uuid[];
+    live uuid[];
+    blocked text;
+BEGIN
+    IF p_from = p_to THEN
+        RAISE EXCEPTION 'already in that organization' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_same_org';
+    END IF;
+    PERFORM 1 FROM orgs WHERE id IN (p_from, p_to) ORDER BY id FOR SHARE;
+    -- A suspended, past-due or closing organization keeps what it holds:
+    -- moving out must not get around the hold.
+    IF EXISTS (SELECT 1 FROM orgs o LEFT JOIN accounts a ON o.personal_org AND a.id = o.personal_owner_account_id
+               WHERE o.id = p_from AND (o.deleted_pending OR o.status <> 'active'
+                     OR (o.personal_org AND a.status IS DISTINCT FROM 'active'))) THEN
+        RAISE EXCEPTION 'source organization is not active' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_source_unavailable';
+    END IF;
+    IF p_kind = 'project' THEN
+        SELECT id INTO project FROM projects WHERE id = p_subject AND org_id = p_from FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'project not found in the source organization' USING ERRCODE = 'P0002', CONSTRAINT = 'org_resource_move_subject';
+        END IF;
+        SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO moving
+        FROM (SELECT id FROM apps WHERE project_id = project ORDER BY id FOR UPDATE) locked;
+    ELSIF p_kind = 'app' THEN
+        SELECT coalesce(array_agg(id), '{}') INTO moving FROM (
+            SELECT id FROM apps
+            WHERE id = p_subject AND project_id IS NULL AND status <> 'deleted'
+              AND coalesce(org_id, (SELECT o.id FROM orgs o WHERE o.personal_org AND o.personal_owner_account_id = apps.account_id)) = p_from
+            FOR UPDATE) locked;
+        IF cardinality(moving) = 0 THEN
+            RAISE EXCEPTION 'standalone app not found in the source organization' USING ERRCODE = 'P0002', CONSTRAINT = 'org_resource_move_subject';
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'unknown move kind %', p_kind USING ERRCODE = '22023';
+    END IF;
+    SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO live FROM apps WHERE id = ANY (moving) AND status <> 'deleted';
+    -- One blocker per item, kind and name split at the first ':'; items are
+    -- joined by the unit separator, which no name holds.
+    SELECT string_agg(b.kind || ':' || b.name, chr(31) ORDER BY b.kind, b.name) INTO blocked
+    FROM org_resource_move_blockers(p_from, p_to, project, live) b;
+    IF blocked IS NOT NULL THEN
+        RAISE EXCEPTION 'move blocked' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_blocked', DETAIL = blocked;
+    END IF;
+    SELECT org_resource_move_databases(moving, p_from) INTO databases;
+    PERFORM 1 FROM managed_postgres_databases WHERE id = ANY (databases) ORDER BY id FOR UPDATE;
+    INSERT INTO org_resource_moves (id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, database_ids)
+    VALUES (p_move_id, p_kind, p_subject, p_from, p_to, p_actor, moving, databases);
+    PERFORM set_config('gregale.org_resource_move', p_move_id::text, true);
+    IF project IS NOT NULL THEN
+        UPDATE projects SET org_id = p_to WHERE id = project;
+    END IF;
+    UPDATE apps SET org_id = p_to WHERE id = ANY (moving);
+    UPDATE release_freezes SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS NOT NULL;
+    UPDATE app_envs SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE app_secrets SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE crons SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE custom_domains SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE alert_rules SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE object_buckets SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE queue_bindings SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    -- A restored database must share its source's organization, so sources
+    -- move first.
+    LOOP
+        UPDATE managed_postgres_databases d SET org_id = p_to
+        WHERE d.id = ANY (databases) AND d.org_id <> p_to
+          AND (d.restore_source_database_id IS NULL OR EXISTS (
+               SELECT 1 FROM managed_postgres_databases s WHERE s.id = d.restore_source_database_id AND s.org_id = p_to));
+        EXIT WHEN NOT FOUND;
+    END LOOP;
+    UPDATE native_postgres_backup_schedules SET org_id = p_to WHERE database_id = ANY (databases);
+    -- Finished exports stay readable from the database's new organization;
+    -- one still queued or running blocks the move.
+    UPDATE native_postgres_exports SET org_id = p_to::text WHERE database_id = ANY (databases) AND org_id = p_from::text;
+    PERFORM set_config('gregale.org_resource_move', '', true);
+    RETURN moving;
+END $$;
+
+
+--
+-- Name: org_resource_move_blockers(uuid, uuid, uuid, uuid[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_project uuid, p_apps uuid[]) RETURNS TABLE(kind text, name text)
+    LANGUAGE sql STABLE
+    AS $$
+ WITH dbs AS (SELECT unnest(org_resource_move_databases(p_apps, p_from)) AS id)
+ SELECT 'domain_redirect', d.domain FROM custom_domains d
+  WHERE d.app_id_redirect IS NOT NULL AND (d.app_id = ANY (p_apps)) <> (d.app_id_redirect = ANY (p_apps))
+ UNION ALL
+ SELECT 'environment_clone', p.slug FROM projects p
+  JOIN project_environment_clone_configuration_guards g ON g.project_id = p.id
+  WHERE p.id = p_project AND g.state <> 'open'
+ UNION ALL
+ SELECT 'gitops_queue', q.name FROM queue_bindings q
+  WHERE q.app_id = ANY (p_apps) AND q.environment_id IS NOT NULL AND EXISTS (
+   SELECT 1 FROM active_environment_git_sources s WHERE s.environment_id = q.environment_id AND s.mode = 'enforce')
+ UNION ALL
+ SELECT DISTINCT 'database_org', d.name FROM managed_postgres_bindings b
+  JOIN managed_postgres_databases d ON d.id = b.database_id
+  WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL AND d.state <> 'deleted' AND d.org_id <> p_from
+ UNION ALL
+ SELECT DISTINCT 'shared_database', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
+  JOIN managed_postgres_bindings b ON b.database_id = d.id AND b.deleted_at IS NULL
+  WHERE NOT b.app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'database_restore', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
+  WHERE d.restore_source_database_id IS NOT NULL
+    AND d.restore_source_database_id NOT IN (SELECT id FROM dbs)
+ UNION ALL
+ SELECT 'database_restore', d.name FROM managed_postgres_databases d
+  WHERE d.restore_source_database_id IN (SELECT id FROM dbs) AND d.id NOT IN (SELECT id FROM dbs) AND d.state <> 'deleted'
+ UNION ALL
+ SELECT DISTINCT 'database_export', d.name FROM native_postgres_exports e JOIN dbs ON dbs.id = e.database_id
+  JOIN managed_postgres_databases d ON d.id = e.database_id
+  WHERE e.state IN ('queued', 'running')
+ UNION ALL
+ SELECT DISTINCT 'restore_drill', d.name FROM managed_postgres_restore_drills r
+  JOIN managed_postgres_databases d ON d.id = r.source_database_id
+  WHERE r.status = 'running' AND (r.source_database_id IN (SELECT id FROM dbs) OR r.target_database_id IN (SELECT id FROM dbs))
+ UNION ALL
+ SELECT 'backup_bucket', d.name FROM native_postgres_backup_schedules s JOIN dbs ON dbs.id = s.database_id
+  JOIN managed_postgres_databases d ON d.id = s.database_id
+  WHERE s.bucket_app_id IS NOT NULL AND NOT s.bucket_app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'cache_grant', c.slug || ' ' || a.slug FROM managed_valkey_cache_grants g
+  JOIN apps c ON c.id = g.cache_app_id JOIN apps a ON a.id = g.app_id
+  WHERE (g.cache_app_id = ANY (p_apps)) <> (g.app_id = ANY (p_apps))
+ UNION ALL
+ SELECT 'static_egress_ip', a.slug FROM apps a WHERE a.id = ANY (p_apps) AND a.static_egress_ip IS NOT NULL
+ UNION ALL
+ SELECT 'standard', s.standard_id::text FROM application_standard_assignments s
+  WHERE s.active AND s.org_id = p_from
+    AND ((s.scope = 'project' AND s.scope_id = p_project) OR (s.scope = 'application' AND s.scope_id = ANY (p_apps)))
+ UNION ALL
+ SELECT 'preview', a.slug FROM apps a
+  WHERE a.id = ANY (p_apps) AND a.preview_pr_number > 0 AND a.status IN ('active', 'evicted_cold')
+    AND coalesce(a.preview_pr_state, 'open') = 'open'
+ UNION ALL
+ SELECT 'preview', p.slug FROM apps a JOIN apps p ON p.preview_of_slug = a.slug AND p.account_id = a.account_id
+  WHERE a.id = ANY (p_apps) AND p_project IS NULL AND p.project_id IS NULL AND p.status <> 'deleted'
+ UNION ALL
+ SELECT 'project_slug', p.slug FROM projects p JOIN projects t ON t.slug = p.slug AND t.org_id = p_to AND t.id <> p.id
+  WHERE p.id = p_project
+ UNION ALL
+ SELECT DISTINCT 'namespace', n.account_id::text FROM (
+   SELECT account_id FROM apps WHERE id = ANY (p_apps)
+   UNION SELECT account_id FROM projects WHERE id = p_project
+   UNION SELECT d.account_id FROM managed_postgres_databases d JOIN dbs ON dbs.id = d.id) n
+  JOIN orgs o ON o.id = p_to
+  WHERE o.personal_org AND o.personal_owner_account_id IS DISTINCT FROM n.account_id
+$$;
+
+
+--
+-- Name: org_resource_move_databases(uuid[], uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.org_resource_move_databases(p_apps uuid[], p_from uuid) RETURNS uuid[]
+    LANGUAGE sql STABLE
+    AS $$
+ WITH RECURSIVE moving(id, source) AS (
+   SELECT d.id, d.restore_source_database_id
+   FROM managed_postgres_bindings b JOIN managed_postgres_databases d ON d.id = b.database_id
+   WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL AND d.state <> 'deleted' AND d.org_id = p_from
+   UNION
+   SELECT s.id, s.restore_source_database_id
+   FROM moving m JOIN managed_postgres_databases s ON s.id = m.source
+   WHERE s.state = 'deleting' AND s.org_id = p_from)
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id), '{}') FROM moving
+$$;
+
+
+--
 -- Name: org_role_narrower(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -39264,6 +39620,64 @@ CREATE TABLE public.commit_blocked_events (
 
 
 --
+-- Name: commit_changes_activated_captures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_changes_activated_captures (
+    source_id uuid NOT NULL,
+    capture_id uuid NOT NULL
+);
+
+
+--
+-- Name: commit_changes_receipt_limit_overrides; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_changes_receipt_limit_overrides (
+    account_id uuid NOT NULL,
+    receipt_limit bigint NOT NULL,
+    payload_bytes_limit bigint NOT NULL,
+    CONSTRAINT commit_changes_receipt_limit_override_payload_bytes_limit_check CHECK (((payload_bytes_limit >= 1073741824) AND (payload_bytes_limit <= '10737418240'::bigint))),
+    CONSTRAINT commit_changes_receipt_limit_overrides_receipt_limit_check CHECK (((receipt_limit >= 1000000) AND (receipt_limit <= 5000000)))
+);
+
+
+--
+-- Name: commit_changes_receipt_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_changes_receipt_usage (
+    account_id uuid NOT NULL,
+    receipt_count bigint NOT NULL,
+    payload_bytes bigint NOT NULL,
+    CONSTRAINT commit_changes_receipt_usage_payload_bytes_check CHECK ((payload_bytes >= 0)),
+    CONSTRAINT commit_changes_receipt_usage_receipt_count_check CHECK ((receipt_count >= 0))
+);
+
+
+--
+-- Name: commit_receipt_account_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_receipt_account_usage (
+    account_id uuid NOT NULL,
+    receipt_count bigint NOT NULL,
+    CONSTRAINT commit_receipt_account_usage_receipt_count_check CHECK ((receipt_count >= 0))
+);
+
+
+--
+-- Name: commit_receipt_limit_overrides; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_receipt_limit_overrides (
+    account_id uuid NOT NULL,
+    receipt_limit integer NOT NULL,
+    CONSTRAINT commit_receipt_limit_overrides_receipt_limit_check CHECK (((receipt_limit >= 10001) AND (receipt_limit <= 50000)))
+);
+
+
+--
 -- Name: commit_receipt_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39304,6 +39718,7 @@ CREATE TABLE public.commit_receipts (
     publication_source text,
     publication_event_id text,
     schema_version text DEFAULT ''::text NOT NULL,
+    counts_toward_commit_limit boolean,
     CONSTRAINT commit_receipt_one_operation CHECK ((((((invocation_id IS NOT NULL))::integer + ((operation_id IS NOT NULL))::integer) + ((publication_acceptance_id IS NOT NULL))::integer) = 1)),
     CONSTRAINT commit_receipt_publication_identity CHECK ((((publication_acceptance_id IS NULL) AND (publication_source IS NULL) AND (publication_event_id IS NULL)) OR ((publication_acceptance_id IS NOT NULL) AND (publication_source IS NOT NULL) AND (publication_event_id IS NOT NULL) AND (routing IS NULL) AND (length(publication_source) > 0) AND (length(publication_event_id) > 0)))),
     CONSTRAINT commit_receipts_operation_state_check CHECK ((operation_state = ANY (ARRAY['accepted'::text, 'running'::text, 'completed'::text, 'cancelled'::text, 'failed'::text, 'unknown'::text]))),
@@ -39335,7 +39750,7 @@ CREATE TABLE public.commit_replay_requests (
 CREATE TABLE public.commit_sources (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     account_id uuid NOT NULL,
-    app_id uuid NOT NULL,
+    app_id uuid,
     name text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     sealed_connection bytea,
@@ -39362,11 +39777,17 @@ CREATE TABLE public.commit_sources (
     relay_reserved_deferred_check_at timestamp with time zone,
     relay_connect_ms integer,
     relay_connect_observed_at timestamp with time zone,
+    changes_pending_install jsonb,
+    changes_capture_id uuid,
+    changes_manifest_managed boolean DEFAULT false NOT NULL,
+    changes_manifest_paused boolean DEFAULT false NOT NULL,
+    changes_operator_paused boolean DEFAULT false NOT NULL,
     CONSTRAINT commit_source_operation_policy_name CHECK (((operation_policy IS NULL) OR (operation_policy ~ '^[a-z][a-z0-9-]{0,62}$'::text))),
     CONSTRAINT commit_sources_contract_version_check CHECK ((((destination = 'operation'::text) AND (contract_version = ANY (ARRAY[1, 2])) AND ((NOT allow_tenant_selection) OR (contract_version = 2))) OR ((destination = 'event'::text) AND (contract_version = 3) AND (NOT allow_tenant_selection) AND (operation_policy IS NULL)))),
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
+    CONSTRAINT commit_sources_detached_paused CHECK (((app_id IS NOT NULL) OR ((NOT enabled) AND (sealed_connection IS NULL) AND (relay_poll_token IS NULL)))),
     CONSTRAINT commit_sources_name_check CHECK (((length(name) >= 1) AND (length(name) <= 128))),
-    CONSTRAINT commit_sources_relay_status_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text])))
+    CONSTRAINT commit_sources_relay_status_v2_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'capability_paused'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text, 'receipt_capacity'::text, 'realtime_polling_upgrade_required'::text])))
 );
 
 
@@ -56151,6 +56572,25 @@ ALTER SEQUENCE public.org_memberships_access_revision_seq OWNED BY public.org_me
 
 
 --
+-- Name: org_resource_moves; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.org_resource_moves (
+    id uuid NOT NULL,
+    kind text NOT NULL,
+    subject_id uuid NOT NULL,
+    from_org_id uuid NOT NULL,
+    to_org_id uuid NOT NULL,
+    actor_account_id uuid NOT NULL,
+    app_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    database_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT org_resource_moves_check CHECK ((from_org_id <> to_org_id)),
+    CONSTRAINT org_resource_moves_kind_check CHECK ((kind = ANY (ARRAY['project'::text, 'app'::text])))
+);
+
+
+--
 -- Name: org_security_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62019,6 +62459,7 @@ CREATE TABLE public.projects (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     org_id uuid NOT NULL,
+    default_preview_mode text DEFAULT 'app'::text NOT NULL,
     CONSTRAINT projects_scan_source_functions_chk CHECK ((scan_source = ANY (ARRAY['compose'::text, 'procfile'::text, 'k8s'::text, 'render'::text, 'fly'::text, 'serverless'::text, 'workspace'::text, 'convention'::text, 'single'::text, 'unknown'::text, 'functions'::text]))),
     CONSTRAINT projects_slug_shape CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
 );
@@ -65028,7 +65469,7 @@ CREATE TABLE public.sandbox_actions (
     idempotency_key text,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v3_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text]))),
+    CONSTRAINT sandbox_actions_kind_v4_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_seq_check CHECK ((seq >= 1)),
@@ -65050,6 +65491,59 @@ COMMENT ON TABLE public.sandbox_actions IS 'ADR-20261117065818 gregale_browser a
 --
 
 COMMENT ON COLUMN public.sandbox_actions.idempotency_key IS 'ADR-20261128180713 §3: an HTTP API action''s Idempotency-Key, unique per session; NULL for a gregale_browser tool call.';
+
+
+--
+-- Name: sandbox_browser_challenge_channels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_challenge_channels (
+    account_id uuid NOT NULL,
+    channel_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE sandbox_browser_challenge_channels; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_challenge_channels IS 'ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.';
+
+
+--
+-- Name: sandbox_browser_challenges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_challenges (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    provider text NOT NULL,
+    page_origin text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_until timestamp with time zone,
+    finished_at timestamp with time zone,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    channels_notified_at timestamp with time zone,
+    channels_delivered boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_browser_challenges_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
+    CONSTRAINT sandbox_browser_challenges_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT sandbox_browser_challenges_last_error_check CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
+    CONSTRAINT sandbox_browser_challenges_page_origin_check CHECK ((char_length(page_origin) <= 512)),
+    CONSTRAINT sandbox_browser_challenges_provider_check CHECK ((provider ~ '^[a-z]{1,32}$'::text)),
+    CONSTRAINT sandbox_browser_challenges_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_challenges; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_challenges IS 'ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.';
 
 
 --
@@ -65205,6 +65699,36 @@ CREATE TABLE public.sandbox_egress_policies (
 --
 
 COMMENT ON TABLE public.sandbox_egress_policies IS 'ADR-20261117091026 account default web-mode domain policy, written by apid.';
+
+
+--
+-- Name: sandbox_egress_proxies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_egress_proxies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    host text NOT NULL,
+    port integer NOT NULL,
+    scheme text NOT NULL,
+    sealed_url bytea NOT NULL,
+    aup_accepted_by uuid NOT NULL,
+    aup_accepted_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_egress_proxies_host_check CHECK (((char_length(host) >= 1) AND (char_length(host) <= 253))),
+    CONSTRAINT sandbox_egress_proxies_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT sandbox_egress_proxies_port_check CHECK ((((port >= 1) AND (port <= 65535)) AND (port <> ALL (ARRAY[25, 465, 587])))),
+    CONSTRAINT sandbox_egress_proxies_scheme_check CHECK ((scheme = ANY (ARRAY['http'::text, 'https'::text]))),
+    CONSTRAINT sandbox_egress_proxies_sealed_url_check CHECK (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 8192)))
+);
+
+
+--
+-- Name: TABLE sandbox_egress_proxies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_egress_proxies IS 'ADR-20261202083459 customer egress proxies for web sandbox sessions; apid is the only writer.';
 
 
 --
@@ -65400,6 +65924,7 @@ CREATE TABLE public.sandbox_sessions (
     browser_profile_mode text,
     record boolean DEFAULT false NOT NULL,
     desktop_resolution text,
+    egress_proxy_id uuid,
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
@@ -65472,6 +65997,13 @@ COMMENT ON COLUMN public.sandbox_sessions.task_output IS 'ADR-20261116182615: th
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.desktop_resolution IS 'ADR-20261124075005: a desktop session''s screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.egress_proxy_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.egress_proxy_id IS 'ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.';
 
 
 --
@@ -71932,6 +72464,46 @@ ALTER TABLE ONLY public.cluster_signing_keys
 
 ALTER TABLE ONLY public.commit_blocked_events
     ADD CONSTRAINT commit_blocked_events_pkey PRIMARY KEY (source_id, event_id);
+
+
+--
+-- Name: commit_changes_activated_captures commit_changes_activated_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_activated_captures
+    ADD CONSTRAINT commit_changes_activated_captures_pkey PRIMARY KEY (source_id, capture_id);
+
+
+--
+-- Name: commit_changes_receipt_limit_overrides commit_changes_receipt_limit_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_receipt_limit_overrides
+    ADD CONSTRAINT commit_changes_receipt_limit_overrides_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: commit_changes_receipt_usage commit_changes_receipt_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_receipt_usage
+    ADD CONSTRAINT commit_changes_receipt_usage_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: commit_receipt_account_usage commit_receipt_account_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_account_usage
+    ADD CONSTRAINT commit_receipt_account_usage_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: commit_receipt_limit_overrides commit_receipt_limit_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_limit_overrides
+    ADD CONSTRAINT commit_receipt_limit_overrides_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -79263,6 +79835,14 @@ ALTER TABLE ONLY public.org_memberships
 
 
 --
+-- Name: org_resource_moves org_resource_moves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_resource_moves
+    ADD CONSTRAINT org_resource_moves_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: org_security_policies org_security_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -81967,6 +82547,14 @@ ALTER TABLE ONLY public.projects
 
 
 --
+-- Name: projects projects_default_preview_mode_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.projects
+    ADD CONSTRAINT projects_default_preview_mode_chk CHECK ((default_preview_mode = ANY (ARRAY['app'::text, 'branch'::text]))) NOT VALID;
+
+
+--
 -- Name: projects projects_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83087,6 +83675,22 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_challenge_channels sandbox_browser_challenge_channels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenge_channels
+    ADD CONSTRAINT sandbox_browser_challenge_channels_pkey PRIMARY KEY (account_id, channel_id);
+
+
+--
+-- Name: sandbox_browser_challenges sandbox_browser_challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenges
+    ADD CONSTRAINT sandbox_browser_challenges_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83156,6 +83760,22 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 ALTER TABLE ONLY public.sandbox_egress_policies
     ADD CONSTRAINT sandbox_egress_policies_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: sandbox_egress_proxies sandbox_egress_proxies_account_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_egress_proxies
+    ADD CONSTRAINT sandbox_egress_proxies_account_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_egress_proxies sandbox_egress_proxies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_egress_proxies
+    ADD CONSTRAINT sandbox_egress_proxies_pkey PRIMARY KEY (id);
 
 
 --
@@ -88719,6 +89339,13 @@ CREATE INDEX deployments_canary_step_started_at_idx ON public.deployments USING 
 
 
 --
+-- Name: deployments_commit_changes_unreconciled; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployments_commit_changes_unreconciled ON public.deployments USING btree (revision, id) WHERE ((commit_changes_intent IS NOT NULL) AND (commit_changes_reconciled_at IS NULL));
+
+
+--
 -- Name: deployments_environment_workload_candidate_input; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -93486,6 +94113,27 @@ CREATE INDEX org_memberships_account_idx ON public.org_memberships USING btree (
 
 
 --
+-- Name: org_resource_moves_from_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX org_resource_moves_from_idx ON public.org_resource_moves USING btree (from_org_id, created_at DESC);
+
+
+--
+-- Name: org_resource_moves_subject_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX org_resource_moves_subject_idx ON public.org_resource_moves USING btree (subject_id, created_at DESC);
+
+
+--
+-- Name: org_resource_moves_to_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX org_resource_moves_to_idx ON public.org_resource_moves USING btree (to_org_id, created_at DESC);
+
+
+--
 -- Name: orgs_created_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -96262,6 +96910,34 @@ CREATE INDEX sandbox_actions_screenshots_idx ON public.sandbox_actions USING btr
 --
 
 CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btree (finished_at) WHERE ((state = 'done'::text) AND (delivered_at IS NULL));
+
+
+--
+-- Name: sandbox_browser_challenge_channels_channel_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenge_channels_channel_idx ON public.sandbox_browser_challenge_channels USING btree (channel_id);
+
+
+--
+-- Name: sandbox_browser_challenges_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenges_account_idx ON public.sandbox_browser_challenges USING btree (account_id);
+
+
+--
+-- Name: sandbox_browser_challenges_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenges_due_idx ON public.sandbox_browser_challenges USING btree (available_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: sandbox_browser_challenges_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenges_sandbox_idx ON public.sandbox_browser_challenges USING btree (sandbox_id, created_at DESC);
 
 
 --
@@ -100542,6 +101218,20 @@ CREATE TRIGGER cluster_signing_keys_changed_trg AFTER INSERT OR DELETE OR UPDATE
 
 
 --
+-- Name: commit_sources commit_changes_record_activation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_changes_record_activation AFTER INSERT OR UPDATE OF changes_capture_id ON public.commit_sources FOR EACH ROW WHEN ((new.changes_capture_id IS NOT NULL)) EXECUTE FUNCTION public.commit_changes_record_activation();
+
+
+--
+-- Name: commit_receipts commit_classify_receipt_capacity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_classify_receipt_capacity BEFORE INSERT OR UPDATE OF account_id, source_id, counts_toward_commit_limit ON public.commit_receipts FOR EACH ROW EXECUTE FUNCTION public.commit_classify_receipt_capacity();
+
+
+--
 -- Name: exclusive_work_operations commit_managed_operation_state; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -100553,6 +101243,34 @@ CREATE TRIGGER commit_managed_operation_state AFTER UPDATE OF state, completed_a
 --
 
 CREATE TRIGGER commit_operation_state AFTER UPDATE OF state, completed_at ON public.invocations FOR EACH ROW EXECUTE FUNCTION public.record_commit_operation_state();
+
+
+--
+-- Name: commit_sources commit_pause_detached_source; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_pause_detached_source BEFORE UPDATE OF app_id ON public.commit_sources FOR EACH ROW WHEN (((old.app_id IS NOT NULL) AND (new.app_id IS NULL))) EXECUTE FUNCTION public.commit_pause_detached_source();
+
+
+--
+-- Name: commit_receipts commit_receipt_capacity_add; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_capacity_add AFTER INSERT ON public.commit_receipts REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_adjust_receipt_capacity();
+
+
+--
+-- Name: commit_receipts commit_receipt_capacity_backfill; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_capacity_backfill AFTER UPDATE ON public.commit_receipts REFERENCING OLD TABLE AS removed NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_adjust_receipt_capacity();
+
+
+--
+-- Name: commit_receipts commit_receipt_capacity_remove; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_capacity_remove AFTER DELETE ON public.commit_receipts REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION public.commit_adjust_receipt_capacity();
 
 
 --
@@ -101015,6 +101733,13 @@ CREATE TRIGGER deployments_build_registry_scope_guard BEFORE INSERT OR UPDATE OF
 --
 
 CREATE TRIGGER deployments_cancelled_release_fence BEFORE INSERT OR UPDATE OF status, traffic_percent, rollout_state, rollout_aborted_at, stage_state ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.enforce_cancelled_deployment_release_fence();
+
+
+--
+-- Name: deployments deployments_commit_changes_note_promotion; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_commit_changes_note_promotion BEFORE INSERT OR UPDATE OF status, traffic_percent, rollout_state, scope, canary_total_steps, commit_changes_intent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.commit_changes_note_promotion();
 
 
 --
@@ -109959,6 +110684,46 @@ ALTER TABLE ONLY public.commit_blocked_events
 
 
 --
+-- Name: commit_changes_activated_captures commit_changes_activated_captures_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_activated_captures
+    ADD CONSTRAINT commit_changes_activated_captures_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.commit_sources(id) ON DELETE CASCADE;
+
+
+--
+-- Name: commit_changes_receipt_limit_overrides commit_changes_receipt_limit_overrides_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_receipt_limit_overrides
+    ADD CONSTRAINT commit_changes_receipt_limit_overrides_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: commit_changes_receipt_usage commit_changes_receipt_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_receipt_usage
+    ADD CONSTRAINT commit_changes_receipt_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: commit_receipt_account_usage commit_receipt_account_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_account_usage
+    ADD CONSTRAINT commit_receipt_account_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: commit_receipt_limit_overrides commit_receipt_limit_overrides_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_limit_overrides
+    ADD CONSTRAINT commit_receipt_limit_overrides_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: commit_receipts commit_receipts_account_id_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -109991,11 +110756,11 @@ ALTER TABLE ONLY public.commit_sources
 
 
 --
--- Name: commit_sources commit_sources_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: commit_sources commit_sources_app_retained_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.commit_sources
-    ADD CONSTRAINT commit_sources_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+    ADD CONSTRAINT commit_sources_app_retained_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
 
 
 --
@@ -118111,6 +118876,22 @@ ALTER TABLE ONLY public.org_memberships
 
 
 --
+-- Name: org_resource_moves org_resource_moves_from_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_resource_moves
+    ADD CONSTRAINT org_resource_moves_from_org_id_fkey FOREIGN KEY (from_org_id) REFERENCES public.orgs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: org_resource_moves org_resource_moves_to_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_resource_moves
+    ADD CONSTRAINT org_resource_moves_to_org_id_fkey FOREIGN KEY (to_org_id) REFERENCES public.orgs(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: org_security_policies org_security_policies_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123063,6 +123844,30 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_challenge_channels sandbox_browser_challenge_channels_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenge_channels
+    ADD CONSTRAINT sandbox_browser_challenge_channels_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_challenge_channels sandbox_browser_challenge_channels_channel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenge_channels
+    ADD CONSTRAINT sandbox_browser_challenge_channels_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES public.notification_channels(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_challenges sandbox_browser_challenges_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenges
+    ADD CONSTRAINT sandbox_browser_challenges_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123108,6 +123913,14 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 ALTER TABLE ONLY public.sandbox_egress_policies
     ADD CONSTRAINT sandbox_egress_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_egress_proxies sandbox_egress_proxies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_egress_proxies
+    ADD CONSTRAINT sandbox_egress_proxies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
