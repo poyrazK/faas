@@ -171,9 +171,9 @@ func TestCacheRefreshRecheckUsesConfirmedReceiptAndSelectedRoute(t *testing.T) {
 			}
 			return env.do(t, http.MethodPost, savePath, body, nil)
 		}
-		decode := func(rec *httptest.ResponseRecorder) cacheRefreshSaveCheckResult {
+		decode := func(rec *httptest.ResponseRecorder) api.CacheRefreshSaveCheckResult {
 			t.Helper()
-			var result cacheRefreshSaveCheckResult
+			var result api.CacheRefreshSaveCheckResult
 			if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" ||
 				json.Unmarshal(rec.Body.Bytes(), &result) != nil {
 				t.Fatalf("save response: %d %s", rec.Code, rec.Body)

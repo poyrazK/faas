@@ -24,8 +24,13 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 	cache := NewResponseCacheWithClock(DefaultResponseCacheMaxBytes, func() time.Time { return now })
 	h.WithResponseCache(cache)
 	weights := []DeploymentWeightsRow{{ID: "production", TrafficPercent: 100}}
+	var stageID string
 	h.WithPublicRoutingPolicy(func(_ context.Context, app App, inputs PublicRoutingInputs) (PublicRoutingSnapshot, error) {
-		return PublicRoutingSnapshot{AppID: app.ID, AccountID: app.AccountID, Scope: inputs.Scope, Weights: weights}, nil
+		snapshot := PublicRoutingSnapshot{AppID: app.ID, AccountID: app.AccountID, Scope: inputs.Scope, Weights: weights}
+		if stageID != "" {
+			snapshot.CacheStageID, snapshot.CacheStageRevision = stageID, 42
+		}
+		return snapshot, nil
 	})
 	backend.app.Slug = "shop"
 	const path = "/api/%70ricing?currency=USD&currency=CAD"
@@ -50,6 +55,11 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 		*out.AgeSeconds != 10 || out.FreshForSeconds == nil || *out.FreshForSeconds != 50 || out.ContentVersion != "pricing-42" {
 		t.Fatalf("local fresh metadata = %+v", out)
 	}
+	stageID = "committed-stage"
+	if out := inspect(); out.State != "unavailable" || out.Reason != "prepared_cache_unavailable" || out.ContentVersion != "" {
+		t.Fatalf("ordinary cache copy masked the committed stage: %+v", out)
+	}
+	stageID = ""
 	input.Path = "/api/%70ricing?currency=CAD&currency=USD"
 	if out := inspect(); out.State != "missing" || out.Tier != "shared" || out.ContentVersion != "" {
 		t.Fatalf("reordered query used existing entry: %+v", out)

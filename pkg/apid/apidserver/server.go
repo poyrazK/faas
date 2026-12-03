@@ -4437,7 +4437,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-inspect", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.inspectEdgeRuleCache))))
 	mux.HandleFunc("GET /v1/apps/{slug}/cache-saved-checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listCacheSavedChecks))))
 	mux.HandleFunc("POST /v1/apps/{slug}/cache-saved-checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createCacheSavedCheck)))))
-	mux.HandleFunc("POST /v1/apps/{slug}/cache-saved-checks/{check_id}/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.runCacheSavedCheck))))
+	mux.HandleFunc("POST /v1/apps/{slug}/cache-saved-checks/{check_id}/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runCacheSavedCheck))))
 	mux.HandleFunc("PATCH /v1/apps/{slug}/cache-saved-checks/{check_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setCacheSavedCheckVersion))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/cache-saved-checks/{check_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteCacheSavedCheck))))
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createCacheRefresh)))))

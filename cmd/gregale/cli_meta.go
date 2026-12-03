@@ -8407,14 +8407,14 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "verify", Short: "Check the current cached version against a confirmed refresh receipt", Positionals: []string{"[<slug>]"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
-				{Name: "rule", Short: "32-character cache rule ID from the receipt", Value: "ID", Req: true},
+				{Name: "rule", Short: "cache rule UUID from the receipt", Value: "ID", Req: true},
 				{Name: "receipt", Short: "confirmed cache refresh receipt ID", Value: "UUID", Req: true},
 				{Name: "min-fresh-for", Short: "minimum remaining freshness on every gateway", Value: "DURATION"},
 				{Name: "wait", Short: "time to retry temporary gateway failures (0 for one check)", Value: "DURATION"},
 			}, Examples: []string{
-				"gregale edge cache verify shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --json",
-				"gregale edge cache verify shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --min-fresh-for 30s --json",
-				"gregale edge cache verify shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --wait 45s --json",
+				"gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --json",
+				"gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --min-fresh-for 30s --json",
+				"gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --wait 45s --json",
 			}, Notes: []string{
 				"Checks every receipt route on the serving gateways using cache metadata, without waking the app.",
 				"Use --min-fresh-for to also require a positive freshness window, rounded up to whole seconds.",

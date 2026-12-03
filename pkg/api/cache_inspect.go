@@ -1,12 +1,22 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 )
 
 const CacheInspectControlSuffix = "/cache-inspect"
+
+// InspectEdgeRuleCache reads cache metadata for a public URL without waking the app.
+func (c *Client) InspectEdgeRuleCache(ctx context.Context, slug, ruleID string, req CacheInspectRequest) (CacheInspectResult, error) {
+	var out CacheInspectResult
+	path := "/v1/apps/" + url.PathEscape(slug) + "/edge-rules/" + url.PathEscape(ruleID) + CacheInspectControlSuffix
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, req, &out)
+	return out, err
+}
 
 type CacheInspectRequest struct {
 	Host string `json:"host,omitempty"`

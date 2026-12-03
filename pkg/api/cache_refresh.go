@@ -266,6 +266,29 @@ func (c *Client) RecheckAllCacheRefreshRoutes(ctx context.Context, slug, id, rec
 	return out, c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, nil, &out)
 }
 
+type CacheSavedCheckVersionConfirmation struct {
+	CheckID                string  `json:"check_id"`
+	ExpectedContentVersion *string `json:"expected_content_version"`
+}
+
+type CacheRefreshSaveCheckRequest struct {
+	Path          string                              `json:"path"`
+	ConfirmUpdate *CacheSavedCheckVersionConfirmation `json:"confirm_update,omitempty"`
+}
+
+type CacheRefreshSaveCheckResult struct {
+	Check                CacheSavedCheck `json:"check"`
+	ConfirmationRequired bool            `json:"confirmation_required"`
+}
+
+// SaveCacheRefreshCheck saves a route and expected version from a confirmed receipt.
+func (c *Client) SaveCacheRefreshCheck(ctx context.Context, slug, id, receiptID string, req CacheRefreshSaveCheckRequest) (CacheRefreshSaveCheckResult, error) {
+	var out CacheRefreshSaveCheckResult
+	path := cacheRefreshPath(slug, id) + "/" + url.PathEscape(receiptID) + "/save-check"
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, req, &out)
+	return out, err
+}
+
 func cacheRefreshPath(slug, id string) string {
 	return "/v1/apps/" + url.PathEscape(slug) + "/edge-rules/" + url.PathEscape(id) + "/cache-refresh"
 }

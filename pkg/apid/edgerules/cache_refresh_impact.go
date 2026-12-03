@@ -2,6 +2,7 @@ package edgerules
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -59,9 +60,9 @@ func compareCacheRefreshImpact(ctx context.Context, client *promql.Client, histo
 	if err != nil {
 		return out
 	}
-	beforeWindow := cacheRefreshImpactWindowFromSamples(before, beforeEnd)
-	afterWindow := cacheRefreshImpactWindowFromSamples(after, afterEnd)
-	if beforeWindow == nil || afterWindow == nil {
+	beforeWindow, beforeSeries := cacheRefreshImpactWindowFromSamples(before, beforeEnd)
+	afterWindow, afterSeries := cacheRefreshImpactWindowFromSamples(after, afterEnd)
+	if beforeWindow == nil || afterWindow == nil || !maps.Equal(beforeSeries, afterSeries) {
 		return out
 	}
 	// A concurrent rule edit can invalidate the history we just measured.
@@ -162,12 +163,18 @@ func sameCacheRuleExpiry(a, b *time.Time) bool {
 func cacheRefreshImpactQuery(appID, ruleID string) string {
 	// The range starts between hour boundaries so both Prometheus 2 and 3
 	// select exactly the 24 hourly increases ending in the requested window.
-	hours := fmt.Sprintf(`(sum by (outcome) (increase(gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome=~"eligible_get|refresh_wake|route_wake"}[1h])))[23h1m:1h]`, appID, ruleID)
-	return fmt.Sprintf(`sum_over_time(%[1]s) and on(outcome) (count_over_time(%[1]s) == 24)`, hours)
+	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome=~"eligible_get|refresh_wake|route_wake"}`, appID, ruleID)
+	hours := fmt.Sprintf(`increase(%s[1h])[23h1m:1h]`, series)
+	present := fmt.Sprintf(`present_over_time(%s[24h])`, series)
+	// Keep each gateway's series distinct and suppress the entire window
+	// if any observed gateway lacks an hourly increase or an outcome.
+	incomplete := fmt.Sprintf(`(%[1]s unless (count_over_time(%[2]s) == 24)) or (count without (outcome) (%[1]s) != 3)`, present, hours)
+	return fmt.Sprintf(`sum_over_time(%s) unless on() (%s)`, hours, incomplete)
 }
 
-func cacheRefreshImpactWindowFromSamples(samples []promql.VectorSample, end time.Time) *api.CacheRefreshImpactWindow {
-	counts := make(map[string]int64, 3)
+func cacheRefreshImpactWindowFromSamples(samples []promql.VectorSample, end time.Time) (*api.CacheRefreshImpactWindow, map[string]struct{}) {
+	counts := make(map[string]float64, 3)
+	series := make(map[string]struct{}, len(samples))
 	for _, sample := range samples {
 		outcome := sample.Labels["outcome"]
 		switch outcome {
@@ -175,17 +182,24 @@ func cacheRefreshImpactWindowFromSamples(samples []promql.VectorSample, end time
 		default:
 			continue
 		}
-		if _, duplicate := counts[outcome]; duplicate || !api.IsFiniteFloat(sample.Value) ||
-			sample.Value < 0 || sample.Value >= math.MaxInt64 {
-			return nil
+		identity, err := json.Marshal(sample.Labels)
+		if _, duplicate := series[string(identity)]; duplicate || err != nil ||
+			!api.IsFiniteFloat(sample.Value) || sample.Value < 0 {
+			return nil, nil
 		}
-		counts[outcome] = int64(math.Round(sample.Value))
+		series[string(identity)] = struct{}{}
+		counts[outcome] += sample.Value
+		if counts[outcome] >= math.MaxInt64 {
+			return nil, nil
+		}
 	}
 	if len(counts) != 3 || counts["route_wake"] > counts["eligible_get"] {
-		return nil
+		return nil, nil
 	}
 	return &api.CacheRefreshImpactWindow{
 		From: end.Add(-cacheRefreshImpactWindow), Until: end,
-		EligibleGETs: counts["eligible_get"], RefreshWakes: counts["refresh_wake"], RequestWakes: counts["route_wake"],
-	}
+		EligibleGETs: int64(math.Round(counts["eligible_get"])),
+		RefreshWakes: int64(math.Round(counts["refresh_wake"])),
+		RequestWakes: int64(math.Round(counts["route_wake"])),
+	}, series
 }

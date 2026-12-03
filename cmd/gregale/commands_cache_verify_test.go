@@ -16,6 +16,7 @@ import (
 func TestCmdCacheVerify(t *testing.T) {
 	const pricing = "/api/pricing"
 	const plans = "/api/plans"
+	const receiptRuleUUID = "11111111-1111-1111-1111-111111111111"
 	now := time.Now().UTC()
 	age, fullFreshness, lowFreshness, expiredFreshness := int64(10), int64(30), int64(8), int64(0)
 	fresh := api.CacheSavedCheckGatewayResult{
@@ -44,6 +45,8 @@ func TestCmdCacheVerify(t *testing.T) {
 	plansRoute := api.CacheRefreshRouteRecheckResult{Path: plans, Gateways: []api.CacheSavedCheckGatewayResult{fresh, fresh}}
 	tests := []struct {
 		name          string
+		ruleArg       string
+		receiptRule   string
 		routes        []api.CacheRefreshRouteRecheckResult
 		grouped       bool
 		unconfirmed   bool
@@ -57,6 +60,8 @@ func TestCmdCacheVerify(t *testing.T) {
 		wait          string
 	}{
 		{name: "single matching fresh and stale", routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, status: "verified", firstStatuses: []string{"verified", "verified"}},
+		{name: "production receipt UUID", ruleArg: receiptRuleUUID, receiptRule: receiptRuleUUID, routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, status: "verified"},
+		{name: "compact flag and production receipt UUID", receiptRule: receiptRuleUUID, routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, status: "verified"},
 		{name: "group matching", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{plansRoute, pricingRoute}, status: "verified", firstStatuses: []string{"verified", "verified"}},
 		{name: "group mismatch and timeout", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{
 			{Path: pricing, Gateways: []api.CacheSavedCheckGatewayResult{mismatch, unavailable}}, plansRoute,
@@ -98,6 +103,14 @@ func TestCmdCacheVerify(t *testing.T) {
 			var reads, probes atomic.Int32
 			receipt := cacheRefreshReceipt("active")
 			receipt.RuleID = cachePricingRule
+			if tt.receiptRule != "" {
+				receipt.RuleID = tt.receiptRule
+			}
+			ruleArg := tt.ruleArg
+			if ruleArg == "" {
+				ruleArg = cachePricingRule
+			}
+			refreshURL := "/v1/apps/shop/edge-rules/" + ruleArg + "/cache-refresh"
 			if tt.unconfirmed {
 				receipt.State, receipt.ConfirmedAt = "publishing", nil
 			}
@@ -111,10 +124,10 @@ func TestCmdCacheVerify(t *testing.T) {
 					t.Error("expected authenticated cache verification")
 				}
 				switch {
-				case r.Method == http.MethodGet && r.URL.Path == cacheRefreshURL && r.URL.Query().Get("receipt_id") == cacheReceiptID:
+				case r.Method == http.MethodGet && r.URL.Path == refreshURL && r.URL.Query().Get("receipt_id") == cacheReceiptID:
 					reads.Add(1)
 					_ = json.NewEncoder(w).Encode(receipt)
-				case r.Method == http.MethodPost && r.URL.Path == cacheRefreshURL+"/"+cacheReceiptID+suffix:
+				case r.Method == http.MethodPost && r.URL.Path == refreshURL+"/"+cacheReceiptID+suffix:
 					probes.Add(1)
 					if tt.unconfirmed {
 						t.Error("rechecked an unconfirmed receipt")
@@ -159,7 +172,7 @@ func TestCmdCacheVerify(t *testing.T) {
 			t.Setenv("FAAS_API", server.URL)
 			t.Setenv("FAAS_TOKEN", "test-token")
 
-			args := []string{"edge", "cache", "verify", "shop", "--rule", cachePricingRule, "--receipt", cacheReceiptID}
+			args := []string{"edge", "cache", "verify", "shop", "--rule", ruleArg, "--receipt", cacheReceiptID}
 			if tt.minFreshFor != "" {
 				args = append(args, "--min-fresh-for", tt.minFreshFor)
 			}
@@ -186,7 +199,7 @@ func TestCmdCacheVerify(t *testing.T) {
 				} `json:"routes"`
 			}
 			if err := json.Unmarshal([]byte(stdout), &output); err != nil || code != tt.exit || output.Status != tt.status ||
-				output.RuleID != cachePricingRule || output.ReceiptID != receipt.ID || output.Host != receipt.Host ||
+				output.RuleID != ruleArg || output.ReceiptID != receipt.ID || output.Host != receipt.Host ||
 				output.Expected != receipt.ExpectedReleaseID || output.MinSeconds != tt.minSeconds {
 				t.Fatalf("exit %d, stdout %q, stderr %q, decode %v", code, stdout, stderr, err)
 			}

@@ -70,6 +70,8 @@ func TestCacheRefreshImpactMeasuresSettledRuleWindows(t *testing.T) {
 		name, want            string
 		beforeGETs, afterGETs int
 		collecting, gap, edit bool
+		multipleGateways      bool
+		gatewayMissingAfter   bool
 	}{
 		{name: "ready at 20 percent", want: "ready", beforeGETs: 100, afterGETs: 120},
 		{name: "collecting", want: "collecting", collecting: true},
@@ -77,6 +79,8 @@ func TestCacheRefreshImpactMeasuresSettledRuleWindows(t *testing.T) {
 		{name: "lower traffic", want: "traffic_changed", beforeGETs: 100, afterGETs: 79},
 		{name: "low volume", want: "low_traffic", beforeGETs: 19, afterGETs: 20},
 		{name: "missing outcome", want: "unavailable", beforeGETs: 100, afterGETs: 100, gap: true},
+		{name: "two complete gateways", want: "ready", beforeGETs: 100, afterGETs: 100, multipleGateways: true},
+		{name: "a gateway disappeared for the whole after window", want: "unavailable", beforeGETs: 100, afterGETs: 100, multipleGateways: true, gatewayMissingAfter: true},
 		{name: "concurrent edit", want: "unavailable", beforeGETs: 100, afterGETs: 100, edit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +98,8 @@ func TestCacheRefreshImpactMeasuresSettledRuleWindows(t *testing.T) {
 			client := promql.NewClient("http://metrics.example", wakeImpactHTTP(func(r *http.Request) (*http.Response, error) {
 				query := r.URL.Query()
 				if q := query.Get("query"); !strings.Contains(q, `app="shop",rule="pricing"`) ||
-					!strings.Contains(q, "count_over_time") || !strings.Contains(q, "== 24") {
+					!strings.Contains(q, "count_over_time") || !strings.Contains(q, "== 24") ||
+					!strings.Contains(q, "unless on()") || strings.Contains(q, "sum by") {
 					t.Errorf("unexpected comparison query %s", q)
 				}
 				until, gets, refresh, request := beforeEnd, tc.beforeGETs, 8, 2
@@ -110,6 +115,12 @@ func TestCacheRefreshImpactMeasuresSettledRuleWindows(t *testing.T) {
 					{"metric":{"outcome":"route_wake"},"value":[0,"%d"]}`, gets, request)
 				if !tc.gap || reads == 1 {
 					samples += fmt.Sprintf(`,{"metric":{"outcome":"refresh_wake"},"value":[0,"%d"]}`, refresh)
+				}
+				if tc.multipleGateways && (reads == 1 || !tc.gatewayMissingAfter) {
+					samples += `,
+						{"metric":{"instance":"gateway-b","outcome":"eligible_get"},"value":[0,"0"]},
+						{"metric":{"instance":"gateway-b","outcome":"route_wake"},"value":[0,"0"]},
+						{"metric":{"instance":"gateway-b","outcome":"refresh_wake"},"value":[0,"0"]}`
 				}
 				body := `{"status":"success","data":{"resultType":"vector","result":[` + samples + `]}}`
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -128,7 +139,7 @@ func TestCacheRefreshImpactMeasuresSettledRuleWindows(t *testing.T) {
 			if reads != 2 {
 				t.Fatalf("read %d windows, want 2", reads)
 			}
-			if tc.gap || tc.edit {
+			if tc.gap || tc.edit || tc.gatewayMissingAfter {
 				if result.Before != nil || result.After != nil {
 					t.Fatalf("returned an incomplete comparison: %+v", result)
 				}

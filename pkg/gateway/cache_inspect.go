@@ -109,7 +109,6 @@ func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, 
 	readKey := c.cachePublicationReadKey(key, host)
 	c.fillMu.RUnlock()
 
-	var stageUnknown bool
 	if routing.CacheStageID != "" && routing.CacheStageRevision > 0 {
 		entry, stageGeneration, known := c.stagedCacheEntry(key, host, routing.CacheStageID, routing.CacheStageRevision)
 		if stageGeneration != generation {
@@ -118,7 +117,11 @@ func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, 
 		if result, ok := c.inspectedEntry(entry, host, "local"); ok {
 			return result
 		}
-		stageUnknown = !known
+		if !known {
+			// Live traffic can recover the committed stage before trying the
+			// ordinary cache. Its response remains unknown to inspection.
+			return cacheInspectionUnavailable("prepared_cache_unavailable")
+		}
 	}
 
 	c.mu.Lock()
@@ -152,9 +155,6 @@ func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, 
 	}
 	if present {
 		return result
-	}
-	if stageUnknown {
-		return cacheInspectionUnavailable("prepared_cache_unavailable")
 	}
 	return api.CacheInspectResult{State: "missing", Tier: tier}
 }

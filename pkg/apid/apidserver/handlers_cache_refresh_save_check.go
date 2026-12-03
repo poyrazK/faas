@@ -8,25 +8,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-type cacheRefreshSaveCheckRequest struct {
-	Path          string `json:"path"`
-	ConfirmUpdate *struct {
-		CheckID                string  `json:"check_id"`
-		ExpectedContentVersion *string `json:"expected_content_version"`
-	} `json:"confirm_update,omitempty"`
-}
-
-type cacheRefreshSaveCheckResult struct {
-	Check                api.CacheSavedCheck `json:"check"`
-	ConfirmationRequired bool                `json:"confirmation_required"`
-}
-
 func (s *server) saveCacheRefreshCheck(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, publish, ok := s.loadConfirmedCacheRefreshReceipt(w, r, acct)
 	if !ok {
 		return
 	}
-	var request cacheRefreshSaveCheckRequest
+	var request api.CacheRefreshSaveCheckRequest
 	if err := decodeJSONSized(r, &request, 8<<10); err != nil || request.Path == "" {
 		api.WriteProblem(w, cacheCheckValidation("select one route from this receipt"))
 		return
@@ -59,7 +46,7 @@ func (s *server) saveCacheRefreshCheck(w http.ResponseWriter, r *http.Request, a
 		s.writeCacheSavedCheckError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, cacheRefreshSaveCheckResult{
+	writeJSON(w, http.StatusOK, api.CacheRefreshSaveCheckResult{
 		Check: check, ConfirmationRequired: check.ExpectedContentVersion != publish.ExpectedReleaseID,
 	})
 }

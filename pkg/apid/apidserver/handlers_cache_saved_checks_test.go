@@ -58,6 +58,21 @@ func TestCacheSavedChecksRunMetadataAndRevalidateDeletedRule(t *testing.T) {
 	}
 	checkPath := base + "/" + saved.ID
 	runPath := checkPath + "/run"
+	readToken, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateAPIKey(t.Context(), (*env.Acct()).ID, hash, "cache reader", []string{api.ScopeAppsRead}); err != nil {
+		t.Fatal(err)
+	}
+	reader := env
+	*reader.Key() = readToken
+	if response := reader.Do(t, http.MethodGet, base, nil, nil); response.Code != http.StatusOK {
+		t.Fatalf("read-only caller could not list saved checks: %d %s", response.Code, response.Body)
+	}
+	if response := reader.Do(t, http.MethodPost, runPath, nil, nil); response.Code != http.StatusForbidden || reads.Load() != 0 {
+		t.Fatalf("read-only caller could run a saved check: %d %s", response.Code, response.Body)
+	}
 	rec = env.Do(t, http.MethodPost, "/v1/apps/other/cache-saved-checks/"+saved.ID+"/run?all_gateways=true", nil, nil)
 	if rec.Code != http.StatusNotFound || reads.Load() != 0 {
 		t.Fatalf("another app could replay the check: %d %s", rec.Code, rec.Body)

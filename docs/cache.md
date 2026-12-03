@@ -76,6 +76,9 @@ It uses cache metadata so the app stays parked. If the saved hostname or rule
 becomes invalid, the result shows **Needs update** with the reason. Remove
 that check and save one using the updated URL or rule.
 
+Running a saved check records a new result and requires permission to
+configure the app. An API key needs `deploy:write` or `admin`.
+
 Choose **Check all serving gateways** to compare the same URL after a deploy
 or purge. The summary counts Fresh, Stale, Missing, and Unavailable results.
 Open **Gateway results** to see each gateway’s check time and cache tier.
@@ -196,9 +199,10 @@ shows background refresh wakes, wakes caused by eligible GET requests, and
 eligible GET volume for the same rule before and after the switch.
 
 The comparison uses two complete 24-hour windows of UTC hours and skips the
-hour of the change. It needs a recorded switch, stable rule settings in both
-windows, and sampled counters for every hour. Each window needs at least 20
-eligible GETs, with volume within 20% of the earlier window.
+hour of the change. It needs a recorded switch, stable rule settings, and the
+same gateway counter series with samples for every hour in both windows. Each
+window needs at least 20 eligible GETs, with volume within 20% of the earlier
+window.
 
 **Collecting data** means the first full day after the switch is still
 in progress. **Traffic changed** shows the two request volumes when the

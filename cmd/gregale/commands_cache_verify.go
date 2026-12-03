@@ -59,7 +59,7 @@ type cacheVerifyGateway struct {
 func cmdCacheVerify(args []string) int {
 	fs := newFlagSet("cache verify", flag.ContinueOnError)
 	app := fs.String("app", "", "app slug (defaults to linked project context)")
-	rule := fs.String("rule", "", "32-character cache rule ID from the receipt")
+	rule := fs.String("rule", "", "cache rule UUID from the receipt")
 	receipt := fs.String("receipt", "", "confirmed cache refresh receipt ID")
 	minFreshFor := fs.Duration("min-fresh-for", 0, "minimum remaining freshness on every gateway")
 	wait := fs.Duration("wait", 0, "time to retry temporary gateway failures (0 for one check)")
@@ -85,8 +85,9 @@ func cmdCacheVerify(args []string) int {
 	if err := mergeLeadingSlug(app, slugArg); err != nil {
 		return printErr("Invalid cache verify options", err)
 	}
-	if !validCacheRefreshRuleID(*rule) {
-		return printErr("Invalid cache verify options", errors.New("--rule must have 32 hexadecimal characters"))
+	ruleID, err := uuid.Parse(*rule)
+	if err != nil || ruleID == uuid.Nil || (len(*rule) != 32 && len(*rule) != 36) {
+		return printErr("Invalid cache verify options", errors.New("--rule must be a cache rule UUID"))
 	}
 	id, err := uuid.Parse(*receipt)
 	if err != nil || id == uuid.Nil {
@@ -116,7 +117,8 @@ func cmdCacheVerify(args []string) int {
 	if err != nil {
 		return printErr("Could not read cache refresh receipt", err)
 	}
-	if saved.ID != report.ReceiptID || (saved.RuleID != "" && saved.RuleID != report.RuleID) {
+	savedRuleID, savedRuleErr := uuid.Parse(saved.RuleID)
+	if saved.ID != report.ReceiptID || (saved.RuleID != "" && (savedRuleErr != nil || savedRuleID != ruleID)) {
 		report.Detail = "The API returned a different cache refresh receipt."
 		return writeCacheVerifyReport(report)
 	}
