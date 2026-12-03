@@ -174,7 +174,7 @@ func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) 
 	if q.RuleID != "" {
 		rule, err := parsePgUUID(q.RuleID)
 		if err != nil {
-			return nil, nil // no event has a rule id that is not a UUID
+			return nil, nil //nolint:nilerr // no event has a rule id that is not a UUID
 		}
 		params.RuleID = rule
 	}
