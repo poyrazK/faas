@@ -1162,6 +1162,14 @@ HTTP 503 Service Unavailable · Compute admission unavailable
 
 HTTP 403 Forbidden · GitHub installation could not be verified
 
+### `function_handler_not_found`
+
+HTTP 422 Unprocessable Entity · Function handler not found
+
+This app is a function, and its source has no handler file
+
+See [Functions and runtimes](functions.md), [Errors](errors.md).
+
 ### `function_init_failed`
 
 HTTP 422 Unprocessable Entity · Function init failed

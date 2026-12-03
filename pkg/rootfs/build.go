@@ -1031,12 +1031,14 @@ func NormalizeFunctionHandlerFrom(staging, sourcePath, handlerPath string) error
 	_, info, err := lstatStaging(staging, sourceClean)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("rootfs: function handler source %q not found", sourcePath)
+			// The customer's source decides this, so it carries a stable
+			// code imaged keeps, not a raw rootfs error under deploy_failed.
+			return api.ErrFunctionHandlerNotFound(sourcePath)
 		}
 		return fmt.Errorf("rootfs: stat function handler source %q: %w", sourcePath, err)
 	}
 	if info.IsDir() {
-		return fmt.Errorf("rootfs: function handler source %q is a directory", sourcePath)
+		return api.ErrFunctionHandlerNotFound(sourcePath)
 	}
 	if sourceClean == targetClean {
 		return normalizeExistingFunctionHandler(staging, targetClean)

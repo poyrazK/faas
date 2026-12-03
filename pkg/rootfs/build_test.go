@@ -810,6 +810,46 @@ func TestNormalizeFunctionHandlerFrom_NodeKeepsSourceAndWritesAdapter(t *testing
 	}
 }
 
+// A Python repository with a Dockerfile created as a Node function has no
+// handler.js (prod 2026-11-30). The build reports the stable
+// function_handler_not_found code imaged keeps, not a raw rootfs error that
+// reached the customer as deploy_failed. A directory at the path is no file.
+func TestNormalizeFunctionHandlerFrom_MissingHandlerIsTypedProblem(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, appDir string)
+	}{
+		{name: "missing", setup: func(t *testing.T, appDir string) {
+			if err := os.WriteFile(filepath.Join(appDir, "app.py"), []byte("print('hi')\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "directory", setup: func(t *testing.T, appDir string) {
+			if err := os.MkdirAll(filepath.Join(appDir, "handler.js"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			staging := t.TempDir()
+			appDir := filepath.Join(staging, "app")
+			if err := os.MkdirAll(appDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, appDir)
+			err := NormalizeFunctionHandlerFrom(staging, "/app/handler.js", "/app/node22.js")
+			p := api.AsProblem(err)
+			if p == nil || p.Code != api.CodeFunctionHandlerNotFound {
+				t.Fatalf("err = %v, want a %s problem", err, api.CodeFunctionHandlerNotFound)
+			}
+			if !strings.Contains(p.Detail, "/app/handler.js") || strings.Contains(p.Detail, "rootfs") {
+				t.Fatalf("detail = %q, want the handler path without internal prefixes", p.Detail)
+			}
+		})
+	}
+}
+
 func TestNormalizeFunctionHandlerFrom_PythonWrapsInPlace(t *testing.T) {
 	staging := t.TempDir()
 	appDir := filepath.Join(staging, "app")

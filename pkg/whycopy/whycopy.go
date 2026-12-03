@@ -222,6 +222,12 @@ var catalog = map[string]Render{
 		Why:   "init runs in every worker before the worker is ready, so the deployment is not snapshotted with setup half done; it threw, and its error is in the detail (an init that never finishes fails as app_startup_timeout instead)",
 		Fix:   "• read the error in the detail (`gregale logs <slug>` has the full startup log)\n• run the function with `gregale dev --local` to reproduce\n• keep init to setup that can finish within the startup deadline, and check every env var and secret it reads is set",
 	},
+	api.CodeFunctionHandlerNotFound: {
+		Title: "Function handler not found",
+		Hint:  "this app is a function, and its source has no handler file",
+		Why:   "a function app runs a handler file its runtime calls for each request (handler.js for Node, handler.py for Python); the build looked for it at the path in the detail and found no file there. A repository that starts its own HTTP server, or has a Dockerfile, is a web app rather than a function",
+		Fix:   "• if the source runs its own server or has a Dockerfile, create the app as a web app: Web app or API in the dashboard, or `gregale deploy` without `--function`\n• otherwise add the handler file at that path, or name yours with `--handler`",
+	},
 	api.CodeExecutionModeConflict: {
 		Title: "Execution mode conflict",
 		Hint:  "your app did not behave like its execution mode",
