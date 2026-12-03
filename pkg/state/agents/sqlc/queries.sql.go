@@ -7156,7 +7156,9 @@ func (q *Queries) SandboxEgressProxyInUse(ctx context.Context, db DBTX, arg Sand
 
 const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one
 SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.generation,
-  coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes
+  coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes, p.account_id::text AS owner_id,
+  coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id),
+    'free')::text AS owner_plan
  FROM sandbox_sessions sb JOIN sandbox_browser_profiles p ON p.id=sb.browser_profile_id
  WHERE sb.id=$1::text::uuid
 `
@@ -7168,9 +7170,13 @@ type SandboxSessionBrowserProfileRow struct {
 	StorageKey string
 	SealedKey  []byte
 	Bytes      int64
+	OwnerID    string
+	OwnerPlan  string
 }
 
 // What agentd boots a session's profile from.
+// Its owner is the session's account or an organization, whose plan bounds
+// its saves (ADR-20261203195815 §1).
 func (q *Queries) SandboxSessionBrowserProfile(ctx context.Context, db DBTX, sessionID string) (SandboxSessionBrowserProfileRow, error) {
 	row := db.QueryRow(ctx, sandboxSessionBrowserProfile, sessionID)
 	var i SandboxSessionBrowserProfileRow
@@ -7181,6 +7187,8 @@ func (q *Queries) SandboxSessionBrowserProfile(ctx context.Context, db DBTX, ses
 		&i.StorageKey,
 		&i.SealedKey,
 		&i.Bytes,
+		&i.OwnerID,
+		&i.OwnerPlan,
 	)
 	return i, err
 }

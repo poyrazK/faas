@@ -1089,6 +1089,12 @@ type SandboxBrowserProfile struct {
 	InUseBy    string    `json:"in_use_by,omitempty"`
 }
 
+// CreateBrowserProfileRequest creates an organization's empty browser
+// profile (ADR-20261203195815 §3).
+type CreateBrowserProfileRequest struct {
+	Name string `json:"name"`
+}
+
 // SandboxBrowserProfileList is an account's browser profiles, by name.
 type SandboxBrowserProfileList struct {
 	Items []SandboxBrowserProfile `json:"items"`
@@ -1226,7 +1232,11 @@ const (
 	CodeBrowserProfileInUse       = "browser_profile_in_use"
 	CodeBrowserProfileNotFound    = "browser_profile_not_found"
 	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
-	CodeBrowserRecordingNotFound  = "browser_recording_not_found"
+	// ADR-20261203195815 §1: an organization's profiles need it to own its
+	// resources, and a create takes a free name.
+	CodeBrowserProfileOwnershipRequired = "browser_profile_ownership_required"
+	CodeBrowserProfileExists            = "browser_profile_exists"
+	CodeBrowserRecordingNotFound        = "browser_recording_not_found"
 	// CodeSandboxEgressProxyNotFound: no proxy of that name.
 	// CodeSandboxEgressProxyExists: a proxy of that name is registered.
 	// CodeSandboxEgressProxyInUse: a session not yet ended uses the proxy.

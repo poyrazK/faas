@@ -53,8 +53,7 @@ time is what RAM-seconds bill.
 - The organization's plan bounds its profiles
   (`SandboxBrowserProfilesMax`), their size (`SandboxBrowserProfileMaxMB`),
   idle deletion (`SandboxBrowserProfileIdleDays`) and the stored-bytes quota a
-  save reserves against (`SandboxSnapshotBytesPerAccount`). Stored bytes are
-  metered to the organization.
+  save reserves against (`SandboxSnapshotBytesPerAccount`).
 
 ### 2. Members use them from their own sessions
 
@@ -87,7 +86,7 @@ time is what RAM-seconds bill.
   `sandbox.browser_profile.created` and `.deleted` carry the organization,
   and admission's `sandbox.created` names the org profile.
 - CLI: `gregale sandbox browser profiles list|create|rm --org <slug>` and
-  `gregale sandbox browser session create --profile <name> --profile-org <slug>`.
+  `gregale sandbox session create --browser --profile <name> --profile-org <slug>`.
   SDKs: `browserProfile: {name, mode, org}` / `browser_profile={"org": ...}`.
 
 ### 4. Customer-set caps per session
@@ -100,9 +99,10 @@ time is what RAM-seconds bill.
   (no race).
 - `gregale_browser` `open` gains `lifetime_s` (at most the plan's
   `SandboxMaxLifetimeSec`) and `max_actions`. Its idle close stays the plan's.
-- The CLI's `sandbox browser session create` gains `--lifetime` and
-  `--max-actions`; the SDKs gain `maxActions` / `max_actions` beside their
-  existing lifetime options.
+- The CLI's `sandbox session create` gains `--browser`, `--record`,
+  `--lifetime` and `--max-actions` (it could not start a browser session
+  before); the SDKs gain `maxActions` / `max_actions` beside their existing
+  lifetime options.
 - A session that reaches its lifetime ends `expired` as today; one that runs
   its actions stays open for reads (results, recording, live view) until its
   idle close, as at the plan's cap. No new outcome or state is added.
@@ -114,6 +114,10 @@ time is what RAM-seconds bill.
 - An organization profile's archives are sealed and stored as personal ones;
   nothing in the guest or vmmd changes. agentd reserves a save against the
   profile's owner, not the session's account.
+- With the foreign keys on namespaces, deleting an account or organization
+  no longer cascades its profile rows away (leaving their archives behind):
+  a trigger asks for them to be deleted, and agentd's sweep removes rows and
+  archives once no session holds them.
 - The cap is one integer per session and a `least()` in one statement.
 
 ## Alternatives considered

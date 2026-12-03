@@ -99,6 +99,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		if l, ok := s.store.(sandboxes.ChannelLister); ok {
 			h.Channels = l
 		}
+		if o, ok := s.store.(sandboxes.OrgProfileOrgs); ok {
+			h.Orgs = o
+		}
 	}
 	if s.sessions != nil {
 		// Ed25519, derived from apid's session key: gateways verify with

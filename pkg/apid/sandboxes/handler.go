@@ -73,6 +73,9 @@ type Handler struct {
 	// Channels reads the account's notification channels, which CAPTCHA
 	// alerts bind to (ADR-20261202083459 §3).
 	Channels ChannelLister
+	// Orgs resolves an organization and the caller's membership for its
+	// browser profiles (ADR-20261203195815 §2); nil refuses them.
+	Orgs OrgProfileOrgs
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
@@ -579,6 +582,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 			"only a running session, or a paused one with a capture, forks; not a task or a closing session")
 	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting):
 		return browserProfileProblem(err)
+	case errors.Is(err, agentstore.ErrBrowserProfileNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeBrowserProfileNotFound, "Browser profile not found",
+			"the organization has no such browser profile; an owner or admin creates it first")
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")

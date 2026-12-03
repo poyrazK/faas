@@ -111,8 +111,6 @@ func (s *Sandboxes) grantProfileSave(ctx context.Context, ss *session, requestID
 }
 
 func (s *Sandboxes) reserveProfileSave(ctx context.Context, ss *session) (agentstore.BrowserProfileSave, *api.Problem) {
-	plan := api.Plan(ss.claim.Plan)
-	idx := plan.PlanIndex()
 	store := s.profileStore()
 	switch {
 	case store == nil || s.scfg.Workspaces == nil:
@@ -120,12 +118,14 @@ func (s *Sandboxes) reserveProfileSave(ctx context.Context, ss *session) (agents
 	case ss.profile == nil || ss.profile.Mode != agentstore.BrowserProfileReadWrite:
 		return agentstore.BrowserProfileSave{}, api.ErrValidation("the session holds no browser profile read_write")
 	}
+	owner, plan := profileSaveOwner(ss.claim, ss.profile)
+	idx := plan.PlanIndex()
 	quota := api.SandboxSnapshotBytesPerAccount[idx]
 	if quota == 0 {
 		return agentstore.BrowserProfileSave{}, api.ErrAgentLimit(plan, "SandboxSnapshotBytesPerAccount", 0, 1)
 	}
 	save, err := store.ReserveBrowserProfileSave(ctx, agentstore.BrowserProfileSaveReservation{SaveID: uuid.NewString(),
-		AccountID: ss.claim.AccountID, ProfileID: ss.profile.ProfileID, SandboxID: ss.claim.ID,
+		AccountID: owner, ProfileID: ss.profile.ProfileID, SandboxID: ss.claim.ID,
 		MaxBytes: int64(api.SandboxBrowserProfileMaxMB[idx]) << 20, QuotaBytes: quota})
 	var limit *agentstore.LimitError
 	switch {
@@ -137,6 +137,16 @@ func (s *Sandboxes) reserveProfileSave(ctx context.Context, ss *session) (agents
 			"Browser profile not saved", "the save could not be reserved; save again")
 	}
 	return save, nil
+}
+
+// profileSaveOwner is whom a profile save counts against: the session's
+// account, or the organization that owns the profile, with its plan
+// (ADR-20261203195815 §1).
+func profileSaveOwner(claim agentstore.SandboxClaim, p *agentstore.SessionBrowserProfile) (string, api.Plan) {
+	if p.OwnerID == "" || p.OwnerID == claim.AccountID {
+		return claim.AccountID, api.Plan(claim.Plan)
+	}
+	return p.OwnerID, api.Plan(p.OwnerPlan)
 }
 
 // recordProfileSave makes a written save the profile's current

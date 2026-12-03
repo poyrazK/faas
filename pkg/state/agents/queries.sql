@@ -1650,8 +1650,12 @@ UPDATE sandbox_browser_profiles SET delete_requested_at=coalesce(delete_requeste
 
 -- name: SandboxSessionBrowserProfile :one
 -- What agentd boots a session's profile from.
+-- Its owner is the session's account or an organization, whose plan bounds
+-- its saves (ADR-20261203195815 §1).
 SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.generation,
-  coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes
+  coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes, p.account_id::text AS owner_id,
+  coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id),
+    'free')::text AS owner_plan
  FROM sandbox_sessions sb JOIN sandbox_browser_profiles p ON p.id=sb.browser_profile_id
  WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
