@@ -15,7 +15,7 @@ import (
 
 // AgentEgressProxy is the proxy's registration API (agentproxy.Client).
 type AgentEgressProxy interface {
-	Register(ctx context.Context, addr netip.Addr, accountID, sandboxID string) error
+	Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string) error
 	Unregister(ctx context.Context, addr netip.Addr) error
 }
 
@@ -28,26 +28,30 @@ type agentEgressRegistration struct {
 	instance  string
 	accountID string
 	sandboxID string
+	upstream  string // the customer proxy URL, with credentials
 }
 
 // registerAgentEgress registers addr for a booting VM. Without a proxy it
 // does nothing.
-func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, instance, accountID, sandboxID string) error {
+func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, instance, accountID, sandboxID, upstream string) error {
 	s := &m.agentEgress
 	if s.cfg == nil || s.cfg.Proxy == nil {
+		if upstream != "" {
+			return ErrEgressProxyUnavailable
+		}
 		return nil
 	}
 	s.regMu.Lock()
 	defer s.regMu.Unlock()
 	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID)
+	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID, upstream)
 	cancel()
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
 	if s.addrs[addr] == instance {
-		s.registered[addr] = agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID}
+		s.registered[addr] = agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream}
 	}
 	m.mu.Unlock()
 	return nil
@@ -124,7 +128,7 @@ func (m *Manager) renewOneAgentEgress(ctx context.Context, addr netip.Addr) {
 		return
 	}
 	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID)
+	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID, reg.upstream)
 	cancel()
 	if err != nil && m.log != nil {
 		m.log.Warn("fcvm: agent egress registration renewal failed", "addr", addr.String(),
