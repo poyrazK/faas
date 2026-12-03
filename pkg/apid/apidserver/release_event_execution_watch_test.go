@@ -20,7 +20,15 @@ func TestReleaseEventExecutionWatchPostgresHTTP(t *testing.T) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
 	store := (*e.Store()).(*state.PgStore)
 	pool, ctx, account := *e.Pool(), t.Context(), *e.Acct()
-	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, Slug: "invoice-execution", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "invoice-execution"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, ProjectID: project.ID, Slug: "invoice-execution", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,10 +77,10 @@ event_execution_watch:
 		}
 		return release
 	}
-	publish := func(id string) {
+	publish := func(id, environmentID string) {
 		t.Helper()
 		rec := e.Do(t, http.MethodPost, "/v1/events:publish", api.PublishEventRequest{
-			ID: id, Source: "billing.us", Type: "invoice.paid", Data: json.RawMessage(`{"amount":150}`),
+			ID: id, Source: "billing.us", Type: "invoice.paid", EnvironmentID: environmentID, Data: json.RawMessage(`{"amount":150}`),
 		}, nil)
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("publish %s = %d %s", id, rec.Code, rec.Body)
@@ -83,7 +91,7 @@ event_execution_watch:
 	if report, err := store.ReadReleaseEventExecutionWatch(ctx, candidate.ID); err != nil || report != nil {
 		t.Fatalf("dark release watch = %+v, %v", report, err)
 	}
-	publish("before-cutover")
+	publish("before-cutover", "")
 	if _, err := store.UpdateDeploymentTraffic(ctx, candidate.ID, 100, stable.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -95,10 +103,33 @@ event_execution_watch:
 	if _, err := store.EventAcknowledgmentPolicy(ctx, account.ID, app.ID, subs[0].ID, &lease); err != nil {
 		t.Fatal(err)
 	}
-	publish("invoice-retry")
-	publish("invoice-ack")
-	publish("invoice-unverified")
+	stagingRelease, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
+		Scope: staging.Slug, Status: state.DeployPending, TrafficPercent: 100, TrafficPercentExplicit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkDeploymentLive(ctx, stagingRelease.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PublishProjectReleaseSet(ctx, account.ID, project.ID, staging.Slug, 1800,
+		[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: stagingRelease.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	stageSub, _, err := store.UpsertEventSubscriptionInScope(ctx, account.ID, app.ID, staging.Slug, "billing.*", "invoice.paid", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish("invoice-staging", staging.ID)
+	publish("invoice-retry", "")
+	publish("invoice-ack", "")
+	publish("invoice-unverified", "")
 	settleReleaseRecoveryReceipts(t, store)
+	var stagingTracked bool
+	if err := pool.QueryRow(ctx, `SELECT release_event_watch_id IS NOT NULL
+FROM event_execution_roots WHERE root_invocation_id = $1::uuid`,
+		state.PublishedEventInvocationID(account.ID, "billing.us", "invoice-staging", stageSub.ID)).Scan(&stagingTracked); err != nil || stagingTracked {
+		t.Fatalf("staging execution ledger root tracked by production watch = %t, %v", stagingTracked, err)
+	}
 	claim := func(id string) state.Invocation {
 		t.Helper()
 		invocation := state.PublishedEventInvocationID(account.ID, "billing.us", id, subs[0].ID)
@@ -169,7 +200,14 @@ event_execution_watch:
 		t.Fatalf("unchanged routing = %+v, %v", r, err)
 	}
 
+	publish("invoice-late-failure", "")
+	settleReleaseRecoveryReceipts(t, store)
+	late := claim("invoice-late-failure")
+	answer(late, candidate.ID)
 	if err := store.RestoreDeploymentTrafficIfCurrent(ctx, app.ID, stable.ID, candidate.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FailInvocation(ctx, late.ID, "finished after the cutover", 0, 1, state.WithInvocationClaim(late)); err != nil {
 		t.Fatal(err)
 	}
 	retry := claim("invoice-retry")
@@ -177,8 +215,8 @@ event_execution_watch:
 	if err := store.CompleteInvocationClaim(ctx, retry.ID, state.InvocationClaim{Attempt: retry.Attempts}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if r := sample(); r.FinishedAt == nil || r.Retried != 1 || r.Succeeded != 1 || r.FailedEvents != 1 {
-		t.Fatalf("after predecessor handled the retry = %+v", r)
+	if r := sample(); r.FinishedAt == nil || r.Retried != 1 || r.Succeeded != 1 || r.FailedEvents != 1 || r.Pending != 1 {
+		t.Fatalf("final sample after late failure and retry = %+v", r)
 	}
 	var uniqueNotice int
 	var containsHook bool

@@ -14,6 +14,10 @@ WHERE r.root_invocation_id = sqlc.arg(invocation_id)::uuid
   AND r.account_id = sqlc.arg(account_id)::uuid AND r.app_id = sqlc.arg(app_id)::uuid
   AND r.release_event_watch_id IS NULL
   AND r.accepted_at >= w.opened_at AND r.accepted_at < w.deadline_at
+  AND EXISTS (
+      SELECT 1 FROM invocations i WHERE i.id = r.root_invocation_id
+        AND i.created_at = r.root_created_at AND i.environment_id IS NULL
+  )
   AND NOT EXISTS (
       SELECT 1 FROM event_fanout_attempt_history h WHERE h.outbox_id = r.outbox_id
         AND h.subscription_id = r.subscription_id::text AND h.action = 'operator_replay'
@@ -71,8 +75,12 @@ WITH roots AS MATERIALIZED (
 SELECT r.outbox_id, r.root_invocation_id, r.accepted_at,
        coalesce(o.source, '')::text AS event_source, coalesce(o.event_id, '')::text AS event_id,
        coalesce(h.attempt, 0)::integer AS attempt,
-       coalesce(h.outcome, '')::text AS outcome,
-       h.answered_by_deployment_id, coalesce(i.state, '')::text AS invocation_state
+       CASE WHEN h.finished_at >= sqlc.arg(window_end)::timestamptz THEN 'running'
+            ELSE coalesce(h.outcome, '') END::text AS outcome,
+       CASE WHEN h.finished_at < sqlc.arg(window_end)::timestamptz THEN h.answered_by_deployment_id
+            END::uuid AS answered_by_deployment_id,
+       CASE WHEN i.created_at >= sqlc.arg(window_end)::timestamptz OR i.received_at >= sqlc.arg(window_end)::timestamptz
+            THEN 'pending' ELSE coalesce(i.state, '') END::text AS invocation_state
 FROM roots r
 LEFT JOIN invocation_attempt_history h ON h.invocation_id = r.root_invocation_id
     AND h.root_created_at = r.root_created_at AND h.root_invocation_id = r.root_invocation_id

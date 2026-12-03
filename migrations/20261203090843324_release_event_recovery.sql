@@ -19,15 +19,29 @@ CREATE TABLE release_event_windows (
 CREATE UNIQUE INDEX release_event_windows_open_idx ON release_event_windows(app_id) WHERE closed_at IS NULL;
 CREATE INDEX release_event_windows_deployment_idx ON release_event_windows(deployment_id, opened_at DESC);
 
--- Seed the subscription owner only. No recovery window is inferred for
--- a cutover that happened before the acceptance fence was installed.
+-- Follow production lane precedence before testing for a full cutover. A
+-- named production canary still takes precedence over a full default release.
+CREATE FUNCTION full_production_event_release(application uuid) RETURNS uuid
+LANGUAGE sql STABLE AS $$
+    SELECT serving.id
+    FROM (
+        SELECT d.id, d.traffic_percent, d.canary_total_steps, d.rollout_state
+        FROM deployments d
+        WHERE d.app_id = application AND d.status = 'live' AND d.deleted_at IS NULL
+          AND d.traffic_percent > 0 AND d.scope IN ('', 'default', 'production')
+        ORDER BY (d.scope = 'production') DESC, d.traffic_percent DESC, d.id LIMIT 1
+    ) serving
+    WHERE serving.traffic_percent = 100
+      AND (serving.canary_total_steps = 0 OR serving.rollout_state = 'complete');
+$$;
+
+-- Seed the current serving release for apps with tracked subscriptions. No
+-- predecessor is inferred for a cutover before the acceptance fence.
 INSERT INTO release_event_windows (app_id, deployment_id, opened_at)
-SELECT DISTINCT ON (d.app_id) d.app_id, d.id, clock_timestamp()
-FROM deployments d JOIN deployment_event_subscription_intents i ON i.deployment_id = d.id
-WHERE i.status = 'activated' AND i.release_config IS NOT NULL AND d.status = 'live'
-  AND d.deleted_at IS NULL AND d.traffic_percent = 100 AND d.scope IN ('', 'default', 'production')
-  AND (d.canary_total_steps = 0 OR d.rollout_state = 'complete')
-ORDER BY d.app_id, (d.scope = 'production') DESC, d.created_at DESC, d.id;
+SELECT tracked.app_id, serving.id, clock_timestamp()
+FROM (SELECT DISTINCT app_id FROM deployment_event_subscription_intents WHERE release_config IS NOT NULL) tracked
+CROSS JOIN LATERAL full_production_event_release(tracked.app_id) serving(id)
+WHERE serving.id IS NOT NULL;
 
 -- Lock before the existing event trigger reads the original subscription
 -- snapshot. Both triggers run in name order at BEFORE INSERT.
@@ -49,5 +63,6 @@ CREATE TRIGGER event_release_acceptance_fence BEFORE INSERT ON events
 SET LOCAL lock_timeout = '5s';
 DROP TRIGGER event_release_acceptance_fence ON events;
 DROP FUNCTION lock_release_event_acceptance();
+DROP FUNCTION full_production_event_release(uuid);
 DROP TABLE release_event_windows;
 -- +goose StatementEnd

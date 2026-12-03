@@ -349,6 +349,7 @@ JOIN release_event_windows restored ON restored.app_id = failed.app_id
     AND restored.deployment_id = failed.replacement_deployment_id AND restored.closed_at IS NULL
     AND restored.opened_at = failed.closed_at
 JOIN deployment_event_subscription_intents restored_intent ON restored_intent.deployment_id = restored.deployment_id
+    AND restored_intent.status = 'activated' AND restored_intent.release_config IS NOT NULL
 JOIN apps a ON a.id = failed.app_id
 WHERE failed.deployment_id = $1::uuid AND failed.app_id = $2::uuid
   AND a.account_id = $3::uuid AND a.status <> 'deleted'

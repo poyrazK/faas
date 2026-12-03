@@ -135,6 +135,9 @@ func observeReleaseEventLoss(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, wa
 	report.ObservedAt = &now
 	if watch.Baseline == nil {
 		report.Status, report.Reason, report.Incomplete = api.ReleaseEventLossWatchInconclusive, "no_predecessor", true
+		if report.PredecessorID != "" {
+			report.Reason = "incomplete_evidence"
+		}
 		report.FinishedAt = &now
 		return nil
 	}

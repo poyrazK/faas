@@ -18,7 +18,7 @@ import (
 )
 
 func TestReleaseEventExecutionAutomaticRollbackPostgres(t *testing.T) {
-	for _, scenario := range []string{"verified", "newer release", "evidence lost during readiness", "both watches"} {
+	for _, scenario := range []string{"verified", "undeclared predecessor", "newer release", "evidence lost during readiness", "both watches"} {
 		t.Run(scenario, func(t *testing.T) {
 			e := apidserver.SetupPGHandler(t, api.PlanPro)
 			server := *e.S()
@@ -29,7 +29,7 @@ func TestReleaseEventExecutionAutomaticRollbackPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			create := func(traffic, threshold int, watched bool) state.Deployment {
+			create := func(traffic, threshold int, watched, declared bool) state.Deployment {
 				t.Helper()
 				intent := &state.DeploymentEventSubscriptionConfig{
 
@@ -41,9 +41,12 @@ func TestReleaseEventExecutionAutomaticRollbackPostgres(t *testing.T) {
 					intent.EventExecutionWatch = &api.ReleaseEventExecutionWatchPolicy{
 						MinEvents: 2, MaxFailedEvents: 10, OnBreach: api.ReleaseEventLossOnBreachRollback, MaxTerminalFailedEvents: &budget,
 					}
-					if scenario == "both watches" {
+					if scenario == "both watches" || scenario == "undeclared predecessor" {
 						intent.EventLossWatch = &api.ReleaseEventLossWatchPolicy{MinEvents: 2, OnBreach: api.ReleaseEventLossOnBreachRollback}
 					}
+				}
+				if !declared {
+					intent = nil
 				}
 				d, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, intent), state.Deployment{
 					AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending,
@@ -60,12 +63,19 @@ func TestReleaseEventExecutionAutomaticRollbackPostgres(t *testing.T) {
 				}
 				return d
 			}
-			stable := create(100, 100, false)
+			stable := create(100, 100, false, true)
+			if scenario == "undeclared predecessor" {
+				previous := stable
+				stable = create(0, 100, false, false)
+				if _, err := store.UpdateDeploymentTraffic(ctx, stable.ID, 100, previous.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			threshold := 100
 			if scenario == "both watches" {
 				threshold = 200
 			}
-			candidate := create(0, threshold, true)
+			candidate := create(0, threshold, true, true)
 			if _, err := store.UpdateDeploymentTraffic(ctx, candidate.ID, 100, stable.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +190,7 @@ func TestReleaseEventExecutionAutomaticRollbackPostgres(t *testing.T) {
 				t.Fatalf("pending rollback = %+v", r)
 			}
 			if scenario == "newer release" {
-				newer := create(0, 100, false)
+				newer := create(0, 100, false, true)
 				if _, err := store.UpdateDeploymentTraffic(ctx, newer.ID, 100, candidate.ID); err != nil {
 					t.Fatal(err)
 				}
@@ -191,6 +201,17 @@ func TestReleaseEventExecutionAutomaticRollbackPostgres(t *testing.T) {
 				assertTraffic(newer.ID, 100)
 				assertTraffic(stable.ID, 0)
 				return
+			}
+			if scenario == "undeclared predecessor" {
+				routing, err := store.DueReleaseEventLossWatches(ctx, 10)
+				if err != nil || len(routing) != 1 {
+					t.Fatalf("routing watches = %v, %v", routing, err)
+				}
+				r, err := store.SampleReleaseEventLossWatch(ctx, routing[0])
+				if err != nil || r == nil || r.PredecessorID != stable.ID || r.Reason != "incomplete_evidence" ||
+					r.Status != api.ReleaseEventLossWatchInconclusive || r.AlertedAt != nil {
+					t.Fatalf("routing watch without stored predecessor rules = %+v, %v", r, err)
+				}
 			}
 			if scenario == "both watches" {
 				routing, err := store.DueReleaseEventLossWatches(ctx, 10)

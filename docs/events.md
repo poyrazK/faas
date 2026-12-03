@@ -992,11 +992,11 @@ route. Handler outcomes are tracked by
 
 Use `gregale release status DEPLOYMENT_ID` or
 `gregale release timeline DEPLOYMENT_ID` to see the sample and receipt links.
-A quiet window, a missing predecessor, or incomplete evidence is inconclusive
-when the watch cannot confirm a budget breach. Gregale checks a bounded batch
-on each sweep. If receipts remain unchecked at the end, the evidence is
-incomplete. A watch ending early is also inconclusive unless it confirmed a
-breach.
+A quiet window, a predecessor without stored subscription rules, or incomplete
+evidence is inconclusive when the watch cannot confirm a budget breach. Gregale
+checks a bounded batch on each sweep. If receipts remain unchecked at the end,
+the evidence is incomplete. A watch ending early is also inconclusive unless it
+confirmed a breach.
 
 Subscribe an [app webhook](adr/076-webhook-delivery.md) to `deployment.event_loss_detected`
 for the first confirmed breach of each watch. The default action is `alert`.
@@ -1031,7 +1031,8 @@ original application event deliveries for receipts accepted during the watch.
 It records the deployment that answered each attempt from the verified guest
 response. It counts an asynchronous delivery as succeeded after its
 acknowledgment completes. A retry on a different deployment keeps the earlier
-attempt's attribution. Operator replays and backfills are excluded.
+attempt's attribution. The sample excludes named environment deliveries, operator
+replays, and backfills.
 
 `min_events` counts distinct receipts with a confirmed result on the watched
 deployment. A receipt with a confirmed failed, retried, or dead-lettered attempt
@@ -1045,8 +1046,8 @@ links. Subscribe an app webhook to `deployment.event_execution_failed` to get
 one alert when the confirmed sample reaches the minimum and exceeds the failure
 budget. The watch samples up to 1,000 admitted deliveries and 5,000 attempt
 rows and marks truncated samples. A quiet, incomplete, or early-ended watch
-without a confirmed breach ends as inconclusive. A pending acknowledgment
-at the final sample remains pending in the watch.
+without a confirmed breach ends as inconclusive. An attempt that finishes at or
+after the watch closes remains pending in the final sample.
 
 To opt in to checked automatic rollback, set `on_breach: rollback` and an
 explicit `max_terminal_failed_events` under `event_execution_watch`.
