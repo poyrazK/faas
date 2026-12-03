@@ -134,15 +134,15 @@ while [[ $# -gt 0 ]]; do
   case "$1" in --domain) domain=$2; shift 2 ;; --dir) dir=$2; shift 2 ;; *) exit 9 ;; esac
 done
 mkdir -p "$dir"
-printf 'AGE-SECRET-KEY-1ROTATED%s' "$(printf '%s' "$domain" | tr -d - | tr '[:lower:]' '[:upper:]')" > "$dir/$domain.age"
-printf 'age1rotated%s' "$(printf '%s' "$domain" | tr -d -)" > "$dir/$domain.age.pub"
+printf 'AGE-SECRET-KEY-PQ-1ROTATED%s' "$(printf '%s' "$domain" | tr -d - | tr '[:lower:]' '[:upper:]')" > "$dir/$domain.age"
+printf 'age1pq1rotated%s' "$(printf '%s' "$domain" | tr -d -)" > "$dir/$domain.age.pub"
 G
 chmod 0755 "$work/gregalectl"
 rot=("${base[@]}" KEY_ESCROW_GREGALECTL="$work/gregalectl")
 out=$("${rot[@]}" bash "$escrow" rotate edge_tls) || fail "rotate failed: $out"
-[[ "$(tail -n1 <<<"$out")" == age1rotatededgetls ]] || fail "rotate did not print the new recipient: $out"
+[[ "$(tail -n1 <<<"$out")" == age1pq1rotatededgetls ]] || fail "rotate did not print the new recipient: $out"
 ! grep -q 'AGE-SECRET-KEY' <<<"$out" || fail "rotate printed an identity"
-[[ "$(<"$dir/edge_tls.age")" == AGE-SECRET-KEY-1ROTATEDEDGETLS ]] || fail "rotate did not install the new identity"
+[[ "$(<"$dir/edge_tls.age")" == AGE-SECRET-KEY-PQ-1ROTATEDEDGETLS ]] || fail "rotate did not install the new identity"
 [[ "$(<"$dir/edge_tls.age.previous")" == "$(key edgetls)" ]] || fail "rotate did not keep the old identity as previous"
 if "${rot[@]}" bash "$escrow" rotate edge_tls >/dev/null 2>&1; then
   fail "a second rotate ran while the previous identity was still kept"
