@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	canarycatalog "github.com/onebox-faas/faas/pkg/api/canary"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -144,7 +145,7 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, gateProblem)
 		return
 	}
-	if problem := eventLossPromotionProblem(err, eventLoss); problem != nil {
+	if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -182,8 +183,8 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	response := api.CanaryAdvanceResponse{
 		Deployment: s.deploymentResponse(r.Context(), updated, app), AuditID: int64ToAuditIDString(auditID), RouteGate: &gateDecision, RouteHealth: &healthDecision, ProfileGate: &profileDecision,
 	}
-	response.Deployment.EventLossPromotion = eventLossPromotionReceipt(eventLoss)
-	s.recordEventLossPromotion(r.Context(), acct, app, eventLoss)
+	response.Deployment.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
+	releaseevents.RecordLossPromotion(r.Context(), s.audit, acct, app, eventLoss)
 	if cacheCutover.CutoverAt != nil {
 		response.Deployment.CanaryCachePreparation = &cacheCutover
 	}

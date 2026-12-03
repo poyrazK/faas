@@ -1,4 +1,4 @@
-package apidserver
+package releaseevents
 
 import (
 	"errors"
@@ -13,48 +13,48 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-const releaseRoutingRetryRoute = "POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry"
+const routingRetryRoute = "POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry"
 
-type releaseRoutingRecoveryScope struct {
+type routingRecoveryScope struct {
 	store      state.ReleaseEventRoutingRecoveryStore
 	deployment state.Deployment
 	incident   string
 	subscriber state.App
 }
 
-func (s *server) loadReleaseEventRoutingRecovery(w http.ResponseWriter, r *http.Request, acct state.Account) (releaseRoutingRecoveryScope, bool) {
-	var scope releaseRoutingRecoveryScope
-	store, d, ok := releaseEventRecoveryStore[state.ReleaseEventRoutingRecoveryStore](s, w, r, acct)
+func (h Handler) loadRoutingRecovery(w http.ResponseWriter, r *http.Request, acct state.Account) (routingRecoveryScope, bool) {
+	var scope routingRecoveryScope
+	store, d, ok := recoveryStore[state.ReleaseEventRoutingRecoveryStore](h, w, r, acct)
 	if !ok {
 		return scope, false
 	}
 	incident, err := uuid.Parse(r.PathValue("incident_id"))
 	if err != nil {
-		s.notFound(w, "no such routing incident")
+		httpkit.NotFound(w, "no such routing incident")
 		return scope, false
 	}
 	targetID, err := store.ReleaseEventRoutingRecoverySubscriber(r.Context(), acct.ID, d.AppID, d.ID, incident.String())
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return scope, false
 	}
-	target, err := s.store.AppByID(r.Context(), targetID)
+	target, err := h.Store.AppByID(r.Context(), targetID)
 	if err != nil || target.AccountID != acct.ID {
 		if err == nil {
 			err = state.ErrNotFound
 		}
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return scope, false
 	}
-	if problem := s.authorizeNamedApp(r, acct, target); problem != nil {
+	if problem := h.AuthorizeApp(r, acct, target); problem != nil {
 		api.WriteProblem(w, problem)
 		return scope, false
 	}
-	return releaseRoutingRecoveryScope{store: store, deployment: d, incident: incident.String(), subscriber: target}, true
+	return routingRecoveryScope{store: store, deployment: d, incident: incident.String(), subscriber: target}, true
 }
 
-func (s *server) handleReleaseEventRoutingRecovery(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) RoutingRecovery(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -62,7 +62,7 @@ func (s *server) handleReleaseEventRoutingRecovery(w http.ResponseWriter, r *htt
 	if r.Method == http.MethodGet {
 		preview, err := scope.store.PreviewReleaseEventRoutingRecovery(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, r.URL.Query().Get("after"))
 		if err != nil {
-			s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+			h.writeRoutingRecoveryProblem(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, preview)
@@ -75,15 +75,15 @@ func (s *server) handleReleaseEventRoutingRecovery(w http.ResponseWriter, r *htt
 	}
 	job, err := scope.store.ApplyReleaseEventRoutingRecovery(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, req.Selection)
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return
 	}
 	w.Header().Set("Location", "/v1/event-replays/"+job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-func (s *server) recheckReleaseEventRoutingReceipt(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) RecheckRoutingReceipt(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -99,18 +99,18 @@ func (s *server) recheckReleaseEventRoutingReceipt(w http.ResponseWriter, r *htt
 	})
 	switch {
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such receipt in this routing incident")
+		httpkit.NotFound(w, "no such receipt in this routing incident")
 	case errors.Is(err, state.ErrRoutingIncidentReceiptReplaced):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "event_acceptance_replaced", "Event acceptance replaced", err.Error()))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		writeJSON(w, http.StatusOK, result)
 	}
 }
 
-func (s *server) getReleaseEventRoutingRecoveryStatus(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) RoutingRecoveryStatus(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -135,12 +135,12 @@ func (s *server) getReleaseEventRoutingRecoveryStatus(w http.ResponseWriter, r *
 	d := scope.deployment
 	out, err := scope.store.ReadReleaseEventRoutingRecoveryStatus(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, options)
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return
 	}
 	for _, item := range out.Items {
 		if item.Retry != nil {
-			if !s.canRetryReleaseRoutingRecovery(r, acct, scope) {
+			if !h.canRetryRoutingRecovery(r, acct, scope) {
 				for i := range out.Items {
 					out.Items[i].Retry = nil
 				}
@@ -151,11 +151,11 @@ func (s *server) getReleaseEventRoutingRecoveryStatus(w http.ResponseWriter, r *
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) canRetryReleaseRoutingRecovery(r *http.Request, acct state.Account, scope releaseRoutingRecoveryScope) bool {
+func (h Handler) canRetryRoutingRecovery(r *http.Request, acct state.Account, scope routingRecoveryScope) bool {
 	if !middleware.HasScope(r, api.ScopesDeployWriteSurface...) {
 		return false
 	}
-	publisher, err := s.store.AppByID(r.Context(), scope.deployment.AppID)
+	publisher, err := h.Store.AppByID(r.Context(), scope.deployment.AppID)
 	if err != nil {
 		return false
 	}
@@ -164,15 +164,15 @@ func (s *server) canRetryReleaseRoutingRecovery(r *http.Request, acct state.Acco
 		probe := r.Clone(r.Context())
 		probe.Method = http.MethodPost
 		probe.URL.Path = "/v1/deployments/" + scope.deployment.ID + "/event-routing-incidents/" + scope.incident + "/recovery/retry"
-		if _, problem := appaccess.AuthorizeRoute(probe, s.store, nil, actor, app, releaseRoutingRetryRoute); problem != nil {
+		if _, problem := appaccess.AuthorizeRoute(probe, h.Store, nil, actor, app, routingRetryRoute); problem != nil {
 			return false
 		}
 	}
 	return true
 }
 
-func (s *server) retryReleaseEventRoutingRecoveryItem(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) RetryRoutingRecoveryItem(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -201,17 +201,17 @@ func (s *server) retryReleaseEventRoutingRecoveryItem(w http.ResponseWriter, r *
 	case errors.Is(err, state.ErrEventDeliveryExpired):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseEventRecoveryUnavailable, "Delivery expired", "The delivery deadline for this receipt has passed."))
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such approved recovery item in this routing incident")
+		httpkit.NotFound(w, "no such approved recovery item in this routing incident")
 	case errors.Is(err, state.ErrOrgAccessRevoked):
 		api.WriteProblem(w, api.ErrOrgRoleForbidden("retry this routing recovery item"))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		kind := "deployment.event_routing_recovery.item_retried"
 		if out.WaitingForCapacity {
 			kind = "deployment.event_routing_recovery.retry_waiting"
 		}
-		s.audit.Emit(r.Context(), kind, &acct.ID, map[string]any{
+		h.Audit.Emit(r.Context(), kind, &acct.ID, map[string]any{
 			"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident, "backfill_job_id": out.Job.ID,
 			"acceptance_id": request.AcceptanceID, "routing_generation": request.ExpectedGeneration,
 		})
@@ -234,10 +234,10 @@ func routingRecoveryRetryAuthorization(r *http.Request, acct state.Account, orgI
 	return state.RoutingRecoveryRetryAuthorization{AppOrgID: orgID, Actor: fence}
 }
 
-func (s *server) writeReleaseEventRoutingRecoveryProblem(w http.ResponseWriter, r *http.Request, err error) {
+func (h Handler) writeRoutingRecoveryProblem(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, state.ErrNotFound) {
-		s.notFound(w, "no such routing incident")
+		httpkit.NotFound(w, "no such routing incident")
 		return
 	}
-	s.writeReleaseEventRecoveryProblem(w, r, err)
+	h.writeRecoveryProblem(w, r, err)
 }

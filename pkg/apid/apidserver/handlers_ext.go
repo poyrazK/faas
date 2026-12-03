@@ -33,6 +33,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/orgbilling"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/apid/trafficguard"
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -2503,7 +2504,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact named environment at 100% traffic and a serving guard"))
 		return
 	}
-	guardCtx, eventLoss, problem := s.prepareEventLossPromotion(guardCtx, acct.ID, d, req.TrafficPercent, req.EventLossPolicy)
+	guardCtx, eventLoss, problem := releaseevents.PrepareLossPromotion(guardCtx, s.store, acct.ID, d, req.TrafficPercent, req.EventLossPolicy)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -2530,8 +2531,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		}
 		return writeErr
 	})
-	s.recordEventLossPromotion(guardCtx, acct, app, eventLoss)
-	if problem := eventLossPromotionProblem(err, eventLoss); problem != nil {
+	releaseevents.RecordLossPromotion(guardCtx, s.audit, acct, app, eventLoss)
+	if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -2616,7 +2617,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	resp := s.deploymentResponse(guardCtx, updated, app)
-	resp.EventLossPromotion = eventLossPromotionReceipt(eventLoss)
+	resp.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
 	writeJSON(w, http.StatusOK, resp)
 }
 

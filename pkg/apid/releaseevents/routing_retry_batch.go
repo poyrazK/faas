@@ -1,4 +1,4 @@
-package apidserver
+package releaseevents
 
 import (
 	"errors"
@@ -10,8 +10,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) createReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) CreateRetryBatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -31,10 +31,10 @@ func (s *server) createReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *h
 	case errors.Is(err, state.ErrOrgAccessRevoked):
 		api.WriteProblem(w, api.ErrOrgRoleForbidden("retry these routing recovery items"))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		if created {
-			s.audit.Emit(r.Context(), "deployment.event_routing_recovery.retry_batch_created", &acct.ID, map[string]any{
+			h.Audit.Emit(r.Context(), "deployment.event_routing_recovery.retry_batch_created", &acct.ID, map[string]any{
 				"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident,
 				"batch_id": out.Batch.BatchID, "item_count": out.Batch.ItemCount,
 			})
@@ -45,22 +45,22 @@ func (s *server) createReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *h
 	}
 }
 
-func (s *server) listReleaseEventRoutingRetryBatches(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) ListRetryBatches(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
 	d := scope.deployment
 	out, err := scope.store.ListReleaseEventRoutingRetryBatches(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, r.URL.Query().Get("after"))
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) cancelReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) CancelRetryBatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -69,15 +69,15 @@ func (s *server) cancelReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *h
 		routingRecoveryRetryAuthorization(r, acct, scope.subscriber.OrgID))
 	switch {
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such retry batch in this routing incident")
+		httpkit.NotFound(w, "no such retry batch in this routing incident")
 	case errors.Is(err, state.ErrOrgAccessRevoked):
 		api.WriteProblem(w, api.ErrOrgRoleForbidden("cancel these routing recovery retries"))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		if changed {
 			cancellation := out.Batch.Cancellation
-			s.audit.Emit(r.Context(), "deployment.event_routing_recovery.retry_batch_cancelled", &acct.ID, map[string]any{
+			h.Audit.Emit(r.Context(), "deployment.event_routing_recovery.retry_batch_cancelled", &acct.ID, map[string]any{
 				"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident, "batch_id": out.Batch.BatchID,
 				"actor_account_id": cancellation.ActorAccountID, "cancelled_count": cancellation.CancelledCount, "queued_count": out.Batch.QueuedCount,
 			})
@@ -86,22 +86,22 @@ func (s *server) cancelReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *h
 	}
 }
 
-func (s *server) getReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) RetryBatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
 	d := scope.deployment
 	out, err := scope.store.ReadReleaseEventRoutingRetryBatch(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, r.PathValue("batch_id"))
 	if errors.Is(err, state.ErrNotFound) {
-		s.notFound(w, "no such retry batch in this routing incident")
+		httpkit.NotFound(w, "no such retry batch in this routing incident")
 		return
 	}
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return
 	}
-	if s.canRetryReleaseRoutingRecovery(r, acct, scope) {
+	if h.canRetryRoutingRecovery(r, acct, scope) {
 		out.CanCancel = out.Batch.PendingCount+out.Batch.WaitingCount > 0
 		if out.LatestHandlerRetry != nil {
 			out.LatestHandlerRetry.CanCancel = out.LatestHandlerRetry.HasRemaining()
@@ -116,8 +116,8 @@ func (s *server) getReleaseEventRoutingRetryBatch(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) retryReleaseEventRoutingBatchHandler(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) RetryBatchHandler(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -138,12 +138,12 @@ func (s *server) retryReleaseEventRoutingBatchHandler(w http.ResponseWriter, r *
 	case errors.Is(err, state.ErrConflict), errors.Is(err, state.ErrPlainReplayNotAllowed):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "retry_batch_handler_unavailable", "Handler retry unavailable", "The receipt, subscriber invocation, or its replay has changed or expired. Refresh the retry batch to review the current result."))
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such retry batch in this routing incident")
+		httpkit.NotFound(w, "no such retry batch in this routing incident")
 	case err != nil:
-		api.WriteProblem(w, plainReplayProblem(err, request.ExpectedInvocationID))
+		api.WriteProblem(w, h.ReplayProblem(err, request.ExpectedInvocationID))
 	default:
 		if linked {
-			s.audit.Emit(r.Context(), "deployment.event_routing_recovery.retry_batch_handler_replayed", &acct.ID, map[string]any{
+			h.Audit.Emit(r.Context(), "deployment.event_routing_recovery.retry_batch_handler_replayed", &acct.ID, map[string]any{
 				"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident,
 				"batch_id": out.Batch.BatchID, "position": request.Position, "invocation_id": request.ExpectedInvocationID,
 			})
@@ -154,8 +154,8 @@ func (s *server) retryReleaseEventRoutingBatchHandler(w http.ResponseWriter, r *
 	}
 }
 
-func (s *server) createReleaseEventRoutingHandlerRetrySelection(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) CreateHandlerRetrySelection(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -176,12 +176,12 @@ func (s *server) createReleaseEventRoutingHandlerRetrySelection(w http.ResponseW
 	case errors.Is(err, state.ErrOrgAccessRevoked):
 		api.WriteProblem(w, api.ErrOrgRoleForbidden("retry these subscriber handlers"))
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such retry batch in this routing incident")
+		httpkit.NotFound(w, "no such retry batch in this routing incident")
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		if created {
-			s.audit.Emit(r.Context(), "deployment.event_routing_recovery.handler_retry_selection_created", &acct.ID, map[string]any{
+			h.Audit.Emit(r.Context(), "deployment.event_routing_recovery.handler_retry_selection_created", &acct.ID, map[string]any{
 				"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident,
 				"batch_id": batchID, "selection_id": out.SelectionID, "item_count": len(out.Items),
 			})
@@ -192,8 +192,8 @@ func (s *server) createReleaseEventRoutingHandlerRetrySelection(w http.ResponseW
 	}
 }
 
-func (s *server) listReleaseEventRoutingHandlerRetrySelections(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) ListHandlerRetrySelections(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -202,18 +202,18 @@ func (s *server) listReleaseEventRoutingHandlerRetrySelections(w http.ResponseWr
 		r.PathValue("batch_id"), r.URL.Query().Get("after"))
 	switch {
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such retry batch in this routing incident")
+		httpkit.NotFound(w, "no such retry batch in this routing incident")
 	case errors.Is(err, state.ErrReleaseEventRecoveryQuery):
 		api.WriteProblem(w, api.ErrValidation("Use the next_cursor from this retry batch's handler retry history."))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		writeJSON(w, http.StatusOK, out)
 	}
 }
 
-func (s *server) listReleaseEventRoutingIncidentHandlerRetrySelections(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) ListIncidentHandlerRetrySelections(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -225,14 +225,14 @@ func (s *server) listReleaseEventRoutingIncidentHandlerRetrySelections(w http.Re
 		return
 	}
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) getReleaseEventRoutingHandlerRetrySelection(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) HandlerRetrySelection(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -240,19 +240,19 @@ func (s *server) getReleaseEventRoutingHandlerRetrySelection(w http.ResponseWrit
 	out, err := scope.store.ReadReleaseEventRoutingHandlerRetrySelection(r.Context(), acct.ID, d.AppID, d.ID, scope.incident,
 		r.PathValue("batch_id"), r.PathValue("selection_id"))
 	if errors.Is(err, state.ErrNotFound) {
-		s.notFound(w, "no such handler retry selection in this retry batch")
+		httpkit.NotFound(w, "no such handler retry selection in this retry batch")
 		return
 	}
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return
 	}
-	out.CanCancel = out.HasRemaining() && s.canRetryReleaseRoutingRecovery(r, acct, scope)
+	out.CanCancel = out.HasRemaining() && h.canRetryRoutingRecovery(r, acct, scope)
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) previewReleaseEventRoutingHandlerFollowup(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) PreviewHandlerFollowup(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -260,17 +260,17 @@ func (s *server) previewReleaseEventRoutingHandlerFollowup(w http.ResponseWriter
 	out, err := scope.store.PreviewReleaseEventRoutingHandlerFollowup(r.Context(), acct.ID, d.AppID, d.ID, scope.incident,
 		r.PathValue("batch_id"), r.PathValue("selection_id"))
 	if err != nil {
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 		return
 	}
 	out.CanConfirm = slices.ContainsFunc(out.Items, func(item api.ReleaseEventRoutingHandlerFollowupPreviewItem) bool {
 		return item.Eligible
-	}) && s.canRetryReleaseRoutingRecovery(r, acct, scope)
+	}) && h.canRetryRoutingRecovery(r, acct, scope)
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) createReleaseEventRoutingHandlerFollowup(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) CreateHandlerFollowup(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -293,10 +293,10 @@ func (s *server) createReleaseEventRoutingHandlerFollowup(w http.ResponseWriter,
 	case errors.Is(err, state.ErrOrgAccessRevoked):
 		api.WriteProblem(w, api.ErrOrgRoleForbidden("retry these subscriber replays"))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		if created {
-			s.audit.Emit(r.Context(), "deployment.event_routing_recovery.handler_retry_followup_created", &acct.ID, map[string]any{
+			h.Audit.Emit(r.Context(), "deployment.event_routing_recovery.handler_retry_followup_created", &acct.ID, map[string]any{
 				"deployment_id": d.ID, "routing_incident_id": scope.incident, "batch_id": batchID,
 				"selection_id": out.SelectionID, "parent_selection_id": out.ParentSelectionID,
 				"target_deployment_id": out.TargetDeploymentID, "item_count": len(out.Items),
@@ -308,8 +308,8 @@ func (s *server) createReleaseEventRoutingHandlerFollowup(w http.ResponseWriter,
 	}
 }
 
-func (s *server) cancelReleaseEventRoutingHandlerRetrySelection(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) CancelHandlerRetrySelection(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
@@ -318,14 +318,14 @@ func (s *server) cancelReleaseEventRoutingHandlerRetrySelection(w http.ResponseW
 		batchID, r.PathValue("selection_id"), routingRecoveryRetryAuthorization(r, acct, scope.subscriber.OrgID))
 	switch {
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such handler retry selection in this retry batch")
+		httpkit.NotFound(w, "no such handler retry selection in this retry batch")
 	case errors.Is(err, state.ErrOrgAccessRevoked):
 		api.WriteProblem(w, api.ErrOrgRoleForbidden("cancel these subscriber handler retries"))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		if changed {
-			s.audit.Emit(r.Context(), "deployment.event_routing_recovery.handler_retry_selection_cancelled", &acct.ID, map[string]any{
+			h.Audit.Emit(r.Context(), "deployment.event_routing_recovery.handler_retry_selection_cancelled", &acct.ID, map[string]any{
 				"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident,
 				"batch_id": batchID, "selection_id": out.SelectionID, "cancelled_count": out.Cancellation.CancelledCount,
 				"actor_account_id": out.Cancellation.ActorAccountID,

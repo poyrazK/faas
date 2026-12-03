@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/bindingcheck"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -88,21 +89,21 @@ func (s *server) promoteDeploymentWithBindingPolicy(w http.ResponseWriter, r *ht
 		return
 	}
 	req.RequireApplicationAck = req.RequireApplicationAck || requireAck
-	ctx, eventLoss, problem := s.prepareEventLossPromotion(ctx, acct.ID, deployment, 100, req.EventLossPolicy)
+	ctx, eventLoss, problem := releaseevents.PrepareLossPromotion(ctx, s.store, acct.ID, deployment, 100, req.EventLossPolicy)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
 	r = r.WithContext(ctx)
 	result, report, problem := s.executeBindingPromotion(r, acct, app, deployment, req, age, request.CachePlanVersion, request.CacheAttemptID, eventLoss)
-	s.recordEventLossPromotion(ctx, acct, app, eventLoss)
+	releaseevents.RecordLossPromotion(ctx, s.audit, acct, app, eventLoss)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
 	s.emitBindingPromotion(r, acct, app, result, report)
 	resp := s.deploymentResponse(ctx, result.Deployment, app)
-	resp.EventLossPromotion = eventLossPromotionReceipt(eventLoss)
+	resp.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
 	writeJSON(w, http.StatusOK, api.BindingPromotionResponse{
 		Deployment: resp, FromPercent: result.FromPercent,
 		ToPercent: 100, AlreadyPromoted: result.FromPercent == 100, BindingsCheck: &report,
@@ -317,7 +318,7 @@ func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, ap
 		return err
 	})
 	if err != nil {
-		if problem := eventLossPromotionProblem(err, eventLoss); problem != nil {
+		if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
 			return result, observation.report, problem
 		}
 		return result, observation.report, bindingPromotionWriteProblem(err, observation.report, observation.expiration)

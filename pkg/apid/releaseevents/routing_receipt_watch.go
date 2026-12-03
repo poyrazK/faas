@@ -1,4 +1,4 @@
-package apidserver
+package releaseevents
 
 import (
 	"errors"
@@ -11,17 +11,17 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) reviewReleaseEventRoutingReceiptWatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) ReviewReceiptWatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
 	watchID, err := uuid.Parse(r.PathValue("watch_id"))
 	if err != nil {
-		s.notFound(w, "no such eligible receipt watch")
+		httpkit.NotFound(w, "no such eligible receipt watch")
 		return
 	}
-	store, ok := s.store.(state.ReleaseEventRoutingReceiptWatchStore)
+	store, ok := h.Store.(state.ReleaseEventRoutingReceiptWatchStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("release routing receipt watches are unavailable"))
 		return
@@ -30,36 +30,36 @@ func (s *server) reviewReleaseEventRoutingReceiptWatch(w http.ResponseWriter, r 
 	out, err := store.ReviewReleaseEventRoutingReceiptWatch(r.Context(), acct.ID, d.AppID, d.ID, scope.incident, watchID.String())
 	switch {
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "the receipt watch or its original receipt is unavailable in this routing incident")
+		httpkit.NotFound(w, "the receipt watch or its original receipt is unavailable in this routing incident")
 	case errors.Is(err, state.ErrRoutingReceiptReviewExpired):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseEventRecoveryUnavailable, "Receipt expired", err.Error()))
 	case errors.Is(err, state.ErrRoutingIncidentReceiptReplaced):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "event_acceptance_replaced", "Event acceptance replaced", err.Error()))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		if progress := out.ApprovedRecovery; progress != nil && progress.InvocationURL != "" {
-			s.limitRoutingReceiptInvocationLink(r, acct, scope.subscriber, progress)
+			h.limitRoutingReceiptInvocationLink(r, acct, scope.subscriber, progress)
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
 }
 
-func (s *server) limitRoutingReceiptInvocationLink(r *http.Request, acct state.Account, subscriber state.App, progress *api.ReleaseEventRoutingReceiptRecovery) {
+func (h Handler) limitRoutingReceiptInvocationLink(r *http.Request, acct state.Account, subscriber state.App, progress *api.ReleaseEventRoutingReceiptRecovery) {
 	probe := r.Clone(r.Context())
 	probe.URL.Path = progress.InvocationURL
-	_, problem := appaccess.AuthorizeRoute(probe, s.store, loadOrgAuditFrom(s.audit), actorAccount(r, acct), subscriber, "GET /v1/invocations/{id}")
+	_, problem := appaccess.AuthorizeRoute(probe, h.Store, h.AccessAudit, actorAccount(r, acct), subscriber, "GET /v1/invocations/{id}")
 	if problem != nil {
 		progress.InvocationURL = ""
 	}
 }
 
-func (s *server) startReleaseEventRoutingReceiptWatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	scope, ok := s.loadReleaseEventRoutingRecovery(w, r, acct)
+func (h Handler) StartReceiptWatch(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, ok := h.loadRoutingRecovery(w, r, acct)
 	if !ok {
 		return
 	}
-	store, ok := s.store.(state.ReleaseEventRoutingReceiptWatchStore)
+	store, ok := h.Store.(state.ReleaseEventRoutingReceiptWatchStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("release routing receipt watches are unavailable"))
 		return
@@ -84,7 +84,7 @@ func (s *server) startReleaseEventRoutingReceiptWatch(w http.ResponseWriter, r *
 	})
 	switch {
 	case errors.Is(err, state.ErrNotFound):
-		s.notFound(w, "no such receipt in this routing incident")
+		httpkit.NotFound(w, "no such receipt in this routing incident")
 	case errors.Is(err, state.ErrRoutingIncidentReceiptReplaced):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "event_acceptance_replaced", "Event acceptance replaced", err.Error()))
 	case errors.Is(err, state.ErrRoutingReceiptWatchResolved):
@@ -92,7 +92,7 @@ func (s *server) startReleaseEventRoutingReceiptWatch(w http.ResponseWriter, r *
 	case errors.Is(err, state.ErrRoutingReceiptWatchCapacity):
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "routing_receipt_watch_limit", "Active receipt watch limit reached", err.Error()))
 	case err != nil:
-		s.writeReleaseEventRoutingRecoveryProblem(w, r, err)
+		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		writeJSON(w, http.StatusAccepted, out)
 	}

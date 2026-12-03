@@ -11,6 +11,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/bindings"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -156,7 +157,7 @@ func (s *server) executeCheckedProjectRelease(r *http.Request, acct state.Accoun
 		return err
 	})
 	if err != nil {
-		if problem := projectReleaseEventProblem(err); problem != nil {
+		if problem := releaseevents.ProjectReleaseProblem(err); problem != nil {
 			return response, problem
 		}
 		if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrServiceRolloutNotReady) {

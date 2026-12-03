@@ -1,4 +1,4 @@
-package apidserver
+package releaseevents
 
 import (
 	"context"
@@ -13,7 +13,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) prepareEventLossPromotion(ctx context.Context, accountID string, d state.Deployment, percent int, policy *api.EventLossPromotionPolicy) (context.Context, *api.EventLossPromotionReport, *api.Problem) {
+// PrepareLossPromotion attaches the event loss gate a promotion to percent
+// must pass. Without a policy, a full production promotion uses the stored one.
+func PrepareLossPromotion(ctx context.Context, store state.Store, accountID string, d state.Deployment, percent int, policy *api.EventLossPromotionPolicy) (context.Context, *api.EventLossPromotionReport, *api.Problem) {
 	if policy == nil {
 		if percent != 100 || !state.IsProductionScope(d.Scope) {
 			return ctx, nil, nil
@@ -27,31 +29,35 @@ func (s *server) prepareEventLossPromotion(ctx context.Context, accountID string
 	if err := policy.Validate(); err != nil {
 		return ctx, nil, api.ErrValidation(err.Error())
 	}
-	if _, ok := s.store.(state.EventRoutingImpactStore); !ok {
+	if _, ok := store.(state.EventRoutingImpactStore); !ok {
 		return ctx, nil, api.ErrCapacity("event loss promotion checks are unavailable")
 	}
 	ctx, report := state.WithEventLossPromotion(ctx, accountID, d.ID, *policy)
 	return ctx, report, nil
 }
 
-func (s *server) recordEventLossPromotion(ctx context.Context, acct state.Account, app state.App, report *api.EventLossPromotionReport) {
+// RecordLossPromotion audits a gate that was checked.
+func RecordLossPromotion(ctx context.Context, audit Auditor, acct state.Account, app state.App, report *api.EventLossPromotionReport) {
 	if report == nil || report.Gate.Status == "" {
 		return
 	}
-	s.audit.Emit(ctx, "deployment.event_loss_gate_checked", &acct.ID, map[string]any{
+	audit.Emit(ctx, "deployment.event_loss_gate_checked", &acct.ID, map[string]any{
 		"app": app.ID, "deployment": report.DeploymentID, "event_loss_promotion": report,
 	})
 }
 
-func eventLossPromotionReceipt(report *api.EventLossPromotionReport) *api.EventLossPromotionReport {
+// LossPromotionReceipt is the gate report a response carries, or nil when
+// no gate ran.
+func LossPromotionReceipt(report *api.EventLossPromotionReport) *api.EventLossPromotionReport {
 	if report == nil || report.Gate.Status == "" {
 		return nil
 	}
 	return report
 }
 
-func eventLossPromotionProblem(err error, report *api.EventLossPromotionReport) *api.Problem {
-	if problem := releaseEventSubscriptionQuotaProblem(err); problem != nil {
+// LossPromotionProblem maps a gated promotion error to its problem, or nil.
+func LossPromotionProblem(err error, report *api.EventLossPromotionReport) *api.Problem {
+	if problem := subscriptionQuotaProblem(err); problem != nil {
 		return problem
 	}
 	if report == nil || err == nil {
@@ -72,15 +78,17 @@ func eventLossPromotionProblem(err error, report *api.EventLossPromotionReport) 
 	return nil
 }
 
-func projectReleaseEventProblem(err error) *api.Problem {
+// ProjectReleaseProblem maps a project release error to its event loss,
+// subscription quota or traffic policy problem, or nil.
+func ProjectReleaseProblem(err error) *api.Problem {
 	var loss *state.ProjectReleaseEventLossError
 	if errors.As(err, &loss) {
-		return eventLossPromotionProblem(err, loss.Report)
+		return LossPromotionProblem(err, loss.Report)
 	}
-	return trafficproblem.Policy(err, releaseEventSubscriptionQuotaProblem(err))
+	return trafficproblem.Policy(err, subscriptionQuotaProblem(err))
 }
 
-func releaseEventSubscriptionQuotaProblem(err error) *api.Problem {
+func subscriptionQuotaProblem(err error) *api.Problem {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "release_event_subscription_quota" {
 		return nil

@@ -6,6 +6,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/bindings"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -76,7 +77,7 @@ func (s *server) publishProjectReleaseSet(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		if problem := projectReleaseEventProblem(err); problem != nil {
+		if problem := releaseevents.ProjectReleaseProblem(err); problem != nil {
 			api.WriteProblem(w, problem)
 			return
 		}
