@@ -24,8 +24,8 @@ type ProjectReleaseGatewayEditReader interface {
 }
 
 // Find the graph in effect at each edit. The lateral subquery first chooses
-// the graph, then the join tests membership, so a removed app cannot match
-// an older graph. Rule hosts and actions never enter the projection.
+// the latest activation, then the join tests membership and whether it was
+// still active. Rule hosts and actions never enter the projection.
 const projectReleaseGatewayEditsSQL = `
 SELECT c.id, c.app_id::text, c.rule_id::text, c.operation, c.created_at,
        coalesce(c.policy_batch_id, 0), coalesce(c.policy_before_version, 0), coalesce(c.policy_after_version, 0)
@@ -33,7 +33,7 @@ FROM edge_rule_change_log c
 JOIN apps a ON a.id = c.app_id AND a.account_id = $1 AND a.project_id = $2
 JOIN project_environments e ON e.id = $3 AND e.account_id = a.account_id AND e.project_id = a.project_id
 JOIN LATERAL (
-	SELECT ev.after_members
+	SELECT ev.after_members, ev.release_id, ev.recorded_at
 	FROM project_release_activation_events ev
 	WHERE ev.environment_id = e.id
 	  AND (ev.recorded_at, ev.activation_id) >= ($4::timestamptz, $5::uuid)
@@ -41,6 +41,11 @@ JOIN LATERAL (
 	  AND ev.recorded_at <= c.created_at
 	ORDER BY ev.recorded_at DESC, ev.activation_id DESC LIMIT 1
 ) graph ON graph.after_members @> jsonb_build_array(jsonb_build_object('app_id', c.app_id))
+  AND NOT EXISTS (
+      SELECT 1 FROM project_release_end_events ended
+      WHERE ended.environment_id = e.id AND ended.release_id = graph.release_id
+        AND ended.ended_at >= graph.recorded_at AND ended.ended_at <= c.created_at
+  )
 WHERE c.created_at > $4 AND c.created_at <= $12::timestamptz
   AND ($8::timestamptz IS NULL OR (c.created_at, c.id) < ($8::timestamptz, $9::bigint))
   AND c.app_id = ANY($10::uuid[])

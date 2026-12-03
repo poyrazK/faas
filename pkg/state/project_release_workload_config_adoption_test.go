@@ -23,7 +23,7 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 	check(err)
 	const scope = "staging"
 	const key = "QUEUE_BATCH_SIZE"
-	_, err = store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: scope})
+	env, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: scope})
 	check(err)
 	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "worker",
 		Status: state.AppActive, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
@@ -47,7 +47,7 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 	boot(state.RuntimeConfigInputs{Variables: map[string]string{key: "20"}})
 	check(store.UpsertAppEnvInScope(ctx, account.ID, app.ID, scope, key, "10"))
 	boot(state.RuntimeConfigInputs{Variables: map[string]string{key: "10"}})
-	boot(state.RuntimeConfigInputs{Variables: map[string]string{}})
+	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID}})
 	boot(state.RuntimeConfigInputs{Variables: map[string]string{key: "10"}, SecretVersions: map[string]int64{scope + "/" + key: 1}})
 	targets := []state.ProjectReleaseWorkloadConfigTarget{{AppID: app.ID, AppSlug: app.Slug, DeploymentID: deployment.ID, Keys: []string{key}, KeyCount: 1}}
 	read := func() api.ProjectReleaseWorkloadConfigAdoption {
@@ -68,6 +68,26 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 	counts = read().Workloads[0]
 	if counts.Running != 4 || counts.Matching != 1 || counts.Different != 2 || counts.Unknown != 1 {
 		t.Fatalf("adoption after deleting the override = %+v", counts)
+	}
+	publishConfig := func(raw string) int64 {
+		t.Helper()
+		values, hash, err := api.NormalizeProjectEnvironmentConfig([]byte(raw))
+		check(err)
+		config, err := store.CreateProjectEnvironmentConfigVersion(ctx, state.ProjectEnvironmentConfig{
+			AccountID: account.ID, ProjectID: project.ID, EnvironmentSlug: scope, Values: values, ConfigHash: hash,
+		})
+		check(err)
+		return config.Version
+	}
+	inherited := publishConfig(`{"QUEUE_BATCH_SIZE":20}`)
+	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: inherited}})
+	cleared := publishConfig(`{"QUEUE_BATCH_SIZE":{"document_only":true}}`)
+	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: cleared}})
+	boot(state.RuntimeConfigInputs{})
+	boot(state.RuntimeConfigInputs{ProjectConfig: &state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: cleared + 1}})
+	counts = read().Workloads[0]
+	if counts.Running != 8 || counts.Matching != 2 || counts.Different != 3 || counts.Unknown != 3 {
+		t.Fatalf("adoption after removing the shared fallback = %+v", counts)
 	}
 	_, err = store.PublishProjectReleaseSet(ctx, account.ID, project.ID, scope, 1800, members)
 	check(err)
