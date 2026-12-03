@@ -1232,14 +1232,14 @@ func TestCmdDebugIncidentsOffline(t *testing.T) {
 				t.Fatalf("missing follow-up mode exit=%d stdout=%s stderr=%s", code, &out, &stderr)
 			}
 			completionArgs := func(text string) []string {
-				return []string{"--json", "debug", "incidents", "note", "--incident-dir", recoveredPath,
+				return []string{"debug", "incidents", "note", "--incident-dir", recoveredPath,
 					"--kind", "test_result", "--text", text, "--completes", recovered.NoteID}
 			}
 			saveCompletion := func(text string) debugIncidentNoteReceipt {
 				t.Helper()
 				out.Reset()
 				stderr.Reset()
-				code := Run(completionArgs(text))
+				code := Run(append([]string{"--json"}, completionArgs(text)...))
 				var completion debugIncidentNoteReceipt
 				if err := json.Unmarshal(out.Bytes(), &completion); err != nil || code != 0 {
 					t.Fatalf("save manual completion exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
