@@ -56,6 +56,7 @@ import type { ProjectEnvironmentBranchListResponse } from '../models/ProjectEnvi
 import type { ProjectEnvironmentCloneOperationResponse } from '../models/ProjectEnvironmentCloneOperationResponse.js';
 import type { ProjectEnvironmentConfigDiffResponse } from '../models/ProjectEnvironmentConfigDiffResponse.js';
 import type { ProjectEnvironmentConfigResponse } from '../models/ProjectEnvironmentConfigResponse.js';
+import type { ProjectEnvironmentConfigVersionsResponse } from '../models/ProjectEnvironmentConfigVersionsResponse.js';
 import type { ProjectEnvironmentDiffResponse } from '../models/ProjectEnvironmentDiffResponse.js';
 import type { ProjectEnvironmentEdgePolicyResponse } from '../models/ProjectEnvironmentEdgePolicyResponse.js';
 import type { ProjectEnvironmentPromotionListResponse } from '../models/ProjectEnvironmentPromotionListResponse.js';
@@ -3972,6 +3973,54 @@ export class ProjectsService {
     });
   }
   /**
+   * List an environment's configuration versions.
+   * Each stored configuration version, newest first, with the keys it added, changed or removed. Sealed keys are not configuration and are not listed.
+   * @returns ProjectEnvironmentConfigVersionsResponse Configuration versions with their key-level changes.
+   * @throws ApiError
+   */
+  public static listProjectEnvironmentConfigVersions({
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Project slug whose environment configuration history is listed.
+     */
+    slug: string,
+    /**
+     * Environment whose configuration versions are listed.
+     */
+    environment: string,
+    /**
+     * Most versions to list, newest first (default 20).
+     */
+    limit?: number,
+  }): CancelablePromise<ProjectEnvironmentConfigVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/config/versions',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Request signed-in human review of an exact protected promotion.
    * @returns BrowserPromotionApprovalResponse Private bridge response; credentials must never be returned to an agent.
    * @throws ApiError
@@ -6654,6 +6703,60 @@ export class ProjectsService {
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List a company environment's configuration versions.
+   * @returns ProjectEnvironmentConfigVersionsResponse Company configuration versions with their key-level changes.
+   * @throws ApiError
+   */
+  public static listOrgProjectEnvironmentConfigVersions({
+    organization,
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Most company configuration versions to list, newest first (default 20).
+     */
+    limit?: number,
+  }): CancelablePromise<ProjectEnvironmentConfigVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

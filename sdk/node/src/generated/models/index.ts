@@ -3041,6 +3041,8 @@ export type { ProjectEnvironmentCloneResponse } from './ProjectEnvironmentCloneR
 export type { ProjectEnvironmentConfigChange } from './ProjectEnvironmentConfigChange.js';
 export type { ProjectEnvironmentConfigDiffResponse } from './ProjectEnvironmentConfigDiffResponse.js';
 export type { ProjectEnvironmentConfigResponse } from './ProjectEnvironmentConfigResponse.js';
+export type { ProjectEnvironmentConfigVersion } from './ProjectEnvironmentConfigVersion.js';
+export type { ProjectEnvironmentConfigVersionsResponse } from './ProjectEnvironmentConfigVersionsResponse.js';
 export type { ProjectEnvironmentDiffResponse } from './ProjectEnvironmentDiffResponse.js';
 export type { ProjectEnvironmentDomainDiffResponse } from './ProjectEnvironmentDomainDiffResponse.js';
 export type { ProjectEnvironmentDomainResponse } from './ProjectEnvironmentDomainResponse.js';

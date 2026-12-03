@@ -273,6 +273,26 @@ func projectEnvironmentEnv(t *testing.T, tg *target, s *story, project string) {
 			t.Fatalf("after sealing %s: plain %v, sealed %v", plainKey, plain, sealed)
 		}
 	})
+	// The document's versions show the plain key added, then removed when it
+	// was sealed; sealed values never appear.
+	s.check("environment_env_history", func(t *testing.T) {
+		res := tg.ok(t, time.Minute, "environment", "env", "history", project, env, "--limit", "5")
+		if strings.Contains(string(res.stdout), sealedValue) {
+			t.Fatal("environment env history printed a sealed value")
+		}
+		var kinds []string
+		for _, v := range asSlice(field(object(t, res.stdout), "versions")) {
+			for _, c := range asSlice(field(v, "changes")) {
+				if str(c, "key") == plainKey {
+					kinds = append(kinds, str(c, "kind"))
+				}
+			}
+		}
+		// Newest first: removed (sealed), then added (set --plain).
+		if len(kinds) < 2 || kinds[0] != "removed" || kinds[len(kinds)-1] != "added" {
+			t.Fatalf("history of %s = %v, want removed ... added", plainKey, kinds)
+		}
+	})
 	s.check("environment_env_unset", func(t *testing.T) {
 		tg.ok(t, time.Minute, "environment", "env", "unset", project, env, sealedKey, plainKey)
 		plain, sealed := list(t)
