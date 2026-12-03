@@ -28,7 +28,8 @@ func TestReleaseEventExecutionWatchPostgresHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, ProjectID: project.ID, Slug: "invoice-execution", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
+	app, err := store.CreateApp(ctx, state.App{ID: uuid.NewString(), AccountID: account.ID, ProjectID: project.ID, Slug: "invoice-execution", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5,
+		Manifest: state.AppManifest{RevisionPinTTLSeconds: 1800}})
 	if err != nil {
 		t.Fatal(err)
 	}
