@@ -1,0 +1,132 @@
+diff --git a/src/vmm/src/devices/virtio/vsock/csm/connection.rs b/src/vmm/src/devices/virtio/vsock/csm/connection.rs
+index 7cb2dac..6f7bc2e 100644
+--- a/src/vmm/src/devices/virtio/vsock/csm/connection.rs
++++ b/src/vmm/src/devices/virtio/vsock/csm/connection.rs
+@@ -614,9 +614,7 @@ where
+         // at this point. `self.notify()` will get called when EPOLLOUT arrives, and it will
+         // attempt to drain the TX buffer then.
+         if !self.tx_buf.is_empty() {
+-            return pkt
+-                .write_from_offset_to(&mut self.tx_buf, 0, len)
+-                .map(|_| ());
++            return self.buffer_bytes(pkt, 0, len);
+         }
+ 
+         // The TX buffer is empty, so we can try to write straight to the host stream.
+@@ -643,12 +641,39 @@ where
+         // If we couldn't write the whole slice, we'll need to push the remaining data to our
+         // buffer.
+         if written < len {
+-            pkt.write_from_offset_to(&mut self.tx_buf, written, len - written)?;
++            self.buffer_bytes(pkt, written, len - written)?;
+         }
+ 
+         Ok(())
+     }
+ 
++    /// Push `count` bytes of a packet's payload, starting at `offset`, to the TX buffer: all of
++    /// them, or none and an error.
++    ///
++    /// A payload can span several descriptors (Linux 6.18 sends a write larger than ~32 KiB as one
++    /// nonlinear skb, one descriptor per fragment). The TX buffer takes each descriptor whole or
++    /// refuses it, and `IoVecBuffer::read_volatile_at` reports the descriptors it got through as a
++    /// short `Ok` once a later one is refused. Dropping that short count lost the rest of the
++    /// packet while the connection carried on with a gap in its byte stream. A packet that does
++    /// not fit is the peer overrunning its credit; it kills the connection, as it always did for
++    /// a single-descriptor packet.
++    fn buffer_bytes(
++        &mut self,
++        pkt: &VsockPacketTx,
++        offset: u32,
++        count: u32,
++    ) -> Result<(), VsockError> {
++        let free = (defs::CONN_TX_BUF_SIZE as usize).saturating_sub(self.tx_buf.len());
++        if count as usize > free {
++            return Err(VsockError::TxBufOverrun(count, free));
++        }
++        let pushed = pkt.write_from_offset_to(&mut self.tx_buf, offset, count)?;
++        if pushed != count {
++            return Err(VsockError::TxBufOverrun(count - pushed, 0));
++        }
++        Ok(())
++    }
++
+     /// Check if the credit information the peer has last received from us is outdated.
+     fn peer_needs_credit_update(&self) -> bool {
+         let peer_seen_free_buf =
+@@ -692,6 +717,7 @@ mod tests {
+     use super::super::super::defs::uapi;
+     use super::super::defs as csm_defs;
+     use super::*;
++    use crate::devices::virtio::queue::VIRTQ_DESC_F_NEXT;
+     use crate::devices::virtio::vsock::device::{RXQ_INDEX, TXQ_INDEX};
+     use crate::devices::virtio::vsock::test_utils;
+     use crate::devices::virtio::vsock::test_utils::TestContext;
+@@ -1435,4 +1461,54 @@ mod tests {
+         ctx.recv();
+         assert_eq!(ctx.rx_pkt.hdr.op(), uapi::VSOCK_OP_RST);
+     }
++
++    #[test]
++    fn test_tx_buf_overrun_multi_descriptor() {
++        // Test case: a packet whose payload spans two descriptors, of which the TX buffer only has
++        // room for the first, must kill the connection without buffering either half. Pushing
++        // the first half and dropping the second would leave a gap in the stream.
++        let mut ctx = CsmTestContext::new_established();
++        let mut stream = TestStream::new();
++        stream.write_state = StreamState::WouldBlock;
++        ctx.set_stream(stream);
++
++        // Fill the TX buffer to within 3 KiB of full.
++        let full = vec![0u8; ctx.tx_pkt.buf_size() as usize];
++        ctx.init_data_tx_pkt(full.as_slice());
++        for _ in 0..(csm_defs::CONN_TX_BUF_SIZE as usize / full.len() - 1) {
++            ctx.send();
++        }
++        ctx.init_data_tx_pkt(&[0u8; 1024]);
++        ctx.send();
++        let buffered = ctx.conn.tx_buf.len();
++        assert_eq!(buffered, csm_defs::CONN_TX_BUF_SIZE as usize - 3072);
++        assert_ne!(ctx.conn.state, ConnState::Killed);
++
++        // A 4 KiB packet in two 2 KiB descriptors: the first fits, the second does not.
++        let test_ctx = TestContext::new();
++        let mut handler_ctx = test_ctx.create_event_handler_context();
++        handler_ctx.guest_txvq.dtable[1].set(0x0040_1000, 2048, VIRTQ_DESC_F_NEXT, 2);
++        handler_ctx.guest_txvq.dtable[2].set(0x0040_1800, 2048, 0, 0);
++        let mut pkt = VsockPacketTx::default();
++        pkt.parse(
++            &test_ctx.mem,
++            handler_ctx.device.queues[TXQ_INDEX].pop().unwrap().unwrap(),
++        )
++        .unwrap();
++        init_pkt_hdr(&mut pkt.hdr, uapi::VSOCK_OP_RW, 4096);
++
++        // Neither half is buffered.
++        assert!(matches!(
++            ctx.conn.send_bytes(&pkt),
++            Err(VsockError::TxBufOverrun(4096, 3072))
++        ));
++        assert_eq!(ctx.conn.tx_buf.len(), buffered);
++
++        // And the connection is reset.
++        ctx.conn.send_pkt(&pkt);
++        assert_eq!(ctx.conn.state, ConnState::Killed);
++        assert!(ctx.conn.has_pending_rx());
++        ctx.recv();
++        assert_eq!(ctx.rx_pkt.hdr.op(), uapi::VSOCK_OP_RST);
++    }
+ }
+diff --git a/src/vmm/src/devices/virtio/vsock/mod.rs b/src/vmm/src/devices/virtio/vsock/mod.rs
+index d20da8d..017df8f 100644
+--- a/src/vmm/src/devices/virtio/vsock/mod.rs
++++ b/src/vmm/src/devices/virtio/vsock/mod.rs
+@@ -128,6 +128,8 @@ pub enum VsockError {
+     IovDeque(IovDequeError),
+     /// Tried to push to full IovDeque.
+     IovDequeOverflow,
++    /// The connection's TX buffer cannot hold the rest of a packet: {0} bytes left, {1} bytes free
++    TxBufOverrun(u32, usize),
+ }
+ 
+ impl From<IoVecError> for VsockError {

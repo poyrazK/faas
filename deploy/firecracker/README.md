@@ -32,6 +32,23 @@ New Firecracker metrics, per net device:
 | `tx_offload_legacy_accepted` | legacy-offload frame that passed validation |
 | `tx_offload_rejected` | legacy-offload frame that failed validation and was dropped (a correct driver never does this) |
 
+`patches/v1.17.0/0002-vsock-tx-buffer-all-or-nothing.patch`:
+
+- A guest vsock packet whose payload the connection's 64 KiB TX buffer cannot
+  hold in full now kills the connection (RST, `vsock: error writing to local
+  stream ... TxBufOverrun` in the log). Nothing of it is buffered.
+- Upstream already killed the connection for a single-descriptor packet. For a
+  packet spread over several descriptors, which Linux 6.18 sends for one write
+  over ~32 KB (a nonlinear skb), it buffered the descriptors that fit, dropped
+  the rest without an error, and the stream carried on with a hole in it.
+  `IoVecBuffer::read_volatile_at` reports the descriptors it got through as a
+  short `Ok`, and `send_bytes` threw the count away.
+- guest-init caps every vsock write at 16 KiB, so a current guest never sends
+  such a packet. This patch makes the host refuse the stream loudly instead of
+  corrupting it for any guest that does.
+- `test_tx_buf_overrun_multi_descriptor` covers it: a 4 KiB packet in two 2 KiB
+  descriptors with 3 KiB free. It fails without the patch.
+
 ### Build
 
 ```sh
@@ -46,7 +63,8 @@ The script:
 2. Applies the series in name order and stops on any patch that does not apply.
 3. Installs the toolchain from that revision's `rust-toolchain.toml` (its
    seccomp filters assume it) and builds a static musl binary.
-4. Runs the pure `offload_guard` tests before building.
+4. Runs the pure `offload_guard` tests and the vsock connection tests
+   (`devices::virtio::vsock::csm`, one thread) before building.
 
 Release CI runs it, ships the result in the signed bundle as `firecracker-vmm`,
 and writes its sha256 to `release.firecracker_digest`.
