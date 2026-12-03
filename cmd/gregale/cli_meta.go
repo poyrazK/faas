@@ -1855,6 +1855,10 @@ var cliCommands = []cliCommand{
 				{Name: "delete-bindings", Short: "revoke the app's managed PostgreSQL bindings first (deleting the app otherwise refuses while any is live)", Bool: true},
 			}},
 			{Name: "restore", Short: "Restore an app during its deletion grace window", Positionals: []string{"<slug>"}},
+			{Name: "move", Short: "Move an app that is not in a project into another organization, in your signed-in browser", Positionals: []string{"<slug>"}, Notes: []string{"The browser page lists what moves with it and asks you to confirm. You must be an owner or admin of both organizations.", "To undo, move it back."}, Examples: []string{"gregale app move api --to-org acme"}, Flags: []cliFlag{
+				{Name: "to-org", Short: "organization to move into", Value: "ORG", Req: true},
+				{Name: "from-org", Short: "organization it is in now (default: the app's own)", Value: "ORG"},
+			}},
 			{Name: "purge", Short: "Permanently remove a deleted app now and free its name", Positionals: []string{"<slug>"}, Notes: []string{"A deleted app keeps its name for seven days so it can be restored; purge ends that window at once, so a redeploy (for example the same Compose file under a new project) can reuse the name.", "Purging cannot be undone. Delete the app's object storage buckets first."}, Examples: []string{"gregale app delete api --yes && gregale app purge api --yes"}, Flags: []cliFlag{
 				{Name: "yes", Short: "purge without prompting; required in non-interactive and JSON mode", Bool: true},
 			}},
@@ -7855,6 +7859,10 @@ var cliCommands = []cliCommand{
 			{Name: "health", Short: "Check serving health of every app in a project", Positionals: []string{"<project>"}, Notes: []string{"Same as `app health --project <project>`; takes the same flags."}},
 			{Name: "wake", Short: "Wake every app in a project before traffic arrives", Positionals: []string{"<project>"}, Notes: []string{"Same as `app wake --project <project>`; takes the same flags, such as --wait."}},
 			{Name: "restart", Short: "Restart every app in a project", Positionals: []string{"<project>"}, Notes: []string{"Same as `app restart --project <project>`; takes the same flags."}},
+			{Name: "move", Short: "Move a project and its apps into another organization, in your signed-in browser", Positionals: []string{"<project>"}, Notes: []string{"Its apps' crons, domains, alert rules, buckets, queues, managed PostgreSQL databases, secrets and environment variables move with it. The browser page lists them and asks you to confirm. You must be an owner or admin of both organizations.", "To undo, move it back."}, Examples: []string{"gregale project move shop --to-org acme"}, Flags: []cliFlag{
+				{Name: "to-org", Short: "organization to move into", Value: "ORG", Req: true},
+				{Name: "from-org", Short: "organization it is in now (default: your personal account)", Value: "ORG"},
+			}},
 			{Name: "export", Short: "Write the project's services as a plain Compose file", Positionals: []string{"<project>"}, Notes: []string{"Env values stay sealed: each variable is referenced by name, as ${NAME}.", "Gregale settings are written as x-gregale-* keys; other Compose tools ignore them, and gregale deploy reads them back. Every key: gregale guide compose-keys."}, Flags: []cliFlag{
 				{Name: "format", Short: "output format (compose)", Value: "FORMAT"},
 				{Name: "out", Short: "write to PATH instead of stdout", Value: "PATH"},
