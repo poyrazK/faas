@@ -25,6 +25,14 @@ tests:
         exp_samples:
           - labels: faas_cache_activity_restart_gap
             value: 1
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 1m45s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{job="gatewayd-internal",instance="b"}'
+            value: 60
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 2m
+        exp_samples: []
       - expr: faas_cache_activity_restart_gap
         eval_time: 2m
         exp_samples:
@@ -35,6 +43,11 @@ tests:
         eval_time: 6m45s
         exp_samples:
           - labels: faas_cache_activity_restart_gap
+            value: 0
+      - expr: faas_cache_activity_eviction_gap
+        eval_time: 6m45s
+        exp_samples:
+          - labels: faas_cache_activity_eviction_gap
             value: 0
   - interval: 5s
     input_series:
@@ -53,4 +66,40 @@ tests:
         eval_time: 30s
         exp_samples:
           - labels: faas_cache_activity_restart_gap
+            value: 0
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 15s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{job="gatewayd-internal",instance="a"}'
+            value: 0
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 30s
+        exp_samples: []
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a"}'
+        values: '1x4 0x255 1x4'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a"}'
+        values: '0x4 stale _x255 0x4'
+    promql_expr_test:
+      # The process survived but the gap exceeded the counter idle TTL.
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 65m15s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 65m15s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{job="gatewayd-internal",instance="a"}'
+            value: 60
+      - expr: faas_cache_activity_eviction_gap
+        eval_time: 65m15s
+        exp_samples:
+          - labels: faas_cache_activity_eviction_gap
+            value: 1
+      - expr: faas_cache_activity_eviction_gap
+        eval_time: 65m30s
+        exp_samples:
+          - labels: faas_cache_activity_eviction_gap
             value: 0

@@ -51,10 +51,17 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	const dropped = `gateway_response_cache_activity_last_drop_timestamp_seconds{job="gatewayd-internal"}`
 	appDropped := fmt.Sprintf(`gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",app=%q}`, appID)
 	restartGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_restart_gap[%s]) > 0)`, window)
+	// The last raw scrape sample survives target removal. An offline target
+	// that left before recovery can no longer export its outstanding activity.
+	departedGap := fmt.Sprintf(`((last_over_time(%s[%s]) == 0) unless %s)`, targets, window, targets)
+	// A recovered outage can split the window boundary or last long enough
+	// for the gateway to discard idle counters before exporting them.
+	baselineGap := fmt.Sprintf(`(min_over_time(faas_cache_activity_recovered_gap_start_timestamp_seconds[%s]) <= %s)`, window, start)
+	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
 	dropGap := fmt.Sprintf(`((max_over_time(%s[%s]) > %s) or (max_over_time(%s[%s]) > %s))`,
 		dropped, window, start, appDropped, window, start)
 	return "((" + split + " or on() " + singleBox + ") unless on() (" +
-		strings.Join([]string{unsupported, historyGap, restartGap, dropGap}, " or on() ") + "))"
+		strings.Join([]string{unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, dropGap}, " or on() ") + "))"
 }
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.

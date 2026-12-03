@@ -368,6 +368,33 @@ tests:
 	testCacheRefreshImpactPromQL(t, fixture)
 }
 
+func TestCacheRefreshImpactRequiresCoverageFromDepartedGateway(t *testing.T) {
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="online"}'
+    values: '1x1440'
+  - series: 'up{job="gatewayd-internal",instance="offline"}'
+    values: '_x400 0x79 stale'
+  - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+    values: '1x399 0.5x79 1x960'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="online"}'
+    values: '1x1440'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="online",outcome="eligible_get"}'
+    values: '0+1x1440'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="online",outcome="route_wake"}'
+    values: '0x1440'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="online",outcome="automatic_refresh_wake"}'
+    values: '0x1440'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 24h
+    exp_samples: []
+`, cacheRefreshImpactQuery("app", "rule"))
+	testCacheRefreshImpactPromQL(t, fixture)
+}
+
 func testCacheRefreshImpactPromQL(t *testing.T, fixture string) {
 	t.Helper()
 	promtool, err := exec.LookPath("promtool")

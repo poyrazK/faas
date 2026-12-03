@@ -37,6 +37,30 @@ groups:
             unless (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
               == faas_cache_activity_last_gateway_start)
           ) or vector(0)
+      # Keep the last good scrape timestamp through an outage. Emit only
+      # once when a new successful scrape ends the gap, even if the raw
+      # recovery survives multiple rule evaluations.
+      - record: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        expr: |
+          faas_cache_activity_last_successful_scrape_timestamp_seconds
+          and (up{job="gatewayd-internal"} == 1)
+          and ((faas_cache_activity_previous_gateway_up == 0)
+            or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
+          and (timestamp(up{job="gatewayd-internal"})
+            > faas_cache_activity_last_successful_scrape_timestamp_seconds)
+      # Cache activity uses api.RouteMetricsSeriesIdleTTL (one hour). A
+      # gap longer than that can erase counters even on the same process.
+      - record: faas_cache_activity_eviction_gap
+        expr: |
+          count(
+            (timestamp(up{job="gatewayd-internal"})
+              - faas_cache_activity_recovered_gap_start_timestamp_seconds > 3600)
+            and (timestamp(faas_cache_activity_recovered_gap_start_timestamp_seconds) == time())
+          ) or vector(0)
+      - record: faas_cache_activity_last_successful_scrape_timestamp_seconds
+        expr: |
+          timestamp(up{job="gatewayd-internal"} == 1)
+          or (faas_cache_activity_last_successful_scrape_timestamp_seconds and up{job="gatewayd-internal"})
       - record: faas_cache_activity_previous_gateway_up
         expr: up{job="gatewayd-internal"}
       - record: faas_cache_activity_last_gateway_start
