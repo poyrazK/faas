@@ -160,7 +160,8 @@ running instances.
 Open your app's **Wakes** tab and find **Cache activity** to see the last
 24 hours for each rule. Edge responses include fresh and stale copies. Origin
 requests include forwarded attempts, retries and background refreshes. Refresh
-wakes count background refreshes that obtained a wake ID. The top bypass
+wakes count background refreshes that obtained a wake ID. Gregale records
+wakes from explicit publishes separately. The top bypass
 reason shows the most common request condition that prevented cache lookup.
 Counts are rounded from sampled gateway counters and begin after gateways
 collect the new metrics. Synthetic route probes and **Test this URL** are
@@ -547,9 +548,9 @@ with unknown remaining freshness yields an incomplete observation.
 The JSON report includes the hostname, expected version, and available route
 and gateway results. With a threshold, `min_fresh_for_seconds` records the
 requirement and each gateway's `result.fresh_for_seconds` shows a conservative
-estimate of remaining freshness that accounts for the probe's duration.
-Version mismatches take precedence over
-freshness failures, followed by incomplete checks. The individual gateway
+estimate of remaining freshness at the end of the gateway checks.
+Version mismatches take precedence over freshness failures, followed by
+incomplete checks. The individual gateway
 statuses are available even when outcomes differ. Command and API errors such
 as expired credentials use the standard CLI diagnostics.
 

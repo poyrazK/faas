@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,46 +64,67 @@ func TestInspectCacheGatewaysKeepsPartialResults(t *testing.T) {
 
 func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 	input := api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		age, remaining := int64(59), int64(1)
-		result := api.CacheInspectResult{
-			State: "fresh", Tier: "local", ContentVersion: "v1",
-			AgeSeconds: &age, FreshForSeconds: &remaining,
-		}
-		// The response arrives after the observed freshness has elapsed.
-		time.Sleep(1100 * time.Millisecond)
-		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
-			AppID: input.AppID, RuleID: input.RuleID, Result: result,
+	for _, test := range []struct {
+		name      string
+		delays    []time.Duration
+		freshness int64
+		want      int64
+	}{
+		{name: "copy expires during probe", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, want: 0},
+		{name: "round once at batch end", delays: []time.Duration{10 * time.Millisecond, 120 * time.Millisecond}, freshness: 2, want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			targets := make([]string, len(test.delays))
+			for i, delay := range test.delays {
+				gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					age := int64(60) - test.freshness
+					result := api.CacheInspectResult{
+						State: "fresh", Tier: "local", ContentVersion: "v1",
+						AgeSeconds: &age, FreshForSeconds: &test.freshness,
+					}
+					time.Sleep(delay)
+					_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+						AppID: input.AppID, RuleID: input.RuleID, Result: result,
+					})
+				}))
+				t.Cleanup(gateway.Close)
+				targets[i] = gateway.URL
+			}
+			observations := InspectCacheGateways(t.Context(), targets, "shop", input)
+			for _, observation := range observations {
+				result := observation.Result
+				if !observation.Responded || result.ContentVersion != "v1" ||
+					result.FreshForSeconds == nil || *result.FreshForSeconds != test.want ||
+					observation.CheckedAt.IsZero() || !observation.CheckedAt.Equal(observations[0].CheckedAt) {
+					t.Fatalf("unexpected freshness at batch completion: %+v", observations)
+				}
+			}
 		})
-	}))
-	defer gateway.Close()
-
-	observation := InspectCacheGateways(t.Context(), []string{gateway.URL}, "shop", input)[0]
-	result := observation.Result
-	if !observation.Responded || result.ContentVersion != "v1" ||
-		result.FreshForSeconds == nil || *result.FreshForSeconds != 0 {
-		t.Fatalf("unexpected observation after freshness elapsed: %+v", observation)
 	}
 }
 
 func TestInspectCacheGatewayBatchChecksHealthyGatewayBeforeSlowGatewaysConsumeBudget(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		var input api.CacheInspectControlRequest
-		_ = json.NewDecoder(r.Body).Decode(&input)
+		var inputs []api.CacheInspectControlRequest
+		_ = json.NewDecoder(r.Body).Decode(&inputs)
 		<-r.Context().Done()
 	}))
 	defer slow.Close()
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var input api.CacheInspectControlRequest
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		var inputs []api.CacheInspectControlRequest
+		if err := json.NewDecoder(r.Body).Decode(&inputs); err != nil {
 			t.Error(err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
-			AppID: input.AppID, RuleID: input.RuleID,
-			Result: api.CacheInspectResult{State: "missing", Tier: "local"},
-		})
+		responses := make([]api.CacheInspectControlResponse, len(inputs))
+		for i, input := range inputs {
+			responses[i] = api.CacheInspectControlResponse{
+				AppID: input.AppID, RuleID: input.RuleID,
+				Result: api.CacheInspectResult{State: "missing", Tier: "local"},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(responses)
 	}))
 	defer healthy.Close()
 
@@ -112,36 +135,65 @@ func TestInspectCacheGatewayBatchChecksHealthyGatewayBeforeSlowGatewaysConsumeBu
 		inputs[i] = api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
 	}
 	results := InspectCacheGatewayBatch(ctx, []string{slow.URL, slow.URL, healthy.URL}, "shop", inputs)
-	if !results[0][2].Responded {
-		t.Fatalf("slow gateways prevented the healthy gateway from responding: %+v", results[0])
-	}
-	last := results[len(inputs)-1][2]
-	if last.Responded || last.CheckedAt.IsZero() || last.Result.Reason != "gateway_unavailable" {
-		t.Fatalf("missing status for the probe skipped at the deadline: %+v", last)
+	for i, observations := range results {
+		if observations[0].Responded || observations[1].Responded || !observations[2].Responded ||
+			observations[0].Result.Reason != "gateway_unavailable" || observations[0].CheckedAt.IsZero() {
+			t.Fatalf("route %d did not preserve both healthy and unavailable observations: %+v", i, observations)
+		}
 	}
 }
 
 func TestInspectCacheGatewayBatchKeepsRouteAndGatewayOrder(t *testing.T) {
-	makeGateway := func(version string) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var input api.CacheInspectControlRequest
-			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-				t.Errorf("decode inspection: %v", err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+	var batchCalls, legacyCalls atomic.Int32
+	makeGateway := func(version string, legacy bool) *httptest.Server {
+		result := func(input api.CacheInspectControlRequest) api.CacheInspectControlResponse {
+			return api.CacheInspectControlResponse{
 				AppID: input.AppID, RuleID: input.RuleID,
 				Result: api.CacheInspectResult{
 					State: "fresh", Tier: "shared", ContentVersion: input.RuleID + "-" + version,
 					AgeSeconds: new(int64), FreshForSeconds: new(int64),
 				},
-			})
+			}
+		}
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			decoder := json.NewDecoder(r.Body)
+			if strings.HasSuffix(r.URL.Path, api.CacheInspectBatchControlSuffix) {
+				if legacy {
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				batchCalls.Add(1)
+				var inputs []api.CacheInspectControlRequest
+				if err := decoder.Decode(&inputs); err != nil {
+					t.Errorf("decode batch: %v", err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				responses := make([]api.CacheInspectControlResponse, len(inputs))
+				for i, input := range inputs {
+					responses[i] = result(input)
+				}
+				_ = json.NewEncoder(w).Encode(responses)
+				return
+			}
+			if !legacy || !strings.HasSuffix(r.URL.Path, api.CacheInspectControlSuffix) {
+				t.Errorf("unexpected single inspection: %s", r.URL.Path)
+				http.NotFound(w, r)
+				return
+			}
+			legacyCalls.Add(1)
+			var input api.CacheInspectControlRequest
+			if err := decoder.Decode(&input); err != nil {
+				t.Errorf("decode legacy inspection: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(result(input))
 		}))
 	}
-	first := makeGateway("first")
+	first := makeGateway("first", false)
 	defer first.Close()
-	third := makeGateway("third")
+	third := makeGateway("third", true)
 	defer third.Close()
 
 	inputs := []api.CacheInspectControlRequest{
@@ -149,8 +201,8 @@ func TestInspectCacheGatewayBatchKeepsRouteAndGatewayOrder(t *testing.T) {
 		{AppID: "shop", RuleID: "catalog", CacheInspectRequest: api.CacheInspectRequest{Path: "/api/catalog"}},
 	}
 	results := InspectCacheGatewayBatch(t.Context(), []string{first.URL, "", third.URL}, "shop", inputs)
-	if len(results) != len(inputs) {
-		t.Fatalf("batch returned %d route observations", len(results))
+	if len(results) != len(inputs) || batchCalls.Load() != 1 || legacyCalls.Load() != int32(len(inputs)) {
+		t.Fatalf("got %d routes, %d batch requests, and %d legacy requests", len(results), batchCalls.Load(), legacyCalls.Load())
 	}
 	for i, observations := range results {
 		rule := inputs[i].RuleID
@@ -163,22 +215,30 @@ func TestInspectCacheGatewayBatchKeepsRouteAndGatewayOrder(t *testing.T) {
 }
 
 func TestInspectCacheGatewayBatchAccommodatesLargerServingRoster(t *testing.T) {
+	const gatewayCount = 128
+	var requests atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var input api.CacheInspectControlRequest
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			t.Error(err)
+		requests.Add(1)
+		var inputs []api.CacheInspectControlRequest
+		if r.URL.Path != "/v1/internal/apps/shop"+api.CacheInspectBatchControlSuffix ||
+			json.NewDecoder(r.Body).Decode(&inputs) != nil || len(inputs) != api.CacheRefreshMaxRoutes {
+			t.Errorf("expected a batch of all routes: %s %+v", r.URL.Path, inputs)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		time.Sleep(400 * time.Millisecond)
-		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
-			AppID: input.AppID, RuleID: input.RuleID,
-			Result: api.CacheInspectResult{State: "missing", Tier: "local"},
-		})
+		time.Sleep(1100 * time.Millisecond)
+		results := make([]api.CacheInspectControlResponse, len(inputs))
+		for i, input := range inputs {
+			results[i] = api.CacheInspectControlResponse{
+				AppID: input.AppID, RuleID: input.RuleID,
+				Result: api.CacheInspectResult{State: "missing", Tier: "local"},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(results)
 	}))
 	defer gateway.Close()
 
-	targets := make([]string, 40)
+	targets := make([]string, gatewayCount)
 	for i := range targets {
 		targets[i] = gateway.URL
 	}
@@ -186,13 +246,14 @@ func TestInspectCacheGatewayBatchAccommodatesLargerServingRoster(t *testing.T) {
 	for i := range inputs {
 		inputs[i] = api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	defer cancel()
-	for i, route := range InspectCacheGatewayBatch(ctx, targets, "shop", inputs) {
+	for i, route := range InspectCacheGatewayBatch(t.Context(), targets, "shop", inputs) {
 		for j, gateway := range route {
 			if !gateway.Responded {
 				t.Fatalf("route %d gateway %d did not respond: %+v", i, j, gateway)
 			}
 		}
+	}
+	if requests.Load() != gatewayCount {
+		t.Fatalf("expected one request per gateway, got %d", requests.Load())
 	}
 }

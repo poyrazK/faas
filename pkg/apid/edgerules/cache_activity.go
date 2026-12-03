@@ -58,7 +58,7 @@ func cacheActivityRows(samples []promql.VectorSample, owned map[string]bool) []a
 			row.EdgeResponses = count
 		case "origin_request":
 			row.OriginRequests = count
-		case "refresh_wake":
+		case "automatic_refresh_wake":
 			row.RefreshWakes = count
 		case "bypass_credentials":
 			row.BypassCredentials = count

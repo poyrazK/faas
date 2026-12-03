@@ -146,7 +146,7 @@ func (h *Handler) prepareCachePublication(r *http.Request, app App, work *cacheP
 		if wakeID != "" {
 			work.result.WokeApp = true
 			h.observeCacheRefresh(app.ID, "wake")
-			h.metrics.observeCacheRuleRefresh(ctx, app.ID, rule.ID, cacheActivityRefreshWake)
+			h.metrics.observeCacheRuleRefresh(ctx, app.ID, rule.ID, cacheActivityPublicationWake)
 		}
 		if err != nil {
 			work.result.Reason = "wake_failed"

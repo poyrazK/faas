@@ -72,6 +72,11 @@ func TestCacheRefreshRecheckUsesConfirmedReceiptAndSelectedRoute(t *testing.T) {
 	}}
 	var reads atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/internal/apps/shop"+api.CacheInspectBatchControlSuffix {
+			// Simulate the response from an old gateway's control dispatcher.
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		reads.Add(1)
 		var input api.CacheInspectControlRequest
 		if r.URL.Path != "/v1/internal/apps/shop/cache-inspect" || r.Method != http.MethodPost ||

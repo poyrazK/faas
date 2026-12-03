@@ -10,7 +10,7 @@ import (
 // caller's supported Prometheus range durations.
 func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) string {
 	start := float64(from.UnixNano()) / float64(time.Second)
-	return cacheActivityIncrease(appID, ruleID, `,outcome="refresh_wake"`, window, fmt.Sprintf("%f", start))
+	return cacheActivityIncrease(appID, ruleID, `,outcome="automatic_refresh_wake"`, window, fmt.Sprintf("%f", start))
 }
 
 // CacheRefreshWakeAlertQuery returns the wake total while the internal

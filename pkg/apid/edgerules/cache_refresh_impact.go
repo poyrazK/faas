@@ -163,7 +163,7 @@ func sameCacheRuleExpiry(a, b *time.Time) bool {
 func cacheRefreshImpactQuery(appID, ruleID string) string {
 	// The range starts between hour boundaries so both Prometheus 2 and 3
 	// select exactly the 24 hourly increases ending in the requested window.
-	const outcomes = "eligible_get|refresh_wake|route_wake"
+	const outcomes = "eligible_get|automatic_refresh_wake|route_wake"
 	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome=~%q}`, appID, ruleID, outcomes)
 	const hourly = `(sum without(cache_activity_generation) (%s))[23h1m:1h]`
 	increases := "increase(" + series + "[1h])"
@@ -182,7 +182,7 @@ func cacheRefreshImpactWindowFromSamples(samples []promql.VectorSample, end time
 	for _, sample := range samples {
 		outcome := sample.Labels["outcome"]
 		switch outcome {
-		case "eligible_get", "refresh_wake", "route_wake":
+		case "eligible_get", "automatic_refresh_wake", "route_wake":
 		default:
 			continue
 		}
@@ -203,7 +203,7 @@ func cacheRefreshImpactWindowFromSamples(samples []promql.VectorSample, end time
 	return &api.CacheRefreshImpactWindow{
 		From: end.Add(-cacheRefreshImpactWindow), Until: end,
 		EligibleGETs: int64(math.Round(counts["eligible_get"])),
-		RefreshWakes: int64(math.Round(counts["refresh_wake"])),
+		RefreshWakes: int64(math.Round(counts["automatic_refresh_wake"])),
 		RequestWakes: int64(math.Round(counts["route_wake"])),
 	}, series
 }

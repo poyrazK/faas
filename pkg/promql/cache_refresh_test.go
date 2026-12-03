@@ -15,16 +15,20 @@ func TestCacheRefreshWakeIncreaseAcrossGatewayRestart(t *testing.T) {
 tests:
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="refresh_wake",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="before"}'
     values: '_x69 3 3 stale'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",instance="node",cache_activity_generation="before"}'
     values: '_x69 4200 4200 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="refresh_wake",cache_activity_generation="after"}'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="after"}'
     values: '_x71 1x3'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",instance="node",cache_activity_generation="after"}'
     values: '_x71 4320x3'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="old-node",outcome="refresh_wake"}'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="old-node",outcome="automatic_refresh_wake"}'
     values: '0x44 1x30'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="legacy",outcome="refresh_wake"}'
+    values: '0x44 8x30'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="publisher",outcome="publication_wake"}'
+    values: '0x44 8x30'
   promql_expr_test:
   - expr: 'round(sum by (instance) (%s))'
     eval_time: 75m
@@ -75,11 +79,11 @@ tests:
       value: 1
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="refresh_wake",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="before"}'
     values: '_x19 1x60 stale'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="before"}'
     values: '_x19 1200x60 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="refresh_wake",cache_activity_generation="after"}'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="after"}'
     values: '_x119 1x60 stale'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="after"}'
     values: '_x119 7200x60 stale'
@@ -101,9 +105,9 @@ func TestCacheRefreshWakeAlertRequiresGatewayScrapeCoverage(t *testing.T) {
 tests:
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="healthy",app="app",rule="rule",outcome="refresh_wake",cache_activity_generation="a"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="healthy",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="a"}'
     values: '0x180'
-  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="offline",app="app",rule="rule",outcome="refresh_wake",cache_activity_generation="b"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="offline",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="b"}'
     values: '_ 0x8 1x50 stale'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="offline",app="app",rule="rule",cache_activity_generation="b"}'
     values: '_ 60x59 stale'
@@ -139,7 +143,7 @@ tests:
       value: 0
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="127.0.0.1:9090",gateway_topology="single-box",app="app",rule="rule",outcome="refresh_wake"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="127.0.0.1:9090",gateway_topology="single-box",app="app",rule="rule",outcome="automatic_refresh_wake"}'
     values: '0x15 1x44 stale'
   - series: 'up{job="gatewayd-internal",instance="127.0.0.1:9090",gateway_topology="single-box"}'
     values: '1x60 stale'

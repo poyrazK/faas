@@ -227,8 +227,9 @@ func (report *cacheVerifyReport) applyObservation(observation api.CacheRefreshGr
 	}
 	seen := make(map[string]struct{}, len(expectedPaths))
 	gatewayCount := 0
-	// Gateway timestamps share the API server's clock. Use the last
-	// observation to assess the whole batch without relying on CLI clock skew.
+	// Current servers report freshness at a common batch completion time.
+	// Older servers can timestamp gateways individually. Use the latest
+	// server timestamp to assess either response without CLI clock skew.
 	batchEnd := observation.CheckedAt
 	for _, route := range observation.Routes {
 		_, expected := expectedPaths[route.Path]

@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-const CacheInspectControlSuffix = "/cache-inspect"
+const (
+	CacheInspectControlSuffix      = "/cache-inspect"
+	CacheInspectBatchControlSuffix = "/cache-inspect-batch"
+)
 
 // InspectEdgeRuleCache reads cache metadata for a public URL without waking the app.
 func (c *Client) InspectEdgeRuleCache(ctx context.Context, slug, ruleID string, req CacheInspectRequest) (CacheInspectResult, error) {

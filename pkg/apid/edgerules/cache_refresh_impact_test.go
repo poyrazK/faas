@@ -117,13 +117,13 @@ func TestCacheRefreshImpactMeasuresSettledRuleWindows(t *testing.T) {
 					{"metric":{"outcome":"eligible_get"},"value":[0,"%d"]},
 					{"metric":{"outcome":"route_wake"},"value":[0,"%d"]}`, gets, request)
 				if !tc.gap || reads == 1 {
-					samples += fmt.Sprintf(`,{"metric":{"outcome":"refresh_wake"},"value":[0,"%d"]}`, refresh)
+					samples += fmt.Sprintf(`,{"metric":{"outcome":"automatic_refresh_wake"},"value":[0,"%d"]}`, refresh)
 				}
 				if tc.multipleGateways && (reads == 1 || !tc.gatewayMissingAfter) {
 					samples += `,
 						{"metric":{"instance":"gateway-b","outcome":"eligible_get"},"value":[0,"0"]},
 						{"metric":{"instance":"gateway-b","outcome":"route_wake"},"value":[0,"0"]},
-						{"metric":{"instance":"gateway-b","outcome":"refresh_wake"},"value":[0,"0"]}`
+						{"metric":{"instance":"gateway-b","outcome":"automatic_refresh_wake"},"value":[0,"0"]}`
 				}
 				body := `{"status":"success","data":{"resultType":"vector","result":[` + samples + `]}}`
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -246,9 +246,9 @@ tests:
     values: '0+1x749 stale'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="eligible_get",cache_activity_generation="after"}'
     values: '_x749 0+1x750'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="refresh_wake",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="before"}'
     values: '3x749 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="refresh_wake",cache_activity_generation="after"}'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="after"}'
     values: '_x749 1x750'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",instance="node",cache_activity_generation="before"}'
     values: '10x749 stale'
@@ -259,7 +259,7 @@ tests:
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="route_wake",cache_activity_generation="after"}'
     values: '_x749 0x750'
   promql_expr_test:
-  - expr: 'round(sum((%s) and on(outcome) gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="refresh_wake"}))'
+  - expr: 'round(sum((%s) and on(outcome) gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake"}))'
     eval_time: 25h
     exp_samples:
     - labels: '{}'

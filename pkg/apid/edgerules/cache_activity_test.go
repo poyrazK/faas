@@ -16,7 +16,7 @@ func TestCacheActivityRowsFiltersToOwnedRulesAndKnownOutcomes(t *testing.T) {
 	got := cacheActivityRows([]promql.VectorSample{
 		sample("pricing", "edge_response", 90.9),
 		sample("pricing", "origin_request", 8.1),
-		sample("pricing", "refresh_wake", 1),
+		sample("pricing", "automatic_refresh_wake", 1),
 		sample("pricing", "eligible_get", 1000),
 		sample("pricing", "route_wake", 4),
 		sample("pricing", "route_wake_expired", 1),

@@ -25,8 +25,8 @@ func InspectCacheGateways(ctx context.Context, targets []string, slug string, in
 	return InspectCacheGatewayBatch(ctx, targets, slug, []api.CacheInspectControlRequest{input})[0]
 }
 
-// InspectCacheGatewayBatch shares the probe limit across all routes. The
-// result is indexed by input and then by gateway, both in the given order.
+// InspectCacheGatewayBatch sends one request per gateway. Results retain the
+// input-route and gateway order, including observations from legacy gateways.
 func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string, inputs []api.CacheInspectControlRequest) [][]api.CacheSavedCheckGatewayResult {
 	const gatewayTimeout = 2 * time.Second
 	results := make([][]api.CacheSavedCheckGatewayResult, len(inputs))
@@ -37,39 +37,86 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 	if count == 0 {
 		return results
 	}
-	parallel := min(count, max(8, min(len(targets), 32)))
+	parallel := max(8, min(len(targets), 32))
+	// Leave time for the individual probes used during a gateway rollout.
 	waves := (count + parallel - 1) / parallel
-	// Keep the fan-out bounded while allowing more probe waves on larger
-	// rosters. The cap leaves room for validation within the SDK timeout.
 	budget := min(20*time.Second, max(8*time.Second, time.Duration(waves)*gatewayTimeout+time.Second))
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+
+	probeRoute := func(route, gateway int) {
+		started := time.Now()
+		probeCtx, cancel := context.WithTimeout(ctx, gatewayTimeout)
+		result, responded := inspectCache(probeCtx, targets[gateway], slug, inputs[route])
+		cancel()
+		results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: result}
+	}
+	legacy := make([]bool, len(targets))
+	runCacheInspectionJobs(ctx, len(targets), parallel, func(gateway int) {
+		if len(inputs) == 1 {
+			probeRoute(0, gateway)
+			return
+		}
+		started := time.Now()
+		probeCtx, cancel := context.WithTimeout(ctx, gatewayTimeout)
+		var responses []api.CacheInspectControlResponse
+		status := requestCacheInspection(probeCtx, targets[gateway], slug, api.CacheInspectBatchControlSuffix,
+			inputs, &responses, api.CacheRefreshMaxRoutes*cacheInspectionResponseBytes+32)
+		cancel()
+		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			legacy[gateway] = true
+			return
+		}
+		if status != http.StatusOK || len(responses) != len(inputs) {
+			return
+		}
+		for route, response := range responses {
+			result, responded := cacheInspectionResult(response, inputs[route])
+			results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: result}
+		}
+	})
+	var legacyGateways []int
+	for gateway, needed := range legacy {
+		if needed {
+			legacyGateways = append(legacyGateways, gateway)
+		}
+	}
+	if len(legacyGateways) > 0 {
+		runCacheInspectionJobs(ctx, len(inputs)*len(legacyGateways), parallel, func(index int) {
+			probeRoute(index/len(legacyGateways), legacyGateways[index%len(legacyGateways)])
+		})
+	}
+
+	completed := time.Now()
+	for _, observations := range results {
+		for i := range observations {
+			observation := &observations[i]
+			if observation.CheckedAt.IsZero() {
+				observation.Result = unavailableCacheInspection()
+			}
+			if observation.Result.FreshForSeconds != nil {
+				// The probe started before the gateway measured freshness.
+				// Round the full interval through batch completion once.
+				elapsed := int64((completed.Sub(observation.CheckedAt) + time.Second - 1) / time.Second)
+				remaining := max(0, *observation.Result.FreshForSeconds-elapsed)
+				observation.Result.FreshForSeconds = &remaining
+			}
+			observation.CheckedAt = completed.UTC()
+		}
+	}
+	return results
+}
+
+func runCacheInspectionJobs(ctx context.Context, count, parallel int, probe func(int)) {
 	jobs := make(chan int)
 	var workers sync.WaitGroup
-	for range parallel {
+	for range min(parallel, count) {
 		workers.Go(func() {
 			for index := range jobs {
-				route, gateway := index/len(targets), index%len(targets)
-				startedAt := time.Now()
-				probeCtx, cancel := context.WithTimeout(ctx, gatewayTimeout)
-				result, responded := inspectCache(probeCtx, targets[gateway], slug, inputs[route])
-				checkedAt := time.Now()
-				cancel()
-				if result.FreshForSeconds != nil {
-					// The gateway measured freshness during the probe. The
-					// full probe duration bounds the time since that reading.
-					elapsed := int64((checkedAt.Sub(startedAt) + time.Second - 1) / time.Second)
-					remaining := max(0, *result.FreshForSeconds-elapsed)
-					result.FreshForSeconds = &remaining
-				}
-				results[route][gateway] = api.CacheSavedCheckGatewayResult{
-					CheckedAt: checkedAt.UTC(), Responded: responded, Result: result,
-				}
+				probe(index)
 			}
 		})
 	}
-	// Send each route to all gateways before starting the next route.
-	// A slow gateway only occupies one worker in the first pass.
 dispatch:
 	for index := range count {
 		select {
@@ -80,36 +127,33 @@ dispatch:
 	}
 	close(jobs)
 	workers.Wait()
-	checkedAt := time.Now().UTC()
-	for i, observations := range results {
-		for j, result := range observations {
-			if result.CheckedAt.IsZero() {
-				results[i][j] = api.CacheSavedCheckGatewayResult{
-					CheckedAt: checkedAt,
-					Result:    api.CacheInspectResult{State: "unavailable", Reason: "gateway_unavailable"},
-				}
-			}
-		}
-	}
-	return results
 }
 
+const cacheInspectionResponseBytes = 4096
+
 func inspectCache(ctx context.Context, gatewayURL, slug string, input api.CacheInspectControlRequest) (api.CacheInspectResult, bool) {
-	unavailable := api.CacheInspectResult{State: "unavailable", Reason: "gateway_unavailable"}
-	if gatewayURL == "" || ctx.Err() != nil {
-		return unavailable, false
+	var response api.CacheInspectControlResponse
+	if status := requestCacheInspection(ctx, gatewayURL, slug, api.CacheInspectControlSuffix, input, &response, cacheInspectionResponseBytes); status != http.StatusOK {
+		return unavailableCacheInspection(), false
 	}
-	endpoint, err := url.JoinPath(gatewayURL, "v1", "internal", "apps", slug, api.CacheInspectControlSuffix)
+	return cacheInspectionResult(response, input)
+}
+
+func requestCacheInspection(ctx context.Context, gatewayURL, slug, suffix string, input, response any, limit int64) int {
+	if gatewayURL == "" || ctx.Err() != nil {
+		return 0
+	}
+	endpoint, err := url.JoinPath(gatewayURL, "v1", "internal", "apps", slug, suffix)
 	if err != nil {
-		return unavailable, false
+		return 0
 	}
 	body, err := json.Marshal(input)
 	if err != nil {
-		return unavailable, false
+		return 0
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return unavailable, false
+		return 0
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{
@@ -118,23 +162,32 @@ func inspectCache(ctx context.Context, gatewayURL, slug string, input api.CacheI
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return unavailable, false
+		return 0
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return unavailable, false
+		return res.StatusCode
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4097))
-	var out api.CacheInspectControlResponse
-	if err != nil || len(data) > 4096 || json.Unmarshal(data, &out) != nil ||
-		out.AppID != input.AppID || out.RuleID != input.RuleID || !validCacheInspection(out.Result) {
-		return unavailable, false
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || int64(len(data)) > limit || json.Unmarshal(data, response) != nil {
+		return 0
 	}
-	if (out.Result.State != "fresh" && out.Result.State != "stale") ||
-		!api.ValidCacheRefreshReleaseID(out.Result.ContentVersion) {
-		out.Result.ContentVersion = ""
+	return http.StatusOK
+}
+
+func unavailableCacheInspection() api.CacheInspectResult {
+	return api.CacheInspectResult{State: "unavailable", Reason: "gateway_unavailable"}
+}
+
+func cacheInspectionResult(response api.CacheInspectControlResponse, input api.CacheInspectControlRequest) (api.CacheInspectResult, bool) {
+	if response.AppID != input.AppID || response.RuleID != input.RuleID || !validCacheInspection(response.Result) {
+		return unavailableCacheInspection(), false
 	}
-	return out.Result, true
+	result := response.Result
+	if (result.State != "fresh" && result.State != "stale") || !api.ValidCacheRefreshReleaseID(result.ContentVersion) {
+		result.ContentVersion = ""
+	}
+	return result, true
 }
 
 func validCacheInspection(result api.CacheInspectResult) bool {

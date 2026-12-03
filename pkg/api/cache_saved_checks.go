@@ -33,6 +33,7 @@ type CacheSavedCheckRun struct {
 }
 
 // CacheSavedCheckGatewayResult is the metadata observed on one serving gateway.
+// CheckedAt is the batch completion time used to calculate remaining freshness.
 type CacheSavedCheckGatewayResult struct {
 	CheckedAt time.Time          `json:"checked_at"`
 	Responded bool               `json:"responded"`

@@ -10,9 +10,11 @@ import (
 )
 
 const (
-	cacheActivityEdgeResponse      = "edge_response"
-	cacheActivityOriginRequest     = "origin_request"
-	cacheActivityRefreshWake       = "refresh_wake"
+	cacheActivityEdgeResponse  = "edge_response"
+	cacheActivityOriginRequest = "origin_request"
+	// Older refresh_wake samples combined automatic refreshes and publishes.
+	cacheActivityRefreshWake       = "automatic_refresh_wake"
+	cacheActivityPublicationWake   = "publication_wake"
 	cacheActivityBypassCredentials = "bypass_credentials"
 	cacheActivityBypassRequest     = "bypass_request"
 	cacheActivityEligibleGET       = "eligible_get"
@@ -27,7 +29,7 @@ const (
 )
 
 var cacheActivityOutcomes = [...]string{
-	cacheActivityEdgeResponse, cacheActivityOriginRequest, cacheActivityRefreshWake,
+	cacheActivityEdgeResponse, cacheActivityOriginRequest, cacheActivityRefreshWake, cacheActivityPublicationWake,
 	cacheActivityBypassCredentials, cacheActivityBypassRequest,
 	cacheActivityEligibleGET, cacheActivityRouteWake, cacheActivityWakeExpired, cacheActivityWakeMissing, cacheActivityWakeStoreDown,
 	cacheActivityWakeRefilled, cacheActivityWakeRefillSkipped, cacheActivityWakeRefillOrigin, cacheActivityWakeRefillUsed,
