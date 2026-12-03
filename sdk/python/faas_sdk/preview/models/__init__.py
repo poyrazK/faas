@@ -5721,6 +5721,8 @@ from .project_environment_config_change_kind import ProjectEnvironmentConfigChan
 from .project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
 from .project_environment_config_response import ProjectEnvironmentConfigResponse
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
+from .project_environment_config_version import ProjectEnvironmentConfigVersion
+from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
 from .project_environment_diff_response import ProjectEnvironmentDiffResponse
 from .project_environment_domain_diff_response import ProjectEnvironmentDomainDiffResponse
 from .project_environment_domain_diff_response_kind import ProjectEnvironmentDomainDiffResponseKind
@@ -7130,6 +7132,8 @@ from .start_durable_entity_retirement_response_200 import StartDurableEntityReti
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
+from .startup_probe_failure import StartupProbeFailure
+from .startup_probe_failure_method import StartupProbeFailureMethod
 from .statement_invoice_export_response import StatementInvoiceExportResponse
 from .statement_invoice_export_response_collection import StatementInvoiceExportResponseCollection
 from .statement_invoice_export_response_payment_status import StatementInvoiceExportResponsePaymentStatus
@@ -13332,6 +13336,8 @@ __all__ = (
     "ProjectEnvironmentConfigDiffResponse",
     "ProjectEnvironmentConfigResponse",
     "ProjectEnvironmentConfigResponseValues",
+    "ProjectEnvironmentConfigVersion",
+    "ProjectEnvironmentConfigVersionsResponse",
     "ProjectEnvironmentDiffResponse",
     "ProjectEnvironmentDomainDiffResponse",
     "ProjectEnvironmentDomainDiffResponseKind",
@@ -14689,6 +14695,8 @@ __all__ = (
     "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
+    "StartupProbeFailure",
+    "StartupProbeFailureMethod",
     "StatementInvoiceExportResponse",
     "StatementInvoiceExportResponseCollection",
     "StatementInvoiceExportResponsePaymentStatus",

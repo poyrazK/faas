@@ -2554,6 +2554,14 @@ func (c *Client) GetProjectEnvironmentConfigDiff(ctx context.Context, projectSlu
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// ListProjectEnvironmentConfigVersions lists an environment's configuration
+// versions, newest first, with the keys each changed (at most limit).
+func (c *Client) ListProjectEnvironmentConfigVersions(ctx context.Context, projectSlug, environmentSlug string, limit int) (ProjectEnvironmentConfigVersionsResponse, error) {
+	var out ProjectEnvironmentConfigVersionsResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "/config/versions?limit=" + strconv.Itoa(limit)
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // GetProjectsSlugEnvironmentsEnvironmentConfig is the route-shaped alias
 // used by the SDK coverage contract. Prefer GetProjectEnvironmentConfig for
 // new Go callers.

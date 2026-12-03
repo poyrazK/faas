@@ -2501,6 +2501,8 @@ from .project_environment_config_change_kind import ProjectEnvironmentConfigChan
 from .project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
 from .project_environment_config_response import ProjectEnvironmentConfigResponse
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
+from .project_environment_config_version import ProjectEnvironmentConfigVersion
+from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
 from .project_environment_shared_secret import ProjectEnvironmentSharedSecret
 from .project_environment_shared_secret_response import ProjectEnvironmentSharedSecretResponse
 from .project_environment_shared_secrets_response import ProjectEnvironmentSharedSecretsResponse
@@ -3018,6 +3020,8 @@ from .start_deployment_cache_candidate_request import StartDeploymentCacheCandid
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
+from .startup_probe_failure import StartupProbeFailure
+from .startup_probe_failure_method import StartupProbeFailureMethod
 from .status_incident import StatusIncident
 from .status_incident_severity import StatusIncidentSeverity
 from .status_page import StatusPage
@@ -5823,6 +5827,8 @@ __all__ = (
     "ProjectEnvironmentConfigDiffResponse",
     "ProjectEnvironmentConfigResponse",
     "ProjectEnvironmentConfigResponseValues",
+    "ProjectEnvironmentConfigVersion",
+    "ProjectEnvironmentConfigVersionsResponse",
     "ProjectEnvironmentSharedSecret",
     "ProjectEnvironmentSharedSecretResponse",
     "ProjectEnvironmentSharedSecretsResponse",
@@ -6328,6 +6334,8 @@ __all__ = (
     "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
+    "StartupProbeFailure",
+    "StartupProbeFailureMethod",
     "StatusIncident",
     "StatusIncidentSeverity",
     "StatusPage",
