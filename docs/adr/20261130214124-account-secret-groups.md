@@ -193,3 +193,19 @@ values, as it does not open project environment secrets.
    fence; `env list` shows sources; owner-move refusal.
 3. CLI `secret-group …`; rotation receipt and `--restart`; docs.
 4. History and `rotate --undo`; audit review; journey in `tests/journeys`.
+
+## Amendment 1 (2026-12-03): environment clones keep their group links
+
+Owner decision. Cloning a project environment (a stage, with or without a
+checkpoint) links the new environment to every secret group linked to its
+source, so its services boot with the same group keys as the source's. The
+links are captured with the source's shared secrets (by group ID, in the same
+captured record and hash) and written when the stage is materialized; a group
+deleted between capture and materialization is skipped, and publication then
+refuses the stage because its links differ from the capture. A clone without a
+checkpoint copies the links directly. Like project environment secrets, links
+support capture, materialize and qualify; promoting a stage does not move links
+back to its source. A clone's links are not refused by the group's link limit,
+which bounds links made by hand (environments are bounded by the plan). App
+links (one app and scope) are not copied: they name an app's deployment scope,
+not an environment.

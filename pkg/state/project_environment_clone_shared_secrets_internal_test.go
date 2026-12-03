@@ -57,6 +57,39 @@ func TestMemCloneSharedSecretsMaterializeAndProve(t *testing.T) {
 	}
 }
 
+// A durable clone links the stage to the secret groups its source is linked
+// to, skips a group deleted since the capture, and publication proves the
+// stage holds exactly the captured links (ADR-20261130214124 amendment 1).
+func TestMemCloneSecretGroupLinksMaterializeAndProve(t *testing.T) {
+	const group, gone = "00000000000000000000000000000010", "00000000000000000000000000000011"
+	m := NewMemStore()
+	m.projectEnvironments["stage-id"] = ProjectEnvironment{ID: "stage-id", AccountID: "acct", ProjectID: "proj", Slug: "stage"}
+	m.secretGroups = map[string]SecretGroup{group: {ID: group, AccountID: "acct", Name: "stripe"}}
+	captured, err := normalizeCloneSharedSecrets(projectCloneSharedSecrets{GroupLinks: []string{group}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hash := cloneSharedSecretsHash(&projectCloneSharedSecrets{}); hash == cloneSharedSecretsHash(&captured) {
+		t.Fatal("a capture with links hashes like one without")
+	}
+	clone := ProjectEnvironmentClone{AccountID: "acct", ProjectID: "proj", TargetSlug: "stage"}
+	m.materializeCloneSharedSecretsLocked(clone, m.projectEnvironments["stage-id"], captured.forApps(nil), time.Now().UTC())
+	target, err := m.cloneSharedSecretsLocked("acct", "proj", "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCloneSharedSecretsProof(&captured, target); err != nil {
+		t.Fatalf("proof of the linked stage: %v", err)
+	}
+	withGone, err := normalizeCloneSharedSecrets(projectCloneSharedSecrets{GroupLinks: []string{group, gone}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCloneSharedSecretsProof(&withGone, target); !errors.Is(err, ErrConflict) {
+		t.Fatalf("proof accepted a stage missing a captured group: %v", err)
+	}
+}
+
 func TestNormalizeCloneSharedSecretsRefusesDuplicatesAndBadRows(t *testing.T) {
 	secret := projectCloneSharedSecret{Key: "K", Ciphertext: []byte("c"), Kid: "kid", ValueHash: "h", SecretVersion: 1}
 	for name, in := range map[string]projectCloneSharedSecrets{
@@ -64,6 +97,8 @@ func TestNormalizeCloneSharedSecretsRefusesDuplicatesAndBadRows(t *testing.T) {
 		"empty envelope":   {Secrets: []projectCloneSharedSecret{{Key: "K", Kid: "kid", ValueHash: "h", SecretVersion: 1}}},
 		"bad key":          {Secrets: []projectCloneSharedSecret{{Key: "1K", Ciphertext: []byte("c"), Kid: "kid", ValueHash: "h", SecretVersion: 1}}},
 		"duplicate ref":    {Refs: []projectCloneSecretRef{{AppID: "a", Key: "K", SecretName: "S"}, {AppID: "a", Key: "K", SecretName: "T"}}},
+		"duplicate group":  {GroupLinks: []string{"00000000000000000000000000000010", "00000000000000000000000000000010"}},
+		"empty group":      {GroupLinks: []string{""}},
 	} {
 		if _, err := normalizeCloneSharedSecrets(in); !errors.Is(err, ErrConflict) {
 			t.Fatalf("%s accepted: %v", name, err)

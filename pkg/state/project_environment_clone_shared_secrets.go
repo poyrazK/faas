@@ -20,6 +20,11 @@ type projectCloneSharedSecrets struct {
 	Secrets      []projectCloneSharedSecret      `json:"secrets"`
 	Refs         []projectCloneSecretRef         `json:"refs"`
 	Suppressions []projectCloneSecretSuppression `json:"suppressions"`
+	// GroupLinks are the IDs of the secret groups linked to the source
+	// environment (ADR-20261130214124 amendment 1): the stage is linked to the
+	// same groups, so its services boot with the same group keys. Omitted when
+	// empty, so a capture without links keeps the hash it had before links.
+	GroupLinks []string `json:"group_links,omitempty"`
 }
 
 type projectCloneSharedSecret struct {
@@ -70,6 +75,19 @@ func normalizeCloneSharedSecrets(in projectCloneSharedSecrets) (projectCloneShar
 		}
 		out.Suppressions = append(out.Suppressions, s)
 	}
+	for _, id := range in.GroupLinks {
+		id = canonicalMemUUID(id)
+		if id == "" {
+			return projectCloneSharedSecrets{}, ErrConflict
+		}
+		out.GroupLinks = append(out.GroupLinks, id)
+	}
+	sort.Strings(out.GroupLinks)
+	for i := 1; i < len(out.GroupLinks); i++ {
+		if out.GroupLinks[i] == out.GroupLinks[i-1] {
+			return projectCloneSharedSecrets{}, ErrConflict
+		}
+	}
 	sort.Slice(out.Secrets, func(i, j int) bool { return out.Secrets[i].Key < out.Secrets[j].Key })
 	sort.Slice(out.Refs, func(i, j int) bool {
 		a, b := out.Refs[i], out.Refs[j]
@@ -115,7 +133,7 @@ func cloneSharedSecretsHash(in *projectCloneSharedSecrets) string {
 // forApps keeps the references and suppressions of the cloned apps: the
 // capture reads the whole project, the stage holds only the cloned apps.
 func (in projectCloneSharedSecrets) forApps(apps map[string]bool) projectCloneSharedSecrets {
-	out := projectCloneSharedSecrets{Secrets: in.Secrets, Refs: []projectCloneSecretRef{}, Suppressions: []projectCloneSecretSuppression{}}
+	out := projectCloneSharedSecrets{Secrets: in.Secrets, Refs: []projectCloneSecretRef{}, Suppressions: []projectCloneSecretSuppression{}, GroupLinks: in.GroupLinks}
 	for _, r := range in.Refs {
 		if apps[canonicalMemUUID(r.AppID)] {
 			out.Refs = append(out.Refs, r)

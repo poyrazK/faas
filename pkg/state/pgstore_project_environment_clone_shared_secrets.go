@@ -39,6 +39,14 @@ func readCloneSharedSecretsDB(ctx context.Context, db sqlc.DBTX, accountID, proj
 	for _, s := range suppressions {
 		out.Suppressions = append(out.Suppressions, projectCloneSecretSuppression{AppID: uuidString(s.AppID), Key: s.Key})
 	}
+	groups, err := q.ReadProjectEnvironmentCloneSecretGroupLinks(ctx, db, sqlc.ReadProjectEnvironmentCloneSecretGroupLinksParams{
+		AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID), EnvironmentSlug: environment})
+	if err != nil {
+		return out, mapErr(err)
+	}
+	for _, id := range groups {
+		out.GroupLinks = append(out.GroupLinks, uuidString(id))
+	}
 	return normalizeCloneSharedSecrets(out)
 }
 
@@ -65,6 +73,13 @@ func materializeCloneSharedSecretsTx(ctx context.Context, tx pgx.Tx, clone Proje
 	for _, s := range captured.Suppressions {
 		if _, err := q.InsertProjectEnvironmentCloneSecretSuppression(ctx, tx, sqlc.InsertProjectEnvironmentCloneSecretSuppressionParams{AccountID: account, ProjectID: project,
 			EnvironmentSlug: clone.TargetSlug, AppID: mustPgUUID(s.AppID), Key: s.Key}); err != nil {
+			return 0, 0, mapErr(err)
+		}
+	}
+	// The link trigger advances the stage's shared secret generation.
+	for _, groupID := range captured.GroupLinks {
+		if _, err := q.InsertProjectEnvironmentCloneSecretGroupLink(ctx, tx, sqlc.InsertProjectEnvironmentCloneSecretGroupLinkParams{AccountID: account, ProjectID: project,
+			EnvironmentSlug: clone.TargetSlug, GroupID: mustPgUUID(groupID)}); err != nil {
 			return 0, 0, mapErr(err)
 		}
 	}

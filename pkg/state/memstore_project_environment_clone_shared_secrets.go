@@ -35,7 +35,44 @@ func (m *MemStore) cloneSharedSecretsLocked(accountID, projectID, environment st
 			out.Suppressions = append(out.Suppressions, projectCloneSecretSuppression{AppID: key.AppID, Key: key.Key})
 		}
 	}
+	out.GroupLinks = m.environmentSecretGroupIDsLocked(accountID, projectID, environment)
 	return normalizeCloneSharedSecrets(out)
+}
+
+// environmentSecretGroupIDsLocked lists the groups linked to an environment;
+// it mirrors ReadProjectEnvironmentCloneSecretGroupLinks.
+func (m *MemStore) environmentSecretGroupIDsLocked(accountID, projectID, environment string) []string {
+	var ids []string
+	for _, link := range m.secretGroupLinks {
+		if link.AccountID == accountID && link.Target.Kind == SecretGroupTargetEnvironment &&
+			link.Target.ProjectID == projectID && link.Target.EnvironmentSlug == environment {
+			ids = append(ids, link.GroupID)
+		}
+	}
+	return ids
+}
+
+// linkCloneSecretGroupsLocked links the target environment to the captured
+// groups that still exist; it mirrors InsertProjectEnvironmentCloneSecretGroupLink.
+func (m *MemStore) linkCloneSecretGroupsLocked(clone ProjectEnvironmentClone, groupIDs []string, now time.Time) {
+	// Captured IDs are canonical (hyphenated); MemStore keys may be compact.
+	byCanonical := make(map[string]string, len(m.secretGroups))
+	for id := range m.secretGroups {
+		byCanonical[canonicalMemUUID(id)] = id
+	}
+	for _, captured := range groupIDs {
+		groupID, ok := byCanonical[canonicalMemUUID(captured)]
+		if !ok || m.secretGroups[groupID].AccountID != clone.AccountID {
+			continue
+		}
+		target := SecretGroupLinkTarget{Kind: SecretGroupTargetEnvironment, ProjectID: clone.ProjectID, EnvironmentSlug: clone.TargetSlug}
+		if m.secretGroupLinks == nil {
+			m.secretGroupLinks = map[string]SecretGroupLink{}
+		}
+		link := SecretGroupLink{ID: newID(), GroupID: groupID, AccountID: clone.AccountID, Target: target, CreatedAt: now}
+		m.secretGroupLinks[link.ID] = link
+		m.secretGroupLinkChangedLocked(link)
+	}
 }
 
 // materializeCloneSharedSecretsLocked writes captured shared secrets,
@@ -77,6 +114,7 @@ func (m *MemStore) materializeCloneSharedSecretsLocked(clone ProjectEnvironmentC
 		m.appEnvironmentSecretSuppressions[environmentSecretRefKey{app.ID, target.ID, s.Key}] = now
 		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(app.ID, target.Slug, now)
 	}
+	m.linkCloneSecretGroupsLocked(clone, captured.GroupLinks, now)
 	return len(captured.Secrets), refs
 }
 
