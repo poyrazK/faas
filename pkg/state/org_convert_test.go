@@ -169,7 +169,7 @@ func exerciseOrgConvertToPersonal(t *testing.T, newStore func() state.Store) {
 	t.Run("a bucket bound to no app refuses after the moves and rolls them back", func(t *testing.T) {
 		store, f, _ := setup(t, "cbkt")
 		bucketID := uuid.NewString()
-		if _, err := store.ReserveObjectBucket(t.Context(), state.ObjectBucket{
+		if _, err := store.(state.ObjectBucketStore).ReserveObjectBucket(t.Context(), state.ObjectBucket{
 			ID: bucketID, OrgID: f.company.ID, AccountID: f.alice.ID, Name: "cbkt-loose", Scope: "default", Region: "us-east-1",
 			BackendID: "test", BackendFingerprint: strings.Repeat("a", 64), PhysicalName: "gregale-" + strings.ReplaceAll(bucketID, "-", ""),
 		}, 10); err != nil {
