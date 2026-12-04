@@ -3127,7 +3127,7 @@ func (m *Metrics) ObserveWAFEmergencySkip(appID, reason string) {
 	if m == nil || m.wafEmergencySkips == nil {
 		return
 	}
-	if reason != WAFInlineSkipBudget && reason != WAFInlineSkipAccountShare {
+	if reason != WAFInlineSkipBudget && reason != WAFInlineSkipAccountShare && reason != WAFInlineSkipNetworkBudget {
 		reason = WAFInlineSkipBusy
 	}
 	m.wafEmergencySkips.WithLabelValues(appID, reason).Inc()
