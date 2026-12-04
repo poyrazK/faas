@@ -15,15 +15,6 @@ import (
 // an atomic project scan and apply.
 const ProjectImagePinsField = "image_pins"
 
-// ProjectImagePin is the digest one image workload deploys. Image is the
-// Compose `image:` value the CLI resolved; the server deploys the pin only
-// when its own scan of the uploaded source reads the same value, so a pin
-// can never apply to a different tag.
-type ProjectImagePin struct {
-	Image  string `json:"image"`
-	Digest string `json:"digest"`
-}
-
 type projectImagePinsContextKey struct{}
 
 // ContextWithProjectImagePins makes the next project scan or apply send

@@ -125,3 +125,12 @@ func projectProgressiveRequested(ctx context.Context) bool {
 	requested, _ := ctx.Value(projectProgressiveContextKey{}).(bool)
 	return requested
 }
+
+// ProjectImagePin is the digest one image workload deploys. Image is the
+// Compose `image:` value the CLI resolved; the server deploys the pin only
+// when its own scan of the uploaded source reads the same value, so a pin
+// can never apply to a different tag (ADR-20261019120004 amendment 1).
+type ProjectImagePin struct {
+	Image  string `json:"image"`
+	Digest string `json:"digest"`
+}
