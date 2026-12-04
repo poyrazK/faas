@@ -580,10 +580,13 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 				t.Fatalf("offline verify exit=%d, output=%s", exit, stdout.String())
 			}
 			if tc.reason == "serving_releases_changed" {
-				if out.Current != nil || out.Change != nil || out.RetryAt == nil || out.Resume == nil ||
-					out.Resume.Rollout != nil || servingReads.Load() != 1 ||
-					len(out.ServingDeploymentIDs) != 1 || out.ServingDeploymentIDs[0] != "replacement-release" {
+				if out.Current != nil || out.Change != nil || servingReads.Load() != 1 ||
+					!slices.Equal(out.ServingDeploymentIDs, []string{"replacement-release"}) {
 					t.Fatalf("saved verification retained superseded release evidence: %s", saved)
+				}
+				if out.RetryAt == nil || out.Resume == nil || out.Resume.Rollout == nil ||
+					out.Resume.Rollout.DeploymentID != "new-release" || !out.Resume.Rollout.CompletedAt.Equal(rollbackCompleted) {
+					t.Fatalf("saved verification lost the original rollout for retry: %s", saved)
 				}
 				return
 			}
