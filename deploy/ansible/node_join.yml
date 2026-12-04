@@ -3058,7 +3058,9 @@
     - name: Activate the compute services
       block:
         - name: Register the app edge on each control plane before it can serve
-          ansible.builtin.include_tasks: roles/_shared/tasks/cache_inspection_join_edge.yml
+          ansible.builtin.include_role:
+            name: cache_inspection_inventory
+            tasks_from: cache_inspection_join_edge
           vars:
             faas_join_edge_action: add
             faas_join_edge_control_planes: "{{ groups['control_plane'] | default([]) }}"

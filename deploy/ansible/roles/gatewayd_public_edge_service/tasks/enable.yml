@@ -322,7 +322,9 @@
     - groups['control_plane'] | default([]) | length > 0
 
 - name: gatewayd_public_edge_service — restore an unfenced host to the verification inventory
-  ansible.builtin.include_tasks: ../../_shared/tasks/cache_inspection_join_edge.yml
+  ansible.builtin.include_role:
+    name: cache_inspection_inventory
+    tasks_from: cache_inspection_join_edge
   vars:
     faas_join_edge_action: restore
     faas_join_edge_control_planes: "{{ groups['control_plane'] }}"

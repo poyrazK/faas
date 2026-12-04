@@ -57,7 +57,9 @@
     faas_join_edge_withdraw_hosts: "{{ faas_join_edge_inventory_update.results | selectattr('changed') | map(attribute='faas_join_edge_control_host') | list }}"
 
 - name: Withdraw only the inventory entries introduced by this join
-  ansible.builtin.include_tasks: cache_inspection_join_edge.yml
+  ansible.builtin.include_role:
+    name: cache_inspection_inventory
+    tasks_from: cache_inspection_join_edge
   vars:
     faas_join_edge_action: remove
     faas_join_edge_control_planes: "{{ faas_join_edge_withdraw_hosts }}"

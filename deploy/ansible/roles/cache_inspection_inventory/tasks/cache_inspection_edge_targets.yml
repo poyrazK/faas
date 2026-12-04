@@ -6,11 +6,11 @@
     argv:
       - python3
       - -c
-      - "{{ lookup('ansible.builtin.file', playbook_dir ~ '/roles/_shared/files/cache_inspection_join_edge.py') }}"
+      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/cache_inspection_join_edge.py') }}"
       - /etc/faas/cache-inspection-edge-targets
       - reconcile
       - ""
       - ""
-    stdin: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/roles/_shared/templates/cache-inspection-edge-targets.j2') }}"
+    stdin: "{{ lookup('ansible.builtin.template', role_path ~ '/templates/cache-inspection-edge-targets.j2') }}"
   register: faas_cache_inspection_inventory_reconcile
   changed_when: (faas_cache_inspection_inventory_reconcile.stdout | default('')) == 'updated'
