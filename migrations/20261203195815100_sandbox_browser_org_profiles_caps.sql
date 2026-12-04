@@ -64,5 +64,15 @@ DROP TRIGGER IF EXISTS accounts_request_sandbox_browser_profiles_delete ON accou
 DROP FUNCTION IF EXISTS request_sandbox_browser_profiles_delete();
 ALTER TABLE sandbox_browser_profile_saves DROP CONSTRAINT IF EXISTS sandbox_browser_profile_saves_namespace_fk;
 ALTER TABLE sandbox_browser_profiles DROP CONSTRAINT IF EXISTS sandbox_browser_profiles_namespace_fk;
+DELETE FROM sandbox_browser_profile_saves sv WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = sv.account_id);
+UPDATE sandbox_sessions SET browser_profile_id = NULL, browser_profile_mode = NULL
+ WHERE browser_profile_id IN (SELECT p.id FROM sandbox_browser_profiles p WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = p.account_id));
+DELETE FROM sandbox_browser_profiles p WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = p.account_id);
+ALTER TABLE sandbox_browser_profiles ADD CONSTRAINT sandbox_browser_profiles_account_id_fkey
+  FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE sandbox_browser_profiles VALIDATE CONSTRAINT sandbox_browser_profiles_account_id_fkey;
+ALTER TABLE sandbox_browser_profile_saves ADD CONSTRAINT sandbox_browser_profile_saves_account_id_fkey
+  FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE sandbox_browser_profile_saves VALIDATE CONSTRAINT sandbox_browser_profile_saves_account_id_fkey;
 ALTER TABLE sandbox_sessions DROP CONSTRAINT IF EXISTS sandbox_sessions_max_actions_check;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS max_actions;

@@ -61,9 +61,11 @@ func (h *Handler) orgProfileOwner(ctx context.Context, actor state.Account, slug
 	if err != nil {
 		return org, orgLookupProblem(err)
 	}
+	member.Role = snapshot.Role
+	if prob := authz.AuthorizeOrgAction(authmw.WithPrincipal(ctx, actor, key, &member), action, h.OrgAudit); prob != nil {
+		return org, prob
+	}
 	switch {
-	case !authz.Can(snapshot.Role, action):
-		return org, api.ErrOrgRoleForbidden(action.String())
 	case !org.ResourceOwnershipEnabled:
 		return org, api.NewProblem(http.StatusConflict, api.CodeBrowserProfileOwnershipRequired, "Organization billing adoption required",
 			"complete organization billing adoption before using organization browser profiles")
@@ -86,15 +88,14 @@ func orgNotFound() *api.Problem {
 }
 
 // orgBrowserProfileClaim points a session's claim at the organization's
-// profile, which a member allowed org.use_browser_profiles uses within the
-// organization's plan.
+// profile, which a member allowed org.use_browser_profiles uses. Admission
+// never creates an org profile, so the claim carries no profile count.
 func (h *Handler) orgBrowserProfileClaim(ctx context.Context, acct state.Account, claim *agentstore.BrowserProfileClaim, slug string) *api.Problem {
 	org, prob := h.orgProfileOwner(ctx, acct, slug, authz.OrgActionUseBrowserProfiles)
 	if prob != nil {
 		return prob
 	}
 	claim.OwnerID = org.ID
-	claim.Max = api.SandboxBrowserProfilesMax[org.Plan.PlanIndex()]
 	return nil
 }
 

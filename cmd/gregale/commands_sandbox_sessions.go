@@ -93,7 +93,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "--egress-proxy needs --network web\n")
 		return 1
 	}
-	if problem := sandboxBrowserFlagsProblem(*browser, *record, *maxActions, *profile, *profileOrg, *profileMode, *lifetime); problem != "" {
+	if problem := sandboxBrowserFlagsProblem(*browser, *preset == "desktop", *record, *maxActions, *profile, *profileOrg, *profileMode, *lifetime); problem != "" {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		return 1
 	}
@@ -143,12 +143,15 @@ func cmdSandboxSessionCreate(args []string) int {
 	return 0
 }
 
-// sandboxBrowserFlagsProblem refuses browser flags without --browser and a
-// negative cap; apid checks them against the plan.
-func sandboxBrowserFlagsProblem(browser, record bool, maxActions int, profile, profileOrg, profileMode string, lifetime time.Duration) string {
+// sandboxBrowserFlagsProblem refuses --profile without --browser, --record
+// without --browser or --preset desktop, and a negative cap; apid checks
+// them against the plan.
+func sandboxBrowserFlagsProblem(browser, desktop, record bool, maxActions int, profile, profileOrg, profileMode string, lifetime time.Duration) string {
 	switch {
-	case !browser && (record || profile != ""):
-		return "--record and --profile need --browser"
+	case !browser && profile != "":
+		return "--profile needs --browser"
+	case !browser && !desktop && record:
+		return "--record needs --browser or --preset desktop"
 	case maxActions < 0:
 		return "--max-actions must be at least 1"
 	case lifetime < 0:

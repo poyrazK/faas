@@ -2,8 +2,8 @@
 // created explicitly within the organization's profiles; sessions of two
 // members name it, never create it, and share one writer; a session holding
 // it reads the organization as the owner whose plan bounds its saves;
-// deleting the organization asks for its profiles to be swept; and a
-// session's own action cap stops the HTTP API at it and carries to its
+// a saved one leaves storage metering working; deleting the organization
+// asks for its profiles to be swept; and a session's own action cap stops the HTTP API at it and carries to its
 // forks.
 package agents_test
 
@@ -69,6 +69,15 @@ func TestOrgBrowserProfiles(t *testing.T) {
 	}
 	if err := s.DeleteBrowserProfile(ctx, testOrg, "crm"); !errors.As(err, &inUse) {
 		t.Fatalf("delete while held = %v", err)
+	}
+	// A saved organization profile does not stop the hourly storage
+	// metering, which keys accounts.
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_browser_profiles SET storage_key=$2, bytes=1024 WHERE id=$1", got.ProfileID,
+		save.StorageKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordSandboxStorageHour(ctx); err != nil {
+		t.Fatalf("storage metering with a saved organization profile: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE id IN ($1, $2)`, writer.ID, reader.ID); err != nil {
 		t.Fatal(err)

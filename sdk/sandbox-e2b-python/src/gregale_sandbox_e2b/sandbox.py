@@ -220,6 +220,8 @@ class Sandbox:
             resolution=resolution,
         )
         body["browser"] = True if browser else None
+        if not browser_profile and (browser_profile_org or browser_profile_mode):
+            raise InvalidArgumentException("browser_profile_org and browser_profile_mode need browser_profile")
         body["browser_profile"] = (
             {
                 "name": browser_profile,

@@ -124,6 +124,12 @@ time is what RAM-seconds bill.
   no longer cascades its profile rows away (leaving their archives behind):
   a trigger asks for them to be deleted, and agentd's sweep removes rows and
   archives once no session holds them.
+- Hourly sandbox storage metering (`sandbox_storage_hours`, dark) keys
+  accounts and leaves organization profiles out. Metering them waits for
+  organization storage metering; nothing bills stored bytes yet.
+- Organization routes authorize with `AuthorizeOrgAction`, so a refused
+  member leaves `authz.denied` evidence. Admission holds an organization
+  profile under the organization's lock as well as the member's.
 - The cap is one integer per session and a `least()` in one statement.
 
 ## Alternatives considered

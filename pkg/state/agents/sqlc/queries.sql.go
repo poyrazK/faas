@@ -6320,6 +6320,7 @@ WITH paused AS (
    GROUP BY sb.account_id
 ), profiles AS (
   SELECT p.account_id, sum(p.bytes)::bigint AS bytes FROM sandbox_browser_profiles p
+   JOIN accounts a ON a.id = p.account_id
    WHERE p.storage_key IS NOT NULL
    GROUP BY p.account_id
 ), recordings AS (
@@ -6347,6 +6348,8 @@ ON CONFLICT (account_id, hour) DO NOTHING
 // newest backup (4194304 is volbackup.ChunkBytes). ADR-20261128180713 §2:
 // an account's saved browser profiles count too, with or without paused
 // sessions, and ADR-20261201081510 §4 its stored browser recordings.
+// Organization profiles (ADR-20261203195815 §1) are not an account's and
+// are left out: this table keys accounts.
 func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxStorageHour)
 	if err != nil {

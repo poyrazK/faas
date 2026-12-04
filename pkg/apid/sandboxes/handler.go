@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -76,6 +77,8 @@ type Handler struct {
 	// Orgs resolves an organization and the caller's membership for its
 	// browser profiles (ADR-20261203195815 §2); nil refuses them.
 	Orgs OrgProfileOrgs
+	// OrgAudit records organization authorization denials (authz.denied).
+	OrgAudit authz.AuditEmitter
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool

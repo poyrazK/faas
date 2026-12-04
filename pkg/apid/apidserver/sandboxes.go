@@ -101,6 +101,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		}
 		if o, ok := s.store.(sandboxes.OrgProfileOrgs); ok {
 			h.Orgs = o
+			h.OrgAudit = loadOrgAuditFrom(s.audit)
 		}
 	}
 	if s.sessions != nil {

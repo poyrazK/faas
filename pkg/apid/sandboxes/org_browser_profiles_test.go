@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +76,40 @@ func newOrgFixture(t *testing.T, role state.OrgRole) (*fixture, *fakeOrgs) {
 		roles: map[string]state.OrgRole{account: role}}
 	f.h.Orgs = orgs
 	return f, orgs
+}
+
+// deniedAudit records authz.denied events.
+type deniedAudit struct {
+	mu      sync.Mutex
+	actions []any
+}
+
+func (a *deniedAudit) Emit(_ context.Context, event string, _ *string, fields map[string]any) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if event == "authz.denied" {
+		a.actions = append(a.actions, fields["action"])
+	}
+}
+
+// A member refused an organization's profile action leaves authz.denied
+// evidence, as every org route does.
+func TestOrgBrowserProfileDenialIsAudited(t *testing.T) {
+	f, _ := newOrgFixture(t, state.OrgRoleDeveloper)
+	audit := &deniedAudit{}
+	f.h.OrgAudit = audit
+	f.store.orgProfiles = map[string][]agentstore.BrowserProfile{orgID: {{Name: "crm"}}}
+	if code, _ := orgCall(t, f.h.DeleteOrgBrowserProfile, http.MethodDelete, "/v1/orgs/acme/browser-profiles/crm", "", "crm", nil); code != http.StatusForbidden {
+		t.Fatalf("developer delete = %d", code)
+	}
+	if code, _ := orgCall(t, f.h.ListOrgBrowserProfiles, http.MethodGet, "/v1/orgs/acme/browser-profiles", "", "", nil); code != http.StatusOK {
+		t.Fatalf("developer list = %d", code)
+	}
+	audit.mu.Lock()
+	defer audit.mu.Unlock()
+	if len(audit.actions) != 1 || audit.actions[0] != "org.manage_browser_profiles" {
+		t.Fatalf("audited denials %v", audit.actions)
+	}
 }
 
 // orgCall runs an organization route's handler with its path values.

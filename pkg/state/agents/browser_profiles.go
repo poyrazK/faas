@@ -104,14 +104,19 @@ func BrowserProfileSaveKey(accountID, profileID, saveID string) string {
 }
 
 // holdBrowserProfile makes session hold the claimed profile, creating it
-// within the plan's profiles, inside the account's lock.
+// within the plan's profiles, inside the account's lock. An organization's
+// profile is held under the organization's lock as well, which its creates,
+// deletes and saves take.
 func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, accountID, sessionID string, c BrowserProfileClaim) error {
 	if !ValidBrowserProfileName(c.Name) || (c.Mode != BrowserProfileReadWrite && c.Mode != BrowserProfileReadOnly) {
 		return fmt.Errorf("hold browser profile: invalid name %q or mode %q", c.Name, c.Mode)
 	}
 	owner := accountID
-	if c.OwnerID != "" {
+	if c.OwnerID != "" && c.OwnerID != accountID {
 		owner = c.OwnerID
+		if err := s.q.LockAccountAgents(ctx, tx, owner); err != nil {
+			return fmt.Errorf("lock browser profile owner: %w", err)
+		}
 	}
 	row, err := s.q.LockSandboxBrowserProfile(ctx, tx, sqlc.LockSandboxBrowserProfileParams{AccountID: owner, Name: c.Name})
 	var id string

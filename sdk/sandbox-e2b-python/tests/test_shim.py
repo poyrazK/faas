@@ -304,6 +304,8 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "browser": True,
                                              "browser_profile": {"name": "crm", "mode": "read_only", "org": "acme"},
                                              "max_actions": 40})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
 
     def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
         # adr: 20261201180101 §1 — browser() starts Chromium once and hands
