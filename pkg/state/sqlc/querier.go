@@ -7883,6 +7883,8 @@ type Querier interface {
 	ReadReleaseEventRoutingHandlerRetryRecoveries(ctx context.Context, db DBTX, arg ReadReleaseEventRoutingHandlerRetryRecoveriesParams) ([]ReadReleaseEventRoutingHandlerRetryRecoveriesRow, error)
 	ReadReleaseEventRoutingHandlerRetrySelections(ctx context.Context, db DBTX, arg ReadReleaseEventRoutingHandlerRetrySelectionsParams) ([]ReadReleaseEventRoutingHandlerRetrySelectionsRow, error)
 	ReadReleaseEventRoutingHandlerRetrySlotReleaseWakeHealth(ctx context.Context, db DBTX) (ReadReleaseEventRoutingHandlerRetrySlotReleaseWakeHealthRow, error)
+	// A wake's age runs from when it was recorded: a postponed attempt moves
+	// pending_wake_at with the follow-up but keeps pending_wake_recorded_at.
 	ReadReleaseEventRoutingHandlerRetryWakeHealth(ctx context.Context, db DBTX) (ReadReleaseEventRoutingHandlerRetryWakeHealthRow, error)
 	ReadReleaseEventRoutingImpactBaseline(ctx context.Context, db DBTX, arg ReadReleaseEventRoutingImpactBaselineParams) (ReadReleaseEventRoutingImpactBaselineRow, error)
 	// Bind completion to the original receipt and its exact captured recipient.

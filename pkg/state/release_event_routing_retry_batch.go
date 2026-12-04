@@ -388,12 +388,9 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 	if err != nil {
 		return false, err
 	}
-	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, lockRoutingRetryGrantAndJob(ctx, q, item.ConfirmedAccess, item.AccountID, item.JobID, item.ClaimKey))
+	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, lockRoutingRetryGrantAndJob(ctx, q, item.ConfirmedAccess, item.AccountID, item.JobID))
 	if err != nil {
 		return false, err
-	}
-	if errors.Is(attemptErr, errRoutingRetryTaken) {
-		return false, attemptErr
 	}
 	// The batch's grant and the item's receipt never change after insert, so
 	// only the item's state needs the recheck under its row lock.
@@ -413,7 +410,7 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 		})
 	}
 	status, reason, retryErr := deferredRoutingRetryOutcome(err)
-	if retryErr != nil || routingRetryLockContended(err) {
+	if retryErr != nil || routingRetryLockContended(err) || errors.Is(err, errRoutingRetryJobBusy) {
 		status = locked.State
 	}
 	next, attempts, retryErr := routingRetryNextAttempt(now, routingRetryAttempts{locked.FailedAttempts, locked.ContendedAttempts}, err, retryErr)

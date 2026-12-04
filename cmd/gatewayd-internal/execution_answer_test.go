@@ -55,3 +55,19 @@ func TestRecordExecutionAnswerRunsInBackgroundWhileWritersAreFree(t *testing.T) 
 		t.Fatalf("answers recorded = %v, want dep-1 and dep-2", got)
 	}
 }
+
+func TestWaitExecutionAnswersWaitsForBackgroundWrites(t *testing.T) {
+	store := blockingAnswerStore{release: make(chan struct{}), done: make(chan string, 1)}
+	a := &synthAdapter{answerWriters: make(chan struct{}, 1)}
+	a.recordExecutionAnswer(t.Context(), store, state.Invocation{ID: "inv-1"}, "dep-1")
+	if a.waitExecutionAnswers(20 * time.Millisecond) {
+		t.Fatal("wait returned before the background write finished")
+	}
+	close(store.release)
+	if !a.waitExecutionAnswers(time.Second) {
+		t.Fatal("wait timed out after the background write finished")
+	}
+	if got := <-store.done; got != "dep-1" {
+		t.Fatalf("answer recorded = %q, want dep-1", got)
+	}
+}

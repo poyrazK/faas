@@ -254,7 +254,10 @@ func countReleaseEventExecutionAttempt(report *api.ReleaseEventExecutionWatch, d
 
 func judgeReleaseEventExecutionWatch(report *api.ReleaseEventExecutionWatch, now, end time.Time) {
 	report.Status, report.Reason = api.ReleaseEventLossWatchObserving, "collecting"
-	if !now.Before(end) {
+	// Answers are recorded just after their attempts (see
+	// api.ReleaseEventExecutionAnswerGrace), so the final verdict waits for
+	// the ones attempts near the end of the window have not recorded yet.
+	if !now.Before(end.Add(api.ReleaseEventExecutionAnswerGrace)) {
 		report.FinishedAt = &now
 		switch {
 		case report.Truncated || report.Unknown > 0 || report.Pending > 0:

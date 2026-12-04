@@ -515,8 +515,10 @@ type synthAdapter struct {
 	// and telemetry (invocation_telemetry.go); nil records nothing.
 	requestObserver *invocationRequestObserver
 	// answerWriters bounds the background writes that record which
-	// deployment answered an event delivery; nil records inline.
+	// deployment answered an event delivery; nil records inline. answers
+	// tracks them so shutdown can wait for them (waitExecutionAnswers).
 	answerWriters chan struct{}
+	answers       sync.WaitGroup
 }
 
 func (a *synthAdapter) Wake(ctx context.Context, appID string) error { return a.wake(ctx, appID) }
@@ -539,12 +541,33 @@ func (a *synthAdapter) recordExecutionAnswer(ctx context.Context, store state.Re
 		// The delivery finishes before the write; keep its values, not its
 		// cancellation.
 		background := context.WithoutCancel(ctx)
+		a.answers.Add(1)
 		go func() {
+			defer a.answers.Done()
 			defer func() { <-a.answerWriters }()
 			record(background)
 		}()
 	default:
 		record(ctx)
+	}
+}
+
+// waitExecutionAnswers waits, at most bound, for background answer writes,
+// so they finish before the daemon closes its database pool. It reports
+// whether they all finished.
+func (a *synthAdapter) waitExecutionAnswers(bound time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		a.answers.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 
@@ -2840,6 +2863,13 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// per-node healthyCount as it always did).
 	deps.warmHints = newWarmHintConsumer(sched, warmHintCache, log, nil)
 	go deps.warmHints.Run(ctx)
+	// Background answer writes each end within their own timeout; let them
+	// land before the caller closes the pool.
+	defer func() {
+		if !synth.waitExecutionAnswers(2 * api.ReleaseEventExecutionAnswerTimeout) {
+			log.Warn("gatewayd-internal: release event handler answers still recording at shutdown")
+		}
+	}()
 	return runWithDeps(ctx, log, deps)
 }
 

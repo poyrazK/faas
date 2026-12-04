@@ -157,12 +157,14 @@ SELECT l.failed_attempts,l.contended_attempts,l.attempt_trigger,l.capacity_reche
 FROM locked l;
 
 -- name: ReadReleaseEventRoutingHandlerRetryWakeHealth :one
+-- A wake's age runs from when it was recorded: a postponed attempt moves
+-- pending_wake_at with the follow-up but keeps pending_wake_recorded_at.
 SELECT count(*)::bigint AS ready_wakes,
-    coalesce(extract(epoch FROM statement_timestamp()-min(pending_wake_at)),0)::double precision AS oldest_ready_wake_seconds
+    coalesce(extract(epoch FROM statement_timestamp()-min(coalesce(pending_wake_recorded_at,pending_wake_at))),0)::double precision AS oldest_ready_wake_seconds
 FROM release_event_routing_handler_retry_selection_items
 WHERE state='waiting' AND wait_reason='delivery_capacity'
     AND pending_wake_trigger IN ('slot_release','consumer_limit_increase','account_plan_upgrade')
-    AND pending_wake_at=followup_due_at AND pending_wake_at<=statement_timestamp();
+    AND pending_wake_at=followup_due_at AND coalesce(pending_wake_recorded_at,pending_wake_at)<=statement_timestamp();
 
 -- name: ReadReleaseEventRoutingHandlerRetrySlotReleaseWakeHealth :one
 SELECT count(*)::bigint AS wakes_awaiting_reconciliation,
@@ -451,10 +453,12 @@ SET next_attempt_at=CASE WHEN followup_due_at IS NULL THEN sqlc.arg(next_attempt
     followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
     failed_attempts=sqlc.arg(failed_attempts)::integer,contended_attempts=sqlc.arg(contended_attempts)::integer,
     last_attempt_at=sqlc.arg(last_attempt_at)::timestamptz,last_attempt_trigger=sqlc.arg(last_attempt_trigger)::text,
+    pending_wake_trigger=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
+        THEN pending_wake_trigger END,
     pending_wake_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
-        THEN sqlc.arg(next_attempt_at)::timestamptz ELSE pending_wake_at END,
+        THEN sqlc.arg(next_attempt_at)::timestamptz END,
     pending_wake_recorded_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
-        THEN coalesce(pending_wake_recorded_at,pending_wake_at) ELSE pending_wake_recorded_at END
+        THEN coalesce(pending_wake_recorded_at,pending_wake_at) END
 WHERE selection_id=sqlc.arg(selection_id)::uuid AND position=sqlc.arg(position)::integer;
 
 -- name: ScheduleReleaseEventRoutingHandlerRetrySelectionNotice :exec

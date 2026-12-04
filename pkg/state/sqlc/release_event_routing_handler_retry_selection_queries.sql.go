@@ -477,10 +477,12 @@ SET next_attempt_at=CASE WHEN followup_due_at IS NULL THEN $1::timestamptz ELSE 
     followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN $1::timestamptz END,
     failed_attempts=$2::integer,contended_attempts=$3::integer,
     last_attempt_at=$4::timestamptz,last_attempt_trigger=$5::text,
+    pending_wake_trigger=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
+        THEN pending_wake_trigger END,
     pending_wake_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
-        THEN $1::timestamptz ELSE pending_wake_at END,
+        THEN $1::timestamptz END,
     pending_wake_recorded_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
-        THEN coalesce(pending_wake_recorded_at,pending_wake_at) ELSE pending_wake_recorded_at END
+        THEN coalesce(pending_wake_recorded_at,pending_wake_at) END
 WHERE selection_id=$6::uuid AND position=$7::integer
 `
 
@@ -733,11 +735,11 @@ func (q *Queries) ReadReleaseEventRoutingHandlerRetrySlotReleaseWakeHealth(ctx c
 
 const readReleaseEventRoutingHandlerRetryWakeHealth = `-- name: ReadReleaseEventRoutingHandlerRetryWakeHealth :one
 SELECT count(*)::bigint AS ready_wakes,
-    coalesce(extract(epoch FROM statement_timestamp()-min(pending_wake_at)),0)::double precision AS oldest_ready_wake_seconds
+    coalesce(extract(epoch FROM statement_timestamp()-min(coalesce(pending_wake_recorded_at,pending_wake_at))),0)::double precision AS oldest_ready_wake_seconds
 FROM release_event_routing_handler_retry_selection_items
 WHERE state='waiting' AND wait_reason='delivery_capacity'
     AND pending_wake_trigger IN ('slot_release','consumer_limit_increase','account_plan_upgrade')
-    AND pending_wake_at=followup_due_at AND pending_wake_at<=statement_timestamp()
+    AND pending_wake_at=followup_due_at AND coalesce(pending_wake_recorded_at,pending_wake_at)<=statement_timestamp()
 `
 
 type ReadReleaseEventRoutingHandlerRetryWakeHealthRow struct {
@@ -745,6 +747,8 @@ type ReadReleaseEventRoutingHandlerRetryWakeHealthRow struct {
 	OldestReadyWakeSeconds float64
 }
 
+// A wake's age runs from when it was recorded: a postponed attempt moves
+// pending_wake_at with the follow-up but keeps pending_wake_recorded_at.
 func (q *Queries) ReadReleaseEventRoutingHandlerRetryWakeHealth(ctx context.Context, db DBTX) (ReadReleaseEventRoutingHandlerRetryWakeHealthRow, error) {
 	row := db.QueryRow(ctx, readReleaseEventRoutingHandlerRetryWakeHealth)
 	var i ReadReleaseEventRoutingHandlerRetryWakeHealthRow

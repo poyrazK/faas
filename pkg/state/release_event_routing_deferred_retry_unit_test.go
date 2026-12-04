@@ -36,6 +36,8 @@ func TestRoutingRetryNextAttemptBacksOffOnUnexpectedFailures(t *testing.T) {
 		{"contention below the limit", routingRetryAttempts{0, limit - 2}, contended, interval, routingRetryAttempts{0, limit - 1}, false},
 		{"contention at the limit fails", routingRetryAttempts{0, limit - 1}, contended, 2 * interval, routingRetryAttempts{1, limit}, true},
 		{"contention past the limit backs off", routingRetryAttempts{1, limit}, contended, 4 * interval, routingRetryAttempts{2, limit + 1}, true},
+		{"busy job postpones by the backoff, counting nothing", routingRetryAttempts{3, 1}, errRoutingRetryJobBusy, 8 * interval, routingRetryAttempts{3, 1}, false},
+		{"busy job with no failures waits one interval", routingRetryAttempts{}, errRoutingRetryJobBusy, interval, routingRetryAttempts{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, retryErr := deferredRoutingRetryOutcome(tc.err)
