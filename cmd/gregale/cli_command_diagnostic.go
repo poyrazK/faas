@@ -40,12 +40,12 @@ func rootCommandSuggestion(name string) (string, bool) {
 	if !jsonOutput {
 		return suggestCommand(name)
 	}
-	commands := offlineCapabilityView().discoverableCommands(visibleCliCommands())
+	commands := offlineDiscoverableCliCommands()
 	return suggestCommandFrom(name, cliTreeManifest(commands), commands)
 }
 
 func describeCommandDiagnostic(kind string, words []string) *cliFlagDiagnostic {
-	commands := offlineCapabilityView().discoverableCommands(visibleCliCommands())
+	commands := offlineDiscoverableCliCommands()
 	manifest := cliTreeManifest(commands)
 	words = strings.Fields(cliTreeSpellPath(strings.Join(manifestVerbNames(words), " ")))
 	return commandDiagnosticFrom(kind, words, manifest)

@@ -4366,7 +4366,14 @@ type SandboxRunDesktopAction struct {
 	// target is open's file path or URL.
 	Target string `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
 	// settle_ms is the wait after the command before the screenshot.
-	SettleMs      int32 `protobuf:"varint,13,opt,name=settle_ms,json=settleMs,proto3" json:"settle_ms,omitempty"`
+	SettleMs int32 `protobuf:"varint,13,opt,name=settle_ms,json=settleMs,proto3" json:"settle_ms,omitempty"`
+	// ADR-20261124075005 amendment 9: ref is an element of the last tree and
+	// element_action what an element action does to it (set_text's text is
+	// the action's); scope is what a tree reads, window or all, its program
+	// filter in app.
+	Ref           int32  `protobuf:"varint,14,opt,name=ref,proto3" json:"ref,omitempty"`
+	ElementAction string `protobuf:"bytes,15,opt,name=element_action,json=elementAction,proto3" json:"element_action,omitempty"`
+	Scope         string `protobuf:"bytes,16,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4490,6 +4497,27 @@ func (x *SandboxRunDesktopAction) GetSettleMs() int32 {
 		return x.SettleMs
 	}
 	return 0
+}
+
+func (x *SandboxRunDesktopAction) GetRef() int32 {
+	if x != nil {
+		return x.Ref
+	}
+	return 0
+}
+
+func (x *SandboxRunDesktopAction) GetElementAction() string {
+	if x != nil {
+		return x.ElementAction
+	}
+	return ""
+}
+
+func (x *SandboxRunDesktopAction) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
@@ -5946,12 +5974,15 @@ func (*SandboxRunThawed) Descriptor() ([]byte, []int) {
 // crashcrypt key; mode is read_write (the session saves it) or read_only;
 // max_bytes bounds what is unpacked.
 type SandboxBrowserProfile struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProfileId     string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
-	Mode          string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
-	StorageKey    string                 `protobuf:"bytes,3,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
-	SealedKey     []byte                 `protobuf:"bytes,4,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
-	MaxBytes      int64                  `protobuf:"varint,5,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ProfileId  string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	Mode       string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	StorageKey string                 `protobuf:"bytes,3,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
+	SealedKey  []byte                 `protobuf:"bytes,4,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
+	MaxBytes   int64                  `protobuf:"varint,5,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	// "desktop" for a desktop profile (ADR-20261124075005 amendment 10);
+	// empty is a browser profile.
+	Kind          string `protobuf:"bytes,6,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6019,6 +6050,13 @@ func (x *SandboxBrowserProfile) GetMaxBytes() int64 {
 		return x.MaxBytes
 	}
 	return 0
+}
+
+func (x *SandboxBrowserProfile) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
 }
 
 // A browser session's recording, as vmmd's RunSandboxRecording.
@@ -12014,7 +12052,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x03tab\x18\x11 \x01(\x05R\x03tab\x12H\n" +
 	"\adesktop\x18\x12 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\x12\x19\n" +
 	"\bmcp_tool\x18\x13 \x01(\tR\amcpTool\x12#\n" +
-	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\"\xb6\x02\n" +
+	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\"\x85\x03\n" +
 	"\x17SandboxRunDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +
@@ -12029,7 +12067,10 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	" \x01(\tR\x03app\x12\x19\n" +
 	"\bapp_args\x18\v \x03(\tR\aappArgs\x12\x16\n" +
 	"\x06target\x18\f \x01(\tR\x06target\x12\x1b\n" +
-	"\tsettle_ms\x18\r \x01(\x05R\bsettleMs\"\xe4\x01\n" +
+	"\tsettle_ms\x18\r \x01(\x05R\bsettleMs\x12\x10\n" +
+	"\x03ref\x18\x0e \x01(\x05R\x03ref\x12%\n" +
+	"\x0eelement_action\x18\x0f \x01(\tR\relementAction\x12\x14\n" +
+	"\x05scope\x18\x10 \x01(\tR\x05scope\"\xe4\x01\n" +
 	"\x14SandboxRunActionDone\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x05R\bexitCode\x12\x16\n" +
@@ -12133,7 +12174,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x10SandboxRunFrozen\"1\n" +
 	"\x17SandboxRunFreezeRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x12\n" +
-	"\x10SandboxRunThawed\"\xa7\x01\n" +
+	"\x10SandboxRunThawed\"\xbb\x01\n" +
 	"\x15SandboxBrowserProfile\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x12\n" +
@@ -12142,7 +12183,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"storageKey\x12\x1d\n" +
 	"\n" +
 	"sealed_key\x18\x04 \x01(\fR\tsealedKey\x12\x1b\n" +
-	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\"x\n" +
+	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\x12\x12\n" +
+	"\x04kind\x18\x06 \x01(\tR\x04kind\"x\n" +
 	"\x17SandboxBrowserRecording\x12\x1b\n" +
 	"\tmax_bytes\x18\x01 \x01(\x03R\bmaxBytes\x12#\n" +
 	"\rfirst_segment\x18\x02 \x01(\x05R\ffirstSegment\x12\x1b\n" +

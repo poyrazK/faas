@@ -914,6 +914,25 @@ type DevPostgresResponse struct {
 	MigrationEnvironmentKey string `json:"migration_environment_key,omitempty"`
 }
 
+// DevPostgresLocalLoginRequest asks for a local login on the developer
+// session's database (ADR-20261203140817).
+type DevPostgresLocalLoginRequest struct {
+	WorkspaceID string `json:"workspace_id"`
+}
+
+// DevPostgresLocalLoginResponse carries a local login's connection URLs.
+// They are returned once and never stored.
+type DevPostgresLocalLoginResponse struct {
+	ID         string    `json:"id"`
+	DatabaseID string    `json:"database_id"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	// DatabaseURL is a read_write login, as the session app's DATABASE_URL.
+	DatabaseURL string `json:"database_url"`
+	// MigrationDatabaseURL can change the schema, as the session app's
+	// MIGRATION_DATABASE_URL.
+	MigrationDatabaseURL string `json:"migration_database_url"`
+}
+
 // DevSessionResponse is returned when a developer preview is created or its
 // lease is refreshed. App.URL is the stable browser URL for this account and
 // developer workspace; ExpiresAt is renewed whenever the CLI syncs source.
@@ -3556,7 +3575,17 @@ type DeploymentWorkerDrainStatus struct {
 	Deadline  *time.Time `json:"deadline,omitempty"`
 }
 
+// StartupProbeFailure is an observed, unsuccessful HTTP startup probe.
+type StartupProbeFailure struct {
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	HTTPStatus int    `json:"http_status"`
+}
+
 type DeploymentResponse struct {
+	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
+	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
+
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`

@@ -553,7 +553,7 @@ func run(args []string) (status int) {
 	case "secret-group":
 		return cmdSecretGroup(args[1:])
 	case "auth":
-		if !applicationAuthCLI() {
+		if !applicationAuthForAccount() {
 			return unknownCommand(args[0])
 		}
 		return cmdAuth(args[1:])
@@ -654,6 +654,8 @@ func run(args []string) (status int) {
 		return cmdSandboxSessions(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
+	case "sandbox-desktop":
+		return cmdSandboxDesktop(args[1:])
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])

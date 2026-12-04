@@ -23,6 +23,10 @@ var ErrEgressProxyExists = errors.New("agents: an egress proxy of that name exis
 // names.
 var ErrEgressProxyInUse = errors.New("agents: a session that has not ended uses this egress proxy")
 
+// ErrEgressProxyGone refuses admitting a session whose proxy was deleted
+// after apid resolved its name.
+var ErrEgressProxyGone = errors.New("agents: the session's egress proxy was deleted")
+
 // EgressProxy is a registered proxy, without its URL.
 type EgressProxy struct {
 	ID            string

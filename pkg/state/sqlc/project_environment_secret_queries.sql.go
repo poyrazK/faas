@@ -209,6 +209,49 @@ func (q *Queries) InsertProjectEnvironmentCloneSharedSecret(ctx context.Context,
 	return err
 }
 
+const listProjectEnvironmentConfigVersions = `-- name: ListProjectEnvironmentConfigVersions :many
+SELECT id, account_id, project_id, environment_slug, version, config_hash, config_json, created_at
+FROM project_environment_config_versions
+WHERE project_id = $1::uuid AND environment_slug = $2::text
+ORDER BY version DESC
+LIMIT $3::int
+`
+
+type ListProjectEnvironmentConfigVersionsParams struct {
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+	RowLimit        int32
+}
+
+func (q *Queries) ListProjectEnvironmentConfigVersions(ctx context.Context, db DBTX, arg ListProjectEnvironmentConfigVersionsParams) ([]ProjectEnvironmentConfigVersion, error) {
+	rows, err := db.Query(ctx, listProjectEnvironmentConfigVersions, arg.ProjectID, arg.EnvironmentSlug, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectEnvironmentConfigVersion{}
+	for rows.Next() {
+		var i ProjectEnvironmentConfigVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.ProjectID,
+			&i.EnvironmentSlug,
+			&i.Version,
+			&i.ConfigHash,
+			&i.ConfigJson,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectEnvironmentSecrets = `-- name: ListProjectEnvironmentSecrets :many
 SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at
 FROM project_environment_secrets
@@ -284,6 +327,27 @@ type LockProjectEnvironmentForSecretsParams struct {
 // Serializes writers of one environment's secret set so the count limit holds.
 func (q *Queries) LockProjectEnvironmentForSecrets(ctx context.Context, db DBTX, arg LockProjectEnvironmentForSecretsParams) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, lockProjectEnvironmentForSecrets, arg.AccountID, arg.ProjectID, arg.EnvironmentSlug)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const projectEnvironmentConfigVersionsTarget = `-- name: ProjectEnvironmentConfigVersionsTarget :one
+SELECT e.id FROM project_environments e JOIN projects p ON p.id = e.project_id
+WHERE p.account_id = $1::uuid AND p.id = $2::uuid
+  AND e.slug = $3::text
+`
+
+type ProjectEnvironmentConfigVersionsTargetParams struct {
+	AccountID       pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+}
+
+// The environment whose configuration versions are listed must exist in the
+// account's project (ADR-20261128195037 §1.6).
+func (q *Queries) ProjectEnvironmentConfigVersionsTarget(ctx context.Context, db DBTX, arg ProjectEnvironmentConfigVersionsTargetParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, projectEnvironmentConfigVersionsTarget, arg.AccountID, arg.ProjectID, arg.EnvironmentSlug)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err

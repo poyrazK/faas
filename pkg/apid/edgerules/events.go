@@ -135,7 +135,7 @@ func EdgeRuleEventsResponse(since time.Time, events []state.EdgeRuleEvent, rules
 		events = events[:limit]
 	}
 	for _, e := range events {
-		rule := byID[e.RuleID]
+		rule := eventRule(byID, e.RuleID)
 		out.Events = append(out.Events, api.EdgeRuleEventResponse{
 			ID: strconv.FormatInt(e.ID, 10), RuleID: e.RuleID, RuleName: rule.Name, RuleKind: string(rule.Kind),
 			Outcome: e.Outcome, OccurredAt: e.OccurredAt, RequestID: e.RequestID, Method: e.Method,
@@ -144,4 +144,16 @@ func EdgeRuleEventsResponse(since time.Time, events []state.EdgeRuleEvent, rules
 		})
 	}
 	return out
+}
+
+// eventRule is the app rule an event names, or for a Gregale WAF emergency
+// rule (ADR-20261202210153) a stand-in carrying its label.
+func eventRule(byID map[string]state.EdgeRule, ruleID string) state.EdgeRule {
+	if rule, ok := byID[ruleID]; ok {
+		return rule
+	}
+	if id, ok := api.EdgeWAFEmergencyRuleIDForUUID(ruleID); ok {
+		return state.EdgeRule{ID: ruleID, Name: api.EdgeWAFEmergencyRuleLabel(id), Kind: state.EdgeRuleKindWAF}
+	}
+	return state.EdgeRule{}
 }

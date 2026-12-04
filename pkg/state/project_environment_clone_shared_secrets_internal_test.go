@@ -57,6 +57,83 @@ func TestMemCloneSharedSecretsMaterializeAndProve(t *testing.T) {
 	}
 }
 
+// A durable clone links the stage to the secret groups its source is linked
+// to, skips a group deleted since the capture, and publication proves the
+// stage holds exactly the captured links (ADR-20261130214124 amendment 1).
+func TestMemCloneSecretGroupLinksMaterializeAndProve(t *testing.T) {
+	const group, gone = "00000000000000000000000000000010", "00000000000000000000000000000011"
+	m := NewMemStore()
+	m.projectEnvironments["stage-id"] = ProjectEnvironment{ID: "stage-id", AccountID: "acct", ProjectID: "proj", Slug: "stage"}
+	m.secretGroups = map[string]SecretGroup{group: {ID: group, AccountID: "acct", Name: "stripe"}}
+	captured, err := normalizeCloneSharedSecrets(projectCloneSharedSecrets{GroupLinks: []string{group}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hash := cloneSharedSecretsHash(&projectCloneSharedSecrets{}); hash == cloneSharedSecretsHash(&captured) {
+		t.Fatal("a capture with links hashes like one without")
+	}
+	clone := ProjectEnvironmentClone{AccountID: "acct", ProjectID: "proj", TargetSlug: "stage"}
+	m.materializeCloneSharedSecretsLocked(clone, m.projectEnvironments["stage-id"], captured.forApps(nil), time.Now().UTC())
+	target, err := m.cloneSharedSecretsLocked("acct", "proj", "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCloneSharedSecretsProof(&captured, target); err != nil {
+		t.Fatalf("proof of the linked stage: %v", err)
+	}
+	// A captured group deleted before materialization is skipped, and the
+	// proof accepts the stage without it; a link that was not captured fails.
+	withGone, err := normalizeCloneSharedSecrets(projectCloneSharedSecrets{GroupLinks: []string{group, gone}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCloneSharedSecretsProof(&withGone, target); err != nil {
+		t.Fatalf("proof refused a stage without a group deleted since capture: %v", err)
+	}
+	if err := validateCloneSharedSecretsProof(&projectCloneSharedSecrets{}, target); !errors.Is(err, ErrConflict) {
+		t.Fatalf("proof accepted a stage link that was not captured: %v", err)
+	}
+	// Materializing again does not link the group twice.
+	m.materializeCloneSharedSecretsLocked(clone, m.projectEnvironments["stage-id"], captured.forApps(nil), time.Now().UTC())
+	if n := len(m.environmentSecretGroupIDsLocked("acct", "proj", "stage")); n != 1 {
+		t.Fatalf("stage holds %d links to the group after a second materialize, want 1", n)
+	}
+}
+
+// A captured group that would give the stage a key another captured group
+// already gives is skipped, as LinkSecretGroup refuses it; the first in ID
+// order is kept and the proof accepts the stage.
+func TestMemCloneSecretGroupLinksSkipConflictingGroup(t *testing.T) {
+	const first, second = "00000000000000000000000000000020", "00000000000000000000000000000021"
+	m := NewMemStore()
+	m.projectEnvironments["qa-id"] = ProjectEnvironment{ID: "qa-id", AccountID: "acct", ProjectID: "proj", Slug: "qa"}
+	m.secretGroups = map[string]SecretGroup{
+		first:  {ID: first, AccountID: "acct", Name: "a"},
+		second: {ID: second, AccountID: "acct", Name: "b"},
+	}
+	m.secretGroupValues = map[string]SecretGroupValue{
+		secretGroupValueKey(first, "STRIPE_KEY"):  {GroupID: first, Key: "STRIPE_KEY"},
+		secretGroupValueKey(second, "STRIPE_KEY"): {GroupID: second, Key: "STRIPE_KEY"},
+	}
+	captured, err := normalizeCloneSharedSecrets(projectCloneSharedSecrets{GroupLinks: []string{second, first}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := ProjectEnvironmentClone{AccountID: "acct", ProjectID: "proj", TargetSlug: "qa"}
+	m.materializeCloneSharedSecretsLocked(clone, m.projectEnvironments["qa-id"], captured.forApps(nil), time.Now().UTC())
+	linked := m.environmentSecretGroupIDsLocked("acct", "proj", "qa")
+	if len(linked) != 1 || linked[0] != first {
+		t.Fatalf("qa links = %v, want only %s", linked, first)
+	}
+	target, err := m.cloneSharedSecretsLocked("acct", "proj", "qa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCloneSharedSecretsProof(&captured, target); err != nil {
+		t.Fatalf("proof refused the stage without the conflicting group: %v", err)
+	}
+}
+
 func TestNormalizeCloneSharedSecretsRefusesDuplicatesAndBadRows(t *testing.T) {
 	secret := projectCloneSharedSecret{Key: "K", Ciphertext: []byte("c"), Kid: "kid", ValueHash: "h", SecretVersion: 1}
 	for name, in := range map[string]projectCloneSharedSecrets{
@@ -64,6 +141,8 @@ func TestNormalizeCloneSharedSecretsRefusesDuplicatesAndBadRows(t *testing.T) {
 		"empty envelope":   {Secrets: []projectCloneSharedSecret{{Key: "K", Kid: "kid", ValueHash: "h", SecretVersion: 1}}},
 		"bad key":          {Secrets: []projectCloneSharedSecret{{Key: "1K", Ciphertext: []byte("c"), Kid: "kid", ValueHash: "h", SecretVersion: 1}}},
 		"duplicate ref":    {Refs: []projectCloneSecretRef{{AppID: "a", Key: "K", SecretName: "S"}, {AppID: "a", Key: "K", SecretName: "T"}}},
+		"duplicate group":  {GroupLinks: []string{"00000000000000000000000000000010", "00000000000000000000000000000010"}},
+		"empty group":      {GroupLinks: []string{""}},
 	} {
 		if _, err := normalizeCloneSharedSecrets(in); !errors.Is(err, ErrConflict) {
 			t.Fatalf("%s accepted: %v", name, err)

@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CommandExitError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
+import { CommandExitError, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
 
 const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
@@ -264,6 +264,14 @@ test('Sandbox.create maps E2B options and waits for the VM', async () => {
   const custom = await Sandbox.create('my-template', opts);
   assert.equal(custom.sandboxId, ID);
   assert.deepEqual(fake.created, { template: 'my-template' });
+});
+
+test('Sandbox.create names an egress proxy on a web session', async () => {
+  // adr: 20261202083459 §1
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, egressProxy: 'office' });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
+  await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', egressProxy: 'office' }), (err) => err instanceof InvalidArgumentError);
 });
 
 test('foreground commands answer results, stream to callbacks and throw on failure', async () => {

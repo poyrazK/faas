@@ -70,6 +70,9 @@ type Handler struct {
 	EnsureImage func(ctx context.Context, acct state.Account, src api.SandboxImageSource) (jobID, ref string, prob *api.Problem)
 	// TemplateApps creates and deletes sandbox templates' build apps.
 	TemplateApps TemplateApps
+	// Channels reads the account's notification channels, which CAPTCHA
+	// alerts bind to (ADR-20261202083459 §3).
+	Channels ChannelLister
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
@@ -87,6 +90,11 @@ type Handler struct {
 	// loads and saves profiles and agentd reserves their saves. Off, they
 	// are sandbox_unsupported.
 	BrowserProfiles bool
+	// DesktopProfiles is FAAS_SANDBOX_DESKTOP_PROFILES: desktop_profile at
+	// create and the /v1/desktop-profiles routes (ADR-20261124075005
+	// amendment 10), once the desktop image, vmmd and agentd load and save
+	// them. Off, they are sandbox_unsupported.
+	DesktopProfiles bool
 	// BrowserRecording is FAAS_SANDBOX_BROWSER_RECORDING: record at create
 	// and the recording routes (ADR-20261201081510), once vmmd uploads
 	// recordings and agentd reserves their segments. Off, they are
@@ -563,6 +571,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox ended", "the session closed, expired or failed")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.Is(err, agentstore.ErrEgressProxyGone):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
+			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")
 	case errors.Is(err, agentstore.ErrSnapshotUnavailable):
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxSnapshotNotFound, "Snapshot not found",
 			"the account has no such snapshot ready to start from; it may have expired or been deleted")
@@ -571,7 +582,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotForkable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotForkable, "Sandbox cannot be forked",
 			"only a running session, or a paused one with a capture, forks; not a task or a closing session")
-	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting):
+	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting),
+		errors.As(err, new(*agentstore.ProfileKindError)):
 		return browserProfileProblem(err)
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
