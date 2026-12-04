@@ -4145,6 +4145,9 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
+	// plan's workspace (WakeSandbox sets it).
+	sandboxLayerBytes int64
 	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
 	// its own capture or a warm one; its restore tracks dirty pages for
 	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
@@ -6338,6 +6341,7 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			AgentInput:         req.agentRunOnly,
 			InputKey:           req.agentRunInputKey,
 			SandboxVolume:      req.sandboxVolume,
+			SandboxLayerBytes:  req.sandboxLayerBytes,
 			sandboxTrackDirty:  req.sandboxTrackDirty,
 		}
 		if timings != nil {
@@ -6377,6 +6381,13 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			if errors.Is(rErr, errWakeNetwork) {
 				// The overlapped wake network failed; a cold boot would
 				// need the same namespace (wake_network.go).
+				return WakeRestore, rErr
+			}
+			if errors.Is(rErr, ErrSandboxDiskLow) {
+				// The node is below its sandbox free-disk floor: a cold boot
+				// would stage the same drive and be refused again. The
+				// snapshot is fine, so this is no restore failure; schedd
+				// takes the capacity refusal elsewhere.
 				return WakeRestore, rErr
 			}
 			// Fall back to cold boot into the same netns; kill any half-restored VM.

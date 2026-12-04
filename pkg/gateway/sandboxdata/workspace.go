@@ -2,7 +2,7 @@ package sandboxdata
 
 // Workspace archives (ADR-20261027090013 step 7). hydrate unpacks an
 // uploaded tar.gz into the workspace, within the plan's
-// SandboxWorkspaceMaxMB. persist has the session's node archive the
+// SandboxWorkspaceArchiveMaxMB. persist has the session's node archive the
 // workspace into Gregale's artifact store, within the account's
 // SandboxSnapshotBytesPerAccount, and answers with the recorded snapshot,
 // which a new session can start from.

@@ -12649,8 +12649,26 @@ var (
 	// command.
 	SandboxExecTimeoutMaxSec  = [4]int{0, 300, 1800, 3600}
 	SandboxExecOutputMaxBytes = [4]int{0, 1 << 20, 4 << 20, 16 << 20}
-	// SandboxWorkspaceMaxMB sizes a session's /workspace scratch drive.
-	SandboxWorkspaceMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// SandboxWorkspaceMaxMB is an ephemeral session's writable disk, which
+	// holds /workspace and every other write: vmmd sparse-extends its drive1
+	// to it (ADR-20261027090013 amendment "workspace disk").
+	SandboxWorkspaceMaxMB = [4]int{0, 2048, 4096, 10_240}
+	// SandboxWorkspaceArchiveMaxMB caps one workspace archive: an upload,
+	// a persisted snapshot and what starting from one unpacks. It keeps the
+	// caps from before the workspace disk amendment, so archives persisted
+	// under them (a session with a volume could fill one) still unpack, and
+	// volume sessions keep that room. An ephemeral session's archive cannot
+	// outgrow its disk anyway.
+	SandboxWorkspaceArchiveMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// An ephemeral session's drive1 is sparse-extended on the node's disk,
+	// and nothing reserves that space: vmmd refuses a new session for
+	// capacity while the filesystem holding its drive1 has less than the
+	// operator's sandbox_node_min_free_disk_gb free (hot runtime config), so
+	// schedd places it elsewhere or later. 0 turns the floor off. The
+	// default is twice the largest workspace (Scale's 10 GB), low enough
+	// for small dev and test hosts.
+	SandboxNodeMinFreeDiskGBDefault = 20
+	SandboxNodeMinFreeDiskGBMax     = 10_000
 	// SandboxSnapshotBytesPerAccount and SandboxSnapshotRetentionDays bound
 	// persisted workspaces.
 	SandboxSnapshotBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}

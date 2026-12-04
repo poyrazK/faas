@@ -9,7 +9,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -85,7 +87,7 @@ func atomicImagePinsContext(ctx context.Context, sourceDir string, localImages [
 		return ctx, err
 	}
 	if !jsonOutput {
-		for _, name := range sortedKeys(pins) {
+		for _, name := range slices.Sorted(maps.Keys(pins)) {
 			PrintProgress(osStderr, "pinned %s to %s", pins[name].Image, pins[name].Digest)
 		}
 	}
