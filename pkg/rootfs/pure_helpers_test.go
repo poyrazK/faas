@@ -232,6 +232,18 @@ func TestMkfsCommand_Shape(t *testing.T) {
 	}
 }
 
+// An app's own image drops mke2fs's root-only reserve; the rest of the argv
+// keeps MkfsCommand's shape, with the output and size last.
+func TestAppMkfsCommand_Shape(t *testing.T) {
+	got := strings.Join(AppMkfsCommand("/srv/staging", "/srv/app.ext4", 256), " ")
+	if want := "mkfs.ext4 -F -m 0 -L applayer -d /srv/staging /srv/app.ext4 256M"; got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
+	}
+	if base := strings.Join(BaseMkfsCommand("/s", "/o", 256, false), " "); strings.Contains(base, "-m") {
+		t.Fatalf("base argv gained the app reserve flag: %q", base)
+	}
+}
+
 // adr: 908 — a base gets 4 KiB blocks and an even-MiB size, so it can be a
 // DAX pmem root, and the pmem label only when its build installed
 // guest-init; app layers keep MkfsCommand's shape.

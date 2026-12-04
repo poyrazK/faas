@@ -346,6 +346,79 @@ func TestCheckCapForStagingKeepsWritableAppHeadroom(t *testing.T) {
 	}
 }
 
+// A tree whose bytes sit in one large binary beside many small files reads
+// far larger under the padded estimate than it is. node:lts-alpine plus
+// guest-init (measured 2026-12-04 with e2fsprogs 1.47 at 4 KiB blocks:
+// 199.8 MB in 2,488 files, 1,583 under 4 KiB, 206 MB in whole blocks)
+// estimated 293 MB but fits a 256 MB image with 17.8 MB free; the
+// block-accurate estimate admits it on Free.
+func TestCheckCapForStagingAdmitsLargeBinaryImages(t *testing.T) {
+	limits := api.MustLimitsFor(api.PlanFree)
+	stats := SmallFileStats{ContentBytes: 209_500_000, SmallRatio: 0.636, AllocatedBytes: 215_950_000}
+	if padded := max(BasePaddedSizeMB(stats.ContentBytes, stats.SmallRatio), PaddedSizeMB(stats.ContentBytes)); padded <= limits.EphemeralDiskMaxMB() {
+		t.Fatalf("padded estimate %d MB already fits; the case no longer covers the gap", padded)
+	}
+	sizeMB, err := CheckCapForStaging(limits, stats)
+	if err != nil {
+		t.Fatalf("CheckCapForStaging: %v", err)
+	}
+	// 206 MB of blocks + 33 MB of ext4 metadata + 8 MB headroom.
+	if sizeMB != 247 {
+		t.Fatalf("sizeMB = %d, want 247", sizeMB)
+	}
+}
+
+// A tree neither estimate fits is refused with the smaller of the two as
+// the size it needs; stats without AllocatedBytes (a caller that did not
+// walk the tree) fall back to ContentBytes.
+func TestCheckCapForStagingRefusesWithTheSmallerEstimate(t *testing.T) {
+	limits := api.MustLimitsFor(api.PlanFree)
+	stats := SmallFileStats{ContentBytes: 300 * mib, SmallRatio: 0.5}
+	sizeMB, err := CheckCapForStaging(limits, stats)
+	if p := api.AsProblem(err); p == nil || p.Code != api.CodeAppLayerTooBig {
+		t.Fatalf("err = %v, want %s", err, api.CodeAppLayerTooBig)
+	}
+	if want := BlockSizeMB(stats, limits.EphemeralDiskMaxMB()); sizeMB != want || want != 300+33+8 {
+		t.Fatalf("sizeMB = %d, want the block estimate %d (341)", sizeMB, want)
+	}
+}
+
+func TestExt4MetadataBytesMatchesMke2fsDefaults(t *testing.T) {
+	for _, tc := range []struct{ fsMB, wantMB int64 }{
+		{256, 16 + 16 + 1},  // inode_ratio 4 KiB ("small"), 16 MiB journal
+		{512, 8 + 16 + 2},   // inode_ratio 16 KiB, 16 MiB journal
+		{2048, 32 + 64 + 8}, // 64 MiB journal
+	} {
+		if got := ext4MetadataBytes(int(tc.fsMB)); got != tc.wantMB*mib {
+			t.Errorf("ext4MetadataBytes(%d) = %d MiB, want %d", tc.fsMB, got/mib, tc.wantMB)
+		}
+	}
+}
+
+// InspectStaging charges each file its whole blocks and each directory one.
+func TestInspectStagingAllocatedBytes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range map[string]int{"a": 1, "d/b": 5000, "d/c": 8192} {
+		if err := os.WriteFile(filepath.Join(root, name), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := InspectStaging(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root + d, then a 1 B file (1 block), 5000 B (2), 8192 B (2).
+	if want := int64(2*4096 + 4096 + 2*4096 + 2*4096); stats.AllocatedBytes != want {
+		t.Fatalf("AllocatedBytes = %d, want %d", stats.AllocatedBytes, want)
+	}
+	if stats.ContentBytes != 1+5000+8192 {
+		t.Fatalf("ContentBytes = %d", stats.ContentBytes)
+	}
+}
+
 func TestInspectStaging(t *testing.T) {
 	root := t.TempDir()
 	must := func(p string, body []byte) {

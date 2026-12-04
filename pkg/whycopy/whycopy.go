@@ -514,11 +514,18 @@ func appLayerWhy(b api.AppLayerBreakdown) string {
 	for _, part := range b.Parts {
 		names = append(names, fmt.Sprintf("%s %s", shortPartName(part.Name), layerPartSize(part.Bytes)))
 	}
+	// A whole image counts its base too; say so, or the customer looks for
+	// dependencies in a source that has none (prod 2026-12-04: a 5 KB app
+	// on node:lts-alpine refused at 297 MB).
+	base := ""
+	if b.FullRootfs {
+		base = "the whole image counts, its base image included; "
+	}
 	if b.Ceiling {
-		return fmt.Sprintf("this image's files take %d MB and the %s plan allows %d MB of files in a full-rootfs image; the largest parts are %s",
+		return base + fmt.Sprintf("this image's files take %d MB and the %s plan allows %d MB of files in a full-rootfs image; the largest parts are %s",
 			b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
 	}
-	return fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
+	return base + fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
 		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
 }
 
@@ -540,6 +547,10 @@ func shortPartName(name string) string {
 // appLayerFix leads with the smallest plan that holds the layer.
 func appLayerFix(b api.AppLayerBreakdown) string {
 	trim := "• remove or replace the largest dependencies, leave build-only tools (CLIs, bundlers, test tools) out of the runtime install, and keep build caches and test data out of the image"
+	if b.FullRootfs {
+		trim = "• for Node, Python or Go source, deploy without the Dockerfile: it builds on Gregale's shared runtime, where only your own files count\n" +
+			"• or use a smaller base image and leave package managers, build tools and caches out of the final image"
+	}
 	switch b.FitsPlan {
 	case "":
 		return trim + "\n• no plan's app filesystem holds this build, so it has to get smaller"

@@ -455,6 +455,12 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	// sees drive0 as root directly; no overlayfs assembly.
 	identity, err := b.publishExt4FullRootfs(ctx, in, staging, sizeMB)
 	if err != nil {
+		if mkfsOutOfSpace(err) {
+			// The estimate admitted an image the filesystem could not
+			// hold; it is still the image's size, not a platform fault.
+			requiredMB := sizeMB + 1
+			return BuildResult{}, withLayerBreakdown(api.ErrAppLayerTooLarge(limits, int64(requiredMB)*mib), limits, staging, requiredMB, stats.ContentBytes, true)
+		}
 		return BuildResult{}, err
 	}
 
@@ -725,7 +731,7 @@ func (b *Builder) publishExt4FullRootfs(ctx context.Context, in BuildFullRootfsI
 		if err := os.MkdirAll(filepath.Dir(in.OutImage), 0o755); err != nil {
 			return ArtifactIdentity{}, fmt.Errorf("rootfs: mkdir full-rootfs out dir: %w", err)
 		}
-		if err := b.run.Run(ctx, MkfsCommand(staging, in.OutImage, sizeMB)); err != nil {
+		if err := b.run.Run(ctx, AppMkfsCommand(staging, in.OutImage, sizeMB)); err != nil {
 			return ArtifactIdentity{}, fmt.Errorf("rootfs: full-rootfs mkfs: %w", err)
 		}
 		return artifactIdentityFromPath(ctx, in.OutImage)
@@ -743,7 +749,7 @@ func (b *Builder) publishExt4FullRootfs(ctx context.Context, in BuildFullRootfsI
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: close full-rootfs tmp ext4: %w", err)
 	}
 	defer func() { _ = os.Remove(tmpPath) }()
-	if err := b.run.Run(ctx, MkfsCommand(staging, tmpPath, sizeMB)); err != nil {
+	if err := b.run.Run(ctx, AppMkfsCommand(staging, tmpPath, sizeMB)); err != nil {
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: full-rootfs mkfs: %w", err)
 	}
 	// tmpPath was created in the builder-owned temporary directory above;
