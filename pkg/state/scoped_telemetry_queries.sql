@@ -4,8 +4,17 @@ WITH routes AS (
     WHEN starts_with(t.route, t.method || ' ') THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
   FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
   JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
+  LEFT JOIN project_environments e ON e.id=nullif(sqlc.arg(environment_id)::text,'')::uuid
+    AND e.account_id=a.account_id AND e.project_id=a.project_id AND e.slug=sqlc.arg(scope)
   WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
   AND (d.scope=sqlc.arg(scope) OR (sqlc.arg(scope)='production' AND d.scope='default'))
+  AND (sqlc.arg(scope)='default' OR (e.id IS NOT NULL AND (
+       d.scope='default' OR (d.created_at>=e.created_at AND t.received_at>=e.created_at AND NOT EXISTS (
+         SELECT 1 FROM project_environment_workload_deployment_specs ds
+         JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+         WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id AND spec.environment_id<>e.id
+       ))
+  )))
   AND t.received_at>=sqlc.arg(since) AND t.received_at<=sqlc.arg(until) AND t.route<>'' AND t.method<>''
 )
 SELECT route FROM routes ORDER BY (route='__route_other__') DESC, route LIMIT sqlc.arg(row_limit);

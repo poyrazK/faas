@@ -1,15 +1,15 @@
--- filename: 20261204063203210_project_environment_sealed_variable_history.sql
+-- filename: 20261204074402210_project_environment_sealed_variable_history.sql
 
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE project_environment_secret_history_state (
+CREATE TABLE IF NOT EXISTS project_environment_secret_history_state (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     recording_started_at timestamptz NOT NULL
 );
 
-CREATE TABLE project_environment_secret_changes (
+CREATE TABLE IF NOT EXISTS project_environment_secret_changes (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     environment_id uuid NOT NULL REFERENCES project_environments(id) ON DELETE CASCADE,
     key text NOT NULL,
@@ -17,11 +17,11 @@ CREATE TABLE project_environment_secret_changes (
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
-CREATE INDEX project_environment_secret_changes_history_idx
+CREATE INDEX IF NOT EXISTS project_environment_secret_changes_history_idx
     ON project_environment_secret_changes (environment_id, recorded_at DESC, id DESC);
 
 -- +goose StatementBegin
-CREATE FUNCTION record_project_environment_secret_change()
+CREATE OR REPLACE FUNCTION record_project_environment_secret_change()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     secret record;
@@ -54,13 +54,14 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER project_environment_secret_change_history
+CREATE OR REPLACE TRIGGER project_environment_secret_change_history
     AFTER INSERT OR UPDATE OF value_hash OR DELETE ON project_environment_secrets
     FOR EACH ROW EXECUTE FUNCTION record_project_environment_secret_change();
 
 -- The trigger lock excludes writes until coverage and recording both start.
 INSERT INTO project_environment_secret_history_state (recording_started_at)
-VALUES (clock_timestamp());
+VALUES (clock_timestamp())
+ON CONFLICT (singleton) DO NOTHING;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

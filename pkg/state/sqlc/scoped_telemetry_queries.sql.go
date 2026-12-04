@@ -127,28 +127,39 @@ WITH routes AS (
     WHEN starts_with(t.route, t.method || ' ') THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
   FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
   JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
-  WHERE a.id=$2 AND a.account_id=$3 AND a.status<>'deleted'
-  AND (d.scope=$4 OR ($4='production' AND d.scope='default'))
-  AND t.received_at>=$5 AND t.received_at<=$6 AND t.route<>'' AND t.method<>''
+  LEFT JOIN project_environments e ON e.id=nullif($2::text,'')::uuid
+    AND e.account_id=a.account_id AND e.project_id=a.project_id AND e.slug=$3
+  WHERE a.id=$4 AND a.account_id=$5 AND a.status<>'deleted'
+  AND (d.scope=$3 OR ($3='production' AND d.scope='default'))
+  AND ($3='default' OR (e.id IS NOT NULL AND (
+       d.scope='default' OR (d.created_at>=e.created_at AND t.received_at>=e.created_at AND NOT EXISTS (
+         SELECT 1 FROM project_environment_workload_deployment_specs ds
+         JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+         WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id AND spec.environment_id<>e.id
+       ))
+  )))
+  AND t.received_at>=$6 AND t.received_at<=$7 AND t.route<>'' AND t.method<>''
 )
 SELECT route FROM routes ORDER BY (route='__route_other__') DESC, route LIMIT $1
 `
 
 type ListScopedObservedRoutesParams struct {
-	RowLimit  int32
-	AppID     pgtype.UUID
-	AccountID pgtype.UUID
-	Scope     string
-	Since     pgtype.Timestamptz
-	Until     pgtype.Timestamptz
+	RowLimit      int32
+	EnvironmentID string
+	Scope         string
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Since         pgtype.Timestamptz
+	Until         pgtype.Timestamptz
 }
 
 func (q *Queries) ListScopedObservedRoutes(ctx context.Context, db DBTX, arg ListScopedObservedRoutesParams) ([]string, error) {
 	rows, err := db.Query(ctx, listScopedObservedRoutes,
 		arg.RowLimit,
+		arg.EnvironmentID,
+		arg.Scope,
 		arg.AppID,
 		arg.AccountID,
-		arg.Scope,
 		arg.Since,
 		arg.Until,
 	)

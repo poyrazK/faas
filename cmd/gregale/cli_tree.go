@@ -180,7 +180,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
 	{"sandbox browser watch", "sandbox-browser live"},
+	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
+	{"sandbox desktop", "sandbox-desktop"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},

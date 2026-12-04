@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE project_release_activation_receipts (
+CREATE TABLE IF NOT EXISTS project_release_activation_receipts (
     activation_id uuid NOT NULL,
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
@@ -21,11 +21,11 @@ CREATE TABLE project_release_activation_receipts (
         OR (flag_environment_id IS NOT NULL AND flag_version IS NOT NULL AND flag_version >= 0)
     )
 );
-CREATE INDEX project_release_activation_deployment_idx
+CREATE INDEX IF NOT EXISTS project_release_activation_deployment_idx
     ON project_release_activation_receipts (deployment_id, recorded_at, activation_id);
 
 -- +goose StatementBegin
-CREATE FUNCTION finalize_project_release_activation_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION finalize_project_release_activation_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     -- Staging a progressive release can restore the old graph in the same
     -- transaction. Keep only receipts for the graph that is actually active.
@@ -55,9 +55,17 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE CONSTRAINT TRIGGER finalize_project_release_activation_receipt
-    AFTER INSERT ON project_release_activation_receipts DEFERRABLE INITIALLY DEFERRED
-    FOR EACH ROW EXECUTE FUNCTION finalize_project_release_activation_receipt();
+-- +goose StatementBegin
+DO $install$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'project_release_activation_receipts'::regclass AND tgname = 'finalize_project_release_activation_receipt') THEN
+        CREATE CONSTRAINT TRIGGER finalize_project_release_activation_receipt
+            AFTER INSERT ON project_release_activation_receipts DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION finalize_project_release_activation_receipt();
+    END IF;
+END;
+$install$;
+-- +goose StatementEnd
 
 -- +goose Down
 DROP TRIGGER finalize_project_release_activation_receipt ON project_release_activation_receipts;

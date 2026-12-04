@@ -3,11 +3,11 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE project_release_activation_receipts
-    ADD COLUMN baseline_snapshot jsonb
+    ADD COLUMN IF NOT EXISTS baseline_snapshot jsonb
     CHECK (baseline_snapshot IS NULL OR jsonb_typeof(baseline_snapshot) = 'object');
 
 -- +goose StatementBegin
-CREATE FUNCTION capture_project_activation_baseline_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION capture_project_activation_baseline_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     baseline_id uuid := NEW.previous_deployment_id;
 BEGIN
@@ -56,7 +56,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER capture_project_activation_baseline_snapshot
+CREATE OR REPLACE TRIGGER capture_project_activation_baseline_snapshot
     BEFORE INSERT ON project_release_activation_receipts FOR EACH ROW
     EXECUTE FUNCTION capture_project_activation_baseline_snapshot();
 

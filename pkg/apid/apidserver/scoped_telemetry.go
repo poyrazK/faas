@@ -69,7 +69,7 @@ func (s *server) scopedRoutes(ctx context.Context, acct state.Account, app state
 	}
 	readCtx, cancel := context.WithTimeout(ctx, routesDialTimeout)
 	defer cancel()
-	rows, err := store.ListScopedObservedRoutes(readCtx, acct.ID, app.ID, scope, start, end)
+	rows, err := store.ListScopedObservedRoutes(readCtx, acct.ID, app.ID, scope, env.ID, start, end)
 	if err != nil {
 		return out
 	}

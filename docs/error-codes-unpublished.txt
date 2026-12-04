@@ -13,10 +13,11 @@
 # A code whose call sites link only to unpublished docs pages is left out
 # without an entry here.
 
-# Agent runs, sandboxes and their browser sessions (internal).
+# Agent runs, sandboxes and their browser and desktop sessions (internal).
 agent_*
 sandbox_*
 browser_*
+desktop_profile_*
 
 # API monetization, API consumers, tenant surfaces and platform tenants
 # (internal, or preview with unpublished docs).

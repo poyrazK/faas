@@ -3,7 +3,7 @@
 SET LOCAL lock_timeout = '5s';
 
 -- Older receipts do not establish the target's committed traffic weight.
-ALTER TABLE deployment_first_traffic ADD COLUMN entered_at_full_traffic boolean NOT NULL DEFAULT false;
+ALTER TABLE deployment_first_traffic ADD COLUMN IF NOT EXISTS entered_at_full_traffic boolean NOT NULL DEFAULT false;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION record_deployment_first_traffic() RETURNS trigger

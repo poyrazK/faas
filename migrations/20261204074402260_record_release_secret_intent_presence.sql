@@ -1,13 +1,13 @@
--- filename: 20261204063203260_record_release_secret_intent_presence.sql
+-- filename: 20261204074402260_record_release_secret_intent_presence.sql
 
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE project_environment_secret_history_state ADD COLUMN secret_intent_recording_started_at timestamptz;
+ALTER TABLE project_environment_secret_history_state ADD COLUMN IF NOT EXISTS secret_intent_recording_started_at timestamptz;
 
 -- +goose StatementBegin
-CREATE FUNCTION record_release_secret_intent_presence() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION record_release_secret_intent_presence() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     target record;
 BEGIN
@@ -24,13 +24,14 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER release_secret_reference_presence AFTER INSERT OR UPDATE OR DELETE
+CREATE OR REPLACE TRIGGER release_secret_reference_presence AFTER INSERT OR UPDATE OR DELETE
     ON app_environment_secret_refs FOR EACH ROW EXECUTE FUNCTION record_release_secret_intent_presence();
-CREATE TRIGGER release_secret_suppression_presence AFTER INSERT OR UPDATE OR DELETE
+CREATE OR REPLACE TRIGGER release_secret_suppression_presence AFTER INSERT OR UPDATE OR DELETE
     ON app_environment_secret_ref_suppressions FOR EACH ROW EXECUTE FUNCTION record_release_secret_intent_presence();
 
 -- Both trigger locks fence off writes until recording starts.
-UPDATE project_environment_secret_history_state SET secret_intent_recording_started_at = clock_timestamp() WHERE singleton;
+UPDATE project_environment_secret_history_state SET secret_intent_recording_started_at = clock_timestamp()
+WHERE singleton AND secret_intent_recording_started_at IS NULL;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

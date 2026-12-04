@@ -41,7 +41,7 @@ func (s routeComparisonHTTPStore) ReadRouteTraffic(_ context.Context, args sqlc.
 	return row, nil
 }
 
-func (s scopedRoutesTestStore) ListScopedObservedRoutes(_ context.Context, _ string, _ string, scope string, _ time.Time, _ time.Time) ([]string, error) {
+func (s scopedRoutesTestStore) ListScopedObservedRoutes(_ context.Context, _ string, _ string, scope, _ string, _ time.Time, _ time.Time) ([]string, error) {
 	return []string{"GET /" + scope, "GET __route_other__"}, nil
 }
 

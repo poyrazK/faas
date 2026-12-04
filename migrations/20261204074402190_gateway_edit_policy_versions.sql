@@ -6,17 +6,25 @@ SET LOCAL lock_timeout = '5s';
 
 -- +goose StatementBegin
 ALTER TABLE edge_rule_change_log
-    ADD COLUMN policy_transaction_id text,
-    ADD COLUMN policy_batch_id bigint,
-    ADD COLUMN policy_before_version integer,
-    ADD COLUMN policy_after_version integer,
-    ADD CONSTRAINT edge_rule_change_log_policy_versions_check CHECK (
-        (policy_batch_id IS NULL AND policy_before_version IS NULL AND policy_after_version IS NULL)
-        OR (policy_batch_id IS NOT NULL AND policy_batch_id > 0
-          AND policy_after_version IS NOT NULL AND policy_after_version > 0
-          AND (policy_before_version IS NULL
-            OR (policy_before_version > 0 AND policy_before_version <= policy_after_version)))
-    ) NOT VALID;
+    ADD COLUMN IF NOT EXISTS policy_transaction_id text,
+    ADD COLUMN IF NOT EXISTS policy_batch_id bigint,
+    ADD COLUMN IF NOT EXISTS policy_before_version integer,
+    ADD COLUMN IF NOT EXISTS policy_after_version integer;
+
+DO $install$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'edge_rule_change_log'::regclass AND conname = 'edge_rule_change_log_policy_versions_check') THEN
+        ALTER TABLE edge_rule_change_log
+            ADD CONSTRAINT edge_rule_change_log_policy_versions_check CHECK (
+                (policy_batch_id IS NULL AND policy_before_version IS NULL AND policy_after_version IS NULL)
+                OR (policy_batch_id IS NOT NULL AND policy_batch_id > 0
+                  AND policy_after_version IS NOT NULL AND policy_after_version > 0
+                  AND (policy_before_version IS NULL
+                    OR (policy_before_version > 0 AND policy_before_version <= policy_after_version)))
+            ) NOT VALID;
+    END IF;
+END;
+$install$;
 
 CREATE OR REPLACE FUNCTION edge_rules_record_change() RETURNS trigger
     LANGUAGE plpgsql

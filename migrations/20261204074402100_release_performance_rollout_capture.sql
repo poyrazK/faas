@@ -8,7 +8,7 @@ ALTER TABLE release_performance_snapshots
 -- +goose StatementBegin
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_performance_snapshots'::regclass AND conname = 'release_performance_snapshots_capture_source_v2_check') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_performance_snapshots'::regclass AND conname IN ('release_performance_snapshots_capture_source_v2_check', 'release_performance_snapshots_capture_source_v3_check')) THEN
         ALTER TABLE release_performance_snapshots
             ADD CONSTRAINT release_performance_snapshots_capture_source_v2_check CHECK (
                 (capture_source IN ('manual', 'automatic_handoff') AND rollout_stage_id IS NULL)

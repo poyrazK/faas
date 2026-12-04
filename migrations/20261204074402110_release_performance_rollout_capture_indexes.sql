@@ -4,7 +4,16 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '10min';
 
-ALTER TABLE release_performance_snapshots VALIDATE CONSTRAINT release_performance_snapshots_capture_source_v2_check;
+-- A later migration replaces the v2 capture-source constraint with v3.
+-- +goose StatementBegin
+DO $install$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_performance_snapshots'::regclass AND conname = 'release_performance_snapshots_capture_source_v2_check') THEN
+        ALTER TABLE release_performance_snapshots VALIDATE CONSTRAINT release_performance_snapshots_capture_source_v2_check;
+    END IF;
+END;
+$install$;
+-- +goose StatementEnd
 ALTER TABLE release_performance_snapshots VALIDATE CONSTRAINT release_performance_snapshots_evidence_status_v2_check;
 ALTER TABLE release_performance_snapshots
     DROP CONSTRAINT IF EXISTS release_performance_snapshots_capture_source_check,

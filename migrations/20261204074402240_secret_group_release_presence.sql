@@ -1,15 +1,15 @@
--- filename: 20261204063203240_secret_group_release_presence.sql
+-- filename: 20261204074402240_secret_group_release_presence.sql
 
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE project_environments ADD COLUMN secret_group_presence_changed_at timestamptz;
-ALTER TABLE app_runtime_config_scope_changes ADD COLUMN secret_group_presence_changed_at timestamptz;
-ALTER TABLE project_environment_secret_history_state ADD COLUMN group_presence_recording_started_at timestamptz;
+ALTER TABLE project_environments ADD COLUMN IF NOT EXISTS secret_group_presence_changed_at timestamptz;
+ALTER TABLE app_runtime_config_scope_changes ADD COLUMN IF NOT EXISTS secret_group_presence_changed_at timestamptz;
+ALTER TABLE project_environment_secret_history_state ADD COLUMN IF NOT EXISTS group_presence_recording_started_at timestamptz;
 
 -- +goose StatementBegin
-CREATE FUNCTION stamp_secret_group_release_presence(link secret_group_links, at timestamptz)
+CREATE OR REPLACE FUNCTION stamp_secret_group_release_presence(link secret_group_links, at timestamptz)
 RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     IF link.target_kind = 'environment' THEN
@@ -26,7 +26,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION record_secret_group_release_presence()
+CREATE OR REPLACE FUNCTION record_secret_group_release_presence()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     link secret_group_links;

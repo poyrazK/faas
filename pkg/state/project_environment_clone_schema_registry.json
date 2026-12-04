@@ -24808,6 +24808,7 @@
       "delete_requested_at",
       "generation",
       "id",
+      "kind",
       "last_used_at",
       "name",
       "sealed_key",

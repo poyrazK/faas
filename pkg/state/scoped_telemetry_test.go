@@ -72,23 +72,58 @@ func scopedWorkerObservationSuite(t *testing.T, s state.Store, node string) {
 func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
 	acct, app, target, serving := checkedRollbackFixture(t, s, false)
-	now := time.Now().UTC()
-	// Add more neighboring route names than the route page permits.
-	for i := 0; i < api.RouteMetricsPerAppCap+2; i++ {
-		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, app.ID, serving.ID, "/neighbor-"+uuid.NewString(), now)
-	}
-	other, err := s.CreateDeployment(ctx, state.Deployment{Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: app.ID, Scope: "staging", ImageDigest: "sha256:stage"})
+	project, err := s.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "scoped-telemetry"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'/stage','GET',200,1,$4)", acct.ID, app.ID, other.ID, now)
-	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, app.ID, other.ID, now)
-	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'__route_other__','GET',504,1,$4)", acct.ID, app.ID, other.ID, now)
-	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, app.ID, "staging", now.Add(-time.Minute), now.Add(time.Minute))
+	scopedApp, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "scoped-telemetry-app", Type: state.AppTypeApp, RAMMB: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createStage := func() state.ProjectEnvironment {
+		t.Helper()
+		stage, err := s.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct.ID, ProjectID: project.ID, Slug: "staging"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stage
+	}
+	createDeployment := func(scope string) state.Deployment {
+		t.Helper()
+		deployment, err := s.CreateDeployment(ctx, state.Deployment{Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: scopedApp.ID, Scope: scope, ImageDigest: "sha256:scoped"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return deployment
+	}
+	retiredStage := createStage()
+	retired := createDeployment("staging")
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'/retired-stage','GET',200,1,$4)", acct.ID, scopedApp.ID, retired.ID, time.Now().UTC())
+	if err := s.UpdateDeploymentStatus(ctx, retired.ID, state.DeployCancelled, "retired stage"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteProjectEnvironment(ctx, acct.ID, project.ID, retiredStage.Slug); err != nil {
+		t.Fatal(err)
+	}
+	stage := createStage()
+	neighbor := createDeployment(api.DefaultEnvScope)
+	active := createDeployment(stage.Slug)
+	now := time.Now().UTC()
+	// Add more neighboring route names than the route page permits.
+	for i := 0; i < api.RouteMetricsPerAppCap+2; i++ {
+		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, scopedApp.ID, neighbor.ID, "/neighbor-"+uuid.NewString(), now)
+	}
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'/stage','GET',200,1,$4)", acct.ID, scopedApp.ID, active.ID, now)
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, scopedApp.ID, active.ID, now)
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'__route_other__','GET',504,1,$4)", acct.ID, scopedApp.ID, active.ID, now)
+	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, stage.Slug, stage.ID, retiredStage.CreatedAt, now.Add(time.Minute))
 	if err != nil || len(routes) != 2 || routes[0] != "__route_other__" || routes[1] != "GET /stage" {
 		t.Fatalf("scoped route labels and overflow: %v %v", routes, err)
 	}
-	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), app.ID, "staging", now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
+	if routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, stage.Slug, retiredStage.ID, retiredStage.CreatedAt, now); err != nil || len(routes) != 0 {
+		t.Fatalf("retired environment returned routes: %v %v", routes, err)
+	}
+	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), scopedApp.ID, stage.Slug, stage.ID, now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("route ownership not checked")
 	}
 	operation, err := s.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, serving.ID, "checked")

@@ -43,6 +43,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`app`](#app) | Inspect, change, scale and operate apps |
+| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -3430,6 +3431,35 @@ List blocked outbound connections, with why and how to allow each
 Show policy convergence and fresh gateway traffic wiring
 
 `gregale app traffic-status [<app>]`
+
+
+## sandbox
+
+Run code in disposable sandboxes and inspect past runs
+
+`gregale sandbox [<subcommand>]`
+
+### sandbox desktop
+
+Manage sandbox desktop profiles
+
+#### sandbox desktop profiles
+
+List or delete saved desktop profiles (a desktop&#39;s home between sessions)
+
+`gregale sandbox desktop profiles <list|rm>`
+
+##### sandbox desktop profiles list
+
+List saved desktop profiles and the session holding each
+
+`gregale sandbox desktop profiles list`
+
+##### sandbox desktop profiles rm
+
+Delete a profile; refused while a live session holds it
+
+`gregale sandbox desktop profiles rm <name>`
 
 
 ## invocation

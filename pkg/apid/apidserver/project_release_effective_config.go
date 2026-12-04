@@ -62,8 +62,8 @@ func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, w
 	if len(secretOverrides) != 0 && json.Unmarshal(secretOverrides, &refs) != nil {
 		return diff
 	}
-	// Compare only keys with saved plain edits. The bool identifies the shared
-	// changes for which an unchanged override may explain the outcome.
+	// The bool identifies shared edits for which an unchanged override may
+	// explain the outcome.
 	keys := make(map[string]bool, len(window.changes))
 	for _, change := range window.changes {
 		keys[change.Key] = true
@@ -71,6 +71,18 @@ func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, w
 	for _, change := range api.ComparePlainVariableKeys(before.Variables, after.Variables) {
 		if _, exists := keys[change.Key]; !exists {
 			keys[change.Key] = false
+		}
+	}
+	if !intent.beforeKnown || !intent.afterKnown {
+		// An alias or suppression can change which value is delivered without
+		// changing either plain snapshot. Without intent at both boundaries
+		// every key with a saved plain value is a candidate.
+		for _, inputs := range []map[string]string{window.before, window.after, before.Variables, after.Variables} {
+			for key := range inputs {
+				if _, edited := keys[key]; !edited {
+					keys[key] = false
+				}
+			}
 		}
 	}
 	diff.Coverage = api.ProjectReleaseImpactComplete

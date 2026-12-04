@@ -93,4 +93,14 @@ func TestProjectReleaseEffectiveConfigComparison(t *testing.T) {
 	if unrecorded.Coverage != api.ProjectReleaseImpactPartial || unrecorded.UnknownCount != 5 {
 		t.Fatalf("unrecorded alias and suppression state = %+v", unrecorded)
 	}
+	unchangedPlain := &projectReleasePlainConfigWindow{before: before, after: before, sealed: noGroups}
+	if stable := compareReleaseEffectiveConfig(identity, unchangedPlain, current, current, nil, noGroups, alias); stable.Coverage != api.ProjectReleaseImpactComplete ||
+		len(stable.Keys) != 0 {
+		t.Fatalf("known unchanged secret intent = %+v", stable)
+	}
+	alias.beforeKnown = false
+	aliasOnly := compareReleaseEffectiveConfig(identity, unchangedPlain, current, current, nil, noGroups, alias)
+	if aliasOnly.Coverage != api.ProjectReleaseImpactPartial || aliasOnly.UnknownCount != len(before) || len(aliasOnly.Keys) != len(before) {
+		t.Fatalf("alias changed without edits to the plain snapshots = %+v", aliasOnly)
+	}
 }
