@@ -47,6 +47,14 @@ func enqueueProjectImage(ctx context.Context, store Store, notif Notifier, p Enq
 		Workflows:       append(json.RawMessage(nil), p.Workflows...),
 		InferredProfile: profile,
 	}
+	// Safe project candidates must not replace the serving artifact as each
+	// member becomes ready. The project coordinator owns the only cutover.
+	if p.TrafficPercentExplicit {
+		input.TrafficPercent = p.TrafficPercent
+		input.TrafficPercentExplicit = true
+		input.OverrideHealthcheck = p.OverrideHealthcheck
+		input.OverrideLivenessProbe = p.OverrideLivenessProbe
+	}
 	if p.ServiceRollout {
 		input.RolloutState = "rolling_out"
 		input.TrafficPercentExplicit = true
