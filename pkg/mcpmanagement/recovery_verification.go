@@ -45,11 +45,11 @@ type recoveryBaseline struct {
 
 type verifyRecoveryArgs struct {
 	appArgs
-	Baseline            recoveryBaseline `json:"baseline" jsonschema:"The verification_baseline from a scoped 5xx or latency incident bundle"`
-	After               string           `json:"after,omitempty" jsonschema:"RFC3339 time when a change finished. Omit to use an exact rollback operation or the serving release rollout completion."`
-	RollbackOperationID string           `json:"rollback_operation_id,omitempty" jsonschema:"Exact rollback operation UUID to use as the change source. Cannot be combined with after."`
-	StartupGroup        string           `json:"startup_group,omitempty" jsonschema:"For latency, use warm or cold-start. Omit to verify the startup group saved in the baseline when present."`
-	expectedRollout     *RecoveryRolloutReference
+	Baseline            recoveryBaseline          `json:"baseline" jsonschema:"The verification_baseline from a scoped 5xx or latency incident bundle"`
+	After               string                    `json:"after,omitempty" jsonschema:"RFC3339 time when a change finished. Omit to use an exact rollback operation or the serving release rollout completion."`
+	RollbackOperationID string                    `json:"rollback_operation_id,omitempty" jsonschema:"Exact rollback operation UUID to use as the change source. Cannot be combined with after."`
+	StartupGroup        string                    `json:"startup_group,omitempty" jsonschema:"For latency, use warm or cold-start. Omit to verify the startup group saved in the baseline when present."`
+	ExpectedRollout     *RecoveryRolloutReference `json:"expected_rollout,omitempty" jsonschema:"The exact completed rollout from next.arguments when retrying verification. Incompatible with after or rollback_operation_id."`
 }
 
 type recoveryChange struct {
@@ -178,7 +178,7 @@ func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, 
 	m := &management{client: client, opts: Options{APIBase: client.BaseURL(), Token: client.Token()}}
 	result, err := m.verifyRecovery(ctx, verifyRecoveryArgs{
 		appArgs: baseline.appArgs(), Baseline: *baseline, After: opts.After, RollbackOperationID: opts.RollbackOperationID,
-		StartupGroup: opts.StartupGroup, expectedRollout: opts.ExpectedRollout,
+		StartupGroup: opts.StartupGroup, ExpectedRollout: opts.ExpectedRollout,
 	})
 	var retryAt *time.Time
 	var resumeRollout *RecoveryRolloutReference
@@ -321,6 +321,9 @@ func (m *management) verifyIncidentRecovery(ctx context.Context, args verifyReco
 	if (args.Project == "") != (args.Environment == "") {
 		return nil, invalid("invalid_argument", "provide project and environment together for a named scope")
 	}
+	if rollout := args.ExpectedRollout; rollout != nil && rollout.CompletedAt.IsZero() {
+		return nil, invalid("invalid_argument", "expected_rollout requires its recorded completion time")
+	}
 	return m.verifyRecovery(ctx, args)
 }
 
@@ -348,7 +351,7 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 		}
 	}
 	now := time.Now().UTC()
-	if rollout := args.expectedRollout; rollout != nil {
+	if rollout := args.ExpectedRollout; rollout != nil {
 		if args.After != "" || args.RollbackOperationID != "" || validateSegment(rollout.DeploymentID, "deployment_id") != nil ||
 			rollout.CompletedAt.After(now) {
 			return nil, invalid("invalid_argument", "resume requires one valid recorded rollout")
@@ -411,7 +414,7 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 			if err := m.recoveryRollbackBoundary(ctx, out, health, args.RollbackOperationID); err != nil {
 				return nil, err
 			}
-		} else if rollout := args.expectedRollout; rollout != nil {
+		} else if rollout := args.ExpectedRollout; rollout != nil {
 			if err := m.resumeRecoveryRollout(ctx, out, health, *rollout, now); err != nil {
 				return nil, err
 			}
@@ -462,7 +465,7 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 		}
 	}
 	out.CheckedAt = time.Now().UTC()
-	if out.StartupGroup != "" && (out.Change != nil || (args.RollbackOperationID == "" && args.expectedRollout == nil &&
+	if out.StartupGroup != "" && (out.Change != nil || (args.RollbackOperationID == "" && args.ExpectedRollout == nil &&
 		!out.awaitingRollout() && out.Reason != "rollout_aborted" && out.Reason != "rollout_failed")) {
 		out.applyStartupGroup()
 	}
@@ -530,7 +533,7 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 			}
 		}
 		out.setRetryGuidance()
-		if rollout := args.expectedRollout; rollout != nil && rollout.CompletedAt.IsZero() &&
+		if rollout := args.ExpectedRollout; rollout != nil && rollout.CompletedAt.IsZero() &&
 			(out.Reason == "health_unavailable" || out.Reason == "stale_health") {
 			out.keepLaterRetry(out.CheckedAt.Add(recoveryRolloutPollInterval))
 		}

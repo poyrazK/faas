@@ -37,8 +37,8 @@ func newDebugVerificationResume(digest string, opts mcpmanagement.RecoveryVerifi
 	}
 	if out != nil {
 		resume.StartupGroup = out.StartupGroup
-		if rollout := out.RolloutForResume(); rollout != nil {
-			resume.Rollout = rollout
+		if resume.Rollout == nil {
+			resume.Rollout = out.RolloutForResume()
 		}
 	}
 	checked, err := resume.options(time.Now())

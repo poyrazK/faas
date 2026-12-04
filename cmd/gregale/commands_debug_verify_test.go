@@ -1321,6 +1321,17 @@ func TestDebugVerificationResumeRetainsChangeOptions(t *testing.T) {
 	}
 }
 
+func TestDebugVerificationResumeKeepsConfirmedRollout(t *testing.T) {
+	rollout := mcpmanagement.RecoveryRolloutReference{DeploymentID: "fixed-release", CompletedAt: time.Now().Add(-time.Minute)}
+	lastCheck := mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "rollout_pending",
+		ChangeDetection: &mcpmanagement.RecoveryChangeDetection{DeploymentID: rollout.DeploymentID, AwaitingCompletion: true}}
+	resume := newDebugVerificationResume(debugVerificationIncidentDigest([]byte("incident")),
+		mcpmanagement.RecoveryVerificationOptions{ExpectedRollout: &rollout}, &lastCheck)
+	if resume == nil || resume.Rollout == nil || *resume.Rollout != rollout {
+		t.Fatalf("the last completed check overrode the confirmed rollout: %+v", resume)
+	}
+}
+
 func TestCmdDebugVerifyLatencyBundle(t *testing.T) {
 	now := time.Now().UTC()
 	change := now.Add(-10 * time.Minute)
@@ -1689,9 +1700,11 @@ func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
 		rateLimited  bool
+		wait         time.Duration
 	}{
 		{name: "serving period changed", reason: "serving_period_unconfirmed"},
 		{name: "final health read rate limited", reason: "health_unavailable", rateLimited: true},
+		{name: "wait expires during final health read", reason: debugVerifyWaitExpired, wait: 8 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now().UTC()
@@ -1717,7 +1730,7 @@ func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 			if err := os.WriteFile(bundle, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			var replaced atomic.Bool
+			var replaced, finalHealthStarted atomic.Bool
 			var routeReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -1730,10 +1743,17 @@ func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 				case "/v1/apps/" + app:
 					_ = enc.Encode(api.AppResponse{ID: appID, Slug: app, ProjectID: projectID})
 				case "/v1/apps/" + app + "/health":
-					if tc.rateLimited && !replaced.Load() && routeReads.Load() > 0 {
-						problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
-						api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
-						return
+					if !replaced.Load() && routeReads.Load() > 0 {
+						finalHealthStarted.Store(true)
+						switch {
+						case tc.wait > 0:
+							<-r.Context().Done()
+							return
+						case tc.rateLimited:
+							problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+							api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+							return
+						}
 					}
 					_ = enc.Encode(api.AppHealthResponse{AppID: appID, ProjectID: projectID, EnvironmentID: envID,
 						Scope: "staging", Status: "healthy", Phase: "serving", EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -1771,24 +1791,31 @@ func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 			t.Cleanup(func() { osStdout = old })
 
 			args := []string{"--json", "debug", "verify", "--from", bundle}
-			code := Run(append(args, "--output", reportPath))
+			initial := append(args, "--output", reportPath)
+			if tc.wait > 0 {
+				initial = append(initial, "--wait", tc.wait.String())
+			}
+			code := Run(initial)
 			first, err := readDebugVerificationReport(reportPath)
-			if err != nil || code != 2 || first.Reason != tc.reason || first.RetryAt == nil ||
+			if err != nil || code != 2 || first.Reason != tc.reason || !finalHealthStarted.Load() ||
+				first.WaitTimedOut != (tc.wait > 0) || (tc.wait == 0 && first.RetryAt == nil) ||
 				first.Current != nil || first.CurrentWindow != nil || routeReads.Load() != 1 ||
 				first.VerificationTarget == nil || first.VerificationTarget.DeploymentID != rollout ||
 				first.Resume == nil || first.Resume.Rollout == nil || first.Resume.Rollout.DeploymentID != rollout ||
 				!first.Resume.Rollout.CompletedAt.Equal(completed) {
 				t.Fatalf("final recheck did not save the original rollout without stale evidence: exit=%d err=%v output=%s", code, err, &stdout)
 			}
-			// Simulate the saved cooldown elapsing before the next invocation.
-			first.RetryAt = new(time.Now().Add(-time.Second))
-			elapsed := filepath.Join(dir, "elapsed.json")
-			if err := writeDebugVerificationReport(elapsed, first); err != nil {
-				t.Fatal(err)
+			if first.RetryAt != nil {
+				// Simulate the saved cooldown elapsing before the next invocation.
+				first.RetryAt = new(time.Now().Add(-time.Second))
+				reportPath = filepath.Join(dir, "elapsed.json")
+				if err := writeDebugVerificationReport(reportPath, first); err != nil {
+					t.Fatal(err)
+				}
 			}
 			replaced.Store(true)
 			stdout.Reset()
-			code = Run(append(args, "--resume", elapsed))
+			code = Run(append(args, "--resume", reportPath))
 			var resumed debugVerificationReport
 			if err := json.Unmarshal(stdout.Bytes(), &resumed); err != nil || code != 2 || resumed.Reason != "saved_rollout_not_serving" ||
 				routeReads.Load() != 1 || resumed.RolloutReplacement == nil || resumed.RolloutReplacement.PreviousDeploymentID != rollout ||

@@ -25,6 +25,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 		{name: "aggregate failures have no exact handoff", requests: 100, failures: 12, verdict: "still_failing", reason: "http_5xx_threshold_met", wantRead: true},
 		{name: "successful route traffic", requests: 100, verdict: "recovered", reason: "http_5xx_below_threshold", wantRead: true},
 		{name: "fallback after route measurement", requests: 100, verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
+		{name: "MCP fallback pins retry", requests: 100, verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
 		{name: "sparse route on older native API", requests: 25, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
 		{name: "quiet route", verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
 		{name: "MCP sparse route recovered", requests: 62, failures: 1, verdict: "recovered", reason: "http_5xx_below_threshold", wantRead: true, wantWindow: 15, lastRead: 15},
@@ -92,6 +93,8 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 			if tc.name == "sparse split traffic" {
 				health.ServingDeploymentIDs = append(health.ServingDeploymentIDs, "canary-release")
 			}
+			pinRetry := tc.name == "MCP fallback pins retry"
+			var replaced atomic.Bool
 			var routeReads, extendedReads, lastRead, healthReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
@@ -113,14 +116,18 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 						return
 					}
 					healthReads.Add(1)
+					if replaced.Load() {
+						_ = enc.Encode(recoveryHealthFixture(now, "replacement-release", 1000, 0))
+						return
+					}
 					_ = enc.Encode(health)
 				case "/v1/deployments/fixed-release":
 					promotedAt := fixAt
-					if tc.name == "fallback after route measurement" && healthReads.Load() == 2 && routeReads.Load() == 1 {
+					if (tc.name == "fallback after route measurement" || pinRetry) && healthReads.Load() == 2 && routeReads.Load() == 1 {
 						promotedAt = now
 					}
 					_ = enc.Encode(api.DeploymentResponse{ID: "fixed-release", AppID: health.AppID, Scope: health.Scope, Status: "live",
-						TrafficPercent: 100, RolloutCompletedAt: &fixAt, PromotedAt: &promotedAt})
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &fixAt, PromotedAt: &promotedAt})
 				case "/v1/apps/checkout/debug/requests/route-recovery":
 					q := r.URL.Query()
 					minutes := 5
@@ -240,12 +247,39 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 				}
 				cs, ctx := connectConfiguredTestServer(t, server, Options{APIBase: server.URL, Token: testToken,
 					Environments: grants, AllowedApps: map[string]string{bundle.App: prior.AppID}, Toolsets: []string{ToolsetDiagnose}}, "2026-07-28")
-				result := callTool(t, ctx, cs, "gregale_verify_incident_recovery", verifyRecoveryArgs{
+				args := verifyRecoveryArgs{
 					appArgs: appArgs{App: bundle.App, Project: "shop", Environment: bundle.Scope}, Baseline: *bundle.VerificationBaseline, After: after,
-				}, false)
+				}
+				if pinRetry {
+					args.After = ""
+				}
+				result := callTool(t, ctx, cs, "gregale_verify_incident_recovery", args, false)
 				encoded, _ := json.Marshal(result)
 				if err := json.Unmarshal(encoded, &out); err != nil {
 					t.Fatalf("decode verification: %v %s", err, encoded)
+				}
+				if pinRetry {
+					unconfirmed := args
+					unconfirmed.ExpectedRollout = &RecoveryRolloutReference{DeploymentID: "fixed-release"}
+					refusal := callTool(t, ctx, cs, "gregale_verify_incident_recovery", unconfirmed, true)
+					if string(refusal["code"]) != `"invalid_argument"` {
+						t.Fatalf("accepted an unconfirmed rollout: %v", refusal)
+					}
+					if out.Next == nil || !out.Next.ReuseInputs || len(out.Next.Arguments) != 1 {
+						t.Fatalf("retry did not supply the rollout selector: %s", encoded)
+					}
+					selector, _ := json.Marshal(out.Next.Arguments["expected_rollout"])
+					var rollout RecoveryRolloutReference
+					if err := json.Unmarshal(selector, &rollout); err != nil ||
+						rollout.DeploymentID != "fixed-release" || !rollout.CompletedAt.Equal(fixAt) {
+						t.Fatalf("retry did not pin the confirmed rollout: %v %s", err, selector)
+					}
+					args.ExpectedRollout = &rollout
+					replaced.Store(true)
+					retry := callTool(t, ctx, cs, out.Next.Tool, args, false)
+					if string(retry["reason"]) != `"saved_rollout_not_serving"` || routeReads.Load() != 1 {
+						t.Fatalf("retry measured the replacement rollout: %v", retry)
+					}
 				}
 			} else {
 				var err error
@@ -262,7 +296,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 				if out.RetryAt == nil || out.RetryAt.Sub(out.CheckedAt) < time.Minute {
 					t.Fatalf("verification lost Retry-After: reason=%s retry_at=%v", out.Reason, out.RetryAt)
 				}
-			case "fallback after route measurement":
+			case "fallback after route measurement", "MCP fallback pins retry":
 				if out.CurrentWindow != nil || out.RetryAt == nil ||
 					!out.RetryAt.Equal(routeRecoveryWindowEligibleAt(now, api.AppHealthMetricsWindow)) ||
 					out.Next == nil || out.Next.Tool != "gregale_verify_incident_recovery" || !out.Next.ReuseInputs {

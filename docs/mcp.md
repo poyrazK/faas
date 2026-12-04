@@ -2674,11 +2674,12 @@ deployment IDs. An ongoing rollout or unconfirmed gateway handoff can
 suggest `gregale_get_deployment` for the exact deployment in `next`.
 Use `retry_at` as the earliest useful retry when the next window is known.
 An inconclusive result can include a read-only `next` action. When
-`next.reuse_original_inputs` is true, retry verification with the exact
-prior inputs, including the baseline and change source. Otherwise, pass
-`next.arguments` to `next.tool`. This opens a failed rollback, refreshes
-scoped health if the rollback target changed, or recaptures the pinned
-startup baseline when the original comparison is available.
+`next.reuse_original_inputs` is true, reuse the prior inputs and apply any
+fields in `next.arguments`. An `expected_rollout` selector keeps the retry
+on the detected release. If that release stops serving, the retry reports
+`saved_rollout_not_serving`. For a follow-up without input reuse, pass
+`next.arguments` to `next.tool` to inspect a failed rollback, refresh scoped
+health, or recapture the startup baseline.
 For route-level 5xx with a sparse five-minute window, verification adds
 adjacent post-change windows, up to 30 minutes. It stops when the request
 or failure threshold is met, or an older slice cannot be verified for the

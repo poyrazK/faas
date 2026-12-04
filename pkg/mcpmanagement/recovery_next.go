@@ -17,7 +17,11 @@ func (out *RecoveryVerification) inconclusiveNextAction(scope appArgs, recapture
 			return &Recovery{Action: "inspect", Tool: "gregale_get_deployment", Arguments: map[string]any{"deployment_id": id}}
 		}
 	case "insufficient_traffic", "serving_period_unconfirmed", "serving_releases_changed", "route_evidence_temporarily_unavailable":
-		return &Recovery{Action: "retry_read", Tool: "gregale_verify_incident_recovery", ReuseInputs: true}
+		retry := &Recovery{Action: "retry_read", Tool: "gregale_verify_incident_recovery", ReuseInputs: true}
+		if rollout := out.RolloutForResume(); rollout != nil && !rollout.CompletedAt.IsZero() {
+			retry.Arguments = map[string]any{"expected_rollout": rollout}
+		}
+		return retry
 	case "rollback_failed":
 		if op := out.RollbackOperation; op != nil {
 			return &Recovery{Action: "inspect", Tool: "gregale_get_rollback", Arguments: map[string]any{
