@@ -6706,6 +6706,7 @@
       "rootfs_bytes",
       "rootfs_key",
       "rootfs_path",
+      "route_production_serving_gaps",
       "runtime_base",
       "runtime_upgrade_routing_token",
       "scan_result",

@@ -2300,6 +2300,7 @@ CREATE TABLE public.deployments (
     commit_changes_intent jsonb,
     commit_changes_reconciled_at timestamp with time zone,
     commit_changes_attempt_at timestamp with time zone,
+    route_production_serving_gaps tstzmultirange DEFAULT '{}'::tstzmultirange NOT NULL,
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -29804,6 +29805,32 @@ CREATE FUNCTION public.route_insight_alert_metric_base(kind text) RETURNS text
 
 
 --
+-- Name: route_legacy_production_attribution(tstzmultirange, timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.route_legacy_production_attribution(serving_gaps tstzmultirange, serving_ended_at timestamp with time zone, admitted_minute timestamp with time zone, received_at timestamp with time zone) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+ WITH bounds AS (
+  -- A completion on a minute boundary can be the floor of a whole bucket.
+  -- Other timestamps have millisecond precision on the telemetry wire.
+  SELECT least(admitted_minute + interval '1 minute',
+    received_at + CASE WHEN received_at = date_bin('1 minute', received_at, 'epoch'::timestamptz)
+                       THEN interval '1 minute' ELSE interval '1 millisecond' END) AS admission_end,
+   serving_gaps + CASE WHEN serving_ended_at IS NULL THEN '{}'::tstzmultirange
+                       ELSE tstzmultirange(tstzrange(serving_ended_at, NULL, '[)')) END AS gaps
+ ), admission AS (
+  SELECT CASE WHEN admitted_minute >= admission_end THEN NULL
+              ELSE tstzrange(admitted_minute, admission_end, '[)') END AS possible_admission, gaps
+  FROM bounds
+ )
+ SELECT CASE WHEN gaps @> possible_admission THEN false
+             WHEN NOT (gaps && possible_admission) THEN true END
+ FROM admission
+$$;
+
+
+--
 -- Name: route_policy_account_changed(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -32019,6 +32046,11 @@ CREATE FUNCTION public.stamp_deployment_serving_ended_at() RETURNS trigger
     AS $$
 BEGIN
  IF NEW.status = 'live' AND NEW.traffic_percent > 0 THEN
+  -- Keep the previous cutover when a legacy deployment resumes serving.
+  IF OLD.scope = 'default' AND NEW.scope = 'default' AND OLD.serving_ended_at IS NOT NULL THEN
+   NEW.route_production_serving_gaps := OLD.route_production_serving_gaps
+    + tstzmultirange(tstzrange(OLD.serving_ended_at, greatest(OLD.serving_ended_at, clock_timestamp()), '[)'));
+  END IF;
   NEW.serving_ended_at := NULL;
  ELSIF OLD.status = 'live' AND OLD.traffic_percent > 0 AND NEW.status <> 'snapshotting' THEN
   NEW.serving_ended_at := now();

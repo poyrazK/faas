@@ -5036,6 +5036,7 @@ type Deployment struct {
 	CommitChangesIntent        []byte
 	CommitChangesReconciledAt  pgtype.Timestamptz
 	CommitChangesAttemptAt     pgtype.Timestamptz
+	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
 }
 
 type DeploymentAlias struct {

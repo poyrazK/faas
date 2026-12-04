@@ -324,19 +324,40 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 				VALUES($1,$2,$3,'/gate','GET',200,10,$4,$5,100)`, account.ID, app.ID, deployment, bucket.Add(40*time.Second), bucket)
 		}
 	}
-	overlap, err := store.ReadRouteReleaseOverlap(ctx, sqlc.ReadRouteReleaseOverlapParams{
+	gate := sqlc.ReadRouteReleaseOverlapParams{
 		AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
 		Scope: env.Slug, BaselineID: state.NewPgtypeUUID(uuid.MustParse(legacy.ID)), CandidateID: state.NewPgtypeUUID(uuid.MustParse(named.ID)),
 		Methods: []string{"GET"}, Paths: []string{"/gate"}, WindowFrom: state.NewPgtypeTime(gateFrom), WindowUntil: state.NewPgtypeTime(gateUntil),
 		CompletionUntil: state.NewPgtypeTime(gateUntil.Add(api.CustomerRequestEnvelopeTimeout)),
-	})
-	if err != nil || len(overlap) != 2 {
-		t.Fatalf("production gate overlap = %+v (%v)", overlap, err)
 	}
-	for _, row := range overlap {
-		if row.Requests != 200 || row.SharedMinutes != 2 || !row.AmbiguousScope || !row.LatencyAmbiguousScope {
-			t.Fatalf("cutover traffic was treated as proven gate evidence: %+v", row)
+	checkGate := func(phase string) {
+		t.Helper()
+		overlap, err := store.ReadRouteReleaseOverlap(ctx, gate)
+		if err != nil || len(overlap) != 2 {
+			t.Fatalf("%s: production gate overlap = %+v (%v)", phase, overlap, err)
 		}
+		for _, row := range overlap {
+			if row.Requests != 200 || row.SharedMinutes != 2 || !row.AmbiguousScope || !row.LatencyAmbiguousScope {
+				t.Fatalf("%s: cutover traffic was treated as proven gate evidence: %+v", phase, row)
+			}
+		}
+	}
+	checkGate("exact completion")
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET received_at=date_bin('1 minute',received_at,'epoch'::timestamptz)
+		WHERE deployment_id=$1 AND route='/gate' AND admitted_minute=$2`, legacy.ID, cutover)
+	checkGate("collapsed completion")
+	productionMonitorExec(t, pool, "UPDATE deployments SET status='live', traffic_percent=100 WHERE id=$1", legacy.ID)
+	checkGate("after reactivation")
+
+	resumed := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+		VALUES($1,$2,$3,'/resumed','GET',200,10,$4,$4,10)`, account.ID, app.ID, legacy.ID, resumed)
+	resumedTraffic, err := store.ReadRouteTraffic(ctx, sqlc.ReadRouteTrafficParams{
+		AccountID: gate.AccountID, AppID: gate.AppID, Scope: env.Slug, EnvironmentID: env.ID, DeploymentID: gate.BaselineID,
+		Method: "GET", Path: "/resumed", WindowFrom: state.NewPgtypeTime(resumed), WindowUntil: state.NewPgtypeTime(resumed.Add(time.Minute)),
+	})
+	if err != nil || resumedTraffic.Requests != 10 || resumedTraffic.AmbiguousScope {
+		t.Fatalf("traffic after reactivation = %+v (%v), want 10 attributable requests", resumedTraffic, err)
 	}
 
 	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)

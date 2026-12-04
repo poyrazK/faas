@@ -275,8 +275,7 @@ WITH observed AS (
   AND (
     (d.scope='default' AND ($6::text='default' OR (
       $6::text='production' AND t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
-      AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
-           OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at)
+      AND route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at)
     ))) OR (d.scope=$6::text AND EXISTS (
       SELECT 1 FROM project_environment_workload_deployment_specs ds
       JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
@@ -604,10 +603,7 @@ WITH routes AS (
   SELECT t.method, t.route, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute, t.received_at, t.long_lived,
          CASE WHEN $3::text='production' AND d.scope='default' THEN
            CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
-                WHEN d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
-                     OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at THEN true
-                WHEN t.admitted_minute IS NULL OR t.admitted_minute<d.serving_ended_at THEN NULL
-                ELSE false END
+                ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
            ELSE true END AS in_scope
   FROM request_telemetry t
   LEFT JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
@@ -893,8 +889,8 @@ WITH candidate_minutes AS MATERIALIZED (
     AND coalesce(t.admitted_minute,t.received_at)>=greatest($3::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
     AND coalesce(t.admitted_minute,t.received_at)<$9::timestamptz
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
-    AND ($7::text<>'production' OR c.scope<>'default' OR c.serving_ended_at IS NULL
-         OR t.received_at<c.serving_ended_at OR t.admitted_minute + interval '1 minute'<=c.serving_ended_at)
+    AND ($7::text<>'production' OR c.scope<>'default'
+         OR route_legacy_production_attribution(c.route_production_serving_gaps,c.serving_ended_at,t.admitted_minute,t.received_at))
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
@@ -909,8 +905,8 @@ WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND d.id=coalesce($6::uuid,d.id)
   AND (d.scope=$7::text OR ($7::text='production' AND d.scope='default'))
   -- Only count provable shared admission minutes across a legacy cutover.
-  AND ($7::text<>'production' OR d.scope<>'default' OR d.serving_ended_at IS NULL
-       OR t.received_at<d.serving_ended_at OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at)
+  AND ($7::text<>'production' OR d.scope<>'default'
+       OR route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at))
   AND m.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
   AND (d.scope='default' OR EXISTS (
     SELECT 1 FROM project_environment_workload_deployment_specs ds
@@ -990,12 +986,7 @@ WITH route_rows AS (
               -- 100% can happen after a release has already served traffic.
               WHEN $2::text='production' AND d.scope='default' THEN
                 CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
-                     WHEN d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
-                          OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at THEN true
-                     -- A later completion without an admission minute, or
-                     -- from the minute that spans cutover, is ambiguous.
-                     WHEN t.admitted_minute IS NULL OR t.admitted_minute<d.serving_ended_at THEN NULL
-                     ELSE false END
+                     ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
               WHEN d.scope<>$2::text THEN false
               WHEN d.scope='default' THEN true
               WHEN EXISTS (
