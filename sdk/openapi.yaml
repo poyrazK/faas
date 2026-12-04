@@ -19261,6 +19261,75 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/edge-rules/waf-emergency:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [edge_rules]
+      operationId: getEdgeWAFEmergency
+      summary: The Gregale WAF emergency rules that check the app's requests.
+      description: |
+        Gregale emergency rules are virtual patches for newly published
+        exploits. They check every app's requests before the app's own edge
+        rules, on every plan. A rule in observe records its matches; a rule in
+        block answers 403. Lists the active rules and the rules this app
+        excludes. A rule's matches appear in the app's edge rule events as
+        "Gregale emergency rule GM-NNNN".
+      responses:
+        '200':
+          description: The active rules and the app's exclusions.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EdgeWAFEmergencyAppResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: rule
+        in: path
+        required: true
+        description: Emergency rule id, GM-0001 to GM-9999.
+        schema: {type: string, pattern: '^GM-[0-9]{4}$'}
+    put:
+      tags: [edge_rules]
+      operationId: excludeEdgeWAFEmergencyRule
+      summary: Stop one Gregale WAF emergency rule checking the app's requests.
+      description: |
+        Excludes the rule for this app; repeating it changes nothing. The
+        rule must be a current emergency rule. An app excludes at most 50.
+        Gateways apply the change within seconds.
+      responses:
+        '200':
+          description: The app's rules and exclusions after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EdgeWAFEmergencyAppResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The app already excludes 50 emergency rules (`edge_waf_emergency_exclusion_limit`, with `limit` and `observed`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [edge_rules]
+      operationId: includeEdgeWAFEmergencyRule
+      summary: Let an excluded Gregale WAF emergency rule check the app's requests again.
+      description: Removes the app's exclusion of the rule; removing one the app does not have changes nothing.
+      responses:
+        '200':
+          description: The app's rules and exclusions once the exclusion is removed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EdgeWAFEmergencyAppResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/edge-rules/stats:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -52470,6 +52539,33 @@ components:
           description: CRS attack categories of a kind=waf detection (sqli, xss, lfi, ...).
           items: {type: string}
         waf_score: {type: integer, minimum: 0, maximum: 10000, description: CRS inbound anomaly score of a kind=waf detection.}
+    EdgeWAFEmergencyAppResponse:
+      description: The Gregale WAF emergency rules that check an app's requests, and the ones it excludes.
+      type: object
+      required: [app_id, rules, exclusions, max_exclusions]
+      properties:
+        app_id: {type: string, format: uuid}
+        rules:
+          type: array
+          maxItems: 50
+          description: Active rules (observe or block).
+          items: {$ref: '#/components/schemas/EdgeWAFEmergencyAppRule'}
+        exclusions:
+          type: array
+          maxItems: 50
+          description: Every rule the app excludes, including rules Gregale has since retired.
+          items: {type: string, pattern: '^GM-[0-9]{4}$'}
+        max_exclusions: {type: integer, minimum: 1, description: Most rules one app can exclude.}
+    EdgeWAFEmergencyAppRule:
+      description: One active Gregale WAF emergency rule.
+      type: object
+      required: [id, title, reference, mode, excluded]
+      properties:
+        id: {type: string, pattern: '^GM-[0-9]{4}$'}
+        title: {type: string, description: What the rule stops.}
+        reference: {type: string, description: CVE or advisory the rule answers.}
+        mode: {type: string, enum: [observe, block], description: 'observe records matches; block answers 403.'}
+        excluded: {type: boolean, description: 'The app excludes the rule, so it does not run for this app.'}
     EdgeWAFReviewResponse:
       description: An app's sampled kind=waf detections grouped for a false-positive review.
       type: object

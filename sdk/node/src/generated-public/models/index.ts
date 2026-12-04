@@ -473,6 +473,8 @@ export type { EdgeRuleThrottleAction } from './EdgeRuleThrottleAction.js';
 export type { EdgeRuleValidateAction } from './EdgeRuleValidateAction.js';
 export type { EdgeRuleValidateParameters } from './EdgeRuleValidateParameters.js';
 export type { EdgeRuleWAFAction } from './EdgeRuleWAFAction.js';
+export type { EdgeWAFEmergencyAppResponse } from './EdgeWAFEmergencyAppResponse.js';
+export type { EdgeWAFEmergencyAppRule } from './EdgeWAFEmergencyAppRule.js';
 export type { EdgeWAFExclusionsRequest } from './EdgeWAFExclusionsRequest.js';
 export type { EdgeWAFPromotion } from './EdgeWAFPromotion.js';
 export type { EdgeWAFReviewGroup } from './EdgeWAFReviewGroup.js';

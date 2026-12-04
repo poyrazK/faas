@@ -1668,6 +1668,7 @@ type MemStore struct {
 	secretGroupLinks                          map[string]SecretGroupLink
 	secretGroupPresenceChangedAt              map[SecretGroupLinkTarget]time.Time
 	projectEnvironmentSecretChanges           map[string][]api.ProjectReleaseSealedVariableChange
+	wafEmergencyExclusions                    map[string]map[string]AppWAFEmergencyExclusion
 	projectSharedSecretGenerations            map[string]int64
 	projectAppStageAdmissions                 map[string]string
 	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy

@@ -1137,6 +1137,9 @@ type DeploymentActivationLocker interface {
 // customer-intent tables through the methods it is given.
 type Store interface {
 	OrgAccessStore
+	// WAFEmergencyExclusionReader is required so gatewayd-internal reads
+	// customers' exclusions from any store (ADR-20261202210153).
+	WAFEmergencyExclusionReader
 	OperatorObservabilityReader
 	OperatorAlertHistoryStore
 	OperatorAlertTriageWriter

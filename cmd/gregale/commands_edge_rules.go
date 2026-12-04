@@ -80,7 +80,7 @@ func isEdgeRuleKind(k string) bool {
 func cmdEdgeRules(args []string) int {
 	parent, _ := lookupCliCommand("edge-rules")
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale edge rule <list|summary|attack-mode|trace|recipes|recipe|suggest|create|get|update|rm|history|rollback|stats|review|events|waf-review|waf-exclude> [args]", "edge-rules")
+		PrintUsage(os.Stderr, "usage: gregale edge rule <list|summary|attack-mode|trace|recipes|recipe|suggest|create|get|update|rm|history|rollback|stats|review|events|waf-review|waf-exclude|waf-emergency|waf-emergency-exclude|waf-emergency-include> [args]", "edge-rules")
 		return 1
 	}
 	switch args[0] {
@@ -104,6 +104,12 @@ func cmdEdgeRules(args []string) int {
 		return cmdEdgeRulesWAFReview(args[1:])
 	case "waf-exclude":
 		return cmdEdgeRulesWAFExclude(args[1:])
+	case "waf-emergency":
+		return cmdEdgeRulesWAFEmergency(args[1:])
+	case "waf-emergency-exclude":
+		return cmdEdgeRulesWAFEmergencyExclusion(args[1:], true)
+	case "waf-emergency-include":
+		return cmdEdgeRulesWAFEmergencyExclusion(args[1:], false)
 	case "trace":
 		return cmdEdgeRulesTrace(args[1:])
 	case "recipes":

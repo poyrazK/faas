@@ -1,4 +1,4 @@
--- filename: 20261203144732230_secret_group_release_presence.sql
+-- filename: 20261204063203240_secret_group_release_presence.sql
 
 -- migration-compat: expand
 -- +goose Up
