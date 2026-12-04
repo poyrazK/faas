@@ -261,14 +261,16 @@ GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,latency_shared_minute
 -- name: ReadRouteReleaseWindow :many
 -- Use whole minutes of ordinary traffic attributed to both releases. Two
 -- possible baselines are enough to report ambiguity without picking one.
+-- An unknown admission minute cannot establish overlap. The verdict query
+-- still reports missing admission evidence for the selected pair.
 WITH candidate_minutes AS MATERIALIZED (
-  SELECT DISTINCT coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
+  SELECT DISTINCT t.admitted_minute AS bucket
   FROM request_telemetry t JOIN deployments c ON c.id=t.deployment_id AND c.app_id=t.app_id
   WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
     AND t.deployment_id=sqlc.arg(candidate_id)::uuid
     AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(completion_until)::timestamptz
-    AND coalesce(t.admitted_minute,t.received_at)>=greatest(sqlc.arg(window_from)::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
-    AND coalesce(t.admitted_minute,t.received_at)<sqlc.arg(window_until)::timestamptz
+    AND t.admitted_minute>=greatest(sqlc.arg(window_from)::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
+    AND t.admitted_minute<sqlc.arg(window_until)::timestamptz
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
     AND (sqlc.arg(scope)::text<>'production' OR c.scope<>'default'
          OR route_legacy_production_attribution(c.route_production_serving_gaps,c.serving_ended_at,t.admitted_minute,t.received_at))
@@ -277,7 +279,7 @@ SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
        count(DISTINCT m.bucket)::bigint AS shared_minutes
 FROM request_telemetry t
-JOIN candidate_minutes m ON m.bucket=coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz))
+JOIN candidate_minutes m ON m.bucket=t.admitted_minute
 JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
   AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(completion_until)::timestamptz

@@ -369,6 +369,27 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	if err != nil || fallback.Requests != 0 || !fallback.RouteUnknown {
 		t.Fatalf("fallback traffic was treated as proven zero requests: %+v (%v)", fallback, err)
 	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var beforeStop, stoppedAt, afterStop time.Time
+	// Separate transaction start from the traffic update using the database clock.
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp() FROM pg_sleep(0.01)").Scan(&beforeStop); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `UPDATE deployments SET status='superseded', traffic_percent=0
+		WHERE id=$1 RETURNING serving_ended_at`, legacy.ID).Scan(&stoppedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&afterStop); err != nil {
+		t.Fatal(err)
+	}
+	if stoppedAt.Before(beforeStop) || stoppedAt.After(afterStop) {
+		t.Fatalf("serving stopped at %s, outside update interval %s through %s", stoppedAt, beforeStop, afterStop)
+	}
 }
 
 func TestRouteReleaseSnapshotsRequireCurrentBudgetPG(t *testing.T) {
@@ -493,6 +514,12 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2 WHERE id=$1", older.ID, from.Add(-time.Hour))
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,count)
+		VALUES($1,$2,$3,'/same','GET',200,120000,$4,1)`, acct.ID, app.ID, older.ID, from.Add(30*time.Second))
+	bases, err = store.ReadRouteReleaseWindow(ctx, params)
+	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID || bases[0].SharedMinutes != 2 {
+		t.Fatalf("completion without an admission minute interfered with baseline lookup: %+v (%v)", bases, err)
+	}
 	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
 		SELECT account_id,app_id,$2,route,method,status,latency_ms,received_at,admitted_minute,count
 		FROM request_telemetry WHERE app_id=$1 AND deployment_id=$3`, app.ID, older.ID, baseline.ID)
@@ -532,6 +559,12 @@ func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 	bases, err = store.ReadRouteReleaseWindow(ctx, params)
 	if err != nil || len(bases) != 0 {
 		t.Fatalf("missing project baseline substituted another deployment: %+v (%v)", bases, err)
+	}
+	productionMonitorExec(t, pool, `UPDATE request_telemetry SET admitted_minute=NULL WHERE app_id=$1 AND deployment_id=$2`, app.ID, candidate.ID)
+	params.BaselineID = pgtype.UUID{}
+	bases, err = store.ReadRouteReleaseWindow(ctx, params)
+	if err != nil || len(bases) != 0 {
+		t.Fatalf("candidate completions without admission minutes established overlap: %+v (%v)", bases, err)
 	}
 }
 

@@ -15,7 +15,8 @@ BEGIN
   END IF;
   NEW.serving_ended_at := NULL;
  ELSIF OLD.status = 'live' AND OLD.traffic_percent > 0 AND NEW.status <> 'snapshotting' THEN
-  NEW.serving_ended_at := now();
+  -- Requests can still complete between transaction start and this update.
+  NEW.serving_ended_at := clock_timestamp();
  END IF;
  RETURN NEW;
 END $$;

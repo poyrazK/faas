@@ -7805,6 +7805,8 @@ type Querier interface {
 	ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg ReadRouteReleaseVerdictSnapshotParams) (ReadRouteReleaseVerdictSnapshotRow, error)
 	// Use whole minutes of ordinary traffic attributed to both releases. Two
 	// possible baselines are enough to report ambiguity without picking one.
+	// An unknown admission minute cannot establish overlap. The verdict query
+	// still reports missing admission evidence for the selected pair.
 	ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadRouteReleaseWindowParams) ([]ReadRouteReleaseWindowRow, error)
 	ReadRouteSplit(ctx context.Context, db DBTX, arg ReadRouteSplitParams) (RouteSplit, error)
 	// Counts are weighted by collapsed telemetry rows, as in request analytics.

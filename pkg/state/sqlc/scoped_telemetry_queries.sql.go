@@ -881,13 +881,13 @@ func (q *Queries) ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, 
 
 const readRouteReleaseWindow = `-- name: ReadRouteReleaseWindow :many
 WITH candidate_minutes AS MATERIALIZED (
-  SELECT DISTINCT coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
+  SELECT DISTINCT t.admitted_minute AS bucket
   FROM request_telemetry t JOIN deployments c ON c.id=t.deployment_id AND c.app_id=t.app_id
   WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
     AND t.deployment_id=$5::uuid
     AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
-    AND coalesce(t.admitted_minute,t.received_at)>=greatest($3::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
-    AND coalesce(t.admitted_minute,t.received_at)<$9::timestamptz
+    AND t.admitted_minute>=greatest($3::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
+    AND t.admitted_minute<$9::timestamptz
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
     AND ($7::text<>'production' OR c.scope<>'default'
          OR route_legacy_production_attribution(c.route_production_serving_gaps,c.serving_ended_at,t.admitted_minute,t.received_at))
@@ -896,7 +896,7 @@ SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
        count(DISTINCT m.bucket)::bigint AS shared_minutes
 FROM request_telemetry t
-JOIN candidate_minutes m ON m.bucket=coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz))
+JOIN candidate_minutes m ON m.bucket=t.admitted_minute
 JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
@@ -939,6 +939,8 @@ type ReadRouteReleaseWindowRow struct {
 
 // Use whole minutes of ordinary traffic attributed to both releases. Two
 // possible baselines are enough to report ambiguity without picking one.
+// An unknown admission minute cannot establish overlap. The verdict query
+// still reports missing admission evidence for the selected pair.
 func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadRouteReleaseWindowParams) ([]ReadRouteReleaseWindowRow, error) {
 	rows, err := db.Query(ctx, readRouteReleaseWindow,
 		arg.AppID,

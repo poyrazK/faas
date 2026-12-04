@@ -321,7 +321,7 @@ def prepare():
     reasons = {
         "budgets_unconfigured": "The selected environment has no enabled route budgets.",
         "window_unavailable": "The candidate needs a closed rollout window with whole minutes and complete retained telemetry.",
-        "missing_baseline": "No baseline served alongside the candidate in the retained window.",
+        "missing_baseline": "Retained telemetry could not establish a baseline that served alongside the candidate.",
         "ambiguous_baseline": "Multiple releases served alongside the candidate. Supply an explicit baseline and window.",
         "insufficient_shared_minutes": "The candidate and baseline shared too few whole minutes to prepare a review.",
     }
