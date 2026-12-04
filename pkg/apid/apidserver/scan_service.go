@@ -60,6 +60,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/featurehints"
 	"github.com/onebox-faas/faas/pkg/githubd"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -1244,7 +1245,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		if safeImage && manifest != nil {
 			_ = os.Remove(staged)
-			res.Error = "atomic image release cannot apply source manifest settings"
+			res.Error = api.AtomicImageSourceManifestMessage
 			out = append(out, res)
 			continue
 		}
@@ -2533,6 +2534,18 @@ func (s *server) scanService(
 	}
 
 	if req.SafeRelease != nil {
+		for _, workload := range filteredW {
+			if workload.Image == "" {
+				continue
+			}
+			present, err := gregalemanifest.HasSourceManifest(os.DirFS(req.ScanDir), workload.RootDir)
+			if err != nil {
+				return nil, state.Project{}, nil, nil, nil, nil, api.ErrSourceInvalid("the workload source could not be checked for a Gregale manifest")
+			}
+			if present {
+				return nil, state.Project{}, nil, nil, nil, nil, api.ErrValidation(fmt.Sprintf("workload %q: %s", workload.Name, api.AtomicImageSourceManifestMessage))
+			}
+		}
 		if _, _, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}

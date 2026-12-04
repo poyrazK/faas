@@ -57,6 +57,19 @@ func TestSafeProjectImageReleaseUsesOneAttemptAndNoBuilds(t *testing.T) {
 
 			attempt := strings.Repeat("b", 32)
 			opts := map[string]string{"attempt_id": attempt, "no_triggers": "true"}
+			if !bad {
+				blocked := projectSecretsRequestCompose(t, s, key, "/v1/projects/safe-deploy", "",
+					map[string]string{"attempt_id": strings.Repeat("a", 32), "no_triggers": "true"}, compose(d2), true)
+				if blocked.Code != http.StatusBadRequest || !strings.Contains(blocked.Body.String(), api.AtomicImageSourceManifestMessage) {
+					t.Fatalf("manifest refusal must surface before staging: %d %s", blocked.Code, blocked.Body)
+				}
+				for _, member := range members {
+					latest, err := store.MemStore.LatestDeployment(ctx, member.AppID)
+					if err != nil || latest.ID != member.DeploymentID {
+						t.Fatalf("blocked apply queued a candidate for %s: %s, %v", member.AppID, latest.ID, err)
+					}
+				}
+			}
 			rec := projectSecretsRequestCompose(t, s, key, "/v1/projects/safe-deploy", "", opts, compose(d2))
 			var apply api.ApplyResponse
 			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &apply) != nil || apply.SubmissionAttemptID != attempt ||

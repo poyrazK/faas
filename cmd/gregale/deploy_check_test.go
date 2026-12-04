@@ -105,3 +105,29 @@ func TestDeployCheckPromotionsSkipLocalSourceAndFailClosedOnOlderServer(t *testi
 		t.Fatal("older server was reported ready")
 	}
 }
+
+func TestDeployCheckAtomicImageCollectsRuntimeAndManifestPresence(t *testing.T) {
+	root := t.TempDir()
+	compose := "services:\n  api:\n    image: ghcr.io/example/api@sha256:" + strings.Repeat("a", 64) + "\n    ports: ['8080:8080']\n    expose: ['9090']\n    user: '1000'\n    healthcheck:\n      test: ['CMD', 'curl', '-f', 'http://localhost:8080/ready']\n"
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte(compose), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, present := range []bool{false, true} {
+		if present {
+			if err := os.WriteFile(filepath.Join(root, "gregale.yml"), []byte("runtime: nodejs\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := api.ProjectDeploymentCheckRequest{Atomic: true}
+		if err := deploymentCheckWorkloads(root, "", func() api.Limits { return api.MustLimitsFor(api.PlanPro) }, &req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Workloads) != 1 {
+			t.Fatalf("wrong workloads: %+v", req.Workloads)
+		}
+		item := req.Workloads[0]
+		if item.SourceManifestPresent == nil || *item.SourceManifestPresent != present || item.ReadinessCheck == nil || item.ReadinessCheck.Path != "/ready" || len(item.InternalPorts) != 1 || item.Workload.ImageProcess == nil || item.Workload.ImageProcess.User != "1000" {
+			t.Fatalf("runtime or manifest metadata lost: %+v", item)
+		}
+	}
+}

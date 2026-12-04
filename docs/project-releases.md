@@ -24,7 +24,9 @@ write the digests produced by CI into the `image:` fields of your Compose file.
 Use the full `registry/repository@sha256:…` reference for every workload.
 Each image must stay in its configured repository. Do not pass tags or change
 membership, commands, runtime configuration, or managed resource declarations
-in this release. Worker and migration releases are separate flows.
+in this release. Select a Compose-only directory without a `gregale.yaml`,
+`gregale.yml`, or `gregale.toml` at the workload or source root. Worker and
+migration releases are separate flows.
 
 ```sh
 gregale --non-interactive --json deploy check --project --project-slug shop --atomic --source=worktree

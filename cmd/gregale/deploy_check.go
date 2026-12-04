@@ -204,6 +204,17 @@ func deploymentCheckWorkloads(root, secretsFile string, limits func() api.Limits
 			}
 		}
 		item := api.ProjectDeploymentCheckWorkload{Workload: reposcan.PlanWorkload(workload), CommandShell: workload.CommandShell, ReleaseCommand: workload.ReleaseCommand, ReleaseCommandShell: workload.ReleaseCommandShell, ProvidedKeys: keys}
+		item.ReadinessCheck = workload.ReadinessCheck.Clone()
+		item.InternalPorts = slices.Clone(workload.InternalPorts)
+		if request.Atomic && workload.Image != "" {
+			present, err := gregalemanifest.HasSourceManifest(fsys, workload.RootDir)
+			if err != nil {
+				return errors.New("the workload source could not be checked for a Gregale manifest")
+			}
+			item.SourceManifestPresent = &present
+			request.Workloads = append(request.Workloads, item)
+			continue
+		}
 		manifest, present, err := gregalemanifest.Load(filepath.Join(root, filepath.FromSlash(workload.RootDir)))
 		if err != nil {
 			return errors.New("a workload manifest could not be parsed")

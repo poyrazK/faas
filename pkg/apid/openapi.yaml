@@ -131090,6 +131090,14 @@ components:
       required: [workload]
       properties:
         workload: { $ref: '#/components/schemas/PlanWorkload' }
+        readiness_check:
+          $ref: '#/components/schemas/DeploymentHealthcheck'
+        internal_ports:
+          type: array
+          items: { $ref: '#/components/schemas/WorkloadPort' }
+        source_manifest_present:
+          description: Whether a Gregale manifest exists in the selected source. Omitted means this was not checked.
+          type: boolean
         command_shell: { type: boolean }
         release_command:
           type: array

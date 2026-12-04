@@ -1,10 +1,17 @@
 package deployreadiness
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/reconcile"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -86,4 +93,55 @@ func seedReadinessGraph(t *testing.T, store *state.MemStore, account state.Accou
 	graph, err := store.PublishProjectReleaseSet(t.Context(), account.ID, project.ID, scope, 1800, []state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: deployment.ID}})
 	must(t, err)
 	return graph
+}
+
+func TestPinnedImageReadinessRoundTrip(t *testing.T) {
+	store := state.NewMemStore()
+	account, project, app := seedReadiness(t, store)
+	workload := reposcan.Workload{
+		Name: "api", Class: reposcan.ClassHTTP, Image: "ghcr.io/example/api@sha256:" + strings.Repeat("a", 64),
+		ImageHealthcheck: &api.ComposeHealthcheck{Test: []string{"CMD", "check"}},
+		ReadinessCheck:   &api.DeploymentHealthcheck{Path: "/ready"},
+		ImageProcess:     &api.ComposeProcess{User: "1000"},
+		InternalPorts:    []api.WorkloadPort{{Port: 9090, Protocol: "tcp", Internal: true}},
+	}
+	app = reconcile.ApplyScannedWorkloadToApp(app, workload, map[string]struct{}{"api": {}})
+	app.Manifest.RevisionPinTTLSeconds = 3600
+	_, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{Manifest: &app.Manifest})
+	must(t, err)
+	seedReadinessGraph(t, store, account, project, app, "production")
+	workload.Image = "ghcr.io/example/api@sha256:" + strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name     string
+		presence *bool
+		changed  bool
+		status   string
+		code     string
+	}{
+		{"digest only", new(false), false, "ready", "atomic_source_compatible"},
+		{"changed probe", new(false), true, "blocked", "atomic_source_incompatible"},
+		{"manifest present", new(true), false, "blocked", "atomic_image_manifest_unsupported"},
+		{"old metadata", nil, false, "unknown", "atomic_image_manifest_unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := workload.ReadinessCheck.Clone()
+			if tc.changed {
+				probe.Path = "/changed"
+			}
+			req := api.ProjectDeploymentCheckRequest{Environment: "production", Atomic: true, Workloads: []api.ProjectDeploymentCheckWorkload{{
+				Workload: reposcan.PlanWorkload(workload), ReadinessCheck: probe, InternalPorts: workload.InternalPorts, SourceManifestPresent: tc.presence,
+			}}}
+			wire, err := json.Marshal(req)
+			must(t, err)
+			request := httptest.NewRequest(http.MethodPost, "/readiness", bytes.NewReader(wire))
+			request.SetPathValue("slug", project.Slug)
+			rec := httptest.NewRecorder()
+			Handle(rec, request, account, store, Config{})
+			var report api.ProjectDeploymentReadiness
+			must(t, json.Unmarshal(rec.Body.Bytes(), &report))
+			if rec.Code != 200 || report.Status != tc.status || countCode(report, tc.code) != 1 {
+				t.Fatalf("readiness = %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
 }

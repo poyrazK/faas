@@ -71,6 +71,9 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 	} else {
 		r.add("atomic_source_compatible", "passed", "", "Source matches the requested atomic project membership and workload settings.", "")
 	}
+	if reconcile.ProjectReleaseHasImages(scan) {
+		checkAtomicImageSourceManifests(r, req.Workloads)
+	}
 	owners := 0
 	workers := 0
 	for _, item := range req.Workloads {
@@ -155,4 +158,20 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 
 func inspectionUnknown(err error) bool {
 	return !errors.Is(err, state.ErrConflict) && !errors.Is(err, state.ErrInvalidArgument) && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrReleaseConfigurationTransferUnsupported)
+}
+
+func checkAtomicImageSourceManifests(r *report, items []api.ProjectDeploymentCheckWorkload) {
+	for _, item := range items {
+		if item.Workload.Image == "" {
+			continue
+		}
+		switch {
+		case item.SourceManifestPresent == nil:
+			r.add("atomic_image_manifest_unknown", "unknown", item.Workload.Name, "The selected source was not checked for a Gregale manifest.", "Use an updated CLI or supply source_manifest_present after inspecting the selected source.")
+		case *item.SourceManifestPresent:
+			r.add("atomic_image_manifest_unsupported", "blocked", item.Workload.Name, api.AtomicImageSourceManifestMessage, "Submit a Compose-only release directory without changing the existing runtime configuration.")
+		default:
+			r.add("atomic_image_manifest_absent", "passed", item.Workload.Name, "No Gregale source manifest was found.", "")
+		}
+	}
 }
