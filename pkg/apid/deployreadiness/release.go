@@ -3,6 +3,7 @@ package deployreadiness
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -59,7 +60,10 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 			}
 		}
 		if sourceErr == nil {
-			_, sourceErr = reconcile.ProjectSafeSourceApps(serving, scan, req.Migrate, req.Workers)
+			_, sourceErr = reconcile.ProjectSafeReleaseApps(serving, scan, req.Migrate, req.Workers)
+			if sourceErr == nil && reconcile.ProjectReleaseHasImages(scan) && len(req.ReleaseConfig) > 0 {
+				sourceErr = fmt.Errorf("atomic image releases cannot also change configuration")
+			}
 		}
 	}
 	if sourceErr != nil {

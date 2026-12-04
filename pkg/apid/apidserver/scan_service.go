@@ -1135,6 +1135,28 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		workload := workloadByName[strings.ToLower(app.WorkloadName)]
+		safeImage := safe && workload.Image != ""
+		if safeImage {
+			image, err := reconcile.PinnedProjectReleaseImage(app, workload, workloads)
+			if err != nil {
+				res.Error = err.Error()
+				out = append(out, res)
+				continue
+			}
+			// Keep the reviewed digest on this candidate copy only. The
+			// organization admission path may have reloaded app settings.
+			app.Manifest.ProjectImage = image
+			if prob := enforceSignatureGate(ctx, s, acct, app, &api.CreateDeploymentRequest{Image: app.Manifest.ProjectImage}); prob != nil {
+				res.Error = prob.Detail
+				out = append(out, res)
+				continue
+			}
+			if prob := s.enforceSecurityPostureGate(ctx, app); prob != nil {
+				res.Error = prob.Detail
+				out = append(out, res)
+				continue
+			}
+		}
 		kind := state.DeploymentKindTarball
 		if app.Manifest.BuildDockerfile != "" {
 			kind = state.DeploymentKindDockerfile
@@ -1217,6 +1239,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			_ = os.Remove(staged)
 			res.Error = "operation or release declaration invalid"
 			s.log.Warn("apid: apply manifest invalid", "app_id", app.ID, "project_id", project.ID, "detail", logsanitize.Field(manifestProblem.Detail))
+			out = append(out, res)
+			continue
+		}
+		if safeImage && manifest != nil {
+			_ = os.Remove(staged)
+			res.Error = "atomic image release cannot apply source manifest settings"
 			out = append(out, res)
 			continue
 		}

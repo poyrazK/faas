@@ -17,6 +17,29 @@ can reuse them after the earlier attempt finishes. Removal, dependencies, declar
 environment keys, schedules, workers, images, migration commands, configuration
 snapshots and progressive rollout are unsupported in this first version.
 
+## Release the exact Compose images tested in CI
+
+For an existing HTTP image project with an active production release set,
+write the digests produced by CI into the `image:` fields of your Compose file.
+Use the full `registry/repository@sha256:…` reference for every workload.
+Each image must stay in its configured repository. Do not pass tags or change
+membership, commands, runtime configuration, or managed resource declarations
+in this release. Worker and migration releases are separate flows.
+
+```sh
+gregale --non-interactive --json deploy check --project --project-slug shop --atomic --source=worktree
+gregale --non-interactive --json deploy --project --project-slug shop --atomic --source=worktree --wait --yes
+```
+
+Submit the entire Compose file once. The deploy receipt includes one project
+submission attempt and per-workload deployment IDs. The server pulls the
+pinned images without source builds, stages candidates with zero traffic, and
+changes the production graph only when all candidates are ready. If admission
+or readiness fails, the receipt identifies the failing workload and keeps the
+previous graph serving. On a client timeout, use the receipt's `resume_command`
+instead of submitting a second release. Keep the CLI session state as a CI
+artifact if a different runner needs to resume it.
+
 ## Check project deployment readiness
 
 Run a read-only check before uploading source or starting builds:
