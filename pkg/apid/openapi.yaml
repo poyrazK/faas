@@ -105481,13 +105481,22 @@ components:
       type: object
       required: [operation]
       properties:
-        operation: { type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete, indexes] }
+        operation: { type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete, indexes, sign_file] }
         schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: Exposed schema (Accept-Profile); omit for the first. }
         relation: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$' }
         function: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$' }
         query: { type: string, maxLength: 4096, description: 'PostgREST query string: select=, filters, order=, limit= (select defaults to 100, at most 1000).' }
-        body: { description: "JSON rows or values to write, or a write RPC's arguments; at most 256 KiB." }
+        body: { description: "JSON rows or values to write, or a write RPC's arguments; at most 256 KiB. For sign_file, the optional sign options {expires_in, download}, at most 4 KiB." }
         upsert: { type: boolean }
+        bucket: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: 'sign_file: the storage bucket name, as in storage_objects.bucket.' }
+        file: { type: string, minLength: 1, maxLength: 1024, description: 'sign_file: the stored file name, as in storage_objects.name.' }
+    DataAPISignedLink:
+      description: A signed link to a stored file, as a sign_file operation's body carries it. Anyone holding the link can download the file until expires_at.
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: { type: string, format: uri }
+        expires_at: { type: string, format: date-time }
     DataAPIMCPResponse:
       description: The Data API's status and body for an MCP data tool operation.
       type: object
