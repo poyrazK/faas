@@ -5,10 +5,12 @@ package edgerules
 // config (gregalectl waf-emergency); exclusions are customer intent.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -17,11 +19,21 @@ import (
 
 // GET /v1/apps/{slug}/edge-rules/waf-emergency
 func (s *Service) GetEdgeWAFEmergency(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	window := cmp.Or(r.URL.Query().Get("window"), "24h")
+	if _, ok := edgeRuleStatsWindows[window]; !ok {
+		api.WriteProblem(w, api.ErrValidation("window must be 1h, 24h or 7d"))
+		return
+	}
 	app, ok := s.Host.LoadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
 		return
 	}
-	s.writeWAFEmergencyView(w, r, app)
+	view, ok := s.wafEmergencyView(w, r, app)
+	if !ok {
+		return
+	}
+	s.addWAFEmergencyMatches(r.Context(), &view, window, time.Now().UTC())
+	httpkit.WriteJSON(w, http.StatusOK, view)
 }
 
 // PUT /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion
@@ -91,18 +103,26 @@ func (s *Service) wafEmergencyTarget(w http.ResponseWriter, r *http.Request, acc
 }
 
 func (s *Service) writeWAFEmergencyView(w http.ResponseWriter, r *http.Request, app state.App) {
+	if view, ok := s.wafEmergencyView(w, r, app); ok {
+		httpkit.WriteJSON(w, http.StatusOK, view)
+	}
+}
+
+// wafEmergencyView is the app's view of the rule set, or false after
+// writing the problem.
+func (s *Service) wafEmergencyView(w http.ResponseWriter, r *http.Request, app state.App) (api.EdgeWAFEmergencyAppResponse, bool) {
 	var exclusions []string
 	if store, ok := s.Host.Store().(state.WAFEmergencyExclusionStore); ok {
 		rows, err := store.ListAppWAFEmergencyExclusions(r.Context(), app.ID)
 		if err != nil {
 			api.WriteProblem(w, api.ErrCapacity("could not read WAF emergency rule exclusions"))
-			return
+			return api.EdgeWAFEmergencyAppResponse{}, false
 		}
 		for _, row := range rows {
 			exclusions = append(exclusions, row.RuleID)
 		}
 	}
-	httpkit.WriteJSON(w, http.StatusOK, api.EdgeWAFEmergencyAppView(app.ID, s.wafEmergencyRules(r.Context()), exclusions))
+	return api.EdgeWAFEmergencyAppView(app.ID, s.wafEmergencyRules(r.Context()), exclusions), true
 }
 
 // wafEmergencyRules is the rule set the gateways run, empty when none is

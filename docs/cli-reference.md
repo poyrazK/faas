@@ -4350,7 +4350,7 @@ Group WAF detections by rule and path to find false positives
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to linked project context) |  |
-| `--rule <ID>` | only this kind=waf rule id |  |
+| `--rule <ID>` | only this kind=waf rule id, or a Gregale emergency rule (GM-NNNN) |  |
 | `--since <DURATION>` | how far back, e.g. 24h or 7d (default 7d, clamped to the plan window) |  |
 
 Examples:
@@ -4509,21 +4509,25 @@ list · disable · enable
 
 List the Gregale WAF emergency rules that check the app&#39;s requests
 
-`gregale edge rule emergency list [--app <slug>]`
+`gregale edge rule emergency list [--app <slug>] [--window <WINDOW>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to linked project context) |  |
+| `--window <WINDOW>` | count matches over 1h, 24h or 7d (default 24h) |  |
 
 Examples:
 
 ```sh
 gregale edge rule emergency list --app my-api
+gregale edge rule emergency list --app my-api --window 7d
 ```
 
 Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.
 
 Their matches appear in edge rule events as &#34;Gregale emergency rule GM-NNNN&#34;.
+
+OBSERVED and BLOCKED count each rule&#39;s matches on the app&#39;s requests over --window; `gregale edge rule waf review --rule GM-NNNN` shows example requests.
 
 ##### edge rule emergency disable
 
