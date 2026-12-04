@@ -944,6 +944,13 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	target := clean
 	if _, info, err := lstatStaging(staging, target); err == nil {
 		if info.IsDir() {
+			// Only Python's target is the customer's own file (handler.py is
+			// both source and manifest path). Node's target is the runner's
+			// node22.js, which the customer never wrote, so naming it in a
+			// customer-facing problem would point at the wrong file.
+			if filepath.Ext(target) == ".py" {
+				return api.ErrFunctionHandlerNotFound(target)
+			}
 			return fmt.Errorf("rootfs: function handler path %q is a directory", handlerPath)
 		}
 		// Python functions use /app/handler.py as both the public source
@@ -977,14 +984,25 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	}
 	source := filepath.Join(filepath.Dir(target), sourceName)
 	if source == target {
+		// Python's handler.py is both the source and the manifest path, so
+		// the stat above already found no customer file there.
+		if customerHandlerFile(target) {
+			return api.ErrFunctionHandlerNotFound(target)
+		}
 		return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 	}
 	if _, sourceInfo, err := lstatStaging(staging, source); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if customerHandlerFile(source) {
+				return api.ErrFunctionHandlerNotFound(source)
+			}
 			return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 		}
 		return fmt.Errorf("rootfs: stat function source %q: %w", source, err)
 	} else if sourceInfo.IsDir() {
+		if customerHandlerFile(source) {
+			return api.ErrFunctionHandlerNotFound(source)
+		}
 		return fmt.Errorf("rootfs: function source %q is a directory", source)
 	}
 	if clean == "/app/handler" {
@@ -1011,6 +1029,20 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	return nil
 }
 
+// customerHandlerFile reports whether a function handler path names a file
+// the customer writes: a Node (.js, .mjs) or Python (.py) handler, the
+// extensions api.FunctionHandlerFile accepts. A Go or binary function's
+// handler is /app/server, the build's own output, so a miss there is not the
+// customer's and keeps deploy_failed rather than the customer-caused
+// function_handler_not_found.
+func customerHandlerFile(handlerPath string) bool {
+	switch filepath.Ext(handlerPath) {
+	case ".js", ".mjs", ".py":
+		return true
+	}
+	return false
+}
+
 // NormalizeFunctionHandlerFrom makes an already-built handler agree with the
 // runtime runner's manifest path. Unlike NormalizeFunctionHandler, the source
 // and its dependencies have already been applied from an OCI build artifact;
@@ -1031,11 +1063,21 @@ func NormalizeFunctionHandlerFrom(staging, sourcePath, handlerPath string) error
 	_, info, err := lstatStaging(staging, sourceClean)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if customerHandlerFile(sourceClean) {
+				// The customer's source decides this, so it carries a
+				// stable code imaged keeps, not a raw rootfs error under
+				// deploy_failed. The detail names the cleaned guest path
+				// the build actually looked at.
+				return api.ErrFunctionHandlerNotFound(sourceClean)
+			}
 			return fmt.Errorf("rootfs: function handler source %q not found", sourcePath)
 		}
 		return fmt.Errorf("rootfs: stat function handler source %q: %w", sourcePath, err)
 	}
 	if info.IsDir() {
+		if customerHandlerFile(sourceClean) {
+			return api.ErrFunctionHandlerNotFound(sourceClean)
+		}
 		return fmt.Errorf("rootfs: function handler source %q is a directory", sourcePath)
 	}
 	if sourceClean == targetClean {

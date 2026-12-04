@@ -2084,6 +2084,35 @@ func TestBuildFunctionLayer_MissingRunnerDigestFailsClosed(t *testing.T) {
 	}
 }
 
+// A function build whose source has no handler file (prod 2026-11-30: a
+// Python repository created as a Node function) reaches the deployment row
+// as function_handler_not_found with the rootfs problem's detail and the
+// whycopy hint and fix, not as deploy_failed with imaged's wrapping.
+func TestBuildFunctionLayer_MissingHandlerKeepsTypedCode(t *testing.T) {
+	h := newFunctionTestHarness(t, api.PlanHobby, RuntimeNode22)
+	problem := api.ErrFunctionHandlerNotFound("/app/handler.js")
+	h.bld.buildErr = problem
+	handler := New(h.store, h.notif, fakePuller{}, h.bld, "./init", h.appsR, silentLogger())
+	handler.WithFunctionRunnerNode22("/runners/node22")
+
+	if err := handler.buildFunctionLayer(context.Background(), h.app, h.dep, h.acct, nil); err == nil {
+		t.Fatal("buildFunctionLayer succeeded with a failing build")
+	}
+	got, err := h.store.DeploymentByID(context.Background(), h.dep.ID)
+	if err != nil {
+		t.Fatalf("DeploymentByID: %v", err)
+	}
+	if got.Status != state.DeployFailed {
+		t.Fatalf("status = %s, want failed", got.Status)
+	}
+	if got.ErrorCode != api.CodeFunctionHandlerNotFound || got.Error != problem.Detail {
+		t.Fatalf("error = %q (%s), want the problem's code and detail %q", got.Error, got.ErrorCode, problem.Detail)
+	}
+	if got.ErrorHint == "" || !strings.Contains(got.ErrorFix, "gregale deploy --app") {
+		t.Fatalf("hint = %q fix = %q, want the whycopy hint and the web app fix", got.ErrorHint, got.ErrorFix)
+	}
+}
+
 // equalStrings is a tiny helper kept here so the table assertion above is
 // readable without pulling reflect.DeepEqual into the call.
 func equalStrings(a, b []string) bool {
