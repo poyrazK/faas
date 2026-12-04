@@ -100,11 +100,15 @@ def sync_detailed(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Response[AsyncInvokeResponse | Problem]:
-    """Async-invoke an app; returns id + status URL.
+    r"""Async-invoke an app; returns id + status URL.
 
      Enqueues an invocation row and returns immediately with the
     id. The customer polls /v1/invocations/{id} (or uses the
-    dashboard SSE) for the eventual row state.
+    dashboard SSE) for the eventual row state. API keys require
+    `apps:invoke`, `deploy:write`, or `admin`; polling
+    /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+    stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):
@@ -146,11 +150,15 @@ def sync(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> AsyncInvokeResponse | Problem | None:
-    """Async-invoke an app; returns id + status URL.
+    r"""Async-invoke an app; returns id + status URL.
 
      Enqueues an invocation row and returns immediately with the
     id. The customer polls /v1/invocations/{id} (or uses the
-    dashboard SSE) for the eventual row state.
+    dashboard SSE) for the eventual row state. API keys require
+    `apps:invoke`, `deploy:write`, or `admin`; polling
+    /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+    stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):
@@ -187,11 +195,15 @@ async def asyncio_detailed(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Response[AsyncInvokeResponse | Problem]:
-    """Async-invoke an app; returns id + status URL.
+    r"""Async-invoke an app; returns id + status URL.
 
      Enqueues an invocation row and returns immediately with the
     id. The customer polls /v1/invocations/{id} (or uses the
-    dashboard SSE) for the eventual row state.
+    dashboard SSE) for the eventual row state. API keys require
+    `apps:invoke`, `deploy:write`, or `admin`; polling
+    /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+    stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):
@@ -231,11 +243,15 @@ async def asyncio(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> AsyncInvokeResponse | Problem | None:
-    """Async-invoke an app; returns id + status URL.
+    r"""Async-invoke an app; returns id + status URL.
 
      Enqueues an invocation row and returns immediately with the
     id. The customer polls /v1/invocations/{id} (or uses the
-    dashboard SSE) for the eventual row state.
+    dashboard SSE) for the eventual row state. API keys require
+    `apps:invoke`, `deploy:write`, or `admin`; polling
+    /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+    stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):

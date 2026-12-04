@@ -108,3 +108,16 @@ release: flask db upgrade
 
 Point the migration at `MIGRATION_DATABASE_URL`, which only the release
 command receives. See [Managed PostgreSQL](postgres.md#connect-an-app).
+
+## Example repository
+
+[gregale-dev/flask-postgres](https://github.com/gregale-dev/flask-postgres)
+is a Flask notes app with an app factory, Flask-SQLAlchemy on psycopg 3, and
+Flask-Migrate migrations as the release command with their own credential.
+Its `gregale.yaml` creates the database, so one command deploys both:
+
+```bash
+git clone https://github.com/gregale-dev/flask-postgres
+cd flask-postgres
+gregale deploy --name my-api
+```

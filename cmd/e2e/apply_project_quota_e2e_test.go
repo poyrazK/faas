@@ -231,10 +231,11 @@ func TestApplyProject_Quota_ScalePlanUnderCap(t *testing.T) {
 	}
 }
 
-// TestApplyProject_Quota_CronsNotAllowed pins the Free plan
-// (CronLimitPerAccount=0). A repo with a cron workload returns
-// 402 plan_crons_not_allowed; zero rows created.
-func TestApplyProject_Quota_CronsNotAllowed(t *testing.T) {
+// TestApplyProject_Quota_CronTooFrequent pins the Free plan's cron
+// frequency cap (one run an hour, ADR-20261130160000). A repo with a
+// cron that runs every 15 minutes returns 402 plan_cron_too_frequent;
+// zero rows created.
+func TestApplyProject_Quota_CronTooFrequent(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	if pool == nil {
 		return
@@ -245,10 +246,10 @@ func TestApplyProject_Quota_CronsNotAllowed(t *testing.T) {
 	h := e2etest.Start(t, pool, e2etest.APID)
 	key := h.SeedAccount(context.Background(), api.PlanFree)
 
-	// render.yaml produces a cron workload (schedule: "0 3 * * *").
+	// render.yaml produces a cron workload that runs four times an hour.
 	const renderYAML = `cronJobs:
   - name: nightly
-    schedule: "0 3 * * *"
+    schedule: "*/15 * * * *"
     command: bundle exec rake nightly
 `
 	entries := []struct{ name, body string }{
@@ -271,7 +272,7 @@ func TestApplyProject_Quota_CronsNotAllowed(t *testing.T) {
 	_ = gz.Close()
 
 	applyProjectExpectProblem(t, h, key, "free-cron", buf.Bytes(),
-		http.StatusPaymentRequired, api.CodePlanCronsNotAllowed)
+		http.StatusPaymentRequired, api.CodePlanCronTooFrequent)
 }
 
 // TestApplyProject_Quota_OverCapZeroBuilds pins that an over-cap

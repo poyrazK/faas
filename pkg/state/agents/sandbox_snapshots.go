@@ -52,7 +52,7 @@ type SandboxSnapshot struct {
 }
 
 // SnapshotReservation asks for room for one archive. MaxBytes is the most
-// one archive may take (SandboxWorkspaceMaxMB); QuotaBytes the account's
+// one archive may take (SandboxWorkspaceArchiveMaxMB); QuotaBytes the account's
 // SandboxSnapshotBytesPerAccount.
 type SnapshotReservation struct {
 	SnapshotID string
@@ -73,9 +73,10 @@ func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservatio
 	key := SandboxSnapshotKey(r.AccountID, r.SnapshotID)
 	var reserved int64
 	err := s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
-		used, err := s.q.SandboxSnapshotBytesUsed(ctx, tx, r.AccountID)
+		// Workspaces and browser profiles share the quota.
+		used, err := s.storedBytes(ctx, tx, r.AccountID)
 		if err != nil {
-			return fmt.Errorf("sum sandbox snapshots: %w", err)
+			return err
 		}
 		if used >= r.QuotaBytes {
 			return &LimitError{Limit: "SandboxSnapshotBytesPerAccount", Max: int(r.QuotaBytes), Observed: int(used)}

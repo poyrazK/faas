@@ -17,7 +17,7 @@ export type AppTaskResponse = {
   app_id: string;
   deployment_id: string;
   deployment_scope: string;
-  kind: 'manual' | 'release' | 'cron';
+  kind: 'manual' | 'release' | 'cron' | 'schema';
   command: Array<string>;
   command_shell: boolean;
   status: 'queued' | 'restoring' | 'running' | 'succeeded' | 'failed' | 'timed_out' | 'cancelled';

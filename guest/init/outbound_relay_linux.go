@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -34,6 +35,14 @@ func startOutboundRelay(log *slog.Logger) error {
 // AF_VSOCK, so a non-blocking *os.File gives poller-backed I/O whose Close
 // also interrupts a blocked Read.
 type vsockStream struct{ *os.File }
+
+// Write, WriteString and ReadFrom cap each write at vsockWriteMax
+// (vsock_write.go); the embedded *os.File's own would write past it.
+func (s vsockStream) Write(p []byte) (int, error) { return vsockWriteAll(s.File.Write, p) }
+
+func (s vsockStream) WriteString(str string) (int, error) { return s.Write([]byte(str)) }
+
+func (s vsockStream) ReadFrom(r io.Reader) (int64, error) { return vsockReadFrom(s, r) }
 
 func (s vsockStream) CloseWrite() error {
 	raw, err := s.SyscallConn()

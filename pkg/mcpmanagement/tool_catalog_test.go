@@ -1,6 +1,7 @@
 package mcpmanagement
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -91,7 +92,7 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 		status int
 		listed bool
 	}{
-		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false}],"hidden_capabilities":["log-search","product-analytics","saved-insights"]}`, status: 200},
+		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false}],"hidden_capabilities":["agents","log-search","product-analytics","saved-insights","application-auth"]}`, status: 200},
 		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true}]}`, status: 200, listed: true},
 		"failed":   {status: 503, listed: true},
 	} {
@@ -106,7 +107,7 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer backend.Close()
-			cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, HideUnavailableCapabilities: true}, "2026-07-28")
+			cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, HideUnavailableCapabilities: true, LocalCLI: func(context.Context, []string, []byte) (LocalCLIResult, error) { return LocalCLIResult{}, nil }}, "2026-07-28")
 			catalog, err := cs.ListTools(ctx, nil)
 			if err != nil {
 				t.Fatal(err)

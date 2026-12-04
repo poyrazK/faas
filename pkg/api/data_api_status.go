@@ -33,6 +33,9 @@ type DataAPIStatus struct {
 	RuntimeVersion string                   `json:"runtime_version"`
 	RuntimeReports string                   `json:"runtime_reports"`
 	ChangeHooks    *DataAPIChangeHookStatus `json:"change_hooks,omitempty"`
+	// Embeddings is the embedding progress the runtime last reported
+	// (ADR-20261129170000).
+	Embeddings *DataAPIEmbeddingStatus `json:"embeddings,omitempty"`
 }
 
 // DataAPIChangeHookStatus is the change hook delivery a runtime last

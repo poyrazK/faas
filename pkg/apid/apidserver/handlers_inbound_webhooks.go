@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/inboundverify"
 	stripex "github.com/onebox-faas/faas/pkg/billing/stripe"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -58,14 +60,11 @@ func validateInboundWebhookCreate(req api.CreateInboundWebhookEndpointRequest) *
 	if !inboundWebhookNamePattern.MatchString(req.Name) {
 		return inboundWebhookProblem(http.StatusBadRequest, "name must match [a-z][a-z0-9-]{0,62}")
 	}
-	if req.Provider != string(state.InboundWebhookProviderStripe) && req.Provider != string(state.InboundWebhookProviderGeneric) {
-		return inboundWebhookProblem(http.StatusBadRequest, "provider must be stripe or generic")
+	if !state.InboundWebhookProvider(req.Provider).Known() {
+		return inboundWebhookProblem(http.StatusBadRequest, "provider must be one of "+strings.Join(api.AllowedInboundWebhookProviders, ", "))
 	}
-	if req.SigningSecret == "" || len(req.SigningSecret) > api.InboundWebhookSigningSecretMaxBytes {
-		return inboundWebhookProblem(http.StatusBadRequest, "signing_secret is required and must not exceed 256 bytes")
-	}
-	if req.Provider == string(state.InboundWebhookProviderGeneric) && len(req.SigningSecret) < api.InboundWebhookGenericSecretMinBytes {
-		return inboundWebhookProblem(http.StatusBadRequest, "generic signing_secret must contain at least 32 bytes")
+	if problem := validateInboundWebhookSecret(req.SigningSecret, state.InboundWebhookProvider(req.Provider)); problem != nil {
+		return problem
 	}
 	return validateInboundWebhookDeliveryPath(req.DeliveryPath)
 }
@@ -76,6 +75,12 @@ func validateInboundWebhookDeliveryPath(deliveryPath string) *api.Problem {
 	}
 	if !strings.HasPrefix(deliveryPath, "/") || len(deliveryPath) > api.InboundWebhookDeliveryPathMaxBytes || strings.ContainsAny(deliveryPath, "?#") {
 		return inboundWebhookProblem(http.StatusBadRequest, "delivery_path must be an absolute path without a query or fragment and must not exceed 256 bytes")
+	}
+	// `//host/x` reads as a host-relative URL and `/../` as a traversal; cron
+	// paths refuse both, so delivery paths do too (prod hunt r78).
+	clean := path.Clean(deliveryPath)
+	if clean != deliveryPath && (clean == "/" || clean+"/" != deliveryPath) || strings.ContainsAny(deliveryPath, " \t\r\n\\") {
+		return inboundWebhookProblem(http.StatusBadRequest, "delivery_path must be a clean path on the app: no //, . or .. segments, spaces or backslashes")
 	}
 	return nil
 }
@@ -234,13 +239,30 @@ func (s *server) updateInboundWebhookEndpoint(w http.ResponseWriter, r *http.Req
 }
 
 func sealInboundWebhookSecret(plaintext string, provider state.InboundWebhookProvider) ([]byte, *api.Problem) {
-	if plaintext == "" || len(plaintext) > api.InboundWebhookSigningSecretMaxBytes {
-		return nil, inboundWebhookProblem(http.StatusBadRequest, "signing_secret is required and must not exceed 256 bytes")
-	}
-	if provider == state.InboundWebhookProviderGeneric && len(plaintext) < api.InboundWebhookGenericSecretMinBytes {
-		return nil, inboundWebhookProblem(http.StatusBadRequest, "generic signing_secret must contain at least 32 bytes")
+	if problem := validateInboundWebhookSecret(plaintext, provider); problem != nil {
+		return nil, problem
 	}
 	return sealInboundWebhookSigningSecret(plaintext)
+}
+
+// validateInboundWebhookSecret checks a signing secret on create and rotate:
+// every provider caps its length, generic needs 32 bytes and Standard
+// Webhooks its whsec_ base64 form.
+func validateInboundWebhookSecret(plaintext string, provider state.InboundWebhookProvider) *api.Problem {
+	if plaintext == "" || len(plaintext) > api.InboundWebhookSigningSecretMaxBytes {
+		return inboundWebhookProblem(http.StatusBadRequest, "signing_secret is required and must not exceed 256 bytes")
+	}
+	if provider == state.InboundWebhookProviderGeneric && len(plaintext) < api.InboundWebhookGenericSecretMinBytes {
+		return inboundWebhookProblem(http.StatusBadRequest, "generic signing_secret must contain at least 32 bytes")
+	}
+	if err := inboundverify.ValidateSecret(string(provider), plaintext); err != nil {
+		var reqErr *inboundverify.RequestError
+		if errors.As(err, &reqErr) {
+			return inboundWebhookProblem(http.StatusBadRequest, reqErr.Detail)
+		}
+		return inboundWebhookProblem(http.StatusBadRequest, err.Error())
+	}
+	return nil
 }
 
 // sealInboundWebhookSigningSecret seals an inbound webhook endpoint's
@@ -470,6 +492,9 @@ func verifyInboundWebhook(_ context.Context, endpoint state.InboundWebhookEndpoi
 		if !api.ValidInboundWebhookEventID(eventID) || !api.ValidInboundWebhookEventType(eventType) {
 			return "", "", inboundWebhookProblem(http.StatusBadRequest, "generic webhooks require a valid event id and event type header")
 		}
+		if problem := genericInboundWebhookTimestampProblem(headers.Get(api.InboundWebhookTimestampHeader), now); problem != nil {
+			return "", "", problem
+		}
 		if !anySecretVerifies(secrets, func(secret string) bool {
 			return verifyGenericInboundWebhookSignature(headers.Get(api.InboundWebhookTimestampHeader), headers.Get(api.InboundWebhookSignatureHeader), eventID, eventType, body, secret, now)
 		}) {
@@ -477,8 +502,50 @@ func verifyInboundWebhook(_ context.Context, endpoint state.InboundWebhookEndpoi
 		}
 		return eventID, eventType, nil
 	default:
+		if inboundverify.Handles(string(endpoint.Provider)) {
+			return verifyProviderInboundWebhook(endpoint.Provider, headers, body, secrets, now)
+		}
 		return "", "", api.ErrCapacity("inbound webhook provider is unavailable")
 	}
+}
+
+// verifyProviderInboundWebhook checks a Standard Webhooks, GitHub or Shopify
+// delivery. A bad signature is the 400 inbound_webhook_bad_signature naming
+// the provider's signature header; a malformed or stale delivery is a 400
+// naming what to fix.
+func verifyProviderInboundWebhook(provider state.InboundWebhookProvider, headers http.Header, body []byte, secrets []string, now time.Time) (string, string, *api.Problem) {
+	event, err := inboundverify.Verify(string(provider), headers, body, secrets, now, inboundWebhookSignatureTolerance)
+	var reqErr *inboundverify.RequestError
+	switch {
+	case err == nil:
+		return event.ID, event.Type, nil
+	case errors.As(err, &reqErr):
+		return "", "", api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Invalid webhook delivery", reqErr.Detail)
+	case errors.Is(err, inboundverify.ErrBadSignature):
+		return "", "", api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Invalid webhook signature",
+			"the "+inboundverify.SignatureHeader(string(provider))+" header did not verify with the endpoint's signing secret")
+	default:
+		return "", "", api.ErrCapacity("inbound webhook provider is unavailable")
+	}
+}
+
+// genericInboundWebhookTimestampProblem names a missing, malformed or stale
+// X-Gregale-Timestamp. A delivery signed 10 minutes earlier was told only that
+// its signature did not verify (prod hunt r78). The window is public, so
+// naming it before the signature check reveals nothing.
+func genericInboundWebhookTimestampProblem(value string, now time.Time) *api.Problem {
+	value = strings.TrimSpace(value)
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if !genericWebhookTimestampPattern.MatchString(value) || err != nil {
+		return api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Invalid webhook timestamp",
+			"the "+api.InboundWebhookTimestampHeader+" header must be the Unix time in seconds when the delivery was signed")
+	}
+	delta := now.Sub(time.Unix(seconds, 0))
+	if delta < -inboundWebhookSignatureTolerance || delta > inboundWebhookSignatureTolerance {
+		return api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Webhook timestamp outside the window",
+			fmt.Sprintf("the %s header is %s from Gregale's clock; it must be within %s, so sign each delivery when you send it", api.InboundWebhookTimestampHeader, delta.Abs().Round(time.Second), inboundWebhookSignatureTolerance))
+	}
+	return nil
 }
 
 func verifyGenericInboundWebhookSignature(timestampValue, signatureValue, eventID, eventType string, body []byte, secret string, now time.Time) bool {

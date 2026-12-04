@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -80,6 +81,9 @@ type Sandbox struct {
 	// Browser is a session created with the sandbox browser running
 	// (ADR-20261116182615 §1).
 	Browser bool
+	// DesktopResolution is a desktop session's screen, WIDTHxHEIGHT
+	// (ADR-20261124075005 §2); empty for any other session.
+	DesktopResolution string
 	// EgressAllow and EgressDeny are the web-mode domain policy the session
 	// was admitted under (ADR-20261117091026 §2); empty is none.
 	EgressAllow []string
@@ -96,11 +100,17 @@ type Sandbox struct {
 	Durability        string
 	ResumedCold       bool
 	ForkedFrom        string
+	// StoredBytes is what the session keeps stored: its pause capture and
+	// its newest volume backup's data (ADR-20261122132055 §8).
+	StoredBytes int64
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// EgressProxyID is the customer egress proxy a web session leaves
+	// through (ADR-20261202083459 §1).
+	EgressProxyID  string
 	AccountID      string
 	TenantID       string
 	Kind           string
@@ -124,6 +134,9 @@ type SandboxAdmission struct {
 	TemplateID string
 	// Browser boots the session with the sandbox browser running.
 	Browser bool
+	// DesktopResolution makes a preset desktop session's screen,
+	// WIDTHxHEIGHT (ADR-20261124075005 §2).
+	DesktopResolution string
 	// Task makes the session a sandbox task (ADR-20261116182615 §3).
 	Task *SandboxTask
 	// Ports are exposed with the session (ExposeSandboxPort's rows).
@@ -138,6 +151,11 @@ type SandboxAdmission struct {
 	VCPU          int
 	VolumeGB      int
 	PersistentMax int
+	// BrowserProfile is the browser profile the session holds
+	// (ADR-20261128180713 §2), claimed under the account's lock.
+	BrowserProfile *BrowserProfileClaim
+	// Record records the session's browser (ADR-20261201081510 §2).
+	Record bool
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -165,6 +183,45 @@ func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox,
 	return s.Sandbox(ctx, a.AccountID, id)
 }
 
+// CreateSandboxes inserts n queued sessions alike in one transaction under
+// the account's lock: each insert counts the ones before it against the
+// queued and persistent caps, and one refusal admits none. The sessions are
+// read back in the same transaction, so a failed read admits none either:
+// an error never leaves sessions the caller has no IDs for.
+func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) ([]Sandbox, error) {
+	if n < 1 {
+		return nil, fmt.Errorf("create sandboxes: count %d", n)
+	}
+	labels, err := json.Marshal(nonNilLabels(a.Labels))
+	if err != nil {
+		return nil, fmt.Errorf("encode labels: %w", err)
+	}
+	var out []Sandbox
+	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		ids := make([]string, 0, n)
+		for range n {
+			id, err := s.insertSandbox(ctx, tx, a, labels)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		out = make([]Sandbox, 0, n)
+		for _, id := range ids {
+			sb, err := s.sandboxIn(ctx, tx, a.AccountID, id)
+			if err != nil {
+				return err
+			}
+			out = append(out, sb)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // insertSandbox admits a session within the account's lock.
 func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission, labels []byte) (string, error) {
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
@@ -173,6 +230,16 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if a.WorkspaceSnapshotID != "" {
 		if err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID); err != nil {
 			return "", err
+		}
+	}
+	if a.EgressProxyID != "" {
+		// Delete holds the same lock (ADR-20261202083459 §3).
+		present, err := s.q.SandboxEgressProxyExists(ctx, tx, sqlc.SandboxEgressProxyExistsParams{ID: a.EgressProxyID, AccountID: a.AccountID})
+		if err != nil {
+			return "", fmt.Errorf("check egress proxy: %w", err)
+		}
+		if !present {
+			return "", ErrEgressProxyGone
 		}
 	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
@@ -199,13 +266,24 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		Kind: a.Kind, Preset: a.Preset, RamMb: int32(a.RAMMB), NetworkMode: a.NetworkMode, IdleTimeoutSec: int32(a.IdleTimeoutSec),
 		ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, WorkspaceSnapshotID: optText(a.WorkspaceSnapshotID),
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
-		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB)}
+		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
+		EgressProxyID: optText(a.EgressProxyID)}
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
 	}
 	id, err := s.q.InsertSandboxSession(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert sandbox session: %w", err)
+	}
+	if a.BrowserProfile != nil {
+		if err := s.holdBrowserProfile(ctx, tx, a.AccountID, id, *a.BrowserProfile); err != nil {
+			return "", err
+		}
+	}
+	if a.Record {
+		if err := s.q.SetSandboxSessionRecord(ctx, tx, id); err != nil {
+			return "", fmt.Errorf("set sandbox session record: %w", err)
+		}
 	}
 	for _, p := range a.Ports {
 		if p.Port < 1 || p.Port > 65535 || (p.Visibility != SandboxPortPrivate && p.Visibility != SandboxPortPublic) {
@@ -243,10 +321,15 @@ func (s *Store) checkTenant(ctx context.Context, tx pgx.Tx, accountID, tenantID 
 
 // Sandbox reads one session of the account.
 func (s *Store) Sandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
+	return s.sandboxIn(ctx, s.pool, accountID, id)
+}
+
+// sandboxIn reads a session through db, a transaction or the pool.
+func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id string) (Sandbox, error) {
 	if !isUUID(id) {
 		return Sandbox{}, ErrNotFound
 	}
-	row, err := s.q.GetSandboxSession(ctx, s.pool, sqlc.GetSandboxSessionParams{SessionID: id, AccountID: accountID})
+	row, err := s.q.GetSandboxSession(ctx, db, sqlc.GetSandboxSessionParams{SessionID: id, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Sandbox{}, ErrNotFound
 	}
@@ -320,6 +403,12 @@ func (s *Store) CloseSandbox(ctx context.Context, accountID, id string) (Sandbox
 // persistent one, or a resume of one that is not paused.
 var ErrSandboxNotPausable = errors.New("sandbox session cannot be paused or resumed in its state")
 
+// ErrSandboxPlanNoPersistent is a resume on a plan without persistent
+// sessions (SandboxPersistentMax 0), as after a downgrade to Free: the
+// session stays paused with its capture until the account upgrades or its
+// paused retention ends.
+var ErrSandboxPlanNoPersistent = errors.New("the account's plan has no persistent sandbox sessions")
+
 // PauseSandbox asks agentd to pause a running persistent session
 // (ADR-20261122132055 §1). A session already pausing or paused is answered
 // as it is.
@@ -355,6 +444,13 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		switch sb.State {
 		case SandboxResuming, SandboxReady, SandboxFrozen, SandboxQueued, SandboxStarting:
 			return sb, nil
+		}
+		load, loadErr := s.q.AccountAgentLoad(ctx, s.pool, accountID)
+		if loadErr != nil {
+			return sb, fmt.Errorf("read the account's plan: %w", loadErr)
+		}
+		if plan := api.Plan(load.Plan); !plan.Valid() || api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
+			return sb, ErrSandboxPlanNoPersistent
 		}
 		n, err = s.q.RequestSandboxSessionResume(ctx, s.pool, sqlc.RequestSandboxSessionResumeParams{SessionID: id, AccountID: accountID})
 	}
@@ -406,10 +502,10 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: optTime(row.ClosedAt),
-		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser,
+		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
-		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom}
+		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

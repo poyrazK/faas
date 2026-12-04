@@ -119,11 +119,21 @@ can. Common scopes:
 | `admin` | Everything, including billing, key management and deleting the account. |
 | `apps:read` | Read apps, deployments, logs, instances, crons, domains and audit events. |
 | `deploy:write` | Create, change and delete apps, deploy, roll back, invoke, wake and park. |
+| `apps:invoke` | Call an app through `POST /v1/apps/APP/invoke` and `/invoke/async`, without deploy access. Add `apps:read` to read the result with `gregale invocation get`. |
 | `secrets:read` / `secrets:write` | Read or change secrets. |
 | `env:read` / `env:write` | Read or change configuration variables. |
 | `usage:read` | Read usage and cost. |
 | `runs:read` / `runs:write` | Inspect, or submit and cancel, disposable runs. |
 | `agent` | Open the hosted MCP server; see [headless agents](mcp.md#headless-agents-with-an-agent-key). |
+
+Scopes limit what a key can do through the Gregale API, not traffic to your
+apps. An app that requires an API key (`gregale app APP --require-authn`)
+accepts any active key of the owning account, whatever its scopes: an
+`apps:read` or `agent` key can send `GET` and `POST` requests to it like an
+`admin` key. Keys of other accounts get `403`. Give keys that must not reach
+your apps' data to a separate account, and authenticate the callers inside
+the app ([application auth](application-auth.md)) when only some of them
+should get through.
 
 The number of keys an account can hold depends on the plan: 3 on Free, 10 on
 Hobby, 50 on Pro and 200 on Scale. Keys still inside a rotation grace window

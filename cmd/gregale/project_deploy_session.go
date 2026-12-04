@@ -7,14 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/gofrs/flock"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-// Project sessions contain identity and acceptance metadata only. Never retain
-// source, manifests, secrets, request bodies or arbitrary server error messages.
+// Project sessions contain deployment identity and typed recovery steps. Never
+// retain source, owner connection values or arbitrary server error messages.
 type savedProjectDeploy struct {
 	SafeRelease       *api.ProjectSafeRelease `json:"safe_release,omitempty"`
 	AttemptID         string                  `json:"submission_attempt_id,omitempty"`
@@ -25,16 +28,20 @@ type savedProjectDeploy struct {
 	ID                string                  `json:"project_id,omitempty"`
 	Environment       string                  `json:"environment,omitempty"`
 	Apps              []api.ApplyResponseApp  `json:"apps,omitempty"`
+	NoBuild           []string                `json:"no_build,omitempty"`
+	ConfigurationOnly []string                `json:"configuration_only,omitempty"`
 	Workloads         []savedProjectWorkload  `json:"workloads"`
 }
 type savedProjectWorkload struct {
-	Slug          string `json:"slug"`
-	AppID         string `json:"app_id,omitempty"`
-	DeploymentID  string `json:"deployment_id,omitempty"`
-	BuildID       string `json:"build_id,omitempty"`
-	NotAccepted   bool   `json:"not_accepted,omitempty"`
-	ManagedCrons  bool   `json:"managed_crons,omitempty"`
-	CronSessionID string `json:"cron_session_id,omitempty"`
+	Slug            string                             `json:"slug"`
+	AppID           string                             `json:"app_id,omitempty"`
+	DeploymentID    string                             `json:"deployment_id,omitempty"`
+	BuildID         string                             `json:"build_id,omitempty"`
+	NotAccepted     bool                               `json:"not_accepted,omitempty"`
+	ManagedCrons    bool                               `json:"managed_crons,omitempty"`
+	CronSessionID   string                             `json:"cron_session_id,omitempty"`
+	PostgresChanges *api.ProjectPostgresChangesInstall `json:"postgres_changes,omitempty"`
+	CaptureDone     bool                               `json:"capture_done,omitempty"`
 }
 type projectDeployReceipt struct {
 	api.ApplyResponse
@@ -53,7 +60,8 @@ type projectDeployReceipt struct {
 	WaitTimedOut []projectWaitTimeout `json:"wait_timed_out,omitempty"`
 	// Warnings are advisory notices from this run, such as credential-looking
 	// files in a local-files upload.
-	Warnings []string `json:"warnings,omitempty"`
+	Warnings               []string                 `json:"warnings,omitempty"`
+	PostgresChangesPending []projectPostgresChanges `json:"postgres_changes_pending,omitempty"`
 }
 
 func newSavedProjectDeploy(c *Client, slug, environment string, apply api.ApplyResponse, pendingAttempt ...string) (*savedDeploySession, *flock.Flock, error) {
@@ -69,8 +77,9 @@ func newSavedProjectDeploy(c *Client, slug, environment string, apply api.ApplyR
 		return nil, nil, err
 	}
 	p := &savedProjectDeploy{SafeRelease: savedSafeProjectRelease(apply.SafeRelease), Slug: slug, ID: apply.ProjectID, Environment: environment, Apps: append([]api.ApplyResponseApp{}, apply.Apps...)}
+	p.rememberConfigurationResults(apply)
 	for _, build := range apply.Builds {
-		row := savedProjectWorkload{Slug: build.Slug, AppID: build.AppID, DeploymentID: build.DeploymentID, BuildID: build.BuildID, NotAccepted: build.DeploymentID == ""}
+		row := savedProjectWorkload{Slug: build.Slug, AppID: build.AppID, DeploymentID: build.DeploymentID, BuildID: build.BuildID, NotAccepted: build.DeploymentID == "", PostgresChanges: build.PostgresChanges}
 		if build.Configuration != nil && build.Configuration.Crons.Status != "not_managed" {
 			row.ManagedCrons, row.CronSessionID = true, build.Configuration.Crons.SessionID
 		}
@@ -111,6 +120,33 @@ func projectRecoveryID(id string) bool {
 	}
 	return true
 }
+
+// Persist only known app slugs, never server-provided hint descriptions.
+func (p *savedProjectDeploy) rememberConfigurationResults(apply api.ApplyResponse) {
+	p.NoBuild, p.ConfigurationOnly = nil, nil
+	membership := make(map[string]bool, len(apply.Apps))
+	for _, app := range apply.Apps {
+		if api.ValidAppSlug(app.Slug) && projectRecoveryID(app.ID) {
+			membership[app.Slug] = true
+		}
+	}
+	add := func(dst *[]string, slug string) {
+		if membership[slug] && !slices.Contains(*dst, slug) {
+			*dst = append(*dst, slug)
+		}
+	}
+	for _, slug := range apply.Unchanged {
+		add(&p.NoBuild, slug)
+	}
+	for _, hint := range apply.FeatureHints {
+		if hint.ID == featurehints.IDProjectConfigurationOnly {
+			for _, slug := range hint.Workloads {
+				add(&p.ConfigurationOnly, slug)
+			}
+		}
+	}
+}
+
 func validateSavedProjectDeploy(r deploySessionRecord) error {
 	p := r.Project
 	if p == nil {
@@ -141,9 +177,20 @@ func validateSavedProjectDeploy(r deploySessionRecord) error {
 		}
 	}
 	seenApps, seenDeployments := map[string]bool{}, map[string]bool{}
+	memberSlugs := make(map[string]bool, len(p.Apps))
 	for _, app := range p.Apps {
 		if !api.ValidAppSlug(app.Slug) || !projectRecoveryID(app.ID) {
 			return invalid
+		}
+		memberSlugs[app.Slug] = true
+	}
+	for _, list := range [][]string{p.NoBuild, p.ConfigurationOnly} {
+		seen := make(map[string]bool, len(list))
+		for _, slug := range list {
+			if !memberSlugs[slug] || seen[slug] {
+				return invalid
+			}
+			seen[slug] = true
 		}
 	}
 	for _, row := range p.Workloads {
@@ -159,6 +206,14 @@ func validateSavedProjectDeploy(r deploySessionRecord) error {
 		if row.CronSessionID != "" && !api.ValidDeploymentAttemptID(row.CronSessionID) {
 			return invalid
 		}
+		if step := row.PostgresChanges; step != nil &&
+			(row.DeploymentID == "" || !gregalemanifest.ValidPostgresChangesOwnerEnv(step.OwnerEnv) ||
+				step.Request.Database != "" || step.Request.RestoreSourceID != "" || step.Request.Validate() != nil) {
+			return invalid
+		}
+		if row.CaptureDone && row.PostgresChanges == nil {
+			return invalid
+		}
 		seenApps[row.AppID], seenDeployments[row.DeploymentID] = row.AppID != "", row.DeploymentID != ""
 	}
 	return nil
@@ -167,8 +222,15 @@ func validateSavedProjectDeploy(r deploySessionRecord) error {
 func (s *savedDeploySession) projectApplyReceipt() api.ApplyResponse {
 	p := s.record.Project
 	apply := api.ApplyResponse{PlanResponse: api.PlanResponse{SafeRelease: p.SafeRelease}, ProjectID: p.ID, Apps: append([]api.ApplyResponseApp{}, p.Apps...)}
+	apply.Unchanged = append([]string(nil), p.NoBuild...)
+	for _, slug := range p.ConfigurationOnly {
+		apply.FeatureHints = append(apply.FeatureHints, api.FeatureHint{
+			ID: featurehints.IDProjectConfigurationOnly, Workloads: []string{slug},
+			Applied: slug + ": configuration reconciled without a new deployment.",
+		})
+	}
 	for _, saved := range p.Workloads {
-		row := api.AppliedBuild{Slug: saved.Slug, AppID: saved.AppID, DeploymentID: saved.DeploymentID, BuildID: saved.BuildID}
+		row := api.AppliedBuild{Slug: saved.Slug, AppID: saved.AppID, DeploymentID: saved.DeploymentID, BuildID: saved.BuildID, PostgresChanges: saved.PostgresChanges}
 		if saved.NotAccepted {
 			row.Error = "workload was not accepted; inspect the original apply result before retrying"
 		}
@@ -202,6 +264,7 @@ func renderProjectDeployReceiptWithTimeouts(plan api.PlanResponse, apply api.App
 		receipt.SubmissionOutcome = session.record.Outcome
 		receipt.SubmissionStatus = session.record.Project.SubmissionStatus
 		receipt.Warnings = append([]string(nil), session.warnings...)
+		receipt.PostgresChangesPending = session.pendingProjectPostgresChanges(apply)
 	}
 	status := summarizeProjectApply(apply)
 	status.waitTimedOut = len(timeouts)
@@ -256,6 +319,11 @@ func renderProjectDeployReceiptWithTimeouts(plan api.PlanResponse, apply api.App
 			code = 1
 		}
 	}
+	if !jsonOutput {
+		for _, pending := range receipt.PostgresChangesPending {
+			PrintProgress(osStdout, "Postgres Changes for %s requires owner installation if capture changed. Set %s and use %s, or run %s after rollout.", pending.Slug, pending.OwnerEnv, receipt.ResumeCommand, pending.InstallCommand)
+		}
+	}
 	if saveErr != nil {
 		return printErr("Project apply accepted but recovery could not be saved", saveErr)
 	}
@@ -279,7 +347,7 @@ func resumeSavedProjectDeploy(ctx context.Context, c *Client, s *savedDeploySess
 		return waitForSafeProjectRelease(waitCtx, c, s, deadline)
 	}
 	apply, timeouts := waitForProjectApplyTimeouts(withProjectWaitProgress(waitCtx, osStderr, jsonOutput), c, s.projectApplyReceipt(), deadline)
-	return renderProjectDeployReceiptAfterWait(api.PlanResponse{}, apply, s, timeouts, deadline)
+	return finishProjectDeploy(ctx, c, api.PlanResponse{}, apply, s, timeouts, deadline)
 }
 
 func (s *savedDeploySession) rememberProjectApply(apply api.ApplyResponse) error {
@@ -314,11 +382,22 @@ func (s *savedDeploySession) rememberProjectApply(apply api.ApplyResponse) error
 	}
 	p.SafeRelease = savedSafeProjectRelease(apply.SafeRelease)
 	p.ID, p.Apps = apply.ProjectID, append([]api.ApplyResponseApp{}, apply.Apps...)
+	p.rememberConfigurationResults(apply)
+	previous := make(map[string]savedProjectWorkload, len(p.Workloads))
+	for _, row := range p.Workloads {
+		previous[row.DeploymentID] = row
+	}
 	p.Workloads = nil
 	for _, build := range apply.Builds {
-		row := savedProjectWorkload{Slug: build.Slug, AppID: build.AppID, DeploymentID: build.DeploymentID, BuildID: build.BuildID, NotAccepted: build.DeploymentID == ""}
+		row := savedProjectWorkload{Slug: build.Slug, AppID: build.AppID, DeploymentID: build.DeploymentID, BuildID: build.BuildID, NotAccepted: build.DeploymentID == "", PostgresChanges: build.PostgresChanges}
 		if build.Configuration != nil && build.Configuration.Crons.Status != "not_managed" {
 			row.ManagedCrons, row.CronSessionID = true, build.Configuration.Crons.SessionID
+		}
+		if old, ok := previous[row.DeploymentID]; ok && row.DeploymentID != "" {
+			if row.PostgresChanges == nil {
+				row.PostgresChanges = old.PostgresChanges
+			}
+			row.CaptureDone = old.CaptureDone
 		}
 		p.Workloads = append(p.Workloads, row)
 	}

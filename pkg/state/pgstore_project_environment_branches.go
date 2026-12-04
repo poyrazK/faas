@@ -108,9 +108,9 @@ func insertProjectEnvironmentBranchTx(ctx context.Context, tx pgx.Tx, req Projec
 	err = tx.QueryRow(ctx, `
 		insert into project_environment_branches
 		    (environment_id, account_id, project_id, parent_environment_id, branch_point, expires_at, egress_mode, private_networks, depth, data_state, slot_id, pull_request_number)
-		values ($1, $2, $3, $4, coalesce($5::timestamptz, now()), $6, $7, $8, $9, $10, $11, nullif($12::integer, 0))
+		values ($1, $2, $3, $4, coalesce($5::timestamptz, now() - make_interval(secs => $13::double precision)), $6, $7, $8, $9, $10, $11, nullif($12::integer, 0))
 		returning branch_point, expires_at, created_at
-	`, created.ID, req.AccountID, req.ProjectID, parentID, point, req.ExpiresAt.UTC(), req.EgressMode, branch.PrivateNetworks, branch.Depth, dataState, branch.SlotID, req.PullRequestNumber).Scan(
+	`, created.ID, req.AccountID, req.ProjectID, parentID, point, req.ExpiresAt.UTC(), req.EgressMode, branch.PrivateNetworks, branch.Depth, dataState, branch.SlotID, req.PullRequestNumber, req.BranchPointLag.Seconds()).Scan(
 		&branch.BranchPoint, &branch.ExpiresAt, &branch.CreatedAt)
 	if err != nil {
 		return ProjectEnvironmentBranch{}, mapErr(err)
@@ -445,24 +445,5 @@ func retireProjectEnvironmentBranchDeploymentsTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return mapErr(err)
 	}
-	if _, err := tx.Exec(ctx, `
-		update deployments d
-		   set status = 'cancelled', cancelled_at = clock_timestamp(),
-		       cancelled_by_principal = 'system:environment-branch', cancel_reason = 'system'
-		  from apps a
-		 where d.app_id = a.id and a.account_id = $1 and a.project_id = $2 and d.scope = $3
-		   and d.status in ('pending', 'building', 'imaging', 'snapshotting')
-	`, accountID, projectID, slug); err != nil {
-		return mapErr(err)
-	}
-	if _, err := tx.Exec(ctx, `
-		update deployments d
-		   set status = 'superseded', traffic_percent = 0
-		  from apps a
-		 where d.app_id = a.id and a.account_id = $1 and a.project_id = $2 and d.scope = $3
-		   and d.status = 'live'
-	`, accountID, projectID, slug); err != nil {
-		return mapErr(err)
-	}
-	return nil
+	return retireProjectEnvironmentDeploymentsTx(ctx, tx, accountID, projectID, slug, "system:environment-branch")
 }

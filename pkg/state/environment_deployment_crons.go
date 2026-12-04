@@ -120,7 +120,7 @@ func (m *MemStore) prepareEnvironmentCronActivationLocked(appID string, p Deploy
 		return activationReceipt(appID, r, next), err
 	}
 	if r.Operation == "prepare" {
-		if err := m.checkEnvironmentCronQuotaLocked(app, len(current), len(r.Desired), p); err != nil {
+		if err := m.checkEnvironmentCronQuotaLocked(app, len(current), r.Desired, p); err != nil {
 			return DeploymentCronStagingResult{}, err
 		}
 	}
@@ -138,7 +138,7 @@ func (m *MemStore) prepareEnvironmentCronActivationLocked(appID string, p Deploy
 	return activationReceipt(appID, r, next), nil
 }
 
-func (m *MemStore) checkEnvironmentCronQuotaLocked(app App, oldCount, newCount int, p DeploymentCronStagingParams) error {
+func (m *MemStore) checkEnvironmentCronQuotaLocked(app App, oldCount int, desired []api.DeploymentCronConfig, p DeploymentCronStagingParams) error {
 	appCount := 0
 	for _, c := range m.crons {
 		if c.AppID == app.ID {
@@ -146,7 +146,7 @@ func (m *MemStore) checkEnvironmentCronQuotaLocked(app App, oldCount, newCount i
 		}
 	}
 	accountCount := m.quotaSubjectCronsLocked(m.appBillingSubjectLocked(app.AccountID, app.ID))
-	return checkCronReplacementQuota(appCount, accountCount, oldCount, newCount, p)
+	return checkCronReplacementQuota(appCount, accountCount, oldCount, desired, p)
 }
 
 func (m *MemStore) reconcileEnvironmentCronsLocked() []CronActivationChange {
@@ -211,7 +211,7 @@ func (m *MemStore) reconcileEnvironmentCronsLocked() []CronActivationChange {
 func (m *MemStore) activateEnvironmentCronSetLocked(app App, scope string, p DeploymentCronStagingParams) error {
 	current := m.environmentHTTPCronsLocked(app.ID, scope)
 	desired := p.Request.Desired
-	if err := m.checkEnvironmentCronQuotaLocked(app, len(current), len(desired), p); err != nil {
+	if err := m.checkEnvironmentCronQuotaLocked(app, len(current), desired, p); err != nil {
 		return err
 	}
 	for _, c := range desired {
@@ -348,7 +348,7 @@ func (s *PgStore) prepareEnvironmentCronActivation(ctx context.Context, appID st
 			if err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
-			if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), len(current), len(r.Desired), p); err != nil {
+			if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), len(current), r.Desired, p); err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
 		}
@@ -502,7 +502,7 @@ func (s *PgStore) writeEnvironmentCronSet(ctx context.Context, tx pgx.Tx, appID,
 	if err != nil {
 		return err
 	}
-	if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), oldCount, len(target), p); err != nil {
+	if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), oldCount, target, p); err != nil {
 		return err
 	}
 	data, err := json.Marshal(target)

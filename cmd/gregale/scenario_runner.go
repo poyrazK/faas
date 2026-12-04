@@ -44,38 +44,39 @@ type testManifest struct {
 }
 
 type testScenario struct {
-	SuspendResume    *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
-	ManagedWork      *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
-	ObjectsFixture   *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
-	PostgresFixture  *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
-	CommandExecution *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
-	Actions          *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
-	Behavior         *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
-	Resilience       *testResilienceSpec       `yaml:"resilience,omitempty"`
-	Project          string                    `yaml:"project"`
-	Source           string                    `yaml:"source"`
-	FromBranch       *testBranchSource         `yaml:"from_branch,omitempty" json:"from_branch,omitempty"`
-	Secrets          map[string]string         `yaml:"secrets"`
-	Consumers        []testConsumer            `yaml:"consumers"`
-	ConsumerAuthMode string                    `yaml:"consumer_auth_mode"`
-	Simulation       []string                  `yaml:"simulation"`
-	Services         map[string]testService    `yaml:"services"`
-	Trigger          []string                  `yaml:"trigger"`
-	Command          []string                  `yaml:"command"`
-	GRPC             *testGRPCConfig           `yaml:"grpc,omitempty" json:"grpc,omitempty"`
-	Requests         []testHTTPRequest         `yaml:"requests"`
-	Checks           []testHTTPRequest         `yaml:"checks"`
-	Steps            []testScenarioStep        `yaml:"steps,omitempty"`
-	Setup            [][]string                `yaml:"setup"`
-	Cleanup          [][]string                `yaml:"cleanup"`
-	Postgres         bool                      `yaml:"postgres"`
-	Buckets          []testBucket              `yaml:"buckets"`
-	WaitFor          testWaitFor               `yaml:"wait_for"`
-	Timeout          string                    `yaml:"timeout"`
-	Load             *testLoadSpec             `yaml:"load"`
-	Local            *testLocalAppSpec         `yaml:"local"`
-	TCPPorts         []int                     `yaml:"tcp_ports,omitempty"`
-	Chaos            *testChaosSpec            `yaml:"chaos,omitempty"`
+	efficiencyIdleGap time.Duration
+	SuspendResume     *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
+	ManagedWork       *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
+	ObjectsFixture    *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
+	PostgresFixture   *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
+	CommandExecution  *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
+	Actions           *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
+	Behavior          *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
+	Resilience        *testResilienceSpec       `yaml:"resilience,omitempty"`
+	Project           string                    `yaml:"project"`
+	Source            string                    `yaml:"source"`
+	FromBranch        *testBranchSource         `yaml:"from_branch,omitempty" json:"from_branch,omitempty"`
+	Secrets           map[string]string         `yaml:"secrets"`
+	Consumers         []testConsumer            `yaml:"consumers"`
+	ConsumerAuthMode  string                    `yaml:"consumer_auth_mode"`
+	Simulation        []string                  `yaml:"simulation"`
+	Services          map[string]testService    `yaml:"services"`
+	Trigger           []string                  `yaml:"trigger"`
+	Command           []string                  `yaml:"command"`
+	GRPC              *testGRPCConfig           `yaml:"grpc,omitempty" json:"grpc,omitempty"`
+	Requests          []testHTTPRequest         `yaml:"requests"`
+	Checks            []testHTTPRequest         `yaml:"checks"`
+	Steps             []testScenarioStep        `yaml:"steps,omitempty"`
+	Setup             [][]string                `yaml:"setup"`
+	Cleanup           [][]string                `yaml:"cleanup"`
+	Postgres          bool                      `yaml:"postgres"`
+	Buckets           []testBucket              `yaml:"buckets"`
+	WaitFor           testWaitFor               `yaml:"wait_for"`
+	Timeout           string                    `yaml:"timeout"`
+	Load              *testLoadSpec             `yaml:"load"`
+	Local             *testLocalAppSpec         `yaml:"local"`
+	TCPPorts          []int                     `yaml:"tcp_ports,omitempty"`
+	Chaos             *testChaosSpec            `yaml:"chaos,omitempty"`
 }
 
 type testScenarioStep struct {
@@ -175,6 +176,8 @@ type testBucket struct {
 }
 
 type testBucketRef struct {
+	// ID addresses the bucket in the API; Name is what the workload sees.
+	ID      string
 	Name    string
 	AppSlug string
 }
@@ -208,6 +211,7 @@ type testServiceHotEvidence struct {
 }
 
 type testRunReceipt struct {
+	Efficiency             []testEfficiencySample             `json:"efficiency,omitempty"`
 	SuspendResume          *rehearsalresume.Evidence          `json:"suspend_resume,omitempty"`
 	ColdWake               map[string]testServiceWakeEvidence `json:"cold_wake,omitempty"`
 	Commands               []testContainedCommandReceipt      `json:"commands,omitempty"`
@@ -979,10 +983,30 @@ func validateTestSecrets(workload string, secrets map[string]string, scenario te
 // to get the public app URL, so service calls never crossed the internal
 // HTTP service proxy where HTTP chaos rules act; a rule installed and
 // matched nothing.
-func scenarioInternalServiceURLs(workloads map[string]string) map[string]string {
+//
+// A service that declares async_routes keeps its public URL: async routes
+// act only at the edge, so a sibling must call the public hostname to reach
+// the durable 202 queue entry the docs promise. Calls into that service are
+// then outside the internal proxy's HTTP chaos rules.
+func scenarioInternalServiceURLs(workloads, publicURLs map[string]string, asyncRouted map[string]bool) map[string]string {
 	out := make(map[string]string, len(workloads))
 	for name := range workloads {
+		if asyncRouted[name] && publicURLs[name] != "" {
+			out[name] = publicURLs[name]
+			continue
+		}
 		out[name] = fmt.Sprintf("http://%s.%s:%d", name, appNetworkServiceDomain, api.ServiceBindingPort)
+	}
+	return out
+}
+
+// scenarioAsyncRoutedServices names the services that declare async_routes.
+func scenarioAsyncRoutedServices(scenario testScenario) map[string]bool {
+	out := map[string]bool{}
+	for name, service := range scenario.Services {
+		if len(service.AsyncRoutes) > 0 {
+			out[name] = true
+		}
 	}
 	return out
 }
@@ -1465,12 +1489,16 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 			return
 		}
 		receipt.Buckets = append(receipt.Buckets, bucket.Name)
-		bucketByName[spec.Name] = testBucketRef{Name: bucket.Name, AppSlug: owner.session.App.Slug}
+		if bucket, err = waitForTestBucketReady(ctx, client, owner.session.App.Slug, bucket); err != nil {
+			receipt.Error = fmt.Sprintf("create test bucket %s: %v", spec.Name, err)
+			return
+		}
+		bucketByName[spec.Name] = testBucketRef{ID: bucket.ID, Name: bucket.Name, AppSlug: owner.session.App.Slug}
 		permission := spec.Permission
 		if permission == "" {
 			permission = "read_write"
 		}
-		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.Name, api.CreateObjectStorageComputeBindingRequest{
+		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.ID, api.CreateObjectStorageComputeBindingRequest{
 			Permission: permission, Prefix: spec.Prefix,
 		})
 		if err != nil {
@@ -1483,7 +1511,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	tcpPorts := make(map[string][]int, len(workloads))
 	// serviceURLs are the public app URLs, for the CLI's own requests and
 	// local commands. Workload secrets get the in-platform service URLs
-	// instead (scenarioInternalServiceURLs).
+	// instead, except for async-routed services (scenarioInternalServiceURLs).
 	serviceURLs := make(map[string]string, len(workloads))
 	serviceSlugs := make(map[string]string, len(workloads))
 	serviceAppIDs := make(map[string]string, len(workloads))
@@ -1499,7 +1527,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		serviceSlugs[workload.name] = workload.session.App.Slug
 		serviceAppIDs[workload.name] = workload.session.App.ID
 	}
-	internalServiceURLs := scenarioInternalServiceURLs(serviceSlugs)
+	internalServiceURLs := scenarioInternalServiceURLs(serviceSlugs, serviceURLs, scenarioAsyncRoutedServices(scenario))
 	for _, workload := range workloads {
 		secrets := scenario.Secrets
 		if workload.name != scenario.Project {
@@ -1924,6 +1952,12 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 				wakeBaseline, plannedRestarts := testServiceRestartBaseline(serviceWakeBaseline[workload.name], receipt.Steps, workload.name)
 				if len(scenario.Services[workload.name].TCPPorts) > 0 {
 					evidence, err = verifyTestServiceTCPHot(ctx, client, workload.session.App.Slug, wakeBaseline)
+				} else if len(scenario.Services[workload.name].AsyncRoutes) > 0 && completedTestInvocation(receipt.Invocations, workload.name) {
+					// The async dispatcher, not a sibling's HTTP request, calls
+					// an async-routed service; its completed invocation is the
+					// served request, and the wake timeline proves it ran hot.
+					evidence, err = verifyTestServiceTCPHot(ctx, client, workload.session.App.Slug, wakeBaseline)
+					evidence.Transport = "async"
 				} else {
 					evidence, err = verifyTestServiceHot(ctx, client, workload.session.App.Slug,
 						wakeBaseline, serviceRequestBaseline[workload.name], serviceRequestCutoff[workload.name])
@@ -1946,6 +1980,10 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	}
 	if receipt.Error == "" && receipt.CleanupError == "" {
 		receipt.Status = "passed"
+	}
+	if scenario.efficiencyIdleGap > 0 && receipt.Status == "passed" {
+		advancePhase("efficiency")
+		receipt.Efficiency = runTestEfficiency(ctx, client, scenario, receipt, proxy.URL)
 	}
 	advancePhase("cleanup")
 	return
@@ -2468,6 +2506,17 @@ func firstNewTestServiceRequest(requests []api.DebugTelemetryRequestItem, baseli
 	return api.DebugTelemetryRequestItem{}, false
 }
 
+// completedTestInvocation reports whether wait_for saw service's invocation
+// complete in this run.
+func completedTestInvocation(invocations []testInvocationEvidence, service string) bool {
+	for _, invocation := range invocations {
+		if invocation.Service == service && invocation.State == "completed" {
+			return true
+		}
+	}
+	return false
+}
+
 func verifyTestServiceHot(ctx context.Context, client testServiceHotClient, slug string,
 	wakeBaseline, requestBaseline map[string]bool, cutoff time.Time) (testServiceHotEvidence, error) {
 	deadline := time.NewTimer(15 * time.Second)
@@ -2604,6 +2653,40 @@ type testOutputClient interface {
 	ListBucketObjects(context.Context, string, string, string, string, int) (api.BucketObjectPage, error)
 }
 
+// testBucketLister reads an app's buckets.
+type testBucketLister interface {
+	ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error)
+}
+
+// waitForTestBucketReady waits for a bucket whose create answered while
+// provisioning was still being retried (202): bindings need a ready bucket.
+func waitForTestBucketReady(ctx context.Context, client testBucketLister, slug string, bucket api.ObjectBucket) (api.ObjectBucket, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for bucket.State != "ready" {
+		select {
+		case <-ctx.Done():
+			return bucket, fmt.Errorf("bucket %s is still %s", bucket.Name, bucket.State)
+		case <-time.After(2 * time.Second):
+		}
+		list, err := client.ListObjectBuckets(ctx, slug)
+		if err != nil {
+			return bucket, err
+		}
+		found := false
+		for _, item := range list.Items {
+			if item.ID == bucket.ID {
+				bucket, found = item, true
+				break
+			}
+		}
+		if !found {
+			return bucket, fmt.Errorf("bucket %s disappeared while provisioning", bucket.Name)
+		}
+	}
+	return bucket, nil
+}
+
 func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []string, conditions testWaitFor, buckets map[string]testBucketRef, runID string) ([]testOutputEvidence, error) {
 	if !conditions.QueueIdle && len(conditions.Objects) == 0 {
 		return nil, nil
@@ -2638,7 +2721,7 @@ func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []st
 			output := testOutputEvidence{Bucket: bucket.Name, Prefix: prefix}
 			cursor := ""
 			for pages := 0; pages < 100; pages++ {
-				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.Name, prefix, cursor, 100)
+				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.ID, prefix, cursor, 100)
 				if err != nil {
 					return observed, fmt.Errorf("list bucket %s: %w", bucket.Name, err)
 				}

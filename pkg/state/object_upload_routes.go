@@ -73,7 +73,10 @@ type ObjectUploadCompletion struct {
 	// It is transient; the durable outbox preserves the original placement.
 	QueueNodeSettlement bool `json:"-"`
 	// VerifiedEncryption is transient provider proof; snapshots alone cannot settle a write.
-	VerifiedEncryption api.ObjectEncryption `json:"-"`
+	VerifiedEncryption     api.ObjectEncryption `json:"-"`
+	ChecksumSHA256         string               `json:"-"`
+	ChecksumVerified       bool                 `json:"-"`
+	VerifiedChecksumSHA256 string               `json:"-"` // Transient provider proof, required to settle a checksummed PUT.
 }
 
 type ObjectUploadRouteStore interface {

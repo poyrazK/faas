@@ -95,13 +95,14 @@ func onlyProblem(t *testing.T, stderr string) api.Problem {
 }
 
 // Findings 1, 2 and 4: JSON mode used to skip the confirmation of billing
-// cancel and env rollback and carry them out; org delete and the plan
-// downgrade printed "aborted" on stdout. Every one now refuses up front.
+// cancel and env rollback and carry them out; the plan downgrade printed
+// "aborted" on stdout. Every one now refuses up front. org delete is absent:
+// it only prints the browser page that confirms it and sends no request
+// (#8252, commands_org_owner_browser_test.go).
 func TestConfirmingCommandsRefuseInJSONMode(t *testing.T) {
 	cases := [][]string{
 		{"billing", "cancel"},
 		{"env", "rollback", "1", "--app", "demo"},
-		{"org", "delete", "acme"},
 		{"billing", "plan", "free"},
 		{"edge", "rule", "rollback", "--app", "demo", "--to", "3"},
 		{"account", "delete"},
@@ -149,12 +150,9 @@ func TestYesNoPromptsRefuseWithoutATerminal(t *testing.T) {
 		mutates   bool
 	}{
 		{"billing cancel, piped stdin", []string{"billing", "cancel"}, false, "y\n", 1, "Confirmation required", false},
-		{"org delete, piped stdin", []string{"org", "delete", "acme"}, false, "y\n", 1, "Confirmation required", false},
 		{"plan downgrade, piped stdin", []string{"billing", "plan", "free"}, false, "y\n", 1, "Confirmation required", false},
 		{"billing cancel, declined", []string{"billing", "cancel"}, true, "n\n", 1, "Aborted", false},
-		{"org delete, end of input", []string{"org", "delete", "acme"}, true, "", 1, "Aborted", false},
 		{"billing cancel, accepted", []string{"billing", "cancel"}, true, "y\n", 0, "", true},
-		{"org delete, accepted", []string{"org", "delete", "acme"}, true, "yes\n", 0, "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,10 +177,6 @@ func TestYesNoPromptsRefuseWithoutATerminal(t *testing.T) {
 // --yes is accepted wherever a command confirms.
 func TestConfirmationFlagsAcceptedAfterPositionals(t *testing.T) {
 	cases := [][]string{
-		{"org", "delete", "acme", "-q"},
-		{"org", "delete", "acme", "--yes"},
-		{"org", "delete", "acme", "--quiet"},
-		{"org", "delete", "-q", "acme"},
 		{"edge", "rule", "rollback", "--app", "demo", "--to", "3", "--yes"},
 		{"billing", "cancel", "--yes"},
 	}

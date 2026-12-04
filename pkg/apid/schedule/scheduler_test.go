@@ -101,13 +101,20 @@ func TestSchedulerStanding(t *testing.T) {
 		d, ok := fx.check(t)
 		wantLost(t, d, ok, "member@example.com scheduled this release and may no longer deploy team-api")
 	})
-	t.Run("a removed member's key", func(t *testing.T) {
+	t.Run("a removed member loses scheduling access while the org key stays active", func(t *testing.T) {
 		fx := newSchedulerFixture(t, state.OrgRoleDeveloper)
 		if err := fx.store.RemoveOrgMember(t.Context(), fx.org.ID, fx.member.ID); err != nil {
 			t.Fatal(err)
 		}
+		key, err := fx.store.GetAPIKey(t.Context(), fx.member.ID, fx.key.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key.RevokedAt != nil {
+			t.Fatal("removing a member revoked the organization-owned key")
+		}
 		d, ok := fx.check(t)
-		wantLost(t, d, ok, "its API key was revoked")
+		wantLost(t, d, ok, "may no longer deploy team-api")
 	})
 	t.Run("a member demoted to viewer", func(t *testing.T) {
 		fx := newSchedulerFixture(t, state.OrgRoleDeveloper)

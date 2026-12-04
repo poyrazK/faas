@@ -30,7 +30,18 @@ func authedClient() (*Client, error) {
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClient(apiBase(), tok), nil
+	return NewClient(apiBase(), tok).WithKindChangeNotice(printKindChange), nil
+}
+
+// printKindChange says that a write replaced a key held as the other kind
+// (ADR-20261128195037 §1.3). It goes to stderr so JSON output stays one
+// document.
+func printKindChange(key string, nowPlain bool) {
+	from, to := "sealed", "plain"
+	if !nowPlain {
+		from, to = "plain", "sealed"
+	}
+	_, _ = fmt.Fprintf(osStderr, "%s was %s; it is now %s\n", key, from, to)
 }
 
 // authedClientWithDeployTimeout is the deploy-only variant of authedClient.
@@ -41,7 +52,7 @@ func authedClientWithDeployTimeout(timeout time.Duration) (*Client, error) {
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClientWithDeployTimeout(apiBase(), tok, timeout), nil
+	return NewClientWithDeployTimeout(apiBase(), tok, timeout).WithKindChangeNotice(printKindChange), nil
 }
 
 // cmdLogin implements `gregale login [--token T]` (UX §2.2). The
@@ -813,6 +824,9 @@ func renderAPIError(w io.Writer, e *APIError) {
 	// snippet` shape as the client-side strict scan.
 	for _, f := range p.SecretFindings {
 		_, _ = fmt.Fprintf(w, "  %s:%d [%s] %s\n", f.File, f.Line, f.Provider, f.Snippet)
+	}
+	for _, f := range p.ToolScanFindings {
+		_, _ = fmt.Fprintf(w, "  %s\n", toolScanFindingLine(f))
 	}
 	if p.RetryAfterSeconds != nil {
 		retryAfter := time.Duration(*p.RetryAfterSeconds) * time.Second

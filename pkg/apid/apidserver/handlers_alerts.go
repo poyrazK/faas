@@ -181,7 +181,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := s.alertEnvironmentScopeProblem(r.Context(), app, req.EnvironmentScope); prob != nil {
+	env, prob := s.resolveAlertEnvironmentScope(r.Context(), app, req.EnvironmentScope)
+	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -190,6 +191,14 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if prob := api.ValidateRouteAlert(req.Metric, req.WindowSpec, app.ID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.managedCacheAlertProblem(r.Context(), app.ID, app.Slug, req.Metric); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := api.ValidateCronMissedRunsAlert(req.Metric, req.Comparison, req.Threshold, app.ID, environmentID); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -237,6 +246,11 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := validateAlertFailureFilter(r.Context(), s.store, state.AlertRule{AccountID: acct.ID, AppID: app.ID, EnvironmentID: environmentID,
+		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID}, true); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if !s.appEvents.CheckEventConsumerAlertTarget(w, r, acct.ID, app.ID, req) {
 		return
 	}
@@ -263,7 +277,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrAlertRuleInvalid("MCP performance alerts require an app"))
 		return
 	}
-	row, err := s.store.CreateAlertRuleIfUnderQuota(r.Context(), state.AlertRule{MCPReadinessScope: req.MCPReadinessScope, MCPMinCalls: minCalls, MCPForMinutes: forMinutes,
+	writeCtx := state.WithAlertEnvironmentBinding(r.Context(), env)
+	row, err := s.store.CreateAlertRuleIfUnderQuota(writeCtx, state.AlertRule{MCPReadinessScope: req.MCPReadinessScope, MCPMinCalls: minCalls, MCPForMinutes: forMinutes,
 		EnvironmentID:                   environmentID,
 		AccountID:                       acct.ID,
 		CreatedByAccountID:              actorAccount(r, acct).ID,
@@ -284,6 +299,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		LogQuery:                        logQuery,
 		SLOID:                           req.SLOID,
 		SyntheticCheckID:                req.SyntheticCheckID,
+		JobName:                         req.JobName,
+		CronID:                          req.CronID,
 		Action:                          alertRuleActionFrom(req.Action),
 		WebhookURL:                      req.WebhookURL,
 		WebhookSecretSealed:             sealed,
@@ -301,6 +318,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 			s.notFound(w, "no such app")
 		case errors.Is(err, state.ErrConflict):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation, "Rule name already exists", "an alert rule with this name already exists for this app; pick a unique name"))
+		case errors.Is(err, state.ErrInvalidArgument) && env.ID != "":
+			api.WriteProblem(w, api.ErrAlertRuleInvalid("the alert environment changed; choose the current environment and retry"))
 		default:
 			api.WriteProblem(w, api.ErrCapacity("could not create alert rule"))
 		}
@@ -340,6 +359,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		"log_query":                           row.LogQuery,
 		"slo_id":                              row.SLOID,
 		"synthetic_check_id":                  row.SyntheticCheckID,
+		"job_name":                            row.JobName,
+		"cron_id":                             row.CronID,
 		"edge_rule_id":                        row.EdgeRuleID,
 		"webhook_url":                         row.WebhookURL,
 		"enabled":                             row.Enabled,
@@ -510,25 +531,44 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if merged.AppID != "" {
+		if prob := s.managedCacheAlertProblem(r.Context(), merged.AppID, r.PathValue("slug"), string(merged.Metric)); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
 	if prob := alertTriggerUnreachableOnUpdate(row, merged); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := validateAlertFailureFilter(r.Context(), s.store, merged, alertFailureFilterChanged(req)); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	if !s.checkUpdatedStageAlertRule(w, merged) {
 		return
 	}
-	scopeChanged := merged.EnvironmentScope != row.EnvironmentScope
+	namedScope := merged.EnvironmentScope != "" && merged.EnvironmentScope != api.DefaultEnvScope
+	rebind := namedScope && req.EnvironmentScope != nil && row.EnvironmentScopeID == ""
+	scopeChanged := merged.EnvironmentScope != row.EnvironmentScope || rebind
 	if scopeChanged && !row.ObserveOnly && !merged.ObserveOnly {
 		api.WriteProblem(w, api.ErrAlertRuleInvalid("switch to Observe only to change the environment"))
 		return
 	}
-	if (scopeChanged || row.ObserveOnly && !merged.ObserveOnly) && merged.EnvironmentScope != "" && merged.EnvironmentScope != api.DefaultEnvScope {
+	if namedScope && row.EnvironmentScopeID == "" && merged.Enabled && !scopeChanged {
+		api.WriteProblem(w, api.ErrAlertRuleInvalid("select the environment again in Observe only before enabling the rule"))
+		return
+	}
+	var environment state.ProjectEnvironment
+	if namedScope && (scopeChanged || row.ObserveOnly && !merged.ObserveOnly) {
 		app, err := s.store.AppByID(r.Context(), row.AppID)
 		if err != nil {
 			api.WriteProblem(w, api.ErrCapacity("could not resolve the alert app"))
 			return
 		}
-		if prob := s.alertEnvironmentScopeProblem(r.Context(), app, merged.EnvironmentScope); prob != nil {
+		var prob *api.Problem
+		environment, prob = s.resolveAlertEnvironmentScope(r.Context(), app, merged.EnvironmentScope)
+		if prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
@@ -596,17 +636,13 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		}
 		sealedPtr = &sealed
 	}
-	var promotionChannels *[]string
-	if row.ObserveOnly && !merged.ObserveOnly && merged.WebhookURL == "" {
-		promotionChannels = newChannels
-		newChannels = nil
-	}
-	updated, err := s.store.UpdateAlertRule(r.Context(), id, state.UpdateAlertRuleParams{MCPMinCalls: req.MCPMinCalls, MCPForMinutes: req.MCPForMinutes,
+	writeCtx := state.WithAlertEnvironmentBinding(r.Context(), environment)
+	updated, err := s.store.UpdateAlertRule(writeCtx, id, state.UpdateAlertRuleParams{MCPMinCalls: req.MCPMinCalls, MCPForMinutes: req.MCPForMinutes,
 		Name:                            req.Name,
 		Enabled:                         req.Enabled,
 		ObserveOnly:                     req.ObserveOnly,
 		EnvironmentScope:                req.EnvironmentScope,
-		PromotionChannelIDs:             promotionChannels,
+		ChannelIDs:                      newChannels,
 		Metric:                          ptrAlertMetric(req.Metric),
 		Comparison:                      ptrAlertComparison(req.Comparison),
 		Threshold:                       req.Threshold,
@@ -618,6 +654,8 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		RecoveryConfirmationChecks:      req.RecoveryConfirmationChecks,
 		PostDeployRollbackWindowSeconds: req.PostDeployRollbackWindowSeconds,
 		NotifyResolved:                  req.NotifyResolved,
+		JobName:                         req.JobName,
+		CronID:                          req.CronID,
 	})
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -702,12 +740,6 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		"old":     oldMap,
 		"new":     newMap,
 	})
-	if newChannels != nil {
-		if prob := s.bindRuleChannels(r.Context(), updated, *newChannels); prob != nil {
-			api.WriteProblem(w, prob)
-			return
-		}
-	}
 	writeJSON(w, http.StatusOK, s.alertRuleResponseWithChannels(r.Context(), updated))
 }
 
@@ -869,6 +901,8 @@ func alertRuleResponseFromRow(r state.AlertRule) api.AlertRuleResponse {
 		LogQuery:                        r.LogQuery,
 		SLOID:                           r.SLOID,
 		SyntheticCheckID:                r.SyntheticCheckID,
+		JobName:                         r.JobName,
+		CronID:                          r.CronID,
 		Action:                          string(r.Action),
 		WebhookURL:                      r.WebhookURL,
 		NotifyResolved:                  r.NotifyResolved,
@@ -1145,6 +1179,9 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 	if p := api.ValidateRouteAlert(string(merged.Metric), string(merged.WindowSpec), merged.AppID); p != nil {
 		return p
 	}
+	if p := api.ValidateCronMissedRunsAlert(string(merged.Metric), string(merged.Comparison), merged.Threshold, merged.AppID, merged.EnvironmentID); p != nil {
+		return p
+	}
 	if api.IsMCPProtocolMetric(string(merged.Metric)) && merged.AppID == "" {
 		return api.ErrAlertRuleInvalid("MCP performance alerts require an app")
 	}
@@ -1292,6 +1329,12 @@ func alertRuleRowForValidation(existing state.AlertRule, req api.UpdateAlertRule
 	}
 	if req.NotifyResolved != nil {
 		merged.NotifyResolved = *req.NotifyResolved
+	}
+	if req.JobName != nil {
+		merged.JobName = *req.JobName
+	}
+	if req.CronID != nil {
+		merged.CronID = *req.CronID
 	}
 	return merged
 }

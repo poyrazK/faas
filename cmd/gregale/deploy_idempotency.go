@@ -27,6 +27,7 @@ type deployIdempotencyIntent struct {
 	Image                    string                        `json:"image,omitempty"`
 	Repo                     string                        `json:"repo,omitempty"`
 	HasSecrets               bool                          `json:"has_secrets,omitempty"`
+	LocalImages              bool                          `json:"local_images,omitempty"`
 	Ref                      string                        `json:"ref,omitempty"`
 	SourceBranch             string                        `json:"source_branch,omitempty"`
 	SourceSHA256             string                        `json:"source_sha256,omitempty"`
@@ -102,7 +103,9 @@ func deployIdempotencyKey(explicit string, intent deployIdempotencyIntent) (stri
 	// An image tag is mutable too: `app:latest` re-pushed and deployed again
 	// replayed the earlier, still-live deployment, so the new image never
 	// shipped (deploy-path review P9). Only a digest-pinned image is stable.
-	if (intent.Repo != "" && !immutableDeployRef(intent.Ref)) || intent.HasSecrets ||
+	// --local-images uploads images the source tarball does not describe, so
+	// a rebuilt image with unchanged source is a new deploy as well.
+	if (intent.Repo != "" && !immutableDeployRef(intent.Ref)) || intent.HasSecrets || intent.LocalImages ||
 		(intent.Image != "" && !immutableImageRef(intent.Image)) {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {

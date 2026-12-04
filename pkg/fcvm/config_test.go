@@ -71,6 +71,14 @@ func TestColdBootConfigAppTaskKeepsPrivateLayer(t *testing.T) {
 	if cfg := BuildColdBootConfig(spec, 0); cfg.EphemeralWritable {
 		t.Fatal("app task config hard-links the cached app layer; it must stage a private copy")
 	}
+	// A networked sandbox session boots the node's shared sandbox layer:
+	// a hard link would hand every session the same drive1.
+	session := validColdSpec()
+	session.SkipReady = true
+	session.ExecutionGuest = true
+	if cfg := BuildColdBootConfig(session, 0); cfg.EphemeralWritable {
+		t.Fatal("networked execution guest config hard-links the shared layer; it must stage a private copy")
+	}
 	builder := validColdSpec()
 	builder.SkipReady = true
 	if cfg := BuildColdBootConfig(builder, 0); !cfg.EphemeralWritable {
@@ -259,6 +267,20 @@ func TestColdBootBootArgsAllowUnprivilegedLowPorts(t *testing.T) {
 	args := strings.Fields(BuildColdBootConfig(validColdSpec(), 0).BootSource.BootArgs)
 	if !slices.Contains(args, "sysctl.net.ipv4.ip_unprivileged_port_start=0") {
 		t.Fatalf("cold boot args missing the unprivileged port start: %q", args)
+	}
+}
+
+// The tap guard drops all IPv6; a guest with IPv6 on eth0 sent MLD and DAD
+// frames of its own that the guard counted as spoofing (2026-12-03).
+func TestColdBootBootArgsDisableIPv6OnEth0(t *testing.T) {
+	args := strings.Fields(BuildColdBootConfig(validColdSpec(), 0).BootSource.BootArgs)
+	if !slices.Contains(args, "sysctl.net.ipv6.conf.eth0.disable_ipv6=1") {
+		t.Fatalf("cold boot args leave IPv6 on eth0: %q", args)
+	}
+	if slices.ContainsFunc(args, func(a string) bool {
+		return strings.HasPrefix(a, "ipv6.disable") || strings.Contains(a, "conf.all.disable_ipv6")
+	}) {
+		t.Fatalf("cold boot args disable IPv6 beyond eth0 (loopback must keep ::1): %q", args)
 	}
 }
 

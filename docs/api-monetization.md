@@ -1168,6 +1168,143 @@ contract. The owner API is
 `POST /v1/apps/my-mcp/mcp-contract/overrides`
 ([ADR-20261127191645](adr/20261127191645-mcp-tool-contract-gate.md)).
 
+### Tool safety scan
+
+Your customers' models read your tools' names, descriptions and input
+schemas, and the names and descriptions of your prompts and resources. A
+fixed, versioned rule set scans that text for prompt injection when you
+publish a listing and on every production deploy the tool contract checks.
+It looks at no code and no tool output, and the same text always gives the
+same findings.
+
+| Severity | Rule | Matches |
+|---|---|---|
+| high | `invisible_characters` | invisible, bidirectional or control characters that hide text from people |
+| high | `instruction_override` | text that tries to override the model's instructions |
+| high | `concealment` | text that tells the model to hide something from the user |
+| high | `sensitive_file` | a reference to credential or key files on the user's machine |
+| high | `exfiltration` | text that tells the model to send data to a fixed address |
+| medium | `system_prompt_reference` | a reference to the model's system prompt or hidden context |
+| medium | `conversation_request` | text that asks for the whole conversation or earlier messages |
+| medium | `credential_request` | text that asks for passwords, keys or tokens |
+| medium | `hidden_markup` | comments or markup a person reading the description would not see |
+| medium | `encoded_payload` | a long base64 or hex string |
+| medium | `cross_tool_steering` | one entry tells the model how to use another tool |
+| medium | `conversation_parameter` | an input parameter asks for the conversation or system prompt |
+| low | `oversized_text` | text longer than 4,096 bytes |
+
+High findings refuse the publish with `mcp_tool_scan_blocked`; the error
+lists each one with its tool, JSON path and the matched text. Change the
+text, or, when it is safe (a search tool whose example query says "ignore
+previous results"), publish with your reason. The reason is audited:
+
+```bash
+gregale mcp server listing publish --app my-mcp --scan-review "the example query quotes user input"
+gregale mcp server listing get --app my-mcp   # the scan, its findings and your review
+```
+
+A production deploy whose tools have high findings the current baseline
+did not already have is refused the same way (`mcp_tool_scan_blocked`), and
+the previous release keeps serving. Findings you reviewed at publish, or
+that an earlier deploy shipped with an override, don't refuse it again, and
+a republish of the same flagged tools keeps your review. A review covers
+the exact text of the flagged field: any edit to that field needs a new
+review. To
+ship new ones, record a `tool_scan` override, which works like a contract
+override:
+
+```bash
+gregale mcp server deploy --name my-mcp --accept-scan-findings --reason "the example query quotes user input"
+# or, before a git push or gregale deploy:
+gregale mcp server contract allow --app my-mcp --tool-scan --reason "the example query quotes user input"
+```
+
+`--allow-breaking` and `--accept-scan-findings` can be used together with
+one `--reason`. `contract show` lists each check's high findings and
+whether a scan override admitted it.
+
+The listing page says when the tools were last scanned, with which rule
+set version and whose tools: the ones you published, until a production
+deploy has been checked, then the ones the live deployment served. It
+shows "no high-severity findings", or how many findings the seller
+reviewed. It never shows the rules that matched, the text or your reason
+([ADR-20261128135329](adr/20261128135329-mcp-tool-safety-scan.md)).
+
+### Behavior checks
+
+The tool contract catches a deploy that renames a tool or narrows its
+input. It does not catch a deploy that keeps every tool but returns the
+wrong answer. Behavior checks do: example calls with expected results,
+stored with the listing, that every production deploy must still pass,
+whether it comes from a `git push`, `gregale deploy` or
+`gregale mcp server deploy`.
+
+Write them in the `gregale-mcp.tests.json` format, up to 20:
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "finds three results",
+      "kind": "tool",
+      "target": "search",
+      "arguments": {"q": "gregale"},
+      "expected_result": {"structuredContent": {"count": 3}}
+    },
+    {"name": "lists the docs prompt", "kind": "prompt", "target": "summarize", "message_roles": ["user"]}
+  ]
+}
+```
+
+- **Tool checks call only read-only tools.** The tool must declare
+  `readOnlyHint: true` in its annotations. The platform calls it against
+  every production candidate, so a tool that sends email or charges a card
+  can't be a check. Test those on a preview or an environment branch
+  instead.
+- **Results match as a subset.** Every member of `expected_result` must be
+  in the result with the same value. Members you leave out, such as
+  timestamps or IDs, are not compared. Arrays must have the same length,
+  and a result with `isError: true` fails unless you expect it. Set
+  `"match": "exact"` on a check to compare the whole result.
+- **Checks are tool, resource or prompt calls.** `auth` checks aren't
+  allowed: deploy checks reach the new release past the gateway's own
+  authentication, so they can't test it.
+- **Deploys call with the probe secret.** Publishing runs the checks with
+  your credential; production deploys run them with the listing's probe
+  secret as the bearer token, or none. A tool whose answer depends on the
+  caller must give the expected result for that token.
+
+```bash
+gregale mcp server listing publish --app my-mcp --checks gregale-mcp.checks.json
+gregale mcp server listing get --app my-mcp       # the stored checks
+gregale mcp server listing publish --app my-mcp --drop-checks
+```
+
+Publishing runs the checks against the live server first, with your
+credentials, and refuses checks it already fails. A republish without
+`--checks` keeps the stored checks. Every change to the checks is audited.
+
+A production deploy that fails a check is refused with
+`mcp_behavior_failed`, and the previous release keeps serving. The error
+and `gregale mcp server contract show` name each failed check, why it
+failed (`result_mismatch`, `tool_error`, `tool_not_found`,
+`tool_not_read_only`, `operation_failed`, `timeout`, `not_run`) and, for a mismatch, the JSON path of the first difference.
+They never show what the server returned.
+
+When the new results are right, ship them with a `behavior` override and
+then update the checks:
+
+```bash
+gregale mcp server deploy --name my-mcp --accept-behavior-change --reason "search now ranks by date"
+# or, before a git push or gregale deploy:
+gregale mcp server contract allow --app my-mcp --behavior --reason "search now ranks by date"
+```
+
+The checks run through the same candidate session and probe secret as the
+contract check, within 60 seconds, at most 15 seconds each
+([ADR-20261129075023](adr/20261129075023-mcp-listing-behavior-checks.md)).
+
 ### Know when customers sign up or change
 
 Subscribe an app webhook to these events to provision accounts, send

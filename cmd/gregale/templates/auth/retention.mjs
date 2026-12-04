@@ -14,13 +14,10 @@ const auditStatement = `DELETE FROM auth.audit_log_entries WHERE id IN (
 // An anonymous user is idle when it was created, and none of its sessions
 // was refreshed, within the retention. Deleting the user ends its sessions,
 // identities and memberships; tables of the application that reference
-// auth.users decide for themselves (ON DELETE CASCADE or not).
-const anonymousStatement = `DELETE FROM auth.users WHERE id IN (
-    SELECT u.id FROM auth.users u
-    WHERE u.is_anonymous AND u.created_at < now() - make_interval(days => $1)
-      AND NOT EXISTS (SELECT 1 FROM auth.sessions s WHERE s.user_id = u.id
-        AND greatest(s.created_at, s.updated_at, s.refreshed_at AT TIME ZONE 'UTC') > now() - make_interval(days => $1))
-    LIMIT $2)`
+// auth.users decide for themselves (ON DELETE CASCADE or not). Users are
+// deleted one at a time (sql/0030), so one an application table still
+// references is kept and passed over for a day instead of failing the batch.
+const anonymousStatement = `SELECT * FROM gregale_auth.prune_anonymous_users($1, $2)`
 
 // The organization audit log (sql/0020) follows the same retention.
 const orgAuditStatement = `DELETE FROM gregale_auth.org_audit_log WHERE id IN (
@@ -49,6 +46,14 @@ const unusedClientStatement = `UPDATE auth.oauth_clients SET deleted_at = now() 
 const signInSeenStatement = `DELETE FROM gregale_auth.sign_in_seen WHERE key IN (
     SELECT key FROM gregale_auth.sign_in_seen WHERE last_seen < now() - make_interval(days => $1) LIMIT $2)`
 
+// Security events (sql/0026) AUTH_SECURITY_LOG_DAYS after their last one.
+const securityEventStatement = `DELETE FROM gregale_auth.security_events WHERE id IN (
+    SELECT id FROM gregale_auth.security_events WHERE last_at < now() - make_interval(days => $1) LIMIT $2)`
+
+export function createSecurityEventPruner(options) {
+  return createPruner({ ...options, statement: securityEventStatement, event: 'security_events' })
+}
+
 export function createSignInSeenPruner(options) {
   return createPruner({ ...options, days: limits.newDeviceDays, statement: signInSeenStatement, event: 'sign_in_seen' })
 }
@@ -73,7 +78,7 @@ export function createAnonymousPruner(options) {
   return createPruner({ ...options, statement: anonymousStatement, event: 'anonymous_users' })
 }
 
-function createPruner({ pool, days, statement, event, now = Date.now, log = console.error }) {
+function createPruner({ pool, days, statement, event, now = Date.now, log = console.error, pruned = null }) {
   let last = -Infinity, running = null
   async function prune() {
     let deleted = 0
@@ -83,6 +88,8 @@ function createPruner({ pool, days, statement, event, now = Date.now, log = cons
       if (rowCount < limits.auditPruneBatch) break
     }
     if (deleted) log(JSON.stringify({ level: 'info', event: `${event}_pruned`, count: deleted }))
+    // Deleted users have lifecycle events waiting to be published.
+    if (deleted) pruned?.()
   }
   return {
     poke() {

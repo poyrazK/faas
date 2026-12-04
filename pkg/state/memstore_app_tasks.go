@@ -45,6 +45,17 @@ func (m *MemStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if capsAppTaskConcurrency(resolved) {
+		active := 0
+		for _, task := range m.appTasks {
+			if task.AccountID == resolved.AccountID && countsTowardAppTaskConcurrency(task) {
+				active++
+			}
+		}
+		if err := admitCappedAppTask(&resolved, active); err != nil {
+			return AppTask{}, err
+		}
+	}
 	return m.createAppTaskLocked(resolved)
 }
 
@@ -130,6 +141,10 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 		RetryBackoffSeconds:  resolved.RetryBackoffSeconds,
 		CreatedAt:            now,
 		UpdatedAt:            now,
+	}
+	if resolved.runLimit > 0 {
+		limit := resolved.runLimit
+		task.RunLimit = &limit
 	}
 	m.appTasks[task.ID] = task
 	if suiteRunID != "" {
@@ -801,7 +816,8 @@ func (m *MemStore) ClaimNextAppTaskForNode(_ context.Context, owner, nodeID stri
 			m.syncAppTaskOccurrenceLocked(candidate, claimedAt)
 			continue
 		}
-		if !m.migrationTaskAllowedLocked(candidate) || !m.releaseTaskTurnLocked(candidate) {
+		if !m.migrationTaskAllowedLocked(candidate) || !m.releaseTaskTurnLocked(candidate) ||
+			!m.appTaskRunSlotFreeLocked(candidate) {
 			continue
 		}
 		priority := candidate.CreatedAt
@@ -838,6 +854,27 @@ func (m *MemStore) ClaimNextAppTaskForNode(_ context.Context, owner, nodeID stri
 	m.appTasks[selected.ID] = *selected
 	m.syncAppTaskOccurrenceLocked(*selected, claimedAt)
 	return cloneAppTask(*selected), nil
+}
+
+// appTaskRunSlotFreeLocked reports whether a task admitted under a run
+// limit may start: fewer than RunLimit of its account's capped tasks are
+// restoring or running (ADR-230).
+func (m *MemStore) appTaskRunSlotFreeLocked(candidate AppTask) bool {
+	if candidate.RunLimit == nil {
+		return true
+	}
+	return m.appTaskRunningCappedLocked(candidate.AccountID) < *candidate.RunLimit
+}
+
+func (m *MemStore) appTaskRunningCappedLocked(accountID string) int {
+	running := 0
+	for _, task := range m.appTasks {
+		if task.AccountID == accountID && task.Kind == AppTaskKindManual && task.RunLimit != nil &&
+			(task.Status == AppTaskRestoring || task.Status == AppTaskRunning) {
+			running++
+		}
+	}
+	return running
 }
 
 func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken string, startedAt time.Time) (AppTask, error) {

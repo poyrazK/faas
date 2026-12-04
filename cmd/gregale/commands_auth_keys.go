@@ -354,7 +354,16 @@ type authAdminKeySetting struct {
 }
 
 type authPublicSettings struct {
-	App          string   `json:"app"`
+	App string `json:"app"`
+	// Issuer is the iss the running app signs tokens with; empty from an
+	// Auth app older than this field.
+	Issuer string `json:"issuer"`
+	// LegacySignIn is the old provider imported users' passwords are
+	// checked with, and until when (`gregale auth legacy`); nil when off.
+	LegacySignIn *struct {
+		Provider string `json:"provider"`
+		Until    string `json:"until"`
+	} `json:"legacy_sign_in"`
 	SiteURL      string   `json:"site_url"`
 	RedirectURLs []string `json:"redirect_urls"`
 	Signup       struct {
@@ -428,7 +437,12 @@ type authPublicSettings struct {
 	SelfDeletion       bool `json:"self_deletion"`
 	OrganizationClaims bool `json:"organization_claims"`
 	Impersonation      bool `json:"impersonation"`
-	Web3               struct {
+	// TestUsers is absent from Auth apps that predate test users.
+	TestUsers struct {
+		Enabled bool `json:"enabled"`
+		TestApp bool `json:"test_app"`
+	} `json:"test_users"`
+	Web3 struct {
 		Ethereum bool `json:"ethereum"`
 		Solana   bool `json:"solana"`
 	} `json:"web3"`
@@ -438,6 +452,8 @@ type authPublicSettings struct {
 		MessagesPerRecipient int  `json:"messages_per_recipient"`
 		MessagesPerNetwork   *int `json:"messages_per_network"`
 		TrustedNetworkDays   int  `json:"trusted_network_days"`
+		// LogDays is absent from Auth apps that predate security events.
+		LogDays *int `json:"log_days"`
 	} `json:"security"`
 	Sessions struct {
 		MaxAgeMinutes *int `json:"max_age_minutes"`

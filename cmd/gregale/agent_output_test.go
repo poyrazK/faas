@@ -3,6 +3,7 @@ package main_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -129,7 +130,7 @@ func TestProjectFailureShowsLogsAndFilledFix(t *testing.T) {
 	var human bytes.Buffer
 	main.WaitForProjectApplyTimeouts(main.WithProjectWaitProgress(t.Context(), &human, false), main.NewClient(srv.URL, "token"), apply(), 20*time.Second)
 	got := human.String()
-	for _, want := range []string{"last log lines:", "| permission denied for schema public", "`gregale logs voting-demo-worker --since 30m`"} {
+	for _, want := range []string{"last output from your app:", "| permission denied for schema public", "--access migration", "`gregale logs voting-demo-worker --since 30m`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("progress lacks %q:\n%s", want, got)
 		}
@@ -144,6 +145,7 @@ func TestProjectFailureShowsLogsAndFilledFix(t *testing.T) {
 		Stage        string           `json:"stage"`
 		FixCommands  []string         `json:"fix_commands"`
 		RelevantLogs []api.LogExcerpt `json:"relevant_logs"`
+		Hint         string           `json:"hint"`
 	}
 	for _, line := range strings.Split(strings.TrimSpace(machine.String()), "\n") {
 		if err := json.Unmarshal([]byte(line), &event); err == nil && event.Stage == "failed" {
@@ -155,5 +157,42 @@ func TestProjectFailureShowsLogsAndFilledFix(t *testing.T) {
 	}
 	if len(event.RelevantLogs) != 2 || event.RelevantLogs[1].Message != "permission denied for schema public" || event.RelevantLogs[1].Source != "stderr" {
 		t.Errorf("relevant_logs = %+v", event.RelevantLogs)
+	}
+	if !strings.Contains(event.Hint, "MIGRATION_DATABASE_URL") {
+		t.Errorf("hint = %q", event.Hint)
+	}
+}
+
+// A project service's log tail is often a stack trace below the error
+// (retail orders' Flyway failure, agent eval rc.381). The excerpt starts at
+// the exception, never at a frame that merely names an Exception class, and
+// a Python traceback keeps its final exception line.
+func TestCrashExcerptLinesFindsTheErrorInStackTraces(t *testing.T) {
+	jvm := []string{"Starting OrdersApplication", "",
+		"Caused by: org.postgresql.util.PSQLException: ERROR: permission denied for schema public"}
+	for i := range 6 {
+		jvm = append(jvm, fmt.Sprintf("\tat org.flywaydb.core.Frame%d(Flyway.java:%d)", i, i))
+	}
+	jvm = append(jvm, "\tat com.zaxxer.hikari.pool.HikariPool.throwPoolInitializationException(HikariPool.java:596)", "\t... 12 more")
+	if got := main.CrashExcerptLines(jvm); len(got) != 8 || !strings.HasPrefix(got[0], "Caused by: org.postgresql.util.PSQLException") {
+		t.Errorf("JVM excerpt = %q, want it to start at the exception", got)
+	}
+
+	long := []string{"Traceback (most recent call last):"}
+	for i := range 6 {
+		long = append(long, fmt.Sprintf(`  File "/app/worker.py", line %d, in run`, i), "    cur.execute(sql)")
+	}
+	long = append(long, "psycopg2.errors.InsufficientPrivilege: permission denied for schema public")
+	if got := main.CrashExcerptLines(long); len(got) != 8 || got[7] != "psycopg2.errors.InsufficientPrivilege: permission denied for schema public" {
+		t.Errorf("long traceback excerpt = %q, want its tail ending at the exception", got)
+	}
+
+	short := []string{"booting", "Traceback (most recent call last):", `  File "/app/main.py", line 3, in <module>`, "    main()", "ValueError: x"}
+	if got := main.CrashExcerptLines(short); len(got) != 4 || got[0] != "Traceback (most recent call last):" || got[3] != "ValueError: x" {
+		t.Errorf("short traceback excerpt = %q, want the whole traceback", got)
+	}
+
+	if got := main.CrashExcerptLines([]string{"", "guest-init: restart"}); got != nil {
+		t.Errorf("blank excerpt = %q, want nil", got)
 	}
 }

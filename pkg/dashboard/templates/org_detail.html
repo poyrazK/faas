@@ -58,6 +58,7 @@
           Seats: <strong>{{$d.Org.SeatUsed}}</strong> / <strong>{{$d.Org.SeatLimit}}</strong>.
         {{- end}}
       </p>
+      {{if $d.Org.OwnsResources}}<p><a href="/dashboard/orgs/{{$d.Org.Slug}}/usage">Usage this month by project and member</a></p>{{end}}
 
       {{if and ($.On "customer-support") (or (eq $d.CallersRole "owner") (eq $d.CallersRole "admin"))}}
       <p><a href="/dashboard/orgs/{{$d.Org.Slug}}/support">Organization support conversations</a></p>
@@ -183,7 +184,7 @@
       {{if $d.Members}}
         <table>
           <thead>
-            <tr><th>Email</th><th>Role</th><th>Joined</th></tr>
+            <tr><th>Email</th><th>Role</th><th>Joined</th>{{if eq $d.CallersRole "owner"}}<th></th>{{end}}</tr>
           </thead>
           <tbody>
             {{range $d.Members}}
@@ -191,6 +192,7 @@
                 <td>{{.Email}}</td>
                 <td>{{.Role}}</td>
                 <td>{{.JoinedAt}}</td>
+                {{if eq $d.CallersRole "owner"}}<td>{{if ne .Role "owner"}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/transfer?to={{.AccountID}}">Make owner</a>{{if $d.MultipleOwners}} · <a href="/dashboard/orgs/{{$d.Org.Slug}}/owners/add?member={{.AccountID}}">Add as owner</a>{{end}}{{else if $d.RemovableOwners}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/owners/remove?member={{.AccountID}}">Remove as owner</a>{{end}}</td>{{end}}
               </tr>
             {{end}}
           </tbody>
@@ -222,11 +224,11 @@
           </tbody>
         </table>
       {{else}}
-        <p class="muted">No invitations yet. Use the CLI (<code>gregale orgs invite {{$d.Org.Slug}} &lt;email&gt;</code>) or the API (<code>POST /v1/orgs/{{$d.Org.Slug}}/members</code>) to create one.</p>
+        <p class="muted">No invitations yet. Use the CLI (<code>gregale org members invite --org {{$d.Org.Slug}} --email &lt;email&gt;</code>) or the API (<code>POST /v1/orgs/{{$d.Org.Slug}}/members</code>) to create one.</p>
       {{end}}
 
       {{if eq $d.CallersRole "owner"}}
-        <p class="muted">As an owner you can transfer ownership via <code>POST /v1/orgs/{{$d.Org.Slug}}/transfer_ownership</code>. SSO settings (when enabled) will appear here in a later PR.</p>
+        <p class="muted">As the owner you can hand the organization to a member (<strong>Make owner</strong> above, or <code>gregale org owner set --org {{$d.Org.Slug}} --to USER_ID</code>){{if $d.MultipleOwners}}, add another owner (<strong>Add as owner</strong>, or <code>gregale org owner grant --org {{$d.Org.Slug}} --member USER_ID</code>){{end}} or <a href="/dashboard/orgs/{{$d.Org.Slug}}/delete">delete the organization</a> once its apps are gone.</p>
       {{end}}
     {{end}}
   </main>

@@ -4,6 +4,7 @@ package state_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -75,6 +76,158 @@ func TestPgCommitMigrationReplayPreservesManagedIdentity(t *testing.T) {
 	history, err := store.CommitOperationByID(ctx, source.AccountID, original.OperationID)
 	if err != nil || history.State != "completed" || history.CompletedAt == nil {
 		t.Fatalf("migration replay lost completion tracking: history=%+v err=%v", history, err)
+	}
+}
+
+func TestPgCommitRecoverPurgedAppSource(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	store, pool, source, inv := commitManagedFixture(t)
+	ctx := t.Context()
+	event := uuid.NewString()
+	original, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteApp(ctx, source.AppID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE apps SET delete_grace_until=now(),purge_claimed_at=now() WHERE id=$1::uuid`, source.AppID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteAppPermanently(ctx, source.AppID); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := store.CommitOperationByID(ctx, source.AccountID, original.OperationID)
+	if err != nil || prior.ReceiptID != original.ID {
+		t.Fatalf("operation history was lost: %+v, %v", prior, err)
+	}
+	retry, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, state.Invocation{})
+	if err != nil || retry.ID != original.ID || retry.OperationID != original.OperationID {
+		t.Fatalf("detached source lost its retry receipt: %+v, %v", retry, err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", json.RawMessage(`{"changed":true}`), state.Invocation{}); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("detached source accepted a content mismatch: %v", err)
+	}
+	replacement, err := store.CreateApp(ctx, state.App{AccountID: source.AccountID, Slug: "replace-commit-" + uuid.NewString()[:8], Type: state.AppTypeApp, Runtime: "node22", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.UpsertExclusiveWorkPolicy(ctx, source.AccountID, exclusivework.Policy{
+		Name: source.OperationPolicy, Scope: "account", Contention: "queue", MemberAppIDs: []string{replacement.ID},
+		LeaseSeconds: 15, MaxAttemptSeconds: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.AppID = replacement.ID
+	restored, err := store.CreateCommitSource(ctx, source)
+	if err != nil || restored.ID != source.ID || restored.Enabled {
+		t.Fatalf("re-registering changed the identity or resumed it: %+v, %v", restored, err)
+	}
+	replay, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, state.Invocation{})
+	if err != nil || replay.ID != original.ID || replay.OperationID != original.OperationID {
+		t.Fatalf("restored source lost its receipt: %+v, %v", replay, err)
+	}
+	var count int64
+	if err := pool.QueryRow(ctx, `SELECT receipt_count FROM commit_receipt_account_usage WHERE account_id=$1::uuid`, source.AccountID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("purge or replay changed ordinary receipt usage: %d, %v", count, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM commit_sources WHERE id=$1::uuid`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT receipt_count FROM commit_receipt_account_usage WHERE account_id=$1::uuid`, source.AccountID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("source cascade did not free receipt quota: %d, %v", count, err)
+	}
+}
+
+func TestPgCommitManagedOperationReceiptLimitsPreserveReplay(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	store, pool, source, inv := commitManagedFixture(t)
+	ctx := t.Context()
+	event := uuid.NewString()
+	original, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oversized, err := json.Marshal(strings.Repeat("a", 64*1024))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, uuid.NewString(), "order.created", oversized, inv); !errors.Is(err, state.ErrCommitReceiptPayloadTooLarge) {
+		t.Fatalf("oversized receipt: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO commit_receipts(id,account_id,source_id,event_id,event_type,payload,invocation_id)
+ SELECT gen_random_uuid(),$1::uuid,$2::uuid,gen_random_uuid(),'order.created','{}',gen_random_uuid()
+ FROM generate_series(1, 9998)`, source.AccountID, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, uuid.NewString(), "order.created", inv.Payload, inv)
+			results <- err
+		}()
+	}
+	accepted, limited := 0, 0
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			accepted++
+		case errors.Is(err, state.ErrCommitReceiptCapacity):
+			limited++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if accepted != 1 || limited != 1 {
+		t.Fatalf("one remaining receipt slot: accepted=%d limited=%d", accepted, limited)
+	}
+	replay, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, state.Invocation{})
+	if err != nil || replay.ID != original.ID || replay.OperationID != original.OperationID {
+		t.Fatalf("replay at capacity changed identity: original=%+v replay=%+v err=%v", original, replay, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO commit_receipt_limit_overrides(account_id,receipt_limit) VALUES($1::uuid,10001)`, source.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, uuid.NewString(), "order.created", inv.Payload, inv); err != nil {
+		t.Fatalf("operator override did not restore admission: %v", err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, uuid.NewString(), "order.created", inv.Payload, inv); !errors.Is(err, state.ErrCommitReceiptCapacity) {
+		t.Fatalf("raised limit did not remain bounded: %v", err)
+	}
+	replay, err = store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, state.Invocation{})
+	if err != nil || replay.ID != original.ID || replay.OperationID != original.OperationID {
+		t.Fatalf("capacity recovery changed the old receipt: original=%+v replay=%+v err=%v", original, replay, err)
+	}
+}
+
+func TestPgCommitPollDefersWhenAccountSuspends(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	store, pool, source, inv := commitManagedFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `UPDATE commit_sources SET sealed_connection='credential'::bytea WHERE id=$1::uuid`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := store.ClaimCommitRelaySources(ctx, 1, state.CommitRelaySourceLease)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim source: %v %v", leases, err)
+	}
+	relayCtx := state.WithCommitRelayAdmission(ctx, leases[0], func() bool { return true })
+	if err := store.UpdateAccountStatus(ctx, source.AccountID, state.AccountSuspended); err != nil {
+		t.Fatal(err)
+	}
+	event := uuid.NewString()
+	if _, err := store.AcceptCommitOperation(relayCtx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv); !errors.Is(err, state.ErrCommitRelayInactive) {
+		t.Fatalf("suspension during a poll must defer the event: %v", err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("direct API admission for a suspended account: %v", err)
+	}
+	if err := store.UpdateAccountStatus(ctx, source.AccountID, state.AccountActive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcceptCommitOperation(relayCtx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv); err != nil {
+		t.Fatalf("same event could not be accepted after account reactivation: %v", err)
 	}
 }
 

@@ -436,6 +436,17 @@ func TestPublicRoutingSnapshotCachePartitionsCohortsWithStableProof(t *testing.T
 	if len(seen) != 2 || proof == "" || backend.admits != 0 {
 		t.Fatalf("cache partitions=%v proof=%s admits=%d", seen, proof, backend.admits)
 	}
+
+	// The same gateway serves the newly full release, then the earlier
+	// release again once rollback traffic reaches it. Both entries are hot.
+	for _, selected := range []string{second, first} {
+		weights = []DeploymentWeightsRow{{ID: selected, TrafficPercent: 100}}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+backend.host+"/catalog", nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != selected || backend.admits != 0 {
+			t.Fatalf("cutover cached response = %d/%s, want %s without wake", rec.Code, rec.Body, selected)
+		}
+	}
 }
 
 func TestPublicRoutingSnapshotBrowserWakePageKeepsDetachedCohort(t *testing.T) {

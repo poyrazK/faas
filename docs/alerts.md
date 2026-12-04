@@ -112,7 +112,7 @@ Each webhook delivery is a JSON body with `event` (`alert.fired`), the rule, met
 
 A rule's cool-down (15 minutes by default) limits repeat notices for one incident: while the metric stays in breach, the rule fires again only after the cool-down. Once the rule recovers and its resolve goes out, the next breach is a new incident and fires at once, even inside the old cool-down, so every resolve follows a fire you received.
 
-Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. It is off by default because receivers written before it count every delivery as a fire; turn it on once yours checks `event`. Notification channels always receive resolves. A firing rule that stops being evaluated (you disable it, the plan or account no longer covers it, or its app is deleted) gets an `alert.resolved` with `reason` (`disabled`, `not_released` or `app_deleted`) and a null `observed`; a deleted rule sends none, since its webhook secret goes with it.
+Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. Webhook recovery is opt-in. Turn it on once your receiver checks `event`. Notification channels receive resolves without this setting. When a firing rule stops being evaluated because you disable it, its plan or account loses access, or you delete its app, the webhook recovery includes a `reason` of `disabled`, `not_released`, or `app_deleted` and a null `observed`. An already queued anomaly recovery can still reach its webhook after rule deletion, including when the original fire is acknowledged during deletion.
 
 For dashboards and SLOs, use the app metrics endpoint and correlate alert event ids with deployment ids. Never put credentials in an alert URL.
 
@@ -178,10 +178,13 @@ retried for a few seconds. After that a fire is retried while the rule is
 still firing (30 seconds, doubling, at most five minutes apart) until its
 cool-down ends, when the next fire takes over, and a resolve is retried with backoff (a
 minute, doubling, at most an hour apart) for up to a day, so a PagerDuty
-incident is not left open by a short outage; a new fire of the rule replaces
-the pending resolve. Every failed channel notice is recorded in the audit log
-as `notification_channel.delivery_failed`, and a resolve given up after a
-day as `notification_channel.resolve_abandoned`.
+incident is not left open by a short outage. For an anomaly rule, PagerDuty
+must accept the new fire before it replaces a pending resolve. If delivery is
+interrupted before Gregale records the outcome, a later recovery can still
+close any PagerDuty incident the trigger opened. Other channels replace
+pending resolves when the rule fires again. The audit log records each
+failed channel notice as `notification_channel.delivery_failed` and each
+resolve abandoned after a day as `notification_channel.resolve_abandoned`.
 
 A resolve goes out whenever an incident ends, not only when the metric
 recovers on the next read: a recovery after a read Gregale could not make
@@ -270,6 +273,9 @@ as `unknown` if fewer than five historical windows qualify.
   50 ms latency, 5% cold starts, or 50 current requests, depending on the metric.
 - A traffic drop requires a historical median of at least 50 requests. A
   current window with confirmed zero requests can fire the rule.
+- A spike above the impact floor with a zero baseline, or a traffic drop with
+  a baseline below 50 requests, is indeterminate. These checks leave open
+  incidents open and reset any recovery confirmation in progress.
 
 The rule's **Latest evaluation** explains why a check was skipped or stayed
 within the rule's limits. Skipped checks show how many requests or historical
@@ -287,7 +293,10 @@ over the past seven days using the selected window length
 and the same baseline and telemetry checks as the live evaluator. The preview
 shows evaluated and skipped windows and the observed value and trigger for
 each threshold breach. Several breaches can belong to one incident. The
-preview is read-only.
+preview is read-only. Two-hour replay uses checks from before the selected
+window to carry in an active incident and its cooldown. Notification counts
+cover the selected window. The carry-in is an estimate when the incident
+began before the lookback or older telemetry is missing.
 
 Choose **Observe only** on an app-scoped baseline rule to run it on live
 traffic with delivery and automated actions off. The rule page keeps the
@@ -303,10 +312,11 @@ Notifications or actions already in flight can finish after a mode change.
 Switching into **Observe only** also queues a stand-down for any open
 live incident's notification channels.
 
-**Evaluation coverage** shows how many live checks completed in the last
-24 hours, why checks were skipped, and when Gregale last checked the rule.
-The notification confirmation shows the same coverage for the saved
-condition and environment. Changing either starts a fresh summary.
+**Evaluation coverage** reports expected, attempted, completed, and missed
+live checks over the last 24 hours of the current observation session. Missed
+checks include scheduler gaps. Recorded skips include the reason and still
+count as attempts. Pausing stops the expected count from growing. Resuming or
+changing the condition or environment starts a new session.
 
 App-scoped baseline rules recover after one healthy check by default. Set
 **Healthy checks to recover** to **Two consecutive healthy checks** to keep
@@ -318,8 +328,13 @@ scheduler restart preserves the count.
 For an environment-scoped rule, **Notify** keeps the saved environment and
 sends to the configured channels and webhook. Switch to **Observe only** to
 change the environment of a notifying rule. Channel messages identify the
-environment. Scoped webhook fire and resolve events include
-`environment_scope`.
+environment. If an older scoped rule was paused because its original environment could not
+be verified, switch to **Observe only** and explicitly select the environment
+again before switching back to **Notify**. Scoped webhook fire and resolve
+events include
+`environment_scope`. Deleting a named environment removes its scoped anomaly
+rules. A replacement with the same name builds a baseline from its own
+traffic history.
 
 The webhook payload adds `baseline` (the usual value), `baseline_days`, and
 `ratio` (observed divided by baseline) to the usual fields. The app's delivery
@@ -442,7 +457,7 @@ gregale alert create --app shop --name "Out of memory" \
 
 The rule needs an app and accepts every alert window and action.
 
-## Boot and job failures
+## Boot, job and cron failures
 
 `boot_failures` counts the times the app's instances failed to start within
 the window. An app that crashes on start (a missing secret, a bad config, a
@@ -453,7 +468,44 @@ app.
 
 `job_failures` counts the [job](jobs.md) runs in your account that finished
 `failed` or `dead_letter` within the window. Jobs belong to the account, not
-an app, so the rule counts every job whichever app you create it on.
+an app, so the rule counts every job whichever app you create it on. Add
+`--job <name>` (`job_name` in the API) to count only one job's runs, so a
+noisy job does not hide the others.
+
+Failed [cron](crons.md) runs are counted by `failed_invocations` with
+`--failure-source cron`. Add `--cron <id>` (`cron_id`) to count only one
+cron of the app; `gregale cron list` shows the ids.
+
+```bash
+gregale alert create --app shop --name "Nightly export failed" \
+  --metric job_failures --job nightly-export \
+  --comparison gt --threshold 0 --window-spec 24h --channel OPS_SLACK_ID
+
+gregale alert create --app shop --name "Billing cron failing" \
+  --metric failed_invocations --failure-source cron --cron 3f2c9d1e-0b7a-4c55-9f1e-2d6a8b4c7e10 \
+  --comparison gte --threshold 2 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+`gregale alert update <id> --job other-job` changes the filter and
+`--job=` (or `--cron=`) removes it. The cron must fire in the rule's
+environment: a stage's cron needs a rule created with `--env`.
+
+A changed schedule or path in `gregale.yaml` replaces the cron with a new id.
+When the job or cron a rule names no longer exists, the rule shows
+`degraded` in `gregale alert list` instead of counting zero; point it at the
+new one with `--cron <id>` or `--job <name>`.
+
+When one of these rules fires, the notification lists the newest failures
+it counted, up to 5:
+
+- `boot_failures`: when each boot failed, the deployment and the node.
+- `job_failures`: the job, the run id, how many tasks failed and the first
+  failed task's error.
+- `failed_invocations`: the source and path, the cron, the number of
+  attempts and the last error.
+
+Errors are cut to one line of 200 bytes. They reach every channel the
+rule delivers to, so keep secrets out of your error messages.
 
 `job_failures` supports the webhook action only. `boot_failures` also takes
 `--action rollback` together with `--post-deploy-rollback-window`: it rolls
@@ -481,9 +533,58 @@ gregale alert create --app shop --name "Boot failures" \
   --channel OPS_SLACK_ID
 ```
 
+## Missed cron runs
+
+`cron_missed_runs` counts a [cron](crons.md)'s scheduled times since its last
+successful run. It fires however the cron stopped working: its runs fail,
+Gregale paused it after its runs kept failing, the app has no live
+deployment, a budget hold stops it, or its runs never start. A failing cron
+also shows up in `failed_invocations`; a cron that stopped running does not.
+
+A scheduled time counts as missed 15 minutes after it passed (plus the
+command timeout for a command cron) if no run has succeeded since. Changing
+the schedule, enabling the cron, or the end of a pause starts the count
+again.
+
+Without `--cron`, the rule watches every enabled production cron of the app
+and reports the cron that missed the most. Crons you disabled yourself are
+not watched. Add `--cron <id>` to watch one cron. The window does not apply;
+the comparison is `gt` or `gte` and the threshold is a whole number of
+scheduled times. Stage crons are not watched yet, so the rule cannot be
+created with `--env`.
+
+```bash
+gregale alert preset enable cron_missed --app shop --channel OPS_SLACK_ID
+
+# Or for one cron, after two missed hourly runs:
+gregale alert create --app shop --name "Billing cron stopped" \
+  --metric cron_missed_runs --cron 3f2c9d1e-0b7a-4c55-9f1e-2d6a8b4c7e10 \
+  --comparison gte --threshold 2 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+The notification names the late crons, up to 5: what each runs, how many
+scheduled times it missed, its last success, and why Gregale paused it, if
+it did. The rule supports the webhook action only.
+
 The `boot_failing` preset fires at 3 failed boots in 15 minutes; the
 `job_failures` preset fires on any failed run within 60 minutes. Both wait 60
 minutes before firing again.
+
+## Managed cache alerts
+
+`cache_memory_used_pct`, `cache_evicted_keys` and `cache_resets` watch a
+[Redis-compatible cache](redis.md#usage-and-alerts). Set them on the cache's
+name as the app:
+
+```bash
+gregale alert preset enable cache_memory_high --app sessions --channel OPS_SLACK_ID
+```
+
+They read the usage samples taken while an app is connected to the cache, so
+a cache with no connected app does not fire. They accept the webhook action
+only and windows `5m`, `15m`, `1h`, `6h` and `24h`. The `cache_memory_high`
+preset fires when memory use reaches 90% of the limit within 15 minutes; the
+`cache_reset` preset fires when the cache came back empty within an hour.
 
 ## AI budget alerts
 

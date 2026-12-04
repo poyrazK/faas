@@ -188,6 +188,10 @@ func TestAuthConfigShowsTheRunningSettings(t *testing.T) {
 	if !strings.Contains(warnings.String(), "CAPTCHA is off") || strings.Contains(warnings.String(), "leaked-password check is off") {
 		t.Errorf("warnings = %q", warnings.String())
 	}
+	// Sign-ups must confirm their address and nothing can send it.
+	if !strings.Contains(warnings.String(), "no email provider") {
+		t.Errorf("warnings lack the missing email provider: %q", warnings.String())
+	}
 	for _, line := range []string{"sign-in methods: email, google", "at least 12 characters; must include lower; leaked-password check on", "email delivery:  not configured", "signing key:     0A1B2C3D (1 more verifying)"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("output lacks %q:\n%s", line, out)
@@ -396,7 +400,13 @@ func TestAuthConfigSignInProtection(t *testing.T) {
 	if code := main.CmdAuth([]string{"config", "shop-auth", "--new-device-alerts", "off", "--messages-per-recipient", "3", "--messages-per-network", "off"}); code != 0 || sealed["AUTH_NEW_DEVICE_ALERTS"] != "0" || sealed["AUTH_MESSAGES_PER_RECIPIENT"] != "3" || !slices.Contains(*removed, "AUTH_MESSAGES_PER_NETWORK") {
 		t.Fatalf("code %d, sealed %v, removed %v", code, sealed, *removed)
 	}
-	for _, args := range [][]string{{"--messages-per-recipient", "0"}, {"--messages-per-network", "lots"}, {"--messages-per-recipient", "51"}, {"--new-device-alerts", "maybe"}} {
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--security-log-days", "90"}); code != 0 || sealed["AUTH_SECURITY_LOG_DAYS"] != "90" {
+		t.Fatalf("log days: code %d, sealed %v", code, sealed)
+	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--security-log-days", "default"}); code != 0 || !slices.Contains(*removed, "AUTH_SECURITY_LOG_DAYS") {
+		t.Fatalf("log days default: code %d, removed %v", code, *removed)
+	}
+	for _, args := range [][]string{{"--messages-per-recipient", "0"}, {"--messages-per-network", "lots"}, {"--messages-per-recipient", "51"}, {"--new-device-alerts", "maybe"}, {"--security-log-days", "0"}, {"--security-log-days", "366"}, {"--security-log-days", "forever"}} {
 		if code := main.CmdAuth(append([]string{"config", "shop-auth"}, args...)); code == 0 {
 			t.Errorf("accepted %v", args)
 		}

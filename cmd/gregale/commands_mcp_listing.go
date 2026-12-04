@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,7 +35,10 @@ func cmdMCPListing(args []string) int {
 	summary := fs.String("summary", "", "one or two sentences on what the server does (publish)")
 	registry := fs.String("registry-name", "", "MCP registry name, such as io.github.<user>/<server> (publish)")
 	showUsage := fs.Bool("show-usage", false, "show the open customer count on the page (publish)")
+	scanReview := fs.String("scan-review", "", "why high-severity tool safety scan findings are safe for customers' models; publishes despite them (publish, audited)")
 	probeSecret := fs.String("probe-secret", "", "app secret holding a bearer token the deploy gate sends to list a candidate's tools, for a server that checks credentials itself (publish)")
+	checksFile := fs.String("checks", "", "behavior checks file (gregale-mcp.tests.json format) every production deploy must pass; run against the live server first (publish)")
+	dropChecks := fs.Bool("drop-checks", false, "remove the listing's behavior checks (publish)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 1
 	}
@@ -51,7 +55,18 @@ func cmdMCPListing(args []string) int {
 	case "publish":
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-		req := api.PutMCPListingRequest{Title: *title, Summary: *summary, RegistryName: *registry, ShowUsage: *showUsage, ProbeSecret: *probeSecret}
+		req := api.PutMCPListingRequest{Title: *title, Summary: *summary, RegistryName: *registry, ShowUsage: *showUsage, ProbeSecret: *probeSecret,
+			ScanReviewReason: *scanReview, DropBehaviorChecks: *dropChecks}
+		if *checksFile != "" && *dropChecks {
+			return printErr("MCP listing", errors.New("--checks and --drop-checks are exclusive"))
+		}
+		if *checksFile != "" {
+			raw, err := os.ReadFile(*checksFile)
+			if err != nil {
+				return printErr("Behavior checks", err)
+			}
+			req.BehaviorChecks = raw
+		}
 		// Republishing refreshes the tools and keeps what the flags leave out.
 		current, err := c.GetMCPListing(ctx, *slug)
 		switch {
@@ -134,15 +149,70 @@ func mcpListingPublish(ctx context.Context, c *Client, slug, path, tokenEnv stri
 	if req.Contract, err = mcpListingContract(catalog); err != nil {
 		return printErr("MCP tool contract", err)
 	}
+	checksSHA := ""
+	if len(req.BehaviorChecks) > 0 {
+		if req.BehaviorChecks, checksSHA, err = mcpListingRunChecks(ctx, client, catalog, req.BehaviorChecks); err != nil {
+			return printErr("Behavior checks", err)
+		}
+	}
 	listing, err := c.PutMCPListing(ctx, slug, req)
 	if err != nil {
 		return printErr("Could not publish the listing", err)
+	}
+	if checksSHA != "" && listing.BehaviorChecksSHA256 != checksSHA {
+		return printErr("Behavior checks", errors.New("the listing was published but the API did not store the behavior checks; it may not support them yet"))
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(listing))
 	}
 	renderMCPListing(osStdout, listing)
 	return 0
+}
+
+// mcpListingRunChecks validates behavior checks (ADR-20261129075023) against
+// the live server's catalog and runs them there with the publisher's
+// credentials, read-only tools only, so checks the server already fails are
+// never published. It returns their canonical form and SHA-256.
+func mcpListingRunChecks(ctx context.Context, client *mcphosting.Client, catalog mcphosting.Catalog, raw []byte) (json.RawMessage, string, error) {
+	suite, canonical, sum, err := mcphosting.LoadBehaviorChecks(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	contract, err := mcphosting.NewCatalogContract(mcphosting.ProtocolVersion, catalog)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := mcphosting.CheckBehaviorAgainstContract(suite, contract); err != nil {
+		return nil, "", err
+	}
+	runCtx, cancel := context.WithTimeout(ctx, api.MCPBehaviorChecksBudget)
+	defer cancel()
+	report, err := mcphosting.RunBehaviorChecks(runCtx, client, catalog, suite)
+	if err != nil {
+		return nil, "", err
+	}
+	if report.Failed > 0 {
+		for _, r := range report.Results {
+			if r.Status != mcphosting.BehaviorPassed {
+				_, _ = fmt.Fprintf(osStderr, "  failed %s\n", behaviorResultLine(r.Name, r.Code, r.Path))
+			}
+		}
+		return nil, "", fmt.Errorf("%d of %d checks fail against the live server; fix the expected results or the server before publishing them", report.Failed, len(report.Results))
+	}
+	if !jsonOutput {
+		PrintProgress(osStdout, "%d behavior checks pass against the live server", report.Passed)
+		PrintWarn(osStderr, "Production deploys run these checks with the listing's probe secret as the bearer token (or none), not your credential: a tool whose answer depends on the caller must give the same result for that token")
+	}
+	return canonical, sum, nil
+}
+
+// behaviorResultLine names a failed behavior check.
+func behaviorResultLine(name, code, path string) string {
+	line := fmt.Sprintf("%s: %s", name, code)
+	if path != "" {
+		line += " at " + path
+	}
+	return line
 }
 
 // mcpListingKeep fills the fields whose flags were not given from the
@@ -201,5 +271,30 @@ func renderMCPListing(w io.Writer, l api.MCPListingResponse) {
 	}
 	if l.ProbeSecret != "" {
 		_, _ = fmt.Fprintf(w, "Probe:     bearer token from app secret %s\n", l.ProbeSecret)
+	}
+	if l.ToolScan != nil {
+		_, _ = fmt.Fprintf(w, "Scan:      %s\n", toolScanLine(l.ToolScan))
+		for _, f := range l.ToolScan.Findings {
+			_, _ = fmt.Fprintf(w, "  %-6s %s\n", f.Severity, toolScanFindingLine(f))
+		}
+	}
+	if len(l.BehaviorChecks) > 0 {
+		var suite mcphosting.SmokeSuite
+		_ = json.Unmarshal(l.BehaviorChecks, &suite)
+		_, _ = fmt.Fprintf(w, "Checks:    %d (%s); every production deploy must pass them or needs gregale mcp server deploy --accept-behavior-change\n",
+			len(suite.Cases), shortSHA(l.BehaviorChecksSHA256))
+		for _, c := range suite.Cases {
+			parts := []string{}
+			for _, p := range []string{c.Target, c.Match} {
+				if p != "" {
+					parts = append(parts, p)
+				}
+			}
+			line := fmt.Sprintf("  %-8s %s", c.Kind, c.Name)
+			if len(parts) > 0 {
+				line += " (" + strings.Join(parts, ", ") + ")"
+			}
+			_, _ = fmt.Fprintln(w, line)
+		}
 	}
 }

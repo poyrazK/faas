@@ -35,6 +35,36 @@ func TestPgBackupPushedSamplerReadsVerifiedState(t *testing.T) {
 	assertNear(t, testutil.ToFloat64(ops.PgWalArchiveBytes()), 16777216, 0)
 	assertNear(t, testutil.ToFloat64(ops.PgWalArchiveOldestAge()), 2*time.Hour.Seconds(), 2)
 	assertNear(t, testutil.ToFloat64(ops.PgWalArchiveNewestAge()), 30, 2)
+	assertNear(t, testutil.ToFloat64(ops.PgBackupOffHostEncrypted()), -1, 0)
+}
+
+func TestPgBackupPushedSamplerEncryptionMarker(t *testing.T) {
+	for marker, want := range map[string]float64{
+		"encrypted\n": 1,
+		"plaintext\n": 0,
+		"garbage":     -1,
+	} {
+		root := t.TempDir()
+		swapBackupStateRoot(t, root)
+		writeState(t, root, "basebackup-push-encryption", marker)
+		ops := wire.NewOpsMetrics("apid_pg_backup_encryption_test")
+		apidserver.NewPgBackupPushedSampler(ops, slog.New(slog.NewTextHandler(io.Discard, nil))).Tick()
+		if got := testutil.ToFloat64(ops.PgBackupOffHostEncrypted()); got != want {
+			t.Fatalf("marker %q: encrypted gauge = %v, want %v", marker, got, want)
+		}
+	}
+}
+
+func TestPgBackupPushedSamplerMissingEncryptionMarkerIsUnknown(t *testing.T) {
+	swapBackupStateRoot(t, t.TempDir())
+	ops := wire.NewOpsMetrics("apid_pg_backup_unknown_test")
+	if got := testutil.ToFloat64(ops.PgBackupOffHostEncrypted()); got != -1 {
+		t.Fatalf("encrypted gauge before the first tick = %v, want -1", got)
+	}
+	apidserver.NewPgBackupPushedSampler(ops, slog.New(slog.NewTextHandler(io.Discard, nil))).Tick()
+	if got := testutil.ToFloat64(ops.PgBackupOffHostEncrypted()); got != -1 {
+		t.Fatalf("encrypted gauge without a marker = %v, want -1", got)
+	}
 }
 
 func TestPgBackupPushedSamplerMissingStateEmitsZero(t *testing.T) {

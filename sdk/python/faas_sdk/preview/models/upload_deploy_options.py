@@ -55,6 +55,10 @@ class UploadDeployOptions:
     image_name: str | Unset = UNSET
     """Informational name of the uploaded image, such as its local tag. Only valid with source_format
     oci_image_archive."""
+    reuse_image_base: bool | Unset = UNSET
+    """The upload leaves out layers the app's image base holds (GET /v1/apps/{slug}/image-base); commit rebuilds
+    the full archive from them, or answers 409 image_base_changed when the base no longer has one. Only valid with
+    source_format oci_image_archive."""
     scope: str | Unset = UNSET
     """Named environment scope applied when the upload is committed; omitted uses default."""
     source_url: str | Unset = UNSET
@@ -108,6 +112,8 @@ class UploadDeployOptions:
             source_format = self.source_format
 
         image_name = self.image_name
+
+        reuse_image_base = self.reuse_image_base
 
         scope = self.scope
 
@@ -187,6 +193,8 @@ class UploadDeployOptions:
             field_dict["source_format"] = source_format
         if image_name is not UNSET:
             field_dict["image_name"] = image_name
+        if reuse_image_base is not UNSET:
+            field_dict["reuse_image_base"] = reuse_image_base
         if scope is not UNSET:
             field_dict["scope"] = scope
         if source_url is not UNSET:
@@ -254,6 +262,8 @@ class UploadDeployOptions:
             source_format = check_upload_deploy_options_source_format(_source_format)
 
         image_name = d.pop("image_name", UNSET)
+
+        reuse_image_base = d.pop("reuse_image_base", UNSET)
 
         scope = d.pop("scope", UNSET)
 
@@ -337,6 +347,7 @@ class UploadDeployOptions:
             source_root=source_root,
             source_format=source_format,
             image_name=image_name,
+            reuse_image_base=reuse_image_base,
             scope=scope,
             source_url=source_url,
             commit_sha=commit_sha,

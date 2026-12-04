@@ -42,3 +42,38 @@ tests:
       - eval_time: 25m
         alertname: PgBaseBackupFailed
         exp_alerts: []
+  # The push recorded a plaintext upload: fires after an hour.
+  - interval: 1m
+    input_series:
+      - series: 'apid_pg_backup_offhost_encrypted{instance="127.0.0.1:9101",job="apid"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PgBackupOffHostPlaintext
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: PgBackupOffHostPlaintext
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              family: pg_backup
+              instance: 127.0.0.1:9101
+              job: apid
+            exp_annotations:
+              summary: "Off-host Postgres backups leave the host unencrypted"
+              description: |
+                The `offhostbox` rclone remote is not a crypt remote, so basebackups
+                and WAL are stored in plaintext in the object store. Follow
+                "Encrypting the off-host copy" in the runbook.
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/PostgresBackup.md"
+  # Encrypted (1) and unknown (-1: disabled, refused, no push yet) never fire.
+  - interval: 1m
+    input_series:
+      - series: 'apid_pg_backup_offhost_encrypted{instance="127.0.0.1:9101",job="apid"}'
+        values: '1x90'
+      - series: 'apid_pg_backup_offhost_encrypted{instance="127.0.0.2:9101",job="apid"}'
+        values: '-1x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PgBackupOffHostPlaintext
+        exp_alerts: []

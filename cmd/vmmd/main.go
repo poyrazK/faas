@@ -724,8 +724,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// empty and let the rest of startup proceed — every snapshot will
 	// be marked stale and every wake will cold-boot, which is the
 	// correct cold-boot-always-works behaviour (ADR-005).
+	//
+	// With kernel_digest set (ADR-20261112030000 amendment 1) the key is
+	// content-addressed, kernel/<fc_version>-<digest>, so a release that
+	// changes the kernel's bytes publishes a new object instead of
+	// colliding with the old one. Snapshots captured on another kernel are
+	// refused by the backing check (ADR-510) and cold-boot.
 	if cfg.KernelKey == "" && fcVersion != "" {
 		cfg.KernelKey = storagekey.Kernel(fcVersion)
+		if cfg.KernelDigest != "" {
+			cfg.KernelKey = storagekey.KernelForDigest(fcVersion, cfg.KernelDigest)
+		}
 	}
 
 	// ADR-20261024225612: every guest boots with cfg.CPUTemplate, which
@@ -1098,6 +1107,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithRestorePrefetch(!cfg.DisableRestorePrefetch).
 		WithFreePageReporting(freePageReporting).
 		WithRestoreClockRealtime(restoreClockRealtime).
+		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithCPUTemplate(cfg.CPUTemplate).
 		WithPmemBase(pmemBaseDir).
 		WithRestoreReseedThread(cfg.RestoreReseedThread).
@@ -1234,26 +1244,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if store != nil {
 		mgr.WithStaticEgressPolicySource(func(policyCtx context.Context, accountID, appID string) (*netip.Addr, error) {
-			app, err := store.AppByID(policyCtx, appID)
-			if errors.Is(err, state.ErrNotFound) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			if app.AccountID != accountID {
-				return nil, errors.New("static egress app account mismatch")
-			}
-			if app.StaticEgressIP != nil {
-				provisioned, err := store.ProvisionedStaticEgressIPExists(policyCtx, accountID, *app.StaticEgressIP)
-				if err != nil {
-					return nil, err
-				}
-				if !provisioned {
-					return app.StaticEgressIP, fcvm.ErrStaticEgressUnprovisioned
-				}
-			}
-			return app.StaticEgressIP, nil
+			return staticEgressIntent(policyCtx, store, accountID, appID)
 		})
 
 		if rehearsalContainmentEnabled(os.Getenv) {
@@ -2251,6 +2242,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	})
 	if store != nil && pool != nil {
 		startBorrowedBuilderWatcher(ctx, store, pool, borrowedBuilders, log)
+		startSandboxDiskFloorWatcher(ctx, store, pool, jailer, log)
 	}
 	// ADR-20261022184531: Ping tells schedd whether this vmmd can adopt each
 	// configured base generation, so a node that cannot is marked degraded.
@@ -2418,7 +2410,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-371: persist each instance's new egress destinations so an
 	// abuse report about this node's address can be traced to a tenant.
 	if flowStore, ok := store.(state.EgressFlowLogStore); ok && store != nil {
-		go runEgressFlowLog(ctx, mgr, flowStore, cfg.ComputeNode.NodeName, nil, ops, interval, log)
+		go runEgressFlowLog(ctx, mgr, flowStore, cfg.ComputeNode.NodeName, nil, nil, ops, interval, log)
 	}
 
 	// CPU sample loop (issue #279 / PR-B): drives the cpustats
@@ -2576,7 +2568,21 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	//
 	// `st` is the same state.Store the rest of the daemon
 	// consumes (the apid uses it for the gate read).
-	go watchStaticEgressIPBundleReload(ctx, mgr, store, cfg.StaticEgressIPBundlePath, log, staticHupCh, nodeID)
+	// ADR-20261128090000: the bundle and this node's operator inventory rows
+	// feed one grant set, so each replaces only its own part of the aliases.
+	staticGrants := newStaticEgressGrantSet(mgr)
+	go watchStaticEgressIPBundleReload(ctx, staticGrants, store, cfg.StaticEgressIPBundlePath, log, staticHupCh, nodeID)
+	if inventory, ok := store.(staticEgressInventorySource); ok && store != nil {
+		var inventoryWake <-chan struct{}
+		if pool != nil {
+			if notes, listenErr := db.SubscribeWithResync(ctx, pool, []string{db.NotifyStaticEgressAddresses}, log); listenErr != nil {
+				log.Warn("vmmd: static egress inventory LISTEN failed; polling only", "err", listenErr)
+			} else {
+				inventoryWake = coalesceWakes(notes)
+			}
+		}
+		go watchStaticEgressInventory(ctx, staticGrants, inventory, nodeID, inventoryWake, log)
+	}
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -2586,7 +2592,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				return
 			case <-ticker.C:
 				if cfg.StaticEgressIPBundlePath == "" {
-					mgr.SetStaticEgressIPAliases(nil) //nolint:contextcheck // The context-free bundle API bounds its kernel repair.
+					staticGrants.SetStaticEgressIPAliases(nil) //nolint:contextcheck // The context-free bundle API bounds its kernel repair.
 				}
 				repairCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 				if err := mgr.ReconcilePrivateNetworkServices(repairCtx); err != nil {
@@ -2610,7 +2616,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 						slog.Warn("vmmd: reconcile static egress intent", "err", err)
 					}
 					if cfg.StaticEgressIPBundlePath == "" {
-						mgr.SetStaticEgressIPAliases(nil) //nolint:contextcheck // Context-free bundle API bounds each kernel repair.
+						staticGrants.SetStaticEgressIPAliases(nil) //nolint:contextcheck // Context-free bundle API bounds each kernel repair.
 						_ = writeProvisionedStaticEgressIPs(repairCtx, store, nil, log, nodeID)
 					}
 					cancel()

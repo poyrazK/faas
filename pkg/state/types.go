@@ -1413,7 +1413,16 @@ type APIKey struct {
 	// cutover) bump to AuthenticateKey's signature will thread this
 	// into admission decisions; PR 6 only adds the field so the
 	// Store/handler/auth triple don't need a coordinated rename.
-	OrgID         string
+	OrgID string
+	// OrgRole is set on a shared organization's key: the key belongs to the
+	// organization and acts with this role, whether or not the member who
+	// minted it still belongs (ADR-20261129100000). The auth read loads it;
+	// other key reads leave it empty. Personal and legacy keys have none.
+	OrgRole OrgRole
+	// OrgRoleChosen: the minter picked OrgRole when minting. A chosen role
+	// only narrows with the minter; otherwise the key follows the minter's
+	// role while they are a member.
+	OrgRoleChosen bool
 	Hash          []byte
 	Label         string
 	Scopes        []string
@@ -1842,6 +1851,17 @@ type App struct {
 	// job), counts against SandboxTemplatesMax instead of DeployedApps and
 	// stays out of ListApps and ListAppsByOrg. Set only at create.
 	SandboxTemplate bool
+	// ManagedCache marks a managed Redis cache's app (ADR-20261116192126
+	// amendment 4): it counts against api.RedisCachesMax instead of
+	// DeployedApps. The cache create path sets it so admission picks that
+	// pool, and PlanSubjectApps sets it from the cache rows; other reads
+	// leave it false, because PgStore counts caches by their
+	// managed_valkey_caches row.
+	ManagedCache bool
+	// RouteOfAppID names the source app when this app is a route split's
+	// route app: it serves only through that app's route rule
+	// (ADR-20261121170000 amendment 6). "" for every other app.
+	RouteOfAppID string
 	// PublicAuthBasicSealed (issue #477 / ADR-079) is the
 	// secretbox-sealed APP_BASIC_AUTH blob carrying the
 	// {username, password} pair the basic-auth path verifies
@@ -4030,6 +4050,16 @@ const (
 	// not an app, so a rule on any app counts every job, like
 	// account_spend_eur.
 	AlertMetricJobFailures AlertMetric = "job_failures"
+	// AlertMetricCronMissedRuns counts a production cron's scheduled times
+	// since its last successful run (ADR-045 amendment 2): a cron that
+	// stopped running or stopped succeeding. An app rule without a cron
+	// filter reports its latest enabled cron.
+	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// Managed cache usage alerts, read from managed_valkey_cache_samples
+	// (ADR-20261116192126 amendment 2).
+	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
+	AlertMetricCacheEvictedKeys   AlertMetric = "cache_evicted_keys"
+	AlertMetricCacheResets        AlertMetric = "cache_resets"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.
@@ -4211,7 +4241,7 @@ func IsValidAlertAction(v string) bool {
 // ignore a FailureSource change, which is a footgun — the field
 // exists nowhere on this struct on purpose.
 type UpdateAlertRuleParams struct {
-	PromotionChannelIDs             *[]string // bound atomically when switching an observation to notifications
+	ChannelIDs                      *[]string // nil leaves the bindings unchanged
 	MCPMinCalls, MCPForMinutes      *int
 	PostDeployRollbackWindowSeconds *int
 	Name                            *string
@@ -4233,6 +4263,9 @@ type UpdateAlertRuleParams struct {
 	CooldownMinutes            *int
 	RecoveryConfirmationChecks *int
 	NotifyResolved             *bool
+	// JobName and CronID change a failure rule's filter (ADR-045 amendment
+	// 1); nil leaves it, "" clears it.
+	JobName, CronID *string
 }
 
 // AlertRule is one customer-configurable rule (issue #396, ADR-045).
@@ -4266,6 +4299,8 @@ type AlertRule struct {
 	Enabled            bool
 	ObserveOnly        bool
 	EnvironmentScope   string
+	// EnvironmentScopeID identifies the named environment selected for anomaly evaluation.
+	EnvironmentScopeID string
 	Metric             AlertMetric
 	Comparison         AlertComparison
 	Threshold          float64
@@ -4274,8 +4309,13 @@ type AlertRule struct {
 	CustomMetricName   string             // empty unless Metric == custom_metric (ADR-745)
 	// CustomMetricLabels selects one labelled series of the custom metric
 	// instead of its aggregate (ADR-20261108160000 slice C2); nil for none.
-	CustomMetricLabels  map[string]string
-	LogQuery            string      // canonical log search filters; set only for log_search_matches
+	CustomMetricLabels map[string]string
+	LogQuery           string // canonical log search filters; set only for log_search_matches
+	// JobName narrows a job_failures rule to the account's job of that
+	// name; CronID narrows a failed_invocations rule with failure source
+	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
+	// counts every job or cron.
+	JobName, CronID     string
 	SLOID               string      // set only for the ADR-747 SLO metrics
 	SyntheticCheckID    string      // set only for the ADR-748 synthetic check metrics
 	Action              AlertAction // issue #976 / ADR-122 / SAFE-RELEASES-B
@@ -4289,9 +4329,15 @@ type AlertRule struct {
 	State                      AlertState
 	LastFiredAt                time.Time // zero until first fire
 	LastEvaluatedAt            time.Time
+	anomalyCheckedAt           time.Time
+	anomalyEpisodeChannels     *bool
 	AnomalyEvaluation          api.AlertAnomalyEvaluation
 	ObservedIncidents          []api.AlertObservedIncident
 	observationChecks          []alertObservationCheck
+	observationStartedAt       time.Time
+	observationScheduleAt      time.Time
+	observationEndedAt         time.Time
+	observationIntervalSeconds int32
 	CreatedAt                  time.Time
 	UpdatedAt                  time.Time
 }
@@ -4323,7 +4369,9 @@ type AlertDelivery struct {
 	ObservedValue           float64
 	FiredAt                 time.Time
 	DeliveredAt             time.Time // zero until status=delivered
-	IsTest                  bool      // true iff row written by Dispatcher.DispatchTest
+	webhookURL              *string   // nil for deliveries recorded before the destination was journaled
+	webhookRecovered        bool
+	IsTest                  bool // true iff row written by Dispatcher.DispatchTest
 }
 
 // AlertDeliveryRow embeds AlertDelivery with a pinned list return —
@@ -4484,10 +4532,13 @@ const (
 	AppWebhookEventRecoveryExecutionAttention              AppWebhookEvent = "event_recovery.execution_attention"
 	AppWebhookEventRecoveryPollingStatus                   AppWebhookEvent = "stored_workflow.recovery_polling_status"
 	AppWebhookEventEnvironmentGitOpsChanged                AppWebhookEvent = "environment.gitops.changed"
-	AppWebhookEventIssueTrackerSyncAttention               AppWebhookEvent = "issue.tracker_sync.attention"
-	AppWebhookEventIssueTrackerSyncRecovered               AppWebhookEvent = "issue.tracker_sync.recovered"
-	AppWebhookEventIssueFrequencyThresholdReached          AppWebhookEvent = "issue.frequency_threshold_reached"
-	AppWebhookEventIssueCompoundThresholdReached           AppWebhookEvent = "issue.compound_threshold_reached"
+	// AppWebhookEventDataAPIChange is a Data API row change selected by a
+	// webhook's data_change rules (ADR-20261129210000).
+	AppWebhookEventDataAPIChange                  AppWebhookEvent = "data_api.change"
+	AppWebhookEventIssueTrackerSyncAttention      AppWebhookEvent = "issue.tracker_sync.attention"
+	AppWebhookEventIssueTrackerSyncRecovered      AppWebhookEvent = "issue.tracker_sync.recovered"
+	AppWebhookEventIssueFrequencyThresholdReached AppWebhookEvent = "issue.frequency_threshold_reached"
+	AppWebhookEventIssueCompoundThresholdReached  AppWebhookEvent = "issue.compound_threshold_reached"
 )
 
 // AllAppWebhookEvents is the canonical closed vocabulary shared by
@@ -4571,6 +4622,7 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventIssueCompoundThresholdReached,
 	AppWebhookEventWorkflowFinished, AppWebhookEventStoredWorkflowPaused,
 	AppWebhookEventEnvironmentGitOpsChanged,
+	AppWebhookEventDataAPIChange,
 }
 
 // ValidAppWebhookEvent reports whether event is in the closed
@@ -4648,6 +4700,10 @@ type UpdateAppWebhookParams struct {
 	// it. A rotation inside the window replaces the previous secret with
 	// the one it retires. Ignored without WebhookSecretSealed.
 	PreviousSecretUntil *time.Time
+	// DataChange replaces the Data API change rules; ClearDataChange
+	// removes them (ADR-20261129210000).
+	DataChange      *api.AppWebhookDataChange
+	ClearDataChange bool
 }
 
 // AppWebhookPreviousSecretStore reads the secret a rotation replaced while
@@ -4694,6 +4750,9 @@ type AppWebhook struct {
 	CreatedByAccountID string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// DataChange holds the Data API change rules of a webhook that selects
+	// data_api.change (ADR-20261129210000); nil otherwise.
+	DataChange *api.AppWebhookDataChange
 }
 
 // ManagedRealtimeEndpoint is the durable control-plane description of one
@@ -4833,6 +4892,10 @@ type AppWebhookDelivery struct {
 	DeliveredAt      *time.Time // nil until status=succeeded
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// SourceEventID, when set, makes the enqueue idempotent per webhook:
+	// recording the same source event again returns
+	// ErrAppWebhookDeliveryRecorded. Write input only.
+	SourceEventID string `json:"-"`
 
 	// AdmissionMaxPending and AdmissionMaxBacklogBytes are the producer's
 	// caps on the account's undelivered deliveries (ADR-20261101093517):
@@ -4852,6 +4915,10 @@ type AppWebhookOutboxFullError struct {
 	Limit    int64
 	Observed int64
 }
+
+// ErrAppWebhookDeliveryRecorded reports that a delivery for this source
+// event and webhook already exists. It unwraps to ErrConflict.
+var ErrAppWebhookDeliveryRecorded = fmt.Errorf("%w: delivery already recorded for this source event", ErrConflict)
 
 func (e *AppWebhookOutboxFullError) Error() string { return ErrQuotaExceeded.Error() }
 func (e *AppWebhookOutboxFullError) Unwrap() error { return ErrQuotaExceeded }
@@ -8363,7 +8430,16 @@ type ProjectEnvironmentConfig struct {
 	ConfigHash      string
 	Values          json.RawMessage
 	CreatedAt       time.Time
+	// ExpectedVersion, when set on a write, is the version the writer read;
+	// the write fails with ErrProjectEnvironmentConfigChanged if another
+	// version was stored since (ADR-20261128195037 §1.6). Zero means the
+	// environment had no configuration.
+	ExpectedVersion *int64
 }
+
+// ErrProjectEnvironmentConfigChanged rejects a configuration write whose
+// ExpectedVersion is no longer the latest version.
+var ErrProjectEnvironmentConfigChanged = errors.New("state: project environment configuration changed")
 
 // ProjectEnvironmentPromotion is the durable operation envelope for a
 // project-environment promotion. The operation remains available after the
@@ -9115,6 +9191,7 @@ type EdgeRuleBudgetAction struct {
 // constants in pkg/gateway/response_cache.go, not per-rule knobs,
 // so a single misconfigured rule cannot blow the in-memory budget.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
@@ -9315,6 +9392,8 @@ type EdgeRuleWAFAction struct {
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
 	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// GraphQLPaths (ADR-831 amendment 26).
+	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
 
 // EdgeRuleRetryAction is the kind=retry payload (ADR-201 §1).

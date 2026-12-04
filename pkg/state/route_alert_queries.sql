@@ -15,6 +15,18 @@ WHERE app_id = sqlc.arg(app_id)::text::uuid
 ORDER BY opened_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::int;
 
+-- name: RouteMonitorIncidentOpenedBy :one
+-- The newest of an app's monitor incidents open at any time at or after since
+-- that had opened by opened_by: the incident a fired route alert links to,
+-- however many opened after it fired.
+SELECT id::text AS id
+FROM route_monitor_incidents
+WHERE app_id = sqlc.arg(app_id)::text::uuid
+  AND (status = 'open' OR closed_at >= sqlc.arg(since))
+  AND opened_at <= sqlc.arg(opened_by)
+ORDER BY opened_at DESC, id DESC
+LIMIT 1;
+
 -- name: RouteHealthHoldsSince :many
 -- ADR-20261028110044: an app's in-flight canaries the enforce-mode route
 -- health guard holds now, and its canaries the guard aborted at or after

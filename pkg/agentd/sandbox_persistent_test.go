@@ -10,6 +10,7 @@ package agentd_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -278,6 +279,44 @@ func TestSandboxResumeRefusedForItsNodeBacksOff(t *testing.T) {
 	}
 	if found, err := sbx.ClaimOnce(ctx); err != nil || found {
 		t.Fatalf("claimed again at once: %v, %v", found, err)
+	}
+}
+
+// A downgrade to a plan without persistent sessions keeps a paused session
+// and its capture: the store refuses a new resume, and a resume asked for
+// before the downgrade is not claimed (Free runs no sessions), so the session
+// stays paused with its capture until an upgrade resumes it. drive's own
+// return-to-paused guards a plan that runs sessions but no persistent ones.
+func TestSandboxResumeAfterADowngradeKeepsTheSession(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	fake := &fakeSandboxSchedd{}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{})
+	id, capture := pausedSession(t, store, sbx, fake)
+	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET plan = 'free' WHERE id = $1`, account); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := sbx.ClaimOnce(ctx); err != nil || found {
+		t.Fatalf("claim on Free = %v, %v", found, err)
+	}
+	sb := sandboxState(t, store, id)
+	if sb.State != agentstore.SandboxPaused || sb.ClosedAt != nil {
+		t.Fatalf("session after a resume on Free = %+v", sb)
+	}
+	if _, ok := consumedCapture(t, store, capture); ok {
+		t.Fatal("the paused session's capture was released")
+	}
+	if _, err := store.ResumeSandbox(ctx, account, id); !errors.Is(err, agentstore.ErrSandboxPlanNoPersistent) {
+		t.Fatalf("resume on Free = %v, want ErrSandboxPlanNoPersistent", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET plan = 'pro' WHERE id = $1`, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
+		t.Fatalf("resume after the upgrade: %v", err)
 	}
 }
 

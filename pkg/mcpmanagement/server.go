@@ -142,6 +142,8 @@ type management struct {
 	configRollbacks              map[string]configRollbackLookup
 	toolPublications             map[string]*toolPublication
 	taskExecutions               map[string]bool
+	// sandboxTokens caches each sandbox session's data-plane token (sandboxes.go).
+	sandboxTokens map[string]sandboxToken
 }
 
 // NewServer constructs a management server without making API calls.
@@ -274,15 +276,23 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerSecretEntry(s, m)
 	registerLocalProvisioning(s, m)
 	registerUploadDeploys(s, m)
+	registerApplicationAuth(s, m)
 	registerEnvironments(s, m)
 	registerFlagExperiments(s, m)
 	registerFlagChanges(s, m)
 	registerCommandRuns(s, m)
 	registerPostgresQueries(s, m)
+	registerDataAPI(s, m)
 	registerPostgresActivity(s, m)
+	registerPostgresDiagnosis(s, m)
+	registerPostgresIncident(s, m)
+	registerPostgresRestoreDrills(s, m)
+	registerPostgresCapacity(s, m)
+	registerPostgresMigrationStatus(s, m)
 	registerAsyncMonitoring(s, m)
 	registerEdgeRules(s, m)
 	registerVerificationContracts(s, m)
+	registerRouteSplits(s, m)
 	registerPreviewsObjectsTests(s, m)
 	registerEventsConsumers(s, m)
 	registerAuditBudgets(s, m)
@@ -298,6 +308,9 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerOperations(s, m)
 	registerResourceInventory(s, m)
 	registerExecution(s, m)
+	registerSandboxes(s, m)
+	registerSandboxDesktop(s, m)
+	registerSandboxBrowser(s, m)
 	registerToolBuilding(s, m)
 	registerTaskInspection(s, m)
 	registerToolRegistry(s, m)
@@ -347,6 +360,11 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 			ctx = m.withPlanReason(ctx, args)
 		}
 		output, err := handle(ctx, args)
+		// A tool that sees a screen answers with the image after its JSON.
+		var image *mcp.ImageContent
+		if shot, ok := output.(*toolImage); ok && err == nil {
+			output, image = shot.value, shot.image
+		}
 		if pending, ok := output.(*needsInput); ok && err == nil {
 			return &mcp.CallToolResult{InputRequests: pending.requests, RequestState: pending.state}, nil, nil
 		}
@@ -404,7 +422,11 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 		}
 		// SDK output-default application round-trips through float64.
 		// Retain exact integer evidence and matching text/structured JSON.
-		return &mcp.CallToolResult{StructuredContent: data, Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil, nil
+		content := []mcp.Content{&mcp.TextContent{Text: string(data)}}
+		if image != nil {
+			content = append(content, image)
+		}
+		return &mcp.CallToolResult{StructuredContent: data, Content: content}, nil, nil
 	}
 }
 

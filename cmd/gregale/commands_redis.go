@@ -7,9 +7,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -78,18 +80,22 @@ func cmdRedisList(args []string) int {
 }
 
 func cmdRedisCreate(args []string) int {
-	const usage = "usage: gregale redis create NAME [--memory MB] [--eviction-policy POLICY] [--idle-timeout SECONDS]"
-	flags, positional := splitArgsForFlags(args)
+	const usage = "usage: gregale redis create NAME [--memory MB] [--eviction-policy POLICY] [--idle-timeout SECONDS] [--no-wait]"
+	flags, positional := splitArgsForFlags(args, "no-wait")
 	fs := newFlagSet("redis create", flag.ContinueOnError)
 	memory := fs.Int("memory", 0, "data size in MB, a multiple of 32 up to 512 (default 128)")
 	policy := fs.String("eviction-policy", "", "maxmemory policy (default allkeys-lru)")
 	idle := fs.Int("idle-timeout", 0, "seconds without traffic before the cache parks (default 900)")
+	noWait := fs.Bool("no-wait", false, "return before the cache's VM is ready")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
 		PrintUsage(os.Stderr, usage, "redis")
 		return 1
+	}
+	if err := redisExplicitZero(fs, "memory", "idle-timeout"); err != nil {
+		return printErr("Invalid Redis cache settings", err)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -101,10 +107,20 @@ func cmdRedisCreate(args []string) int {
 	if err != nil {
 		return printErr("Could not create Redis cache", err)
 	}
+	if !*noWait {
+		if err := waitRedisCacheReady(client, cache.Name, redisCreateWait); err != nil {
+			return printErr("Redis cache was created but is not ready", err)
+		}
+		// The create response shows the cache starting; print it as it is now.
+		if ready, err := client.GetRedisCache(context.Background(), cache.Name); err == nil {
+			cache = ready
+		}
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(cache))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Created Redis cache %s (%d MB, %s) at %s:%d\n", cache.Name, cache.MemoryMB, cache.EvictionPolicy, cache.Host, cache.Port)
+	printRedisCost(osStdout, cache)
 	_, _ = fmt.Fprintf(osStdout, "Connect an app: gregale redis bind %s --app APP\n", cache.Name)
 	return 0
 }
@@ -128,18 +144,38 @@ func cmdRedisGet(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Name:      %s\nEngine:    %s\nHost:      %s:%d\nMemory:    %d MB\nEviction:  %s\nIdle park: %ds\nStatus:    %s\n",
 		cache.Name, cache.Engine, cache.Host, cache.Port, cache.MemoryMB, cache.EvictionPolicy, cache.IdleTimeoutS, cache.Status)
+	_, _ = fmt.Fprintf(osStdout, "Billed:    %d MB VM while running (about %d GB-h a month if it never parks)\n",
+		api.ManagedValkeyVMRAMMB(cache.MemoryMB), api.ManagedValkeyAlwaysOnGBHours(cache.MemoryMB))
 	if len(cache.BoundApps) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "Bound to:  %s\n", strings.Join(cache.BoundApps, ", "))
 	}
+	printRedisUsage(cache.Usage)
 	return 0
 }
 
+// printRedisUsage prints the cache's latest usage sample, or says why there
+// is none.
+func printRedisUsage(usage *api.RedisCacheUsage) {
+	if usage == nil {
+		_, _ = fmt.Fprintln(osStdout, "Usage:     no sample yet (taken while an app is connected, at most once a minute)")
+		return
+	}
+	hitRate := "n/a"
+	if lookups := usage.KeyspaceHits + usage.KeyspaceMisses; lookups > 0 {
+		hitRate = fmt.Sprintf("%.1f%%", float64(usage.KeyspaceHits)*100/float64(lookups))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Used:      %s of %s (%.1f%%)\nKeys:      %d\nHit rate:  %s\nEvicted:   %d keys since start\nClients:   %d\nSampled:   %s\n",
+		formatIECBytes(usage.UsedMemoryBytes), formatIECBytes(usage.MaxMemoryBytes), usage.UsedMemoryPct,
+		usage.Keys, hitRate, usage.EvictedKeys, usage.ConnectedClients, usage.SampledAt.Local().Format(time.RFC3339))
+}
+
 func cmdRedisBind(args []string) int {
-	const usage = "usage: gregale redis bind NAME [--app APP] [--env KEY]"
-	flags, positional := splitArgsForFlags(args)
+	const usage = "usage: gregale redis bind NAME [--app APP] [--env KEY] [--replace]"
+	flags, positional := splitArgsForFlags(args, "replace")
 	fs := newFlagSet("redis bind", flag.ContinueOnError)
 	app := fs.String("app", "", "app that receives the connection URL")
 	envKey := fs.String("env", "", "environment variable to set (default REDIS_URL)")
+	replace := fs.Bool("replace", false, "overwrite the variable when the app already has it")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
@@ -155,7 +191,7 @@ func cmdRedisBind(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
-	binding, err := client.BindRedisCache(ctx, fs.Arg(0), api.BindRedisCacheRequest{App: *app, EnvKey: *envKey})
+	binding, err := client.BindRedisCache(ctx, fs.Arg(0), api.BindRedisCacheRequest{App: *app, EnvKey: *envKey, Replace: *replace})
 	if err != nil {
 		return printErr("Could not bind Redis cache", redisBindError(ctx, client, fs.Arg(0), *app, err))
 	}
@@ -199,9 +235,10 @@ func cmdRedisUnbind(args []string) int {
 // redisBindError explains a bind to an app that does not exist yet. A cache
 // binds only to an existing app, and an app that reads REDIS_URL at startup
 // fails its first deploy's health check without it (prod trial 2026-11-24),
-// so the error spells out the order that works. Bind does not create the app
-// itself: it cannot know the app's shape, plan or lifecycle, which the first
-// deploy sets.
+// so the error points at gregale.yaml `caches:`, which the first deploy
+// binds before the app starts (ADR-20261116192126 amendment 3). Bind does
+// not create the app itself: it cannot know the app's shape, plan or
+// lifecycle, which the first deploy sets.
 func redisBindError(ctx context.Context, client *api.Client, cache, app string, err error) error {
 	if !isNotFound(err) {
 		return err
@@ -213,22 +250,23 @@ func redisBindError(ctx context.Context, client *api.Client, cache, app string, 
 		return err
 	}
 	problem := api.Problem{Status: http.StatusNotFound, Code: api.CodeNotFound, Title: "App does not exist yet",
-		Detail: fmt.Sprintf("a cache binds only to an existing app, and %s has not been deployed; an app that needs Redis to start fails its first deploy's health check, which the deploy after binding fixes", app),
-		Hint:   fmt.Sprintf("Deploy it once with `gregale deploy --name %s`, then bind the cache and deploy again.", app)}
+		Detail: fmt.Sprintf("a cache binds only to an existing app, and %s has not been deployed yet", app),
+		Hint:   fmt.Sprintf("In the app's checkout run `gregale add redis %s --app %s`: it declares the cache in gregale.yaml, and the first `gregale deploy` binds it before the app starts.", cache, app)}
 	return &api.APIError{Problem: problem}
 }
 
 func cmdRedisResize(args []string) int {
-	const usage = "usage: gregale redis resize NAME [--memory MB] [--eviction-policy POLICY] [--evict]"
+	const usage = "usage: gregale redis resize NAME [--memory MB] [--eviction-policy POLICY] [--evict] [--idle-timeout SECONDS]"
 	flags, positional := splitArgsForFlags(args, "evict")
 	fs := newFlagSet("redis resize", flag.ContinueOnError)
 	memory := fs.Int("memory", 0, "new data size in MB")
 	policy := fs.String("eviction-policy", "", "new maxmemory policy")
 	evict := fs.Bool("evict", false, "allow shrinking below the data the cache holds")
+	idle := fs.Int("idle-timeout", 0, "seconds without traffic before the cache parks, 300 to 86400; needs no new VM")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 || (*memory == 0 && *policy == "") {
+	if fs.NArg() != 1 || (*memory == 0 && *policy == "" && *idle == 0) {
 		PrintUsage(os.Stderr, usage, "redis")
 		return 1
 	}
@@ -236,9 +274,14 @@ func cmdRedisResize(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out, err := client.UpdateRedisCache(context.Background(), fs.Arg(0), api.UpdateRedisCacheRequest{MemoryMB: *memory, EvictionPolicy: *policy, Evict: *evict})
+	out, err := client.UpdateRedisCache(context.Background(), fs.Arg(0), api.UpdateRedisCacheRequest{
+		MemoryMB: *memory, EvictionPolicy: *policy, Evict: *evict, IdleTimeoutS: *idle})
 	if err != nil {
 		return printErr("Could not resize Redis cache", redisCacheNotFound(fs.Arg(0), err))
+	}
+	if out.DeploymentID == "" && !jsonOutput {
+		_, _ = fmt.Fprintf(osStdout, "Updated Redis cache %s: it parks after %ds without traffic.\n", out.Cache.Name, out.Cache.IdleTimeoutS)
+		return 0
 	}
 	return printRedisChange(out, "Resizing")
 }
@@ -338,4 +381,11 @@ func redisCacheNotFound(name string, err error) error {
 	problem := api.Problem{Status: http.StatusNotFound, Code: api.CodeNotFound, Title: "Redis cache not found",
 		Detail: fmt.Sprintf("no Redis cache named %q; gregale redis list names them", name)}
 	return &api.APIError{Problem: problem}
+}
+
+// printRedisCost says what a cache is billed as: its VM's running time, like
+// an app, and the month's GB-h if it never parks.
+func printRedisCost(w io.Writer, cache api.RedisCache) {
+	_, _ = fmt.Fprintf(w, "Billed as a %d MB VM while running: about %d GB-h a month if it never parks (it parks after %s idle).\n",
+		api.ManagedValkeyVMRAMMB(cache.MemoryMB), api.ManagedValkeyAlwaysOnGBHours(cache.MemoryMB), time.Duration(cache.IdleTimeoutS)*time.Second)
 }

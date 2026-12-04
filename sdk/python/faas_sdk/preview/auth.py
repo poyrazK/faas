@@ -57,6 +57,12 @@ DEFAULT_LEEWAY = 60.0
 # learnt at once and a revoked key is dropped within five minutes.
 _JWKS_TTL = 300.0
 _JWKS_MIN_REFETCH = 30.0
+# Without any keys every token fails, so a failed first fetch (the Auth app
+# waking or restarting) is retried sooner.
+_JWKS_COLD_REFETCH = 5.0
+# A fetch that failed this recently means the Auth app is still down, so
+# callers answer at once instead of waiting behind the next fetch.
+_JWKS_OUTAGE_WINDOW = 60.0
 _MAX_TOKEN_BYTES = 16 << 10
 _MAX_BODY_BYTES = 64 << 10
 
@@ -363,8 +369,9 @@ class AuthClient:
             key = self._keys.get(kid)
             if key is not None:
                 return key
-            # No key at all: report why the refresh failed, if it did.
-            error = self._fetch_error if not self._keys else None
+            # The last refresh failed, so kid may be new: report the failure
+            # rather than call a token we could not check invalid.
+            error = self._fetch_error
         if error is not None:
             raise AuthUnavailableError(str(error), status=error.status, code=error.code)
         raise InvalidTokenError(f"unknown signing key {kid!r}")
@@ -432,7 +439,8 @@ class AuthClient:
 
     def _due(self) -> bool:
         with self._state:
-            return self._clock() - self._attempt_at >= _JWKS_MIN_REFETCH
+            wait = _JWKS_MIN_REFETCH if self._keys else _JWKS_COLD_REFETCH
+            return self._clock() - self._attempt_at >= wait
 
     def _record(self, keys: dict[str, Any] | None, error: AuthError | None) -> None:
         # A failed refresh keeps the cached keys working.
@@ -442,18 +450,33 @@ class AuthClient:
             if keys is not None:
                 self._keys, self._fetched_at = keys, self._attempt_at
 
+    def _failed(self) -> bool:
+        with self._state:
+            return self._fetch_error is not None and self._clock() - self._attempt_at < _JWKS_OUTAGE_WINDOW
+
     def _refresh(self) -> None:
-        with self._fetch:
+        # While another thread fetches, a caller waits unless a fetch failed
+        # within the outage window; then it answers with that failure (or the
+        # cached keys) instead of queueing behind an Auth app that is down.
+        if not self._fetch.acquire(blocking=False):
+            if self._failed():
+                return
+            self._fetch.acquire()
+        try:
             if not self._due():
                 return
             try:
                 self._record(_parse_keys(self._get_jwks()), None)
             except AuthError as exc:
                 self._record(None, exc)
+        finally:
+            self._fetch.release()
 
     async def _refresh_async(self) -> None:
         if self._afetch is None:
             self._afetch = asyncio.Lock()
+        if self._afetch.locked() and self._failed():
+            return
         async with self._afetch:
             if not self._due():
                 return

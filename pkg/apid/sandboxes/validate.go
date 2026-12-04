@@ -24,6 +24,9 @@ type createBody struct {
 	api.CreateSandboxRequest
 	Manifest json.RawMessage `json:"manifest"`
 	Env      json.RawMessage `json:"env"`
+	// desktop marks a create that named preset desktop: a preset session on
+	// the shared desktop base (ADR-20261124075005 amendment 2).
+	desktop bool
 }
 
 // notYet names each field sessions do not take yet, and what to use.
@@ -60,14 +63,23 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 	}
 	checks := []func() *api.Problem{
 		func() *api.Problem { return h.validKind(acct.Plan, &a) },
-		func() *api.Problem { return validPreset(acct.Plan, &a, in.Image, in.Template, in.RAMMB) },
-		func() *api.Problem { return validShape(acct.Plan, &a, in) },
+		func() *api.Problem {
+			return validPreset(acct.Plan, h.ephemeralShape(acct.Plan), &a, in.Image, in.Template, in.RAMMB)
+		},
+		func() *api.Problem { return validShape(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
 		func() *api.Problem { return validImageSource(in) },
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
+		func() *api.Problem {
+			return validDesktop(acct, h.ephemeralShape(acct.Plan), &a, in, body.desktop, h.PreviewDomain != "")
+		},
+		func() *api.Problem { return h.validBrowserProfile(acct, &a, in.BrowserProfile) },
+		func() *api.Problem { return h.validDesktopProfile(acct, &a, in.DesktopProfile, body.desktop) },
+		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
@@ -116,6 +128,9 @@ func (h *Handler) validPorts(acct state.Account, a *agentstore.SandboxAdmission,
 		}
 		if prob := portRequestProblem(acct, p); prob != nil {
 			return prob
+		}
+		if p.WantsTCP() {
+			return api.ErrSandboxUnsupported("ports[].tcp", "expose a public TCP port once the session is up, with POST /v1/sandboxes/{id}/ports")
 		}
 		if seen[p.Port] {
 			return api.ErrValidation(fmt.Sprintf("port %d is listed twice", p.Port))
@@ -189,15 +204,23 @@ func (h *Handler) validKind(plan api.Plan, a *agentstore.SandboxAdmission) *api.
 	return api.ErrValidation("kind must be ephemeral or persistent")
 }
 
+// ephemeralShape is the operator's ephemeral caps for plan
+// (ADR-20261128180407 §3), or the defaults.
+func (h *Handler) ephemeralShape(plan api.Plan) api.SandboxEphemeralShape {
+	if h.EphemeralShape == nil {
+		return api.SandboxEphemeralShapeFor(plan, false, api.SandboxEphemeralShapePlan{})
+	}
+	return h.EphemeralShape(plan)
+}
+
 // validShape checks a persistent session's vCPUs and workspace volume
-// (ADR-20261122132055 §4, §5); an ephemeral session takes neither.
-func validShape(plan api.Plan, a *agentstore.SandboxAdmission, in api.CreateSandboxRequest) *api.Problem {
+// (ADR-20261122132055 §4, §5). An ephemeral session takes no volume, and
+// takes vcpu only while the operator's ephemeral shape is enabled
+// (ADR-20261128180407 §3).
+func validShape(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.SandboxAdmission, in api.CreateSandboxRequest) *api.Problem {
 	idx := plan.PlanIndex()
 	if a.Kind != api.SandboxKindPersistent {
-		if in.VCPU != 0 || in.VolumeGB != 0 {
-			return api.ErrValidation("vcpu and volume_gb size persistent sessions only")
-		}
-		return nil
+		return validEphemeralShape(plan, shape, a, in)
 	}
 	if in.SnapshotID != "" {
 		// Its /workspace is its volume, which a workspace archive does not
@@ -222,12 +245,40 @@ func validShape(plan api.Plan, a *agentstore.SandboxAdmission, in api.CreateSand
 	return nil
 }
 
+// validEphemeralShape checks an ephemeral session's vcpu: refused while the
+// operator's shape is disabled, as before ADR-20261128180407, and within its
+// VCPUMax once enabled. 0 takes the plan's default.
+func validEphemeralShape(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.SandboxAdmission, in api.CreateSandboxRequest) *api.Problem {
+	switch {
+	case in.VolumeGB != 0 && shape.Enabled:
+		return api.ErrValidation("volume_gb sizes persistent sessions only")
+	case in.VolumeGB != 0:
+		return api.ErrValidation("vcpu and volume_gb size persistent sessions only")
+	case in.VCPU == 0:
+		if shape.Enabled {
+			// The plan's default vCPUs, within the operator's cap.
+			a.VCPU = min(api.AgentRunVCPUMax[plan.PlanIndex()], shape.VCPUMax)
+		}
+		return nil
+	case !shape.Enabled:
+		return api.ErrValidation("vcpu and volume_gb size persistent sessions only")
+	case in.VCPU < 0:
+		return api.ErrValidation(fmt.Sprintf("vcpu must be at least 1; got %d", in.VCPU))
+	case in.VCPU > shape.VCPUMax:
+		return api.ErrAgentLimit(plan, shape.VCPULimitName(), shape.VCPUMax, in.VCPU)
+	}
+	a.VCPU = in.VCPU
+	return nil
+}
+
 // validPreset resolves the preset and the session's RAM: the preset's
-// default within the plan's AgentRunRAMMBMax, or ram_mb in steps of 512 MB.
-// A session from a seller image or a template names no preset and defaults
-// to SandboxImageDefaultRAMMB.
-func validPreset(plan api.Plan, a *agentstore.SandboxAdmission, image, template string, ramMB int) *api.Problem {
-	max := api.AgentRunRAMMBMax[plan.PlanIndex()]
+// default within the ephemeral shape's RAMMBMax (AgentRunRAMMBMax unless the
+// operator raised it, ADR-20261128180407 §3) or the plan's
+// SandboxPersistentRAMMBMax, or ram_mb in steps of 512 MB. A session from a
+// seller image or a template names no preset and defaults to
+// SandboxImageDefaultRAMMB.
+func validPreset(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.SandboxAdmission, image, template string, ramMB int) *api.Problem {
+	max := shape.RAMMBMax
 	if a.Kind == api.SandboxKindPersistent {
 		max = api.SandboxPersistentRAMMBMax[plan.PlanIndex()]
 	}
@@ -245,6 +296,11 @@ func validPreset(plan api.Plan, a *agentstore.SandboxAdmission, image, template 
 			return api.ErrValidation("name one of preset, image or template")
 		}
 		a.Preset = api.SandboxPresetTemplate
+	case a.Preset == api.SandboxPresetUbuntu, a.Preset == api.SandboxPresetDesktop:
+		// Only platformImage lets ubuntu through as a preset, with the
+		// Ubuntu base on (ADR-20261128180407 amendment 2), and only desktop
+		// lets desktop through, with the desktop base on (ADR-20261124075005
+		// amendment 2).
 	default:
 		preset, ok := agentpresets.Lookup(a.Preset)
 		if !ok {
@@ -256,10 +312,10 @@ func validPreset(plan api.Plan, a *agentstore.SandboxAdmission, image, template 
 		ramMB = min(defaultRAM, max)
 	}
 	switch {
-	case ramMB < 512 || ramMB%512 != 0:
-		return api.ErrValidation(fmt.Sprintf("ram_mb must be a multiple of 512 from 512; got %d", ramMB))
+	case ramMB < api.AgentRunRAMMBMin || ramMB%api.AgentRunRAMMBMin != 0:
+		return api.ErrValidation(fmt.Sprintf("ram_mb must be a multiple of %d from %d; got %d", api.AgentRunRAMMBMin, api.AgentRunRAMMBMin, ramMB))
 	case ramMB > max:
-		limit := "AgentRunRAMMBMax"
+		limit := shape.RAMLimitName()
 		if a.Kind == api.SandboxKindPersistent {
 			limit = "SandboxPersistentRAMMBMax"
 		}

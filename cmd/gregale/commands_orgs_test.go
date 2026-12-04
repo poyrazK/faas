@@ -57,14 +57,12 @@ func TestOrgs_NoTokenExitsOne(t *testing.T) {
 		{"create", "--slug", "acme", "--name", "ACME Co"},
 		{"info", "acme"},
 		{"activity", "--org", "acme"},
-		{"rm", "-q", "acme"},
 		{"members", "list", "acme"},
 		{"members", "invite", "--org", "acme", "--email", "x@y.z"},
 		{"members", "change-role", "--org", "acme", "--user", "u-1", "--role", "admin"},
 		{"members", "rm", "--org", "acme", "--user", "u-1"},
 		{"invitations", "list", "--org", "acme"},
 		{"invitations", "revoke", "--org", "acme", "--invitation", "inv-1"},
-		{"transfer-ownership", "--org", "acme", "--to", "u-2"},
 		{"seat-usage", "--org", "acme"},
 	} {
 		// errAuth returns exit code 2 (auth), not 1 (user error).
@@ -212,20 +210,16 @@ func TestOrgs_Rm_HappyPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_TOKEN", "test")
 
-	var sawMethod, sawPath string
+	// Deleting an organization needs a signed-in browser
+	// (ADR-20261128150000): the CLI opens the page and calls no API.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawMethod = r.Method
-		sawPath = r.URL.Path
-		w.WriteHeader(http.StatusNoContent)
+		t.Errorf("unexpected API call %s %s", r.Method, r.URL.Path)
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
 
 	if code := main.CmdOrgs([]string{"rm", "-q", "acme"}); code != 0 {
 		t.Fatalf("orgs rm -q exit = %d, want 0", code)
-	}
-	if sawMethod != "DELETE" || sawPath != "/v1/orgs/acme" {
-		t.Errorf("route = %s %s, want DELETE /v1/orgs/acme", sawMethod, sawPath)
 	}
 }
 
@@ -237,10 +231,7 @@ func TestOrgs_Rm_JSON(t *testing.T) {
 	(*main.JsonOutput) = true
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete || r.URL.Path != "/v1/orgs/acme" {
-			t.Fatalf("route = %s %s", r.Method, r.URL.Path)
-		}
-		w.WriteHeader(http.StatusNoContent)
+		t.Errorf("unexpected API call %s %s", r.Method, r.URL.Path)
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
@@ -254,7 +245,7 @@ func TestOrgs_Rm_JSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &got); err != nil {
 		t.Fatalf("decode stdout: %v", err)
 	}
-	if got["slug"] != "acme" || got["deleted"] != true {
+	if got["requires_browser"] != true || got["url"] != srv.URL+"/dashboard/orgs/acme/delete" {
 		t.Fatalf("stdout = %#v", got)
 	}
 }
@@ -450,25 +441,15 @@ func TestOrgs_TransferOwnership_HappyPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_TOKEN", "test")
 
-	var sawMethod, sawPath string
-	var sawBody api.TransferOwnershipRequest
+	// Transferring ownership needs a signed-in browser (ADR-20261128150000).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawMethod = r.Method
-		sawPath = r.URL.Path
-		_ = json.NewDecoder(r.Body).Decode(&sawBody)
-		_ = json.NewEncoder(w).Encode(api.OrgResponse{Slug: "acme", Plan: "pro"})
+		t.Errorf("unexpected API call %s %s", r.Method, r.URL.Path)
 	}))
 	defer srv.Close()
 	t.Setenv("FAAS_API", srv.URL)
 
 	if code := main.CmdOrgs([]string{"transfer-ownership", "--org", "acme", "--to", "u-2"}); code != 0 {
 		t.Fatalf("orgs transfer-ownership exit = %d, want 0", code)
-	}
-	if sawMethod != "POST" || sawPath != "/v1/orgs/acme/transfer_ownership" {
-		t.Errorf("route = %s %s, want POST /v1/orgs/acme/transfer_ownership", sawMethod, sawPath)
-	}
-	if sawBody.NewOwnerAccountID != "u-2" {
-		t.Errorf("body new_owner_account_id = %q, want u-2", sawBody.NewOwnerAccountID)
 	}
 }
 

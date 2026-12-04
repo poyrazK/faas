@@ -125,7 +125,12 @@ func routeMonitorEscalationTransitionID(incidentID string, checkedAt time.Time) 
 }
 
 func routeMonitorWebhookPayload(i api.RouteMonitorIncident, slug string, checkedAt time.Time, report api.RouteMonitorReport) api.RouteMonitorWebhookPayload {
-	payload := api.RouteMonitorWebhookPayload{Version: api.RouteMonitorVersion, AppID: i.AppID, DeploymentID: i.DeploymentID, IncidentID: i.ID, Revision: i.Revision, Status: i.Status, CheckedAt: checkedAt, IncidentPath: "/v1/apps/" + url.PathEscape(slug) + "/route-monitor/incidents/" + i.ID}
+	payload := api.RouteMonitorWebhookPayload{
+		Version: api.RouteMonitorVersion, AppID: i.AppID, DeploymentID: i.DeploymentID,
+		IncidentID: i.ID, Revision: i.Revision, Status: i.Status, CheckedAt: checkedAt,
+		IncidentPath:  "/v1/apps/" + url.PathEscape(slug) + "/route-monitor/incidents/" + i.ID,
+		DashboardPath: api.RouteMonitorDashboardPath(slug, i.ID),
+	}
 	if customers := report.Customers; customers != nil {
 		payload.CustomerImpact = &api.RouteMonitorCustomerImpact{GroupBy: customers.GroupBy, Coverage: customers.Coverage, ObservedCustomers: customers.ObservedCustomers, ViolatedCustomers: customers.ViolatedCustomers, UnknownCustomers: customers.UnknownCustomers}
 	}

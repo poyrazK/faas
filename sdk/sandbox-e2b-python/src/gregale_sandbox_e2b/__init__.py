@@ -5,7 +5,9 @@ affiliated with E2B. Not published until sandbox sessions launch.
 """
 
 from .api import DEFAULT_API_BASE, ApiError
-from .commands import CommandHandle, Commands, ProcessInfo
+from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
+from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
+from .desktop import DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT, Desktop, DesktopStream
 from .errors import (
     AuthenticationException,
     CommandExitException,
@@ -20,18 +22,23 @@ from .errors import (
     UnsupportedException,
 )
 from .filesystem import OUTSIDE_MAX_BYTES, WORKSPACE, EntryInfo, FileType, Filesystem, WriteEntry, WriteInfo
-from .sandbox import Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo
+from .sandbox import BrowserEndpoint, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo
 
 __all__ = [
     "DEFAULT_API_BASE",
+    "DESKTOP_VIEW_ONLY_PORT",
+    "DESKTOP_VIEW_PORT",
     "OUTSIDE_MAX_BYTES",
     "WORKSPACE",
     "ApiError",
     "AuthenticationException",
+    "BrowserEndpoint",
     "CommandExitException",
     "CommandHandle",
     "CommandResult",
     "Commands",
+    "Desktop",
+    "DesktopStream",
     "EntryInfo",
     "FileType",
     "Filesystem",
@@ -39,6 +46,14 @@ __all__ = [
     "NotEnoughSpaceException",
     "NotFoundException",
     "ProcessInfo",
+    "Context",
+    "Execution",
+    "ExecutionError",
+    "Logs",
+    "OutputMessage",
+    "Result",
+    "Pty",
+    "PtySize",
     "RateLimitException",
     "Sandbox",
     "SandboxException",

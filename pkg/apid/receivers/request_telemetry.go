@@ -382,13 +382,15 @@ func (r *requestTelemetryReceiver) handleGroup(stream apidpb.RequestTelemetry_In
 	}
 	r.insertGroup(ctx, pending, pendingOuts)
 	release()
-	for _, out := range outs {
+	for i, out := range outs {
 		if out.GetOutcome() == rtOutcomeAnalyticsBackpressure {
 			return status.Error(codes.Unavailable, "analytics ingestion pending; retry batch")
 		}
 		if err := stream.Send(out); err != nil {
 			return err
 		}
+		// Counted once answered: the gateway resends only unanswered rows.
+		r.countReceived(group[i], out)
 	}
 	return nil
 }
@@ -418,7 +420,27 @@ func (r *requestTelemetryReceiver) HandleOne(ctx context.Context, req *apidpb.In
 	if pending != nil {
 		r.finishInsert(out, r.store.InsertRequestTelemetryWithLogEvent(ctx, pending.Params, pending.EventID))
 	}
+	r.countReceived(req, out)
 	return out
+}
+
+// countReceived adds a row's requests to the per-node received counter when
+// apid is done with it: inserted, kept by no plan, or past the debugger's
+// ingest cap (usage and analytics already counted). A row the gateway must
+// resend, or one apid will never accept, is not received.
+func (r *requestTelemetryReceiver) countReceived(req *apidpb.IncrementRequestTelemetryRequest, out *apidpb.IncrementRequestTelemetryResponse) {
+	switch out.GetOutcome() {
+	case RtOutcomeInserted, rtOutcomeNotRetained, rtOutcomeRateLimited:
+	default:
+		return
+	}
+	node := req.GetNodeId()
+	if node != "" {
+		if _, err := uuid.Parse(node); err != nil {
+			node = "invalid"
+		}
+	}
+	r.ops.AddRequestTelemetryReceivedRequests(node, int64(max(req.GetCount(), 1)))
 }
 
 // prepareOne validates a record and runs every step before its insert:
@@ -627,6 +649,7 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 	if !api.ValidContentOutcome(contentOutcome) {
 		contentOutcome = ""
 	}
+	executionPath, executionWakeID, wakeWaitMS := requestExecutionEvidence(req)
 	return out, &state.RequestTelemetryInsert{EventID: eventID, Params: sqlc.InsertRequestTelemetryParams{
 		AccountID:                   state.NewPgtypeUUID(accountID),
 		AppID:                       state.NewPgtypeUUID(appID),
@@ -643,6 +666,9 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		ReferrerHost:                referrerHost,
 		Country:                     country,
 		WakeID:                      pgtype.Text{String: req.GetWakeId(), Valid: req.GetWakeId() != ""},
+		ExecutionPath:               executionPath,
+		ExecutionWakeID:             executionWakeID,
+		WakeWaitMs:                  wakeWaitMS,
 		InstanceID:                  pgtype.Text{String: req.GetInstanceId(), Valid: req.GetInstanceId() != ""},
 		TraceInferred:               req.GetTraceInferred() && req.GetTraceId() != "", // ADR-1138: only meaningful on a trace id
 		PlatformRefusal:             req.GetPlatformRefusal() && req.GetHttpStatus() >= 500,
@@ -666,6 +692,22 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		DeploymentCreatedAt:         req.GetDeploymentCreatedAt(),
 		ImageDigest:                 req.GetImageDigest(),
 	}}
+}
+
+// Unrecognized evidence from a gateway must not invalidate the request row.
+func requestExecutionEvidence(req *apidpb.IncrementRequestTelemetryRequest) (string, string, int32) {
+	path := req.GetExecutionPath()
+	switch path {
+	case "warm":
+		return path, "", 0
+	case "fresh_boot", "snapshot_restore":
+		id, err := uuid.Parse(req.GetExecutionWakeId())
+		wait := req.GetWakeWaitMs()
+		if err == nil && id != uuid.Nil && wait >= 0 && wait <= 86_400_000 {
+			return path, id.String(), wait
+		}
+	}
+	return "", "", 0
 }
 
 // finishInsert sets the outcome of a row the plan keeps from its insert.

@@ -152,9 +152,13 @@ type Loop struct {
 	// runs on one work-pool slot, so it needs no lock.
 	eventRoutingHealthAt time.Time
 	// eventRoutingPaused remembers the events kill switch state for its log.
-	eventRoutingPaused    bool
-	now                   func() time.Time
-	flowCounts            FlowCounter
+	eventRoutingPaused bool
+	now                func() time.Time
+	flowCounts         FlowCounter
+	// inboundFlowsOnly, when it reports true, makes G7 count only the open
+	// flows a peer opened toward an instance (runtime config
+	// idle_inbound_flows_only_enabled). Nil keeps every open flow.
+	inboundFlowsOnly      func() bool
 	flowReaderUnavailable sync.Once
 	ops                   *wire.OpsMetrics // issue #171 shared registry; nil safe
 	// ownedApps is the previous reaper tick's owned app set, for
@@ -723,6 +727,30 @@ func (l *Loop) WithFlowCounter(fc FlowCounter) *Loop {
 		l.flowCounts = fc
 	}
 	return l
+}
+
+// WithInboundFlowsOnly wires the switch that makes G7 count only inbound
+// flows (ADR-20261107122928 amendment 10). Nil leaves every open flow
+// counted.
+func (l *Loop) WithInboundFlowsOnly(enabled func() bool) *Loop {
+	l.inboundFlowsOnly = enabled
+	return l
+}
+
+// openFlows is the G7 open flow count for instance. With the inbound-only
+// switch on it is the count of flows a peer opened toward the instance, so
+// connections the guest holds open itself (an agent dialing home, an idle
+// database pool) no longer keep it out of idle parking. Where the node does
+// not split flows by direction it is the total, as with the switch off.
+func (l *Loop) openFlows(ctx context.Context, instance string) (int64, error) {
+	if l.inboundFlowsOnly != nil && l.inboundFlowsOnly() {
+		if counter, ok := l.flowCounts.(flowcount.InboundCounter); ok {
+			if inbound, err := counter.OpenInbound(ctx, instance); err == nil {
+				return inbound, nil
+			}
+		}
+	}
+	return l.flowCounts.Open(ctx, instance)
 }
 
 // WithOpsMetrics attaches the per-daemon Prometheus bundle to the
@@ -2600,6 +2628,15 @@ func (l *Loop) handleNotification(ctx context.Context, n db.Notification) {
 					l.drainSupersededDeployment(context.WithoutCancel(ctx), id, deadline)
 				})
 			}
+			if p.Status == string(state.DeployLive) {
+				// A branch's deployment activates without a boot; boot it
+				// now so the branch's first request finds it running. Own
+				// key: the boot must not hold up the reconcile below.
+				id := deploymentID
+				l.submitWork(workDeploymentReconcile, "warm\x00"+id, func() {
+					l.engine.WarmEnvironmentBranchDeployment(context.WithoutCancel(ctx), id)
+				})
+			}
 			// Live activates the new mode. Failed/superseded/cancelled signals
 			// drain a worker that may have proved readiness immediately before
 			// activation failed, while preserving the prior live generation.
@@ -2938,6 +2975,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	}
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
 	probeWakes := l.recentPlatformProbeWakes(ctx, now)
+	managedCaches := l.reaperManagedCaches(ctx, store, apps)
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -2982,7 +3020,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 			var flowSummaries []flowcount.FlowSummary
 			flowSummaryDegraded := false
 			if l.flowCounts != nil {
-				if v, err := l.flowCounts.Open(ctx, ins.ID); err == nil {
+				if v, err := l.openFlows(ctx, ins.ID); err == nil {
 					open = v
 				} else {
 					flowCountDegraded = true
@@ -3012,6 +3050,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 				Started:         ins.StartedAt,
 				ProbeWakeDoneAt: probeWakes[ins.ID],
 				IdleTimeoutS:    a.IdleTimeoutS,
+				ManagedCache:    managedCaches[a.ID],
 				AppType:         string(a.Type),
 				NodeID:          ins.NodeID,
 				// Filled with the pinned environment policy below.
@@ -3375,7 +3414,7 @@ func (l *Loop) freshGuestActivity(instance string) func(context.Context) (GuestA
 			}
 		}
 		if l.flowCounts != nil {
-			if open, err := l.flowCounts.Open(ctx, instance); err == nil {
+			if open, err := l.openFlows(ctx, instance); err == nil {
 				guest.OpenConns, ok = open, true
 			}
 		}
@@ -4505,6 +4544,13 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		responseLimit = api.MaxExclusiveGatewayResponseBytes
 	}
 	if err := httpjson.Decode(resp.Body, responseLimit, &out); err != nil {
+		if errors.Is(err, httpjson.ErrResponseTooLarge) {
+			// The gateway answered 200: the handler ran to completion and
+			// only its result is too large to keep. Running it again would
+			// repeat its side effects and hit the same bound (gateways that
+			// predate the result cap, 2026-11-29 async review).
+			return inv, 0, fmt.Errorf("%w: sched: invocation response: %w", ErrPermanentInvoke, err)
+		}
 		return inv, 0, fmt.Errorf("sched: invocation response: %w", err)
 	}
 	if out.State != "" {

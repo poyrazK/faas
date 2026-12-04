@@ -67,6 +67,10 @@ type sourceRefManifestStaged struct {
 	lifecycleChanged      bool
 	previousLifecycle     state.AppManifest
 	appliedLifecycle      state.AppManifest
+	// postgresChanges is the validated gregale.yaml postgres_changes block,
+	// stored with the deployment and reconciled when it serves production.
+	postgresChanges          *deploymentPostgresChanges
+	reconcilePostgresChanges bool
 	// accessRestore is the app's access before the deploy applied its
 	// gregale.yaml access key (ADR-20261124090000 amendment 1).
 	accessRestore *sourceAccessRestore
@@ -442,8 +446,10 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
 		return staged, problem
 	}
-	if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
-		return staged, problem
+	if ctx.Value(deferPostgresQueueBindingsKey{}) != true {
+		if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
+			return staged, problem
+		}
 	}
 	if len(m.WorkPolicies) > 0 {
 		policyStore, ok := s.store.(state.AppWorkPolicyStore)
@@ -547,6 +553,9 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			}
 			if limits.CronLimitPerApp == 0 {
 				return staged, api.ErrPlanCronsNotAllowed(acct.Plan)
+			}
+			if problem := state.CronFrequencyProblem(acct.Plan, limits, declaration.Schedule); problem != nil {
+				return staged, problem
 			}
 			if problem := api.ValidateCronPath(declaration.Path); problem != nil {
 				return staged, problem

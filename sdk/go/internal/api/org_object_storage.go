@@ -12,6 +12,7 @@ type CreateObjectBucketRequest struct {
 
 type BucketObject struct {
 	Key          string    `json:"key"`
+	ETag         string    `json:"etag,omitempty"`
 	SizeBytes    int64     `json:"size_bytes"`
 	LastModified time.Time `json:"last_modified"`
 }

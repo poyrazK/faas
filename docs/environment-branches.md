@@ -23,7 +23,7 @@ pr-42
   expires: 2026-11-13T09:00:00Z
   egress: live
   data: ready
-  web: deployment 3f0c… from 9a1d… (starts on first request)
+  web: deployment 3f0c… from 9a1d… (starts once the branch is ready)
     https://…
 ```
 
@@ -31,8 +31,11 @@ pr-42
   a branch is allowed, two levels deep.
 - `--ttl` is how long the branch lives: from 1 hour to 30 days, 7 days by
   default. Gregale deletes it at its expiry.
-- Each workload's line shows the URL it answers on in the branch. Its first
-  request starts it from the parent's build. The URL is derived from the
+- Each workload's line shows the URL it answers on in the branch. Gregale
+  starts one instance of each request or service workload from the parent's
+  build once the branch's data is ready, so the first request finds it
+  running. That instance is billed like any other and stops when it has been
+  idle for the plan's idle timeout. The URL is derived from the
   project and the branch's name, so it stays the same when the branch is
   reset or deleted and made again under the same name.
 
@@ -64,7 +67,7 @@ gregale environment branch shop pr-42 --reset         # make it again from its p
   `409 environment_branch_lifetime_exceeded`, which names the limit.
 - `--reset` deletes the branch and makes it again from its parent, with the
   same slug, egress, private-network mode and lifetime. Its workloads come
-  from the parent's current builds and its data is copied again as of now.
+  from the parent's current builds and its data is copied again as of 2 s before the reset.
   Everything done in the branch (deploys, configuration changes, data
   written) is discarded. **Its workloads keep their URLs**, so links in
   pull requests and test configuration still work. The API also returns
@@ -76,9 +79,9 @@ gregale environment branch shop pr-42 --reset         # make it again from its p
 
 | Layer | In the branch |
 | --- | --- |
-| Configuration | The parent's environment variables, secrets and workload settings at the moment of branching. Later changes to the parent do not reach the branch. |
+| Configuration | The parent's environment variables, secrets and workload settings at the moment of branching. Later changes to the parent do not reach the branch. A pull request's branch gets no secrets from production ([pull request previews](#pull-request-previews)). |
 | Workloads | One deployment per live parent workload, from the parent's build. |
-| Managed PostgreSQL | A copy of each database the parent binds, as of the moment of branching, with new credentials. Writes stay in the copy; the parent is never touched. |
+| Managed PostgreSQL | A copy of each database the parent binds, as of 2 s before the branch was made (the newest moment the provider can restore), with new credentials. Writes stay in the copy; the parent is never touched. |
 | Object storage | An overlay bucket per bucket the parent binds. Reads of objects the branch has not written fall through to the parent; writes and deletes stay in the branch. |
 | Private networks | Off by default. `--private-networks join` puts the branch's workloads on the parent's private networks with addresses of their own. |
 
@@ -99,8 +102,9 @@ parent bucket. How it reads the parent depends on the parent bucket's
 versioning when the branch is made:
 
 - **Versioning on** (`as_of`): the branch sees each object as it was at the
-  branch point, like its database copies. An object written after branching
-  is missing in the branch, and one deleted before branching stays deleted.
+  branch point (2 s before the branch was made), like its database copies.
+  An object written after the branch point is missing in the branch, and one
+  deleted before it stays deleted.
   If the version the branch reads is later removed by a lifecycle rule, the
   object reads as missing; the branch never shows a newer one instead.
 - **Versioning off** (`live_parent`): the branch sees the parent's current
@@ -143,18 +147,43 @@ Only a `live` branch can join private networks.
 ## Pull request previews
 
 A project connected to GitHub can preview each pull request as a branch of
-production instead of as preview apps:
+production instead of as preview apps. Where environment branches are
+enabled, new projects start this way. A project made before branch previews
+became the default keeps preview apps until you switch it:
 
 ```sh
-gregale github setup --preview-mode branch
+gregale github setup --preview-mode branch   # branch previews
+gregale github setup --preview-mode app      # back to preview apps
 ```
+
+A branch preview runs the pull request's code with production's plain
+environment variables and workload settings, but **none of production's
+secrets**. Its secrets, and any variable you want to differ, come from each
+app's `pr-preview` scope, the same test credentials preview apps get
+([preview environments](preview-environments.md#environment-values-and-secrets)):
+
+```sh
+gregale env set --app <app> --env pr-preview STRIPE_KEY=sk_test_...
+gregale env set --app <app> --env pr-preview API_BASE=https://sandbox.example.com
+```
+
+A `pr-preview` value replaces production's value of the same name. Shared
+project secrets and secret groups do not reach the branch. Databases and
+buckets are the branch's own copies with their own credentials, so you do
+not set those. A secret your app needs and `pr-preview` does not have is
+missing in the branch, so the app may fail to start until you set it.
 
 - Opening a pull request makes branch `pr-<number>` of production. Each push
   builds the pull request's head into it. The branch keeps its data across
   pushes; `gregale environment branch <project> pr-<number> --reset` copies
   production again, and the preview URL stays the same.
-- The branch runs with production's configuration and secrets. The pull
-  request's `gregale.yaml` changes its code, not the app settings.
+- The branch runs with production's plain configuration and the apps'
+  `pr-preview` values and secrets. Each push applies `pr-preview` again, so a
+  value you set or change there reaches the pull request's next build; a
+  value you remove stays in the branch until it is reset. The pull request's
+  `gregale.yaml` changes its code, not the app settings.
+- Until the pull request's first build is live, the branch serves
+  production's build with that configuration.
 - Each push moves the branch's expiry to the preview TTL from now, up to the
   branch's longest lifetime. Closing the pull request deletes the branch
   24 hours later.
@@ -166,12 +195,18 @@ gregale github setup --preview-mode branch
 - Previews count against the branch limit below. Past it, or when Gregale
   cannot make the branch, the pull request gets an app preview and its check
   run says why.
-- Pull requests from forks are never previewed: a branch holds production's
-  secrets.
+- Pull requests from forks are never previewed.
+- If the project has an environment named `pr-preview`, its values may be
+  production configuration, so pull requests get no `pr-preview` values or
+  secrets at all.
+- Branches you make yourself with `gregale environment branch` are not pull
+  request previews: they copy production's secrets.
 
-Branch previews are not yet available to every account. While they are not
-enabled, `--preview-mode branch` is refused with
-`409 environment_branch_unavailable`.
+Branch previews are not yet available to every account. While environment
+branches are off for your account, a project on branch previews gets
+preview apps, with nothing about branches on the pull request, and
+switching a project to `--preview-mode branch` is refused with
+`409 environment_branch_unavailable` while they are off on the platform.
 
 ## Plans and limits
 

@@ -158,8 +158,9 @@ type RuntimeLister interface {
 // (Skipped), ADR
 // 20261022111812's contract precondition for vmmd:
 //   - short-lived copies of runtime secrets filed under another key id: an
-//     open config guard's replaced secrets and a cutover's unpublished
-//     credentials. They clear as guards close and cutovers finish;
+//     open config guard's replaced secrets, a cutover's unpublished
+//     credentials and retained secret versions (ADR-20261128195037). They
+//     clear as guards close, cutovers finish and versions pass 30 days;
 //   - crash capture keys sealed before the runtime domain was staged, which
 //     only legacy identities open. They clear as captures expire.
 func CheckRuntime(ctx context.Context, store RuntimeLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {

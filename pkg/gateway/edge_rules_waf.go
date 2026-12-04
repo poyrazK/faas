@@ -28,6 +28,8 @@ type EdgeRuleWAFResolved struct {
 	AnomalyThreshold int
 	ExcludeRuleIDs   []int
 	InspectBodyBytes int
+	// GraphQLPaths are the rule's graphql_paths (ADR-831 amendment 26).
+	GraphQLPaths []string
 	// Mode is observe, warn or block (api.EdgeWAFMode*).
 	Mode string
 }
@@ -85,9 +87,16 @@ type WAFSample struct {
 	// past the inspection bound reported as uninspected. Without it an
 	// in-path check scores the earlier rule set on the URI's first 8 KiB.
 	Strict bool
+	// GraphQL marks a request to a GraphQL endpoint under the platform flag
+	// edge_waf_graphql_values: checks score its values, not its query text
+	// (ADR-831 amendment 26).
+	GraphQL bool
 	// country resolves the client's country on demand for a detection
 	// event (ResolveCountry); nil when the request had no match context.
 	country func() string
+	// penalize counts an off-path detection toward the rule's penalty box
+	// (PenalizeDetection, ADR-831 amendment 24); nil when it would not.
+	penalize func(cookiesOnly, oversized bool)
 }
 
 // WAFInspector evaluates samples off the request path. Submit must never
@@ -172,10 +181,15 @@ func (h *Handler) WithWAFInlineChecker(checker WAFInlineChecker) *Handler {
 // blocked. For an account the edge_waf_blocking platform flag leaves out,
 // warn and block rules are inspected as observe (ADR-20261023113721).
 func (h *Handler) applyEdgeRuleWAF(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder) (handled bool, submit func()) {
+	return h.applyEdgeRuleWAFBody(w, r, app, rec, &wafInlineBody{})
+}
+
+// applyEdgeRuleWAFBody is applyEdgeRuleWAF with the request's in-path body
+// read, which the emergency check (ADR-20261202210153) may already have done.
+func (h *Handler) applyEdgeRuleWAFBody(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder, body *wafInlineBody) (handled bool, submit func()) {
 	var submits []func()
-	var body wafInlineBody
 	for _, rule := range h.matchEdgeRuleWAF(r, app) {
-		handled, submit := h.applyEdgeRuleWAFRule(w, r, app, rec, rule, &body)
+		handled, submit := h.applyEdgeRuleWAFRule(w, r, app, rec, rule, body)
 		if handled {
 			return true, nil
 		}
@@ -200,6 +214,7 @@ func (h *Handler) applyEdgeRuleWAF(w http.ResponseWriter, r *http.Request, app A
 func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder, rule *EdgeRuleWAFResolved, body *wafInlineBody) (handled bool, submit func()) {
 	sample := newWAFSample(r, app, rule)
 	sample.Strict = h.edgeFeatureReleased(platformflags.EdgeWAFStrictInspection, app)
+	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
 		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
 			sample.Body, sample.BodyTruncated = body.read(w, r, app)
@@ -238,8 +253,23 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 		if outcome == WAFInlineClean && !requestHasBody(r) {
 			return false, nil
 		}
+		// A block rule let this request through, so an attack the sampled
+		// check finds was past the in-path bounds or unchecked: it counts
+		// toward the rule's penalty (amendment 24).
+		if rule.Mode == api.EdgeWAFModeBlock {
+			sample.penalize = h.sampledWAFPenalty(r, app, rule.ID)
+		}
 	}
 	return false, h.sampleEdgeRuleWAF(r, rule, sample)
+}
+
+// wafGraphQLRequest reports whether r reaches a GraphQL endpoint (ADR-831
+// amendment 26): a path in api.EdgeWAFGraphQLDefaultPaths or the rule's
+// graphql_paths. The path decides, never the Content-Type: a client picks
+// its own, and application/graphql on a REST route would stop the check
+// scoring that route's names and comments.
+func wafGraphQLRequest(r *http.Request, rule *EdgeRuleWAFResolved) bool {
+	return api.EdgeWAFGraphQLPath(r.URL.Path, rule.GraphQLPaths)
 }
 
 func requestHasBody(r *http.Request) bool {

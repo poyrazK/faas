@@ -151,6 +151,7 @@ type testLoadOverrides struct {
 }
 
 type testLoadConfig struct {
+	ArrivalOffsets                      []time.Duration
 	PoolExhaustion                      *testPoolExhaustionSpec
 	ConnectionLeaks                     *testConnectionLeaksSpec
 	CorrelationGate                     *sync.RWMutex

@@ -12,6 +12,7 @@ from ..models.api_key_response_approval_categories_item import (
     APIKeyResponseApprovalCategoriesItem,
     check_api_key_response_approval_categories_item,
 )
+from ..models.api_key_response_role import APIKeyResponseRole, check_api_key_response_role
 from ..models.api_key_response_scopes_item import APIKeyResponseScopesItem, check_api_key_response_scopes_item
 from ..models.api_key_response_status import APIKeyResponseStatus, check_api_key_response_status
 from ..types import UNSET, Unset
@@ -55,6 +56,8 @@ class APIKeyResponse:
     """When the key was revoked (RFC 3339). Absent on active/grace keys."""
     rotated_from_id: None | str | Unset = UNSET
     """Predecessor key id when this row was minted by rotateKey. Absent on a fresh mint."""
+    role: APIKeyResponseRole | Unset = UNSET
+    """Organization role an organization-owned key acts with. Absent on personal keys."""
     plaintext: None | str | Unset = UNSET
     """PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again."""
     projects: list[str] | Unset = UNSET
@@ -118,6 +121,10 @@ class APIKeyResponse:
         else:
             rotated_from_id = self.rotated_from_id
 
+        role: str | Unset = UNSET
+        if not isinstance(self.role, Unset):
+            role = self.role
+
         plaintext: None | str | Unset
         if isinstance(self.plaintext, Unset):
             plaintext = UNSET
@@ -158,6 +165,8 @@ class APIKeyResponse:
             field_dict["revoked_at"] = revoked_at
         if rotated_from_id is not UNSET:
             field_dict["rotated_from_id"] = rotated_from_id
+        if role is not UNSET:
+            field_dict["role"] = role
         if plaintext is not UNSET:
             field_dict["plaintext"] = plaintext
         if projects is not UNSET:
@@ -261,6 +270,13 @@ class APIKeyResponse:
 
         rotated_from_id = _parse_rotated_from_id(d.pop("rotated_from_id", UNSET))
 
+        _role = d.pop("role", UNSET)
+        role: APIKeyResponseRole | Unset
+        if isinstance(_role, Unset):
+            role = UNSET
+        else:
+            role = check_api_key_response_role(_role)
+
         def _parse_plaintext(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -295,6 +311,7 @@ class APIKeyResponse:
             status=status,
             revoked_at=revoked_at,
             rotated_from_id=rotated_from_id,
+            role=role,
             plaintext=plaintext,
             projects=projects,
             approval_categories=approval_categories,

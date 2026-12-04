@@ -594,6 +594,17 @@ func cmdDev(args []string) int {
 		return 0
 	}
 
+	// A Compose project gets a data-only session (ADR-20261203140817).
+	if group == "" && (*withPostgres || len(buckets) > 0) && devComposeApplies(sourceDir) {
+		if err := devComposeDataOnlyConflicts(*debug, *watch, *watchCommand, *goCommand, *postgresSeed, *once, envFilePath, serviceOverrideFilePath); err != nil {
+			return printErr("Invalid flags", err)
+		}
+		req := api.UpsertDevSessionRequest{WorkspaceID: workspaceID, LeaseSeconds: int64(lease / time.Second), Buckets: buckets}
+		if *withPostgres {
+			req.Postgres = &api.DevPostgresRequest{Region: *postgresRegion}
+		}
+		return runDevComposeDataOnlySession(client, project, sourceDir, req)
+	}
 	config, err := resolveDevSourceConfig(sourceDir)
 	if err != nil {
 		return printErr("No deployable source found in "+filepath.Base(sourceDir), err)

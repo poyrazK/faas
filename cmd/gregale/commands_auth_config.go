@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	authConfigUsage    = "usage: gregale auth config NAME [--site-url URL] [--redirect-urls URLS] [--signup on|off] [--autoconfirm on|off] [--password-min-length N] [--password-require CLASSES] [--leaked-password-check on|off] [--mfa on|off] [--mfa-phone on|off] [--recovery-codes on|off] [--email-provider resend|postmark|none --email-from FROM --email-api-key-stdin] [--authz FILE] [--events on|off] [--passkeys on|off] [--passkey-rp-id DOMAIN|none] [--brand-name NAME] [--brand-color #RRGGBB] [--brand-logo-url URL] [--captcha turnstile|hcaptcha|off --captcha-site-key KEY --captcha-secret-stdin] [--activity-retention DAYS|forever] [--sms twilio|twilio_verify|messagebird|textlocal|vonage|off --sms-account ID --sms-sender SENDER --sms-secret-stdin] [--sms-countries CODES|all] [--sso on|off] [--anonymous on|off] [--anonymous-retention DAYS|forever] [--identity-linking on|off] [--self-deletion on|off] [--org-claims on|off] [--signup-domains DOMAINS|any] [--blocked-domains DOMAINS|none] [--block-disposable on|off] [--signup-access open|invite|waitlist] [--impersonation on|off] [--web3 ethereum,solana|off] [--session-max-age DURATION|off] [--session-idle DURATION|off] [--single-session on|off] [--org-domains on|off] [--service-accounts on|off] [--new-device-alerts on|off] [--messages-per-recipient N|default] [--messages-per-network N|off] [--oauth-server on|off] [--oauth-registration on|off] [--org-sso on|off]"
+	authConfigUsage    = "usage: gregale auth config NAME [--site-url URL] [--redirect-urls URLS] [--signup on|off] [--autoconfirm on|off] [--password-min-length N] [--password-require CLASSES] [--leaked-password-check on|off] [--mfa on|off] [--mfa-phone on|off] [--recovery-codes on|off] [--email-provider resend|postmark|none --email-from FROM --email-api-key-stdin] [--authz FILE] [--events on|off] [--passkeys on|off] [--passkey-rp-id DOMAIN|none] [--brand-name NAME] [--brand-color #RRGGBB] [--brand-logo-url URL] [--captcha turnstile|hcaptcha|off --captcha-site-key KEY --captcha-secret-stdin] [--activity-retention DAYS|forever] [--sms twilio|twilio_verify|messagebird|textlocal|vonage|off --sms-account ID --sms-sender SENDER --sms-secret-stdin] [--sms-countries CODES|all] [--sso on|off] [--anonymous on|off] [--anonymous-retention DAYS|forever] [--identity-linking on|off] [--self-deletion on|off] [--org-claims on|off] [--signup-domains DOMAINS|any] [--blocked-domains DOMAINS|none] [--block-disposable on|off] [--signup-access open|invite|waitlist] [--impersonation on|off] [--web3 ethereum,solana|off] [--session-max-age DURATION|off] [--session-idle DURATION|off] [--single-session on|off] [--org-domains on|off] [--service-accounts on|off] [--new-device-alerts on|off] [--messages-per-recipient N|default] [--messages-per-network N|off] [--security-log-days N|default] [--oauth-server on|off] [--oauth-registration on|off] [--org-sso on|off] [--test-users on|off --test-code CODE] [--test-app on|off]"
 	authProvidersUsage = "usage: gregale auth providers list NAME | gregale auth providers enable NAME PROVIDER --client-id ID [--client-secret-stdin] [--url URL] | gregale auth providers disable NAME PROVIDER"
 )
 
@@ -79,6 +79,12 @@ func cmdAuthConfig(args []string) int {
 	serviceAccounts := fs.String("service-accounts", "", "on or off: let organizations make service accounts that get tokens with the client-credentials grant")
 	newDeviceAlerts := fs.String("new-device-alerts", "", "on or off: email people when their account signs in from a new network and device (needs an email provider)")
 	messagesPerRecipient := fs.String("messages-per-recipient", "", fmt.Sprintf("sign-in codes, links and resets one address or number may be sent an hour (1-%d), or default (%d)", api.AuthMessagesPerRecipientMax, api.AuthMessagesPerRecipientDefault))
+	securityLogDays := fs.String("security-log-days", "", fmt.Sprintf("days to keep security events: wrong passwords, holds, message limits, new-device alerts (1-%d), or default (%d)", api.AuthSecurityLogMaxDays, api.AuthSecurityLogDaysDefault))
+	testUsers := authTestUserFlags{
+		users: fs.String("test-users", "", "on or off: let test addresses (.test emails, +1 555 555 0100 to 0199) sign in with the test code, outside production only"),
+		code:  fs.String("test-code", "", fmt.Sprintf("the %d to %d digit code test addresses sign in with", api.AuthTestCodeMinDigits, api.AuthTestCodeMaxDigits)),
+		app:   fs.String("test-app", "", "on or off: mark this app as not production, so test users may be on in its default scope"),
+	}
 	messagesPerNetwork := fs.String("messages-per-network", "", fmt.Sprintf("messages one network may ask for an hour (1-%d), or off (the default; an app that sends from its own server asks from one network)", api.AuthMessagesPerNetworkMax))
 	sms := authSMSFlags{
 		provider:  fs.String("sms", "", "phone sign-in by text message through your own SMS account: twilio, twilio_verify, messagebird, textlocal, vonage, or off"),
@@ -104,6 +110,9 @@ func cmdAuthConfig(args []string) int {
 		return printErr("Invalid Auth settings", err)
 	}
 	if err := sms.apply(given, &change); err != nil {
+		return printErr("Invalid Auth settings", err)
+	}
+	if err := testUsers.apply(given, &change, *scope); err != nil {
 		return printErr("Invalid Auth settings", err)
 	}
 	for name, target := range map[string]struct {
@@ -177,6 +186,17 @@ func cmdAuthConfig(args []string) int {
 		}
 		*target.field = &count
 	}
+	if given["security-log-days"] {
+		days := 0
+		if *securityLogDays != "default" {
+			n, err := strconv.Atoi(*securityLogDays)
+			if err != nil || n < 1 {
+				return printErr("Invalid Auth settings", errors.New("--security-log-days must be a number of days or default"))
+			}
+			days = n
+		}
+		change.SecurityLogDays = &days
+	}
 	if change.SessionMaxAgeMinutes != nil && change.SessionIdleMinutes != nil && *change.SessionMaxAgeMinutes > 0 && *change.SessionIdleMinutes > *change.SessionMaxAgeMinutes {
 		PrintWarn(osStderr, "the idle limit is longer than the maximum age, so it has no effect")
 	}
@@ -217,6 +237,9 @@ func cmdAuthConfig(args []string) int {
 	if len(set) == 0 && len(unset) == 0 {
 		return showAuthConfig(ctx, app)
 	}
+	if err := checkAuthTestUsersScope(ctx, client, app, *scope, change); err != nil {
+		return printErr("Test users stay off in production", err)
+	}
 	if set["AUTH_SSO"] == "1" {
 		if err := ensureAuthSAMLKey(ctx, client, app.Slug, *scope, set); err != nil {
 			return printErr("Could not create the SAML key", err)
@@ -246,6 +269,101 @@ func cmdAuthConfig(args []string) int {
 	return 0
 }
 
+// authTestUserFlags are the test-user settings (ADR-20261129091127).
+type authTestUserFlags struct{ users, code, app *string }
+
+func (f authTestUserFlags) apply(given map[string]bool, change *authsettings.Change, scope string) error {
+	for name, target := range map[string]struct {
+		value *string
+		field **bool
+	}{"test-users": {f.users, &change.TestUsers}, "test-app": {f.app, &change.TestApp}} {
+		if !given[name] {
+			continue
+		}
+		on, err := parseOnOff(name, *target.value)
+		if err != nil {
+			return err
+		}
+		*target.field = &on
+	}
+	if given["test-code"] {
+		change.TestCode = f.code
+	}
+	// Unmarking a test app may leave test users on where real users sign in;
+	// say whether they stay on, so the environment is checked again.
+	if change.TestApp != nil && !*change.TestApp && change.TestUsers == nil {
+		return errors.New("--test-app off needs --test-users off, or --test-users on with --test-code, so the environment is checked again")
+	}
+	change.TestScope = scope
+	return nil
+}
+
+// checkAuthTestUsersScope refuses test users in a scope that may serve real
+// users (default, production, or a protected environment of the app's
+// project, whatever its name), unless the app is (or is being) marked as a
+// test app.
+func checkAuthTestUsersScope(ctx context.Context, client *api.Client, app api.AppResponse, scope string, change authsettings.Change) error {
+	if change.TestUsers == nil || !*change.TestUsers {
+		return nil
+	}
+	production := authsettings.ProductionScope(scope)
+	if !production {
+		protected, err := authProtectedEnvironment(ctx, client, app, scope)
+		if err != nil {
+			return fmt.Errorf("could not check whether the %s environment is protected: %w", scope, err)
+		}
+		production = protected
+	}
+	if !production {
+		return nil
+	}
+	if change.TestApp != nil {
+		if *change.TestApp {
+			return nil
+		}
+	} else if scope == api.DefaultEnvScope {
+		// The running settings the CLI can read are the default scope's; any
+		// other production scope must be marked in the same change.
+		running, err := fetchAuthSettings(ctx, app)
+		if err != nil {
+			return fmt.Errorf("could not read %s's settings to see whether it is a test app (%w); if it is, pass --test-app on with --test-users on", app.Slug, err)
+		}
+		if running.TestUsers.TestApp {
+			return nil
+		}
+	}
+	return fmt.Errorf("the %s environment may serve real users; turn test users on in a staging or preview environment (--env staging), or mark %s as a test app with --test-app on if it never serves real users", scope, app.Slug)
+}
+
+// authProtectedEnvironment reports whether scope is a protected environment
+// of the app's project. A standalone app, or a scope the project does not
+// register, has none.
+func authProtectedEnvironment(ctx context.Context, client *api.Client, app api.AppResponse, scope string) (bool, error) {
+	if app.ProjectID == "" {
+		return false, nil
+	}
+	projects, err := client.ListProjects(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, project := range projects {
+		if project.ID != app.ProjectID {
+			continue
+		}
+		env, err := client.GetProjectEnvironment(ctx, project.Slug, scope)
+		if isNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return env.Protected, nil
+	}
+	// The app names a project the caller cannot list: whether its
+	// environment is protected is unknown, so it is not assumed safe.
+	return false, fmt.Errorf("%s's project is not among your projects", app.Slug)
+}
+
 // ensureAuthSAMLKey adds the SAML signing key the first time SSO is turned
 // on. An existing key is kept, so identity providers keep trusting the app.
 func ensureAuthSAMLKey(ctx context.Context, client *api.Client, app, scope string, set map[string]string) error {
@@ -264,6 +382,14 @@ func ensureAuthSAMLKey(ctx context.Context, client *api.Client, app, scope strin
 	}
 	set[authsettings.SAMLKeySecret] = key
 	return nil
+}
+
+func authTestUsersSummary(settings authPublicSettings) string {
+	state := onOff(settings.TestUsers.Enabled)
+	if settings.TestUsers.TestApp {
+		state += " (test app)"
+	}
+	return state
 }
 
 func authMFASummary(settings authPublicSettings) string {
@@ -585,7 +711,7 @@ func showAuthConfig(ctx context.Context, app api.AppResponse) int {
 	for _, row := range [][2]string{
 		{"site URL", settings.SiteURL}, {"redirect URLs", redirects}, {"sign-up", signup},
 		{"sign-in methods", strings.Join(providers, ", ")}, {"passwords", passwords},
-		{"MFA", authMFASummary(settings)}, {"passkeys", passkeys}, {"phone (SMS)", phone}, {"organization SSO", sso}, {"OAuth server", oauth}, {"anonymous users", anonymousUsers}, {"identity linking", onOff(settings.IdentityLinking)}, {"self-deletion", onOff(settings.SelfDeletion)}, {"org claims", onOff(settings.OrganizationClaims)}, {"impersonation", onOff(settings.Impersonation)}, {"wallet sign-in", authWeb3Summary(settings)}, {"sessions", authSessionsSummary(settings)}, {"org domains", authOrgDomainsSummary(settings)}, {"service accounts", authServiceAccountsSummary(settings)}, {"CAPTCHA", captchaState}, {"sign-in protection", authSecuritySummary(settings)}, {"hosted pages", branding},
+		{"MFA", authMFASummary(settings)}, {"passkeys", passkeys}, {"phone (SMS)", phone}, {"organization SSO", sso}, {"OAuth server", oauth}, {"anonymous users", anonymousUsers}, {"identity linking", onOff(settings.IdentityLinking)}, {"self-deletion", onOff(settings.SelfDeletion)}, {"org claims", onOff(settings.OrganizationClaims)}, {"impersonation", onOff(settings.Impersonation)}, {"test users", authTestUsersSummary(settings)}, {"wallet sign-in", authWeb3Summary(settings)}, {"sessions", authSessionsSummary(settings)}, {"org domains", authOrgDomainsSummary(settings)}, {"service accounts", authServiceAccountsSummary(settings)}, {"CAPTCHA", captchaState}, {"sign-in protection", authSecuritySummary(settings)}, {"hosted pages", branding},
 		{"email delivery", email}, {"lifecycle events", events}, {"activity kept", retention}, {"signing key", keys},
 	} {
 		_, _ = fmt.Fprintf(osStdout, "  %-16s %s\n", row[0]+":", row[1])
@@ -600,6 +726,9 @@ func showAuthConfig(ctx context.Context, app api.AppResponse) int {
 // to automated abuse, each with the change that closes it.
 func authSecurityWarnings(settings authPublicSettings) []string {
 	var out []string
+	if authNeedsEmailProvider(settings) {
+		out = append(out, "no email provider: sign-up confirmations, password resets and magic links fail. Add one with --email-provider resend|postmark --email-from FROM --email-api-key-stdin.")
+	}
 	if settings.Signup.Enabled && settings.Captcha == nil {
 		out = append(out, "CAPTCHA is off: bots can create users and try passwords from many addresses. Turn it on with --captcha turnstile|hcaptcha.")
 	}
@@ -775,7 +904,11 @@ func authSecuritySummary(settings authPublicSettings) string {
 	if s.MessagesPerNetwork != nil {
 		network = fmt.Sprintf("%d per network", *s.MessagesPerNetwork)
 	}
-	return fmt.Sprintf("%s; at most %d messages an hour per recipient, %s", alerts, s.MessagesPerRecipient, network)
+	summary := fmt.Sprintf("%s; at most %d messages an hour per recipient, %s", alerts, s.MessagesPerRecipient, network)
+	if s.LogDays != nil {
+		summary += fmt.Sprintf("; security events kept %d days", *s.LogDays)
+	}
+	return summary
 }
 
 // authServiceAccountsSummary says whether organizations may make service

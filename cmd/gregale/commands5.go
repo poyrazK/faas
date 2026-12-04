@@ -293,14 +293,14 @@ func cmdStatus(args []string) int {
 func cmdEnv(args []string) int {
 	if len(args) == 0 || args[0] == "clone-status" && !fullEnvironmentCloneCLI() ||
 		args[0] == "resume-automation" && !fullEnvironmentCloneCLI() && !environmentBranchCLI() {
-		usage := "usage: gregale env <set|unset|list|create|pull|push|diff|history|rollback>"
+		usage := "usage: gregale env <set|unset|list|create|pull|push|diff|history|rollback|exec>"
 		switch {
 		case fullEnvironmentCloneCLI():
-			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|diff|history|rollback>"
+			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|diff|history|rollback|exec>"
 		case environmentBranchCLI():
 			// Branches copy their parent's automation paused too
 			// (ADR-20261031193635 amendment 2026-11-17).
-			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|diff|history|rollback>"
+			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|diff|history|rollback|exec>"
 		}
 		PrintUsage(osStderr, usage, "env")
 		return 1
@@ -310,6 +310,8 @@ func cmdEnv(args []string) int {
 		return envHistory(args[1:])
 	case "rollback":
 		return envRollback(args[1:])
+	case "exec":
+		return envExec(args[1:])
 	case "create":
 		return envCreate(args[1:])
 	case "clone-status":
@@ -353,11 +355,13 @@ func envAssignmentKeys(data []byte) map[string]struct{} {
 }
 
 type envPushReceipt struct {
-	AppSlug                  string           `json:"app_slug"`
-	Scope                    string           `json:"scope"`
-	Result                   string           `json:"result"`
-	UpdatedKeys              []string         `json:"updated_keys"`
-	UpdatedKeyCount          int              `json:"updated_key_count"`
+	AppSlug         string   `json:"app_slug"`
+	Scope           string   `json:"scope"`
+	Result          string   `json:"result"`
+	UpdatedKeys     []string `json:"updated_keys"`
+	UpdatedKeyCount int      `json:"updated_key_count"`
+	// Plain reports `env push --plain`: the keys were written readable.
+	Plain                    bool             `json:"plain,omitempty"`
 	ApplyMode                string           `json:"apply_mode"`
 	RestartRequested         bool             `json:"restart_requested"`
 	WakeID                   string           `json:"wake_id,omitempty"`
@@ -390,13 +394,14 @@ func envPush(args []string) int {
 	in := fs.String("f", ".env", "input file (default .env)")
 	fromStdin := fs.Bool("from-stdin", false, "read KEY=VALUE pairs from stdin (one per line)")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait for application acknowledgements for uploaded keys")
-	timeout := fs.Duration("timeout", 2*time.Minute, "maximum restart and acknowledgement wait after uploading")
+	timeout := fs.Duration("timeout", 2*time.Minute, "with --wait-for-ack: maximum restart and acknowledgement wait after uploading")
 	restart := fs.Bool("restart", false, "restart app after applying changes (otherwise changes apply on next cold wake)")
 	// --secret-scan reports pairs that look like known credentials. env push
 	// seals every value, so in the default mode a finding is a note and the
 	// pair is still pushed; strict refuses the whole push.
 	secretScan := fs.String("secret-scan", "on", "note pairs that match known credential patterns; all pushed values are sealed (on|off|strict|source-tree; strict refuses the push)")
 	noGuard := fs.Bool("no-guard", false, "do not open a config guard for these changes (ADR-1451)")
+	plain := fs.Bool("plain", false, "store the pairs as readable, non-secret variables; refuses values that look like credentials")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -410,7 +415,10 @@ func envPush(args []string) int {
 		}
 	})
 	if *timeout <= 0 || (timeoutSpecified && !*waitForAck) {
-		return printErr("Invalid env wait options", errors.New("--timeout must be positive and requires --wait-for-ack when supplied"))
+		return printErr("Invalid env wait options", errors.New("--timeout applies only with --wait-for-ack (add it to wait for the restart and acknowledgements); --restart alone does not wait"))
+	}
+	if *plain && *waitForAck {
+		return printErr("Invalid --plain", errors.New("--wait-for-ack waits for sealed secret delivery; plain variables apply on the next cold wake or with --restart"))
 	}
 	secretScanMode, secretScanErr := parseSecretScanFlag(*secretScan)
 	if secretScanErr != nil {
@@ -516,6 +524,17 @@ func envPush(args []string) int {
 			return printErr("Invalid secret key", fmt.Errorf("pair %d (%s): %s; nothing was written", i+1, p.k, problem.Detail))
 		}
 	}
+	// ADR-20261128195037 §1.4: a plain value is readable, so --plain refuses
+	// the whole push when any value looks like a credential.
+	if *plain && secretScanMode.isScanEnabled() {
+		values := make([][2]string, len(pairs))
+		for i, p := range pairs {
+			values[i] = [2]string{p.k, p.v}
+		}
+		if err := refusePlainCredentials(values); err != nil {
+			return printErr("Refusing to store a credential as plain", fmt.Errorf("%w; nothing was written", err))
+		}
+	}
 	if *dryRun {
 		previewPairs := make([]secretsPair, len(pairs))
 		for i, p := range pairs {
@@ -529,11 +548,12 @@ func envPush(args []string) int {
 	}
 	// Secret-scan pass: scan the parsed pairs (in-memory; no file I/O
 	// because the values are already in hand) for known credential
-	// patterns. env push writes every pair to the sealed store, so a
-	// finding is reported as a note on what is being sealed and the pair
-	// is still pushed; dropping it left apps without the credential the
-	// .env file was pushed to deliver. Strict mode still refuses the push.
-	if secretScanMode.isScanEnabled() {
+	// patterns. Without --plain env push writes every pair to the sealed
+	// store, so a finding is reported as a note on what is being sealed
+	// and the pair is still pushed; dropping it left apps without the
+	// credential the .env file was pushed to deliver. Strict mode still
+	// refuses the push. A --plain push is checked above instead.
+	if secretScanMode.isScanEnabled() && !*plain {
 		origin := envPushOrigin(*in, *fromStdin)
 		scanPairs := make([]secretscan.Pair, len(pairs))
 		for i, p := range pairs {
@@ -592,10 +612,16 @@ func envPush(args []string) int {
 	printMutationTarget(*app, *scope, appSource, scopeSource)
 	receipt := envPushReceipt{
 		AppSlug: *app, Scope: scopeOrDefault(*scope), Result: "applied",
-		UpdatedKeys: []string{}, ApplyMode: "next_cold_wake",
+		UpdatedKeys: []string{}, ApplyMode: "next_cold_wake", Plain: *plain,
+	}
+	write := client.SetSecretWithScope
+	if *plain {
+		write = func(ctx context.Context, app, key, value, scope string) error {
+			return client.PutAppEnvInScope(ctx, app, scope, key, value)
+		}
 	}
 	for _, p := range pairs {
-		if err := client.SetSecretWithScope(context.Background(), *app, p.k, p.v, *scope); err != nil {
+		if err := write(context.Background(), *app, p.k, p.v, *scope); err != nil {
 			receipt.Result, receipt.FailedKey = "partial", p.k
 			return envPushFailure(receipt, "Set "+p.k+" failed", err)
 		}
@@ -716,7 +742,7 @@ func openCustomerFile(path string) (*os.File, error) {
 
 // --- app scale / rename (called from cmdAppDispatch) ------------------------
 
-const appScaleUsage = "usage: gregale app scale <slug> [--interactive | --plan [--out PATH] | --apply PLAN.json --confirm] [--environment SLUG] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol http1|http2|grpc]"
+const appScaleUsage = "usage: gregale app scale <slug> [--interactive | --plan [--out PATH] [--postgres-pool-max N] | --apply PLAN.json --confirm] [--environment SLUG] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol http1|http2|grpc]"
 
 // cmdAppScale is the subcommand form of `gregale app <slug> scale ...`.
 // Uses the same fs.Visit pattern so 0 is distinguishable from "unset".
@@ -735,6 +761,7 @@ func cmdAppScale(slug string, args []string) int {
 	interactive := fs.Bool("interactive", false, "choose resource settings with a guided preview and confirmation")
 	planOnly := fs.Bool("plan", false, "show the proposed change, plan limits and resident-usage estimate without applying it")
 	planOutput := fs.String("out", "", "write a reusable reviewed plan to a new JSON file (requires --plan)")
+	postgresPoolMax := fs.Int("postgres-pool-max", 0, "total PostgreSQL connections per replica per bound database (preview assumption)")
 	applyPlan := fs.String("apply", "", "apply a saved scale plan JSON file")
 	confirmPlan := fs.Bool("confirm", false, "confirm applying the saved plan (requires --apply)")
 	// app scale applies without a prompt; --yes is accepted so scripts that
@@ -808,6 +835,14 @@ func cmdAppScale(slug string, args []string) int {
 	}
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	if explicit["postgres-pool-max"] {
+		if !*planOnly || !explicit["max-concurrency"] {
+			return printErr("Invalid scale plan flags", fmt.Errorf("--postgres-pool-max requires --plan and --max-concurrency"))
+		}
+		if *postgresPoolMax < 1 || *postgresPoolMax > api.PostgresPoolMaxAccepted {
+			return printErr("Invalid --postgres-pool-max", fmt.Errorf("must be between 1 and %d", api.PostgresPoolMaxAccepted))
+		}
+	}
 	if *interactive {
 		if explicit["plan"] || explicit["out"] || explicit["apply"] || explicit["confirm"] || appScaleHasSettingFlags(explicit) {
 			return printErr("Invalid interactive scale flags", fmt.Errorf("--interactive accepts only --environment; enter settings in the guided flow"))
@@ -1001,7 +1036,7 @@ func cmdAppScale(slug string, args []string) int {
 		// merge reads above shows up as a different one.
 		observed := int64(-1)
 		previewClient := environmentAppClient{Client: client, environment: *environment, revision: &observed}
-		return cmdAppScalePlan(client, previewClient, slug, *environment, req, *planOutput, expectedWorkloadRevision)
+		return cmdAppScalePlan(client, previewClient, slug, *environment, req, *planOutput, expectedWorkloadRevision, *postgresPoolMax)
 	}
 	printAppSettingsTarget(slug, *environment, "explicit --environment", req)
 	updated, err := appClient.UpdateApp(context.Background(), slug, req)
@@ -1134,7 +1169,7 @@ func linkedAppBeforeSettingsFlags(args []string) []string {
 
 func cmdAppDispatch(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> [scale|costs [--month YYYY-MM] [--json]|rename <new>|restart|exec -- <command> [args...]|security [--posture|--require-signed=true|false|--security-policy=off|warn|enforce]|egress-allowlist {show|add <cidr>|remove <cidr>|clear}|egress-ports {show|add <port>|remove <port>|clear}|network {show|doctor|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}|traffic-status|routes|tcp|streaming-cap|--ram N|--max-concurrency N|--idle SEC|--min N|--maintenance|--no-maintenance|--streaming-enabled|--no-streaming-enabled|--websocket-enabled|--no-websocket|--route-metrics|--no-route-metrics|--consumer-auth-mode optional|required|--platform-tenant-required|--no-platform-tenant-required]", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> [scale|costs [--month YYYY-MM] [--json]|rename <new>|restart|exec -- <command> [args...]|security [--posture|--require-signed=true|false|--security-policy=off|warn|enforce]|egress-allowlist {show|add <cidr>|remove <cidr>|clear}|egress-ports {show|add <port>|remove <port>|clear}|network {show|doctor|blocked [--since 24h] [--limit N]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}|traffic-status|routes|tcp|streaming-cap|--ram N|--max-concurrency N|--idle SEC|--min N|--maintenance|--no-maintenance|--streaming-enabled|--no-streaming-enabled|--websocket-enabled|--no-websocket|--route-metrics|--no-route-metrics|--consumer-auth-mode optional|required|--platform-tenant-required|--no-platform-tenant-required]", "apps")
 		return 1
 	}
 	if args[0] == subWait && hasSelectorFlag(args[1:]) {
@@ -1248,13 +1283,22 @@ func cmdPlan(args []string) int {
 	if err != nil {
 		return printErr("Could not fetch account", err)
 	}
+	if org := client.ProjectOrganization(); org != "" {
+		// gregale --org <slug> billing plan: the client sends the change to
+		// the organization, so compare against the organization's plan.
+		current, err := client.GetOrg(context.Background(), org)
+		if err != nil {
+			return printErr("Could not fetch organization", err)
+		}
+		acct.Plan = current.Plan
+	}
 	if acct.Plan != "" && planRank[api.Plan(acct.Plan)] > planRank[target] && !*yes {
 		question := fmt.Sprintf("Downgrade from %s to %s: existing apps may exceed the new plan's limits. Continue?", acct.Plan, target)
 		if code := confirmYesNo(question, "--yes", "the plan downgrade"); code != 0 {
 			return code
 		}
 	}
-	updated, err := client.ChangePlan(context.Background(), string(target))
+	updated, response, err := changePlanFor(client, target)
 	if err != nil {
 		// 402 with a checkout / portal URL is not a failure: the provider
 		// must confirm the paid upgrade, and the URL is where the customer
@@ -1265,7 +1309,7 @@ func cmdPlan(args []string) int {
 			return renderPlanCheckoutHandoff(ae, target)
 		}
 		if errors.As(err, &ae) && ae.Problem.Code == api.CodeBillingSubscriptionEnding && !jsonOutput && acct.Plan != "" {
-			PrintWarn(osStderr, "Keep the subscription first: gregale billing plan %s", acct.Plan)
+			PrintWarn(osStderr, "Keep the subscription first: %s", billingPlanCommand(acct.Plan))
 		}
 		return printErr("Plan change failed", err)
 	}
@@ -1273,8 +1317,9 @@ func cmdPlan(args []string) int {
 		// The account as apid returned it: plan, plus plan_change_status,
 		// requested_plan and effective_at when the change is scheduled or
 		// a scheduled change was undone. Scripts branch on these instead
-		// of the human lines below.
-		return jsonOut(writeJSON(updated))
+		// of the human lines below. Under --org it is the organization's
+		// plan result (org_id, plan, ...), not an account.
+		return jsonOut(writeJSON(response))
 	}
 	if updated.PlanChangeStatus == "scheduled_change_undone" {
 		PrintOK(osStdout, "Kept the %s subscription: its scheduled cancellation or plan change was undone", updated.Plan)
@@ -1296,6 +1341,23 @@ func cmdPlan(args []string) int {
 	}
 	PrintOK(osStdout, "Plan changed to %s", updated.Plan)
 	return 0
+}
+
+// changePlanFor changes the personal account's plan, or under --org the
+// organization's (ADR-20261127200000). It returns the fields the human output
+// reads and the response as apid sent it, for --json.
+func changePlanFor(client *Client, target api.Plan) (api.AccountResponse, any, error) {
+	ctx := context.Background()
+	if org := client.ProjectOrganization(); org != "" {
+		res, err := client.ChangeOrgPlan(ctx, org, target)
+		if err != nil {
+			return api.AccountResponse{}, nil, err
+		}
+		return api.AccountResponse{Plan: string(res.Plan), PlanChangeStatus: res.PlanChangeStatus,
+			RequestedPlan: res.RequestedPlan, EffectiveAt: res.EffectiveAt}, res, nil
+	}
+	res, err := client.ChangePlan(ctx, string(target))
+	return res, res, err
 }
 
 // --- dashboard -------------------------------------------------------------

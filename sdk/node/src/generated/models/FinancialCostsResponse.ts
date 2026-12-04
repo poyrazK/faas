@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { FinancialCostBreakdown } from './FinancialCostBreakdown.js';
 import type { FinancialMeterCosts } from './FinancialMeterCosts.js';
 import type { Invoice } from './Invoice.js';
 /**
@@ -21,5 +22,10 @@ export type FinancialCostsResponse = {
   invoices: Array<Invoice>;
   invoice_reconciliation: 'not_reconciled';
   missing_bill_components: Array<string>;
+  /**
+   * The account's managed Redis cache apps among the report's applications, so a listing can show caches on their own lines. Their cost is already in the meters. Omitted when the account has none.
+   */
+  redis_cache_app_ids?: Array<string>;
+  breakdown?: FinancialCostBreakdown;
 };
 

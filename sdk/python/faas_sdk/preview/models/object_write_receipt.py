@@ -37,6 +37,8 @@ class ObjectWriteReceipt:
     """Confirmed ETag; empty until completion."""
     status: ObjectWriteReceiptStatus
     created_at: datetime.datetime
+    checksum_sha256: str | Unset = UNSET
+    """Provider-verified SHA-256 for the completed signed PUT."""
     error_code: ObjectWriteReceiptErrorCode | Unset = UNSET
     encryption: ObjectEncryption | Unset = UNSET
     """Owned encryption selection for object writes and upload policies. KMS requires an enrolled Gregale key
@@ -63,6 +65,8 @@ class ObjectWriteReceipt:
 
         created_at = self.created_at.isoformat()
 
+        checksum_sha256 = self.checksum_sha256
+
         error_code: str | Unset = UNSET
         if not isinstance(self.error_code, Unset):
             error_code = self.error_code
@@ -86,6 +90,8 @@ class ObjectWriteReceipt:
                 "created_at": created_at,
             }
         )
+        if checksum_sha256 is not UNSET:
+            field_dict["checksum_sha256"] = checksum_sha256
         if error_code is not UNSET:
             field_dict["error_code"] = error_code
         if encryption is not UNSET:
@@ -116,6 +122,8 @@ class ObjectWriteReceipt:
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
+        checksum_sha256 = d.pop("checksum_sha256", UNSET)
+
         _error_code = d.pop("error_code", UNSET)
         error_code: ObjectWriteReceiptErrorCode | Unset
         if isinstance(_error_code, Unset):
@@ -140,6 +148,7 @@ class ObjectWriteReceipt:
             etag=etag,
             status=status,
             created_at=created_at,
+            checksum_sha256=checksum_sha256,
             error_code=error_code,
             encryption=encryption,
         )

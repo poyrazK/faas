@@ -1,0 +1,96 @@
+-- migration-compat: expand
+-- +goose Up
+SET LOCAL lock_timeout = '5s';
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION valid_object_conditional_url_request(r jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
+        resume jsonb;
+BEGIN
+ IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'resume_range' THEN
+  resume:=r->'resume_range';
+  IF r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR jsonb_typeof(resume) IS DISTINCT FROM 'object' OR
+   resume-ARRAY['offset','size_bytes']<>'{}' OR jsonb_typeof(resume->'offset') IS DISTINCT FROM 'number' OR
+   jsonb_typeof(resume->'size_bytes') IS DISTINCT FROM 'number' OR (resume->>'offset') !~ '^[1-9][0-9]*$' OR
+   (resume->>'size_bytes') !~ '^[1-9][0-9]*$' OR (resume->>'offset')::bigint >= (resume->>'size_bytes')::bigint OR
+   (resume->>'size_bytes')::bigint>5497558138880 THEN RETURN false; END IF;
+  r:=r-'resume_range';
+ END IF;
+ IF r ? 'verify_multipart' AND (r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR
+  r->>'checksum_mode' IS DISTINCT FROM 'ENABLED') THEN RETURN false; END IF;
+ r:=r-'verify_multipart';
+ IF r ? 'checksum_mode' THEN
+  IF r->>'method' IS DISTINCT FROM 'GET' OR r->>'checksum_mode' IS DISTINCT FROM 'ENABLED' OR
+   r ? 'multipart' OR r ? 'checksum_sha256' OR r ? 'if_none_match' THEN RETURN false; END IF;
+  IF r ? 'version_id' THEN
+   IF r ? 'if_match' THEN RETURN false; END IF;
+  ELSIF jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match')>256 OR
+   (r->>'if_match') COLLATE "C" !~ '^"[!#-~]+"$' THEN RETURN false;
+  END IF;
+  RETURN coalesce(valid_object_versioned_url_request(r-ARRAY['checksum_mode','if_match']),false);
+ END IF;
+ IF r ? 'checksum_sha256' THEN
+  IF r->>'method' IS DISTINCT FROM 'PUT' OR r ? 'multipart' OR
+   jsonb_typeof(r->'checksum_sha256') IS DISTINCT FROM 'string' OR (r->>'checksum_sha256') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r-'checksum_sha256';
+ END IF;
+ IF part_checksum IS NOT NULL THEN
+  IF jsonb_typeof(part_checksum) IS DISTINCT FROM 'string' OR (r #>> '{multipart,checksum_sha256}') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r #- '{multipart,checksum_sha256}';
+ END IF;
+ IF NOT coalesce(valid_object_versioned_url_request(r-ARRAY['if_match','if_none_match']),false) THEN RETURN false; END IF;
+ IF NOT (r ? 'if_match' OR r ? 'if_none_match') THEN RETURN true; END IF;
+ IF r->>'method'<>'PUT' OR r ? 'multipart' OR r ? 'if_match' AND r ? 'if_none_match' THEN RETURN false; END IF;
+ IF r ? 'if_match' AND (jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match') NOT BETWEEN 1 AND 256 OR (r->>'if_match') ~ '[\x01-\x1f\x7f]') THEN RETURN false; END IF;
+ IF r ? 'if_none_match' AND (jsonb_typeof(r->'if_none_match') IS DISTINCT FROM 'string' OR r->>'if_none_match'<>'*') THEN RETURN false; END IF;
+ RETURN true;
+EXCEPTION WHEN OTHERS THEN RETURN false;
+END $$;
+-- +goose StatementEnd
+
+-- +goose Down
+SET LOCAL lock_timeout = '5s';
+
+-- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM object_storage_s3_credentials WHERE url_request ? 'resume_range') THEN
+  RAISE EXCEPTION 'Cannot discard persisted ranged verified-download authority';
+ END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION valid_object_conditional_url_request(r jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
+BEGIN
+ IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'verify_multipart' AND (r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR
+  r->>'checksum_mode' IS DISTINCT FROM 'ENABLED') THEN RETURN false; END IF;
+ r:=r-'verify_multipart';
+ IF r ? 'checksum_mode' THEN
+  IF r->>'method' IS DISTINCT FROM 'GET' OR r->>'checksum_mode' IS DISTINCT FROM 'ENABLED' OR
+   r ? 'multipart' OR r ? 'checksum_sha256' OR r ? 'if_none_match' THEN RETURN false; END IF;
+  IF r ? 'version_id' THEN
+   IF r ? 'if_match' THEN RETURN false; END IF;
+  ELSIF jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match')>256 OR
+   (r->>'if_match') COLLATE "C" !~ '^"[!#-~]+"$' THEN RETURN false;
+  END IF;
+  RETURN coalesce(valid_object_versioned_url_request(r-ARRAY['checksum_mode','if_match']),false);
+ END IF;
+ IF r ? 'checksum_sha256' THEN
+  IF r->>'method' IS DISTINCT FROM 'PUT' OR r ? 'multipart' OR
+   jsonb_typeof(r->'checksum_sha256') IS DISTINCT FROM 'string' OR (r->>'checksum_sha256') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r-'checksum_sha256';
+ END IF;
+ IF part_checksum IS NOT NULL THEN
+  IF jsonb_typeof(part_checksum) IS DISTINCT FROM 'string' OR (r #>> '{multipart,checksum_sha256}') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r #- '{multipart,checksum_sha256}';
+ END IF;
+ IF NOT coalesce(valid_object_versioned_url_request(r-ARRAY['if_match','if_none_match']),false) THEN RETURN false; END IF;
+ IF NOT (r ? 'if_match' OR r ? 'if_none_match') THEN RETURN true; END IF;
+ IF r->>'method'<>'PUT' OR r ? 'multipart' OR r ? 'if_match' AND r ? 'if_none_match' THEN RETURN false; END IF;
+ IF r ? 'if_match' AND (jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match') NOT BETWEEN 1 AND 256 OR (r->>'if_match') ~ '[\x01-\x1f\x7f]') THEN RETURN false; END IF;
+ IF r ? 'if_none_match' AND (jsonb_typeof(r->'if_none_match') IS DISTINCT FROM 'string' OR r->>'if_none_match'<>'*') THEN RETURN false; END IF;
+ RETURN true;
+EXCEPTION WHEN OTHERS THEN RETURN false;
+END $$;
+-- +goose StatementEnd

@@ -65,6 +65,14 @@ runtime base, is capped by plan: 256 MB on Free, 512 MB on Hobby, 1 GB on
 Pro and 2 GB on Scale. Use a multi-stage Dockerfile, prune development
 dependencies, or exclude build inputs from the final stage to fit.
 
+A deployment over the cap fails with `app_layer_too_large`. When the
+built image is over, the failure says how much the build needs and lists
+the five largest parts of the layer: dependencies by package name, such as
+`@prisma/engines 112 MB`, and other files by top-level directory, such as
+`app/.next`. It also names the smallest plan that holds the build. An image
+whose layers unpack to far more than the cap stops while unpacking, before
+it can be measured, and gets the general advice only.
+
 A Node app built from source on Node 24 runs on the shared Node runtime,
 and its layer holds only `/app`, when its start command is a plain command
 such as `node server.js`, or npm, pnpm or yarn running one `package.json`
@@ -78,5 +86,41 @@ runs as written, without the package manager, so it must not:
 
 Yarn Plug'n'Play installs need yarn to run; set `nodeLinker: node-modules`
 in `.yarnrc.yml`. Any other app also carries Node and its package manager
-in its layer. Next.js and Bun apps have their own rules: see
-[Deploy Next.js](deploy-nextjs.md) and [Deploy Bun](deploy-bun.md).
+in its layer. Next.js, Nuxt and Bun apps have their own rules: see
+[Deploy Next.js](deploy-nextjs.md), [Deploy Nuxt](deploy-nuxt.md) and
+[Deploy Bun](deploy-bun.md).
+
+#### Only the dependencies the app loads
+
+A Node app built from source on Node 24 ships only the `node_modules` files
+its start command and its release command load. After the build, Gregale
+traces the files those commands load, the way Next.js traces its standalone
+server, and the app layer keeps those files, the native packages they need
+for Linux, and everything outside `node_modules` (your sources, the build
+output, `public/`, migrations). Build tools, type packages, test tools and
+dependencies the server never loads stay out, so the layer, and the
+snapshot every wake restores, is often a tenth of the installed size.
+
+The build log says what was traced:
+
+```
+Node dependency trace: the app loads 19 MB of its 147 MB of node_modules (439 paths), traced from "npm run start"
+```
+
+Next.js apps that ship a standalone server, Nuxt apps that ship their Nitro
+output, Bun apps and Yarn Plug'n'Play installs are not traced. A start or
+release command the build cannot read as plain words (a pipe, a redirect,
+quotes, `node -e`) ships all of `node_modules`, and the build log says why.
+
+A module the app loads by a name built at runtime, for example a plugin
+system that reads package names from a config file, can be missed. The app
+then fails on start with `Cannot find module`, and `gregale deploy` names
+the module. To ship all of `node_modules`, set this in `gregale.yaml`:
+
+```yaml
+trace_dependencies: false
+```
+
+Commands you run with `gregale app exec` use the same app layer: one that
+needs a package the server never loads needs `trace_dependencies: false`
+too.

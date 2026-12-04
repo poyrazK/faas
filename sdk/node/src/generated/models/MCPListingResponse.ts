@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { MCPListingTool } from './MCPListingTool.js';
+import type { MCPToolScan } from './MCPToolScan.js';
 /**
  * A sold MCP server's published listing, as its owner sees it.
  */
@@ -30,5 +31,22 @@ export type MCPListingResponse = {
    * The registry server.json, when registry_name is set.
    */
   server_json_url?: string;
+  /**
+   * The published tool contract's digest; absent when the listing is not gated.
+   */
+  contract_sha256?: string;
+  /**
+   * The app secret the gate sends as a bearer token.
+   */
+  probe_secret?: string;
+  tool_scan?: MCPToolScan;
+  /**
+   * The stored behavior checks, every comparison's match explicit.
+   */
+  behavior_checks?: Record<string, any>;
+  /**
+   * SHA-256 of the stored behavior checks.
+   */
+  behavior_checks_sha256?: string;
 };
 

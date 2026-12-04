@@ -47,6 +47,9 @@ func TestHandlePullRequest_BranchPreviews(t *testing.T) {
 		branches   *fakePullRequestBranches
 		wantBranch bool
 		wantReason string
+		// quiet: an app preview whose comment gives no branch reason, as
+		// for a project that never chose branch previews.
+		quiet bool
 	}{
 		{name: "app mode", mode: state.PreviewModeApp, branches: &fakePullRequestBranches{ensure: ready}},
 		{name: "branch mode", mode: state.PreviewModeBranch, branches: &fakePullRequestBranches{ensure: ready}, wantBranch: true},
@@ -54,9 +57,11 @@ func TestHandlePullRequest_BranchPreviews(t *testing.T) {
 			branches:   &fakePullRequestBranches{ensure: &githubdpb.EnsurePullRequestBranchResponse{FallbackReason: "limit 5, observed 5, so it gets an app preview."}},
 			wantReason: "limit 5, observed 5"},
 		{name: "older apid", mode: state.PreviewModeBranch,
-			branches:   &fakePullRequestBranches{ensureErr: status.Error(codes.Unimplemented, "unknown method")},
-			wantReason: branchPreviewUnavailable},
-		{name: "no bridge", mode: state.PreviewModeBranch, wantReason: branchPreviewUnavailable},
+			branches: &fakePullRequestBranches{ensureErr: status.Error(codes.Unimplemented, "unknown method")},
+			quiet:    true},
+		{name: "no bridge", mode: state.PreviewModeBranch, quiet: true},
+		{name: "branches off for the account", mode: state.PreviewModeBranch,
+			branches: &fakePullRequestBranches{ensure: &githubdpb.EnsurePullRequestBranchResponse{}}, quiet: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -125,6 +130,13 @@ func TestHandlePullRequest_BranchPreviews(t *testing.T) {
 				}
 				if !found {
 					t.Fatalf("comments %+v do not say why: %q", rec.comments, tc.wantReason)
+				}
+			}
+			if tc.quiet {
+				for _, comment := range rec.comments {
+					if strings.Contains(comment.body, "app preview") || strings.Contains(comment.body, "unavailable") {
+						t.Fatalf("comment %q gives a branch fallback reason; want a plain app preview", comment.body)
+					}
 				}
 			}
 		})

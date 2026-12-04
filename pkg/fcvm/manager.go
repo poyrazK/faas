@@ -851,11 +851,24 @@ type LiveEgressInstance struct {
 	AppID     string
 	AccountID string
 	Netns     string
+	// StaticEgressIP is the static egress address the instance's flows
+	// leave from (ADR-20261128090000); zero is the node's shared egress
+	// address. It follows the same rule as the host SNAT render.
+	StaticEgressIP netip.Addr
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
 // copy lets callers perform namespace I/O without holding Manager.mu.
 func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
+	// Same lock order as the host policy render: the pin map, then m.mu.
+	m.perAppStaticIPMu.RLock()
+	pins := make(map[string]netip.Addr, len(m.perAppStaticIP))
+	for appID, ip := range m.perAppStaticIP {
+		if ip != nil && !m.perAppStaticBlocked[appID] {
+			pins[appID] = *ip
+		}
+	}
+	m.perAppStaticIPMu.RUnlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]LiveEgressInstance, len(m.live))
@@ -863,7 +876,12 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		out[instance] = LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
+			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
+			entry.StaticEgressIP = ip
+		}
+		out[instance] = entry
 	}
 	return out
 }
@@ -4127,6 +4145,13 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
+	// plan's workspace (WakeSandbox sets it).
+	sandboxLayerBytes int64
+	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
+	// its own capture or a warm one; its restore tracks dirty pages for
+	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
+	sandboxTrackDirty bool
 	// agentRunWaitPauseAfter is the run's model-wait pause delay, accepted
 	// only with agentRunOnly (ADR-20261027090012).
 	agentRunWaitPauseAfter time.Duration
@@ -4143,6 +4168,10 @@ type WakeRequest struct {
 	// boots so no name escapes it.
 	sandboxEgressAllow []string
 	sandboxEgressDeny  []string
+	// sandboxEgressProxy is a web session's opened customer proxy URL,
+	// registered with the agent egress gateway's proxy
+	// (ADR-20261202083459 §1).
+	sandboxEgressProxy string
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
@@ -4754,6 +4783,19 @@ func (m *Manager) ColdBoot(ctx context.Context, req ColdBootRequest) (*Instance,
 	})
 }
 
+// jobKernelKey resolves the kernel a job VM boots. schedd names the
+// version-only key storagekey.Kernel(fcVersion); this node may boot a
+// content-addressed key instead (ADR-20261112030000 amendment 1), and a job
+// must boot the same kernel as the node's app VMs, so that alias maps to the
+// node's own key. Any other key (a test fixture, an operator pin) is kept.
+func (m *Manager) jobKernelKey(requested string) string {
+	if requested != "" && m.paths.Kernel != "" && m.fcVersion != "" &&
+		requested == storagekey.Kernel(m.fcVersion) {
+		return m.paths.Kernel
+	}
+	return requested
+}
+
 // BootJob (issue #1184 Workstream A / ADR-099) is the
 // job-task sibling of ColdBoot. Allocates a slot, plumbs the
 // netns, runs the vmmd-side cold-boot path (BootColdBootForJob +
@@ -4908,7 +4950,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// manifest write; the manager just brokers the lease + netns
 	// and stamps the live record.
 	spec := JobColdBootSpec{
-		KernelKey:      req.KernelKey,
+		KernelKey:      m.jobKernelKey(req.KernelKey),
 		BaseKey:        req.BaseKey,
 		ImageRef:       req.ImageRef,
 		Command:        req.Command,
@@ -4918,15 +4960,18 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 		MemSizeMiB:     req.MemSizeMiB,
 		Tap:            "tap0",
 		TaskTimeoutSec: req.TaskTimeoutSec,
-		StartHeld:      req.StartHeld,
-		LeaseToken:     req.LeaseToken,
-		AccountID:      req.AccountID,
-		RunID:          req.RunID,
-		TaskIndex:      req.TaskIndex,
-		Interactive:    req.Interactive,
-		ImageProcess:   req.ImageProcess,
-		ProcessUser:    req.ProcessUser,
-		ProcessWorkdir: req.ProcessWorkdir,
+		// Prod hunt r87: the job's egress is DNS-gated like an app's,
+		// so it needs the node resolver the app path stages.
+		ServiceDiscoveryIP: jobServiceDiscoveryIP(nc, qualificationOnly),
+		StartHeld:          req.StartHeld,
+		LeaseToken:         req.LeaseToken,
+		AccountID:          req.AccountID,
+		RunID:              req.RunID,
+		TaskIndex:          req.TaskIndex,
+		Interactive:        req.Interactive,
+		ImageProcess:       req.ImageProcess,
+		ProcessUser:        req.ProcessUser,
+		ProcessWorkdir:     req.ProcessWorkdir,
 	}
 	if err = m.vmm.BootColdBootForJob(bootCtx, lease, spec); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: vmm boot: %w", req.Instance, err)
@@ -6296,6 +6341,8 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			AgentInput:         req.agentRunOnly,
 			InputKey:           req.agentRunInputKey,
 			SandboxVolume:      req.sandboxVolume,
+			SandboxLayerBytes:  req.sandboxLayerBytes,
+			sandboxTrackDirty:  req.sandboxTrackDirty,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -6334,6 +6381,13 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			if errors.Is(rErr, errWakeNetwork) {
 				// The overlapped wake network failed; a cold boot would
 				// need the same namespace (wake_network.go).
+				return WakeRestore, rErr
+			}
+			if errors.Is(rErr, ErrSandboxDiskLow) {
+				// The node is below its sandbox free-disk floor: a cold boot
+				// would stage the same drive and be refused again. The
+				// snapshot is fine, so this is no restore failure; schedd
+				// takes the capacity refusal elsewhere.
 				return WakeRestore, rErr
 			}
 			// Fall back to cold boot into the same netns; kill any half-restored VM.

@@ -89,7 +89,7 @@ func (o Owner) Put(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body: "+err.Error()))
 		return
 	}
-	listing, problem := o.validate(r.Context(), req, app)
+	listing, prev, problem := o.validate(r.Context(), req, app, acct)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -101,13 +101,66 @@ func (o Owner) Put(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		return
 	}
 	o.Host.Audit(r.Context(), "mcp_listing.published", acct.ID, map[string]any{"app_id": app.ID, "version": stored.Version, "tools": len(stored.Tools),
-		"contract_sha256": stored.ContractSHA256})
+		"contract_sha256": stored.ContractSHA256, "tool_scan_high": stored.ToolScanHigh, "behavior_checks_sha256": stored.BehaviorChecksSHA256})
+	if stored.ToolScanReview != "" {
+		o.Host.Audit(r.Context(), "mcp_listing.tool_scan_reviewed", acct.ID, map[string]any{"app_id": app.ID, "version": stored.Version,
+			"high": stored.ToolScanHigh, "reason": stored.ToolScanReview})
+	}
+	// ADR-20261129075023: changing the checks every deploy must pass,
+	// weakening them included, is its own audited act.
+	if prevChecks := behaviorChecksSHA(prev); prevChecks != stored.BehaviorChecksSHA256 {
+		o.Host.Audit(r.Context(), "mcp_listing.behavior_checks_changed", acct.ID, map[string]any{"app_id": app.ID, "version": stored.Version,
+			"previous_sha256": prevChecks, "sha256": stored.BehaviorChecksSHA256, "checks": behaviorCheckCount(stored.BehaviorChecks)})
+	}
 	httpkit.WriteJSON(w, http.StatusOK, Response(stored, app.Slug, o.Host.PublicOrigin()))
 }
 
-// validate checks the request and, on a republish without a contract, keeps
-// the one production deploys are checked against now.
-func (o Owner) validate(ctx context.Context, req api.PutMCPListingRequest, app state.App) (state.MCPListing, *api.Problem) {
+// validate checks the request, keeps the current contract on a republish
+// without one, runs the tool safety scan (ADR-20261128135329) and sets the
+// behavior checks (ADR-20261129075023). It also returns the listing
+// published now, nil when there is none.
+func (o Owner) validate(ctx context.Context, req api.PutMCPListingRequest, app state.App, acct state.Account) (state.MCPListing, *state.MCPListing, *api.Problem) {
+	listing, problem := o.keepOrValidate(ctx, req, app)
+	if problem != nil {
+		return listing, nil, problem
+	}
+	var prev *state.MCPListing
+	if store, ok := o.Host.Store().(state.MCPListingStore); ok {
+		current, err := store.GetMCPListing(ctx, app.AccountID, app.ID)
+		switch {
+		case err == nil:
+			prev = &current
+		case !errors.Is(err, state.ErrNotFound):
+			o.Log.Error("read MCP listing", "app_id", app.ID, "err", err)
+			return state.MCPListing{}, nil, api.ErrInternal("could not read the MCP listing")
+		}
+	}
+	if listing, problem = ApplyToolScan(req, listing, prev, "user:"+acct.ID); problem != nil {
+		return listing, prev, problem
+	}
+	listing, problem = ApplyBehaviorChecks(req, listing, prev)
+	return listing, prev, problem
+}
+
+func behaviorChecksSHA(l *state.MCPListing) string {
+	if l == nil {
+		return ""
+	}
+	return l.BehaviorChecksSHA256
+}
+
+// behaviorCheckCount counts stored behavior checks.
+func behaviorCheckCount(raw json.RawMessage) int {
+	var suite struct {
+		Cases []json.RawMessage `json:"cases"`
+	}
+	_ = json.Unmarshal(raw, &suite)
+	return len(suite.Cases)
+}
+
+// keepOrValidate checks the request and, on a republish without a contract,
+// keeps the one production deploys are checked against now.
+func (o Owner) keepOrValidate(ctx context.Context, req api.PutMCPListingRequest, app state.App) (state.MCPListing, *api.Problem) {
 	listing, problem := Validate(req, app.AccountID, app.ID, o.Host.AppHosts(ctx, app))
 	if problem != nil || len(req.Contract) > 0 || req.DropContract {
 		return listing, problem

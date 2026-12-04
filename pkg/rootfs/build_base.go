@@ -420,8 +420,8 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	if err != nil {
 		return BuildResult{}, err
 	}
-	if _, err := CheckCapForStaging(limits, stats); err != nil {
-		return BuildResult{}, err
+	if sizeMB, err := CheckCapForStaging(limits, stats); err != nil {
+		return BuildResult{}, withLayerBreakdown(err, limits, staging, sizeMB, stats.ContentBytes, true)
 	}
 	// Full-rootfs workloads use the image itself as their writable root.
 	// Give them the same total logical capacity promised by
@@ -436,7 +436,8 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	// the dispatch site can map it via api.SentinelToCode.
 	if maxBytes, ok := api.MaxFullRootfsLayerBytes[in.Plan]; ok && maxBytes > 0 {
 		if stats.ContentBytes > maxBytes {
-			return BuildResult{}, api.ErrAppLayerTooLarge(limits, stats.ContentBytes)
+			sizeMB, _ := CheckCapForStaging(limits, stats)
+			return BuildResult{}, withCeilingBreakdown(api.ErrAppLayerTooLarge(limits, stats.ContentBytes), limits, staging, sizeMB, stats.ContentBytes, maxBytes)
 		}
 	}
 

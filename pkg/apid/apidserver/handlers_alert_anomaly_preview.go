@@ -124,11 +124,13 @@ func (s *server) previewAlertAnomaly(w http.ResponseWriter, r *http.Request, acc
 			api.WriteProblem(w, api.ErrAlertRuleInvalid("environment_scope requires incident_replay_start and an environment of this app"))
 			return
 		}
-		if prob := s.alertEnvironmentScopeProblem(ctx, app, scope); prob != nil {
+		env, prob := s.resolveAlertEnvironmentScope(ctx, app, scope)
+		if prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
 		config.EnvironmentScope = scope
+		config.EnvironmentCreatedAt = env.CreatedAt
 	}
 	var preview api.AlertAnomalyPreviewResponse
 	if start.IsZero() {
@@ -176,21 +178,22 @@ func validateAlertEnvironmentMode(scope, metric, comparison string, observeOnly 
 	return nil
 }
 
-func (s *server) alertEnvironmentScopeProblem(ctx context.Context, app state.App, scope string) *api.Problem {
+func (s *server) resolveAlertEnvironmentScope(ctx context.Context, app state.App, scope string) (state.ProjectEnvironment, *api.Problem) {
 	if scope == "" || scope == api.DefaultEnvScope {
-		return nil
+		return state.ProjectEnvironment{}, nil
 	}
 	if !api.ValidProjectEnvironmentSlug(scope) || app.ProjectID == "" {
-		return api.ErrAlertRuleInvalid("environment_scope must name an environment of this app")
+		return state.ProjectEnvironment{}, api.ErrAlertRuleInvalid("environment_scope must name an environment of this app")
 	}
-	if _, err := s.store.ProjectEnvironmentBySlug(ctx, app.AccountID, app.ProjectID, scope); err != nil {
-		if errors.Is(err, state.ErrNotFound) {
-			return api.ErrAlertRuleInvalid("environment_scope must name an environment of this app")
-		}
+	env, err := s.store.ProjectEnvironmentBySlug(ctx, app.AccountID, app.ProjectID, scope)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.ProjectEnvironment{}, api.ErrAlertRuleInvalid("environment_scope must name an environment of this app")
+	}
+	if err != nil {
 		s.log.Warn("alert: load project environment", "app_id", app.ID, "err", err)
-		return api.ErrCapacity("could not resolve the alert environment")
+		return state.ProjectEnvironment{}, api.ErrCapacity("could not resolve the alert environment")
 	}
-	return nil
+	return env, nil
 }
 
 func (s *server) anomalyReplayDeployments(ctx context.Context, accountID, appID, scope string, start time.Time) *api.AlertAnomalyDeploymentContext {

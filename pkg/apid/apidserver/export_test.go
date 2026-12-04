@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
@@ -87,6 +88,16 @@ import (
 )
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
+
+var DeploymentChangeSummary = deploymentChangeSummary
+
+var AuditChangeLabel = auditChangeLabel
+
+var HealthConfidenceFlap = healthConfidenceFlap
+
+var ValidateWebhookURL = validateWebhookURL
+
+var WebhookTargetProblem = webhookTargetProblem
 
 var CronResidentSecondsPerMonth = cronResidentSecondsPerMonth
 
@@ -264,10 +275,14 @@ const RequestAnalyticsRouteMaxLength = requestAnalyticsRouteMaxLength
 const RouteCostByRequestTime = routeCostByRequestTime
 const RouteCostByRequests = routeCostByRequests
 const RuntimeConfigAppNameBlocklist = runtimeConfigAppNameBlocklist
+const RuntimeConfigAppTaskConcurrency = runtimeConfigAppTaskConcurrency
+
+const RuntimeConfigAppTaskQueueDepth = runtimeConfigAppTaskQueueDepth
 const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
 const RuntimeConfigHSTS = runtimeConfigHSTS
+const RuntimeConfigMixedCaseSecretKeys = runtimeConfigMixedCaseSecretKeys
 const RuntimeConfigS3 = runtimeConfigS3
 const RuntimeConfigPlatformReleasePause = runtimeConfigPlatformReleasePause
 const SafeReleaseEmergencyGrace = safeReleaseEmergencyGrace
@@ -697,6 +712,12 @@ var NewRuntimeConfigManager = newRuntimeConfigManager
 func (s *server) ConfigureHostingForTest(getenv func(string) string) error {
 	return s.configureHosting(getenv)
 }
+
+// EnvExecOpener is the env exec opener (env_exec.go).
+type EnvExecOpener = envvars.Opener
+
+// SetEnvExecForTest installs an env exec opener.
+func (s *server) SetEnvExecForTest(o EnvExecOpener) { s.envExec = o }
 
 func (s *server) InboundWebhookURLForTest(token string) string { return s.inboundWebhookURL(token) }
 
@@ -2466,6 +2487,25 @@ func CapabilitiesWithRuntimeGates(appTasks, tcp, udp bool) *httptest.ResponseRec
 	return recorder
 }
 
+// CapabilitiesWithAIAccessTokenHost runs GET /v1/capabilities for an
+// account on plan with the AI gateway's public host on or off.
+func CapabilitiesWithAIAccessTokenHost(enabled bool, plan api.Plan) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	(&server{}).WithAIAccessTokenHostEnabled(enabled).getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: plan})
+	return recorder
+}
+
+// CreateAIAccessTokenWithHost runs the token-creation host gate with the AI
+// gateway's public host on or off and reports whether it let the request
+// through to the handler.
+func CreateAIAccessTokenWithHost(enabled bool) (*httptest.ResponseRecorder, bool) {
+	recorder := httptest.NewRecorder()
+	reached := false
+	gate := (&server{}).WithAIAccessTokenHostEnabled(enabled).aiAccessTokenHost(func(http.ResponseWriter, *http.Request, state.Account) { reached = true })
+	gate(recorder, httptest.NewRequest(http.MethodPost, "/v1/apps/a/ai-access-tokens", nil), state.Account{Plan: api.PlanScale})
+	return recorder, reached
+}
+
 // CapabilitiesWithAppTaskGates runs GET /v1/capabilities for a Pro account
 // with the app-task API and interactive-session gates set.
 func CapabilitiesWithAppTaskGates(appTasks, interactive bool) *httptest.ResponseRecorder {
@@ -2754,6 +2794,21 @@ func (s *server) SetSignupGeoForTest(country func(net.IP) string, asn func(net.I
 	s.signupGeo = &signupGeo{country: country, asn: asn}
 }
 
+// SetWebProxySecretForTest configures the web tier's shared secret
+// (ADR-20261129074240) as FAAS_WEB_PROXY_SECRET would, and with limits
+// FAAS_WEB_PROXY_TRUST_LIMITS=1 (amendment 1).
+func (s *server) SetWebProxySecretForTest(secret string, limits bool) {
+	s.webProxy = openWebProxy(func(k string) string {
+		switch {
+		case k == "FAAS_WEB_PROXY_SECRET":
+			return secret
+		case k == "FAAS_WEB_PROXY_TRUST_LIMITS" && limits:
+			return "1"
+		}
+		return ""
+	}, s.log)
+}
+
 func (r pgHandlerEnv) DoSession(p0 *testing.T, p1, p2, p3 string, p4 any, p5 map[string]string) *httptest.ResponseRecorder {
 	return r.doSession(p0, p1, p2, p3, p4, p5)
 }
@@ -2805,3 +2860,16 @@ func PlanWorkloadReleaseCommand(scanDir string, workloads []reposcan.Workload, w
 	s := &server{releasePhaseOff: releasePhaseOff}
 	return s.planWorkloadReleaseCommand(scanDir, workloads, workload)
 }
+
+// ValidateAlertFailureFilter exposes the ADR-045 amendment 1 filter check.
+func ValidateAlertFailureFilter(ctx context.Context, store interface {
+	JobGetByName(ctx context.Context, accountID, name string) (state.Job, error)
+	CronByID(ctx context.Context, id string) (state.Cron, error)
+}, rule state.AlertRule, lookup bool) *api.Problem {
+	return validateAlertFailureFilter(ctx, store, rule, lookup)
+}
+
+var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProblem
+var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
+
+var OverriddenEnvKeyProblem = overriddenEnvKeyProblem

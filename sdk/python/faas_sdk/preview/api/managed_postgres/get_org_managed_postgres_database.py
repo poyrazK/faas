@@ -74,7 +74,8 @@ def sync_detailed(
     """Inspect a company PostgreSQL database.
 
      Reads the database under its persisted organization owner. Existing resource and provider identities
-    remain stable after the creator leaves.
+    remain stable after the creator leaves. Includes a read of the provider's restore retention when
+    available.
 
     Args:
         organization (str):
@@ -109,7 +110,8 @@ def sync(
     """Inspect a company PostgreSQL database.
 
      Reads the database under its persisted organization owner. Existing resource and provider identities
-    remain stable after the creator leaves.
+    remain stable after the creator leaves. Includes a read of the provider's restore retention when
+    available.
 
     Args:
         organization (str):
@@ -139,7 +141,8 @@ async def asyncio_detailed(
     """Inspect a company PostgreSQL database.
 
      Reads the database under its persisted organization owner. Existing resource and provider identities
-    remain stable after the creator leaves.
+    remain stable after the creator leaves. Includes a read of the provider's restore retention when
+    available.
 
     Args:
         organization (str):
@@ -172,7 +175,8 @@ async def asyncio(
     """Inspect a company PostgreSQL database.
 
      Reads the database under its persisted organization owner. Existing resource and provider identities
-    remain stable after the creator leaves.
+    remain stable after the creator leaves. Includes a read of the provider's restore retention when
+    available.
 
     Args:
         organization (str):

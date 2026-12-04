@@ -23,6 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/role"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/vmmdmount"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -142,6 +143,11 @@ type Config struct {
 	// It is on by default on Firecracker 1.16+ hosts with the tsc
 	// clocksource; FAAS_RESTORE_CLOCK_REALTIME=0 overrides TOML.
 	DisableRestoreClockRealtime bool `toml:"disable_restore_clock_realtime"`
+	// SandboxDiffSnapshots captures restored persistent sandbox sessions as
+	// Diff snapshots merged over their parent image (ADR-20261122132055).
+	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
+	// TOML.
+	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
 	// DisableReleaseConnectionsOnDestroy stops asking an app guest to reset
 	// its TCP connections before teardown destroys it (ADR-20261109130000).
 	// It is on by default; FAAS_RELEASE_CONNECTIONS_ON_DESTROY=0 overrides TOML.
@@ -339,6 +345,14 @@ type Config struct {
 	// is detected (cmd/vmmd/main.go). Overridable via toml for tests
 	// that pin a specific kernel key.
 	KernelKey string `toml:"kernel_key"`
+	// KernelDigest is the release kernel's sha256 (the signed manifest's
+	// release.kernel_digest). When set and kernel_key is not, vmmd boots
+	// the content-addressed key kernel/<fc_version>-<digest>
+	// (ADR-20261112030000 amendment 1), so a release can change the
+	// kernel's bytes under the same Firecracker version. Ansible sets it
+	// with FAAS_VMMD_KERNEL_DIGEST, which overrides the TOML. Empty keeps
+	// the version-only key kernel/<fc_version>.
+	KernelDigest string `toml:"kernel_digest"`
 	// KernelPath mirrors pkg/fcvm.Paths.Kernel. Deprecated: with #96
 	// (PR #116) the kernel flows through StorageBackend like every
 	// other artifact. Kept for source compatibility with existing
@@ -864,6 +878,12 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			*sw.dst = on
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_KERNEL_DIGEST")); v != "" {
+		c.KernelDigest = v
+	}
+	if c.KernelDigest != "" && storagekey.KernelForDigest("v", c.KernelDigest) == "" {
+		return nil, fmt.Errorf("vmmd: kernel_digest must be 64 hexadecimal characters (got %q)", c.KernelDigest)
+	}
 	// Native recovery refuses the cache until its claims are journaled
 	// (ADR-568), so the default must not stop such a node from starting.
 	if c.NativeProcessRecovery && !preparedNetworksSet {
@@ -1261,6 +1281,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_RESTORE_CLOCK_REALTIME must be a boolean (got %q)", v)
 		}
 		c.DisableRestoreClockRealtime = !enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_DIFF_SNAPSHOTS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_DIFF_SNAPSHOTS must be a boolean (got %q)", v)
+		}
+		c.SandboxDiffSnapshots = enabled
 	}
 	if v := os.Getenv("FAAS_RELEASE_CONNECTIONS_ON_DESTROY"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

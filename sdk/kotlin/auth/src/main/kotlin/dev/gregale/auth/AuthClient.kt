@@ -80,7 +80,9 @@ public class AuthClient(
             try {
                 save(parseSession(call("POST", "/auth/v1/token", listOf("grant_type" to "refresh_token"), body { put("refresh_token", current.refreshToken) })), AuthEvent.TOKEN_REFRESHED)
             } catch (error: AuthError) {
-                if (error.status in 400..499) clear()
+                // A rate limit (429) or timeout (408) says nothing about the
+                // refresh token, so the session is kept to try again.
+                if (error.status in 400..499 && error.status != 408 && error.status != 429) clear()
                 throw error
             }
         }

@@ -116,6 +116,13 @@ func (r *EdgeRuleCacheResolved) cacheVaryOn() []string {
 // capture and refresh paths use the same key, including its escaping and
 // query ordering; decoded paths remain available for rule matching and purge.
 func responseCacheKeyForRequest(r *http.Request, appID, deploymentID string, rule *EdgeRuleCacheResolved) CacheKey {
+	variant := computeVaryHash(r, rule.cacheVaryOn())
+	if rule.RefreshOnlyWhenAwake {
+		// A previous policy may still have entries in a shared tier during
+		// propagation. Keep them out of the opt-in rule's freshness windows.
+		variant = hashStable(string(variant[:]) + "\x00refresh-only-when-awake:" +
+			strconv.Itoa(rule.MaxAgeSeconds) + ":" + strconv.Itoa(rule.StaleWhileRevalidateSeconds))
+	}
 	return CacheKey{
 		AppID:          appID,
 		DeploymentID:   deploymentID,
@@ -125,7 +132,7 @@ func responseCacheKeyForRequest(r *http.Request, appID, deploymentID string, rul
 		RawPath:        r.URL.RawPath,
 		Query:          r.URL.RawQuery,
 		ForceQuery:     r.URL.ForceQuery,
-		VaryHash:       computeVaryHash(r, rule.cacheVaryOn()),
+		VaryHash:       variant,
 	}
 }
 

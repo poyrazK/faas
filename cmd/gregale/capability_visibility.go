@@ -256,10 +256,11 @@ func commandCapabilityPath(args []string) string {
 // localCommands never call the platform. A hidden capability leaves them out
 // of help like its other commands but does not refuse to run them.
 var localCommands = map[string]bool{
-	"data-api integrate": true,
-	"data-api dev":       true,
-	"run tasks validate": true,
-	"run tasks generate": true,
+	"data-api integrate":           true,
+	"data-api dev":                 true,
+	"postgres migration preflight": true,
+	"run tasks validate":           true,
+	"run tasks generate":           true,
 }
 
 // hiddenCommand reports an invocation whose command is hidden, with its
@@ -374,7 +375,19 @@ func discoverableCliCommands() []cliCommand {
 // with a request context, which bounds the capability read.
 func discoverableCliCommandsContext(ctx context.Context) []cliCommand {
 	view := discoveryCapabilityViewContext(ctx)
-	return view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view)))
+	return discoverableCliCommandsIn(view)
+}
+
+// offlineDiscoverableCliCommands is discoverableCliCommands for usage, help
+// JSON and error text: the run's view or the cached one, never a new API
+// read (Hunt 14 H14-89), so an account the view releases Auth, the realtime
+// preview or monetization to finds their commands there too.
+func offlineDiscoverableCliCommands() []cliCommand {
+	return discoverableCliCommandsIn(offlineCapabilityView())
+}
+
+func discoverableCliCommandsIn(view capabilityView) []cliCommand {
+	return view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view)))
 }
 
 // publicReferenceCommands is the manifest the public reference documents:
