@@ -232,6 +232,21 @@ func TestMkfsCommand_Shape(t *testing.T) {
 	}
 }
 
+// A full-rootfs image drops mke2fs's root-only reserve; the rest of the
+// argv keeps MkfsCommand's shape, with the output and size last. Two-drive
+// layers and bases keep the reserve.
+func TestFullRootfsMkfsCommand_Shape(t *testing.T) {
+	got := strings.Join(FullRootfsMkfsCommand("/srv/staging", "/srv/app.ext4", 256), " ")
+	if want := "mkfs.ext4 -F -m 0 -L applayer -d /srv/staging /srv/app.ext4 256M"; got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
+	}
+	for _, argv := range [][]string{MkfsCommand("/s", "/o", 256), BaseMkfsCommand("/s", "/o", 256, false)} {
+		if joined := strings.Join(argv, " "); strings.Contains(joined, "-m") {
+			t.Fatalf("argv gained the full-rootfs reserve flag: %q", joined)
+		}
+	}
+}
+
 // adr: 908 — a base gets 4 KiB blocks and an even-MiB size, so it can be a
 // DAX pmem root, and the pmem label only when its build installed
 // guest-init; app layers keep MkfsCommand's shape.

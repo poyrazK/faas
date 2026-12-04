@@ -48,7 +48,7 @@ func withLayerBreakdown(problem error, limits api.Limits, root string, requiredM
 	if err != nil {
 		return problem
 	}
-	b := api.AppLayerBreakdown{Plan: limits.Plan, CapMB: limits.EphemeralDiskMaxMB(), RequiredMB: requiredMB, Parts: parts}
+	b := api.AppLayerBreakdown{Plan: limits.Plan, CapMB: limits.EphemeralDiskMaxMB(), RequiredMB: requiredMB, FullRootfs: fullRootfs, Parts: parts}
 	if plan, capMB, ok := api.SmallestPlanForAppLayer(requiredMB, contentBytes, fullRootfs); ok {
 		b.FitsPlan, b.FitsCapMB = plan, capMB
 	}
