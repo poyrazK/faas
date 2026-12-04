@@ -543,7 +543,8 @@ func (m *management) recoveryServingIssue(ctx context.Context, out *RecoveryVeri
 			return check.Reason, cmp.Or(check.Detail, "Wait for a full request window after the service routing handoff."), nil
 		}
 	}
-	if out.Route != nil || out.Current == nil || out.Change == nil || len(current.ServingDeploymentIDs) != 1 {
+	window := out.CurrentWindow
+	if (window == nil && out.Current == nil) || out.Change == nil || len(current.ServingDeploymentIDs) != 1 {
 		return "", "", nil
 	}
 	// A rollback or canary fallback can restore the same deployment ID with a new serving timestamp.
@@ -559,11 +560,15 @@ func (m *management) recoveryServingIssue(ctx context.Context, out *RecoveryVeri
 		return period.Reason, period.Summary, nil
 	}
 	after := change.appObservationAfter()
-	if beforeChangeWindow(out.Current, after) {
+	switch {
+	case window != nil && window.Start.Before(after):
+		out.keepLaterRetry(routeRecoveryWindowEligibleAt(after, api.AppHealthMetricsWindow))
+	case window == nil && beforeChangeWindow(out.Current, after):
 		out.keepLaterRetry(appRecoveryWindowEnd(after, time.Duration(out.Current.WindowSeconds)*time.Second))
-		return "serving_period_unconfirmed", "Wait for a full request window after the serving period changed.", nil
+	default:
+		return "", "", nil
 	}
-	return "", "", nil
+	return "serving_period_unconfirmed", "Wait for a full request window after the serving period changed.", nil
 }
 
 func (m *management) prepareRecoveryBaseline(args appArgs, baseline recoveryBaseline, now time.Time) (*RecoveryVerification, error) {

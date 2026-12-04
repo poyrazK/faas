@@ -143,6 +143,8 @@ func TestScopedRouteIncident(t *testing.T) {
 						e.WindowStart, e.WindowEnd = e.WindowStart.Add(time.Minute), e.WindowEnd.Add(time.Minute)
 					}
 					_ = encoder.Encode(e)
+				case "/v1/deployments/" + newRelease:
+					_ = encoder.Encode(api.DeploymentResponse{ID: newRelease, AppID: identity.AppID, Scope: identity.Scope, Status: "live", TrafficPercent: 100})
 				case "/v1/deployments/" + oldRelease:
 					_ = encoder.Encode(api.DeploymentResponse{ID: oldRelease, AppID: identity.AppID, Scope: identity.Scope, Status: "live"})
 				case "/v1/deployments/previous-release":

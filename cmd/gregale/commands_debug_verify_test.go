@@ -1454,7 +1454,7 @@ func TestCmdDebugVerifyLatencyBundle(t *testing.T) {
 					}
 					_ = enc.Encode(e)
 				case "/v1/deployments/new-release":
-					_ = enc.Encode(api.DeploymentResponse{ID: "new-release", AppID: "app-one", Scope: "staging"})
+					_ = enc.Encode(api.DeploymentResponse{ID: "new-release", AppID: "app-one", Scope: "staging", Status: "live", TrafficPercent: 100})
 				case "/v1/apps/checkout/debug/requests/" + row + "/evidence":
 					sampleReads.Add(1)
 					request := api.DebugTelemetryRequestItem{ID: row, DeploymentID: "new-release",
@@ -1608,6 +1608,8 @@ func TestCmdDebugVerifySparseRouteUsesExtendedWindow(t *testing.T) {
 			_ = enc.Encode(api.AppHealthResponse{AppID: appID, ProjectID: project, EnvironmentID: environment,
 				Scope: "staging", Status: "healthy", Phase: "serving", EvaluatedAt: now.Format(time.RFC3339Nano),
 				ValidForSeconds: 120, ServingDeploymentIDs: []string{release}})
+		case "/v1/deployments/" + release:
+			_ = enc.Encode(api.DeploymentResponse{ID: release, AppID: appID, Scope: "staging", Status: "live", TrafficPercent: 100})
 		case "/v1/apps/" + app + "/debug/requests/route-recovery":
 			q := r.URL.Query()
 			end, err := time.Parse(time.RFC3339, q.Get("until"))

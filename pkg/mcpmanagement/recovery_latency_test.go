@@ -28,6 +28,7 @@ func TestVerifyLatencyRecovery(t *testing.T) {
 	}{
 		{"recovered", "recovered", "p95_within_recovery_target", 200, 180, true, "", 0},
 		{"at the target", "recovered", "p95_within_recovery_target", 216, 100, true, "", 0},
+		{"fallback after latency measurement", "inconclusive", "serving_period_unconfirmed", 200, 180, true, "", 0},
 		{"improved", "still_failing", "p95_above_recovery_target", 400, 135, true, "available", 1},
 		{"no retained sample", "still_failing", "p95_above_recovery_target", 400, 135, true, "no_retained_sample", 0},
 		{"sample outside window", "still_failing", "p95_above_recovery_target", 400, 135, true, "unavailable", 0},
@@ -141,7 +142,7 @@ func TestVerifyLatencyRecovery(t *testing.T) {
 				base.Latency.StartupBreakdown.Warm.Baseline.RequestCount = 9975
 				base.Latency.StartupBreakdown.ColdStart.Baseline = api.DebugRouteLatencyCohortWindow{RequestCount: 25}
 			}
-			var measured, sampleReads, coldReads, rollbackReads, recaptureReads atomic.Int32
+			var measured, sampleReads, coldReads, rollbackReads, recaptureReads, healthReads atomic.Int32
 			var windowEnd atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -158,16 +159,21 @@ func TestVerifyLatencyRecovery(t *testing.T) {
 				case "/v1/projects/" + project + "/environments/staging":
 					_ = enc.Encode(api.ProjectEnvironmentResponse{ID: health.EnvironmentID, ProjectID: health.ProjectID, Slug: health.Scope})
 				case "/v1/apps/" + app + "/health":
+					healthReads.Add(1)
 					_ = enc.Encode(health)
 				case "/v1/apps/" + app + "/rollbacks/" + rollbackID:
 					rollbackReads.Add(1)
 					_ = enc.Encode(op)
-				case "/v1/deployments/" + afterID:
-					if rollbackCase {
+				case "/v1/deployments/" + serving:
+					if rollbackCase && measured.Load() == 0 {
 						t.Errorf("rollback verification fell back to the deployment's rollout: %s", r.URL)
 					}
-					_ = enc.Encode(api.DeploymentResponse{ID: afterID, AppID: health.AppID, Scope: health.Scope, Status: "live",
-						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &change})
+					deployment := api.DeploymentResponse{ID: serving, AppID: health.AppID, Scope: health.Scope, Status: "live",
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &change}
+					if tc.mode == "fallback after latency measurement" && healthReads.Load() == 2 && measured.Load() == 1 {
+						deployment.PromotedAt = &now
+					}
+					_ = enc.Encode(deployment)
 				case "/v1/apps/" + app + "/debug/requests/route-discovery":
 					recaptureReads.Add(1)
 					q := r.URL.Query()
@@ -309,6 +315,14 @@ func TestVerifyLatencyRecovery(t *testing.T) {
 				out.Latency.Before != before || out.Latency.Regressed != regressed || len(result["baseline"]) != 0 ||
 				(measured.Load() == 1) != tc.measure {
 				t.Fatalf("wrong latency verification: %v %s", err, data)
+			}
+			if tc.mode == "fallback after latency measurement" {
+				if out.CurrentWindow != nil || out.Latency.Current != nil || out.RetryAt == nil ||
+					!out.RetryAt.Equal(routeRecoveryWindowEligibleAt(now, api.AppHealthMetricsWindow)) ||
+					out.Next == nil || out.Next.Tool != "gregale_verify_incident_recovery" || !out.Next.ReuseInputs {
+					t.Fatalf("verification did not discard the old latency window and wait for a new one: %s", data)
+				}
+				return
 			}
 			if rollbackCase {
 				if rollbackReads.Load() != 1 || out.RollbackOperation == nil || out.RollbackOperation.ID != rollbackID || out.RollbackOperation.Status != op.Status {
@@ -713,7 +727,7 @@ func TestVerifySparseLatencyRecovery(t *testing.T) {
 					}
 					_ = enc.Encode(evidence)
 				case "/v1/deployments/" + release:
-					_ = enc.Encode(api.DeploymentResponse{ID: release, AppID: health.AppID, Scope: health.Scope})
+					_ = enc.Encode(api.DeploymentResponse{ID: release, AppID: health.AppID, Scope: health.Scope, Status: "live", TrafficPercent: 100})
 				case "/v1/apps/" + app + "/debug/requests/" + row + "/evidence":
 					samples.Add(1)
 					at := time.Unix(measuredEnd.Load(), 0).UTC().Add(-20 * time.Minute)

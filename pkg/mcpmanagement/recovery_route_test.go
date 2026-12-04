@@ -24,6 +24,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 		{name: "fails despite healthy app", requests: 100, failures: 12, verdict: "still_failing", reason: "http_5xx_threshold_met", wantRead: true, wantHandoff: true},
 		{name: "aggregate failures have no exact handoff", requests: 100, failures: 12, verdict: "still_failing", reason: "http_5xx_threshold_met", wantRead: true},
 		{name: "successful route traffic", requests: 100, verdict: "recovered", reason: "http_5xx_below_threshold", wantRead: true},
+		{name: "fallback after route measurement", requests: 100, verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
 		{name: "sparse route on older native API", requests: 25, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
 		{name: "quiet route", verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
 		{name: "MCP sparse route recovered", requests: 62, failures: 1, verdict: "recovered", reason: "http_5xx_below_threshold", wantRead: true, wantWindow: 15, lastRead: 15},
@@ -91,7 +92,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 			if tc.name == "sparse split traffic" {
 				health.ServingDeploymentIDs = append(health.ServingDeploymentIDs, "canary-release")
 			}
-			var routeReads, extendedReads, lastRead atomic.Int32
+			var routeReads, extendedReads, lastRead, healthReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
 					t.Errorf("unexpected mutation: %s %s", r.Method, r.URL)
@@ -111,7 +112,15 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 						api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
 						return
 					}
+					healthReads.Add(1)
 					_ = enc.Encode(health)
+				case "/v1/deployments/fixed-release":
+					promotedAt := fixAt
+					if tc.name == "fallback after route measurement" && healthReads.Load() == 2 && routeReads.Load() == 1 {
+						promotedAt = now
+					}
+					_ = enc.Encode(api.DeploymentResponse{ID: "fixed-release", AppID: health.AppID, Scope: health.Scope, Status: "live",
+						TrafficPercent: 100, RolloutCompletedAt: &fixAt, PromotedAt: &promotedAt})
 				case "/v1/apps/checkout/debug/requests/route-recovery":
 					q := r.URL.Query()
 					minutes := 5
@@ -252,6 +261,12 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 			case "temporary route outage", "scoped health rate limit", "extension rate limited":
 				if out.RetryAt == nil || out.RetryAt.Sub(out.CheckedAt) < time.Minute {
 					t.Fatalf("verification lost Retry-After: reason=%s retry_at=%v", out.Reason, out.RetryAt)
+				}
+			case "fallback after route measurement":
+				if out.CurrentWindow != nil || out.RetryAt == nil ||
+					!out.RetryAt.Equal(routeRecoveryWindowEligibleAt(now, api.AppHealthMetricsWindow)) ||
+					out.Next == nil || out.Next.Tool != "gregale_verify_incident_recovery" || !out.Next.ReuseInputs {
+					t.Fatalf("verification did not discard the old route window and wait for a new one: %+v", out)
 				}
 			case "unsupported route API":
 				if out.RetryAt != nil || out.Next != nil {

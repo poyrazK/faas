@@ -273,7 +273,7 @@ func TestScopedRouteLatencyIncident(t *testing.T) {
 					if tc.mode == "release diff current scope unverified" {
 						scope = "production"
 					}
-					_ = enc.Encode(api.DeploymentResponse{ID: current, AppID: health.AppID, Scope: scope})
+					_ = enc.Encode(api.DeploymentResponse{ID: current, AppID: health.AppID, Scope: scope, Status: "live", TrafficPercent: 100})
 				case "/v1/deployments/" + base:
 					scope := health.Scope
 					if tc.mode == "baseline release from another environment" {

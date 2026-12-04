@@ -67,7 +67,7 @@ func TestIncidentRecoveryTracksCapturedFailureSignal(t *testing.T) {
 				case "/v1/apps/checkout/health":
 					_ = enc.Encode(health)
 				case "/v1/deployments/" + afterID:
-					_ = enc.Encode(api.DeploymentResponse{ID: afterID, AppID: health.AppID, Scope: health.Scope})
+					_ = enc.Encode(api.DeploymentResponse{ID: afterID, AppID: health.AppID, Scope: health.Scope, Status: "live", TrafficPercent: 100})
 				case "/v1/apps/checkout/debug/requests/route-recovery":
 					q := r.URL.Query()
 					until, err := time.Parse(time.RFC3339Nano, q.Get("until"))

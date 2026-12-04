@@ -165,7 +165,7 @@ func TestCmdDebugBundleRouteLatency(t *testing.T) {
 					}
 					_ = enc.Encode(report)
 				case "/v1/deployments/" + release:
-					_ = enc.Encode(api.DeploymentResponse{ID: release, AppID: health.AppID, Scope: health.Scope})
+					_ = enc.Encode(api.DeploymentResponse{ID: release, AppID: health.AppID, Scope: health.Scope, Status: "live", TrafficPercent: 100})
 				case "/v1/deployments/" + previous:
 					_ = enc.Encode(api.DeploymentResponse{ID: previous, AppID: health.AppID, Scope: health.Scope})
 				case "/v1/deployments/" + release + "/diff":
