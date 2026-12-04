@@ -97,6 +97,32 @@ func TestWatcherReportsAFailingVersionOnce(t *testing.T) {
 	}
 }
 
+// adr: 20261202210153 — a version that fails again with a different error
+// (a WAF emergency gateway that fell back to an earlier set on a retry) is
+// reported again, so the receipt names what the daemon runs now.
+func TestWatcherReportsAChangedFailure(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	errs := []string{"[running v0] bad regex", "[running v7] bad regex", "[running v7] bad regex"}
+	calls := 0
+	w := New(store, nil, []string{KeyS3}, func(context.Context, string, json.RawMessage, int64) error {
+		calls++
+		return errors.New(errs[min(calls-1, len(errs)-1)])
+	}, nil)
+	w.Daemon, w.Instance = "gatewayd-internal", "gw-1"
+	publishApplied(t, store, KeyS3, json.RawMessage(`true`))
+	for range 3 {
+		_ = w.Reconcile(ctx)
+	}
+	receipts, err := store.ListRuntimeConfigApplyReceipts(ctx, []string{KeyS3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(receipts) != 1 || receipts[0].Error != "[running v7] bad regex" {
+		t.Fatalf("receipts = %+v, want the latest error", receipts)
+	}
+}
+
 func TestWatcherWithoutDaemonWritesNoReceipts(t *testing.T) {
 	ctx := context.Background()
 	store := state.NewMemStore()

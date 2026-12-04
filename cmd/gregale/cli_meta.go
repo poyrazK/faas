@@ -4646,6 +4646,24 @@ var cliCommands = []cliCommand{
 				{Name: "add", Short: "CRS rule IDs to exclude, comma-separated", Value: "IDS"},
 				{Name: "remove", Short: "CRS rule IDs to stop excluding, comma-separated", Value: "IDS"},
 			}},
+			{Name: "waf-emergency", Short: "List the Gregale WAF emergency rules that check the app's requests", Notes: []string{
+				"Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.",
+				"Their matches appear in edge rule events as \"Gregale emergency rule GM-NNNN\".",
+			}, Examples: []string{
+				"gregale edge rule emergency list --app my-api",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+			}},
+			{Name: "waf-emergency-exclude", Short: "Stop one Gregale WAF emergency rule checking the app's requests", Positionals: []string{"<GM-NNNN>"}, Examples: []string{
+				"gregale edge rule emergency disable GM-0001 --app my-api",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+			}},
+			{Name: "waf-emergency-include", Short: "Let an excluded Gregale WAF emergency rule check the app's requests again", Positionals: []string{"<GM-NNNN>"}, Examples: []string{
+				"gregale edge rule emergency enable GM-0001 --app my-api",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+			}},
 			{Name: "rollback", Short: "Restore an app's edge rules to a recorded version", Notes: []string{"The restore is recorded as a new version."}, Examples: []string{
 				"gregale edge rule rollback --app my-api --to 12",
 			}, Flags: []cliFlag{

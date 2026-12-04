@@ -1596,6 +1596,22 @@ $$;
 
 
 --
+-- Name: app_waf_emergency_exclusions_notify(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_waf_emergency_exclusions_notify() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    changed_app uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD.app_id ELSE NEW.app_id END;
+BEGIN
+    PERFORM pg_notify('app_changed', json_build_object('kind', 'updated', 'app_id', changed_app::text)::text);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: app_workflow_definitions(uuid, jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -37551,6 +37567,19 @@ COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.ya
 
 
 --
+-- Name: app_waf_emergency_exclusions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_waf_emergency_exclusions (
+    app_id uuid NOT NULL,
+    rule_id text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_waf_emergency_exclusions_rule_id_shape CHECK (((rule_id ~ '^GM-[0-9]{4}$'::text) AND (rule_id <> 'GM-0000'::text)))
+);
+
+
+--
 -- Name: app_wake_transitions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -71206,6 +71235,14 @@ ALTER TABLE ONLY public.app_verification_contracts
 
 
 --
+-- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_waf_emergency_exclusions
+    ADD CONSTRAINT app_waf_emergency_exclusions_pkey PRIMARY KEY (app_id, rule_id);
+
+
+--
 -- Name: app_wake_transitions app_wake_transitions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99456,6 +99493,13 @@ CREATE TRIGGER app_usage_owner BEFORE INSERT ON public.usage_minutes FOR EACH RO
 
 
 --
+-- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_waf_emergency_exclusions_notify AFTER INSERT OR DELETE ON public.app_waf_emergency_exclusions FOR EACH ROW EXECUTE FUNCTION public.app_waf_emergency_exclusions_notify();
+
+
+--
 -- Name: app_webhook_deliveries app_webhook_deliveries_capture_dead_letter; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -109461,6 +109505,14 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_waf_emergency_exclusions
+    ADD CONSTRAINT app_waf_emergency_exclusions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
