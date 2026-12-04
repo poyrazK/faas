@@ -1698,11 +1698,13 @@ func TestCmdDebugVerifySparseRouteUsesExtendedWindow(t *testing.T) {
 
 func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 	for _, tc := range []struct {
-		name, reason string
-		rateLimited  bool
-		wait         time.Duration
+		name, reason   string
+		rateLimited    bool
+		suggestedRetry bool
+		wait           time.Duration
 	}{
 		{name: "serving period changed", reason: "serving_period_unconfirmed"},
+		{name: "suggested retry without a saved report", reason: "serving_period_unconfirmed", suggestedRetry: true},
 		{name: "final health read rate limited", reason: "health_unavailable", rateLimited: true},
 		{name: "wait expires during final health read", reason: debugVerifyWaitExpired, wait: 8 * time.Second},
 	} {
@@ -1713,7 +1715,7 @@ func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 			baselineEnd := api.DebugRouteRecoveryWindowEnd(now).Add(-40 * time.Minute)
 			route := api.DebugRouteSelector{Method: "POST", Path: "/checkout"}
 			const app, appID, projectID, envID = "checkout", "app-one", "project-one", "stage-one"
-			const rollout, replacement = "fixed-release", "replacement-release"
+			const rollout, replacement = "fa333333-3333-4333-8333-333333333333", "ce444444-4444-4444-8444-444444444444"
 			data, err := json.Marshal(map[string]any{
 				"schema_version": "gregale.debug.scoped-incident/v1", "app": app, "app_id": appID, "project_id": projectID,
 				"environment_id": envID, "scope": "staging", "generated_at": baselineEnd.Add(time.Minute),
@@ -1791,12 +1793,20 @@ func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 			t.Cleanup(func() { osStdout = old })
 
 			args := []string{"--json", "debug", "verify", "--from", bundle}
-			initial := append(args, "--output", reportPath)
+			initial := args
+			if !tc.suggestedRetry {
+				initial = append(initial, "--output", reportPath)
+			}
 			if tc.wait > 0 {
 				initial = append(initial, "--wait", tc.wait.String())
 			}
 			code := Run(initial)
-			first, err := readDebugVerificationReport(reportPath)
+			var first debugVerificationReport
+			if tc.suggestedRetry {
+				err = json.Unmarshal(stdout.Bytes(), &first)
+			} else {
+				first, err = readDebugVerificationReport(reportPath)
+			}
 			if err != nil || code != 2 || first.Reason != tc.reason || !finalHealthStarted.Load() ||
 				first.WaitTimedOut != (tc.wait > 0) || (tc.wait == 0 && first.RetryAt == nil) ||
 				first.Current != nil || first.CurrentWindow != nil || routeReads.Load() != 1 ||
@@ -1805,17 +1815,27 @@ func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
 				!first.Resume.Rollout.CompletedAt.Equal(completed) {
 				t.Fatalf("final recheck did not save the original rollout without stale evidence: exit=%d err=%v output=%s", code, err, &stdout)
 			}
-			if first.RetryAt != nil {
-				// Simulate the saved cooldown elapsing before the next invocation.
-				first.RetryAt = new(time.Now().Add(-time.Second))
-				reportPath = filepath.Join(dir, "elapsed.json")
-				if err := writeDebugVerificationReport(reportPath, first); err != nil {
-					t.Fatal(err)
+			var retryArgs []string
+			if tc.suggestedRetry {
+				_, flags, found := strings.Cut(first.NextCommand, " debug verify --from "+recoveryArgument(bundle)+" ")
+				if !found || first.SavedReport != "" {
+					t.Fatalf("missing file-free retry for the original bundle: %s", &stdout)
 				}
+				retryArgs = append(args, strings.Fields(flags)...)
+			} else {
+				if first.RetryAt != nil {
+					// Simulate the saved cooldown elapsing before the next invocation.
+					first.RetryAt = new(time.Now().Add(-time.Second))
+					reportPath = filepath.Join(dir, "elapsed.json")
+					if err := writeDebugVerificationReport(reportPath, first); err != nil {
+						t.Fatal(err)
+					}
+				}
+				retryArgs = append(args, "--resume", reportPath)
 			}
 			replaced.Store(true)
 			stdout.Reset()
-			code = Run(append(args, "--resume", reportPath))
+			code = Run(retryArgs)
 			var resumed debugVerificationReport
 			if err := json.Unmarshal(stdout.Bytes(), &resumed); err != nil || code != 2 || resumed.Reason != "saved_rollout_not_serving" ||
 				routeReads.Load() != 1 || resumed.RolloutReplacement == nil || resumed.RolloutReplacement.PreviousDeploymentID != rollout ||

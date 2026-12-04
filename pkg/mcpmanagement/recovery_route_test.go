@@ -26,6 +26,8 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 		{name: "successful route traffic", requests: 100, verdict: "recovered", reason: "http_5xx_below_threshold", wantRead: true},
 		{name: "fallback after route measurement", requests: 100, verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
 		{name: "MCP fallback pins retry", requests: 100, verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
+		{name: "MCP waiting for the first window pins retry", requests: 100, verdict: "inconclusive", reason: "post_change_window_pending"},
+		{name: "MCP final health throttled pins retry", requests: 100, wantRead: true},
 		{name: "sparse route on older native API", requests: 25, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
 		{name: "quiet route", verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopLongerWindowMissing},
 		{name: "MCP sparse route recovered", requests: 62, failures: 1, verdict: "recovered", reason: "http_5xx_below_threshold", wantRead: true, wantWindow: 15, lastRead: 15},
@@ -78,7 +80,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 			data, _ := json.Marshal(bundle)
 			fixAt := now.Add(-12 * time.Minute)
 			switch tc.name {
-			case "window overlaps change":
+			case "window overlaps change", "MCP waiting for the first window pins retry":
 				fixAt = now.Add(-4 * time.Minute)
 			case "MCP sparse route recovered", "MCP extension stops at a gap":
 				fixAt = now.Add(-22 * time.Minute)
@@ -93,7 +95,8 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 			if tc.name == "sparse split traffic" {
 				health.ServingDeploymentIDs = append(health.ServingDeploymentIDs, "canary-release")
 			}
-			pinRetry := tc.name == "MCP fallback pins retry"
+			limitFinalHealth := tc.name == "MCP final health throttled pins retry"
+			pinRetry := tc.name == "MCP fallback pins retry" || tc.name == "MCP waiting for the first window pins retry" || limitFinalHealth
 			var replaced atomic.Bool
 			var routeReads, extendedReads, lastRead, healthReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +118,12 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 						api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
 						return
 					}
-					healthReads.Add(1)
+					read := healthReads.Add(1)
+					if limitFinalHealth && read == 2 && routeReads.Load() == 1 {
+						problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+						api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+						return
+					}
 					if replaced.Load() {
 						_ = enc.Encode(recoveryHealthFixture(now, "replacement-release", 1000, 0))
 						return
@@ -253,32 +261,50 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 				if pinRetry {
 					args.After = ""
 				}
-				result := callTool(t, ctx, cs, "gregale_verify_incident_recovery", args, false)
+				result := callTool(t, ctx, cs, "gregale_verify_incident_recovery", args, limitFinalHealth)
 				encoded, _ := json.Marshal(result)
-				if err := json.Unmarshal(encoded, &out); err != nil {
-					t.Fatalf("decode verification: %v %s", err, encoded)
+				var next *Recovery
+				if limitFinalHealth {
+					var problem ToolError
+					if err := json.Unmarshal(encoded, &problem); err != nil || problem.Code != api.CodeAPIRateLimited ||
+						problem.Recovery.AfterSeconds == nil || *problem.Recovery.AfterSeconds != 90 || routeReads.Load() != 1 {
+						t.Fatalf("the final-read error lost the retry delay: %v %s", err, encoded)
+					}
+					next = &problem.Recovery
+				} else {
+					if err := json.Unmarshal(encoded, &out); err != nil {
+						t.Fatalf("decode verification: %v %s", err, encoded)
+					}
+					next = out.Next
 				}
 				if pinRetry {
-					unconfirmed := args
-					unconfirmed.ExpectedRollout = &RecoveryRolloutReference{DeploymentID: "fixed-release"}
-					refusal := callTool(t, ctx, cs, "gregale_verify_incident_recovery", unconfirmed, true)
-					if string(refusal["code"]) != `"invalid_argument"` {
-						t.Fatalf("accepted an unconfirmed rollout: %v", refusal)
+					if tc.name == "MCP fallback pins retry" {
+						unconfirmed := args
+						unconfirmed.ExpectedRollout = &RecoveryRolloutReference{DeploymentID: "fixed-release"}
+						refusal := callTool(t, ctx, cs, "gregale_verify_incident_recovery", unconfirmed, true)
+						if string(refusal["code"]) != `"invalid_argument"` {
+							t.Fatalf("accepted an unconfirmed rollout: %v", refusal)
+						}
 					}
-					if out.Next == nil || !out.Next.ReuseInputs || len(out.Next.Arguments) != 1 {
+					if next == nil || next.Action != "retry_read" || next.Tool != "gregale_verify_incident_recovery" ||
+						!next.ReuseInputs || len(next.Arguments) != 1 {
 						t.Fatalf("retry did not supply the rollout selector: %s", encoded)
 					}
-					selector, _ := json.Marshal(out.Next.Arguments["expected_rollout"])
+					selector, _ := json.Marshal(next.Arguments["expected_rollout"])
 					var rollout RecoveryRolloutReference
 					if err := json.Unmarshal(selector, &rollout); err != nil ||
 						rollout.DeploymentID != "fixed-release" || !rollout.CompletedAt.Equal(fixAt) {
 						t.Fatalf("retry did not pin the confirmed rollout: %v %s", err, selector)
 					}
 					args.ExpectedRollout = &rollout
+					reads := routeReads.Load()
 					replaced.Store(true)
-					retry := callTool(t, ctx, cs, out.Next.Tool, args, false)
-					if string(retry["reason"]) != `"saved_rollout_not_serving"` || routeReads.Load() != 1 {
+					retry := callTool(t, ctx, cs, next.Tool, args, false)
+					if string(retry["reason"]) != `"saved_rollout_not_serving"` || routeReads.Load() != reads {
 						t.Fatalf("retry measured the replacement rollout: %v", retry)
+					}
+					if limitFinalHealth {
+						return
 					}
 				}
 			} else {

@@ -23,7 +23,8 @@ const debugVerifyBundleMaxBytes = 512 << 10
 const debugVerifyPollInterval = 30 * time.Second
 const debugVerifyFollowUpHelp = "record verification as progress on an open follow-up in --incident-dir"
 const debugVerifySaveNextHelp = "save the next check or retry time in a new private report beside --resume"
-const debugVerifyUsage = "usage: gregale debug verify --from PATH [--after RFC3339 | --rollback-operation UUID] [--startup-group warm|cold-start] [--wait DURATION] [--output PATH]\n" +
+const debugVerifyDeploymentHelp = "pin a deployment using its recorded rollout completion time with --after"
+const debugVerifyUsage = "usage: gregale debug verify --from PATH [--after RFC3339 [--release ID] | --rollback-operation UUID] [--startup-group warm|cold-start] [--wait DURATION] [--output PATH]\n" +
 	"       gregale debug verify --from PATH --resume REPORT [--wait DURATION] [--output PATH | --save-next]\n" +
 	"       gregale debug verify --incident-dir DIR [--resume REPORT | --resume-latest] [--wait DURATION] [--save-on-failure] [--for-follow-up NOTE_ID]\n" +
 	"       gregale debug verify --report PATH [--against PATH]\n" +
@@ -41,6 +42,7 @@ func cmdDebugVerify(args []string) int {
 	againstSHA := fs.String("against-sha256", "", "SHA-256 of the previous saved check to compare")
 	resume := fs.String("resume", "", "resume an inconclusive report with the original --from bundle")
 	after := fs.String("after", "", "RFC3339 time when the change finished")
+	deployment := fs.String("deployment", "", debugVerifyDeploymentHelp)
 	rollbackOperation := fs.String("rollback-operation", "", "exact rollback operation UUID")
 	startupGroup := fs.String("startup-group", "", "latency verification target (warm or cold-start)")
 	wait := fs.Duration("wait", 0, "maximum time to wait for rollout or rollback completion and post-change evidence (for example 10m)")
@@ -52,7 +54,7 @@ func cmdDebugVerify(args []string) int {
 		return 1
 	}
 	var liveFlag, resumeOverride string
-	var reportSet, againstSet, resumeSet bool
+	var reportSet, againstSet, resumeSet, deploymentSet bool
 	var verificationSHASet, againstSHASet, archiveSet, directorySet, followUpSet bool
 	var savedReviewConflict string
 	fs.Visit(func(f *flag.Flag) {
@@ -81,6 +83,9 @@ func cmdDebugVerify(args []string) int {
 				followUpSet = true
 			case "resume":
 				resumeSet = true
+			case "deployment":
+				deploymentSet = true
+				resumeOverride = "release"
 			case "after", "rollback-operation", "startup-group":
 				resumeOverride = f.Name
 			}
@@ -162,6 +167,20 @@ func cmdDebugVerify(args []string) int {
 	if *after != "" && *rollbackOperation != "" {
 		return printErr("Invalid change source", errors.New("--after and --rollback-operation are mutually exclusive"))
 	}
+	options := mcpmanagement.RecoveryVerificationOptions{
+		After: *after, RollbackOperationID: *rollbackOperation, StartupGroup: *startupGroup,
+	}
+	if deploymentSet {
+		if !deploymentIDPattern.MatchString(*deployment) {
+			return printErr("Invalid change source", errors.New("--release requires an exact deployment ID"))
+		}
+		completed, err := time.Parse(time.RFC3339Nano, *after)
+		if err != nil || completed.IsZero() || completed.After(time.Now()) {
+			return printErr("Invalid change source", errors.New("--release requires --after with the recorded rollout completion time"))
+		}
+		options.After = ""
+		options.ExpectedRollout = &mcpmanagement.RecoveryRolloutReference{DeploymentID: *deployment, CompletedAt: completed}
+	}
 	if *output != "" {
 		if _, err := os.Lstat(*output); err == nil {
 			return printErr("Could not save verification report", fmt.Errorf("%q already exists; choose a new output path", *output))
@@ -181,9 +200,7 @@ func cmdDebugVerify(args []string) int {
 	input := debugVerificationInput{
 		from: *from, output: *output, resume: *resume, resumeLatest: *resumeLatest, wait: *wait,
 		saveNext: *saveNext, saveOnFailure: *saveOnFailure,
-		options: mcpmanagement.RecoveryVerificationOptions{
-			After: *after, RollbackOperationID: *rollbackOperation, StartupGroup: *startupGroup,
-		},
+		options: options,
 	}
 	if followUpSet {
 		target, err := dir.selectVerificationFollowUp(*forFollowUp)
@@ -381,7 +398,9 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			next := debugVerificationNextCommand(out, from, options, wait)
 			savedCooldown := savedPath != "" && report.Resume != nil && report.RetryAt != nil && report.RetryAt.After(time.Now())
 			savedReadRetry := savedCooldown && (report.Reason == "health_unavailable" || report.Reason == "rollback_operation_unavailable")
-			if ((resumeSet || dir != nil || savedCooldown) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
+			savedRollout := savedPath != "" && report.Resume != nil && report.Resume.Rollout != nil
+			if ((resumeSet || dir != nil || savedCooldown || savedRollout) &&
+				out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
 				((dir != nil || checkOutput != "") && report.shouldResumeRollout()) ||
 				((dir != nil || savedPath != "") && report.Resume != nil && report.Reason == debugVerifyWaitExpired) ||
 				((dir != nil || (resumeSet && savedPath != "") || savedReadRetry) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
@@ -784,7 +803,10 @@ func debugVerificationNextCommand(out *mcpmanagement.RecoveryVerification, from 
 	switch out.Next.Tool {
 	case "gregale_verify_incident_recovery":
 		command := deployRecoveryCLI() + " debug verify --from " + recoveryArgument(from)
-		if options.After != "" {
+		if rollout := options.ExpectedRollout; rollout != nil && !rollout.CompletedAt.IsZero() {
+			command += " --release " + recoveryArgument(rollout.DeploymentID)
+			command += " --after " + recoveryArgument(rollout.CompletedAt.UTC().Format(time.RFC3339Nano))
+		} else if options.After != "" {
 			command += " --after " + recoveryArgument(options.After)
 		}
 		if options.RollbackOperationID != "" {

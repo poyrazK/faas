@@ -7,6 +7,32 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+func verificationRetry(rollout *RecoveryRolloutReference) *Recovery {
+	retry := &Recovery{Action: "retry_read", Tool: "gregale_verify_incident_recovery", ReuseInputs: true}
+	if rollout != nil && !rollout.CompletedAt.IsZero() {
+		retry.Arguments = map[string]any{"expected_rollout": rollout}
+	}
+	return retry
+}
+
+type verificationRecheckError struct {
+	error
+	rollout *RecoveryRolloutReference
+}
+
+func (e *verificationRecheckError) Unwrap() error { return e.error }
+
+func guardedReadError(output any, err error) error {
+	if guarded, ok := output.(*guardedRead); ok && api.TransientReadError(err) {
+		if verification, ok := guarded.value.(*RecoveryVerification); ok {
+			if rollout := verification.RolloutForResume(); rollout != nil && !rollout.CompletedAt.IsZero() {
+				return &verificationRecheckError{error: err, rollout: rollout}
+			}
+		}
+	}
+	return err
+}
+
 func (out *RecoveryVerification) inconclusiveNextAction(scope appArgs, recapture *Recovery) *Recovery {
 	if out.Verdict != "inconclusive" {
 		return nil
@@ -16,12 +42,12 @@ func (out *RecoveryVerification) inconclusiveNextAction(scope appArgs, recapture
 		if id := out.ChangeDetection.DeploymentToInspect(); validateSegment(id, "deployment_id") == nil {
 			return &Recovery{Action: "inspect", Tool: "gregale_get_deployment", Arguments: map[string]any{"deployment_id": id}}
 		}
-	case "insufficient_traffic", "serving_period_unconfirmed", "serving_releases_changed", "route_evidence_temporarily_unavailable":
-		retry := &Recovery{Action: "retry_read", Tool: "gregale_verify_incident_recovery", ReuseInputs: true}
+	case "post_change_window_pending", "insufficient_error_samples":
 		if rollout := out.RolloutForResume(); rollout != nil && !rollout.CompletedAt.IsZero() {
-			retry.Arguments = map[string]any{"expected_rollout": rollout}
+			return verificationRetry(rollout)
 		}
-		return retry
+	case "insufficient_traffic", "serving_period_unconfirmed", "serving_releases_changed", "route_evidence_temporarily_unavailable":
+		return verificationRetry(out.RolloutForResume())
 	case "rollback_failed":
 		if op := out.RollbackOperation; op != nil {
 			return &Recovery{Action: "inspect", Tool: "gregale_get_rollback", Arguments: map[string]any{

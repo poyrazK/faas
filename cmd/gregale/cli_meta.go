@@ -5603,6 +5603,7 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{
 					{Name: "from", Value: "PATH", Short: "scoped incident bundle JSON file"},
 					{Name: "after", Value: "RFC3339", Short: "recorded change completion time"},
+					{Name: "deployment", Value: "ID", Short: debugVerifyDeploymentHelp},
 					{Name: "rollback-operation", Value: "UUID", Short: "exact rollback operation UUID (exclusive with --after)"},
 					{Name: "startup-group", Value: "GROUP", Short: "latency verification target (warm or cold-start)"},
 					{Name: "wait", Value: "DURATION", Short: "maximum time to wait for rollout or rollback completion and post-change evidence"},

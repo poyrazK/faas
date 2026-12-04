@@ -2677,7 +2677,9 @@ An inconclusive result can include a read-only `next` action. When
 `next.reuse_original_inputs` is true, reuse the prior inputs and apply any
 fields in `next.arguments`. An `expected_rollout` selector keeps the retry
 on the detected release. If that release stops serving, the retry reports
-`saved_rollout_not_serving`. For a follow-up without input reuse, pass
+`saved_rollout_not_serving`. A temporary error during the final read can
+also carry this selector in `recovery.arguments`. Apply it to the prior
+inputs and honor the error's retry delay. For a follow-up without input reuse, pass
 `next.arguments` to `next.tool` to inspect a failed rollback, refresh scoped
 health, or recapture the startup baseline.
 For route-level 5xx with a sparse five-minute window, verification adds

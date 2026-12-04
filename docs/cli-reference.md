@@ -9369,12 +9369,13 @@ gregale debug bundle --incident-dir checkout-incident --resume-capture --wait 5m
 
 Verify 5xx or latency recovery against a captured incident
 
-`gregale debug verify [--from <PATH>] [--after <RFC3339>] [--rollback-operation <UUID>] [--startup-group <GROUP>] [--wait <DURATION>] [--output <PATH>] [--report <PATH>] [--against <PATH>] [--archive <PATH>] [--verification-sha256 <SHA256>] [--against-sha256 <SHA256>] [--resume <PATH>] [--save-next] [--incident-dir <DIR>] [--resume-latest] [--save-on-failure] [--for-follow-up <NOTE_ID>]`
+`gregale debug verify [--from <PATH>] [--after <RFC3339>] [--release <ID>] [--rollback-operation <UUID>] [--startup-group <GROUP>] [--wait <DURATION>] [--output <PATH>] [--report <PATH>] [--against <PATH>] [--archive <PATH>] [--verification-sha256 <SHA256>] [--against-sha256 <SHA256>] [--resume <PATH>] [--save-next] [--incident-dir <DIR>] [--resume-latest] [--save-on-failure] [--for-follow-up <NOTE_ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--from <PATH>` | scoped incident bundle JSON file |  |
 | `--after <RFC3339>` | recorded change completion time |  |
+| `--release <ID>` | pin a deployment using its recorded rollout completion time with --after (also --deployment) |  |
 | `--rollback-operation <UUID>` | exact rollback operation UUID (exclusive with --after) |  |
 | `--startup-group <GROUP>` | latency verification target (warm or cold-start) |  |
 | `--wait <DURATION>` | maximum time to wait for rollout or rollback completion and post-change evidence |  |

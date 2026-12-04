@@ -387,12 +387,12 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 		// app. Release writes also pin immutable app IDs in their plans.
 		if readOnly {
 			if err := m.authorizeArgs(ctx, args); err != nil {
-				return m.selectedToolError(ctx, name, args, err), nil, nil
+				return m.selectedToolError(ctx, name, args, guardedReadError(output, err)), nil, nil
 			}
 		}
 		if guarded, ok := output.(*guardedRead); ok {
 			if err := guarded.check(ctx); err != nil {
-				return m.selectedToolError(ctx, name, args, err), nil, nil
+				return m.selectedToolError(ctx, name, args, guardedReadError(guarded, err)), nil, nil
 			}
 			output = guarded.value
 		}

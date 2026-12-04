@@ -1173,6 +1173,10 @@ Read `change_detection.reason`, `change_detection.serving_deployment_ids`, and
 the optional `change_detection.deployment_id` in JSON. Saved status and
 handoff reports carry the same evidence.
 
+A retry command printed without a saved report can include `--release`
+and `--after` to keep checking the same rollout. Use the recorded rollout
+completion time with those flags.
+
 With `--wait`, verification follows the exact deployment once it identifies
 an active rollout, including a canary sharing traffic with the baseline
 release. Verification checks post-change traffic after the deployment finishes
