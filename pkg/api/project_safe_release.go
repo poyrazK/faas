@@ -24,6 +24,10 @@ type ProjectSafeRelease struct {
 	Verification      *ProjectReleaseVerification  `json:"verification,omitempty"`
 	Configuration     *ProjectReleaseConfiguration `json:"configuration,omitempty"`
 	RestoredReleaseID string                       `json:"restored_release_id,omitempty"`
+	// ImagePins maps each image workload whose Compose image is a tag to the
+	// digest the CLI resolved it to when it planned the release
+	// (ADR-20261019120004 amendment 1). The release deploys the pin.
+	ImagePins map[string]string `json:"image_pins,omitempty"`
 }
 
 type projectSafeReleaseContextKey struct{}

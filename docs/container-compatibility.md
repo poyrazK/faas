@@ -65,9 +65,10 @@ image or source flags.
 An atomic release (`--atomic`, `--safe`, `--verify`, `--migrate` and the
 other release flags) works with `--local-images`: each uploaded image is
 staged dark with the rest of the project and cut over together, and a
-`--migrate` release command runs in the uploaded image. As with any atomic
-release, every service must be a `build:` service: an `image:` service, local
-or from a registry, is refused. `--dry-run` and
+`--migrate` release command runs in the uploaded image. The release may mix
+`build:` services, local `image:` tags and registry images; registry tags are
+pinned to digests when the release is planned (see
+[project releases](project-releases.md#release-compose-images-and-source-together)). `--dry-run` and
 `--diff` show the plan, with each local-image service marked
 `image=from this machine (--local-images)`, without building or uploading
 anything; check the images themselves with `gregale doctor --boot`. An

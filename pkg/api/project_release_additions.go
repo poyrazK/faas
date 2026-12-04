@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 const ProjectAddServicesHeader = "Project-Add-Services"
@@ -48,7 +49,22 @@ func ProjectSafeReleasePolicyID(safe *ProjectSafeRelease) string {
 	if safe.Worker != nil {
 		identity += ":" + ProjectReleaseWorkerPolicyID(safe.Worker)
 	}
+	if len(safe.ImagePins) > 0 {
+		identity += ":image-pins:" + ProjectReleaseImagePinsPolicyID(safe.ImagePins)
+	}
 	return identity
+}
+
+// ProjectReleaseImagePinsPolicyID hashes an atomic release's tag pins, so the
+// plan token binds the digests the CLI resolved. Workload names are matched
+// case-insensitively, as everywhere in a project release.
+func ProjectReleaseImagePinsPolicyID(pins map[string]string) string {
+	lower := make(map[string]string, len(pins))
+	for name, pin := range pins {
+		lower[strings.ToLower(name)] = pin
+	}
+	data, _ := json.Marshal(lower) // map keys marshal sorted
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 type projectAddServicesKey struct{}
