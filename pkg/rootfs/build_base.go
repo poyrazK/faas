@@ -819,10 +819,10 @@ func ensureBaseMountpoints(staging string) error {
 // /usr/share/zoneinfo/*. The 10 % slack PaddedSizeMB adds is far too
 // tight for that shape; the previous formula left imaged's
 // base-debian-parent staging ENOSPC-failing inside mkfs.ext4 -d (EX44
-// run 30656504195, 2026-07-31). InspectStaging walks the tree once;
+// run 30656504195, 2026-07-31). inspectBaseStaging walks the tree once;
 // the cost is dwarfed by the mkfs that follows.
 func (b *Builder) buildBaseFromStaging(ctx context.Context, staging string, in BaseBuildInput) (BaseBuildResult, error) {
-	stats, err := InspectStaging(staging)
+	stats, err := inspectBaseStaging(staging)
 	if err != nil {
 		return BaseBuildResult{}, err
 	}

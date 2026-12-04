@@ -22,7 +22,8 @@ func nitroOutputEntry(name string) bool {
 // hold it: a later layer's file replaces an earlier one, a whiteout removes
 // a file or a whole directory, an opaque whiteout removes what earlier
 // layers put in its directory, and a hardlink is one more file of its
-// target's size (rootfs.InspectStaging counts every link).
+// target's size (rootfs.InspectStaging's ContentBytes counts every link;
+// its block tally counts a link as one more directory entry).
 func (r *appLayerReport) noteSize(hdr *tar.Header) {
 	if !r.trackSizes {
 		return
@@ -52,15 +53,19 @@ func (r *appLayerReport) noteSize(hdr *tar.Header) {
 	case hdr.Typeflag == tar.TypeLink:
 		if target, ok := r.keepName(hdr.Linkname); ok {
 			if f, ok := r.keptSizes[pathpkg.Clean(target)]; ok {
-				r.keptSizes[name] = keptFile{size: f.size, layer: r.layer}
+				r.keptSizes[name] = keptFile{size: f.size, layer: r.layer, linkOf: pathpkg.Clean(target)}
 			}
 		}
 	}
 }
 
-// appLayerReserveBytes is what an app layer holds beyond the kept files and
-// guest-init: the directories and small files above /app.
-const appLayerReserveBytes = 4 << 20
+// appLayerReserveBytes and appLayerReserveEntries are what an app layer
+// holds beyond the kept files and guest-init: the directories and small
+// files above /app, in blocks and in inodes.
+const (
+	appLayerReserveBytes   = 4 << 20
+	appLayerReserveEntries = 256
+)
 
 // overAppLayerCap reports whether the kept files, with guest-init, would be
 // over the plan's app layer cap: the check rootfs.Build makes on the staged
@@ -89,7 +94,11 @@ func (s sharedRuntimeSplit) overAppLayerCap(r *appLayerReport) bool {
 	for name, f := range r.keptSizes {
 		files++
 		bytes += f.size
-		tally.File(name, f.size)
+		if _, ok := r.keptSizes[f.linkOf]; ok && f.linkOf != "" {
+			tally.Link(name)
+		} else {
+			tally.File(name, f.size)
+		}
 		if f.size < 4096 {
 			small++
 		}
@@ -98,7 +107,7 @@ func (s sharedRuntimeSplit) overAppLayerCap(r *appLayerReport) bool {
 		ContentBytes:   bytes,
 		SmallRatio:     float64(small) / float64(files),
 		AllocatedBytes: tally.AllocatedBytes() + appLayerReserveBytes,
-		Entries:        tally.Entries(),
+		Entries:        tally.Entries() + appLayerReserveEntries,
 	})
 	return err != nil
 }

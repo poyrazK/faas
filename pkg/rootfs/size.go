@@ -135,16 +135,32 @@ type SmallFileStats struct {
 	Entries int64
 }
 
-// InspectStaging walks `root` once, returning both the apparent-size total
-// and the fraction of regular files below smallFileThreshold. Used by
-// BuildBase's publishBaseExt4 to pick an image size that survives
-// mkfs.ext4's per-block rounding for trees dominated by tiny files.
-// Single-walk by design — the staging tree is one MkdirTemp removal
-// away, and the cost is dwarfed by the mkfs.ext4 -d that follows.
+// InspectStaging walks `root` once, returning the apparent-size total, the
+// fraction of regular files below smallFileThreshold, and the block tally
+// app and full-rootfs admission uses (AllocatedBytes, Entries). A file's
+// hard links share one inode and its blocks, as mkfs.ext4 -d stores them;
+// ContentBytes still counts every link, as DirSize does. Single-walk by
+// design — the staging tree is one MkdirTemp removal away, and the cost is
+// dwarfed by the mkfs.ext4 -d that follows.
 func InspectStaging(root string) (SmallFileStats, error) {
+	return inspectStaging(root, true)
+}
+
+// inspectBaseStaging is InspectStaging without the block tally: a shared
+// base is sized by BasePaddedSizeMB alone, so it skips reading symlinks and
+// recording directories it would not use.
+func inspectBaseStaging(root string) (SmallFileStats, error) {
+	return inspectStaging(root, false)
+}
+
+// fileIdentity is the device and inode of a hard-linked file.
+type fileIdentity struct{ dev, ino uint64 }
+
+func inspectStaging(root string, withTally bool) (SmallFileStats, error) {
 	var stats SmallFileStats
 	var total, small, n int64
 	var tally BlockTally
+	var linked map[fileIdentity]bool
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -156,7 +172,11 @@ func InspectStaging(root string) (SmallFileStats, error) {
 		rel = filepath.ToSlash(rel)
 		switch {
 		case d.IsDir():
-			tally.Dir(rel)
+			if withTally {
+				tally.Dir(rel)
+			}
+			return nil
+		case !withTally && !d.Type().IsRegular():
 			return nil
 		case d.Type()&fs.ModeSymlink != 0:
 			// path is inside the staging tree WalkDir is walking; the
@@ -178,7 +198,9 @@ func InspectStaging(root string) (SmallFileStats, error) {
 		sz := info.Size()
 		n++
 		total += sz
-		tally.File(rel, sz)
+		if withTally {
+			tallyRegular(&tally, &linked, rel, info)
+		}
 		if sz < smallFileThreshold {
 			small++
 		}
@@ -188,12 +210,33 @@ func InspectStaging(root string) (SmallFileStats, error) {
 		return SmallFileStats{}, fmt.Errorf("rootfs: inspect staging %s: %w", root, err)
 	}
 	stats.ContentBytes = total
-	stats.AllocatedBytes = tally.AllocatedBytes()
-	stats.Entries = tally.Entries()
+	if withTally {
+		stats.AllocatedBytes = tally.AllocatedBytes()
+		stats.Entries = tally.Entries()
+	}
 	if n > 0 {
 		stats.SmallRatio = float64(small) / float64(n)
 	}
 	return stats, nil
+}
+
+// tallyRegular records a regular file, or a hard link to one already
+// recorded.
+func tallyRegular(tally *BlockTally, linked *map[fileIdentity]bool, rel string, info fs.FileInfo) {
+	key, ok := hardLinkKey(info)
+	if !ok {
+		tally.File(rel, info.Size())
+		return
+	}
+	if *linked == nil {
+		*linked = map[fileIdentity]bool{}
+	}
+	if (*linked)[key] {
+		tally.Link(rel)
+		return
+	}
+	(*linked)[key] = true
+	tally.File(rel, info.Size())
 }
 
 // PaddedSizeMB computes the ext4 image size in whole MB for the given content
@@ -324,9 +367,14 @@ func checkCapForStaging(l api.Limits, stats SmallFileStats, reservedPct int) (si
 // BlockSizeMB is the size in whole MB a tree needs inside an ext4 image of
 // fsMB: its files and directories in whole blocks, the filesystem's own
 // metadata at that size, the reservedPct of it mkfs keeps for root, and
-// blockHeadroomMB of writable room.
+// blockHeadroomMB of writable room. The tally already rounds every file it
+// counts up to whole blocks and counts a hard-linked file once, so it can
+// sit below ContentBytes; stats without a tally fall back to ContentBytes.
 func BlockSizeMB(stats SmallFileStats, fsMB, reservedPct int) int {
-	allocated := max(stats.AllocatedBytes, stats.ContentBytes)
+	allocated := stats.AllocatedBytes
+	if allocated <= 0 {
+		allocated = stats.ContentBytes
+	}
 	reserved := int64(max(fsMB, 0)) * mib * int64(reservedPct) / 100
 	total := allocated + ext4MetadataBytes(fsMB) + reserved + int64(blockHeadroomMB)*mib
 	return max(int((total+mib-1)/mib), MinLayerMB)

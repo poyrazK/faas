@@ -31,6 +31,12 @@ const (
 	direntHeaderBytes = 8
 	// emptyDirentBytes is a new directory's "." and ".." entries.
 	emptyDirentBytes = 24
+	// dxRootLimit is the leaves an htree root block indexes: the block
+	// less its "." and ".." entries and root info, at 8 bytes an entry.
+	dxRootLimit = (ext4BlockBytes - 32) / 8
+	// dxNodeLimit is the leaves a second-level index block indexes: the
+	// block less its empty dirent header, at 8 bytes an entry.
+	dxNodeLimit = (ext4BlockBytes - 8) / 8
 )
 
 // Dir records a directory.
@@ -54,22 +60,44 @@ func (t *BlockTally) Symlink(path, target string) {
 // fifo or socket).
 func (t *BlockTally) Other(path string) { t.entry(cleanTallyPath(path)) }
 
+// Link records a hard link to a file already recorded: one more directory
+// entry, and no inode or data blocks of its own.
+func (t *BlockTally) Link(path string) {
+	path = cleanTallyPath(path)
+	dir, base := pathpkg.Split(path)
+	t.dir(strings.TrimSuffix(dir, "/"))
+	t.dirents[cleanTallyPath(dir)] += direntBytes(base)
+}
+
 // AllocatedBytes is the tree's files, long symlinks and directories in
-// whole blocks. A directory of one block holds its entries linearly; a
-// larger one is an htree whose root block holds the index and whose leaves
-// run about three quarters full after splits.
+// whole blocks.
 func (t *BlockTally) AllocatedBytes() int64 {
 	total := t.fileBytes
 	for _, bytes := range t.dirents {
-		blocks := int64(1)
-		if bytes > ext4BlockBytes {
-			leaf := int64(ext4BlockBytes * 3 / 4)
-			blocks = 1 + (bytes+leaf-1)/leaf
-		}
-		total += blocks * ext4BlockBytes
+		total += dirBlocks(bytes) * ext4BlockBytes
 	}
 	return total
 }
+
+// dirBlocks is the blocks a directory of entry bytes takes. One block holds
+// its entries linearly; a larger directory is an htree whose root block
+// indexes leaves that run about three quarters full after splits. Past
+// what the root can index, a second level of index blocks, themselves
+// about three quarters full, sits between the root and the leaves.
+func dirBlocks(bytes int64) int64 {
+	if bytes <= ext4BlockBytes {
+		return 1
+	}
+	const fill = 4 // of 3/4
+	leaves := ceilDiv(bytes, ext4BlockBytes*3/fill)
+	blocks := 1 + leaves
+	if leaves > dxRootLimit {
+		blocks += ceilDiv(leaves, dxNodeLimit*3/fill)
+	}
+	return blocks
+}
+
+func ceilDiv(n, d int64) int64 { return (n + d - 1) / d }
 
 // Entries is the inodes the tree takes: every file, symlink, other entry
 // and directory, the root included.
@@ -77,9 +105,7 @@ func (t *BlockTally) Entries() int64 { return t.entries }
 
 func (t *BlockTally) entry(path string) {
 	t.entries++
-	dir, base := pathpkg.Split(path)
-	t.dir(strings.TrimSuffix(dir, "/"))
-	t.dirents[cleanTallyPath(dir)] += direntBytes(base)
+	t.Link(path)
 }
 
 func (t *BlockTally) dir(path string) {

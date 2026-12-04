@@ -439,6 +439,37 @@ func TestBlockTally(t *testing.T) {
 	}
 }
 
+// A hard link adds a directory entry and no inode or blocks.
+func TestBlockTallyLink(t *testing.T) {
+	var tally BlockTally
+	tally.File("a/f", 8192)
+	tally.Link("b/f-link")
+	// root, a, b, f.
+	if got := tally.Entries(); got != 4 {
+		t.Fatalf("Entries = %d, want 4", got)
+	}
+	// f 2 blocks + root, a, b one each.
+	if want := int64(2+3) * 4096; tally.AllocatedBytes() != want {
+		t.Fatalf("AllocatedBytes = %d blocks, want %d", tally.AllocatedBytes()/4096, want/4096)
+	}
+}
+
+// Past the leaves an htree root indexes, a second level of index blocks
+// sits between the root and the leaves.
+func TestDirBlocks(t *testing.T) {
+	for _, tc := range []struct{ bytes, want int64 }{
+		{24, 1},
+		{4096, 1},
+		{4097, 1 + 2},
+		{dxRootLimit * 3072, 1 + dxRootLimit},
+		{600 * 3072, 1 + 600 + 2}, // 600 leaves over 383 per index block
+	} {
+		if got := dirBlocks(tc.bytes); got != tc.want {
+			t.Errorf("dirBlocks(%d) = %d, want %d", tc.bytes, got, tc.want)
+		}
+	}
+}
+
 func TestExt4MetadataBytesMatchesMke2fsDefaults(t *testing.T) {
 	for _, tc := range []struct{ fsMB, wantMB int64 }{
 		{256, 16 + 16 + 1},  // inode_ratio 4 KiB ("small"), 16 MiB journal
@@ -475,6 +506,42 @@ func TestInspectStagingAllocatedBytes(t *testing.T) {
 	}
 	if stats.ContentBytes != 1+5000+8192 {
 		t.Fatalf("ContentBytes = %d", stats.ContentBytes)
+	}
+}
+
+// A file's hard links share its inode and blocks, as mkfs.ext4 -d stores
+// them; ContentBytes still counts each link, as DirSize does.
+func TestInspectStagingHardLinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a"), make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(root, "a"), filepath.Join(root, "d", "a2")); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := InspectStaging(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root + d, then a's 2 blocks once.
+	if want := int64(2*4096 + 2*4096); stats.AllocatedBytes != want {
+		t.Fatalf("AllocatedBytes = %d, want %d", stats.AllocatedBytes, want)
+	}
+	if stats.Entries != 3 {
+		t.Fatalf("Entries = %d, want 3", stats.Entries)
+	}
+	if stats.ContentBytes != 2*8192 {
+		t.Fatalf("ContentBytes = %d, want %d", stats.ContentBytes, 2*8192)
+	}
+	base, err := inspectBaseStaging(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.AllocatedBytes != 0 || base.Entries != 0 || base.ContentBytes != stats.ContentBytes || base.SmallRatio != stats.SmallRatio {
+		t.Fatalf("inspectBaseStaging = %+v, want %+v without the tally", base, stats)
 	}
 }
 

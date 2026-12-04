@@ -432,6 +432,8 @@ type appLayerReport struct {
 type keptFile struct {
 	size  int64
 	layer int
+	// linkOf is the kept name a hard link points at; empty for a file.
+	linkOf string
 }
 
 // keepName returns the name a kept entry has in the filtered layer: an /app

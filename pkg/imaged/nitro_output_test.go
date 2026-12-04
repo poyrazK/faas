@@ -175,6 +175,28 @@ func TestAppLayerReportKeptSizes(t *testing.T) {
 }
 
 // spec: §4.6
+// ADR-20261129100000: a hard link is one more directory entry in the staged
+// image, not a second copy of its target, so the split's block estimate
+// counts the target once; two separate files of the same size count twice.
+func TestOverAppLayerCapCountsHardLinksOnce(t *testing.T) {
+	split := sharedRuntimeSplit{plan: api.PlanFree, guestInitBytes: 1 << 20}
+	note := func(r *appLayerReport, h tar.Header) { r.noteSize(&h) }
+	const big = 170 << 20
+	linked := &appLayerReport{trackSizes: true}
+	note(linked, tar.Header{Name: "app/.output/server/blob", Typeflag: tar.TypeReg, Size: big})
+	note(linked, tar.Header{Name: "app/.output/server/blob-link", Typeflag: tar.TypeLink, Linkname: "app/.output/server/blob"})
+	if split.overAppLayerCap(linked) {
+		t.Fatal("a 170 MB file and its hard link are over the Free app layer cap")
+	}
+	copied := &appLayerReport{trackSizes: true}
+	note(copied, tar.Header{Name: "app/.output/server/blob", Typeflag: tar.TypeReg, Size: big})
+	note(copied, tar.Header{Name: "app/.output/server/blob-copy", Typeflag: tar.TypeReg, Size: big})
+	if !split.overAppLayerCap(copied) {
+		t.Fatal("two 170 MB files fit the Free app layer cap")
+	}
+}
+
+// spec: §4.6
 // ADR-20261129100000: a Yarn Plug'n'Play Nitro app keeps the toolchain: its
 // external dependencies resolve only through yarn's loader.
 func TestSharedRuntimeAppLayersNitroYarnPnP(t *testing.T) {
