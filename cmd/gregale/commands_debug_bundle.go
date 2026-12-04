@@ -302,6 +302,22 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 	if err != nil {
 		return printErr("Could not capture scoped incident", err)
 	}
+	if timedOut && len(bundle) == 0 {
+		if check := destination.beforeCapture; check != nil {
+			if err := check(); err != nil {
+				if code, stop := debugIncidentPlanStopCode(err); stop {
+					return code
+				}
+				return printErr("Could not recheck the capture plan", err)
+			}
+		}
+		status, err := destination.dir.status()
+		if err != nil {
+			return printErr("Could not read incident status", err)
+		}
+		status.WaitTimedOut = true
+		return renderDebugIncidentContinuation(destination.dir.path, status, "none", false, nil)
+	}
 	var receipt struct {
 		SchemaVersion string                           `json:"schema_version"`
 		App           string                           `json:"app"`

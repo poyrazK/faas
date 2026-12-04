@@ -247,6 +247,23 @@ func TestWaitDebugVerification(t *testing.T) {
 			}
 		})
 	})
+	t.Run("keeps only the retry time from a structured reply at deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			deadline := time.Now().Add(time.Second)
+			want := deadline.Add(90 * time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			out, retryAt, err := waitDebugVerification(ctx, func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+				<-ctx.Done()
+				return mcpmanagement.RecoveryVerification{
+					Verdict: "inconclusive", Reason: "health_unavailable", RetryAt: &want,
+				}, nil
+			}, debugVerifyPollInterval, io.Discard)
+			if out != nil || !errors.Is(err, context.DeadlineExceeded) || !retryAt.Equal(want) {
+				t.Fatalf("verification=%+v retry=%v error=%v, want saved retry %s", out, retryAt, err, want)
+			}
+		})
+	})
 	t.Run("terminal refusal", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1046,6 +1063,35 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth, retryAfter bool)
 	}
 	if names, err := dir.reportNames(); err != nil || len(names) != 4 {
 		t.Fatalf("deferred resumes changed the verification history: names=%v err=%v", names, err)
+	}
+	if !limitHealth {
+		status, err := dir.status()
+		if err != nil || status.Next.RetryAt == nil || !status.Next.RetryAt.Equal(*limited.RetryAt) {
+			t.Fatalf("status did not use the strongest retry: next=%+v error=%v", status.Next, err)
+		}
+		handoff, err := dir.handoff()
+		if err != nil || handoff.Latest == nil || handoff.Latest.RetryAt == nil ||
+			!handoff.Latest.RetryAt.Equal(*status.Next.RetryAt) || len(handoff.Timeline) != 4 {
+			t.Fatalf("handoff disagrees with status: latest=%+v error=%v", handoff.Latest, err)
+		}
+		if chronologicalLatest := handoff.Timeline[3]; chronologicalLatest.RetryAt == nil || !chronologicalLatest.RetryAt.Equal(*saved.RetryAt) {
+			t.Fatalf("handoff changed the verification history: %+v", handoff.Timeline)
+		}
+	}
+	if limitHealth && retryAfter {
+		out.Reset()
+		output := filepath.Join(t.TempDir(), "retry.json")
+		code := Run([]string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--resume", original, "--output", output})
+		var result debugVerificationReport
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 2 || reads.Load() != 2 ||
+			result.Resume == nil || result.RetryAt == nil || result.Reason != "health_unavailable" ||
+			!strings.HasSuffix(result.NextCommand, " --resume "+recoveryArgument(output)) {
+			t.Fatalf("file-based resume lost the new continuation: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
+		}
+		savedOutput, err := readDebugVerificationReport(output)
+		if err != nil || savedOutput.RetryAt == nil || !savedOutput.RetryAt.Equal(*result.RetryAt) {
+			t.Fatalf("file-based resume lost the saved retry: retry=%v error=%v", savedOutput.RetryAt, err)
+		}
 	}
 }
 

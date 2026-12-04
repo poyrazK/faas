@@ -424,6 +424,7 @@ func assembleDebugHandoff(incident debugBundleReview, captures []debugIncidentCa
 		}
 	}
 	matchedInvestigations := make(map[string]bool, len(investigations))
+	verifications := make(map[string]debugVerificationReport, len(paths))
 	for _, path := range paths {
 		verification, err := readReport(path)
 		if err != nil {
@@ -476,6 +477,7 @@ func assembleDebugHandoff(incident debugBundleReview, captures []debugIncidentCa
 		if rollback := verification.RollbackOperation; rollback != nil {
 			check.RollbackOperationID = rollback.ID
 		}
+		verifications[check.artifactFingerprint] = verification
 		report.Timeline = append(report.Timeline, check)
 	}
 	if len(matchedInvestigations) != len(investigations) {
@@ -500,6 +502,17 @@ func assembleDebugHandoff(incident debugBundleReview, captures []debugIncidentCa
 	})
 	if len(report.Timeline) > 0 {
 		report.Latest = &report.Timeline[len(report.Timeline)-1]
+		// Keep history ordered while using the strongest retry for this check.
+		for i := len(report.Timeline) - 2; i >= 0; i-- {
+			candidate := &report.Timeline[i]
+			if !candidate.CheckedAt.Equal(report.Latest.CheckedAt) {
+				break
+			}
+			if candidate.Capture == report.Latest.Capture &&
+				verifications[report.Latest.artifactFingerprint].canUseRetryFrom(verifications[candidate.artifactFingerprint], false) {
+				report.Latest = candidate
+			}
+		}
 	}
 	return report, nil
 }

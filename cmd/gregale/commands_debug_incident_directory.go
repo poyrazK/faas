@@ -238,12 +238,7 @@ func (d *debugIncidentDirectory) verificationReport(digest string, pinned *debug
 			selected = report
 			continue
 		}
-		if report.RetryAt == nil || (selected.RetryAt != nil && !report.RetryAt.After(*selected.RetryAt)) {
-			continue
-		}
-		sameObservation := report.CheckedAt.Equal(selected.CheckedAt) && report.Reason == selected.Reason
-		newerPinnedCheck := pinned != nil && report.CheckedAt.After(selected.CheckedAt)
-		if (!sameObservation && !newerPinnedCheck) || !selected.matchesVerificationRetry(report, newerPinnedCheck) {
+		if !selected.canUseRetryFrom(report, pinned != nil) {
 			continue
 		}
 		if pinned == nil {

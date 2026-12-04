@@ -364,7 +364,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			next := debugVerificationNextCommand(out, from, options, wait)
 			if ((resumeSet || dir != nil) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
 				((dir != nil || output != "") && report.shouldResumeRollout()) ||
-				(dir != nil && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
+				((dir != nil || (resumeSet && savedPath != "")) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
 				return retryCommand(savedPath)
 			}
 			return next
@@ -464,7 +464,11 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			return latest, time.Time{}, err
 		}
 		if ctx.Err() != nil {
-			readRetryAt = debugReadRetryAtDeadline(ctx, err, readRetryAt)
+			var replyRetryAt *time.Time
+			if err == nil && debugVerificationCanWait(out) {
+				replyRetryAt = out.RetryAt
+			}
+			readRetryAt = debugReadRetryAtDeadline(ctx, err, replyRetryAt, readRetryAt)
 			break
 		}
 		now := time.Now()

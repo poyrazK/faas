@@ -124,6 +124,22 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			}
 		})
 	})
+	t.Run("keeps only the retry time from a structured reply at deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			deadline := time.Now().Add(time.Second)
+			want := deadline.Add(90 * time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			got, err := waitDebugAutoCapture(ctx, func(ctx context.Context) (json.RawMessage, error) {
+				<-ctx.Done()
+				return json.RawMessage(fmt.Sprintf(`{"route_selection":{"requested_signal":"auto","status":"insufficient_evidence","retry_at":%q,"checks":[{"reason":"scoped_health_temporarily_unavailable"}]}}`, want.Format(time.RFC3339Nano))), nil
+			}, io.Discard, pending)
+			wantBundle, encodeErr := debugAutoCaptureWithRetryAt(pending, want)
+			if encodeErr != nil || !errors.Is(err, context.DeadlineExceeded) || !bytes.Equal(got, wantBundle) {
+				t.Fatalf("capture=%s error=%v, want %s (encode error=%v)", got, err, wantBundle, encodeErr)
+			}
+		})
+	})
 	temporary := &api.APIError{Problem: *api.ErrCapacity("fixture")}
 	denied := &api.APIError{Problem: *api.NewProblem(http.StatusForbidden, "http_error", "Read failed", "fixture")}
 	for _, tc := range []struct {
@@ -349,6 +365,49 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 			t.Fatalf("guard should recheck the capture after waiting: exit=%d decode=%v stdout=%s", code, err, &out)
 		}
 	})
+}
+
+func TestCmdDebugResumeCaptureWaitExpiresBeforeRead(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "incident")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	captured := time.Now().UTC().Add(-3 * time.Minute)
+	end := api.DebugRouteClientWindowEnd(captured)
+	bundle := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","environment_id":"stage-one","scope":"staging","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"route_capture_temporarily_unavailable"}]}}`,
+		mcpmanagement.ScopedIncidentBundleSchema, captured.Format(time.RFC3339Nano), end.Format(time.RFC3339))
+	path := filepath.Join(dir, debugIncidentBundleName)
+	if err := os.WriteFile(path, []byte(bundle), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected capture read: %s", r.URL)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var out bytes.Buffer
+	old := osStdout
+	osStdout = &out
+	t.Cleanup(func() { osStdout = old })
+	for _, command := range [][]string{{"continue"}, {"bundle", "--resume-capture"}} {
+		out.Reset()
+		args := append([]string{"--json", "debug"}, command...)
+		code := Run(append(args, "--incident-dir", dir, "--wait", "1ns"))
+		var result debugIncidentContinuation
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 0 || !result.WaitTimedOut ||
+			result.ActionTaken != "none" || result.State != "capture_pending" || result.Next.Kind != "resume_capture" ||
+			result.Next.Command == "" {
+			t.Fatalf("%v exit=%d decode=%v stdout=%s", command, code, err, &out)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != debugIncidentBundleName {
+		t.Fatalf("an expired wait changed the incident files: %v %v", entries, err)
+	}
+	if saved, err := os.ReadFile(path); err != nil || string(saved) != bundle {
+		t.Fatalf("an expired wait changed the saved capture: %s %v", saved, err)
+	}
 }
 
 func TestReadDebugIncidentCaptureHistoryRetainsLongestBackoff(t *testing.T) {

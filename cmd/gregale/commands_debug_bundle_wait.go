@@ -40,6 +40,10 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, previous json
 	}
 	if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		if len(latest) == 0 {
+			if len(previous) != 0 {
+				// There is a saved capture to display and no new artifact to write.
+				return nil, true, nil
+			}
 			return nil, false, errors.New("the wait expired before an automatic capture completed")
 		}
 		return latest, true, nil
@@ -56,7 +60,13 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			return latest, err
 		}
 		if ctx.Err() != nil {
-			readRetryAt = debugReadRetryAtDeadline(ctx, err, readRetryAt)
+			var replyRetryAt *time.Time
+			if err == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				if selection, decodeErr := debugAutoCaptureSelection(bundle); decodeErr == nil && debugAutoCaptureWaitReason(selection) != "" {
+					replyRetryAt = selection.RetryAt
+				}
+			}
+			readRetryAt = debugReadRetryAtDeadline(ctx, err, replyRetryAt, readRetryAt)
 			break
 		}
 		now := time.Now()
@@ -70,19 +80,17 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			next = debugTransientReadRetryAt(err, now, next)
 			readRetryAt = next
 		} else {
-			var outcome struct {
-				Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
-			}
-			if err := json.Unmarshal(bundle, &outcome); err != nil {
+			selection, err := debugAutoCaptureSelection(bundle)
+			if err != nil {
 				return latest, fmt.Errorf("decode automatic capture result: %w", err)
 			}
 			latest = bundle
 			readRetryAt = time.Time{}
-			if debugAutoCaptureWaitReason(outcome.Selection) == "" {
+			if debugAutoCaptureWaitReason(selection) == "" {
 				return latest, nil
 			}
-			summary = outcome.Selection.Summary
-			if retryAt := outcome.Selection.RetryAt; retryAt != nil && retryAt.After(next) {
+			summary = selection.Summary
+			if retryAt := selection.RetryAt; retryAt != nil && retryAt.After(next) {
 				next = *retryAt
 			}
 		}
@@ -108,6 +116,14 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 	return latest, ctx.Err()
 }
 
+func debugAutoCaptureSelection(bundle json.RawMessage) (*mcpmanagement.TopRouteSelection, error) {
+	var outcome struct {
+		Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
+	}
+	err := json.Unmarshal(bundle, &outcome)
+	return outcome.Selection, err
+}
+
 func debugTransientReadRetryAt(err error, now, fallback time.Time) time.Time {
 	if retryAt := api.RetryAfterAt(err, now); retryAt.After(fallback) {
 		return retryAt
@@ -115,9 +131,15 @@ func debugTransientReadRetryAt(err error, now, fallback time.Time) time.Time {
 	return fallback
 }
 
-func debugReadRetryAtDeadline(ctx context.Context, err error, saved time.Time) time.Time {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) && api.TransientReadError(err) {
-		// Keep a retry hint from a response that raced the deadline.
+func debugReadRetryAtDeadline(ctx context.Context, err error, replyRetryAt *time.Time, saved time.Time) time.Time {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return saved
+	}
+	// Keep the retry hint without replacing evidence after the deadline.
+	if err == nil && replyRetryAt != nil && replyRetryAt.After(saved) {
+		return *replyRetryAt
+	}
+	if api.TransientReadError(err) {
 		return debugTransientReadRetryAt(err, time.Now(), saved)
 	}
 	return saved

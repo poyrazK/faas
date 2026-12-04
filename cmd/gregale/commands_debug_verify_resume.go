@@ -69,7 +69,16 @@ func (report debugVerificationReport) resumeOptions(digest string) (mcpmanagemen
 	return report.Resume.options(time.Now())
 }
 
-// The caller has already matched the reports to the same baseline digest.
+// The caller has already matched the reports to the same saved capture.
+func (report debugVerificationReport) canUseRetryFrom(other debugVerificationReport, pinned bool) bool {
+	if other.RetryAt == nil || (report.RetryAt != nil && !other.RetryAt.After(*report.RetryAt)) {
+		return false
+	}
+	sameObservation := report.CheckedAt.Equal(other.CheckedAt) && report.Reason == other.Reason
+	newerPinnedCheck := pinned && other.CheckedAt.After(report.CheckedAt)
+	return (sameObservation || newerPinnedCheck) && report.matchesVerificationRetry(other, newerPinnedCheck)
+}
+
 func (report debugVerificationReport) matchesVerificationRetry(other debugVerificationReport, newerPinnedCheck bool) bool {
 	if report.Verdict != "inconclusive" || other.Verdict != "inconclusive" {
 		return false
