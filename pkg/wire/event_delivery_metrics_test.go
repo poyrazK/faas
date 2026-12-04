@@ -20,8 +20,8 @@ func TestHandlerRetryCapacityAttemptMetrics(t *testing.T) {
 	if got := testutil.CollectAndCount(m.eventDelivery.handlerRetryWakeToClaim); got != 3 {
 		t.Fatalf("wake latency trigger cardinality = %d, want 3", got)
 	}
-	if got := testutil.CollectAndCount(m.eventDelivery.handlerRetryCapacityOutcomes); got != 20 {
-		t.Fatalf("capacity outcome cardinality = %d, want 20", got)
+	if got := testutil.CollectAndCount(m.eventDelivery.handlerRetryCapacityOutcomes); got != 24 {
+		t.Fatalf("capacity outcome cardinality = %d, want 24", got)
 	}
 	if got := testutil.ToFloat64(m.eventDelivery.handlerRetryCapacityOutcomes.WithLabelValues("slot_release", "queued")); got != 1 {
 		t.Fatalf("queued slot-release outcomes = %v, want 1", got)

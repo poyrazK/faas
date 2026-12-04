@@ -18,7 +18,7 @@ func TestRoutingRetryNextAttemptBacksOffOnUnexpectedFailures(t *testing.T) {
 	interval := api.PostReleaseWatchCheckIntervalSeconds * time.Second
 	failure := errors.New("corrupt recipient")
 	contended := fmt.Errorf("lock grant: %w", &pgconn.PgError{Code: pgerrcode.LockNotAvailable})
-	limit := api.RoutingRetryContentionLimit
+	limit := int32(api.RoutingRetryContentionLimit)
 	for _, tc := range []struct {
 		name      string
 		prior     routingRetryAttempts
