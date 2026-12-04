@@ -1,6 +1,8 @@
 -- name: ListScopedObservedRoutes :many
 -- Fetch one extra named route so callers can detect truncation. The fallback
 -- label also represents unclassified requests and cannot establish overflow.
+-- App-wide labels can be reused across deployments. Only responses that
+-- establish the route in this scope count toward the inventory.
 WITH observed AS (
   SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
     THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
@@ -21,6 +23,7 @@ WITH observed AS (
   )
   AND t.route<>'' AND t.method<>''
   AND t.route NOT IN ('__route_other__', t.method || ' __route_other__')
+  AND NOT t.platform_refusal AND t.status NOT BETWEEN 400 AND 499
 )
 SELECT route FROM observed ORDER BY route LIMIT sqlc.arg(row_limit);
 

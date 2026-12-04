@@ -712,7 +712,14 @@ func apiErrorFromResponse(resp *http.Response, data []byte) error {
 	}
 	if ra := resp.Header.Get("Retry-After"); ra != "" {
 		p = *p.WithHeader("Retry-After", ra)
-		if seconds, err := strconv.ParseInt(strings.TrimSpace(ra), 10, 64); err == nil && seconds >= 0 {
+		value := strings.TrimSpace(ra)
+		if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds >= 0 {
+			p.RetryAfterSeconds = &seconds
+		} else if at, err := http.ParseTime(value); err == nil {
+			// HTTP dates have second precision. Round up so the client waits
+			// until the advertised time, even if the current second is partial.
+			seconds := max(at.Unix()-time.Now().Unix(), 0)
+			seconds = min(seconds, int64((1<<63-1)/time.Second))
 			p.RetryAfterSeconds = &seconds
 		}
 	}

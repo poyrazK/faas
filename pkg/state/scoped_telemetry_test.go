@@ -111,9 +111,17 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	for _, label := range []string{"/stage", "GET /stage", "__route_other__", "GET __route_other__"} {
 		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, scopedApp.ID, other.ID, label, now)
 	}
+	// An app-wide route label can carry over into staging even when only
+	// the neighboring deployment serves that route.
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at)
+		SELECT account_id,app_id,$3,route,method,404,latency_ms,received_at FROM request_telemetry
+		WHERE account_id=$1 AND app_id=$2 AND deployment_id=$4`, acct.ID, scopedApp.ID, other.ID, neighbor.ID)
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,platform_refusal)
+		VALUES ($1,$2,$3,'/refused','GET',503,1,$4,true), ($1,$2,$3,'/stage','GET',404,1,$4,false),
+		       ($1,$2,$3,'/app-error','GET',500,1,$4,false)`, acct.ID, scopedApp.ID, other.ID, now)
 	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, env.Slug, env.ID, now.Add(-time.Minute), now.Add(time.Minute))
-	if err != nil || len(routes) != 1 || routes[0] != "GET /stage" {
-		t.Fatalf("scoped inventory should contain one named route: %v %v", routes, err)
+	if err != nil || !slices.Equal(routes, []string{"GET /app-error", "GET /stage"}) {
+		t.Fatalf("scoped inventory should contain only routes established in staging: %v %v", routes, err)
 	}
 	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at)
 		SELECT $1,$2,$3,'/stage-' || n,'GET',200,1,$4 FROM generate_series(1,$5::int) AS n`,

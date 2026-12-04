@@ -4968,6 +4968,8 @@ type Querier interface {
 	ListScheduledReleasesOnlyNotifyingChannel(ctx context.Context, db DBTX, arg ListScheduledReleasesOnlyNotifyingChannelParams) ([]ListScheduledReleasesOnlyNotifyingChannelRow, error)
 	// Fetch one extra named route so callers can detect truncation. The fallback
 	// label also represents unclassified requests and cannot establish overflow.
+	// App-wide labels can be reused across deployments. Only responses that
+	// establish the route in this scope count toward the inventory.
 	ListScopedObservedRoutes(ctx context.Context, db DBTX, arg ListScopedObservedRoutesParams) ([]string, error)
 	ListScopedPendingRestarts(ctx context.Context, db DBTX, arg ListScopedPendingRestartsParams) ([]ListScopedPendingRestartsRow, error)
 	ListScopedPendingRollbacks(ctx context.Context, db DBTX, arg ListScopedPendingRollbacksParams) ([][]byte, error)
