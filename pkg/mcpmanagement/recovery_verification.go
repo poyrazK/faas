@@ -487,15 +487,21 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 			if !matchesScope(current) {
 				return invalid("baseline_scope_changed", "the app or environment changed during verification")
 			}
-			if reason, summary := recoveryServingIssue(health, current); out.Verdict != "inconclusive" && reason != "" {
-				fresh, err := m.prepareRecoveryBaseline(args.appArgs, baseline, out.CheckedAt)
+			if out.Verdict != "inconclusive" {
+				reason, summary, err := m.recoveryServingIssue(ctx, out, health, current)
 				if err != nil {
 					return err
 				}
-				fresh.CheckedAt, fresh.StartupGroup = time.Now().UTC(), out.StartupGroup
-				fresh.ServingDeploymentIDs = current.ServingDeploymentIDs
-				fresh.inconclusive(reason, summary)
-				*out = *fresh
+				if reason != "" {
+					fresh, err := m.prepareRecoveryBaseline(args.appArgs, baseline, out.CheckedAt)
+					if err != nil {
+						return err
+					}
+					fresh.CheckedAt, fresh.StartupGroup, fresh.RetryAt = time.Now().UTC(), out.StartupGroup, out.RetryAt
+					fresh.ServingDeploymentIDs = current.ServingDeploymentIDs
+					fresh.inconclusive(reason, summary)
+					*out = *fresh
+				}
 			}
 		}
 		if !m.requestReadAllowed(args.App, baseline.AppID) {
@@ -528,16 +534,36 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 	}}, nil
 }
 
-func recoveryServingIssue(before, current api.AppHealthResponse) (reason, summary string) {
+func (m *management) recoveryServingIssue(ctx context.Context, out *RecoveryVerification, before, current api.AppHealthResponse) (reason, summary string, err error) {
 	if !slices.Equal(sortedDeploymentIDs(before.ServingDeploymentIDs), sortedDeploymentIDs(current.ServingDeploymentIDs)) {
-		return "serving_releases_changed", "The serving releases changed during verification. Check recovery again."
+		return "serving_releases_changed", "The serving releases changed during verification. Check recovery again.", nil
 	}
 	for _, check := range current.Checks {
 		if check.Code == "requests" && check.Reason == "serving_period_unconfirmed" {
-			return check.Reason, cmp.Or(check.Detail, "Wait for a full request window after the service routing handoff.")
+			return check.Reason, cmp.Or(check.Detail, "Wait for a full request window after the service routing handoff."), nil
 		}
 	}
-	return "", ""
+	if out.Route != nil || out.Current == nil || out.Change == nil || len(current.ServingDeploymentIDs) != 1 {
+		return "", "", nil
+	}
+	// A rollback or canary fallback can restore the same deployment ID with a new serving timestamp.
+	change := *out.Change
+	period := RecoveryVerification{AppID: out.AppID, Scope: out.Scope, Change: &change, CheckedAt: time.Now().UTC()}
+	if err := m.confirmAppRecoveryServingDeployment(ctx, &period, current.ServingDeploymentIDs[0]); err != nil {
+		return "", "", err
+	}
+	if period.Reason != "" {
+		if period.RetryAt != nil {
+			out.keepLaterRetry(*period.RetryAt)
+		}
+		return period.Reason, period.Summary, nil
+	}
+	after := change.appObservationAfter()
+	if beforeChangeWindow(out.Current, after) {
+		out.keepLaterRetry(appRecoveryWindowEnd(after, time.Duration(out.Current.WindowSeconds)*time.Second))
+		return "serving_period_unconfirmed", "Wait for a full request window after the serving period changed.", nil
+	}
+	return "", "", nil
 }
 
 func (m *management) prepareRecoveryBaseline(args appArgs, baseline recoveryBaseline, now time.Time) (*RecoveryVerification, error) {
@@ -862,15 +888,19 @@ func (m *management) confirmAppRecoveryServingPeriod(ctx context.Context, out *R
 		len(serving) != 1 || !validServingDeploymentIDs(serving) {
 		return nil
 	}
+	return m.confirmAppRecoveryServingDeployment(ctx, out, serving[0])
+}
+
+func (m *management) confirmAppRecoveryServingDeployment(ctx context.Context, out *RecoveryVerification, id string) error {
 	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
 	defer cancel()
-	d, err := m.client.GetDeployment(readCtx, serving[0])
+	d, err := m.client.GetDeployment(readCtx, id)
 	if recoveryReadBlocked(err) {
 		return err
 	}
-	if err != nil || d.ID != serving[0] || d.AppID != out.AppID || normalizedScope(d.Scope) != out.Scope ||
+	if err != nil || d.ID != id || d.AppID != out.AppID || normalizedScope(d.Scope) != out.Scope ||
 		d.Status != "live" || d.TrafficPercent != 100 {
-		out.ServingDeploymentIDs = serving
+		out.ServingDeploymentIDs = []string{id}
 		out.inconclusive("serving_period_unconfirmed", "The current serving period could not be verified. Refresh the scoped health assessment.")
 		out.keepLaterRetry(api.RetryAfterAt(err, time.Now()))
 		return nil
@@ -881,7 +911,7 @@ func (m *management) confirmAppRecoveryServingPeriod(ctx context.Context, out *R
 	}
 	if handoff := d.ServiceRolloutHandoff; handoff != nil && handoff.Action == "promote" {
 		if handoff.Phase != "complete" || handoff.CompletedAt == nil || handoff.CompletedAt.IsZero() || len(handoff.MissingGateways) != 0 {
-			out.ServingDeploymentIDs = serving
+			out.ServingDeploymentIDs = []string{id}
 			out.inconclusive("serving_period_unconfirmed", "Wait for the serving release's gateway handoff to complete.")
 			return nil
 		}

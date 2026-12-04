@@ -348,19 +348,13 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		defer stop()
 	}
 	var client *api.Client
-	renderCheck := func(report debugVerificationReport, offline bool) int {
-		if input.saveNext {
-			report.SavedReport = checkOutput
-		}
-		return render(report, offline)
-	}
 	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, readRetryAt time.Time, followUpStop error) int {
 		if out == nil && resumeSet {
 			previous.WaitTimedOut = previous.WaitTimedOut || timedOut
 			if readRetryAt.After(time.Now()) && (previous.RetryAt == nil || readRetryAt.After(*previous.RetryAt)) {
 				previous.RetryAt = new(readRetryAt.UTC())
 			}
-			return finishDebugVerificationReport(previous, dir, checkOutput, retryCommand, true, nil, nil, guard, renderCheck)
+			return finishDebugVerificationReport(previous, dir, checkOutput, retryCommand, true, nil, nil, guard, render)
 		}
 		if out != nil && out.RetryAt == nil && out.Reason == "health_unavailable" && debugVerificationCanWait(*out) {
 			out.RetryAt = new(time.Now().UTC().Add(debugVerifyPollInterval))
@@ -401,7 +395,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 				return dir.collectFailedVerificationEvidence(signalCtx, client, data, from, filepath.Base(path))
 			}
 		}
-		return finishDebugVerificationReport(report, dir, checkOutput, next, false, input.followUp, afterSave, guard, renderCheck)
+		return finishDebugVerificationReport(report, dir, checkOutput, next, false, input.followUp, afterSave, guard, render)
 	}
 	ctx := signalCtx
 	progress := osStderr

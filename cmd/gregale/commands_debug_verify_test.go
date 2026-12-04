@@ -469,6 +469,7 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 			var out debugVerificationReport
 			if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || exit != tc.exit ||
 				out.RecoveryVerification == nil || out.Verdict != tc.verdict || out.Reason != tc.reason ||
+				out.SavedReport != reportPath ||
 				out.Scope != "staging" || out.WaitTimedOut != wantTimedOut || out.IncidentSHA256 != debugVerificationIncidentDigest(bundle) {
 				t.Fatalf("verify exit=%d, decode=%v, output=%s", exit, err, stdout.String())
 			}
@@ -480,6 +481,9 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 				var wantServingReads int32
 				if tc.rollbackStatus == "complete" && tc.reason != "rollback_target_not_serving" {
 					wantServingReads = 1
+					if tc.verdict != "inconclusive" {
+						wantServingReads++
+					}
 				}
 				if got := servingReads.Load(); got != wantServingReads {
 					t.Fatalf("read the rollback target deployment %d times, want %d", got, wantServingReads)
@@ -511,6 +515,7 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 				t.Fatal(err)
 			}
 			out.NextCommand = ""
+			out.SavedReport = ""
 			var want bytes.Buffer
 			if err := writeJSONTo(&want, out); err != nil {
 				t.Fatal(err)
@@ -652,7 +657,8 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 			var report debugVerificationReport
 			want := "gregale --json debug verify --from " + recoveryArgument(filename) + " --resume " + recoveryArgument(reportPath) + " --save-next"
 			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || code != 2 || limitedReads.Load() != 1 ||
-				report.Reason != tc.reason || report.RetryAt == nil || report.RetryAt.Sub(start) < 90*time.Second || report.NextCommand != want {
+				report.Reason != tc.reason || report.RetryAt == nil || report.RetryAt.Sub(start) < 90*time.Second ||
+				report.NextCommand != want || report.SavedReport != reportPath {
 				t.Fatalf("first verification lost its saved retry command: exit=%d reads=%d decode=%v output=%s", code, limitedReads.Load(), err, &stdout)
 			}
 			if tc.flag == "--rollback-operation" && (report.Resume == nil || report.Resume.RollbackOperationID != rollbackID) {

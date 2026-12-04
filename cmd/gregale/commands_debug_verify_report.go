@@ -356,6 +356,7 @@ func finishDebugVerificationReport(report debugVerificationReport, directory *de
 		if err != nil {
 			return printErr("Could not save verification report", err)
 		}
+		report.SavedReport = output
 		if directory != nil {
 			report.artifactName = filepath.Base(output)
 		}

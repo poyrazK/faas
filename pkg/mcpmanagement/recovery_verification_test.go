@@ -291,7 +291,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 	for _, mode := range []string{"native", "explicit time", "same release", "split traffic", "rolling out", "missing completion", "pending service handoff",
 		"pinned ongoing", "pinned split after completion", "pinned completed", "pinned aborted", "pinned failed", "pinned replaced",
 		"recent promotion", "pinned recent promotion", "earlier promotion", "explicit recent promotion", "rollback recent promotion",
-		"explicit recent rollout", "explicit stable split", "explicit split serving period unconfirmed",
+		"explicit recent rollout", "explicit stable split", "explicit split serving period unconfirmed", "explicit same-release fallback",
 		"explicit pending service promotion", "explicit recent service handoff", "explicit settled service handoff",
 		"recreated environment", "explicit environment replaced during verification", "health access denied",
 		"default rollback target replaced", "MCP release replaced", "MCP allowed", "MCP denied"} {
@@ -381,7 +381,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 						Status: "complete", AuditID: "audit-entry", CreatedAt: before, CompletedAt: &fixAt,
 					})
 				case "/v1/deployments/fixed-release", "/v1/deployments/old-release":
-					rolloutReads.Add(1)
+					read := rolloutReads.Add(1)
 					deployment := api.DeploymentResponse{ID: d, AppID: prior.AppID, Scope: prior.Scope, Status: "live",
 						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &fixAt}
 					if mode == "pending service handoff" {
@@ -392,6 +392,10 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 						deployment.PromotedAt = &promotedAt
 					case "explicit recent rollout":
 						deployment.RolloutCompletedAt = &promotedAt
+					case "explicit same-release fallback":
+						if read == 2 {
+							deployment.PromotedAt = &now
+						}
 					case "explicit pending service promotion":
 						deployment.RolloutState, deployment.RolloutCompletedAt = "rolling_out", nil
 						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{
@@ -489,6 +493,15 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				if mode == "explicit same-release fallback" {
+					if out.Verdict != "inconclusive" || out.Reason != "serving_period_unconfirmed" ||
+						out.Current != nil || out.RetryAt == nil || !out.RetryAt.Equal(appRecoveryWindowEnd(now, api.AppHealthMetricsWindow)) ||
+						!slices.Equal(out.ServingDeploymentIDs, []string{d}) || healthReads.Load() != 2 || rolloutReads.Load() != 2 {
+						t.Fatalf("verification used telemetry from before the same-release fallback: health=%d deploy=%d result=%+v",
+							healthReads.Load(), rolloutReads.Load(), out)
+					}
+					return
 				}
 				if mode == "explicit split serving period unconfirmed" {
 					if out.Verdict != "inconclusive" || out.Reason != "serving_period_unconfirmed" ||
