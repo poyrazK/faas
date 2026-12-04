@@ -203,7 +203,8 @@
     "compute_only": [
       "deploy/ansible/node_join.yml",
       "deploy/ansible/node_join_accept_release.yml",
-      "deploy/ansible/node_join_contract_probe.yml"
+      "deploy/ansible/node_join_contract_probe.yml",
+      "deploy/ansible/roles/_shared/tasks/node_join_withdraw_edge.yml"
     ],
     "blocking": [
       "deploy/ansible/control_plane_converge.yml",
@@ -235,6 +236,7 @@
       "deploy/ansible/roles/database_vmmd/",
       "deploy/ansible/roles/dbbackupd_service/",
       "deploy/ansible/roles/go_cache_retention/",
+      "deploy/ansible/roles/_shared/files/cache_inspection_join_edge.py",
       "deploy/ansible/roles/_shared/files/faas-reload-or-restart",
       "deploy/ansible/roles/metal-h2c-acceptance/",
       "deploy/ansible/roles/native_acceptance_host/",
