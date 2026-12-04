@@ -132,6 +132,8 @@ func TestObservedStatusCountsFailedGRPCCalls(t *testing.T) {
 		{"trailers-only internal", map[string]string{"Content-Type": "application/grpc+proto", "Grpc-Status": "13"}, http.StatusInternalServerError},
 		{"not found", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "5"}, http.StatusNotFound},
 		{"ok", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "0"}, http.StatusOK},
+		{"missing grpc-status", map[string]string{"Content-Type": "application/grpc"}, http.StatusBadGateway},
+		{"malformed grpc-status", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "invalid"}, http.StatusBadGateway},
 		{"plain http 200", map[string]string{"Content-Type": "text/plain", "Grpc-Status": "14"}, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,6 +149,18 @@ func TestObservedStatusCountsFailedGRPCCalls(t *testing.T) {
 			}
 		})
 	}
+	t.Run("client closed before terminal status", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/svc/M", nil)
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK, request: req}
+		req = req.WithContext(withResponseRecorder(req.Context(), rec))
+		rec.Header().Set("Content-Type", "application/grpc")
+		rec.WriteHeader(http.StatusOK)
+		cancel()
+		if got := observedStatus(req, http.StatusOK); got != statusClientClosedRequest {
+			t.Fatalf("observedStatus = %d, want client closed", got)
+		}
+	})
 }
 
 func TestGRPCPercentEncode(t *testing.T) {

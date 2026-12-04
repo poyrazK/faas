@@ -2555,10 +2555,9 @@ func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http
 		return
 	}
 	status := w.status
-	// A failed RPC answered with HTTP 200 is recorded as the failure its
-	// grpc-status trailer says.
-	if status == http.StatusOK && isGRPCContentType(w.header.Get("Content-Type")) {
-		if mapped, ok := grpcObservedStatus(w.header); ok {
+	// An HTTP 200 for an RPC still needs a successful terminal status.
+	if status == http.StatusOK {
+		if mapped, ok := grpcObservedStatus(r.Context(), w.header); ok {
 			status = mapped
 		}
 	}

@@ -76,3 +76,48 @@ func TestRouteReleaseTelemetryCompletenessUsesAdmissionWindowPG(t *testing.T) {
 		t.Fatalf("delivery loss after admission closed: gaps %v err %v, want telemetry_window_incomplete", gaps, err)
 	}
 }
+
+func TestRouteReleaseTelemetryCompletenessAcceptsCleanDrainPG(t *testing.T) {
+	store, pool, ctx, _, app, _, _, _ := routeRemovalFixture(t)
+	admissionUntil := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	from := admissionUntil.Add(-2 * time.Minute)
+	completionUntil := admissionUntil.Add(api.CustomerRequestEnvelopeTimeout)
+	drainedAt := admissionUntil.Add(7 * time.Minute)
+	stoppedAt := drainedAt.Add(time.Minute)
+	const node = "retired-gateway"
+	productionMonitorExec(t, pool, `INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,
+		active,lifecycle,created_at,drain_completed_at)
+		VALUES($1,'unix:///run/retired-gateway.sock',2,1024,10,512,false,'maintenance',$2,$3)`, node, from.Add(-time.Hour), drainedAt)
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry_coverage(node_name,boot_id,sequence,enabled,sampling_basis_points,
+		dropped_total,pending_count,source_at,received_at,healthy_since,clean_stop_at)
+		VALUES($1,gen_random_uuid(),1,true,10000,0,0,$2,$2,$3,$2)`, node, stoppedAt, from.Add(-time.Minute))
+
+	check := func(label string, want ...string) {
+		t.Helper()
+		gaps, err := store.RouteReleaseTelemetryCompleteness(ctx, app.ID, from, admissionUntil, completionUntil)
+		if err != nil || !slices.Equal(gaps, want) {
+			t.Fatalf("%s: gaps = %v (%v), want %v", label, gaps, err, want)
+		}
+	}
+	check("verified clean drain")
+	gaps, err := store.RequestTelemetryCompleteness(ctx, app.ID, from, completionUntil)
+	if err != nil || !slices.Contains(gaps, "telemetry_coverage_unknown") {
+		t.Fatalf("ordinary windows should still require full coverage: %v (%v)", gaps, err)
+	}
+
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=NULL WHERE node_name=$1", node)
+	check("unverified stop", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=$2,pending_count=1 WHERE node_name=$1", node, stoppedAt)
+	check("backlog at stop", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET pending_count=0 WHERE node_name=$1", node)
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET active=true WHERE name=$1", node)
+	check("node still active", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET active=false WHERE name=$1", node)
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET drain_completed_at=$2 WHERE name=$1", node, stoppedAt.Add(time.Minute))
+	check("stop before drain", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET drain_completed_at=$2 WHERE name=$1", node, drainedAt)
+
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_gaps(node_name,app_id,gap_from,gap_until)
+		VALUES($1,$2,$3,$4)`, node, app.ID, admissionUntil.Add(time.Minute), drainedAt)
+	check("app loss before drain", "telemetry_window_incomplete")
+}

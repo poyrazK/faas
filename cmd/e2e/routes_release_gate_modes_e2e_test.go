@@ -256,12 +256,16 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 		}
 	}
 
-	// Another release with traffic in a shared whole minute makes the
-	// automated selection ambiguous regardless of deployment revision order.
+	// A completion from another release needs a proven admission minute
+	// before it can make the baseline ambiguous.
 	other := createPromotionDeployment(t, store, app.ID, staging.Slug, strings.Repeat("3", 64), "3", "/artifacts/staging-other.ext4")
 	exec(`UPDATE deployments SET created_at=$2,promoted_at=$2,rollout_started_at=$2 WHERE id=$1`, other.ID, firstFrom.Add(-time.Minute))
 	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at)
 		VALUES($1,$2,$3,'GET','/health',200,10,10,$4)`, owner.ID, app.ID, other.ID, firstFrom.Add(5*time.Second))
+	if window := checkWindow(api.RouteReleaseWindowReady); window.BaselineDeployment != stable.ID {
+		t.Fatalf("completion without admission changed the staging baseline: %+v", window)
+	}
+	exec(`UPDATE request_telemetry SET admitted_minute=$3 WHERE app_id=$1 AND deployment_id=$2`, app.ID, other.ID, firstFrom)
 	checkWindow(api.RouteReleaseWindowAmbiguousBaseline)
 
 	exec(`UPDATE deployments SET deleted_at=now() WHERE id=$1`, candidate.ID)

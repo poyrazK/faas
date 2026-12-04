@@ -327,7 +327,16 @@ WITH scope AS (
  SELECT n.node_name, CASE WHEN $5::boolean AND EXISTS(
  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'
  AND i.covered_since<=$4::timestamptz AND i.covered_until>=$3::timestamptz
- ) THEN 'analytics' ELSE 'raw' END::text AS source_kind FROM participating_nodes n
+ ) THEN 'analytics' ELSE 'raw' END::text AS source_kind,
+ least($3::timestamptz, stopped.source_at) AS required_until
+ FROM participating_nodes n
+ -- A retired node that flushed after its drain cannot deliver more of
+ -- the release cohort. Keep checking app loss and backlog independently.
+ LEFT JOIN compute_nodes c ON c.name=n.node_name AND NOT c.active
+ LEFT JOIN request_telemetry_coverage stopped ON stopped.node_name=n.node_name AND stopped.clean_stop_at IS NOT NULL
+ AND stopped.pending_count=0 AND stopped.source_at>=c.drain_completed_at
+ AND stopped.source_at>$4::timestamptz
+ AND (SELECT until FROM admissions)<$3::timestamptz AND NOT $5::boolean
 ), pending_app_gaps AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
@@ -340,7 +349,7 @@ WITH scope AS (
  WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>$4::timestamptz)
  OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=$4::timestamptz AND i.covered_until>=$3::timestamptz))
+ AND i.covered_since<=$4::timestamptz AND i.covered_until>=e.required_until))
  UNION
  SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
  SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)

@@ -20,15 +20,19 @@ import (
 func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string
-		status                        int
+		status, observedStatus        int
 		handled, scenario, appTimeout bool
+		grpcStatus                    *string
 	}{
-		{"guest success", 200, true, true, false},
-		{"guest error", 503, true, true, false},
-		{"production guest", 200, true, false, false},
-		{"platform error", 503, false, true, false},
-		{"target timeout", 504, false, true, true},
-		{"unattributed timeout", 504, false, true, false},
+		{"guest success", 200, 200, true, true, false, nil},
+		{"guest error", 503, 503, true, true, false, nil},
+		{"production guest", 200, 200, true, false, false, nil},
+		{"platform error", 503, 503, false, true, false, nil},
+		{"target timeout", 504, 504, false, true, true, nil},
+		{"unattributed timeout", 504, 504, false, true, false, nil},
+		{"successful gRPC", 200, 200, true, false, false, new("0")},
+		{"missing gRPC status", 200, 502, true, false, false, new("")},
+		{"malformed gRPC status", 200, 502, true, false, false, new("invalid")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			accountID, appID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -58,13 +62,26 @@ func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t
 						if tc.appTimeout {
 							markAppBudgetExpired(r)
 						}
+						if tc.grpcStatus != nil {
+							w.Header().Set("Content-Type", "application/grpc")
+						}
 						w.WriteHeader(tc.status)
+						if tc.grpcStatus != nil && *tc.grpcStatus != "" {
+							w.Header().Set(http.TrailerPrefix+"Grpc-Status", *tc.grpcStatus)
+						}
 						now = at.Add(5 * time.Second)
 						_, _ = io.WriteString(w, "response")
 					})
 				},
 			})
-			req := httptest.NewRequest("GET", "/v1/internal/services/worker/private-secret?credential=secret", nil)
+			method := http.MethodGet
+			if tc.grpcStatus != nil {
+				method = http.MethodPost
+			}
+			req := httptest.NewRequest(method, "/v1/internal/services/worker/private-secret?credential=secret", nil)
+			if tc.grpcStatus != nil {
+				req.Header.Set("Content-Type", "application/grpc")
+			}
 			req.Header.Set(ServiceProxyCallerAppHeader, "verified-caller")
 			req.Header.Set("x-faas-instance", "spoofed-instance")
 			req.Header.Set("x-faas-account", uuid.NewString())
@@ -81,10 +98,10 @@ func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t
 				t.Fatalf("rows=%+v", rows)
 			}
 			row := rows[0]
-			if row.AccountID.String() != accountID || row.AppID.String() != appID || row.DeploymentID.String() != deploymentID || row.InstanceID != endpoint.InstanceID || row.NodeID != endpoint.NodeID || row.CommitSHA != endpoint.CommitSHA || row.Status != tc.status {
+			if row.AccountID.String() != accountID || row.AppID.String() != appID || row.DeploymentID.String() != deploymentID || row.InstanceID != endpoint.InstanceID || row.NodeID != endpoint.NodeID || row.CommitSHA != endpoint.CommitSHA || row.Status != tc.observedStatus {
 				t.Fatalf("lost authoritative target identity: %+v", row)
 			}
-			wantRoute := "GET /private-secret"
+			wantRoute := method + " /private-secret"
 			if tc.appTimeout {
 				wantRoute = otherRouteLabel
 			}
