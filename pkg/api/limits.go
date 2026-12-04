@@ -2604,6 +2604,16 @@ const RollbackOutcomeBatchSize = 100
 // Plan-independent: it bounds a wait, it does not price anything.
 const CanaryLowTrafficMaxHold = 5 * time.Minute
 
+// An idle app has no users for a canary to protect (ADR-1321 amendment 1).
+// Once its first stage has advanced on evidence, a rollout whose candidate
+// and predecessor together served fewer than CanaryIdleAppMaxRequests real
+// requests since CanaryIdleAppLookback before the rollout started goes to
+// 100% at once instead of holding each later stage for synthetic probes.
+const (
+	CanaryIdleAppLookback    = 15 * time.Minute
+	CanaryIdleAppMaxRequests = 20
+)
+
 // Explained rollout decisions (ADR-1447). A decision record is aggregate-only
 // evidence, bounded so a malformed worker request cannot grow the deployment
 // row or its audit timeline. A held canary records its hold again only after
@@ -22040,3 +22050,18 @@ const (
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
 )
+
+// SandboxSessionActionsMax is the actions a session may run: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when lower
+// (ADR-20261203195815 §4). sessionMax 0 is the plan's.
+func SandboxSessionActionsMax(plan Plan, sessionMax int) int {
+	return SessionActionsCap(SandboxBrowserActionsMax[plan.PlanIndex()], sessionMax)
+}
+
+// SessionActionsCap is limit, or sessionMax when it is set and lower.
+func SessionActionsCap(limit, sessionMax int) int {
+	if sessionMax > 0 && sessionMax < limit {
+		return sessionMax
+	}
+	return limit
+}

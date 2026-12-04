@@ -95,15 +95,20 @@ func appTaskNetworkSuite(t *testing.T, store state.Store, callers appTaskCallerL
 		t.Fatalf("second record = %v, want ErrConflict", err)
 	}
 	assertAppTaskCallers(ctx, t, callers, hostIP, "", "") // restoring is not yet a caller
+	assertAppTaskDNSCaller(ctx, t, store, hostIP, "")
 	if _, err = tasks.MarkAppTaskRunning(ctx, task.ID, *task.LeaseToken, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	assertAppTaskCallers(ctx, t, callers, hostIP, app.ID, dep.ID)
+	// Service DNS names the same caller, or a task VM's every service
+	// name got the bridge answer (`gregale redis exec`, prod rc.391).
+	assertAppTaskDNSCaller(ctx, t, store, hostIP, app.ID)
 	assertAppTaskCallers(ctx, t, callers, "10.200.0.10", "", "")
 	if _, err = tasks.RequestAppTaskCancellation(ctx, account.ID, app.ID, task.ID, now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	assertAppTaskCallers(ctx, t, callers, hostIP, "", "") // a cancelled task stops being the app
+	assertAppTaskDNSCaller(ctx, t, store, hostIP, "")
 	if err := networks.RetireAppTaskNetwork(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -128,10 +133,12 @@ func appTaskNetworkSuite(t *testing.T, store state.Store, callers appTaskCallerL
 		t.Fatal(err)
 	}
 	assertAppTaskCallers(ctx, t, callers, hostIP, app.ID, dep.ID)
+	assertAppTaskDNSCaller(ctx, t, store, hostIP, app.ID)
 	if err := networks.RetireAppTaskNetwork(ctx, second.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertAppTaskCallers(ctx, t, callers, hostIP, "", "")
+	assertAppTaskDNSCaller(ctx, t, store, hostIP, "")
 }
 
 func assertAppTaskCallers(ctx context.Context, t *testing.T, callers appTaskCallerLookup, hostIP, appID, deploymentID string) {
@@ -148,5 +155,21 @@ func assertAppTaskCallers(ctx context.Context, t *testing.T, callers appTaskCall
 	}
 	if len(got) != 1 || got[0].AppID != appID || got[0].DeploymentID != deploymentID || got[0].HostIP != hostIP || got[0].State != string(state.StateRunning) {
 		t.Fatalf("callers at %s = %+v, want app %s deployment %s", hostIP, got, appID, deploymentID)
+	}
+}
+
+// assertAppTaskDNSCaller checks service DNS's caller lookup for hostIP:
+// appID, or none when appID is empty.
+func assertAppTaskDNSCaller(ctx context.Context, t *testing.T, store state.Store, hostIP, appID string) {
+	t.Helper()
+	got, err := store.ServiceAddressCallerByHostIP(ctx, "", hostIP)
+	if appID == "" {
+		if !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("DNS caller at %s = %+v, %v; want ErrNotFound", hostIP, got, err)
+		}
+		return
+	}
+	if err != nil || got.AppID != appID || got.AccountID == "" || got.StartedAt.IsZero() {
+		t.Fatalf("DNS caller at %s = %+v, %v; want app %s", hostIP, got, err, appID)
 	}
 }

@@ -369,6 +369,10 @@ type CreateSandboxRequest struct {
 	// its actions, kept for the plan's SandboxBrowserRecordingRetentionDays.
 	// It needs Browser or preset desktop.
 	Record bool `json:"record,omitempty"`
+	// MaxActions caps the actions the session runs below the plan's
+	// SandboxBrowserActionsMax (ADR-20261203195815 §4); 0 is the plan's.
+	// It needs Browser or preset desktop.
+	MaxActions int `json:"max_actions,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -1067,6 +1071,9 @@ type SandboxActionRequest struct {
 type SandboxBrowserProfileRef struct {
 	Name string `json:"name"`
 	Mode string `json:"mode,omitempty"`
+	// Org is the slug of the organization that owns the profile
+	// (ADR-20261203195815 §2); empty is the caller's own.
+	Org string `json:"org,omitempty"`
 }
 
 // Browser profile modes.
@@ -1085,6 +1092,12 @@ type SandboxBrowserProfile struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	LastUsedAt time.Time `json:"last_used_at"`
 	InUseBy    string    `json:"in_use_by,omitempty"`
+}
+
+// CreateBrowserProfileRequest creates an organization's empty browser
+// profile (ADR-20261203195815 §3).
+type CreateBrowserProfileRequest struct {
+	Name string `json:"name"`
 }
 
 // SandboxBrowserProfileList is an account's browser profiles, by name.
@@ -1231,6 +1244,10 @@ const (
 	CodeBrowserProfileInUse       = "browser_profile_in_use"
 	CodeBrowserProfileNotFound    = "browser_profile_not_found"
 	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
+	// ADR-20261203195815 §1: an organization's profiles need it to own its
+	// resources, and a create takes a free name.
+	CodeBrowserProfileOwnershipRequired = "browser_profile_ownership_required"
+	CodeBrowserProfileExists            = "browser_profile_exists"
 	// The desktop profile codes, as the browser ones (ADR-20261124075005
 	// amendment 10).
 	CodeDesktopProfileInUse       = "desktop_profile_in_use"
