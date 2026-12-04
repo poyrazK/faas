@@ -168,7 +168,7 @@ func VerifyIncidentRecovery(ctx context.Context, client *api.Client, data []byte
 }
 
 // VerifyIncidentRecoveryWithOptions verifies a saved bundle against the selected change and symptom.
-// A transient error from the final scope check may return the saved baseline and retry guidance.
+// A transient read error may return the saved baseline and retry guidance.
 func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, data []byte, opts RecoveryVerificationOptions) (RecoveryVerification, error) {
 	baseline, err := decodeScopedRecoveryBaseline(data)
 	if err != nil {
@@ -179,22 +179,31 @@ func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, 
 		appArgs: baseline.appArgs(), Baseline: *baseline, After: opts.After, RollbackOperationID: opts.RollbackOperationID,
 		StartupGroup: opts.StartupGroup, expectedRollout: opts.ExpectedRollout,
 	})
-	if err != nil {
-		return RecoveryVerification{}, err
-	}
-	verification := result.value.(*RecoveryVerification)
-	if err := result.check(ctx); err != nil {
-		if api.TransientReadError(err) {
-			if retry, baselineErr := m.prepareRecoveryBaseline(baseline.appArgs(), *baseline, verification.CheckedAt); baselineErr == nil {
-				retry.inconclusive("health_unavailable", "The final scope check could not be completed. Try verification again.")
-				retry.CheckedAt, retry.RetryAt, retry.StartupGroup = verification.CheckedAt, verification.RetryAt, verification.StartupGroup
-				return *retry, err
-			}
-			return RecoveryVerification{RetryAt: verification.RetryAt}, err
+	var retryAt *time.Time
+	summary := "A read needed for verification could not be completed. Try verification again."
+	if err == nil {
+		verification := result.value.(*RecoveryVerification)
+		if err = result.check(ctx); err == nil {
+			return *verification, nil
 		}
+		retryAt = verification.RetryAt
+		summary = "The final scope check could not be completed. Try verification again."
+	}
+	if !api.TransientReadError(err) {
 		return RecoveryVerification{}, err
 	}
-	return *verification, nil
+	now := time.Now().UTC()
+	retry, baselineErr := m.prepareRecoveryBaseline(baseline.appArgs(), *baseline, now)
+	if baselineErr != nil {
+		return RecoveryVerification{RetryAt: retryAt}, err
+	}
+	retry.CheckedAt, retry.RetryAt, retry.StartupGroup = now, retryAt, opts.StartupGroup
+	if baseline.Latency != nil {
+		retry.StartupGroup = cmp.Or(retry.StartupGroup, baseline.Latency.StartupGroup)
+	}
+	retry.inconclusive("health_unavailable", summary)
+	retry.keepLaterRetry(api.RetryAfterAt(err, now))
+	return *retry, err
 }
 
 // ValidateScopedIncidentRecoveryBaseline checks the saved evidence locally.
@@ -459,8 +468,18 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 	}
 	return &guardedRead{value: out, check: func(ctx context.Context) error {
 		// Native named verification gets its environment identity from health.
-		// Honor a server cooldown when the evidence already requires a retry.
-		if nativeNamed && healthAvailable && (out.Verdict != "inconclusive" || out.RetryAt == nil) {
+		// All conclusive checks also need to confirm that the measured releases still serve.
+		recheckHealth := healthAvailable && (out.Verdict != "inconclusive" || (nativeNamed && out.RetryAt == nil))
+		if !nativeNamed || !recheckHealth {
+			current, currentEnv, err := m.scopedIncidentTarget(ctx, target)
+			if err != nil {
+				return err
+			}
+			if current.ID != app.ID || current.ProjectID != app.ProjectID || currentEnv.ID != env.ID || currentEnv.ProjectID != env.ProjectID {
+				return invalid("baseline_scope_changed", "the app or environment changed during verification")
+			}
+		}
+		if recheckHealth {
 			current, err := readHealth(ctx)
 			if err != nil {
 				return err
@@ -478,14 +497,6 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 				fresh.ServingDeploymentIDs = current.ServingDeploymentIDs
 				fresh.inconclusive("serving_releases_changed", "The serving releases changed during verification. Check recovery again.")
 				*out = *fresh
-			}
-		} else {
-			current, currentEnv, err := m.scopedIncidentTarget(ctx, target)
-			if err != nil {
-				return err
-			}
-			if current.ID != app.ID || current.ProjectID != app.ProjectID || currentEnv.ID != env.ID || currentEnv.ProjectID != env.ProjectID {
-				return invalid("baseline_scope_changed", "the app or environment changed during verification")
 			}
 		}
 		if !m.requestReadAllowed(args.App, baseline.AppID) {

@@ -293,11 +293,18 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 		"recent promotion", "pinned recent promotion", "earlier promotion", "explicit recent promotion", "rollback recent promotion",
 		"explicit recent rollout",
 		"explicit pending service promotion", "explicit recent service handoff", "explicit settled service handoff",
-		"recreated environment", "explicit environment replaced during verification", "health access denied", "MCP allowed", "MCP denied"} {
+		"recreated environment", "explicit environment replaced during verification", "health access denied",
+		"default rollback target replaced", "MCP release replaced", "MCP allowed", "MCP denied"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			before := now.Add(-20 * time.Minute)
 			prior := recoveryHealthFixture(before, "old-release", 100, 20)
+			environment := prior.Scope
+			if mode == "default rollback target replaced" {
+				prior.Scope, prior.EnvironmentID, prior.ProjectID = api.DefaultEnvScope, "", ""
+				environment = ""
+			}
+			servingChanged := mode == "default rollback target replaced" || mode == "MCP release replaced"
 			priorResult, _ := json.Marshal(prior)
 			bundle := scopedIncidentBundle{SchemaVersion: ScopedIncidentBundleSchema, App: "checkout", AppID: prior.AppID, ProjectID: prior.ProjectID,
 				EnvironmentID: prior.EnvironmentID, Scope: prior.Scope, Triage: api.AppHealthTriage{Code: api.AppHealthTriageRequestErrors},
@@ -310,6 +317,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				d = "old-release"
 			}
 			health := recoveryHealthFixture(now, d, 100, 0)
+			health.Scope, health.EnvironmentID, health.ProjectID = prior.Scope, prior.EnvironmentID, prior.ProjectID
 			switch mode {
 			case "split traffic", "pinned ongoing", "pinned split after completion":
 				health.ServingDeploymentIDs = []string{d, "old-release"}
@@ -345,7 +353,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				case "/v1/projects/shop/environments/staging":
 					_ = enc.Encode(api.ProjectEnvironmentResponse{ID: prior.EnvironmentID, Slug: "staging", ProjectID: prior.ProjectID})
 				case "/v1/apps/checkout/health":
-					if r.URL.Query().Get("environment") != "staging" {
+					if r.URL.Query().Get("environment") != environment {
 						t.Errorf("verification used a different scope: %s", r.URL)
 					}
 					if mode == "health access denied" {
@@ -357,6 +365,10 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					if mode == "explicit environment replaced during verification" && rolloutReads.Load() != 0 {
 						current.EnvironmentID = "replacement-env"
 					}
+					if servingChanged && rolloutReads.Load() != 0 {
+						current = recoveryHealthFixture(time.Now().UTC(), "replacement-release", 100, 50)
+						current.Scope, current.EnvironmentID, current.ProjectID = prior.Scope, prior.EnvironmentID, prior.ProjectID
+					}
 					_ = enc.Encode(current)
 				case "/v1/apps/checkout/rollbacks/" + rollbackID:
 					_ = enc.Encode(api.RollbackOperation{
@@ -365,7 +377,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					})
 				case "/v1/deployments/fixed-release", "/v1/deployments/old-release":
 					rolloutReads.Add(1)
-					deployment := api.DeploymentResponse{ID: d, AppID: prior.AppID, Scope: "staging", Status: "live",
+					deployment := api.DeploymentResponse{ID: d, AppID: prior.AppID, Scope: prior.Scope, Status: "live",
 						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &fixAt}
 					if mode == "pending service handoff" {
 						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "promote", MissingGateways: []string{"gateway-one"}}
@@ -412,7 +424,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					Project: "shop", ProjectID: prior.ProjectID, Environment: prior.Scope, EnvironmentID: prior.EnvironmentID,
 					Apps: map[string]string{"checkout": prior.AppID},
 				}}}
-				if mode == "MCP allowed" {
+				if mode != "MCP denied" {
 					grants.RequestReadApps = map[string]string{"checkout": prior.AppID}
 				}
 				cs, ctx := connectConfiguredTestServer(t, server, Options{APIBase: server.URL, Token: testToken,
@@ -421,18 +433,23 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					appArgs: appArgs{App: bundle.App, Project: "shop", Environment: bundle.Scope}, Baseline: *incidentRecoveryBaseline(bundle),
 				}, false)
 				encoded, _ := json.Marshal(result)
-				if err := json.Unmarshal(encoded, &out); err != nil || out.Verdict != "still_failing" || out.Reason != "http_5xx_threshold_met" {
+				if err := json.Unmarshal(encoded, &out); err != nil {
 					t.Fatalf("invalid MCP verification: %v %s", err, encoded)
 				}
-				if allowed := mode == "MCP allowed"; allowed != (out.Recovery != nil) || allowed != strings.Contains(string(encoded), "row-failing") {
-					t.Fatalf("exact request handoff did not follow consent: %s", encoded)
+				if !servingChanged {
+					if out.Verdict != "still_failing" || out.Reason != "http_5xx_threshold_met" {
+						t.Fatalf("invalid MCP verification: %s", encoded)
+					}
+					if allowed := mode == "MCP allowed"; allowed != (out.Recovery != nil) || allowed != strings.Contains(string(encoded), "row-failing") {
+						t.Fatalf("exact request handoff did not follow consent: %s", encoded)
+					}
 				}
 			} else {
 				options := RecoveryVerificationOptions{}
 				if strings.HasPrefix(mode, "explicit ") {
 					options.After = fixAt.Format(time.RFC3339Nano)
 				}
-				if mode == "rollback recent promotion" {
+				if mode == "rollback recent promotion" || mode == "default rollback target replaced" {
 					options.RollbackOperationID = rollbackID
 				}
 				if strings.HasPrefix(mode, "pinned ") {
@@ -540,9 +557,19 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 					}
 					return
 				}
-				if out.Verdict != "recovered" {
+				if !servingChanged && out.Verdict != "recovered" {
 					t.Fatalf("scoped verification did not confirm recovery: %+v", out)
 				}
+			}
+			if servingChanged {
+				if out.Verdict != "inconclusive" || out.Reason != "serving_releases_changed" ||
+					out.Current != nil || out.Change != nil || out.Recovery != nil || out.RetryAt == nil ||
+					!slices.Equal(out.ServingDeploymentIDs, []string{"replacement-release"}) ||
+					healthReads.Load() != 2 || rolloutReads.Load() != 1 {
+					t.Fatalf("verification retained evidence from the superseded release: health=%d deployment=%d result=%+v",
+						healthReads.Load(), rolloutReads.Load(), out)
+				}
+				return
 			}
 			wantBasis := "serving_rollout_completed"
 			if strings.HasPrefix(mode, "explicit ") {

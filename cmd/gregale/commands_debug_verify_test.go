@@ -609,6 +609,7 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 		limitFinalHealth                       bool
 	}{
 		{"serving", "/v1/deployments/new-release", "serving_period_unconfirmed", "--after", rollbackCompleted.Format(time.RFC3339Nano), false},
+		{"initial app lookup", "/v1/apps/checkout", "health_unavailable", "--after", rollbackCompleted.Format(time.RFC3339Nano), false},
 		{"health", "/v1/apps/checkout/health", "health_unavailable", "--after", rollbackCompleted.Format(time.RFC3339Nano), false},
 		{"final health", "/v1/apps/checkout/health", "health_unavailable", "--after", rollbackCompleted.Format(time.RFC3339Nano), true},
 		{"rollback", "/v1/apps/checkout/rollbacks/" + rollbackID, "rollback_operation_unavailable", "--rollback-operation", rollbackID, false},
@@ -657,11 +658,11 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 			if tc.flag == "--rollback-operation" && (report.Resume == nil || report.Resume.RollbackOperationID != rollbackID) {
 				t.Fatalf("resume lost the rollback operation: %s", &stdout)
 			}
-			if tc.limitFinalHealth {
+			if tc.limitFinalHealth || tc.limitedPath == "/v1/apps/checkout" {
 				saved, err := readDebugVerificationReport(reportPath)
 				if err != nil || saved.Resume == nil || saved.Resume.After == nil || !saved.Resume.After.Equal(rollbackCompleted) ||
 					saved.Verdict != "inconclusive" || saved.Current != nil || saved.RetryAt == nil || !saved.RetryAt.Equal(*report.RetryAt) {
-					t.Fatalf("final health read did not save a resumable check: error=%v report=%+v", err, saved)
+					t.Fatalf("rate-limited read did not save a resumable check: error=%v report=%+v", err, saved)
 				}
 			}
 
