@@ -257,6 +257,29 @@ func nonNegativeFinite(f float64) bool {
 	return f >= 0 && !math.IsInf(f, 0) && !math.IsNaN(f)
 }
 
+// IdleAppRolloutDecision reports whether d is the evidence for skipping the
+// rest of an idle app's rollout (ADR-1321 amendment 1): an advance on
+// synthetic probe evidence, past the first stage, whose window began at least
+// CanaryIdleAppLookback before the rollout started and saw fewer than
+// CanaryIdleAppMaxRequests real requests on both deployments together, with
+// clean OOM and liveness signals. meterd builds the record and APID checks
+// it again before it lets a stage advance without its dwell.
+func IdleAppRolloutDecision(d *RolloutDecision, step int, rolloutStarted time.Time) bool {
+	if d == nil || d.Kind != RolloutDecisionAdvance || d.Rule != RolloutRuleAdvanceProbeEvidence ||
+		step < 1 || d.Step != step || rolloutStarted.IsZero() || d.Candidate == nil || d.Stable == nil || d.Signals == nil {
+		return false
+	}
+	start, err := time.Parse(time.RFC3339Nano, d.WindowStart)
+	if err != nil || start.After(rolloutStarted.Add(-CanaryIdleAppLookback)) {
+		return false
+	}
+	if d.Candidate.Requests+d.Stable.Requests >= CanaryIdleAppMaxRequests ||
+		d.Candidate.ProbeRequests == 0 || d.Candidate.ProbeServerErrors > 0 {
+		return false
+	}
+	return d.Signals.OOMKills == 0 && d.Signals.CandidateLivenessRestarts == 0
+}
+
 // ManualRolloutDecision is the record APID writes for a transition it makes
 // on a person's or the platform's behalf rather than on breaker evidence.
 func ManualRolloutDecision(rule, summary string, step, trafficPercent int, at time.Time) RolloutDecision {
