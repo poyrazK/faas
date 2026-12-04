@@ -316,6 +316,73 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if err != nil || first.Resume == nil || first.Resume.After == nil || first.Resume.After.Format(time.RFC3339Nano) != after {
 		t.Fatalf("continue did not save the change time: %+v %v", first, err)
 	}
+	t.Run("guard stops when the follow-up closes during the wait", func(t *testing.T) {
+		incidentPath := filepath.Join(t.TempDir(), "incident")
+		incident, err := openDebugIncidentDirectory(incidentPath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = incident.root.Close() })
+		if err := incident.writeArtifact(debugIncidentBundleName, original); err != nil {
+			t.Fatal(err)
+		}
+		step, err := incident.appendNote(debugIncidentNote{
+			SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: digest, Kind: "next_step", Text: "Verify recovery.",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := first
+		result := *first.RecoveryVerification
+		result.RetryAt = new(time.Now().Add(2 * time.Second).UTC())
+		pending.RecoveryVerification = &result
+		if _, err := incident.appendReport(pending); err != nil {
+			t.Fatal(err)
+		}
+
+		args := []string{"debug", "continue", "--incident-dir", incidentPath, "--for-follow-up", step.NoteID, "--wait", "5s"}
+		out.Reset()
+		var preview debugIncidentContinuationPreview
+		code := Run(append(append([]string{"--json"}, args...), "--dry-run"))
+		if err := json.Unmarshal(out.Bytes(), &preview); err != nil || code != 0 || preview.Action != "resume_verification" || preview.Fingerprint == "" {
+			t.Fatalf("failed to preview the open follow-up: exit=%d decode=%v output=%s", code, err, &out)
+		}
+
+		var closed bool
+		waitWriter := &debugContinueWaitWriter{Buffer: &stderr, onWait: func() {
+			_, err := incident.appendNote(debugIncidentNote{
+				SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: digest, Kind: "test_result",
+				Text: "The team confirmed recovery.", Completes: step.NoteID,
+			})
+			if err != nil {
+				t.Errorf("close the follow-up: %v", err)
+			}
+			closed = err == nil
+		}}
+		priorReads := reads.Load()
+		out.Reset()
+		savedStderr := osStderr
+		osStderr = waitWriter
+		defer func() { osStderr = savedStderr }()
+		guarded := append(args, "--expect-plan", preview.Fingerprint)
+		code = Run(guarded)
+		osStderr = savedStderr
+		if code != 1 || !closed || reads.Load() != priorReads || !strings.Contains(out.String(), "The selected follow-up is no longer open.") {
+			t.Fatalf("closed follow-up did not stop the wait: exit=%d closed=%v reads=%d output=%s", code, closed, reads.Load()-priorReads, &out)
+		}
+		if reports, err := incident.reportNames(); err != nil || len(reports) != 1 {
+			t.Fatalf("stale follow-up wrote a verification report: reports=%v error=%v", reports, err)
+		}
+
+		out.Reset()
+		code = Run(append([]string{"--json"}, guarded...))
+		var changed debugIncidentContinuationPreview
+		if err := json.Unmarshal(out.Bytes(), &changed); err != nil || code != 1 || reads.Load() != priorReads ||
+			changed.ActionTaken != "none" || changed.Action != "none" || changed.Reason != debugIncidentFollowUpUnavailable ||
+			changed.Outcome != debugIncidentPlanChanged || changed.Command != "" {
+			t.Fatalf("closed follow-up did not return a changed plan: exit=%d decode=%v output=%s", code, err, &out)
+		}
+	})
 	t.Run("receipt shows the saved report despite a faster clock", func(t *testing.T) {
 		secondPath := filepath.Join(t.TempDir(), "incident")
 		second, err := openDebugIncidentDirectory(secondPath, true)
@@ -1249,6 +1316,19 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		}
 		failPin(sha, "no readable verification with SHA-256")
 	})
+}
+
+type debugContinueWaitWriter struct {
+	*bytes.Buffer
+	onWait func()
+}
+
+func (w *debugContinueWaitWriter) Write(p []byte) (int, error) {
+	if w.onWait != nil && bytes.Contains(p, []byte("Waiting until the saved retry time")) {
+		w.onWait()
+		w.onWait = nil
+	}
+	return w.Buffer.Write(p)
 }
 
 func TestDebugIncidentDirectoryConcurrentWrites(t *testing.T) {

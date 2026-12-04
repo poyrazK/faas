@@ -200,6 +200,8 @@ type debugVerificationFollowUpTarget struct {
 	incidentSHA256 string
 }
 
+var errNoOpenDebugVerificationFollowUp = errors.New("no open follow-up")
+
 func (d *debugIncidentDirectory) selectVerificationFollowUp(value string) (*debugVerificationFollowUpTarget, error) {
 	noteID, err := normalizeDebugIncidentSHA256(value, "--for-follow-up")
 	if err != nil {
@@ -209,16 +211,12 @@ func (d *debugIncidentDirectory) selectVerificationFollowUp(value string) (*debu
 	if err != nil {
 		return nil, err
 	}
-	names, err := d.artifactNames(debugIncidentNotePrefix)
-	if err != nil {
-		return nil, err
-	}
-	notes, err := readDebugIncidentNotes(original, names, d.readEvidence)
+	notes, err := d.readNotes(original)
 	if err != nil {
 		return nil, err
 	}
 	if !slices.ContainsFunc(openDebugFollowUps(notes), func(note debugHandoffNote) bool { return note.NoteID == noteID }) {
-		return nil, fmt.Errorf("no open follow-up with ID %s in this incident", noteID)
+		return nil, fmt.Errorf("%w with ID %s in this incident", errNoOpenDebugVerificationFollowUp, noteID)
 	}
 	return &debugVerificationFollowUpTarget{noteID: noteID, incidentSHA256: original.incidentDigest}, nil
 }
@@ -378,7 +376,8 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 				}
 			}
 			next := debugVerificationNextCommand(out, from, options, wait)
-			if ((resumeSet || dir != nil) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
+			savedCooldown := savedPath != "" && report.Resume != nil && report.RetryAt != nil && report.RetryAt.After(time.Now())
+			if ((resumeSet || dir != nil || savedCooldown) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
 				((dir != nil || checkOutput != "") && report.shouldResumeRollout()) ||
 				((dir != nil || savedPath != "") && report.Resume != nil && report.Reason == debugVerifyWaitExpired) ||
 				((dir != nil || (resumeSet && savedPath != "")) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {

@@ -538,6 +538,8 @@ budget, connection selection, conditional evidence collection, and any
 follow-up ID. If the plan changes before a live check, the guarded command
 exits 1 and returns a fresh preview with `outcome: plan_changed` and
 `action_taken: none`.
+If the selected follow-up closes while the command waits, the preview
+also reports `plan_reason: follow_up_unavailable`.
 
 If Gregale can't confirm when the fix took effect, set `CHANGE_TIME` to the
 recorded completion time in RFC3339 format.

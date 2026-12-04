@@ -17,6 +17,7 @@ import (
 const debugIncidentContinuationSchema = "gregale.debug.incident-continuation/v1"
 const debugIncidentOutsideWaitBudget = "outside_wait_budget"
 const debugIncidentPlanChanged = "plan_changed"
+const debugIncidentFollowUpUnavailable = "follow_up_unavailable"
 
 type debugIncidentContinuation struct {
 	debugIncidentStatus
@@ -183,11 +184,17 @@ func cmdDebugContinue(args []string) int {
 		return printErr("Could not select the latest incident", errors.New("the saved app or environment changed during selection"))
 	}
 	var followUp *debugVerificationFollowUpTarget
+	unavailableFollowUp := debugIncidentContinuationPlan{
+		Action: "none", Reason: debugIncidentFollowUpUnavailable, Outcome: debugIncidentPlanChanged,
+	}
 	if followUpSet {
 		if status.State == "capture_pending" {
 			return printErr("Invalid continue options", errors.New("--for-follow-up requires a verification baseline"))
 		}
 		followUp, err = dir.selectVerificationFollowUp(*forFollowUp)
+		if expectedPlanSet && errors.Is(err, errNoOpenDebugVerificationFollowUp) {
+			return renderDebugIncidentContinuationPreview(dir.path, status, unavailableFollowUp)
+		}
 		if err != nil {
 			return printErr("Could not select the verification follow-up", err)
 		}
@@ -229,6 +236,15 @@ func cmdDebugContinue(args []string) int {
 			current, err := dir.status()
 			if err != nil {
 				return printErr("Could not recheck the incident plan", err), true
+			}
+			if followUp != nil {
+				_, err := dir.selectVerificationFollowUp(followUp.noteID)
+				if errors.Is(err, errNoOpenDebugVerificationFollowUp) {
+					return renderDebugIncidentContinuationPreview(dir.path, current, unavailableFollowUp), true
+				}
+				if err != nil {
+					return printErr("Could not recheck the verification follow-up", err), true
+				}
 			}
 			preserveDebugVerificationOptions(&current.Next, *saveOnFailure, followUp)
 			refreshed, _ := planDebugIncidentContinuation(dir.path, current, options, *wait, false, *saveOnFailure, followUp)
@@ -395,6 +411,8 @@ func renderDebugIncidentContinuationPreview(path string, status debugIncidentSta
 			_, _ = fmt.Fprintln(&out, "Capture a usable verification baseline before supplying a change.")
 		case "replacement_unavailable":
 			_, _ = fmt.Fprintln(&out, "Choose a deployment from the replacement candidates in the latest saved incident status.")
+		case debugIncidentFollowUpUnavailable:
+			_, _ = fmt.Fprintln(&out, "The selected follow-up is no longer open.")
 		}
 		_, _ = out.WriteString(renderDebugIncidentStatus(status))
 	} else {
