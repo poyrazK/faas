@@ -16,10 +16,17 @@ import (
 // (ADR-20261203090749 §4).
 const minHybridCap = 4096 + api.SealedHybridOverheadBytes
 
+// maxWidenedCap is the largest cap §4 widens: caps above 64 KiB already hold
+// the stanzas.
+const maxWidenedCap = 64<<10 + api.SealedHybridOverheadBytes
+
 var createTable = regexp.MustCompile(`(?s)CREATE TABLE public\.(\w+) \((.*?)\n\);`)
 
 // TestSealedColumnCapsLeaveHybridRoom fails when a registered sealed column
-// is capped too small for a value sealed to a hybrid post-quantum key.
+// is capped too small for a value sealed to a hybrid post-quantum key. Every
+// old cap up to 64 KiB was a power of two and grew by
+// api.SealedHybridOverheadBytes, so a cap that is still a power of two was
+// missed.
 func TestSealedColumnCapsLeaveHybridRoom(t *testing.T) {
 	raw, err := os.ReadFile("../../schema.sql")
 	if err != nil {
@@ -44,6 +51,9 @@ func TestSealedColumnCapsLeaveHybridRoom(t *testing.T) {
 				checked++
 				if limit < minHybridCap {
 					t.Errorf("%s is capped at %d bytes; a hybrid envelope needs at least %d (ADR-20261203090749 §4)", col, limit, minHybridCap)
+				}
+				if limit <= maxWidenedCap && limit&(limit-1) == 0 {
+					t.Errorf("%s is still capped at %d bytes; widen it by api.SealedHybridOverheadBytes (ADR-20261203090749 §4)", col, limit)
 				}
 			}
 		}

@@ -60,8 +60,11 @@ RESET lock_timeout;
 
 -- +goose Down
 SET lock_timeout = '5s';
--- Hybrid rows written since stay: the restored narrower CHECKs are NOT VALID
--- so the rollback deletes nothing, and they refuse new hybrid writes again.
+-- The rollback runs only while every queued envelope still fits 4096 bytes:
+-- Postgres checks a NOT VALID CHECK on every UPDATE, so a restored narrow
+-- CHECK would fail the claim or send of a larger row. Outbox rows expire
+-- within a day; wait for them or re-seal them first. The restored CHECKs are
+-- NOT VALID and refuse new hybrid writes again.
 
 -- +goose StatementBegin
 DO $pq_mail$
@@ -70,6 +73,10 @@ DECLARE
     constraint_name name;
     definition text;
 BEGIN
+    IF EXISTS (SELECT 1 FROM platform_mail_producer_outbox
+                WHERE octet_length(sealed_verification) > 4096 OR octet_length(sealed_security_alert) > 4096) THEN
+        RAISE EXCEPTION 'ADR-20261203090749 rollback: platform_mail_producer_outbox rows need the hybrid limits; let them expire or re-seal them first';
+    END IF;
     FOR target IN SELECT * FROM (VALUES
         ('^platform_mail_producer_outbox_verification(_v2)?_check$', 'sealed_verification'),
         ('^platform_mail_producer_outbox_security_alert_check$', 'sealed_security_alert')) AS t(pattern, col)
