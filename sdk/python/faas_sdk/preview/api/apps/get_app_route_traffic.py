@@ -145,7 +145,9 @@ def sync_detailed(
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
     environments. The effective window contains only complete, settled UTC minutes inside the requested
-    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete. Windows allow time
+    for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is
+    measured from the latest settled minute.
 
     Args:
         slug (str):
@@ -199,7 +201,9 @@ def sync(
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
     environments. The effective window contains only complete, settled UTC minutes inside the requested
-    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete. Windows allow time
+    for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is
+    measured from the latest settled minute.
 
     Args:
         slug (str):
@@ -248,7 +252,9 @@ async def asyncio_detailed(
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
     environments. The effective window contains only complete, settled UTC minutes inside the requested
-    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete. Windows allow time
+    for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is
+    measured from the latest settled minute.
 
     Args:
         slug (str):
@@ -300,7 +306,9 @@ async def asyncio(
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
     environments. The effective window contains only complete, settled UTC minutes inside the requested
-    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete. Windows allow time
+    for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is
+    measured from the latest settled minute.
 
     Args:
         slug (str):

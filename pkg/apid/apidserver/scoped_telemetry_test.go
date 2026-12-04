@@ -26,7 +26,7 @@ type routeComparisonHTTPStore struct {
 	previousUntil   time.Time
 }
 
-func (s routeComparisonHTTPStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {
+func (s routeComparisonHTTPStore) RouteReleaseTelemetryCompleteness(context.Context, string, time.Time, time.Time, time.Time) ([]string, error) {
 	return nil, nil
 }
 
@@ -119,7 +119,7 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 		len(routes.Routes) != api.RouteMetricsPerAppCap || !routes.CapHit || !routes.ObservedCapHit {
 		t.Fatalf("production should report truncation when there are too many named routes: %d %s", r.Code, r.Body)
 	}
-	compareUntil := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Minute)
+	compareUntil := time.Now().UTC().Add(-api.RouteReleaseEvidenceSettleLag - time.Minute).Truncate(time.Minute)
 	e.s.store = routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)}
 	for _, tc := range []struct {
 		environment string

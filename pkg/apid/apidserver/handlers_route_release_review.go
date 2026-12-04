@@ -209,7 +209,7 @@ func (s *server) routeReviewTrafficBaseline(ctx context.Context, acct state.Acco
 	if problem := s.verifyRouteReviewCandidate(ctx, acct, target); problem != nil {
 		return "", problem
 	}
-	whole := wholeSettledRouteTrafficWindow(window)
+	whole := wholeSettledRouteTrafficWindow(window, api.RequestAnalyticsSettleLag)
 	if !whole.Until.After(whole.From) {
 		return "", nil
 	}

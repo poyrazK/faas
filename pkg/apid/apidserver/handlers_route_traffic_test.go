@@ -2,6 +2,8 @@ package apidserver
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -18,9 +20,11 @@ type routeTrafficTestStore struct {
 	row         sqlc.ReadRouteTrafficRow
 	read        *sqlc.ReadRouteTrafficParams
 	reads       []sqlc.ReadRouteTrafficParams
+	coverage    [][3]time.Time
 }
 
-func (s *routeTrafficTestStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {
+func (s *routeTrafficTestStore) RouteReleaseTelemetryCompleteness(_ context.Context, _ string, from, until, completionUntil time.Time) ([]string, error) {
+	s.coverage = append(s.coverage, [3]time.Time{from, until, completionUntil})
 	return s.gaps, nil
 }
 
@@ -53,7 +57,7 @@ func TestRouteTrafficQuery(t *testing.T) {
 func TestRouteTrafficEvidence(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	from := now.Add(-time.Hour)
-	settled := now.Add(-api.RequestAnalyticsSettleLag)
+	settled := now.Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
 	lastSeen := settled.Add(-time.Minute)
 	for _, tc := range []struct {
 		name    string
@@ -76,11 +80,15 @@ func TestRouteTrafficEvidence(t *testing.T) {
 			server := &server{store: store}
 			out := api.RouteTraffic{
 				AppID: "11111111-1111-1111-1111-111111111111", EnvironmentID: "stage-id",
-				Scope: "staging", Method: "GET", Path: "/orders", From: from, Until: now,
+				Scope: "staging", Method: "GET", Path: "/orders", From: from, Until: settled,
 			}
-			window := settleRouteTrafficWindow(requestAnalyticsWindow{From: from, Until: now, AsOf: now})
+			window := requestAnalyticsWindow{From: from, Until: settled, AsOf: now}
 			if problem := server.readRouteTraffic(t.Context(), out.AppID, window, &out); problem != nil {
 				t.Fatal(problem)
+			}
+			wantCoverage := [3]time.Time{from, settled, settled.Add(api.CustomerRequestEnvelopeTimeout)}
+			if len(store.coverage) != 1 || store.coverage[0] != wantCoverage {
+				t.Fatalf("coverage = %v, want %v", store.coverage, wantCoverage)
 			}
 			if store.read != nil && (store.read.Scope != "staging" || store.read.EnvironmentID != "stage-id" || !store.read.WindowUntil.Time.Equal(settled)) {
 				t.Fatalf("unexpected SQL parameters %+v", store.read)
@@ -129,7 +137,7 @@ func TestRouteReleaseTrafficRequiresLatencySamplesForP95(t *testing.T) {
 
 func TestRouteTrafficComparison(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	window := settleRouteTrafficWindow(requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now, AsOf: now})
+	window := wholeSettledRouteTrafficWindow(requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now, AsOf: now}, api.RouteReleaseEvidenceSettleLag)
 	for _, retention := range []time.Duration{7 * 24 * time.Hour, time.Hour} {
 		store := &routeTrafficTestStore{row: sqlc.ReadRouteTrafficRow{Requests: 1, LatencyRequests: 1, P95Ms: 42}}
 		server := &server{store: store}
@@ -153,6 +161,10 @@ func TestRouteTrafficComparison(t *testing.T) {
 		if previous.Requests == nil || *previous.Requests != 1 || len(store.reads) != 2 {
 			t.Fatalf("missing comparison evidence: %+v", previous)
 		}
+		wantPreviousCoverage := [3]time.Time{previous.From, previous.Until, previous.Until.Add(api.CustomerRequestEnvelopeTimeout)}
+		if len(store.coverage) != 2 || store.coverage[1] != wantPreviousCoverage {
+			t.Fatalf("previous-window coverage = %v, want %v", store.coverage, wantPreviousCoverage)
+		}
 		first, second := store.reads[0], store.reads[1]
 		if second.Scope != first.Scope || second.EnvironmentID != first.EnvironmentID || second.AppID != first.AppID || second.Method != first.Method || second.Path != first.Path || !second.WindowUntil.Time.Equal(first.WindowFrom.Time) {
 			t.Fatalf("comparison changed the route context: %+v to %+v", first, second)
@@ -162,9 +174,12 @@ func TestRouteTrafficComparison(t *testing.T) {
 
 func TestSettledWholeRouteTrafficWindow(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 4, 45, 0, time.UTC)
-	input := requestAnalyticsWindow{From: now.Add(-4 * time.Minute), Until: now, AsOf: now}
-	window, problem := settledWholeRouteTrafficWindow(input)
-	wantFrom, wantUntil := now.Truncate(time.Minute).Add(-3*time.Minute), now.Truncate(time.Minute).Add(-2*time.Minute)
+	lag := api.RouteReleaseEvidenceSettleLag
+	wantUntil := now.Add(-lag).Truncate(time.Minute)
+	wantFrom := wantUntil.Add(-time.Minute)
+	query := url.Values{"since": {wantFrom.Add(-time.Second).Format(time.RFC3339)}, "until": {now.Format(time.RFC3339)}}
+	req := httptest.NewRequest(http.MethodGet, "/v1/apps/demo/routes/traffic?"+query.Encode(), nil)
+	window, problem := parseRouteTrafficWindow(req, now, 24*time.Hour, lag)
 	if problem != nil || !window.From.Equal(wantFrom) || !window.Until.Equal(wantUntil) || window.Since != time.Minute {
 		t.Fatalf("effective window = %+v, problem = %v", window, problem)
 	}
@@ -172,8 +187,15 @@ func TestSettledWholeRouteTrafficWindow(t *testing.T) {
 	if !previous.Until.Equal(wantFrom) || !previous.From.Equal(wantFrom.Add(-time.Minute)) {
 		t.Fatalf("previous window = %+v", previous)
 	}
-	input.From = wantFrom.Add(time.Second)
-	if _, problem := settledWholeRouteTrafficWindow(input); problem == nil {
+	query.Set("since", wantFrom.Add(time.Second).Format(time.RFC3339))
+	req = httptest.NewRequest(http.MethodGet, "/v1/apps/demo/routes/traffic?"+query.Encode(), nil)
+	if _, problem := parseRouteTrafficWindow(req, now, 24*time.Hour, lag); problem == nil {
 		t.Fatal("accepted a window without a full settled minute")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/apps/demo/routes/traffic?since=5m", nil)
+	window, problem = parseRouteTrafficWindow(withDefaultSettledRouteEnd(req, now), now, 24*time.Hour, lag)
+	if problem != nil || !window.Until.Equal(wantUntil) || !window.From.Equal(wantUntil.Add(-5*time.Minute)) {
+		t.Fatalf("implicit short lookback = %+v, problem = %v", window, problem)
 	}
 }

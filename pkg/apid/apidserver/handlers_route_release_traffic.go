@@ -17,7 +17,6 @@ const routeTrafficReleaseLimit = 50
 
 type routeReleaseReader interface {
 	routeTrafficReader
-	routeReleaseCoverageReader
 	ListRouteTrafficReleases(context.Context, sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error)
 }
 
@@ -95,19 +94,10 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 }
 
 func routeReleaseTrafficWindow(r *http.Request, now time.Time, retention time.Duration, compare bool) (requestAnalyticsWindow, *api.Problem) {
-	query := r.URL.Query()
-	if compare && !query.Has("until") {
-		// Leave time for requests admitted at the end of the window to finish.
-		end := now.UTC().Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
-		r = r.Clone(r.Context())
-		query.Set("until", end.Format(time.RFC3339))
-		r.URL.RawQuery = query.Encode()
+	if compare {
+		r = withDefaultSettledRouteEnd(r, now)
 	}
-	window, err := parseRequestAnalyticsWindowInput(r, now, retention, "24h")
-	if err != nil {
-		return window, api.ErrValidation(err.Error())
-	}
-	return settledWholeRouteTrafficWindow(window)
+	return parseRouteTrafficWindow(r, now, retention, api.RequestAnalyticsSettleLag)
 }
 
 func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, environmentID, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, baseline, candidate string, measurements *state.RouteReleaseMeasurements) (api.RouteReleaseTraffic, *api.Problem) {

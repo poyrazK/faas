@@ -4736,7 +4736,7 @@ export class AppsService {
   }
   /**
    * Read settled traffic for one HTTP method and route.
-   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. The effective window contains only complete, settled UTC minutes inside the requested bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. The effective window contains only complete, settled UTC minutes inside the requested bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete. Windows allow time for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is measured from the latest settled minute.
    * @returns RouteTraffic Traffic and coverage for the effective window.
    * @throws ApiError
    */

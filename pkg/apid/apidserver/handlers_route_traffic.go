@@ -14,7 +14,7 @@ import (
 )
 
 type routeTrafficReader interface {
-	requestAnalyticsCompletenessReader
+	routeReleaseCoverageReader
 	ReadRouteTraffic(context.Context, sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error)
 }
 
@@ -45,12 +45,8 @@ func (s *server) getAppRouteTraffic(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	window, err := parseRequestAnalyticsWindowInput(r, time.Now().UTC(), retention, "24h")
-	if err != nil {
-		api.WriteProblem(w, api.ErrValidation(err.Error()))
-		return
-	}
-	window, problem = settledWholeRouteTrafficWindow(window)
+	now := time.Now().UTC()
+	window, problem := parseRouteTrafficWindow(withDefaultSettledRouteEnd(r, now), now, retention, api.RouteReleaseEvidenceSettleLag)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -105,26 +101,36 @@ func routeTrafficQuery(raw string) (routeTrafficSelection, *api.Problem) {
 	return out, nil
 }
 
-func settleRouteTrafficWindow(window requestAnalyticsWindow) requestAnalyticsWindow {
-	settled := window.AsOf.Add(-api.RequestAnalyticsSettleLag)
-	if window.Until.After(settled) && settled.After(window.From) {
-		window.Until = settled
+func withDefaultSettledRouteEnd(r *http.Request, now time.Time) *http.Request {
+	query := r.URL.Query()
+	if query.Has("until") {
+		return r
 	}
-	return window
+	// Service outcomes can arrive at completion with a receipt time from
+	// before forwarding. Anchor implicit lookbacks after they can arrive.
+	end := now.UTC().Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
+	r = r.Clone(r.Context())
+	query.Set("until", end.Format(time.RFC3339))
+	r.URL.RawQuery = query.Encode()
+	return r
 }
 
 // Raw telemetry includes rows collapsed by UTC minute. Reading a partial
 // minute would silently drop or include requests outside the reported bounds.
-func settledWholeRouteTrafficWindow(window requestAnalyticsWindow) (requestAnalyticsWindow, *api.Problem) {
-	window = wholeSettledRouteTrafficWindow(window)
+func parseRouteTrafficWindow(r *http.Request, now time.Time, retention, settleLag time.Duration) (requestAnalyticsWindow, *api.Problem) {
+	window, err := parseRequestAnalyticsWindowInput(r, now, retention, "24h")
+	if err != nil {
+		return window, api.ErrValidation(err.Error())
+	}
+	window = wholeSettledRouteTrafficWindow(window, settleLag)
 	if !window.Until.After(window.From) {
 		return window, api.ErrValidation("select a window with at least one settled whole minute of retained route traffic")
 	}
 	return window, nil
 }
 
-func wholeSettledRouteTrafficWindow(window requestAnalyticsWindow) requestAnalyticsWindow {
-	settledUntil := window.AsOf.Add(-api.RequestAnalyticsSettleLag)
+func wholeSettledRouteTrafficWindow(window requestAnalyticsWindow, settleLag time.Duration) requestAnalyticsWindow {
+	settledUntil := window.AsOf.Add(-settleLag)
 	until := window.Until
 	if until.After(settledUntil) {
 		until = settledUntil
@@ -175,7 +181,10 @@ func (s *server) readRouteTraffic(ctx context.Context, accountID string, window 
 
 func (s *server) readRouteTrafficWindow(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, appID string, asOf time.Time, out *api.RouteTrafficWindow) (*time.Time, error) {
 	window := requestAnalyticsWindow{From: out.From, Until: out.Until, AsOf: asOf}
-	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, appID, window)
+	complete, gaps, err := readRouteReleaseCoverage(ctx, reader, appID, window)
+	if err != nil && s.log != nil {
+		s.log.Warn("route traffic completeness check failed", "app_id", appID, "err", err)
+	}
 	out.TelemetryComplete, out.TelemetryGaps = coverageUnknownVerdict(complete, gaps)
 	if out.TelemetryComplete == nil || !*out.TelemetryComplete {
 		return nil, nil
