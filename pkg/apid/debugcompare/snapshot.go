@@ -18,11 +18,13 @@ import (
 const (
 	SnapshotMaxEvidenceBytes = 768 << 10
 	SnapshotMaxRequestBytes  = 2 << 20
+	snapshotSettledSuffix    = "-settled"
 )
 
-// SnapshotProof binds the exact comparison response to its observation time.
+// SnapshotProof binds the comparison, its observation time and whether raw
+// delivery was verified before the statistics were read.
 // Saving requires current app write authority in addition to this proof.
-func SnapshotProof(key []byte, out api.DebugCompareResponse, now time.Time) string {
+func SnapshotProof(key []byte, out api.DebugCompareResponse, now time.Time, settled bool) string {
 	if len(key) == 0 || out.AppID == "" || out.Source == out.Mirror {
 		return ""
 	}
@@ -34,13 +36,16 @@ func SnapshotProof(key []byte, out api.DebugCompareResponse, now time.Time) stri
 		return ""
 	}
 	stamp := strconv.FormatInt(now.Unix(), 10)
+	if settled {
+		stamp += snapshotSettledSuffix
+	}
 	return stamp + "." + base64.RawURLEncoding.EncodeToString(snapshotMAC(key, stamp, raw))
 }
 
 func PrepareSnapshot(key []byte, appID string, req api.SaveReleasePerformanceSnapshotRequest, now time.Time) (api.ReleasePerformanceSnapshotSummary, []byte, error) {
 	out := req.Comparison
 	appUUID, appErr := uuid.Parse(appID)
-	observed, ok := verifySnapshotProof(key, out, now)
+	observed, settled, ok := verifySnapshotProof(key, out, now)
 	if appErr != nil || !ok || out.AppID != appID || out.Source == out.Mirror || out.TraceBreakdown != nil {
 		return api.ReleasePerformanceSnapshotSummary{}, nil, errors.New("save a verified performance comparison for this app")
 	}
@@ -55,7 +60,7 @@ func PrepareSnapshot(key []byte, appID string, req api.SaveReleasePerformanceSna
 		routes[row.Route] = struct{}{}
 	}
 	for _, trace := range req.TraceComparisons {
-		if _, ok := verifySnapshotProof(key, trace, now); !ok ||
+		if _, _, ok := verifySnapshotProof(key, trace, now); !ok ||
 			!snapshotTraceMatches(out, trace, baseline, target) {
 			return api.ReleasePerformanceSnapshotSummary{}, nil, errors.New("trace breakdown must come from the same comparison windows and traffic cohort")
 		}
@@ -71,9 +76,21 @@ func PrepareSnapshot(key []byte, appID string, req api.SaveReleasePerformanceSna
 		return api.ReleasePerformanceSnapshotSummary{}, nil, errors.New("the performance snapshot exceeds the evidence size limit")
 	}
 	digest := sha256.Sum256(raw)
+	identity := digest[:]
+	status := api.ReleasePerformanceEvidenceInsufficient
+	minimum := int64(1)
+	if out.RolloutStage != nil {
+		minimum = max(minimum, out.RolloutStage.MinimumRequests)
+	}
+	if settled && hasComparableRoute(out.Routes, minimum) {
+		status = api.ReleasePerformanceEvidenceAvailable
+		// Identical statistics can be observed again after delivery settles.
+		// The verified observation can be saved alongside the earlier one.
+		identity = append([]byte("settled\x00"), identity...)
+	}
 	return api.ReleasePerformanceSnapshotSummary{
-		ID: uuid.NewSHA1(appUUID, digest[:]).String(), BaselineDeploymentID: out.Source,
-		TargetDeploymentID: out.Mirror, ObservedAt: observed,
+		ID: uuid.NewSHA1(appUUID, identity).String(), BaselineDeploymentID: out.Source,
+		TargetDeploymentID: out.Mirror, ObservedAt: observed, EvidenceStatus: status,
 	}, raw, nil
 }
 
@@ -121,16 +138,17 @@ func SnapshotWindows(out api.DebugCompareResponse) (api.DebugCompareInterval, ap
 	return before, after, true
 }
 
-func verifySnapshotProof(key []byte, out api.DebugCompareResponse, now time.Time) (time.Time, bool) {
+func verifySnapshotProof(key []byte, out api.DebugCompareResponse, now time.Time) (time.Time, bool, bool) {
 	stamp, proof, found := strings.Cut(out.SnapshotProof, ".")
-	seconds, timeErr := strconv.ParseInt(stamp, 10, 64)
+	timestamp, settled := strings.CutSuffix(stamp, snapshotSettledSuffix)
+	seconds, timeErr := strconv.ParseInt(timestamp, 10, 64)
 	observed := time.Unix(seconds, 0).UTC()
 	signature, signatureErr := base64.RawURLEncoding.DecodeString(proof)
 	if len(key) == 0 || !found || timeErr != nil || signatureErr != nil || seconds <= 0 || observed.After(now.Add(time.Minute)) {
-		return time.Time{}, false
+		return time.Time{}, false, false
 	}
 	raw, err := snapshotComparisonJSON(out)
-	return observed, err == nil && hmac.Equal(signature, snapshotMAC(key, stamp, raw))
+	return observed, settled, err == nil && hmac.Equal(signature, snapshotMAC(key, stamp, raw))
 }
 
 func snapshotComparisonJSON(out api.DebugCompareResponse) ([]byte, error) {

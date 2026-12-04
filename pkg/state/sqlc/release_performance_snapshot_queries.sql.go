@@ -181,23 +181,24 @@ func (q *Queries) InsertAutomaticRolloutStageSnapshot(ctx context.Context, db DB
 }
 
 const insertReleasePerformanceSnapshot = `-- name: InsertReleasePerformanceSnapshot :execrows
-INSERT INTO release_performance_snapshots (id, app_id, baseline_deployment_id, target_deployment_id, observed_at, evidence)
-SELECT $1::text::uuid, baseline.app_id, baseline.id, target.id, $2::timestamptz, $3::jsonb
+INSERT INTO release_performance_snapshots (id, app_id, baseline_deployment_id, target_deployment_id, observed_at, evidence, evidence_status)
+SELECT $1::text::uuid, baseline.app_id, baseline.id, target.id, $2::timestamptz, $3::jsonb, $4::text
 FROM deployments baseline
 JOIN deployments target ON target.app_id = baseline.app_id
-WHERE baseline.app_id = $4::text::uuid
-  AND baseline.id = $5::text::uuid
-  AND target.id = $6::text::uuid
+WHERE baseline.app_id = $5::text::uuid
+  AND baseline.id = $6::text::uuid
+  AND target.id = $7::text::uuid
 ON CONFLICT (id) DO NOTHING
 `
 
 type InsertReleasePerformanceSnapshotParams struct {
-	ID         string
-	ObservedAt pgtype.Timestamptz
-	Evidence   []byte
-	AppID      string
-	BaselineID string
-	TargetID   string
+	ID             string
+	ObservedAt     pgtype.Timestamptz
+	Evidence       []byte
+	EvidenceStatus string
+	AppID          string
+	BaselineID     string
+	TargetID       string
 }
 
 func (q *Queries) InsertReleasePerformanceSnapshot(ctx context.Context, db DBTX, arg InsertReleasePerformanceSnapshotParams) (int64, error) {
@@ -205,6 +206,7 @@ func (q *Queries) InsertReleasePerformanceSnapshot(ctx context.Context, db DBTX,
 		arg.ID,
 		arg.ObservedAt,
 		arg.Evidence,
+		arg.EvidenceStatus,
 		arg.AppID,
 		arg.BaselineID,
 		arg.TargetID,

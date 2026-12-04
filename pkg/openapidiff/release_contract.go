@@ -29,7 +29,7 @@ func LoadDeploymentContract(raw []byte) (*Spec, error) {
 		if _, referenced := item.Raw["$ref"]; referenced {
 			return nil, errors.New("unresolved deployment contract path item")
 		}
-		for _, method := range []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"} {
+		for _, method := range pathItemMethods {
 			if _, declared := item.Raw[method]; declared && item.Methods[method] == nil {
 				return nil, errors.New("unparsed deployment contract operation")
 			}
@@ -159,6 +159,11 @@ func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.
 			} else {
 				cloneA.Responses, cloneB.Responses = maps.Clone(a.Responses), maps.Clone(b.Responses)
 				for _, status := range unionSortedKeys(a.Responses, b.Responses) {
+					if strings.HasPrefix(status, "x-") {
+						delete(cloneA.Responses, status)
+						delete(cloneB.Responses, status)
+						continue
+					}
 					ra, rb := a.Responses[status], b.Responses[status]
 					if ra == nil || rb == nil {
 						continue

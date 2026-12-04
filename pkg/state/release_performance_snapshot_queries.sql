@@ -1,6 +1,6 @@
 -- name: InsertReleasePerformanceSnapshot :execrows
-INSERT INTO release_performance_snapshots (id, app_id, baseline_deployment_id, target_deployment_id, observed_at, evidence)
-SELECT sqlc.arg(id)::text::uuid, baseline.app_id, baseline.id, target.id, sqlc.arg(observed_at)::timestamptz, sqlc.arg(evidence)::jsonb
+INSERT INTO release_performance_snapshots (id, app_id, baseline_deployment_id, target_deployment_id, observed_at, evidence, evidence_status)
+SELECT sqlc.arg(id)::text::uuid, baseline.app_id, baseline.id, target.id, sqlc.arg(observed_at)::timestamptz, sqlc.arg(evidence)::jsonb, sqlc.arg(evidence_status)::text
 FROM deployments baseline
 JOIN deployments target ON target.app_id = baseline.app_id
 WHERE baseline.app_id = sqlc.arg(app_id)::text::uuid

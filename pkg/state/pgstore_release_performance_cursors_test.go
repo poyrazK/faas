@@ -70,6 +70,21 @@ func TestPgDirectReleaseHandoffRequiresBothFullTrafficWindows(t *testing.T) {
 	}
 }
 
+func TestPgManualReleaseSnapshotPersistsEvidenceStatus(t *testing.T) {
+	store, _, ctx := pgStoreWithPool(t)
+	_, app, baseline, target := healthFixture(t, store)
+	for _, status := range []string{api.ReleasePerformanceEvidenceInsufficient, api.ReleasePerformanceEvidenceAvailable} {
+		summary := api.ReleasePerformanceSnapshotSummary{
+			ID: uuid.NewString(), BaselineDeploymentID: baseline.ID, TargetDeploymentID: target.ID,
+			ObservedAt: time.Now().UTC(), EvidenceStatus: status,
+		}
+		row, created, err := store.SaveReleasePerformanceSnapshot(ctx, app.ID, summary, []byte(`{}`))
+		if err != nil || !created || row.EvidenceStatus != status || row.CaptureSource != api.ReleasePerformanceCaptureManual {
+			t.Fatalf("saved snapshot = %+v, created=%t, err=%v, want manual %s", row, created, err, status)
+		}
+	}
+}
+
 func TestPgReleasePerformanceHistoryRejectsForeignCursors(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)
 	account, err := store.CreateAccount(ctx, "history-cursors@example.com", api.PlanPro)

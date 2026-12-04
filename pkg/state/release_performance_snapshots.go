@@ -91,7 +91,7 @@ func (s *PgStore) SaveReleasePerformanceSnapshot(ctx context.Context, appID stri
 		ID: summary.ID, AppID: appID, BaselineID: summary.BaselineDeploymentID,
 		TargetID:   summary.TargetDeploymentID,
 		ObservedAt: pgtype.Timestamptz{Time: summary.ObservedAt, Valid: true},
-		Evidence:   evidence,
+		Evidence:   evidence, EvidenceStatus: summary.EvidenceStatus,
 	})
 	if err != nil {
 		return api.ReleasePerformanceSnapshot{}, false, fmt.Errorf("save performance snapshot: %w", err)

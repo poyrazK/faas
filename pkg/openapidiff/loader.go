@@ -374,6 +374,8 @@ func LoadBytes(data []byte) (*Spec, error) {
 	return spec, nil
 }
 
+var pathItemMethods = [...]string{"get", "post", "put", "patch", "delete", "options", "head", "trace"}
+
 // parsePathItem converts the raw YAML map for one OpenAPI Path Item
 // into a [PathItem]. The recognised method keys are the standard
 // HTTP verbs (lower-case); anything else (e.g. "summary",
@@ -384,7 +386,7 @@ func parsePathItem(raw any) (*PathItem, error) {
 		return nil, fmt.Errorf("expected map, got %T", raw)
 	}
 	pi := &PathItem{Raw: cloneOpenAPIMap(m), Methods: map[string]*Operation{}}
-	for _, method := range []string{"get", "post", "put", "patch", "delete", "options", "head"} {
+	for _, method := range pathItemMethods {
 		if rawOp, ok := m[method].(map[string]any); ok {
 			op, err := parseOperation(rawOp)
 			if err != nil {
@@ -405,6 +407,9 @@ func parseOperation(raw map[string]any) (*Operation, error) {
 	op := &Operation{Raw: cloneOpenAPIMap(raw), Responses: map[string]*Response{}}
 	if rawResp, ok := raw["responses"].(map[string]any); ok {
 		for status, rawR := range rawResp {
+			if strings.HasPrefix(status, "x-") {
+				continue
+			}
 			resp, err := parseResponse(rawR)
 			if err != nil {
 				return nil, fmt.Errorf("status %q: %w", status, err)

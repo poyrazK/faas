@@ -231,6 +231,8 @@ func TestReleaseDiffPerformanceCommand(t *testing.T) {
 					{Route: "/checkout", SourceP95: 330, SourceN: 2000, SourceServerErrors: &two, SourceSlowRequests: &zero, MirrorP95: 180, MirrorN: 1200, MirrorServerErrors: &twentyFour, MirrorSlowRequests: &twentyFour},
 					{Route: "/refunds", MirrorP95: 92, MirrorN: 10, MirrorServerErrors: &zero, MirrorSlowRequests: &zero},
 					{Route: "/fast", SourceP95: 0, SourceN: 7, SourceServerErrors: &two, MirrorP95: 4, MirrorN: 5, MirrorServerErrors: &zero, MirrorSlowRequests: &twentyFour},
+					{Route: "__route_other__", SourceP95: 20, SourceN: 200, MirrorP95: 800, MirrorN: 200},
+					{Route: "GET __route_other__", SourceP95: 20, SourceN: 200, MirrorP95: 800, MirrorN: 200},
 				},
 			}
 			if request.TraceBreakdown {

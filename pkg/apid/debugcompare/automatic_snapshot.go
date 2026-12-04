@@ -72,10 +72,8 @@ func BuildAutomaticSnapshot(ctx context.Context, appID, baseline, target string,
 }
 
 func automaticEvidenceStatus(comparison api.DebugCompareResponse) string {
-	for _, route := range comparison.Routes {
-		if route.SourceN >= api.RouteHealthMinLatencyRequests && route.MirrorN >= api.RouteHealthMinLatencyRequests {
-			return api.ReleasePerformanceEvidenceAvailable
-		}
+	if hasComparableRoute(comparison.Routes, api.RouteHealthMinLatencyRequests) {
+		return api.ReleasePerformanceEvidenceAvailable
 	}
 	return api.ReleasePerformanceEvidenceInsufficient
 }

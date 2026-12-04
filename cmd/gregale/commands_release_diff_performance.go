@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/debugcompare"
 )
 
 type releaseDiffPerformance struct {
@@ -112,6 +113,9 @@ func readReleaseDiffPerformance(ctx context.Context, client *api.Client, diff ap
 		result.TraceBreakdown = trace
 	}
 	for _, stats := range resp.Routes {
+		if !debugcompare.IsNamedRoute(stats.Route) {
+			continue
+		}
 		row := releaseDiffPerformanceRoute{
 			Route:    stats.Route,
 			Baseline: performanceSide(stats.SourceN, stats.SourceP95, stats.SourceServerErrors),
@@ -326,7 +330,7 @@ func releaseDiffPerformanceLines(diff api.ReleaseDiff, result releaseDiffPerform
 		}
 	}
 	if len(result.Routes) == 0 {
-		lines = append(lines, "  No retained samples for either release in the selected windows.")
+		lines = append(lines, "  No retained samples for named routes in the selected windows.")
 	}
 	for _, route := range result.Routes {
 		line := fmt.Sprintf("  %q · %s → %s", route.Route, performanceSampleLabel(route.Baseline), performanceSampleLabel(route.Target))

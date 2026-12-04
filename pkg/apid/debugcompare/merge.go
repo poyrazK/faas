@@ -8,10 +8,25 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// IsNamedRoute reports whether a label identifies a route. Overflow buckets
+// may represent different routes in different releases.
+func IsNamedRoute(label string) bool {
+	return label != "" && label != "__route_other__" && !strings.HasSuffix(label, " __route_other__")
+}
+
 func namedComparisonRoutes(routes []api.DebugCompareRouteStats) []api.DebugCompareRouteStats {
 	return slices.DeleteFunc(routes, func(row api.DebugCompareRouteStats) bool {
-		return row.Route == "" || row.Route == "__route_other__" || strings.HasSuffix(row.Route, " __route_other__")
+		return !IsNamedRoute(row.Route)
 	})
+}
+
+func hasComparableRoute(routes []api.DebugCompareRouteStats, minimum int64) bool {
+	for _, route := range routes {
+		if IsNamedRoute(route.Route) && route.SourceN >= minimum && route.MirrorN >= minimum {
+			return true
+		}
+	}
+	return false
 }
 
 func merge(source, mirror map[string]Stats) []api.DebugCompareRouteStats {

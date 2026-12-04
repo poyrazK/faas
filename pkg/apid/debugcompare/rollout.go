@@ -22,12 +22,9 @@ func BuildRollout(ctx context.Context, appID string, req api.DebugCompareRequest
 		return out, problem
 	}
 	out.Routes = namedComparisonRoutes(out.Routes)
-	for _, row := range out.Routes {
-		if row.SourceN >= out.RolloutStage.MinimumRequests && row.MirrorN >= out.RolloutStage.MinimumRequests {
-			return out, nil
-		}
+	if !hasComparableRoute(out.Routes, out.RolloutStage.MinimumRequests) {
+		out.RolloutStage.Status = api.DebugRolloutInsufficientSamples
 	}
-	out.RolloutStage.Status = api.DebugRolloutInsufficientSamples
 	return out, nil
 }
 

@@ -61,7 +61,7 @@ func (s *server) capturePromotion(ctx context.Context, store state.PromotionRele
 	summary, evidence, err := debugcompare.BuildPromotionSnapshot(ctx, app.ID, capture.Promotion, now, days,
 		func(ctx context.Context, id string, from, until time.Time, route string) (map[string]debugcompare.Stats, error) {
 			return s.fetchRouteStats(ctx, app.ID, stringToPgUUID(id), from, until, route, true)
-		}, s.automaticSnapshotCoverage(app.ID, now))
+		}, s.releaseSnapshotCoverage(app.ID, now))
 	if errors.Is(err, errAutomaticSnapshotCoveragePending) {
 		return nil
 	}

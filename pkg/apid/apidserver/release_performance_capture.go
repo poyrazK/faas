@@ -127,7 +127,7 @@ func (s *server) captureReleasePerformance(ctx context.Context, store state.Auto
 	summary, evidence, err := debugcompare.BuildAutomaticSnapshot(ctx, app.ID, baseline.String(), handoff.TargetID,
 		handoff.RecordedAt, now, days, func(ctx context.Context, id string, from, until time.Time, route string) (map[string]debugcompare.Stats, error) {
 			return s.fetchRouteStats(ctx, app.ID, stringToPgUUID(id), from, until, route, false)
-		}, s.automaticSnapshotCoverage(app.ID, now))
+		}, s.releaseSnapshotCoverage(app.ID, now))
 	if errors.Is(err, errAutomaticSnapshotCoveragePending) {
 		return nil
 	}
@@ -137,14 +137,14 @@ func (s *server) captureReleasePerformance(ctx context.Context, store state.Auto
 	return store.SaveAutomaticReleasePerformanceSnapshot(ctx, handoff, summary, evidence)
 }
 
-func (s *server) automaticSnapshotCoverage(appID string, asOf time.Time) debugcompare.SnapshotCoverage {
+func (s *server) releaseSnapshotCoverage(appID string, asOf time.Time) debugcompare.SnapshotCoverage {
 	reader, _ := s.store.(requestAnalyticsCompletenessReader)
 	return func(ctx context.Context, from, until time.Time) (bool, error) {
 		return checkAutomaticSnapshotCoverage(ctx, reader, appID, from, until, asOf)
 	}
 }
 
-// Automatic comparisons use raw request telemetry. Coverage must describe the
+// Performance comparisons use raw request telemetry. Coverage must describe the
 // full retained window, including the period in which gateway rows settle.
 func checkAutomaticSnapshotCoverage(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, from, until, asOf time.Time) (bool, error) {
 	if reader == nil || until.After(asOf.Add(-api.RequestAnalyticsSettleLag)) {

@@ -3,6 +3,7 @@ package debugcompare
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,11 +14,11 @@ func TestPrepareSnapshotPreservesIssuedEvidenceAndDeduplicates(t *testing.T) {
 	key := []byte("test-comparison-binding-key")
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	comparison := snapshotFixture(now)
-	comparison.SnapshotProof = SnapshotProof(key, comparison, now)
+	comparison.SnapshotProof = SnapshotProof(key, comparison, now, false)
 	trace := comparison
 	trace.RouteFilter = "/checkout"
 	trace.TraceBreakdown = &api.DebugCompareTraceBreakdown{Route: "/checkout", SlowRequestThresholdMS: 1000, SampleLimit: 20}
-	trace.SnapshotProof = SnapshotProof(key, trace, now.Add(time.Second))
+	trace.SnapshotProof = SnapshotProof(key, trace, now.Add(time.Second), false)
 	request := api.SaveReleasePerformanceSnapshotRequest{Comparison: comparison, TraceComparisons: []api.DebugCompareResponse{trace}}
 
 	first, evidence, err := PrepareSnapshot(key, comparison.AppID, request, now.Add(time.Minute))
@@ -39,13 +40,49 @@ func TestPrepareSnapshotPreservesIssuedEvidenceAndDeduplicates(t *testing.T) {
 	}
 }
 
+func TestPrepareSnapshotRequiresSettledNamedRouteEvidence(t *testing.T) {
+	key := []byte("test-comparison-binding-key")
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	named := api.DebugCompareRouteStats{Route: "GET /checkout", SourceN: 120, MirrorN: 120, SourceP95: 120, MirrorP95: 130}
+	overflow := api.DebugCompareRouteStats{Route: "GET __route_other__", SourceN: 200, MirrorN: 200}
+	var unverifiedID string
+	for _, tc := range []struct {
+		name    string
+		routes  []api.DebugCompareRouteStats
+		settled bool
+		want    string
+	}{
+		{name: "unverified delivery", routes: []api.DebugCompareRouteStats{named}, want: api.ReleasePerformanceEvidenceInsufficient},
+		{name: "verified delivery", routes: []api.DebugCompareRouteStats{named}, settled: true, want: api.ReleasePerformanceEvidenceAvailable},
+		{name: "empty comparison", settled: true, want: api.ReleasePerformanceEvidenceInsufficient},
+		{name: "overflow only", routes: []api.DebugCompareRouteStats{overflow}, settled: true, want: api.ReleasePerformanceEvidenceInsufficient},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comparison := snapshotFixture(now.Add(-time.Hour))
+			comparison.Routes = tc.routes
+			comparison.SnapshotProof = SnapshotProof(key, comparison, now, tc.settled)
+			req := api.SaveReleasePerformanceSnapshotRequest{Comparison: comparison}
+			saved, _, err := PrepareSnapshot(key, comparison.AppID, req, now.Add(time.Hour))
+			if err != nil || saved.EvidenceStatus != tc.want {
+				t.Fatalf("saved comparison = %+v, %v", saved, err)
+			}
+			if !tc.settled {
+				unverifiedID = saved.ID
+			}
+			if tc.want == api.ReleasePerformanceEvidenceAvailable && saved.ID == unverifiedID {
+				t.Fatal("verified observation reused the unverified snapshot")
+			}
+		})
+	}
+}
+
 func TestPrepareSnapshotRejectsTamperingAndMismatchedTraceScope(t *testing.T) {
 	key := []byte("test-comparison-binding-key")
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	for _, name := range []string{"modified stats", "other app", "other interval", "unexpected route", "duplicate route"} {
+	for _, name := range []string{"modified stats", "modified coverage", "other app", "other interval", "unexpected route", "duplicate route"} {
 		t.Run(name, func(t *testing.T) {
 			comparison := snapshotFixture(now)
-			comparison.SnapshotProof = SnapshotProof(key, comparison, now)
+			comparison.SnapshotProof = SnapshotProof(key, comparison, now, false)
 			appID := comparison.AppID
 			trace := comparison
 			trace.RouteFilter = "/checkout"
@@ -53,6 +90,8 @@ func TestPrepareSnapshotRejectsTamperingAndMismatchedTraceScope(t *testing.T) {
 			switch name {
 			case "modified stats":
 				comparison.Routes = []api.DebugCompareRouteStats{{Route: "/checkout", SourceP95: 0}}
+			case "modified coverage":
+				comparison.SnapshotProof = strings.Replace(comparison.SnapshotProof, ".", snapshotSettledSuffix+".", 1)
 			case "other app":
 				appID = "00000000-0000-4000-8000-000000000020"
 			case "other interval":
@@ -60,7 +99,7 @@ func TestPrepareSnapshotRejectsTamperingAndMismatchedTraceScope(t *testing.T) {
 			case "unexpected route":
 				trace.RouteFilter, trace.TraceBreakdown.Route = "/other", "/other"
 			}
-			trace.SnapshotProof = SnapshotProof(key, trace, now)
+			trace.SnapshotProof = SnapshotProof(key, trace, now, false)
 			req := api.SaveReleasePerformanceSnapshotRequest{Comparison: comparison, TraceComparisons: []api.DebugCompareResponse{trace}}
 			if name == "duplicate route" {
 				req.TraceComparisons = append(req.TraceComparisons, trace)

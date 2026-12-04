@@ -95,6 +95,31 @@ func TestDeploymentContractPreservesIncompleteEvidence(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractIgnoresResponseExtensionsAndComparesTRACE(t *testing.T) {
+	const before = `{
+	  "openapi":"3.1.0",
+	  "info":{"title":"Review fixture","version":"1"},
+	  "paths":{
+	    "/orders":{"get":{"responses":{"200":{"description":"ok"},"x-owner":"platform"}}},
+	    "/ping":{"trace":{"responses":{"200":{"description":"ok"}}}}
+	  }
+	}`
+	after := strings.Replace(before, `,"x-owner":"platform"`, "", 1)
+	after = strings.Replace(after, `"/ping":{"trace":{"responses":{"200":{"description":"ok"}}}}`,
+		`"/ping":{"trace":{"responses":{"204":{"description":"ok"}}}}`, 1)
+	baseline, target := deploymentContractFixture(t, before), deploymentContractFixture(t, after)
+
+	// Older response snapshots may have retained extension keys as responses.
+	baseline.Paths["/orders"].Methods["get"].Responses["x-owner"] = &Response{}
+	var result api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(baseline, target, true, &result)
+	if result.Status != api.ReleaseDiffContractComplete || result.BreakingCount != 1 ||
+		result.Breaking[0].Kind != "response_removed" || result.Breaking[0].Path != "/ping" ||
+		result.Breaking[0].Method != "TRACE" || result.Breaking[0].ResponseStatus != "200" {
+		t.Fatalf("unexpected contract changes: %+v", result)
+	}
+}
+
 func TestDeploymentContractCapsDetailsAndKeepsDeterministicCounts(t *testing.T) {
 	paths := make([]string, 0, api.ReleaseDiffContractFindingsMax+3)
 	for i := api.ReleaseDiffContractFindingsMax + 2; i >= 0; i-- {

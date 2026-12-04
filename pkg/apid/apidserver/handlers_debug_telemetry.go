@@ -2449,7 +2449,20 @@ func (s *server) debugCompareHandler(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrValidation("trace_breakdown requires one exact route label and a comparison window"))
 		return
 	}
+	now := time.Now().UTC()
+	coverage := s.releaseSnapshotCoverage(app.ID, now)
+	settled := s.sessions != nil && !req.TraceBreakdown
+	var checkedFrom, checkedUntil time.Time
 	fetch := func(ctx context.Context, deploymentID string, from, until time.Time, route string) (map[string]debugcompare.Stats, error) {
+		// Sign the delivery verdict for the window before reading its rows.
+		// Live comparisons can still show observed rows when delivery is partial.
+		if settled && (!from.Equal(checkedFrom) || !until.Equal(checkedUntil)) {
+			coverageCtx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+			complete, err := coverage(coverageCtx, from, until)
+			cancel()
+			settled = complete && err == nil
+			checkedFrom, checkedUntil = from, until
+		}
 		stats, err := s.fetchRouteStats(ctx, app.ID, stringToPgUUID(deploymentID), from, until, route, req.RolloutStage != nil)
 		if req.TraceBreakdown {
 			for label := range stats {
@@ -2462,7 +2475,6 @@ func (s *server) debugCompareHandler(w http.ResponseWriter, r *http.Request, acc
 	}
 	var out api.DebugCompareResponse
 	var problem *api.Problem
-	now := time.Now().UTC()
 	if req.RolloutStage != nil {
 		out, problem = debugcompare.BuildRollout(r.Context(), app.ID, req, limits.DebugTelemetryRetentionDays, now, fetch,
 			func(ctx context.Context, baselineID, targetID string, selection api.DebugCompareRolloutStageRequest) ([]api.DebugCompareRolloutStage, error) {
@@ -2490,7 +2502,7 @@ func (s *server) debugCompareHandler(w http.ResponseWriter, r *http.Request, acc
 		out.TraceBreakdown = breakdown
 	}
 	if s.sessions != nil {
-		out.SnapshotProof = debugcompare.SnapshotProof(s.sessions.BindingKey(), out, now)
+		out.SnapshotProof = debugcompare.SnapshotProof(s.sessions.BindingKey(), out, now, settled)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
