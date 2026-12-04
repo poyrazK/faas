@@ -4752,6 +4752,7 @@ var cliCommands = []cliCommand{
 			{Name: "show", Positionals: []string{"<slug>"}, Short: "Read the exact saved route review by evidence digest", Flags: []cliFlag{
 				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
 				{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+				{Name: "environment-id", Value: "UUID", Short: "original environment ID for archived evidence"},
 				{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
 				{Name: "digest", Value: "SHA256", Short: "exact saved evidence digest", Req: true},
 			}},

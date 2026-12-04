@@ -29801,7 +29801,7 @@ paths:
       tags: [apps]
       operationId: getAppRouteTraffic
       summary: Read settled traffic for one HTTP method and route.
-      description: Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. The effective window contains only complete, settled UTC minutes inside the requested bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete. Windows allow time for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is measured from the latest settled minute.
+      description: Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Requests count in the UTC minute they were admitted. The effective window contains only complete, settled minutes inside the requested bounds. Metrics are omitted when admission or delivery coverage is unconfirmed or incomplete. Windows allow time for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is measured from the latest settled minute.
       parameters:
         - name: method
           in: query
@@ -30129,7 +30129,7 @@ paths:
       tags: [apps]
       operationId: listAppRouteReleaseReviews
       summary: List saved budgeted route reviews for a candidate release.
-      description: Select an environment or scope=default to read the candidate's saved reviews for that scope.
+      description: Select an environment or scope=default to read the candidate's saved reviews for that scope. To read one review from its original environment, including after deletion, use environment_id and evidence_sha256.
       parameters:
         - name: id
           in: path
@@ -30152,6 +30152,10 @@ paths:
           in: query
           description: Exact evidence digest to look up within the selected release and scope. Mutually exclusive with before.
           schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+        - name: environment_id
+          in: query
+          description: UUID of the original environment for an exact digest lookup. Requires evidence_sha256 and replaces environment and scope.
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: Up to 10 saved route reviews ordered newest first, or at most one review with no continuation when filtering by digest.

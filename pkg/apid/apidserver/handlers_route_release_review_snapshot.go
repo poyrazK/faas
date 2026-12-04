@@ -150,9 +150,30 @@ func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Reque
 	}
 	query.Del("before")
 	query.Del("evidence_sha256")
-	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, query, true)
-	if !ok {
-		return
+	environmentID := query.Get("environment_id")
+	archived := query.Has("environment_id")
+	var target routeReleaseReviewTarget
+	if archived {
+		if len(query) != 1 || len(query["environment_id"]) != 1 || !canonicalReviewDeploymentID(environmentID) || digest == "" {
+			api.WriteProblem(w, api.ErrValidation("environment_id must be a canonical UUID used with evidence_sha256 and no other scope selector"))
+			return
+		}
+		app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+		if !ok {
+			return
+		}
+		candidate, ok := s.loadRouteReleaseReviewCandidate(w, r, app.ID, true)
+		if !ok {
+			return
+		}
+		target = routeReleaseReviewTarget{app: app, candidate: candidate}
+	} else {
+		var ok bool
+		target, ok = s.loadRouteReleaseReviewTarget(w, r, acct, query, true)
+		if !ok {
+			return
+		}
+		environmentID = target.env.ID
 	}
 	store, ok := s.store.(routeReviewSnapshotStore)
 	if !ok {
@@ -167,7 +188,8 @@ func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if evidence := snapshot.Evidence; err == nil && evidence.AppID == target.app.ID &&
-			evidence.CandidateDeployment == target.candidate.ID && evidence.Scope == target.scope && evidence.EnvironmentID == target.env.ID {
+			evidence.CandidateDeployment == target.candidate.ID && evidence.EnvironmentID == environmentID &&
+			(archived || evidence.Scope == target.scope) {
 			page.Items = append(page.Items, snapshot)
 		}
 	} else {
@@ -182,9 +204,11 @@ func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Reque
 		}
 		page.Items = rows
 	}
-	if problem := s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env); problem != nil {
-		api.WriteProblem(w, problem)
-		return
+	if !archived {
+		if problem := s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, page)

@@ -4736,7 +4736,7 @@ export class AppsService {
   }
   /**
    * Read settled traffic for one HTTP method and route.
-   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. The effective window contains only complete, settled UTC minutes inside the requested bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete. Windows allow time for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is measured from the latest settled minute.
+   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Requests count in the UTC minute they were admitted. The effective window contains only complete, settled minutes inside the requested bounds. Metrics are omitted when admission or delivery coverage is unconfirmed or incomplete. Windows allow time for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is measured from the latest settled minute.
    * @returns RouteTraffic Traffic and coverage for the effective window.
    * @throws ApiError
    */
@@ -5231,7 +5231,7 @@ export class AppsService {
   }
   /**
    * List saved budgeted route reviews for a candidate release.
-   * Select an environment or scope=default to read the candidate's saved reviews for that scope.
+   * Select an environment or scope=default to read the candidate's saved reviews for that scope. To read one review from its original environment, including after deletion, use environment_id and evidence_sha256.
    * @returns RouteReleaseReviewSnapshotPage Up to 10 saved route reviews ordered newest first, or at most one review with no continuation when filtering by digest.
    * @throws ApiError
    */
@@ -5242,6 +5242,7 @@ export class AppsService {
     scope,
     before,
     evidenceSha256,
+    environmentId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -5267,6 +5268,10 @@ export class AppsService {
      * Exact evidence digest to look up within the selected release and scope. Mutually exclusive with before.
      */
     evidenceSha256?: string,
+    /**
+     * UUID of the original environment for an exact digest lookup. Requires evidence_sha256 and replaces environment and scope.
+     */
+    environmentId?: string,
   }): CancelablePromise<RouteReleaseReviewSnapshotPage> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -5280,6 +5285,7 @@ export class AppsService {
         'scope': scope,
         'before': before,
         'evidence_sha256': evidenceSha256,
+        'environment_id': environmentId,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

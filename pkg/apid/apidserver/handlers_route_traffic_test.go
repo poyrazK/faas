@@ -70,6 +70,7 @@ func TestRouteTrafficEvidence(t *testing.T) {
 		{name: "known loss", gaps: []string{"gateway_buffer_overwrite"}},
 		{name: "ambiguous attribution", row: sqlc.ReadRouteTrafficRow{Requests: 5, AmbiguousScope: true}, wantGap: "telemetry_scope_unknown"},
 		{name: "unclassified same-method traffic", row: sqlc.ReadRouteTrafficRow{RouteUnknown: true}, wantGap: "telemetry_route_unknown"},
+		{name: "old telemetry without admission evidence", row: sqlc.ReadRouteTrafficRow{AdmissionUnknown: true}, wantGap: "telemetry_admission_unknown"},
 		{name: "zero requests", known: true},
 		{name: "last seen and error rate", row: sqlc.ReadRouteTrafficRow{
 			Requests: 10, ErrorRequests: 2, LatencyRequests: 10, P95Ms: 42, LastObservedAt: pgtype.Timestamptz{Time: lastSeen, Valid: true},
@@ -90,7 +91,8 @@ func TestRouteTrafficEvidence(t *testing.T) {
 			if len(store.coverage) != 1 || store.coverage[0] != wantCoverage {
 				t.Fatalf("coverage = %v, want %v", store.coverage, wantCoverage)
 			}
-			if store.read != nil && (store.read.Scope != "staging" || store.read.EnvironmentID != "stage-id" || !store.read.WindowUntil.Time.Equal(settled)) {
+			if store.read != nil && (store.read.Scope != "staging" || store.read.EnvironmentID != "stage-id" || !store.read.WindowUntil.Time.Equal(settled) ||
+				!store.read.CohortCompletedUntil.Valid || !store.read.CohortCompletedUntil.Time.Equal(wantCoverage[2])) {
 				t.Fatalf("unexpected SQL parameters %+v", store.read)
 			}
 			if len(tc.gaps) > 0 && store.read != nil {
@@ -118,7 +120,10 @@ func TestRouteTrafficEvidence(t *testing.T) {
 func TestRouteReleaseTrafficRequiresLatencySamplesForP95(t *testing.T) {
 	from := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
 	until := from.Add(time.Hour)
-	params := sqlc.ReadRouteTrafficParams{CohortCompletedUntil: pgtype.Timestamptz{Time: until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true}}
+	params := sqlc.ReadRouteTrafficParams{
+		DeploymentID:         stringToPgUUID(testRouteCandidate),
+		CohortCompletedUntil: pgtype.Timestamptz{Time: until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true},
+	}
 	for _, count := range []int64{0, api.RouteHealthMinLatencyRequests - 1, api.RouteHealthMinLatencyRequests} {
 		store := &routeTrafficTestStore{row: sqlc.ReadRouteTrafficRow{
 			Requests: 200, ErrorRequests: 10, LatencyRequests: count, P95Ms: 42,

@@ -204,13 +204,17 @@ def summarize(snapshot, release_url, mode, blocked):
         "",
         f"**{status}** · [Candidate release]({release_url})",
         f"Mode `{mode}`",
+    ]
+    if environment_id := evidence.get("environment_id"):
+        lines.append(f"Environment ID `{table_cell(environment_id)}`")
+    lines.extend([
         "",
         f"Baseline `{evidence['baseline_deployment_id']}` · Evidence `{snapshot['evidence_sha256']}`",
         f"Window `{evidence['from']}` to `{evidence['until']}`",
         "",
         "| Route | Verdict | Evidence |",
         "| --- | --- | --- |",
-    ]
+    ])
     for row in evidence["routes"]:
         verdict = row["verdict"]
         details = []

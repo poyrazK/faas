@@ -23,6 +23,7 @@ def _get_kwargs(
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
     evidence_sha256: str | Unset = UNSET,
+    environment_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -38,6 +39,11 @@ def _get_kwargs(
     params["before"] = before
 
     params["evidence_sha256"] = evidence_sha256
+
+    json_environment_id: str | Unset = UNSET
+    if not isinstance(environment_id, Unset):
+        json_environment_id = str(environment_id)
+    params["environment_id"] = json_environment_id
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -122,10 +128,13 @@ def sync_detailed(
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
     evidence_sha256: str | Unset = UNSET,
+    environment_id: UUID | Unset = UNSET,
 ) -> Response[Problem | RouteReleaseReviewSnapshotPage]:
     """List saved budgeted route reviews for a candidate release.
 
-     Select an environment or scope=default to read the candidate's saved reviews for that scope.
+     Select an environment or scope=default to read the candidate's saved reviews for that scope. To read
+    one review from its original environment, including after deletion, use environment_id and
+    evidence_sha256.
 
     Args:
         slug (str):
@@ -134,6 +143,7 @@ def sync_detailed(
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
         evidence_sha256 (str | Unset):
+        environment_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -150,6 +160,7 @@ def sync_detailed(
         scope=scope,
         before=before,
         evidence_sha256=evidence_sha256,
+        environment_id=environment_id,
     )
 
     response = client.get_httpx_client().request(
@@ -168,10 +179,13 @@ def sync(
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
     evidence_sha256: str | Unset = UNSET,
+    environment_id: UUID | Unset = UNSET,
 ) -> Problem | RouteReleaseReviewSnapshotPage | None:
     """List saved budgeted route reviews for a candidate release.
 
-     Select an environment or scope=default to read the candidate's saved reviews for that scope.
+     Select an environment or scope=default to read the candidate's saved reviews for that scope. To read
+    one review from its original environment, including after deletion, use environment_id and
+    evidence_sha256.
 
     Args:
         slug (str):
@@ -180,6 +194,7 @@ def sync(
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
         evidence_sha256 (str | Unset):
+        environment_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -197,6 +212,7 @@ def sync(
         scope=scope,
         before=before,
         evidence_sha256=evidence_sha256,
+        environment_id=environment_id,
     ).parsed
 
 
@@ -209,10 +225,13 @@ async def asyncio_detailed(
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
     evidence_sha256: str | Unset = UNSET,
+    environment_id: UUID | Unset = UNSET,
 ) -> Response[Problem | RouteReleaseReviewSnapshotPage]:
     """List saved budgeted route reviews for a candidate release.
 
-     Select an environment or scope=default to read the candidate's saved reviews for that scope.
+     Select an environment or scope=default to read the candidate's saved reviews for that scope. To read
+    one review from its original environment, including after deletion, use environment_id and
+    evidence_sha256.
 
     Args:
         slug (str):
@@ -221,6 +240,7 @@ async def asyncio_detailed(
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
         evidence_sha256 (str | Unset):
+        environment_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -237,6 +257,7 @@ async def asyncio_detailed(
         scope=scope,
         before=before,
         evidence_sha256=evidence_sha256,
+        environment_id=environment_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -253,10 +274,13 @@ async def asyncio(
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
     evidence_sha256: str | Unset = UNSET,
+    environment_id: UUID | Unset = UNSET,
 ) -> Problem | RouteReleaseReviewSnapshotPage | None:
     """List saved budgeted route reviews for a candidate release.
 
-     Select an environment or scope=default to read the candidate's saved reviews for that scope.
+     Select an environment or scope=default to read the candidate's saved reviews for that scope. To read
+    one review from its original environment, including after deletion, use environment_id and
+    evidence_sha256.
 
     Args:
         slug (str):
@@ -265,6 +289,7 @@ async def asyncio(
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
         evidence_sha256 (str | Unset):
+        environment_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -283,5 +308,6 @@ async def asyncio(
             scope=scope,
             before=before,
             evidence_sha256=evidence_sha256,
+            environment_id=environment_id,
         )
     ).parsed

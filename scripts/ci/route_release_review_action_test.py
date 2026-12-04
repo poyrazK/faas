@@ -127,6 +127,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
             f"https://gregale.dev/dashboard/releases/{CANDIDATE}",
             summary,
         )
+        self.assertIn("Environment ID `staging-id`", summary)
         self.assertIn("/checkout&#124;&lt;script&gt;", summary)
         self.assertIn("Regressed", summary)
         self.assertIn("p95 ms (insufficient requests)", summary)

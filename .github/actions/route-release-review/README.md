@@ -94,3 +94,10 @@ standalone app.
 gregale api route reviews list checkout --candidate "$CANDIDATE" --environment staging
 gregale api route reviews show checkout --candidate "$CANDIDATE" --environment staging --digest "$EVIDENCE_SHA256" --json
 ```
+
+If the environment has been deleted or recreated, use the original environment
+ID from the job summary to read the saved review.
+
+```sh
+gregale api route reviews show checkout --candidate "$CANDIDATE" --environment-id "$ENVIRONMENT_ID" --digest "$EVIDENCE_SHA256" --json
+```

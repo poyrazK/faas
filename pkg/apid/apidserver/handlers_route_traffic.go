@@ -189,12 +189,15 @@ func (s *server) readRouteTrafficWindow(ctx context.Context, reader routeTraffic
 	if out.TelemetryComplete == nil || !*out.TelemetryComplete {
 		return nil, nil
 	}
+	// Assign public and service requests to the same admission cohort,
+	// even when their telemetry timestamps fall on different sides of it.
+	params.CohortCompletedUntil = pgtype.Timestamptz{Time: out.Until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true}
 	return readConfirmedRouteTraffic(ctx, reader, params, out, nil)
 }
 
 func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, out *api.RouteTrafficWindow, fingerprint *string) (*time.Time, error) {
 	minimumRequests, minimumLatencyRequests := int64(1), int64(1)
-	if params.CohortCompletedUntil.Valid {
+	if params.DeploymentID.Valid {
 		minimumRequests, minimumLatencyRequests = api.RouteHealthMinRequests, api.RouteHealthMinLatencyRequests
 	}
 	params.WindowFrom = pgtype.Timestamptz{Time: out.From, Valid: true}

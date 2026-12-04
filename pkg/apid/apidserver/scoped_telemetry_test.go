@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type scopedRoutesTestStore struct {
@@ -22,7 +23,7 @@ type scopedRoutesTestStore struct {
 }
 
 type scopedTelemetryIdentityTestStore struct {
-	state.Store
+	Store       state.Store
 	environment state.ProjectEnvironment
 	err         error
 }
@@ -44,7 +45,7 @@ func TestScopedTelemetryIdentityClassifiesLookupErrors(t *testing.T) {
 		{name: "temporary lookup failure", store: scopedTelemetryIdentityTestStore{err: context.DeadlineExceeded}, status: http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &server{store: tc.store}
+			s := &server{store: statetest.NewStore(tc.store)}
 			problem := s.scopedTelemetryIdentity(t.Context(), state.Account{}, state.App{}, env)
 			if tc.status == 0 && problem != nil || tc.status != 0 && (problem == nil || problem.Status != tc.status) {
 				t.Fatalf("identity problem = %+v, want status %d", problem, tc.status)

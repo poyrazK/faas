@@ -110,16 +110,24 @@ func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, problem)
 		return routeReleaseReviewTarget{}, false
 	}
-	candidate, err := s.store.DeploymentByID(r.Context(), r.PathValue("id"))
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		api.WriteProblem(w, api.ErrCapacity("release could not be read"))
-		return routeReleaseReviewTarget{}, false
-	}
-	if err != nil || candidate.AppID != app.ID || (candidate.DeletedAt != nil && !includeCleared) {
-		s.notFound(w, "release not found")
+	candidate, ok := s.loadRouteReleaseReviewCandidate(w, r, app.ID, includeCleared)
+	if !ok {
 		return routeReleaseReviewTarget{}, false
 	}
 	return routeReleaseReviewTarget{app: app, env: env, scope: scope, candidate: candidate}, true
+}
+
+func (s *server) loadRouteReleaseReviewCandidate(w http.ResponseWriter, r *http.Request, appID string, includeCleared bool) (state.Deployment, bool) {
+	candidate, err := s.store.DeploymentByID(r.Context(), r.PathValue("id"))
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		api.WriteProblem(w, api.ErrCapacity("release could not be read"))
+		return state.Deployment{}, false
+	}
+	if err != nil || candidate.AppID != appID || (candidate.DeletedAt != nil && !includeCleared) {
+		s.notFound(w, "release not found")
+		return state.Deployment{}, false
+	}
+	return candidate, true
 }
 
 func routeReleaseReviewWindow(r *http.Request, target routeReleaseReviewTarget, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {

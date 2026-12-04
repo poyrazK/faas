@@ -121,16 +121,32 @@ func (c *Client) SaveAppRouteReleaseReview(ctx context.Context, slug, deployment
 }
 
 func (c *Client) ListAppRouteReleaseReviews(ctx context.Context, slug, deploymentID, environment, scope, before string) (RouteReleaseReviewSnapshotPage, error) {
-	return c.listAppRouteReleaseReviews(ctx, slug, deploymentID, environment, scope, "before", before)
+	query := url.Values{"environment": {environment}, "scope": {scope}, "before": {before}}
+	return c.listAppRouteReleaseReviews(ctx, slug, deploymentID, query)
 }
 
 // GetSavedAppRouteReleaseReview reads the review with the given digest, or
 // returns nil when that digest has no match in the selected release and scope.
 func (c *Client) GetSavedAppRouteReleaseReview(ctx context.Context, slug, deploymentID, environment, scope, digest string) (*RouteReleaseReviewSnapshot, error) {
+	query := url.Values{"environment": {environment}, "scope": {scope}}
+	return c.getSavedAppRouteReleaseReview(ctx, slug, deploymentID, digest, query)
+}
+
+// GetSavedAppRouteReleaseReviewByEnvironmentID reads a saved review in the
+// original environment, including after that environment has been deleted.
+func (c *Client) GetSavedAppRouteReleaseReviewByEnvironmentID(ctx context.Context, slug, deploymentID, environmentID, digest string) (*RouteReleaseReviewSnapshot, error) {
+	if environmentID == "" {
+		return nil, errors.New("saved route review environment ID is required")
+	}
+	return c.getSavedAppRouteReleaseReview(ctx, slug, deploymentID, digest, url.Values{"environment_id": {environmentID}})
+}
+
+func (c *Client) getSavedAppRouteReleaseReview(ctx context.Context, slug, deploymentID, digest string, query url.Values) (*RouteReleaseReviewSnapshot, error) {
 	if digest == "" {
 		return nil, errors.New("saved route review digest is required")
 	}
-	page, err := c.listAppRouteReleaseReviews(ctx, slug, deploymentID, environment, scope, "evidence_sha256", digest)
+	query.Set("evidence_sha256", digest)
+	page, err := c.listAppRouteReleaseReviews(ctx, slug, deploymentID, query)
 	if err != nil {
 		return nil, err
 	}
@@ -143,12 +159,11 @@ func (c *Client) GetSavedAppRouteReleaseReview(ctx context.Context, slug, deploy
 	return &page.Items[0], nil
 }
 
-func (c *Client) listAppRouteReleaseReviews(ctx context.Context, slug, deploymentID, environment, scope, filter, value string) (RouteReleaseReviewSnapshotPage, error) {
+func (c *Client) listAppRouteReleaseReviews(ctx context.Context, slug, deploymentID string, query url.Values) (RouteReleaseReviewSnapshotPage, error) {
 	var out RouteReleaseReviewSnapshotPage
-	query := url.Values{}
-	for name, entry := range map[string]string{"environment": environment, "scope": scope, filter: value} {
-		if entry != "" {
-			query.Set(name, entry)
+	for name := range query {
+		if query.Get(name) == "" {
+			query.Del(name)
 		}
 	}
 	path := "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/route-reviews?" + query.Encode()

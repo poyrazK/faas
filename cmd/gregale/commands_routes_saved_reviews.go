@@ -14,7 +14,7 @@ import (
 )
 
 func cmdRoutesSavedReviews(args []string) int {
-	const usage = "usage: gregale api route reviews <prepare|list|show> APP --candidate UUID (--environment ENV | --scope default) [--before CURSOR for list | --digest SHA256 for show]"
+	const usage = "usage: gregale api route reviews <prepare|list|show> APP --candidate UUID (--environment ENV | --scope default | --environment-id UUID for show) [--before CURSOR for list | --digest SHA256 for show]"
 	if len(args) == 0 || (args[0] != "prepare" && args[0] != "list" && args[0] != "show") {
 		PrintUsage(osStderr, usage, "cli")
 		return 1
@@ -25,9 +25,10 @@ func cmdRoutesSavedReviews(args []string) int {
 	candidate := fs.String("candidate", "", "candidate deployment UUID")
 	environment := fs.String("environment", "", "registered environment slug")
 	scope := fs.String("scope", "", "default lane for a standalone app")
-	var before, digest string
+	var before, digest, environmentID string
 	if show {
 		fs.StringVar(&digest, "digest", "", "exact saved SHA256 evidence digest")
+		fs.StringVar(&environmentID, "environment-id", "", "original environment UUID for archived evidence")
 	} else if args[0] == "list" {
 		fs.StringVar(&before, "before", "", "cursor from the previous page")
 	}
@@ -47,7 +48,11 @@ func cmdRoutesSavedReviews(args []string) int {
 	if !canonicalRouteHealthID(*candidate) || *candidate == uuid.Nil.String() {
 		return printErr("Invalid candidate", errors.New("provide --candidate with a canonical deployment UUID"))
 	}
-	if (*environment == "" && *scope != "default") ||
+	if environmentID != "" {
+		if *environment != "" || *scope != "" || !canonicalRouteHealthID(environmentID) || environmentID == uuid.Nil.String() {
+			return printErr("Invalid route review scope", errors.New("use a canonical --environment-id UUID without --environment or --scope"))
+		}
+	} else if (*environment == "" && *scope != "default") ||
 		(*environment != "" && (*scope != "" || !api.ValidProjectEnvironmentSlug(*environment))) {
 		return printErr("Invalid route review scope", errors.New("use --environment with a registered environment slug or --scope default"))
 	}
@@ -74,12 +79,23 @@ func cmdRoutesSavedReviews(args []string) int {
 	}
 	matchesScope := func(snapshot api.RouteReleaseReviewSnapshot) bool {
 		evidence := snapshot.Evidence
-		return validSavedRouteReviewDigest(snapshot.EvidenceSHA256) && !snapshot.SavedAt.IsZero() &&
-			evidence.AppID != "" && evidence.CandidateDeployment == *candidate && evidence.Scope == selectedScope &&
-			(evidence.EnvironmentID != "") == (*environment != "")
+		if !validSavedRouteReviewDigest(snapshot.EvidenceSHA256) || snapshot.SavedAt.IsZero() ||
+			evidence.AppID == "" || evidence.CandidateDeployment != *candidate {
+			return false
+		}
+		if environmentID != "" {
+			return evidence.EnvironmentID == environmentID
+		}
+		return evidence.Scope == selectedScope && (evidence.EnvironmentID != "") == (*environment != "")
 	}
 	if show {
-		snapshot, err := client.GetSavedAppRouteReleaseReview(ctx, app, *candidate, *environment, *scope, digest)
+		var snapshot *api.RouteReleaseReviewSnapshot
+		var err error
+		if environmentID != "" {
+			snapshot, err = client.GetSavedAppRouteReleaseReviewByEnvironmentID(ctx, app, *candidate, environmentID, digest)
+		} else {
+			snapshot, err = client.GetSavedAppRouteReleaseReview(ctx, app, *candidate, *environment, *scope, digest)
+		}
 		if err != nil {
 			return printErr("Could not read saved route review", err)
 		}

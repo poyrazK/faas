@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -76,7 +77,7 @@ func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := e.store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: e.acct.ID, ProjectID: project.ID, Slug: "staging"})
+	env, err := e.store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{ID: uuid.NewString(), AccountID: e.acct.ID, ProjectID: project.ID, Slug: "staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,8 +86,8 @@ func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deployment, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: env.Slug,
-		Kind: state.DeploymentKindImage, ImageDigest: "sha256:saved-review"})
+	deployment, err := e.store.CreateDeployment(ctx, state.Deployment{ID: uuid.NewString(), AppID: app.ID, Scope: env.Slug,
+		Kind: state.DeploymentKindImage, Status: state.DeploySuperseded, ImageDigest: "sha256:saved-review"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
 	evidence := api.RouteReleaseReviewEvidence{AppID: app.ID, CandidateDeployment: deployment.ID, Scope: env.Slug, EnvironmentID: env.ID}
 	store := &routeReviewSnapshotTestStore{}
 	e.s.store = savedRouteReviewHTTPStore{MemStore: e.store, routeReviewSnapshotTestStore: store}
-	endpoint := "/v1/apps/" + app.Slug + "/deployments/" + deployment.ID + "/route-reviews?environment=staging"
+	endpoint := "/v1/apps/" + app.Slug + "/deployments/" + deployment.ID + "/route-reviews"
 	for _, tc := range []struct {
 		name, digest, extra string
 		update              func(*api.RouteReleaseReviewEvidence)
@@ -116,7 +117,7 @@ func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
 			if tc.update != nil {
 				tc.update(&store.saved.Evidence)
 			}
-			r := e.do(t, http.MethodGet, endpoint+"&evidence_sha256="+tc.digest+tc.extra, nil, nil)
+			r := e.do(t, http.MethodGet, endpoint+"?environment=staging&evidence_sha256="+tc.digest+tc.extra, nil, nil)
 			if r.Code != tc.status || store.listReads != 0 {
 				t.Fatalf("status/body = %d %s, list reads = %d", r.Code, r.Body, store.listReads)
 			}
@@ -136,6 +137,35 @@ func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
 			}
 		})
 	}
+	store.saved = api.RouteReleaseReviewSnapshot{EvidenceSHA256: digest, Evidence: evidence, SavedAt: time.Now().UTC()}
+	if err := e.store.DeleteProjectEnvironment(ctx, e.acct.ID, project.ID, env.Slug); err != nil {
+		t.Fatal(err)
+	}
+	bySlug := "?environment=staging&evidence_sha256=" + digest
+	if r := e.do(t, http.MethodGet, endpoint+bySlug, nil, nil); r.Code != http.StatusNotFound {
+		t.Fatalf("deleted environment by slug = %d %s", r.Code, r.Body)
+	}
+	checkArchived := func(query string, wantItems int) {
+		t.Helper()
+		r := e.do(t, http.MethodGet, endpoint+query, nil, nil)
+		var page api.RouteReleaseReviewSnapshotPage
+		if err := json.Unmarshal(r.Body.Bytes(), &page); r.Code != http.StatusOK || err != nil ||
+			page.Items == nil || len(page.Items) != wantItems || page.NextBefore != "" {
+			t.Fatalf("archived lookup %q = %d %s (%v)", query, r.Code, r.Body, err)
+		}
+	}
+	archive := "?environment_id=" + env.ID + "&evidence_sha256=" + digest
+	checkArchived(archive, 1)
+	if r := e.do(t, http.MethodGet, endpoint+archive+"&environment=staging", nil, nil); r.Code != http.StatusBadRequest {
+		t.Fatalf("mixed archive selectors = %d %s", r.Code, r.Body)
+	}
+	replacement, err := e.store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{ID: uuid.NewString(), AccountID: e.acct.ID, ProjectID: project.ID, Slug: env.Slug})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkArchived(bySlug, 0)
+	checkArchived("?environment_id="+replacement.ID+"&evidence_sha256="+digest, 0)
+	checkArchived(archive, 1)
 }
 
 func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {

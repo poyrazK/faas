@@ -18,12 +18,13 @@ import (
 func TestRouteSavedReviewsCLI(t *testing.T) {
 	const candidate = "22222222-2222-4222-8222-222222222222"
 	const baseline = "11111111-1111-4111-8111-111111111111"
+	const environmentID = "33333333-3333-4333-8333-333333333333"
 	from := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 	first := api.RouteReleaseReviewSnapshot{
 		EvidenceSHA256: strings.Repeat("a", 64),
 		SavedAt:        from.Add(time.Hour),
 		Evidence: api.RouteReleaseReviewEvidence{
-			Version: 1, AppID: "app-id", Scope: "staging", EnvironmentID: "env-id",
+			Version: 1, AppID: "app-id", Scope: "staging", EnvironmentID: environmentID,
 			CandidateDeployment: candidate, BaselineDeployment: baseline,
 			From: from, Until: from.Add(5 * time.Minute),
 			Routes: []api.RouteReleaseReviewRow{
@@ -46,6 +47,7 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 		wrongDigest bool
 		wrongScope  bool
 		defaultLane bool
+		archived    bool
 		wantExit    int
 		wantErr     string
 	}{
@@ -55,6 +57,12 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 			wantCursors: []string{first.EvidenceSHA256}, want: api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{second}}},
 		{name: "show opens an older digest in one request", verb: "show", flags: []string{"--digest", second.EvidenceSHA256, "--json"},
 			wantCursors: []string{""}, wantDigest: second.EvidenceSHA256, want: second},
+		{name: "show opens an archived digest by environment ID", verb: "show", archived: true, flags: []string{"--digest", second.EvidenceSHA256, "--json"},
+			wantCursors: []string{""}, wantDigest: second.EvidenceSHA256, want: second},
+		{name: "show rejects a different archived environment", verb: "show", archived: true, flags: []string{"--digest", second.EvidenceSHA256},
+			wantCursors: []string{""}, wantDigest: second.EvidenceSHA256, wrongScope: true, wantExit: 1, wantErr: "selected release and scope"},
+		{name: "show rejects mixing archive and slug selectors", verb: "show", archived: true, flags: []string{"--environment", "staging", "--digest", second.EvidenceSHA256},
+			wantExit: 1, wantErr: "Invalid route review scope"},
 		{name: "show renders a saved verdict without gating", verb: "show", flags: []string{"--digest", first.EvidenceSHA256},
 			wantCursors: []string{""}, wantDigest: first.EvidenceSHA256, wantText: []string{"GET /checkout", "Regressed", "insufficient requests", first.EvidenceSHA256}},
 		{name: "show fails when the digest is absent", verb: "show", flags: []string{"--digest", strings.Repeat("f", 64)},
@@ -89,7 +97,11 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 					main.WriteJSONTest(w, api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{}})
 					return
 				}
-				if query.Get("environment") != "staging" || query.Has("scope") {
+				if tt.archived {
+					if query.Get("environment_id") != environmentID || query.Has("environment") || query.Has("scope") {
+						t.Errorf("request did not use the archived environment ID: %s", r.URL)
+					}
+				} else if query.Get("environment") != "staging" || query.Has("scope") || query.Has("environment_id") {
 					t.Errorf("request did not use staging: %s", r.URL)
 				}
 				if tt.wantDigest != "" {
@@ -104,6 +116,7 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 						}
 						if tt.wrongScope {
 							snapshot.Evidence.Scope = "production"
+							snapshot.Evidence.EnvironmentID = baseline
 						}
 						page.Items = append(page.Items, snapshot)
 					}
@@ -126,7 +139,9 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 			t.Cleanup(func() { *main.OsStdout, *main.OsStderr = oldOut, oldErr })
 			main.ResetJSONOut(t)
 			args := []string{"api", "route", "reviews", tt.verb, "demo", "--candidate", candidate}
-			if tt.defaultLane {
+			if tt.archived {
+				args = append(args, "--environment-id", environmentID)
+			} else if tt.defaultLane {
 				args = append(args, "--scope", "default")
 			} else {
 				args = append(args, "--environment", "staging")
