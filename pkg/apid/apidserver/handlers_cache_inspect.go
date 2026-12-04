@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,14 @@ import (
 
 const cacheInspectionTimeout = 8 * time.Second
 const cacheInspectionRosterChangedDetail = "The serving gateway roster changed during the check. Try again."
+const cacheInspectionRosterSettlingDetail = "The public edge may still use the previous gateway roster. Try again after it has settled."
+
+func cacheInspectionDiscoveryDetail(err error) string {
+	if errors.Is(err, errCacheInspectionRosterSettling) {
+		return cacheInspectionRosterSettlingDetail
+	}
+	return api.CacheRefreshGatewayDiscoveryDetail
+}
 
 func (s *server) inspectEdgeRuleCache(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, rule, ok := s.cacheCheckRule(w, r, acct)
@@ -55,12 +64,12 @@ func (s *server) inspectCacheAcrossGateways(ctx context.Context, app state.App, 
 	// Bound discovery separately so the probe scheduler can apply its
 	// roster-dependent budget within the caller's deadline.
 	discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
-	targets, err := s.cacheInspectionTargets(discoveryCtx)
+	roster, err := s.cacheInspectionTargets(discoveryCtx)
 	cancel()
-	if err != nil || len(targets) == 0 {
-		return nil, api.CacheRefreshGatewayDiscoveryDetail
+	if err != nil || len(roster.targets) == 0 {
+		return nil, cacheInspectionDiscoveryDetail(err)
 	}
-	results, detail := s.inspectCacheFleet(ctx, targets, app.Slug, []api.CacheInspectControlRequest{{
+	results, detail := s.inspectCacheFleet(ctx, roster, app.Slug, []api.CacheInspectControlRequest{{
 		CacheInspectRequest: input, AppID: app.ID, RuleID: ruleID,
 	}})
 	if detail != "" {
@@ -69,9 +78,9 @@ func (s *server) inspectCacheAcrossGateways(ctx context.Context, app state.App, 
 	return results[0], ""
 }
 
-func (s *server) inspectCacheFleet(ctx context.Context, targets []responsecheck.CacheInspectionTarget, slug string, inputs []api.CacheInspectControlRequest) ([][]api.CacheSavedCheckGatewayResult, string) {
+func (s *server) inspectCacheFleet(ctx context.Context, roster cacheInspectionRoster, slug string, inputs []api.CacheInspectControlRequest) ([][]api.CacheSavedCheckGatewayResult, string) {
 	var detail string
-	results := responsecheck.InspectCacheGatewayBatch(ctx, targets, slug, inputs, func(ctx context.Context) bool {
+	results := responsecheck.InspectCacheGatewayBatch(ctx, roster.targets, slug, inputs, func(ctx context.Context) bool {
 		if !s.gatewaydControlFromRegistry {
 			return true
 		}
@@ -79,8 +88,8 @@ func (s *server) inspectCacheFleet(ctx context.Context, targets []responsecheck.
 		defer cancel()
 		latest, err := s.cacheInspectionTargets(discoveryCtx)
 		if err != nil {
-			detail = api.CacheRefreshGatewayDiscoveryDetail
-		} else if !sameCacheInspectionRoster(targets, latest) {
+			detail = cacheInspectionDiscoveryDetail(err)
+		} else if latest.generation != roster.generation || !sameCacheInspectionRoster(roster.targets, latest.targets) {
 			detail = cacheInspectionRosterChangedDetail
 		}
 		return detail == ""

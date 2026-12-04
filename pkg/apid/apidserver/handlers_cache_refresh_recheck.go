@@ -113,11 +113,11 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 		indexes = append(indexes, i)
 	}
 	if len(inputs) > 0 {
-		targets, err := s.cacheInspectionTargets(ctx)
-		detail := api.CacheRefreshGatewayDiscoveryDetail
+		roster, err := s.cacheInspectionTargets(ctx)
+		detail := cacheInspectionDiscoveryDetail(err)
 		var results [][]api.CacheSavedCheckGatewayResult
-		if err == nil && len(targets) > 0 {
-			results, detail = s.inspectCacheFleet(r.Context(), targets, app.Slug, inputs)
+		if err == nil && len(roster.targets) > 0 {
+			results, detail = s.inspectCacheFleet(r.Context(), roster, app.Slug, inputs)
 		}
 		for offset, i := range indexes {
 			if detail != "" {

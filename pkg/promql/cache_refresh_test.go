@@ -363,8 +363,8 @@ func TestCacheWakeTelemetryCoverageAfterScrapeOutage(t *testing.T) {
 	}{
 		{"restart across failed scrapes", "0x40 stale _x9 2700x69", "0x50 1 0x89", "[]", "[]"},
 		{"same process through failed scrapes", "0x40 stale _x9 0x69", "0x140", wakes, activityRow},
-		{"healthy restart before failed scrapes", "0x19 1200x20 stale _x9 1200x69", "0x140", wakes, activityRow},
-		{"healthy restart after recovered scrapes", "0x40 stale _x9 0x8 3600x60", "0x140", wakes, activityRow},
+		{"healthy restart before failed scrapes", "0x19 1200x20 stale _x9 1200x69", "0x140", "[]", "[]"},
+		{"healthy restart after recovered scrapes", "0x40 stale _x9 0x8 3600x60", "0x140", "[]", "[]"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			alert := func(minute int64) string {
@@ -494,6 +494,37 @@ tests:
 `, alert("new-marker", 30), alert("changed-marker", 30),
 		CacheActivityQuery("new-marker", "1h", time.Unix(30, 0)),
 		alert("new-marker", 45), alert("changed-marker", 45))
+	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheActivityPausesAcrossRestartBetweenHealthyScrapes(t *testing.T) {
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x480'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x480'
+  - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x120 1810x359'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="node",gateway_topology="single-box",app="shop",rule="pricing",outcome="automatic_refresh_wake",cache_activity_generation="old"}'
+    values: '0x120 stale'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 90m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 2h
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(900, 0)),
+		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(1800, 0)),
+		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(3600, 0)))
 	testCacheActivityPromQL(t, fixture)
 }
 

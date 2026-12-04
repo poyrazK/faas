@@ -21886,6 +21886,36 @@ $$;
 
 
 --
+-- Name: invalidate_cache_inspection_roster(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.invalidate_cache_inspection_roster() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    old_target text;
+    new_target text;
+BEGIN
+    IF TG_OP <> 'INSERT' AND OLD.active THEN
+        old_target := NULLIF(BTRIM(OLD.gateway_target_url), '');
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.active THEN
+        new_target := NULLIF(BTRIM(NEW.gateway_target_url), '');
+    END IF;
+    IF old_target IS DISTINCT FROM new_target OR
+       (TG_OP = 'UPDATE' AND new_target IS NOT NULL AND OLD.id IS DISTINCT FROM NEW.id) THEN
+        UPDATE cache_inspection_roster_guard
+        -- An addition changes the roster but cannot leave an unchecked
+        -- endpoint in a cached public snapshot.
+        SET generation = generation + 1,
+            observed_at = CASE WHEN old_target IS NOT NULL THEN NULL ELSE observed_at END;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: invalidate_lifecycle_project_successors(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -38910,6 +38940,18 @@ CREATE TABLE public.builds (
     CONSTRAINT builds_failure_class_check CHECK (((failure_class IS NULL) OR (failure_class = ANY (ARRAY['oom'::text, 'timeout'::text, 'user_error'::text, 'infra'::text])))),
     CONSTRAINT builds_kind_check CHECK ((kind = ANY (ARRAY['railpack'::text, 'dockerfile'::text, 'tarball'::text, 'github'::text, 'preview'::text]))),
     CONSTRAINT builds_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: cache_inspection_roster_guard; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.cache_inspection_roster_guard (
+    singleton boolean DEFAULT true NOT NULL,
+    generation bigint DEFAULT 1 NOT NULL,
+    observed_at timestamp with time zone,
+    CONSTRAINT cache_inspection_roster_guard_singleton_check CHECK (singleton)
 );
 
 
@@ -72041,6 +72083,14 @@ ALTER TABLE public.builds
 
 
 --
+-- Name: cache_inspection_roster_guard cache_inspection_roster_guard_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.cache_inspection_roster_guard
+    ADD CONSTRAINT cache_inspection_roster_guard_pkey PRIMARY KEY (singleton);
+
+
+--
 -- Name: canary_cache_preflights canary_cache_preflights_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -100793,6 +100843,13 @@ CREATE TRIGGER build_export_publication_immutable BEFORE INSERT OR DELETE OR UPD
 --
 
 CREATE TRIGGER builds_builder_node_scope BEFORE INSERT OR UPDATE ON public.builds FOR EACH ROW EXECUTE FUNCTION public.builds_builder_node_scope();
+
+
+--
+-- Name: compute_nodes cache_inspection_roster_changed; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER cache_inspection_roster_changed AFTER INSERT OR DELETE OR UPDATE OF lifecycle, gateway_target_url, id ON public.compute_nodes FOR EACH ROW EXECUTE FUNCTION public.invalidate_cache_inspection_roster();
 
 
 --

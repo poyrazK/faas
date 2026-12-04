@@ -568,6 +568,10 @@ freshness failure returns immediately. An incomplete check retries only while
 its remaining gaps are temporary gateway failures. The default `--wait 0`
 runs one check.
 
+When a gateway is removed or its address changes, checks for database-backed
+public routing can remain incomplete until older routing snapshots expire. This
+can take up to ten minutes after Gregale observes the change.
+
 If the budget runs out, the command exits `11`. The JSON includes the number
 of requests started in `attempts`, `timed_out: true`, and the most recent
 gateway observations available. The retries use cache metadata and keep a

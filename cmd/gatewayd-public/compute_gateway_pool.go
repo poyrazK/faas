@@ -32,10 +32,10 @@ const internalKeepAlivePerNodeEnv = "FAAS_INTERNAL_KEEPALIVE_PER_NODE"
 // 1). It matches the gateway's stale route tier (ADR-190). A stale entry is
 // cheap to keep: a node removed during the outage fails its dial and the
 // pool moves on to the next one.
-const computeGatewayPoolStaleTTL = 10 * time.Minute
+const computeGatewayPoolStaleTTL = state.ComputeGatewayInventoryMaxAge
 
-// computeGatewayRefreshTimeout bounds one background registry read so a hung
-// database cannot pin the refresh goroutine.
+// computeGatewayRefreshTimeout bounds registry reads on both the request
+// path and the background refresh path.
 const computeGatewayRefreshTimeout = 5 * time.Second
 
 // computeGatewayStaleLogEvery limits the "serving last-known inventory"
@@ -79,7 +79,7 @@ type computeGatewayPool struct {
 	endpoints []computeGatewayEndpoint
 	// refreshed is the TTL stamp: zero forces the next dial to re-read.
 	refreshed time.Time
-	// loadedAt is when endpoints last came from a successful registry read.
+	// loadedAt is when the last successful registry read started.
 	loadedAt time.Time
 	// invalidated is set by compute_node_changed and makes the next dial
 	// re-read synchronously instead of serving the cached inventory.
@@ -217,7 +217,7 @@ func (p *computeGatewayPool) nextIndex(size int) int {
 func (p *computeGatewayPool) snapshot(ctx context.Context) ([]computeGatewayEndpoint, error) {
 	p.mu.Lock()
 	now := time.Now()
-	if !p.invalidated && now.Sub(p.refreshed) < computeGatewayPoolTTL {
+	if !p.invalidated && p.usableLocked(now) && now.Sub(p.refreshed) < computeGatewayPoolTTL {
 		out := append([]computeGatewayEndpoint(nil), p.endpoints...)
 		p.mu.Unlock()
 		return out, nil
@@ -311,9 +311,7 @@ func (p *computeGatewayPool) logStaleLocked(err error) {
 // The read outlives the request that started it, so it keeps parent's values
 // but not its cancellation.
 func (p *computeGatewayPool) refreshInBackground(parent context.Context) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), computeGatewayRefreshTimeout)
-	defer cancel()
-	_, err := p.refresh(ctx)
+	_, err := p.refresh(context.WithoutCancel(parent))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.refreshing = false
@@ -341,8 +339,16 @@ func (p *computeGatewayPool) refresh(ctx context.Context) ([]computeGatewayEndpo
 	generation := p.generation
 	p.mu.Unlock()
 
+	// Date the inventory at the start of the read. A slow or delayed read
+	// must not extend the lifetime of a snapshot from before a roster change.
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, computeGatewayRefreshTimeout)
+	defer cancel()
 	nodes, err := p.store.ActiveComputeNodes(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	endpoints := make([]computeGatewayEndpoint, 0, len(nodes))
@@ -361,7 +367,7 @@ func (p *computeGatewayPool) refresh(ctx context.Context) ([]computeGatewayEndpo
 	p.mu.Lock()
 	now := time.Now()
 	p.endpoints = endpoints
-	p.loadedAt = now
+	p.loadedAt = started
 	// A read that began before an invalidation may predate the change it
 	// announced: keep the result, but leave the pool invalidated so the
 	// next dial reads again.

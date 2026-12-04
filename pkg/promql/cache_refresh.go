@@ -85,7 +85,12 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	historyGap := fmt.Sprintf(`(sum(sum_over_time(%s[%s])) > (sum(sum_over_time(%s[%s])) or on() vector(0)))`, targets, window, supported, window)
 	const dropped = `gateway_response_cache_activity_last_drop_timestamp_seconds{job="gatewayd-internal"}`
 	appDropped := fmt.Sprintf(`gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",app=%q}`, appID)
-	restartGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_restart_gap[%s]) > 0)`, window)
+	// A new process can appear between two successful scrapes. Use the
+	// process marker as an identity, independent of the gateway's clock.
+	// Include the cutoff sample, which some Prometheus versions exclude
+	// from the range. Unexported wakes on the old process are unknowable.
+	const process = `gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}`
+	restartGap := fmt.Sprintf(`((max_over_time(faas_cache_activity_restart_gap[%[1]s]) > 0) or (changes(%[2]s[%[1]s]) > 0) or (last_over_time(%[2]s[%[1]s]) != (%[2]s @ %[3]s)))`, window, process, start)
 	// The last raw scrape sample survives target removal. An offline target
 	// that left before recovery can no longer export its outstanding activity.
 	departedGap := fmt.Sprintf(`((last_over_time(%s[%s]) == 0) unless %s)`, targets, window, targets)

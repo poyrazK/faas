@@ -1,6 +1,8 @@
 package apidserver
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -8,9 +10,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+type cacheInspectionRosterTestStore struct {
+	*state.MemStore // teststorecheck:allow for the optional cache inspection roster reader
+	stable          bool
+}
+
+func (s *cacheInspectionRosterTestStore) ReadCacheInspectionRoster(ctx context.Context) (state.CacheInspectionRoster, error) {
+	nodes, err := s.ActiveComputeNodes(ctx)
+	return state.CacheInspectionRoster{Generation: 4, Stable: s.stable, Nodes: nodes}, err
+}
+
 func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 	ctx := t.Context()
-	store := state.NewMemStore()
+	store := &cacheInspectionRosterTestStore{MemStore: state.NewMemStore()}
 	var ids []string
 	for _, node := range []struct {
 		name, role, target string
@@ -48,7 +60,12 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 		}
 	}
 	s := newServer(store, nil, "gregale.dev", nil).WithGatewaydControlFromRegistry(true)
-	targets, err := s.cacheInspectionTargets(ctx)
+	roster, err := s.cacheInspectionTargets(ctx)
+	if !errors.Is(err, errCacheInspectionRosterSettling) || len(roster.targets) != 0 {
+		t.Fatalf("unsettled roster became eligible: %+v, %v", roster, err)
+	}
+	store.stable = true
+	roster, err = s.cacheInspectionTargets(ctx)
 	want := []string{
 		"", "http://10.10.0.2:9097", "http://10.10.0.3:9097",
 		"", "http://10.10.0.7:9097",
@@ -59,8 +76,8 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 	for i, url := range want {
 		wantTargets[i] = responsecheck.CacheInspectionTarget{GatewayID: ids[i], URL: url}
 	}
-	if err != nil || !slices.Equal(targets, wantTargets) {
-		t.Fatalf("targets = %+v, %v, want %+v", targets, err, wantTargets)
+	if err != nil || roster.generation != 4 || !slices.Equal(roster.targets, wantTargets) {
+		t.Fatalf("roster = %+v, %v, want generation 4 and targets %+v", roster, err, wantTargets)
 	}
 }
 

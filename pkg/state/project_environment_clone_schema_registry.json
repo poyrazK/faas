@@ -4124,6 +4124,15 @@
     "kind": "operational"
   },
   {
+    "table": "cache_inspection_roster_guard",
+    "columns": [
+      "generation",
+      "observed_at",
+      "singleton"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "canary_route_gates",
     "columns": [
       "account_id",

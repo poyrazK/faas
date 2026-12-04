@@ -3247,6 +3247,12 @@ type BuilderVmCleanup struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type CacheInspectionRosterGuard struct {
+	Singleton  bool
+	Generation int64
+	ObservedAt pgtype.Timestamptz
+}
+
 type CanaryCachePreflight struct {
 	DeploymentID  pgtype.UUID
 	PlanUpdatedAt pgtype.Timestamptz
