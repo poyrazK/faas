@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	account   = "11111111-1111-1111-1111-111111111111"
-	other     = "22222222-2222-2222-2222-222222222222"
+	account = "11111111-1111-1111-1111-111111111111"
+	other   = "22222222-2222-2222-2222-222222222222"
+	// testOrg is an organization's resource namespace (ADR-20261203195815).
+	testOrg   = "99999999-9999-9999-9999-999999999999"
 	tenant    = "33333333-3333-3333-3333-333333333333"
 	suspended = "44444444-4444-4444-4444-444444444444"
 	foreign   = "55555555-5555-5555-5555-555555555555" // a tenant of the other account
@@ -32,6 +34,8 @@ func open(t *testing.T) *pgxpool.Pool {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
@@ -83,7 +87,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261203080756100_sandbox_browser_challenges.sql", "20261203080756200_sandbox_egress_proxies.sql",
 		"20261203101757100_sandbox_browser_challenge_channels.sql",
 		// ADR-20261124075005 amendment 10: desktop profiles.
-		"20261204070303100_sandbox_desktop_profiles.sql", "20261204070303200_sandbox_desktop_profiles_validate.sql"} {
+		"20261204070303100_sandbox_desktop_profiles.sql", "20261204070303200_sandbox_desktop_profiles_validate.sql",
+		// ADR-20261203195815: organization profiles and session caps.
+		"20261204101334100_sandbox_browser_org_profiles_caps.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -93,6 +99,12 @@ func open(t *testing.T) *pgxpool.Pool {
 		}
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts VALUES ($1), ($2)`, account, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO orgs VALUES ($1, 'scale')`, testOrg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO resource_namespaces VALUES ($1), ($2), ($3)`, testOrg, account, other); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants VALUES ($1, $4, 'active'), ($2, $4, 'suspended'), ($3, $5, 'active')`,

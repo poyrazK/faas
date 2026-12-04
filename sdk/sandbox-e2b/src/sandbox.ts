@@ -72,6 +72,11 @@ export type SandboxOpts = ConnectionOpts & {
    * windows and actions, kept for the plan's retention days.
    */
   record?: boolean;
+  /**
+   * The most desktop or browser actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -548,5 +553,6 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     vcpu: opts.vcpu,
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
+    max_actions: opts.maxActions || undefined,
   };
 }

@@ -274,6 +274,13 @@ test('Sandbox.create names an egress proxy on a web session', async () => {
   await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', egressProxy: 'office' }), (err) => err instanceof InvalidArgumentError);
 });
 
+test('Sandbox.create caps the session\'s actions', async () => {
+  // adr: 20261203195815 §4
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, maxActions: 40 });
+  assert.deepEqual(fake.created, { preset: 'codex', max_actions: 40 });
+});
+
 test('foreground commands answer results, stream to callbacks and throw on failure', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create(opts);

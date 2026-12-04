@@ -40683,7 +40683,7 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -40710,7 +40710,8 @@ INSERT INTO request_telemetry (
     $37::bool,
     $38::text,
     $39::text,
-    $40::int
+    $40::int,
+    $41::bigint
 )
 `
 
@@ -40755,6 +40756,7 @@ type InsertRequestTelemetryParams struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 // ---------------------------------------------------------------------------
@@ -40833,6 +40835,7 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.ExecutionPath,
 		arg.ExecutionWakeID,
 		arg.WakeWaitMs,
+		arg.LatencySumMs,
 	)
 	return err
 }
@@ -107444,6 +107447,7 @@ WITH filtered AS (
         END::text AS dimension,
         CASE WHEN $5::text = 'route' THEN request_analytics_method(method)::text ELSE '' END AS method,
         latency_ms,
+        latency_sum_ms,
         cold_boot,
         status,
         guest_duration_ms,
@@ -107472,6 +107476,7 @@ WITH filtered AS (
             ELSE filtered.method
         END AS method,
         filtered.latency_ms,
+        filtered.latency_sum_ms,
         filtered.cold_boot,
         filtered.status,
         filtered.guest_duration_ms,
@@ -107566,13 +107571,24 @@ WITH filtered AS (
     SELECT dimension,
            method,
            latency_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- Interpolated inside the bucket like the latency percentiles.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM cold_latency_values
 ), cold_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS cold_request_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS cold_request_p95_ms
     FROM cold_ranked
     GROUP BY dimension, method
 ), guest_latency_values AS (
@@ -107587,14 +107603,25 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_duration_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_duration_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher buckets guest duration with the latency buckets.
+           guest_duration_ms - CASE
+               WHEN guest_duration_ms <= 0 THEN 0
+               WHEN guest_duration_ms <= 1000 AND guest_duration_ms % 10 = 0 THEN 10
+               WHEN guest_duration_ms <= 5000 AND guest_duration_ms % 50 = 0 THEN 50
+               WHEN guest_duration_ms <= 10000 AND guest_duration_ms % 250 = 0 THEN 250
+               WHEN guest_duration_ms <= 30000 AND guest_duration_ms % 1000 = 0 THEN 1000
+               WHEN guest_duration_ms > 30000 AND guest_duration_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_latency_values
 ), guest_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.50))::int AS guest_execution_p50_ms,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_execution_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50))::int AS guest_execution_p50_ms,
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_execution_p95_ms
     FROM guest_ranked
     GROUP BY dimension, method
 ), guest_cpu_values AS (
@@ -107609,8 +107636,19 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_cpu_time_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_cpu_time_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher's CPU buckets
+           -- (gateway.requestTelemetryCPUTimeBucketUpperBound).
+           guest_cpu_time_ms - CASE
+               WHEN guest_cpu_time_ms <= 0 THEN 0
+               WHEN guest_cpu_time_ms <= 100 THEN 1
+               WHEN guest_cpu_time_ms <= 500 AND guest_cpu_time_ms % 5 = 0 THEN 5
+               WHEN guest_cpu_time_ms <= 2000 AND guest_cpu_time_ms % 25 = 0 THEN 25
+               WHEN guest_cpu_time_ms > 2000 AND guest_cpu_time_ms % 100 = 0 THEN 100
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_cpu_values
 ), guest_resource_metrics AS (
     SELECT assigned.dimension,
@@ -107624,7 +107662,7 @@ WITH filtered AS (
 ), guest_cpu_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_cpu_time_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_cpu_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_cpu_time_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_cpu_p95_ms
     FROM guest_cpu_ranked
     GROUP BY dimension, method
 ), percentiles AS (
@@ -107643,7 +107681,19 @@ WITH filtered AS (
            COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint AS cold_boots,
            -- Total gateway-observed request time; route cost is allocated by
            -- this share (ADR-743) because time, not request count, holds RAM.
-           COALESCE(SUM(latency_ms::bigint * request_count), 0)::bigint AS request_time_ms
+           -- A row's exact latency sum when its gateway sent one; else the
+           -- middle of its latency bucket, not the upper bound, which made
+           -- fast routes read up to 10 ms a request.
+           COALESCE(SUM(COALESCE(latency_sum_ms,
+               round((latency_ms + (latency_ms - CASE
+                   WHEN latency_ms <= 0 THEN 0
+                   WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+                   WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+                   WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+                   WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+                   WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+                   ELSE 0
+               END))::numeric / 2 * request_count)::bigint)), 0)::bigint AS request_time_ms
     FROM assigned
     GROUP BY dimension, method
 )

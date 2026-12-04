@@ -1998,6 +1998,13 @@ const (
 	// FunctionInitFailedMarker line in the workload output names it; it is
 	// otherwise an app_startup_crash, and customer-caused like one.
 	CodeFunctionInitFailed = "function_init_failed"
+	// CodeFunctionHandlerNotFound means a function deployment's source has
+	// no file at the handler path its runtime calls. Before it had a code,
+	// it reached the customer as deploy_failed with the raw rootfs error
+	// (prod 2026-11-30: a Python repository with a Dockerfile, created as a
+	// Node function, failed looking for /app/handler.js). Customer-caused:
+	// the source and the app's type decide the handler file.
+	CodeFunctionHandlerNotFound = "function_handler_not_found"
 	// CodeFunctionInputInvalid is a function adapter's 422 for a typed-client
 	// call whose body does not match the function's input schema
 	// (ADR-20261111150000); the detail names the failing path.
@@ -2603,6 +2610,7 @@ func StatusForCode(code string) int {
 		CodeAppStartupTimeout,
 		CodeAppStartupCrash,
 		CodeFunctionInitFailed,
+		CodeFunctionHandlerNotFound,
 		CodeExecutionModeConflict,
 		CodeDeploymentSmokeFailed,
 		CodeDeploymentVerificationContractFailed,
@@ -3143,6 +3151,16 @@ func ErrAppLayerTooManyEntries(l Limits, limit int) *Problem {
 		fmt.Sprintf("image layers contain more than %d files, directories and links in total; %s plan builds stop at that limit.", limit, l.Plan)).
 		WithLimit(int64(limit), int64(limit)+1).
 		WithDocs(docsBase + "/build#limits")
+}
+
+// ErrFunctionHandlerNotFound is returned when a function build's source has
+// no file at handlerPath, the guest path its runtime calls. The pkg/whycopy
+// row explains the function/web app split and the fix.
+func ErrFunctionHandlerNotFound(handlerPath string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeFunctionHandlerNotFound,
+		"Function handler not found",
+		fmt.Sprintf("this app is a function, so the build looks for its handler file at %s; the deployed source has no file there.", handlerPath)).
+		WithDocs(docsBase + "/functions")
 }
 
 // ErrPlanLimitConcurrency is returned when waking another instance would exceed
