@@ -639,6 +639,11 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 		if !supportedSchemaValue(raw) || entry.keyword == "contains" && !openAPI31 {
 			continue
 		}
+		// The boolean false schema is normalized to {"not":{}}. Keep its
+		// finding at the enclosing schema location.
+		if empty, object := raw.(map[string]any); entry.keyword == "not" && object && len(empty) == 0 {
+			continue
+		}
 		child, err := parser.parseSchema(raw)
 		if err != nil {
 			return fmt.Errorf("%s: %w", entry.keyword, err)
