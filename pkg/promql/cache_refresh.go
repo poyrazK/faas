@@ -91,9 +91,10 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	// from the range. Unexported wakes on the old process are unknowable.
 	const process = `gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}`
 	restartGap := fmt.Sprintf(`((max_over_time(faas_cache_activity_restart_gap[%[1]s]) > 0) or (changes(%[2]s[%[1]s]) > 0) or (last_over_time(%[2]s[%[1]s]) != (%[2]s @ %[3]s)))`, window, process, start)
-	// The last raw scrape sample survives target removal. An offline target
-	// that left before recovery can no longer export its outstanding activity.
-	departedGap := fmt.Sprintf(`((last_over_time(%s[%s]) == 0) unless %s)`, targets, window, targets)
+	// A gateway can record activity after its final scrape, even when that
+	// scrape succeeded. Keep its gap through the window and include a recent
+	// cutoff sample when the range excludes its left boundary.
+	departedGap := fmt.Sprintf(`((present_over_time(%[1]s[%[2]s]) or (timestamp(%[1]s @ %[3]s) >= %[3]s - 30)) unless %[1]s)`, targets, window, start)
 	baselineGap := cacheActivityBaselineGap(window, start)
 	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
 	discoveryGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_discovery_gap[%s]) > 0)`, window)

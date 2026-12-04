@@ -440,8 +440,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	var placement *edgePlacement
 	var lfd *localFirstDialer
 	if edgeMode == edgeModeCompute {
-		// ADR-1343 §2: this node's gatewayd-internal first, the compute pool
-		// only while it is unhealthy.
+		// ADR-1343: prefer this node's gatewayd-internal while it is healthy
+		// and has active inventory membership, then use the compute pool.
 		localDialer := gateway.NewUnixSocketDialer(envOr("FAAS_INTERNAL_SOCKET", defaultInternalSocket))
 		cgp := newComputeGatewayPool(pgStore, log).(*computeGatewayPool).withRestartWait()
 		go cgp.WatchReadiness(ctx)
@@ -449,8 +449,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 			go cgp.WatchInvalidations(ctx, pool)
 		}
 		// ADR-1343 §6: FAAS_NODE_NAME is the name vmmd registers this node
-		// under (the shared node-name drop-in), so a drain in the registry
-		// withdraws this edge's local path.
+		// under (the shared node-name drop-in). That registry entry controls
+		// when this edge may route to the local gateway.
 		lfd = newLocalFirstDialer(localDialer, cgp, internalURL, edgeMetricsSet, log).
 			withDrainWatch(strings.TrimSpace(os.Getenv("FAAS_NODE_NAME")), cgp)
 		if envBoolOr(edgePlacementRoutingEnv, false) {

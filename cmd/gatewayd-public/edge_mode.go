@@ -6,7 +6,7 @@ package main
 // behind a local Cloudflare Tunnel connector and serves app hosts only:
 //
 //	cloudflared (dials out) → 127.0.0.1:8090 here → this node's
-//	gatewayd-internal socket (the compute pool only while it is unhealthy)
+//	gatewayd-internal socket (or the compute pool when local routing is unavailable)
 //
 // Platform hosts and custom domains stay on the control plane. Requests that
 // need control-plane credentials or sockets — object uploads and the
@@ -220,9 +220,8 @@ func (m *edgeMetrics) observeWakeFailover(reason, outcome string) {
 }
 
 // localFirstDialer sends upstream connections to this node's gatewayd-internal
-// and uses the compute pool only while the local gateway fails its health
-// check or refuses a dial. Every node's gatewayd-internal can reach every
-// node's vmmd, so the local hop loses nothing (ADR-1343 §2).
+// while it is healthy and has a valid lease in the compute registry. Every
+// node's gatewayd-internal can reach every node's vmmd (ADR-1343 §2).
 //
 // It also withdraws the local path while this node is drained in the
 // registry (ADR-1343 §6): the tunnel still delivers requests to this edge,
@@ -237,10 +236,11 @@ type localFirstDialer struct {
 	metrics  *edgeMetrics
 	log      *slog.Logger
 
-	// nodeName and inventory enable the drain withdrawal; either empty
-	// leaves routing to the health check alone.
-	nodeName  string
-	inventory nodeInventory
+	// Inventory-backed local routing requires positive membership, including
+	// when the edge starts or loses registry access during a drain.
+	nodeName   string
+	inventory  nodeInventory
+	localLease atomic.Pointer[time.Time]
 
 	// placement and placementPool route a host to the node that last served
 	// it (ADR-20261031105055); nil keeps every request local first.
@@ -251,18 +251,15 @@ type localFirstDialer struct {
 	hop gateway.InternalDialer
 }
 
-// nodeInventory reports a compute node's registry state: whether it is
-// active, how many nodes are, and whether the registry could be read.
 type nodeInventory interface {
-	nodeStatus(ctx context.Context, name string) (active bool, activeNodes int, known bool)
+	localGatewayLease(ctx context.Context, name string) (expires time.Time, known bool)
 }
 
 func newLocalFirstDialer(local, fallback gateway.InternalDialer, target *url.URL, metrics *edgeMetrics, log *slog.Logger) *localFirstDialer {
 	return &localFirstDialer{local: local, fallback: fallback, target: target, metrics: metrics, log: log}
 }
 
-// withDrainWatch makes the dialer withdraw the local path while nodeName is
-// drained in inventory.
+// withDrainWatch ties the local path to nodeName's active inventory lease.
 func (d *localFirstDialer) withDrainWatch(nodeName string, inventory nodeInventory) *localFirstDialer {
 	d.nodeName = nodeName
 	d.inventory = inventory
@@ -344,7 +341,7 @@ func (d *localFirstDialer) DialContext(ctx context.Context, target string) (net.
 		}
 	}
 	localExcluded := d.nodeName != "" && rec.Excluded(d.nodeName)
-	if d.healthy.Load() && !localExcluded {
+	if d.canRouteLocal() && !localExcluded {
 		conn, err := d.local.DialContext(ctx, target)
 		if err == nil {
 			// An unnamed node records "", and the edge then does not retry.
@@ -389,7 +386,7 @@ func (d *localFirstDialer) PickUpstream(ctx context.Context, rec *gateway.DialRe
 		}
 	}
 	localExcluded := d.nodeName != "" && rec.Excluded(d.nodeName)
-	viaLocal := d.healthy.Load() && !localExcluded
+	viaLocal := d.canRouteLocal() && !localExcluded
 	if viaLocal && !slices.Contains(failed, localUpstreamKey) {
 		local := gateway.Upstream{Key: localUpstreamKey, Node: d.nodeName, Dial: d.dialLocal}
 		if d.hop != nil {
@@ -427,16 +424,37 @@ func (d *localFirstDialer) HasAlternate(ctx context.Context, rec *gateway.DialRe
 	return ok && alternates.HasAlternate(ctx, rec)
 }
 
-// checkLocal runs one health check of the local gateway and records it.
+func (d *localFirstDialer) canRouteLocal() bool {
+	// A lease can expire between the periodic health checks.
+	return d.healthy.Load() && d.hasLocalLease()
+}
+
+func (d *localFirstDialer) hasLocalLease() bool {
+	if d.inventory == nil {
+		return true
+	}
+	expires := d.localLease.Load()
+	return expires != nil && time.Now().Before(*expires)
+}
+
+// checkLocal runs one health and inventory check of the local gateway.
 func (d *localFirstDialer) checkLocal(ctx context.Context) {
 	checkCtx, cancel := context.WithTimeout(ctx, localGatewayCheckEvery)
 	err := checkInternalGateway(checkCtx, d.local, d.target)
 	cancel()
-	drained := d.checkDrained(ctx)
+	drained := false
+	if d.inventory != nil {
+		statusCtx, cancel := context.WithTimeout(ctx, localGatewayCheckEvery)
+		expires, known := d.inventory.localGatewayLease(statusCtx, d.nodeName)
+		cancel()
+		d.localLease.Store(&expires)
+		drained = known && expires.IsZero()
+	}
+	leaseValid := d.hasLocalLease()
 	if wasDrained := d.drained.Swap(drained); wasDrained != drained {
 		if drained {
 			d.log.Info("gatewayd-public: this node is drained; sending every request to the other compute nodes", "node", d.nodeName)
-		} else {
+		} else if leaseValid {
 			d.log.Info("gatewayd-public: this node is active again; routing locally when healthy", "node", d.nodeName)
 		}
 	}
@@ -445,12 +463,14 @@ func (d *localFirstDialer) checkLocal(ctx context.Context) {
 	} else {
 		d.metrics.nodeDrained.Set(0)
 	}
-	ready := err == nil && !drained
+	ready := err == nil && leaseValid
 	if was := d.healthy.Swap(ready); was != ready && !drained {
 		if ready {
 			d.log.Info("gatewayd-public: local gatewayd-internal healthy; routing locally")
-		} else {
+		} else if err != nil {
 			d.log.Warn("gatewayd-public: local gatewayd-internal unhealthy; routing to the compute pool", "err", err)
+		} else {
+			d.log.Warn("gatewayd-public: local gateway has no current inventory lease; routing to the compute pool", "node", d.nodeName)
 		}
 	}
 	if ready {
@@ -458,20 +478,6 @@ func (d *localFirstDialer) checkLocal(ctx context.Context) {
 	} else {
 		d.metrics.localReady.Set(0)
 	}
-}
-
-// checkDrained reports whether this node is drained: known to the registry
-// as inactive while other nodes are active. A registry that cannot be read,
-// or one with no other active node, never withdraws the local path, so a
-// drain can only move traffic somewhere that can take it.
-func (d *localFirstDialer) checkDrained(ctx context.Context) bool {
-	if d.nodeName == "" || d.inventory == nil {
-		return false
-	}
-	statusCtx, cancel := context.WithTimeout(ctx, localGatewayCheckEvery)
-	defer cancel()
-	active, activeNodes, known := d.inventory.nodeStatus(statusCtx, d.nodeName)
-	return known && !active && activeNodes > 0
 }
 
 // run checks the local gateway until ctx ends. The first check runs at once,

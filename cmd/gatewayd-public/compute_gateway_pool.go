@@ -190,20 +190,23 @@ func (p *computeGatewayPool) HasAlternate(ctx context.Context, rec *gateway.Dial
 	return false
 }
 
-// nodeStatus reports whether name is in the active compute inventory and
-// how many active nodes it holds. known is false while no inventory can be
-// read, so a registry outage never reads as a drain (ADR-1343 §6).
-func (p *computeGatewayPool) nodeStatus(ctx context.Context, name string) (active bool, activeNodes int, known bool) {
-	endpoints, err := p.snapshot(ctx)
-	if err != nil {
-		return false, 0, false
+// localGatewayLease returns the expiry of the inventory that names the local
+// node as active. A refresh attempt cannot renew the last successful read.
+func (p *computeGatewayPool) localGatewayLease(ctx context.Context, name string) (expires time.Time, known bool) {
+	if _, err := p.snapshot(ctx); err != nil {
+		return time.Time{}, false
 	}
-	for _, endpoint := range endpoints {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.usableLocked(time.Now()) {
+		return time.Time{}, false
+	}
+	for _, endpoint := range p.endpoints {
 		if endpoint.name == name {
-			active = true
+			return p.loadedAt.Add(computeGatewayPoolStaleTTL), true
 		}
 	}
-	return active, len(endpoints), true
+	return time.Time{}, true
 }
 
 func (p *computeGatewayPool) nextIndex(size int) int {

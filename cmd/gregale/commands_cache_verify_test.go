@@ -18,6 +18,7 @@ func TestCmdCacheVerify(t *testing.T) {
 	const pricing = "/api/pricing"
 	const plans = "/api/plans"
 	const receiptRuleUUID = "11111111-1111-1111-1111-111111111111"
+	const settlingDetail = "The public edge may still use the previous gateway roster. Try again after it has settled."
 	now := time.Now().UTC()
 	age, fullFreshness, lowFreshness, expiredFreshness := int64(10), int64(30), int64(8), int64(0)
 	fresh := api.CacheSavedCheckGatewayResult{
@@ -49,20 +50,20 @@ func TestCmdCacheVerify(t *testing.T) {
 	pricingRoute := api.CacheRefreshRouteRecheckResult{Path: pricing, Gateways: []api.CacheSavedCheckGatewayResult{fresh, stale}}
 	plansRoute := api.CacheRefreshRouteRecheckResult{Path: plans, Gateways: []api.CacheSavedCheckGatewayResult{fresh, fresh}}
 	tests := []struct {
-		name          string
-		ruleArg       string
-		receiptRule   string
-		routes        []api.CacheRefreshRouteRecheckResult
-		grouped       bool
-		unconfirmed   bool
-		wrongHost     bool
-		noGateways    bool
-		exit          int
-		status        string
-		firstStatuses []string
-		minFreshFor   string
-		minSeconds    int64
-		wait          string
+		name           string
+		ruleArg        string
+		receiptRule    string
+		routes         []api.CacheRefreshRouteRecheckResult
+		grouped        bool
+		unconfirmed    bool
+		wrongHost      bool
+		capacityDetail string
+		exit           int
+		status         string
+		firstStatuses  []string
+		minFreshFor    string
+		minSeconds     int64
+		wait           string
 	}{
 		{name: "single matching fresh and stale", routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, status: "verified", firstStatuses: []string{"verified", "verified"}},
 		{name: "production receipt UUID", ruleArg: receiptRuleUUID, receiptRule: receiptRuleUUID, routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, status: "verified"},
@@ -106,7 +107,8 @@ func TestCmdCacheVerify(t *testing.T) {
 		{name: "duplicate receipt route", grouped: true, routes: []api.CacheRefreshRouteRecheckResult{pricingRoute, pricingRoute}, exit: 11, status: "incomplete"},
 		{name: "other hostname", wrongHost: true, routes: []api.CacheRefreshRouteRecheckResult{pricingRoute}, exit: 11, status: "incomplete"},
 		{name: "receipt still pending", unconfirmed: true, exit: 11, status: "incomplete"},
-		{name: "no serving gateways", noGateways: true, exit: 11, status: "incomplete"},
+		{name: "no serving gateways", capacityDetail: "serving cache gateways", exit: 11, status: "incomplete"},
+		{name: "gateway roster settling", capacityDetail: settlingDetail, exit: 11, status: "incomplete"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -161,8 +163,8 @@ func TestCmdCacheVerify(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path != pricing {
 						t.Errorf("single recheck request = %+v, err %v", req, err)
 					}
-					if tt.noGateways {
-						api.WriteProblem(w, api.ErrCapacity("serving cache gateways"))
+					if tt.capacityDetail != "" {
+						api.WriteProblem(w, api.ErrCapacity(tt.capacityDetail))
 						return
 					}
 					host := receipt.Host
@@ -199,6 +201,7 @@ func TestCmdCacheVerify(t *testing.T) {
 				MinSeconds int64  `json:"min_fresh_for_seconds"`
 				Attempts   int32  `json:"attempts"`
 				TimedOut   bool   `json:"timed_out"`
+				Detail     string `json:"detail"`
 				Routes     []struct {
 					Path     string `json:"path"`
 					Status   string `json:"status"`
@@ -213,6 +216,9 @@ func TestCmdCacheVerify(t *testing.T) {
 				output.RuleID != ruleArg || output.ReceiptID != receipt.ID || output.Host != receipt.Host ||
 				output.Expected != receipt.ExpectedReleaseID || output.MinSeconds != tt.minSeconds {
 				t.Fatalf("exit %d, stdout %q, stderr %q, decode %v", code, stdout, stderr, err)
+			}
+			if tt.capacityDetail != "" && output.Detail != tt.capacityDetail {
+				t.Fatalf("capacity detail = %q, want %q", output.Detail, tt.capacityDetail)
 			}
 			if tt.firstStatuses != nil {
 				if len(output.Routes) == 0 || output.Routes[0].Path != tt.routes[0].Path || len(output.Routes[0].Gateways) != len(tt.firstStatuses) {
@@ -242,6 +248,12 @@ func TestCmdCacheVerify(t *testing.T) {
 			}
 			if reads.Load() != 1 || probes.Load() != wantProbes || output.Attempts != wantProbes || output.TimedOut {
 				t.Fatalf("receipt reads = %d, probes = %d, report = %s", reads.Load(), probes.Load(), stdout)
+			}
+			if tt.capacityDetail == settlingDetail {
+				code, stdout, stderr := runCacheRefreshCLI(t, args...)
+				if code != tt.exit || !strings.Contains(stdout, settlingDetail) {
+					t.Fatalf("text exit %d, stdout %q, stderr %q", code, stdout, stderr)
+				}
 			}
 		})
 	}

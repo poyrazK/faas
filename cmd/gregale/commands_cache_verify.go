@@ -167,10 +167,15 @@ func runCacheVerifyRechecks(ctx context.Context, client *api.Client, slug string
 		switch {
 		case err == nil:
 			retryable = report.applyObservation(observation, expectedPaths)
+		case apiErr != nil && apiErr.Problem.Code == api.CodeCapacity && apiErr.Problem.Detail != "":
+			report.Detail = apiErr.Problem.Detail
+			retryable = true
 		case errors.Is(err, context.DeadlineExceeded),
 			apiErr != nil && apiErr.Problem.Code == api.CodeCapacity,
 			wait && (apiErr == nil || apiErr.Problem.Status != http.StatusTooManyRequests) && api.TransientReadError(err):
-			report.Detail = "The gateway recheck was unavailable. Try again."
+			if report.Detail == "" {
+				report.Detail = "The gateway recheck was unavailable. Try again."
+			}
 			retryable = true
 		default:
 			return printErr("Could not recheck cached release", err)
