@@ -125,8 +125,9 @@ type SchemaUnknown struct {
 // are confirmed contract regressions; Unknowns are unsupported schema
 // changes or incomplete baselines whose compatibility cannot be established.
 type SchemaComparison struct {
-	Breaks   []SchemaBreak
-	Unknowns []SchemaUnknown
+	Breaks     []SchemaBreak
+	Unknowns   []SchemaUnknown
+	narrowings []AdditiveChange
 }
 
 // SchemaBreak is one row emitted by [Compare]. The wire form
@@ -255,6 +256,7 @@ type Response struct {
 // to walk into the schema body.
 type Schema struct {
 	projection schemaProjection
+	dialect    string
 	// Raw preserves JSON Schema facets outside the focused structural differ
 	// (format, enum, constraints, allOf, additionalProperties, and extensions).
 	Raw map[string]any `json:"-"`
@@ -287,6 +289,8 @@ type Schema struct {
 	allOf                []*Schema
 	prefixItems          []*Schema
 	additionalProperties *Schema
+	contains             *Schema
+	patternProperties    map[string]*Schema
 	// Ref is the unresolved $ref string ("#/components/schemas/Foo").
 	// Empty when inlined.
 	Ref string `json:"$ref,omitempty"`
@@ -362,6 +366,7 @@ const (
 type schemaParser struct {
 	projection schemaProjection
 	version    string
+	dialect    string
 }
 
 func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
@@ -381,6 +386,12 @@ func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
 		spec.version = v
 	}
 	parser := schemaParser{projection: projection, version: spec.version}
+	if projection == releaseSchemaProjection && strings.HasPrefix(spec.version, "3.1.") {
+		parser.dialect = defaultOpenAPIResponseDialect
+		if dialect := responseDialect(spec.Raw["jsonSchemaDialect"]); dialect != "" {
+			parser.dialect = dialect
+		}
+	}
 	// Top-level paths.
 	if rawPaths, ok := doc["paths"].(map[string]any); ok {
 		for pathKey, rawPI := range rawPaths {
@@ -518,6 +529,15 @@ func (parser schemaParser) parseSchema(raw any) (*Schema, error) {
 		return &Schema{}, nil
 	}
 	sch := &Schema{Raw: cloneOpenAPIMap(m), projection: parser.projection}
+	if parser.dialect != "" {
+		if declared := responseDialect(m["$schema"]); declared != "" {
+			if declared == parser.dialect {
+				delete(sch.Raw, "$schema")
+			}
+			parser.dialect = declared
+		}
+		sch.dialect = parser.dialect
+	}
 	// Resolve references during comparison. Preserve their raw siblings for
 	// readiness checks and the historical snapshot fingerprint.
 	if ref, ok := m["$ref"].(string); ok {
@@ -605,12 +625,30 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 		return nil
 	}
 
-	if raw := m["additionalProperties"]; supportedSchemaValue(raw) {
-		properties, err := parser.parseSchema(raw)
-		if err != nil {
-			return fmt.Errorf("additionalProperties: %w", err)
+	openAPI31 := strings.HasPrefix(parser.version, "3.1.")
+	for _, entry := range []struct {
+		keyword string
+		schema  **Schema
+	}{
+		{keyword: "additionalProperties", schema: &sch.additionalProperties},
+		{keyword: "contains", schema: &sch.contains},
+	} {
+		raw := m[entry.keyword]
+		if !supportedSchemaValue(raw) || entry.keyword == "contains" && !openAPI31 {
+			continue
 		}
-		sch.additionalProperties = properties
+		child, err := parser.parseSchema(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", entry.keyword, err)
+		}
+		*entry.schema = child
+	}
+	if openAPI31 {
+		patterns, err := parser.parsePatternProperties(m["patternProperties"])
+		if err != nil {
+			return err
+		}
+		sch.patternProperties = patterns
 	}
 	for _, group := range []struct {
 		keyword string
@@ -619,7 +657,7 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 		{keyword: "allOf", schemas: &sch.allOf},
 		{keyword: "prefixItems", schemas: &sch.prefixItems},
 	} {
-		if group.keyword == "prefixItems" && !strings.HasPrefix(parser.version, "3.1.") {
+		if group.keyword == "prefixItems" && !openAPI31 {
 			continue
 		}
 		children, err := parser.parseSchemaList(m[group.keyword])
@@ -629,6 +667,28 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 		*group.schemas = children
 	}
 	return nil
+}
+
+// Keep malformed patternProperties in the opaque fingerprint.
+func (parser schemaParser) parsePatternProperties(raw any) (map[string]*Schema, error) {
+	patterns, ok := raw.(map[string]any)
+	if !ok || len(patterns) == 0 {
+		return nil, nil
+	}
+	for _, value := range patterns {
+		if !supportedSchemaValue(value) {
+			return nil, nil
+		}
+	}
+	schemas := make(map[string]*Schema, len(patterns))
+	for _, pattern := range requestSortedKeys(patterns) {
+		child, err := parser.parseSchema(patterns[pattern])
+		if err != nil {
+			return nil, fmt.Errorf("patternProperties %q: %w", pattern, err)
+		}
+		schemas[pattern] = child
+	}
+	return schemas, nil
 }
 
 // Leave malformed schema lists opaque so the fingerprint still detects edits.

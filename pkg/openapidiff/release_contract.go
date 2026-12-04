@@ -63,7 +63,7 @@ func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.
 		})
 		nonAdditiveFields[[5]string{b.Path, b.Method, b.Status, b.MediaType, b.PathInSchema}] = true
 	}
-	for _, a := range CompareAdditive(left, right) {
+	for _, a := range append(CompareAdditive(left, right), responses.narrowings...) {
 		if a.PathInSchema != "" && nonAdditiveFields[[5]string{a.Path, a.Method, a.Status, a.MediaType, a.PathInSchema}] {
 			continue
 		}
@@ -374,13 +374,18 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 	if dialect, declared := resolved.Raw["$schema"]; declared && !supportedResponseDialect(dialect) {
 		return false
 	}
-	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) + len(resolved.prefixItems) +
+	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) + len(resolved.prefixItems) + len(resolved.patternProperties) +
 		len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
 	if *budget < 0 || depth >= 8 {
 		return false
 	}
 	for _, name := range requestSortedKeys(resolved.Properties) {
 		if !releaseResponseSchemaReady(spec, resolved.Properties[name], depth+1, budget) {
+			return false
+		}
+	}
+	for _, pattern := range requestSortedKeys(resolved.patternProperties) {
+		if !releaseResponseSchemaReady(spec, resolved.patternProperties[pattern], depth+1, budget) {
 			return false
 		}
 	}
@@ -392,16 +397,20 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 		}
 	}
 	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget) &&
-		releaseResponseSchemaReady(spec, resolved.additionalProperties, depth+1, budget)
+		releaseResponseSchemaReady(spec, resolved.additionalProperties, depth+1, budget) &&
+		releaseResponseSchemaReady(spec, resolved.contains, depth+1, budget)
+}
+
+const defaultOpenAPIResponseDialect = "https://spec.openapis.org/oas/3.1/dialect/base"
+
+func responseDialect(raw any) string {
+	dialect, _ := raw.(string)
+	return strings.TrimSuffix(dialect, "#")
 }
 
 func supportedResponseDialect(raw any) bool {
-	dialect, ok := raw.(string)
-	if !ok {
-		return false
-	}
-	switch strings.TrimSuffix(dialect, "#") {
-	case "https://spec.openapis.org/oas/3.1/dialect/base", "https://json-schema.org/draft/2020-12/schema":
+	switch responseDialect(raw) {
+	case defaultOpenAPIResponseDialect, "https://json-schema.org/draft/2020-12/schema":
 		return true
 	default:
 		return false

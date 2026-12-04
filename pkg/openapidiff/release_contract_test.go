@@ -627,7 +627,7 @@ func TestDeploymentContractNestedFindingsUseParentFirstPaths(t *testing.T) {
 	}
 }
 
-func TestDeploymentContractComparesDictionaryAndTupleSchemas(t *testing.T) {
+func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 	document := func(response, component string) *Spec {
 		return deploymentContractFixture(t, fmt.Sprintf(`{
 			"openapi":"3.1.0","components":{"schemas":{"Value":%s}},
@@ -641,13 +641,26 @@ func TestDeploymentContractComparesDictionaryAndTupleSchemas(t *testing.T) {
 	const number = `{"type":"integer"}`
 	const dictionary = `{"type":"object","additionalProperties":` + ref + `}`
 	const tuple = `{"type":"array","prefixItems":[` + ref + `]}`
+	const contains = `{"type":"array","contains":` + ref + `}`
+	const pattern = `{"type":"object","patternProperties":{"^x-":` + ref + `}}`
 	const nested = `{"anyOf":[` + dictionary + `]}`
+	const open = `{"type":"object"}`
+	const explicitOpen = `{"type":"object","additionalProperties":true}`
+	const evaluated = `{"type":"object","additionalProperties":true,"unevaluatedProperties":false}`
+	const unevaluated = `{"type":"object","unevaluatedProperties":false}`
 	for _, tc := range []struct {
 		name, before, after, fromComponent, toComponent string
 		location, kind                                  string
 	}{
 		{name: "dictionary values", before: dictionary, after: dictionary, fromComponent: text, toComponent: number, location: "additionalProperties", kind: "unsupported_schema_change"},
 		{name: "tuple entries", before: tuple, after: tuple, fromComponent: text, toComponent: number, location: "prefixItems", kind: "unsupported_schema_change"},
+		{name: "contains assertion", before: contains, after: contains, fromComponent: text, toComponent: number, location: "contains", kind: "unsupported_schema_change"},
+		{name: "pattern property values", before: pattern, after: pattern, fromComponent: text, toComponent: number, location: "patternProperties", kind: "unsupported_schema_change"},
+		{name: "pattern property inside a union", before: `{"anyOf":[` + pattern + `]}`, after: `{"anyOf":[` + pattern + `]}`, fromComponent: text, toComponent: number, kind: "unsupported_union_change"},
+		{name: "explicitly open object", before: open, after: explicitOpen, fromComponent: text, toComponent: text},
+		{name: "always-true schema for extra fields", before: open, after: `{"type":"object","additionalProperties":{}}`, fromComponent: text, toComponent: text},
+		{name: "extra properties are evaluated", before: evaluated, after: unevaluated, fromComponent: text, toComponent: text, location: "additionalProperties", kind: "unsupported_schema_change"},
+		{name: "extra properties evaluated through allOf", before: `{"allOf":[` + explicitOpen + `],"unevaluatedProperties":false}`, after: `{"allOf":[` + open + `],"unevaluatedProperties":false}`, fromComponent: text, toComponent: text, kind: "unsupported_schema_change"},
 		{name: "equivalent inline and referenced values", before: dictionary, after: `{"type":"object","additionalProperties":` + text + `}`, fromComponent: text, toComponent: text},
 		{name: "unchanged tuple entries", before: tuple, after: tuple, fromComponent: text, toComponent: text},
 		{name: "tuple order", before: `{"type":"array","prefixItems":[` + text + "," + number + `]}`, after: `{"type":"array","prefixItems":[` + number + "," + text + `]}`, fromComponent: text, toComponent: text, location: "prefixItems", kind: "unsupported_schema_change"},
@@ -701,6 +714,124 @@ func TestDeploymentContractNormalizesNullableByOpenAPIVersion(t *testing.T) {
 			}
 			if tc.breaks > 0 && (out.Breaking[0].Kind != "nullability_change" || out.Breaking[0].Before != false || out.Breaking[0].After != true) {
 				t.Fatalf("expected added nullability: %+v", out.Breaking[0])
+			}
+		})
+	}
+}
+
+func TestDeploymentContractReportsResponseTypeDirection(t *testing.T) {
+	document := func(schema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s}
+			}}}}}}
+		}`, schema))
+	}
+	const number = `{"type":"number"}`
+	const integer = `{"type":"integer"}`
+	const nullableInteger = `{"type":["integer","null"]}`
+	const nullableText = `{"type":["string","null"]}`
+	const text = `{"type":"string"}`
+	for _, tc := range []struct {
+		name, baseline, target, breakingKind string
+		additions, unknowns                  int
+	}{
+		{name: "output narrows from number to integer", baseline: number, target: integer, additions: 1},
+		{name: "output widens from integer to number", baseline: integer, target: number, breakingKind: "type_change"},
+		{name: "output no longer permits null", baseline: nullableText, target: text, additions: 1},
+		{name: "output starts permitting null", baseline: text, target: nullableText, breakingKind: "nullability_change"},
+		{name: "number type narrows but starts permitting null", baseline: number, target: nullableInteger, breakingKind: "nullability_change"},
+		{name: "number type narrows while constraints change", baseline: `{"type":"number","maximum":10}`, target: `{"type":"integer","maximum":20}`, unknowns: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(document(tc.baseline), document(tc.target), true, &out)
+			if out.AdditionCount != tc.additions || out.UnknownCount != tc.unknowns {
+				t.Fatalf("unexpected output classification: %+v", out)
+			}
+			if tc.breakingKind == "" {
+				if out.BreakingCount != 0 {
+					t.Fatalf("narrowing should produce no breaking findings: %+v", out)
+				}
+			} else if out.BreakingCount != 1 || out.Breaking[0].Kind != tc.breakingKind {
+				t.Fatalf("expected one %s breaking finding: %+v", tc.breakingKind, out)
+			}
+			if tc.additions == 1 && out.Additions[0].Kind != "response_schema_narrowed" {
+				t.Fatalf("expected a compatible narrowing: %+v", out.Additions)
+			}
+		})
+	}
+}
+
+func TestDeploymentContractSnapshotNarrowingKeepsPromotionBehavior(t *testing.T) {
+	snapshot := func(kind string) (*Spec, []byte) {
+		t.Helper()
+		spec, err := LoadBytes([]byte(fmt.Sprintf(`{
+			"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":{"type":%q}}
+			}}}}}}
+		}`, kind)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _, err := MarshalSnapshot(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		captured, err := UnmarshalSnapshot(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return captured, raw
+	}
+	base, baseRaw := snapshot("number")
+	target, targetRaw := snapshot("integer")
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(base, target, false, &out)
+	if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount != 0 || out.AdditionCount != 0 {
+		t.Fatalf("snapshot evidence should not overstate response compatibility: %+v", out)
+	}
+	gate, err := CompareSnapshots(baseRaw, targetRaw)
+	if err != nil || !gate.Blocking() || len(gate.Breaks) != 1 || gate.Breaks[0].Kind != SchemaKindTypeChange {
+		t.Fatalf("historical promotion checks should retain their type-change policy: %+v, %v", gate, err)
+	}
+}
+
+func TestDeploymentContractComparesEffectiveDialects(t *testing.T) {
+	document := func(docDialect, schema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0",%s"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s}
+			}}}}}}
+		}`, docDialect, schema))
+	}
+	const text = `{"type":"string"}`
+	const explicitDefault = `{"type":"string","$schema":"https://spec.openapis.org/oas/3.1/dialect/base#"}`
+	const explicit2020 = `{"type":"string","$schema":"https://json-schema.org/draft/2020-12/schema"}`
+	const defaultDocument = `"jsonSchemaDialect":"https://spec.openapis.org/oas/3.1/dialect/base",`
+	const draft2020Document = `"jsonSchemaDialect":"https://json-schema.org/draft/2020-12/schema",`
+	for _, tc := range []struct {
+		name, fromDialect, toDialect, fromSchema, toSchema, unknown string
+	}{
+		{name: "explicit OpenAPI default schema dialect", fromSchema: text, toSchema: explicitDefault},
+		{name: "explicit document default", fromSchema: text, toSchema: text, toDialect: defaultDocument},
+		{name: "explicit inherited JSON Schema dialect", fromDialect: draft2020Document, toDialect: draft2020Document, fromSchema: text, toSchema: explicit2020},
+		{name: "different effective dialect", fromSchema: text, toSchema: explicit2020, unknown: "unsupported_schema_change"},
+		{name: "different inherited dialect", fromSchema: text, toSchema: text, toDialect: draft2020Document, unknown: "unsupported_schema_change"},
+		{name: "unknown schema dialect", fromSchema: text, toSchema: `{"type":"string","$schema":"https://example.com/dialect"}`, unknown: "response_comparison_incomplete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(document(tc.fromDialect, tc.fromSchema), document(tc.toDialect, tc.toSchema), true, &out)
+			if out.BreakingCount != 0 || out.AdditionCount != 0 {
+				t.Fatalf("unexpected confirmed findings: %+v", out)
+			}
+			if tc.unknown == "" {
+				if out.Status != api.ReleaseDiffContractComplete || out.UnknownCount != 0 {
+					t.Fatalf("equivalent dialect declarations should compare cleanly: %+v", out)
+				}
+			} else if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 || out.Unknowns[0].Kind != tc.unknown {
+				t.Fatalf("expected %s when dialects differ: %+v", tc.unknown, out)
 			}
 		})
 	}

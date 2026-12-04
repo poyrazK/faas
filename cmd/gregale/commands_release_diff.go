@@ -398,18 +398,37 @@ func releaseDiffContractLines(contract *api.ReleaseDiffAPIContract) []string {
 	if contract.Status == api.ReleaseDiffContractPartial {
 		lines = append(lines, "  Comparison incomplete")
 	}
-	for _, change := range contract.Breaking {
-		line := "  Breaking " + strings.TrimSpace(change.Method+" "+change.Path) + " · " + strings.ReplaceAll(change.Kind, "_", " ")
-		if change.ResponseStatus != "" {
-			line += " · HTTP " + change.ResponseStatus
+	for _, group := range []struct {
+		label    string
+		findings []api.ReleaseDiffContractFinding
+	}{
+		{label: "Breaking", findings: contract.Breaking},
+		{label: "Compatible addition", findings: contract.Additions},
+		{label: "Unclassified", findings: contract.Unknowns},
+	} {
+		for _, change := range group.findings {
+			line := "  " + group.label
+			if operation := strings.TrimSpace(change.Method + " " + change.Path); operation != "" {
+				line += " " + operation
+			}
+			line += " · " + strings.ReplaceAll(change.Kind, "_", " ")
+			if change.ResponseStatus != "" {
+				line += " · HTTP " + change.ResponseStatus
+			}
+			if change.MediaType != "" {
+				line += " · " + change.MediaType
+			}
+			if change.Location != "" && change.Location != change.MediaType {
+				line += " · " + change.Location
+			}
+			if change.Side != "" {
+				line += " · " + change.Side
+			}
+			if change.Before != nil && change.After != nil {
+				line += fmt.Sprintf(" · %v → %v", change.Before, change.After)
+			}
+			lines = append(lines, line)
 		}
-		if change.Location != "" {
-			line += " · " + change.Location
-		}
-		if change.Before != nil && change.After != nil {
-			line += fmt.Sprintf(" · %v → %v", change.Before, change.After)
-		}
-		lines = append(lines, line)
 	}
 	return lines
 }

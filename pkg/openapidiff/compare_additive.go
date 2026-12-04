@@ -35,6 +35,8 @@ const (
 	// schema. Non-breaking: JSON Schema tolerates unknown
 	// properties by default.
 	AdditivePropertyAdded AdditiveChangeKind = "property_added"
+	// AdditiveResponseSchemaNarrowed describes a compatible output restriction.
+	AdditiveResponseSchemaNarrowed AdditiveChangeKind = "response_schema_narrowed"
 	// AdditiveOptionalMadeRequired — a property that was
 	// optional in the baseline is now optional in the proposed
 	// (no change). NOT a break. Listed here for completeness

@@ -203,9 +203,16 @@ func TestReleaseDiffPerformanceCommand(t *testing.T) {
 					}},
 				},
 				APIContract: &api.ReleaseDiffAPIContract{
-					Status: api.ReleaseDiffContractComplete, RequestStatus: api.ReleaseDiffContractComplete, BreakingCount: 1,
+					Status: api.ReleaseDiffContractPartial, RequestStatus: api.ReleaseDiffContractComplete,
+					BreakingCount: 1, AdditionCount: 1, UnknownCount: 1,
 					Breaking: []api.ReleaseDiffContractFinding{
 						{Kind: "parameter_required", Method: "POST", Path: "/orders", Location: "/parameters/query/currency/required", Before: false, After: true},
+					},
+					Additions: []api.ReleaseDiffContractFinding{
+						{Kind: "response_schema_narrowed", Method: "GET", Path: "/totals", ResponseStatus: "200", MediaType: "application/json", Location: "properties.count"},
+					},
+					Unknowns: []api.ReleaseDiffContractFinding{
+						{Kind: "unsupported_schema_change", Method: "GET", Path: "/orders", ResponseStatus: "200", MediaType: "application/json", Location: "additionalProperties"},
 					},
 				}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/shop/debug/compare":
@@ -280,6 +287,8 @@ func TestReleaseDiffPerformanceCommand(t *testing.T) {
 		"Slow (≥1000 ms) 0/2000 (0.00%) → 24/1200 (2.00%)", "Slow (≥1000 ms) — → 0/10 (0.00%)",
 		"Low 5xx samples (need 20 requests per release)", "Missing baseline samples", "Plan retention shortened this window",
 		"Breaking POST /orders · parameter required · /parameters/query/currency/required · false → true",
+		"Compatible addition GET /totals · response schema narrowed · HTTP 200 · application/json · properties.count",
+		"Unclassified GET /orders · unsupported schema change · HTTP 200 · application/json · additionalProperties",
 		"changed throttle · POST /checkout · action · 2 → 1 requests/sec"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("performance output lacks %q: %s", want, stdout)
