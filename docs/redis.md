@@ -165,7 +165,8 @@ create, or why it will not.
 
 An idle cache parks. Its memory is saved with it, so keys are still there when
 it wakes. The next connection wakes it, and the first command waits for the
-wake.
+wake. `gregale app park NAME` parks it now, with its data, instead of waiting
+for the idle timeout.
 
 ## What is kept
 
@@ -258,7 +259,9 @@ the memory metric reads only the new cache, so the alert clears at once.
   and name the `gregale redis` command to use: `resize` to change its size,
   `update` to move it to the current Valkey release, `restart` to restart it
   with its data, `delete` to delete it. Reads such as `gregale logs` and
-  `gregale app instances` work.
+  `gregale app instances` work, and so does `gregale app park`. A cache has
+  no public address, so it takes no custom domain; `gregale domain delete`
+  still removes one attached before that refusal.
 
 ## Delete a cache
 
