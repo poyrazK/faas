@@ -2355,6 +2355,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else {
 		log.Warn("FAAS_HOST_AGE_IDENTITY_PATH unset — MFA /confirm, /verify, /disable, /recover will return 503")
 	}
+	if err := checkAccountRecipients(); err != nil {
+		return err
+	}
 
 	if err := srv.configureProductEmail(deps.getenv); err != nil {
 		return fmt.Errorf("apid: configure product email: %w", err)

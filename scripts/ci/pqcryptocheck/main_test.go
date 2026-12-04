@@ -158,6 +158,104 @@ var o = opts{CurvePreferences: []string{"x25519"}, MaxVersion: "1.2"}
 var a = &tls.Config{}`,
 		},
 		{
+			name: "elided tls.Config in a slice literal",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+var classic = []tls.CurveID{tls.X25519}
+var a = []tls.Config{{CurvePreferences: classic}}
+var b = []*tls.Config{{CurvePreferences: classic}}`,
+			want: []string{"x.go:4: CurvePreferences", "x.go:5: CurvePreferences"},
+		},
+		{
+			name: "elided tls.Config in a map and a nested slice",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+var classic = []tls.CurveID{tls.X25519}
+var a = map[string]*tls.Config{"a": {CurvePreferences: classic}}
+var b = [][]tls.Config{{{CurvePreferences: classic}}}`,
+			want: []string{"x.go:4: CurvePreferences", "x.go:5: CurvePreferences"},
+		},
+		{
+			name: "elided literal of another type",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+type opts struct{ CurvePreferences []string }
+var classic = []string{"x25519"}
+var o = []opts{{CurvePreferences: classic}}
+var a = &tls.Config{}`,
+		},
+		{
+			name: "same name in another function",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func a() *tls.Config {
+	curves := []tls.CurveID{tls.X25519MLKEM768}
+	return &tls.Config{CurvePreferences: curves}
+}
+func b() []string {
+	curves := []string{"x"}
+	return curves
+}`,
+		},
+		{
+			name: "local shadows a package variable",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+var curves = []tls.CurveID{tls.X25519MLKEM768}
+func a() *tls.Config {
+	curves := []tls.CurveID{tls.X25519}
+	return &tls.Config{CurvePreferences: curves}
+}`,
+			want: []string{"x.go:6: CurvePreferences"},
+		},
+		{
+			name: "closure reads the outer function's variable",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func a() func() *tls.Config {
+	curves := []tls.CurveID{tls.X25519}
+	return func() *tls.Config { return &tls.Config{CurvePreferences: curves} }
+}`,
+			want: []string{"CurvePreferences"},
+		},
+		{
+			name: "parameter hides a package variable",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+var curves = []tls.CurveID{tls.X25519}
+func a(curves []tls.CurveID) *tls.Config { return &tls.Config{CurvePreferences: curves} }`,
+			want: []string{"x.go:4: CurvePreferences"},
+		},
+		{
+			name: "zero-value variable appended without the hybrid group",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func a() *tls.Config {
+	var curves []tls.CurveID
+	curves = append(curves, tls.X25519)
+	return &tls.Config{CurvePreferences: curves}
+}`,
+			want: []string{"CurvePreferences"},
+		},
+		{
+			name: "zero-value variable left nil",
+			rel:  "pkg/x/x.go",
+			src: `package x
+import "crypto/tls"
+func a() *tls.Config {
+	var curves []tls.CurveID
+	return &tls.Config{CurvePreferences: curves}
+}`,
+		},
+		{
 			name: "tests may pin TLS",
 			rel:  "pkg/x/x_test.go",
 			src: `package x

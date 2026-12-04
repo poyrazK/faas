@@ -107,8 +107,13 @@ can roll back. `pkg/secretbox` also refuses to seal to a hybrid recipient
 (`secretbox.ErrHybridSealing`): a hybrid envelope and its `age1pq1…` key id
 break the sealed-value and key-id CHECKs until the slice 2 migrations widen
 them (§3, §4), so a hybrid key staged too early fails loudly instead of at
-the database. Readers still open hybrid envelopes. Slice 2 removes the
-refusal. Slice 3 flips `gregalectl seal-domain init` to hybrid
+the database. `sealdomain.Recipients` refuses one the same way, so a seal
+domain writer staged with a hybrid recipient fails its boot rather than
+every write. Readers still open hybrid envelopes. The refusal covers values
+sealed through `pkg/secretbox`, the ones stored in CHECKed columns. Files
+encrypted with age directly (control-plane state backups, Postgres exports,
+crash captures, run files) are not refused; slice 1 generates no hybrid key
+for them. Slice 2 removes the refusal. Slice 3 flips `gregalectl seal-domain init` to hybrid
 (`--kind`, default `pq`), and with it the escrow `rotate` workflow
 (ADR-20261110210000 §2), which generates keys through it. It ships only once
 slice 1 has left the rollback window. `--kind classic` remains for a domain
@@ -149,7 +154,9 @@ domain D moves like this:
    alone (write mode `domain`): in `auto` or `dual` they also seal to the
    classical fleet recipient, and age refuses the mix. A writer whose domain
    and fleet recipients differ in kind fails its boot in every write mode
-   (`sealdomain.BootError`), rather than every write.
+   (`sealdomain.BootError`), rather than every write. apid checks the
+   account domain against each recipient its account writers seal beside:
+   the host secret recipient and the fleet identity's.
 2. **Switch writers.** Only after every reader of D reports
    `faas_seal_domain_ready{domain="D"}` for the hybrid probe does the role
    render the hybrid recipient into D's writers. From then on, every new

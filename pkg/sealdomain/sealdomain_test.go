@@ -443,9 +443,43 @@ func TestRecipientsRefuseMixedKinds(t *testing.T) {
 			t.Errorf("mode %q: err = %v, want ErrMixedKinds", mode, err)
 		}
 	}
-	got, err := sealdomain.Recipients(sealdomain.WriteDomain, hybrid.Recipient(), classic.Recipient())
-	if err != nil || len(got) != 1 || got[0] != hybrid.Recipient() {
-		t.Fatalf("domain mode with a hybrid domain = %v, %v", got, err)
+}
+
+// Until slice 2 widens the storage limits, a post-quantum recipient is
+// refused in every mode that would seal to it, and fails the boot.
+func TestRecipientsRefuseHybridBeforeSlice2(t *testing.T) {
+	classic, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		mode          sealdomain.WriteMode
+		domain, fleet *agekey.Recipient
+	}{
+		{sealdomain.WriteDomain, hybrid.Recipient(), classic.Recipient()},
+		{sealdomain.WriteDual, hybrid.Recipient(), other.Recipient()},
+		{sealdomain.WriteAuto, hybrid.Recipient(), other.Recipient()},
+		{sealdomain.WriteAuto, nil, hybrid.Recipient()},
+		{sealdomain.WriteFleet, classic.Recipient(), hybrid.Recipient()},
+	}
+	for _, tc := range cases {
+		_, err := sealdomain.Recipients(tc.mode, tc.domain, tc.fleet)
+		if !errors.Is(err, secretbox.ErrHybridSealing) || sealdomain.BootError(tc.mode, err) == nil {
+			t.Errorf("mode %q: err = %v, want ErrHybridSealing failing the boot", tc.mode, err)
+		}
+	}
+	// fleet mode seals to the fleet alone, so a staged hybrid domain is fine.
+	got, err := sealdomain.Recipients(sealdomain.WriteFleet, hybrid.Recipient(), classic.Recipient())
+	if err != nil || len(got) != 1 || got[0] != classic.Recipient() {
+		t.Fatalf("fleet mode with a hybrid domain = %v, %v", got, err)
 	}
 }
 
@@ -473,7 +507,8 @@ func TestBootError(t *testing.T) {
 		{"dual mixed kinds", sealdomain.WriteDual, hybrid.Recipient(), classic.Recipient(), true},
 		{"dual without domain", sealdomain.WriteDual, nil, classic.Recipient(), true},
 		{"domain without domain", sealdomain.WriteDomain, nil, classic.Recipient(), true},
-		{"domain hybrid", sealdomain.WriteDomain, hybrid.Recipient(), classic.Recipient(), false},
+		{"domain hybrid", sealdomain.WriteDomain, hybrid.Recipient(), classic.Recipient(), true},
+		{"domain classic", sealdomain.WriteDomain, classic.Recipient(), hybrid.Recipient(), false},
 	}
 	for _, tc := range cases {
 		_, rerr := sealdomain.Recipients(tc.mode, tc.domain, tc.fleet)

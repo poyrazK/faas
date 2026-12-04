@@ -145,12 +145,12 @@ func checkGo(rel string, src []byte) ([]string, error) {
 		})
 	}
 	if tlsName != "" && !strings.HasSuffix(rel, "_test.go") {
-		c := curveCheck{tls: tlsName, defs: localDefs(f), fileHasHybrid: mentions(f, tlsName, "X25519MLKEM768")}
+		c := newCurveCheck(f, tlsName)
 		ast.Inspect(f, func(n ast.Node) bool {
-			for _, s := range tlsSettings(n, tlsName) {
+			for _, s := range tlsSettings(n, tlsName, c.configs) {
 				switch s.field {
 				case "CurvePreferences":
-					if !c.ok(s.value, 0) {
+					if !c.ok(s.value, 0, true) {
 						out = append(out, fmt.Sprintf("%s: CurvePreferences without tls.X25519MLKEM768 turns off hybrid key agreement", at(s.at)))
 					}
 				case "MaxVersion":
@@ -175,13 +175,14 @@ type tlsSetting struct {
 }
 
 // tlsSettings returns the CurvePreferences and MaxVersion settings n makes:
-// the elements of a tls.Config literal, those of another literal whose value
-// names crypto/tls (a struct of another type that happens to have the field
-// name does not count), or an assignment to the field.
-func tlsSettings(n ast.Node, tlsName string) []tlsSetting {
+// the elements of a tls.Config literal (configs holds those whose type is
+// elided), those of another literal whose value names crypto/tls (a struct
+// of another type that happens to have the field name does not count), or
+// an assignment to the field.
+func tlsSettings(n ast.Node, tlsName string, configs map[*ast.CompositeLit]bool) []tlsSetting {
 	switch v := n.(type) {
 	case *ast.CompositeLit:
-		config := isSel(v.Type, tlsName, "Config")
+		config := isSel(v.Type, tlsName, "Config") || configs[v]
 		var out []tlsSetting
 		for _, el := range v.Elts {
 			kv, ok := el.(*ast.KeyValueExpr)
@@ -205,29 +206,206 @@ func tlsSettings(n ast.Node, tlsName string) []tlsSetting {
 
 var tlsFields = map[string]bool{"CurvePreferences": true, "MaxVersion": true}
 
+// elidedConfigs returns the tls.Config literals whose type is elided
+// inside a slice, array or map literal: []tls.Config{{...}},
+// map[string]*tls.Config{"a": {...}}, nested ones included.
+func elidedConfigs(f *ast.File, tlsName string) map[*ast.CompositeLit]bool {
+	out := map[*ast.CompositeLit]bool{}
+	var mark func(lit *ast.CompositeLit, typ ast.Expr)
+	mark = func(lit *ast.CompositeLit, typ ast.Expr) {
+		var elt ast.Expr
+		switch t := unwrapType(typ).(type) {
+		case *ast.ArrayType:
+			elt = t.Elt
+		case *ast.MapType:
+			elt = t.Value
+		default:
+			return
+		}
+		for _, el := range lit.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				el = kv.Value
+			}
+			child, ok := el.(*ast.CompositeLit)
+			if !ok || child.Type != nil {
+				continue
+			}
+			if isSel(unwrapType(elt), tlsName, "Config") {
+				out[child] = true
+			} else {
+				mark(child, elt)
+			}
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.CompositeLit); ok && lit.Type != nil {
+			mark(lit, lit.Type)
+		}
+		return true
+	})
+	return out
+}
+
+// unwrapType strips pointers and parentheses from a type expression.
+func unwrapType(e ast.Expr) ast.Expr {
+	for {
+		switch v := e.(type) {
+		case *ast.StarExpr:
+			e = v.X
+		case *ast.ParenExpr:
+			e = v.X
+		default:
+			return e
+		}
+	}
+}
+
 // curveCheck decides whether a CurvePreferences value keeps
 // X25519MLKEM768.
 type curveCheck struct {
 	tls string
-	// defs are the values the file gives each variable or constant name.
-	defs map[string][]ast.Expr
+	// defs are the values each function (nil for the file) gives a name:
+	// a lint heuristic, scoped by function rather than by block.
+	defs map[defKey][]ast.Expr
+	// parents maps each node to the node that contains it.
+	parents map[ast.Node]ast.Node
+	// configs are the elided-type tls.Config literals.
+	configs map[*ast.CompositeLit]bool
 	// fileHasHybrid is whether the file names tls.X25519MLKEM768 at all.
 	fileHasHybrid bool
 }
 
+type defKey struct {
+	fn   ast.Node
+	name string
+}
+
+// zeroValue stands for a variable declared without a value: nil, for a
+// CurvePreferences slice.
+var zeroValue = ast.NewIdent("nil")
+
+func newCurveCheck(f *ast.File, tlsName string) curveCheck {
+	c := curveCheck{
+		tls:           tlsName,
+		defs:          map[defKey][]ast.Expr{},
+		parents:       map[ast.Node]ast.Node{},
+		configs:       elidedConfigs(f, tlsName),
+		fileHasHybrid: mentions(f, tlsName, "X25519MLKEM768"),
+	}
+	var stack []ast.Node
+	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if len(stack) > 0 {
+			c.parents[n] = stack[len(stack)-1]
+		}
+		stack = append(stack, n)
+		return true
+	})
+	add := func(at ast.Node, name *ast.Ident, value ast.Expr) {
+		if name.Name == "_" {
+			return
+		}
+		k := defKey{fn: c.enclosingFuncs(at)[0], name: name.Name}
+		c.defs[k] = append(c.defs[k], value)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.ValueSpec:
+			for i, id := range v.Names {
+				switch {
+				case len(v.Values) == 0:
+					add(v, id, zeroValue)
+				case len(v.Values) == len(v.Names):
+					add(v, id, v.Values[i])
+				default:
+					add(v, id, nil)
+				}
+			}
+		case *ast.AssignStmt:
+			for i, l := range v.Lhs {
+				id, ok := l.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if len(v.Lhs) == len(v.Rhs) {
+					add(v, id, v.Rhs[i])
+				} else {
+					add(v, id, nil)
+				}
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{v.Key, v.Value} {
+				if id, ok := e.(*ast.Ident); ok {
+					add(v, id, nil)
+				}
+			}
+		case *ast.FuncType:
+			// A function's parameters and named results hide outer names
+			// with values the checker cannot see. A func type elsewhere (a
+			// field, an interface method) declares nothing.
+			switch c.parents[v].(type) {
+			case *ast.FuncDecl, *ast.FuncLit:
+			default:
+				return true
+			}
+			for _, fl := range []*ast.FieldList{v.Params, v.Results} {
+				if fl == nil {
+					continue
+				}
+				for _, field := range fl.List {
+					for _, id := range field.Names {
+						add(id, id, nil)
+					}
+				}
+			}
+		}
+		return true
+	})
+	return c
+}
+
+// enclosingFuncs returns the functions around n, innermost first, ending
+// with nil for the file scope. A function's own parameters count as inside
+// it.
+func (c curveCheck) enclosingFuncs(n ast.Node) []ast.Node {
+	var out []ast.Node
+	for p := c.parents[n]; p != nil; p = c.parents[p] {
+		switch p.(type) {
+		case *ast.FuncDecl, *ast.FuncLit:
+			out = append(out, p)
+		}
+	}
+	return append(out, nil)
+}
+
+// lookup returns the values the innermost function around id (or the
+// file) gives its name, and whether there are any.
+func (c curveCheck) lookup(id *ast.Ident) ([]ast.Expr, bool) {
+	for _, fn := range c.enclosingFuncs(id) {
+		if defs, ok := c.defs[defKey{fn: fn, name: id.Name}]; ok {
+			return defs, true
+		}
+	}
+	return nil, false
+}
+
 // ok reports whether e keeps X25519MLKEM768. nil keeps Go's default list,
-// which leads with it. A variable or constant set in the same file is
-// followed to its values, all of which must keep it; append keeps it when
-// any argument but the nil base does. A value the checker cannot see into
-// (a call, another package's variable, a struct field) passes only if the
-// file names tls.X25519MLKEM768 somewhere.
-func (c curveCheck) ok(e ast.Expr, depth int) bool {
+// which leads with it, when nilOK: a CurvePreferences value, but not an
+// append argument, where nil adds nothing. A variable set in the same
+// function or file is followed to its values, all of which must keep it;
+// append keeps it when any argument does. A value the checker cannot see
+// into (a call, a parameter, another package's variable, a struct field)
+// passes only if the file names tls.X25519MLKEM768 somewhere.
+func (c curveCheck) ok(e ast.Expr, depth int, nilOK bool) bool {
 	if depth > 4 {
 		return c.fileHasHybrid
 	}
 	switch v := e.(type) {
 	case *ast.ParenExpr:
-		return c.ok(v.X, depth+1)
+		return c.ok(v.X, depth+1, nilOK)
 	case *ast.CompositeLit:
 		return mentions(v, c.tls, "X25519MLKEM768")
 	case *ast.SelectorExpr:
@@ -235,21 +413,26 @@ func (c curveCheck) ok(e ast.Expr, depth int) bool {
 			return v.Sel.Name == "X25519MLKEM768"
 		}
 	case *ast.Ident:
-		if v.Name == "nil" {
-			return true
+		if v == zeroValue {
+			return nilOK
 		}
-		if defs, ok := c.defs[v.Name]; ok {
-			for _, d := range defs {
-				if !c.ok(d, depth+1) {
-					return false
-				}
+		defs, found := c.lookup(v)
+		if !found {
+			if v.Name == "nil" {
+				return nilOK
 			}
-			return true
+			break
 		}
+		for _, d := range defs {
+			if !c.ok(d, depth+1, nilOK) {
+				return false
+			}
+		}
+		return true
 	case *ast.CallExpr:
 		if fn, ok := v.Fun.(*ast.Ident); ok && fn.Name == "append" {
 			for _, a := range v.Args {
-				if !isPkg(a, "nil") && c.ok(a, depth+1) {
+				if c.ok(a, depth+1, false) {
 					return true
 				}
 			}
@@ -257,36 +440,6 @@ func (c curveCheck) ok(e ast.Expr, depth int) bool {
 		}
 	}
 	return c.fileHasHybrid
-}
-
-// localDefs maps each name a file declares or assigns with a value to those
-// values. Scopes are ignored: a lint heuristic, not a type checker.
-func localDefs(f *ast.File) map[string][]ast.Expr {
-	defs := map[string][]ast.Expr{}
-	add := func(names []ast.Expr, values []ast.Expr) {
-		if len(names) != len(values) {
-			return
-		}
-		for i, n := range names {
-			if id, ok := n.(*ast.Ident); ok && id.Name != "_" {
-				defs[id.Name] = append(defs[id.Name], values[i])
-			}
-		}
-	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.ValueSpec:
-			names := make([]ast.Expr, len(v.Names))
-			for i, id := range v.Names {
-				names[i] = id
-			}
-			add(names, v.Values)
-		case *ast.AssignStmt:
-			add(v.Lhs, v.Rhs)
-		}
-		return true
-	})
-	return defs
 }
 
 func isSel(e ast.Expr, pkg, name string) bool {

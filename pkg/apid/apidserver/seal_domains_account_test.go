@@ -166,6 +166,51 @@ func TestLoadSealDomainsAccount(t *testing.T) {
 	}
 }
 
+// TestCheckAccountRecipients pins that apid's boot, not each account write,
+// fails when account values could not be sealed: a mode that cannot pick
+// recipients beside the host secret recipient, and a kind error beside
+// either the host secret or the fleet identity's recipient
+// (ADR-20261203090749 §2).
+func TestCheckAccountRecipients(t *testing.T) {
+	classic, domain := mustSealIdentity(t), mustSealIdentity(t)
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		fleet   *agekey.Identity
+		staged  *agekey.Identity
+		mode    sealdomain.WriteMode
+		mfa     *agekey.Recipient
+		noMFA   bool
+		wantErr bool
+	}{
+		{name: "nothing loaded", mode: sealdomain.WriteAuto},
+		{name: "fleet only", fleet: classic, mode: sealdomain.WriteAuto},
+		{name: "fleet mode without the fleet", mode: sealdomain.WriteFleet},
+		{name: "dual with both", fleet: classic, staged: domain, mode: sealdomain.WriteDual},
+		{name: "dual without the domain", fleet: classic, mode: sealdomain.WriteDual, wantErr: true},
+		{name: "auto with a domain of another kind", fleet: classic, staged: hybrid, mode: sealdomain.WriteAuto, wantErr: true},
+		{name: "domain mode with a hybrid domain before slice 2", fleet: classic, staged: hybrid, mode: sealdomain.WriteDomain, wantErr: true},
+		{name: "fleet identity recipient of another kind", fleet: classic, staged: domain, mode: sealdomain.WriteDual, mfa: hybrid.Recipient(), wantErr: true},
+		{name: "no fleet identity", fleet: classic, staged: domain, mode: sealdomain.WriteDual, noMFA: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withAccountDomain(t, tc.fleet, tc.staged != nil, tc.staged, tc.mode)
+			if tc.mfa != nil {
+				*apidserver.MfaRecipient = func() *agekey.Recipient { return tc.mfa }
+			}
+			if tc.noMFA {
+				*apidserver.MfaRecipient = nil
+			}
+			if err := apidserver.CheckAccountRecipients(); (err != nil) != tc.wantErr {
+				t.Fatalf("CheckAccountRecipients = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // withAccountDomain stages the account rollout: fleet is apid's fleet
 // identity (what it opens with and seals to before the domain), domain the
 // account identity once staged.

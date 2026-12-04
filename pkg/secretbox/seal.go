@@ -238,10 +238,12 @@ func SealBytesTo(recipients []*agekey.Recipient, namespace string, plaintext []b
 	return out.Bytes(), nil
 }
 
-// ErrHybridSealing is returned for a post-quantum recipient. Slice 1 of
-// ADR-20261203090749 opens hybrid envelopes but writes none: a hybrid
-// envelope and its age1pq1… key id do not fit the sealed-value and key-id
-// CHECKs until the slice 2 migrations widen them. Slice 2 removes this.
+// ErrHybridSealing is returned for a post-quantum recipient. In slice 1 of
+// ADR-20261203090749, secretbox opens hybrid envelopes but seals none: a
+// hybrid envelope and its age1pq1… key id do not fit the sealed-value and
+// key-id CHECKs until the slice 2 migrations widen them. It covers secretbox
+// only, not files other packages encrypt with age directly. Slice 2 removes
+// this.
 var ErrHybridSealing = errors.New("secretbox: sealing to a post-quantum recipient needs the ADR-20261203090749 slice 2 storage limits")
 
 // dedupeRecipients returns recipients as age stanzas, each written once.

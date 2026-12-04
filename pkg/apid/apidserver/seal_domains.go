@@ -218,11 +218,6 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 	if err := loadAccountDomain(getenv, log); err != nil {
 		return err
 	}
-	// Most account writers seal to the domain and the host secret recipient:
-	// two kinds would fail every one of their writes.
-	if _, err := accountRecipients(hostSecretRecipient()); errors.Is(err, agekey.ErrMixedKinds) {
-		return fmt.Errorf("apid: account seal domain: %w", err)
-	}
 	return loadRuntimeSealDomain(getenv, log)
 }
 
@@ -378,6 +373,38 @@ func loadAccountDomain(getenv func(string) string, log *slog.Logger) error {
 	accountDomainIdentities, accountWriteMode = ids, mode
 	log.Info("account seal domain", "write_mode", string(mode), "domain_identity", len(ids) > 0)
 	return nil
+}
+
+// checkAccountRecipients fails the boot when account values could not be
+// sealed, rather than every account write. Most account writers seal beside
+// the host secret recipient: it gets BootError's full check, as the other
+// domains' writers do. MFA, product email and statement invoices seal beside
+// the fleet identity's recipient, which is nil without that identity (those
+// features answer 503 then): it fails the boot only on a kind error. Run it
+// after loadSealDomains and the fleet identity load.
+func checkAccountRecipients() error {
+	_, err := accountRecipients(hostSecretRecipient())
+	if bootErr := sealdomain.BootError(accountWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: account seal domain: %w", bootErr)
+	}
+	if mfaRecipient != nil {
+		if _, err := accountRecipients(mfaRecipient()); sealdomain.IsKindError(err) {
+			return fmt.Errorf("apid: account seal domain, fleet identity recipient: %w", err)
+		}
+	}
+	return nil
+}
+
+// accountServiceRecipients is accountRecipients(hostSecretRecipient()) for a
+// service that treats no recipients as unconfigured and reports that itself.
+// checkAccountRecipients has failed the boot on every other error, so the
+// only one dropped here is that no recipient is staged.
+func accountServiceRecipients() []*agekey.Recipient {
+	recipients, err := accountRecipients(hostSecretRecipient())
+	if err != nil {
+		return nil
+	}
+	return recipients
 }
 
 // accountDomainRecipient is the current account identity's recipient, nil
