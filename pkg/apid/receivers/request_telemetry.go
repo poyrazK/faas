@@ -658,6 +658,12 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 			admittedMinute = state.NewPgtypeTime(minute)
 		}
 	}
+	// The exact latency sum route request time reads; NULL when the
+	// gateway sent none or one its bucket cannot hold.
+	var latencySum pgtype.Int8
+	if sumMS, _, ok := exactRowLatency(req, count); ok {
+		latencySum = pgtype.Int8{Int64: sumMS, Valid: true}
+	}
 	return out, &state.RequestTelemetryInsert{EventID: eventID, Params: sqlc.InsertRequestTelemetryParams{
 		AccountID:                   state.NewPgtypeUUID(accountID),
 		AppID:                       state.NewPgtypeUUID(appID),
@@ -678,6 +684,7 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		ExecutionPath:               executionPath,
 		ExecutionWakeID:             executionWakeID,
 		WakeWaitMs:                  wakeWaitMS,
+		LatencySumMs:                latencySum,
 		InstanceID:                  pgtype.Text{String: req.GetInstanceId(), Valid: req.GetInstanceId() != ""},
 		TraceInferred:               req.GetTraceInferred() && req.GetTraceId() != "", // ADR-1138: only meaningful on a trace id
 		PlatformRefusal:             req.GetPlatformRefusal() && req.GetHttpStatus() >= 500,

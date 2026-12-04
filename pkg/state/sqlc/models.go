@@ -16502,6 +16502,7 @@ type RequestTelemetry struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
 }
 
@@ -16548,6 +16549,7 @@ type RequestTelemetry202612 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
 }
 
@@ -16594,6 +16596,7 @@ type RequestTelemetry202701 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
 }
 
@@ -16640,6 +16643,7 @@ type RequestTelemetry202702 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
 }
 
@@ -16713,6 +16717,7 @@ type RequestTelemetryDefault struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
 }
 

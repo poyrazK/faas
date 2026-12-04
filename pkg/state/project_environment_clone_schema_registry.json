@@ -19888,6 +19888,7 @@
       "image_digest",
       "instance_id",
       "latency_ms",
+      "latency_sum_ms",
       "long_lived",
       "method",
       "node_id",

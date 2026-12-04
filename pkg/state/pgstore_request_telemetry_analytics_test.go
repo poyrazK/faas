@@ -307,6 +307,47 @@ func TestPgRequestTelemetryAnalytics_SummaryInterpolatesInsideBuckets(t *testing
 	}
 }
 
+// The per-route cold, guest execution and guest CPU percentiles interpolate
+// inside their buckets like the latency ones, and route request time reads a
+// row's exact latency sum, else its latency bucket's midpoint.
+func TestPgRequestTelemetryAnalytics_ByDimensionInterpolatesGuestAndColdMetrics(t *testing.T) {
+	f := newTelemetryFixture(t)
+	base := time.Date(2026, 9, 26, 10, 0, 0, 0, time.UTC)
+	for _, p := range []sqlc.InsertRequestTelemetryParams{
+		// Cold, in the (1000, 1050] latency and guest buckets and the
+		// (1975, 2000] CPU bucket, with no exact sum: request time is the
+		// latency bucket's midpoint, 1025 ms a request.
+		{Status: 200, LatencyMs: 1050, Count: 2, ColdBoot: true, GuestRuntime: "node22", GuestDurationMs: 1050,
+			GuestCpuTimeMs: 2000, GuestResourceUsageAvailable: true},
+		// Warm, with the exact sum its gateway sent: 12 ms for 3 requests.
+		{Status: 200, LatencyMs: 10, Count: 3, GuestRuntime: "__unknown__", LatencySumMs: pgtype.Int8{Int64: 12, Valid: true}},
+	} {
+		p.AccountID, p.AppID, p.DeploymentID = f.account, f.app, f.dep
+		p.Route, p.Method, p.GuestOutcome = "/x", "GET", "missing"
+		p.Country, p.UaFamily, p.ReferrerHost = "__unknown__", "__unknown__", "__unknown__"
+		p.ReceivedAt = ts(base)
+		if err := f.s.InsertRequestTelemetry(f.ctx, p); err != nil {
+			t.Fatalf("InsertRequestTelemetry(%+v): %v", p, err)
+		}
+	}
+	rows, err := f.s.RequestTelemetryAnalyticsByDimension(f.ctx, sqlc.RequestTelemetryAnalyticsByDimensionParams{
+		AppID: f.app, AccountID: f.account, ReceivedAt: ts(base), ReceivedAt_2: ts(base.Add(time.Hour)), GroupBy: "route", Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %+v, want one route", rows)
+	}
+	r := rows[0]
+	// Two requests in a 50 ms bucket: ranks 1 and 1.9 of 2 give 1025 and
+	// 1048; rank 1.9 in the 25 ms CPU bucket gives 1975 + ceil(23.75).
+	if r.RequestTimeMs != 2*1025+12 || r.ColdRequestP95Ms.Int32 != 1048 ||
+		r.GuestExecutionP50Ms.Int32 != 1025 || r.GuestExecutionP95Ms.Int32 != 1048 || r.GuestCpuP95Ms.Int32 != 1999 {
+		t.Fatalf("route = %+v, want request time 2062, cold p95 1048, guest p50/p95 1025/1048, cpu p95 1999", r)
+	}
+}
+
 func stringValue(v interface{}) string {
 	switch x := v.(type) {
 	case string:
