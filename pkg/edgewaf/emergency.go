@@ -93,8 +93,16 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 	return e, nil
 }
 
-// newEmergencyWAF compiles rules into a Coraza WAF that only detects.
+// newEmergencyWAF compiles rules into a Coraza WAF that only detects, with
+// the inspector's engine options: @rx runs as @grx, whose pre-filter skips
+// the regex for a value without the literals any match needs (a 50-rule set
+// spends most of a check in regexes that cannot match), with verdicts equal
+// to stock @rx (TestEmergencyGrxEquivalence).
 func newEmergencyWAF(rules []string) (coraza.WAF, error) {
+	return newEmergencyWAFWith(rules, engine)
+}
+
+func newEmergencyWAFWith(rules []string, opts engineOptions) (coraza.WAF, error) {
 	directives := fmt.Sprintf(`Include @coraza.conf-recommended
 SecRuleEngine DetectionOnly
 SecAuditEngine Off
@@ -102,7 +110,7 @@ SecResponseBodyAccess Off
 SecRequestBodyLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
-%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, strings.Join(rules, "\n"))
+%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, opts.rules(strings.Join(rules, "\n")))
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
 	if err != nil {
 		return nil, fmt.Errorf("compile WAF emergency rules: %w", err)
