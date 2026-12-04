@@ -60,7 +60,13 @@ naming the signature header that did not verify.
 
 GitHub and Shopify sign no timestamp, so a captured delivery could be sent
 again. Its event id is already recorded, so Gregale answers it as a duplicate
-and does not deliver it twice.
+and does not deliver it twice. They also sign only the body, not the delivery
+id, so someone who has a signed delivery (for example from GitHub's delivery
+log) can resend it under a new `X-GitHub-Delivery` or `X-Shopify-Webhook-Id`
+and it is delivered again. Gregale does not deduplicate on the body, because
+genuinely separate events can be byte-identical (Shopify's `shop/redact` is the
+same on every uninstall). If a handler must not run twice for the same change,
+make it idempotent on a field of the payload, such as the order id.
 
 The event type is what a stored workflow binding's event type matches, so a
 binding for `pull_request.*` starts a run for every pull request action.

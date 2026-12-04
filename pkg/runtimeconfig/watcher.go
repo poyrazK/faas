@@ -92,6 +92,10 @@ const (
 	// pkg/builderslots.
 	KeyBuilderElasticSlots = "builder_elastic_slots"
 	KeyBuilderSlots        = "builder_slots"
+	// KeySandboxNodeMinFreeDiskGB is the free disk, in GB, below which vmmd
+	// refuses a new ephemeral sandbox session for capacity; 0 turns it off.
+	// The default and bounds are api.SandboxNodeMinFreeDiskGB*.
+	KeySandboxNodeMinFreeDiskGB = "sandbox_node_min_free_disk_gb"
 	// KeyObjectInventoryQuiet is object_inventory_quiet: off, shadow or on
 	// (ADR-20261110151628 §2). apid validates and applies it; Postgres reads
 	// the applied value (object_inventory_quiet_mode()), so every daemon that

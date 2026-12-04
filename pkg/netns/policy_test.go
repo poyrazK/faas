@@ -1261,3 +1261,41 @@ func TestHostPolicyPublicEntryNoHTTPClosesPort80(t *testing.T) {
 		t.Fatalf("port 80 still open on the entry address:\n%s", out)
 	}
 }
+
+// TestHostPolicyRenderAcceptsHostNeighborDiscovery: the input chain's policy
+// is drop and neighbor advertisements are not conntrack-tracked, so the host's
+// own IPv6 needs an explicit neighbor discovery accept, or IPv6 egress dies
+// once the gateway's neighbor entry is flushed (2026-12-03 on the OVH control
+// plane). The accept is limited to the public interface: tenant bridges and
+// private network bridges must never reach the host's neighbor cache, and
+// router advertisements stay dropped.
+func TestHostPolicyRenderAcceptsHostNeighborDiscovery(t *testing.T) {
+	policy := DefaultHostPolicy
+	policy.PublicIface = "enp1s0f0"
+	policy.PrivateNetworkBridges = []string{"gpn-abc123"}
+	out := policy.Render()
+	input := out[strings.Index(out, "chain input {"):]
+	input = input[:strings.Index(input, "\n  }")]
+	for _, rule := range []string{
+		`iifname "enp1s0f0" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept`,
+		`iifname "enp1s0f0" icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept`,
+	} {
+		if !strings.Contains(input, rule) {
+			t.Fatalf("input chain lacks %q:\n%s", rule, input)
+		}
+	}
+	for _, line := range strings.Split(input, "\n") {
+		if !strings.Contains(line, "icmpv6") && !strings.Contains(line, "ipv6-icmp") {
+			continue
+		}
+		if strings.Contains(line, "nd-router-advert") {
+			t.Errorf("host accepts router advertisements: %s", line)
+		}
+		if strings.Contains(line, "accept") && !strings.Contains(line, `iifname "enp1s0f0"`) && !strings.Contains(line, `iifname "br-tenants"`) {
+			t.Errorf("ICMPv6 accept not bound to the public interface: %s", line)
+		}
+		if strings.Contains(line, "gpn-abc123") {
+			t.Errorf("private network bridge reaches a host ICMPv6 accept: %s", line)
+		}
+	}
+}

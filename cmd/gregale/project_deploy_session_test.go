@@ -10,7 +10,52 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 )
+
+func TestProjectDeploySessionRetainsConfigurationOnlyWithoutRawHint(t *testing.T) {
+	t.Chdir(t.TempDir())
+	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("local session recovery made unexpected request: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	})
+	c, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := api.ApplyResponse{
+		ProjectID: "project", Apps: []api.ApplyResponseApp{{Slug: "web", ID: "web-id"}}, Unchanged: []string{"web"},
+		PlanResponse: api.PlanResponse{FeatureHints: []api.FeatureHint{{
+			ID: featurehints.IDProjectConfigurationOnly, Workloads: []string{"web"}, Applied: "fixture-raw-hint-must-not-be-written",
+		}}},
+	}
+	saved, lock, err := newSavedProjectDeploy(c, "demo", "", api.ApplyResponse{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := saved.rememberProjectApply(apply); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(saved.path)
+	if err != nil || bytes.Contains(data, []byte("fixture-raw-hint")) {
+		t.Fatalf("raw hint reached session journal, err=%v", err)
+	}
+	var record deploySessionRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	loaded := &savedDeploySession{record: record}
+	receipt := loaded.projectApplyReceipt()
+	if len(receipt.Unchanged) != 1 || receipt.Unchanged[0] != "web" ||
+		len(receipt.FeatureHints) != 1 || receipt.FeatureHints[0].Applied != "web: configuration reconciled without a new deployment." {
+		t.Fatalf("lost config-only result: %+v", receipt)
+	}
+	var out bytes.Buffer
+	if code := renderProjectApplyResult(&out, api.PlanResponse{}, receipt); code != 0 || strings.Contains(out.String(), "web: unchanged") {
+		t.Fatalf("resume should show configuration without a missing build, exit=%d: %s", code, out.String())
+	}
+}
 
 func TestProjectDeploySessionResumeReadsOnlyAndRetainsPartialFailure(t *testing.T) {
 	t.Chdir(t.TempDir())
