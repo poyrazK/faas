@@ -188,8 +188,9 @@ window, choose notification channels or a webhook, and add the rule.
 
 Gregale evaluates the sampled gateway counters for the selected rule. Only
 wakes triggered by background cache refreshes count. The alert links to the
-rule's refresh settings. Missing telemetry pauses evaluation until observations
-resume. Notification channels send a recovery notice
+rule's refresh settings. Gregale pauses evaluation when telemetry is missing or
+the scrapes cannot establish which wakes occurred within the window.
+Notification channels send a recovery notice
 when the count falls below the threshold.
 
 ### Compare wakes after changing refresh settings

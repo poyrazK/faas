@@ -740,7 +740,7 @@ tests:
 	testCacheActivityPromQL(t, fixture)
 }
 
-func TestCacheActivityUsesTheHealthyScrapeJustBeforeTheWindow(t *testing.T) {
+func TestCacheActivityChecksForCounterChangesAcrossTheCutoff(t *testing.T) {
 	from := time.Unix(905, 0)
 	fixture := fmt.Sprintf(`evaluation_interval: 15s
 tests:
@@ -751,7 +751,7 @@ tests:
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
     values: '1x300'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="same"}'
-    values: '17x60 21x239'
+    values: '17x61 21x238'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="same"}'
     values: '0x300'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="departing",outcome="automatic_refresh_wake",cache_activity_generation="same"}'
@@ -766,19 +766,59 @@ tests:
       value: 4
   - expr: '%s'
     eval_time: 75m5s
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 75m5s
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 75m
     exp_samples:
     - labels: '{}'
       value: 4
-  - expr: '%s'
-    eval_time: 75m5s
-    exp_samples:
-    - labels: '{outcome="automatic_refresh_wake",rule="departing"}'
-      value: 4
-    - labels: '{outcome="automatic_refresh_wake",rule="rule"}'
-      value: 4
 `, CacheRefreshWakeAlertQuery("app", "rule", "1h", from),
 		CacheRefreshWakeAlertQuery("app", "departing", "1h", from),
-		CacheActivityQuery("app", "1h", from))
+		CacheActivityQuery("app", "1h", from),
+		CacheRefreshWakeAlertQuery("app", "departing", "1h", time.Unix(900, 0)))
+	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheActivityRequiresEvidenceForInitialCountsFromAJoiningGateway(t *testing.T) {
+	from := time.Unix(900, 0)
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="existing"}'
+    values: '1x300'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="existing"}'
+    values: '1x300'
+  - series: 'up{job="gatewayd-internal",instance="joining"}'
+    values: '_x80 1x220'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="joining"}'
+    values: '_x80 1x220'
+  - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+    values: '1x300'
+  - series: 'faas_cache_activity_discovery_gap'
+    values: '0x300'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="joining",app="app",rule="initial",cache_activity_generation="joined"}'
+    values: '_x80 1185x220'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="joining",app="app",rule="initial",outcome="automatic_refresh_wake",cache_activity_generation="joined"}'
+    values: '_x80 3x220'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="joining",app="app",rule="observed",cache_activity_generation="joined"}'
+    values: '_x80 1185x220'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="joining",app="app",rule="observed",outcome="automatic_refresh_wake",cache_activity_generation="joined"}'
+    values: '_x80 0 3x219'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples: []
+  - expr: 'round(%s)'
+    eval_time: 75m
+    exp_samples:
+    - labels: '{}'
+      value: 3
+`, CacheRefreshWakeAlertQuery("app", "initial", "1h", from),
+		CacheRefreshWakeAlertQuery("app", "observed", "1h", from))
 	testCacheActivityPromQL(t, fixture)
 }
 

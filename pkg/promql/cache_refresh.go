@@ -51,15 +51,15 @@ func cacheActivityTelemetryCoverage(appID, ruleID, outcomeSelector, window strin
 	series, created := cacheActivitySelectors(appID, ruleID, outcomeSelector)
 	generated, _ := cacheActivitySelectors(appID, ruleID, outcomeSelector+`,cache_activity_generation!=""`)
 	start := cacheActivityWindowStart(from)
-	boundary := cacheActivityWindowStart(from.Add(cacheActivityBoundaryLookahead))
-	// A lone positive sample or a positive counter first seen near the
-	// cutoff may include wakes from before the window. Require a baseline
-	// or a successful in-window scrape that preceded this generation.
+	// A generation can first report a positive count anywhere in the window,
+	// including when a gateway joins. It needs a baseline or an earlier
+	// compatible scrape that proves the generation started in the window.
+	// For monotonic generations the minimum is the first in-window value.
 	ambiguous := fmt.Sprintf(
 		`((((count_over_time(%[1]s[%[2]s]) == 1) and (last_over_time(%[1]s[%[2]s]) > 0))`+
-			` or (max_over_time(%[3]s[30s] @ %[4]s) > 0))`+
-			` unless ignoring(outcome) %[5]s unless %[6]s)`,
-		series, window, generated, boundary, cacheActivityNewGenerations(created, window, from),
+			` or (min_over_time(%[3]s[%[2]s]) > 0))`+
+			` unless ignoring(outcome) %[4]s unless %[5]s)`,
+		series, window, generated, cacheActivityNewGenerations(created, window, from),
 		cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start))
 	return "(" + cacheGatewayTelemetryCoverage(appID, window, start) + " unless on() " + ambiguous + ")"
 }
@@ -159,9 +159,14 @@ func cacheActivityNewGenerations(created, window string, from time.Time) string 
 
 func cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start string) string {
 	series, _ := cacheActivitySelectors(appID, ruleID, outcomeSelector+`,cache_activity_generation!=""`)
-	// Generation labels identify monotonic lifetimes. Use a nearby pre-window
-	// sample so a burst visible on the first in-window scrape is counted.
+	// A sample at the cutoff is a baseline. A recent earlier sample also
+	// works when the first in-window sample proves the counter did not change
+	// across the cutoff. An increase across those samples has uncertain timing.
+	baseline := fmt.Sprintf(
+		`(%[1]s @ %[3]s and ((timestamp(%[1]s @ %[3]s) == %[3]s)`+
+			` or ((timestamp(%[1]s @ %[3]s) >= %[3]s - 30) and (min_over_time(%[1]s[%[2]s]) == (%[1]s @ %[3]s)))))`,
+		series, window, start)
 	return fmt.Sprintf(
-		`(((last_over_time(%[1]s[%[2]s]) - (%[1]s @ %[3]s and (timestamp(%[1]s @ %[3]s) >= %[3]s - 30))) >= 0)`+
-			` unless (resets(%[1]s[%[2]s]) > 0))`, series, window, start)
+		`(((last_over_time(%[1]s[%[2]s]) - %[3]s) >= 0)`+
+			` unless (resets(%[1]s[%[2]s]) > 0))`, series, window, baseline)
 }
