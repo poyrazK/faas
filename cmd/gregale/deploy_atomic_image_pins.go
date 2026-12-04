@@ -34,8 +34,8 @@ type atomicImageCredentials func(ctx context.Context, image string) *oci.BasicAu
 // at root. Digest references and the services --local-images uploads need no
 // pin.
 func resolveAtomicImagePins(ctx context.Context, root string, local map[string]bool, resolver atomicImageResolver, creds atomicImageCredentials) (map[string]api.ProjectImagePin, error) {
-	scan, err := reposcan.Scan(os.DirFS(root))
-	if err != nil {
+	scan, ok := scanForImagePins(root)
+	if !ok {
 		// The server scans the upload and explains a project it cannot
 		// read; a source-only release needs no pins.
 		return nil, nil
@@ -72,6 +72,11 @@ func resolveAtomicImagePins(ctx context.Context, root string, local map[string]b
 		pins[w.Name] = api.ProjectImagePin{Image: w.Image, Digest: pin}
 	}
 	return pins, nil
+}
+
+func scanForImagePins(root string) (reposcan.Result, bool) {
+	scan, err := reposcan.Scan(os.DirFS(root))
+	return scan, err == nil
 }
 
 // atomicImagePinsContext makes the scan and apply of an atomic release send
