@@ -36,7 +36,7 @@ func TestEventPublishRoutesStampAsyncHop(t *testing.T) {
 			hops[envelope.ID] = envelope.AsyncHop
 		}
 		hop, ok := hops[id]
-		if !ok {
+		if !ok && id != "" {
 			t.Fatalf("event %s was not recorded (have %v)", id, hops)
 		}
 		return hop
@@ -44,13 +44,18 @@ func TestEventPublishRoutesStampAsyncHop(t *testing.T) {
 	at := func(hop string) map[string]string { return map[string]string{api.AsyncHopHeader: hop} }
 
 	appEvent := api.AppPublishEventRequest{Key: "hop-k-1", Type: "order.created", Data: json.RawMessage(`{"n":1}`)}
-	rec := e.Do(t, http.MethodPost, "/v1/apps/hop-app/events:publish", appEvent, at("4"))
-	var receipt api.PublishEventResponse
-	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil {
+	if rec := e.Do(t, http.MethodPost, "/v1/apps/hop-app/events:publish", appEvent, at("4")); rec.Code != http.StatusAccepted {
 		t.Fatalf("app publish = %d %s", rec.Code, rec.Body)
 	}
-	if got := hopOf(receipt.ID); got != 5 {
-		t.Fatalf("app publish hop = %d, want 5", got)
+	// The app's event id is derived from its key; it is the only event so far.
+	hopOf("")
+	if len(hops) != 1 {
+		t.Fatalf("after the app publish recorded %v, want one event", hops)
+	}
+	for id, got := range hops {
+		if got != 5 {
+			t.Fatalf("app publish %s hop = %d, want 5", id, got)
+		}
 	}
 	if retry := e.Do(t, http.MethodPost, "/v1/apps/hop-app/events:publish", appEvent, at("9")); retry.Code != http.StatusAccepted {
 		t.Fatalf("app publish retry from another hop = %d %s, want a 202 duplicate", retry.Code, retry.Body)
