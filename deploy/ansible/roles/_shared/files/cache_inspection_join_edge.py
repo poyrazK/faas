@@ -11,7 +11,8 @@ def update(path, action, address, seed):
     if action not in {"add", "remove"}:
         raise ValueError(f"unsupported inventory operation: {action}")
     lock = path.with_name(path.name + ".lock")
-    with lock.open("a") as lock_file:
+    lock_fd = os.open(lock, os.O_CREAT | os.O_WRONLY, 0o600)
+    with os.fdopen(lock_fd, "w") as lock_file:
         fcntl.flock(lock_file, fcntl.LOCK_EX)
         try:
             entries = [entry.strip() for entry in path.read_text().split(",")]
