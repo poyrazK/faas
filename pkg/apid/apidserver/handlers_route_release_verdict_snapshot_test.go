@@ -14,8 +14,9 @@ import (
 
 type routeVerdictTestStore struct {
 	routeReleaseTestStore
-	saved  api.RouteReleaseVerdictSnapshot
-	writes int
+	saved          api.RouteReleaseVerdictSnapshot
+	writes         int
+	currentSaveErr error
 }
 
 func (s *routeVerdictTestStore) GetRouteReleaseVerdictSnapshot(_ context.Context, _, _, digest string) (api.RouteReleaseVerdictSnapshot, error) {
@@ -25,7 +26,13 @@ func (s *routeVerdictTestStore) GetRouteReleaseVerdictSnapshot(_ context.Context
 	return s.saved, nil
 }
 
-func (s *routeVerdictTestStore) SaveRouteReleaseVerdictSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseVerdictEvidence) (api.RouteReleaseVerdictSnapshot, error) {
+func (s *routeVerdictTestStore) SaveRouteReleaseVerdictSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseVerdictEvidence, requireCurrent bool) (api.RouteReleaseVerdictSnapshot, error) {
+	if requireCurrent && s.currentSaveErr != nil {
+		return api.RouteReleaseVerdictSnapshot{}, s.currentSaveErr
+	}
+	if s.saved.EvidenceSHA256 == digest {
+		return s.saved, nil
+	}
 	s.writes++
 	s.saved = api.RouteReleaseVerdictSnapshot{EvidenceSHA256: digest, Evidence: evidence, SavedAt: evidence.Until.Add(time.Hour)}
 	return s.saved, nil
@@ -81,6 +88,11 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 {
 		t.Fatalf("reviewed evidence did not save after a traffic weight change: %+v %v", saved, problem)
 	}
+	store.currentSaveErr = state.ErrRouteHealthRevision
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
+		t.Fatalf("gate reused a saved verdict after the store rejected the budget: %v, writes %d", problem, store.writes)
+	}
+	store.currentSaveErr = nil
 	window.AsOf = window.From.Add(retention + time.Minute)
 	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
 		t.Fatalf("gate revalidated a verdict with a partially expired window: %v, writes %d", problem, store.writes)

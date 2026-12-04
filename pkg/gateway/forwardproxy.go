@@ -743,8 +743,6 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			success := init.GetStatus() >= http.StatusOK && init.GetStatus() < http.StatusBadRequest
 			budgetDetached = success && isLongLivedForward(r)
 			eventStream := budgetDetached && isEventStream(w.Header())
-			// The service observer can record the response as soon as the
-			// headers are written.
 			if eventStream {
 				recordTrafficLongLivedSession(r.Context())
 			}

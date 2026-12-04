@@ -299,6 +299,26 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.sleep.assert_called_once_with(1)
         self.assertIn("before the polling deadline", self.summary.read_text())
 
+    def test_retries_internal_errors_and_keeps_the_pinned_digest(self):
+        failure = subprocess.CompletedProcess([], 3, b"", b'{"status":500,"code":"internal_error"}')
+        self.cli.side_effect = [
+            failure,
+            self.reply(dict(self.evidence, status="ready")),
+            failure,
+            self.reply(self.ready),
+            failure,
+            self.reply(self.snapshot),
+        ]
+        self.assertEqual(review.main(review.prepare), 0)
+        self.assertEqual(review.main(), 0)
+        prepare, prepare_retry, read, read_retry, save, save_retry = [call.args[0] for call in self.cli.call_args_list]
+        self.assertEqual(prepare, prepare_retry)
+        self.assertEqual(read, read_retry)
+        self.assertEqual(save, save_retry)
+        self.assertIn(DIGEST, save_retry)
+        self.assertEqual(self.sleep.call_count, 3)
+        self.assertIn("status=passed", self.outputs.read_text())
+
     def test_does_not_retry_a_forbidden_review_read(self):
         self.cli.return_value = subprocess.CompletedProcess([], 6, b"", b'{"status":403,"code":"forbidden"}')
         self.assertEqual(review.main(), 1)

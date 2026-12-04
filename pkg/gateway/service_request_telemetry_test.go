@@ -171,7 +171,7 @@ func TestServiceRequestTelemetryPrefersScopedRouteBudget(t *testing.T) {
 		req, observe := proxy.withServiceRequestObservation(req, target, ServiceCaller{AccountID: accountID},
 			ServiceEndpoint{InstanceID: "selected", DeploymentID: uuid.NewString()}, false)
 		recordForwardedFirstByte(req.Context())
-		observe(req, http.StatusOK)
+		observe(req, http.StatusOK, time.Time{})
 		rows := recorder.DrainBatch(4)
 		if len(rows) != 1 || rows[0].Route != sample.wantLabel {
 			t.Fatalf("telemetry label for caller environment %q and binding scope %q = %+v, want %q",
@@ -180,9 +180,10 @@ func TestServiceRequestTelemetryPrefersScopedRouteBudget(t *testing.T) {
 	}
 }
 
-func TestServiceRequestObservationPublishedBeforeStreamCloses(t *testing.T) {
-	observed := make(chan ServiceRequestObservation, 1)
-	release := make(chan struct{})
+func TestServiceRequestObservationPublishedWhenEventStreamCloses(t *testing.T) {
+	observed := make(chan ServiceRequestObservation, 2)
+	headersWritten := make(chan struct{})
+	release, finish := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	appID := uuid.NewString()
 	proxy := NewServiceProxy(ServiceProxyConfig{
@@ -204,26 +205,32 @@ func TestServiceRequestObservationPublishedBeforeStreamCloses(t *testing.T) {
 				recordForwardedFirstByte(r.Context())
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(200)
-				<-release
+				close(headersWritten)
+				<-release.Done()
 			})
 		},
 	})
 	req := httptest.NewRequest("GET", "/v1/internal/services/worker/stream", nil)
 	req.Header.Set(ServiceProxyCallerAppHeader, "caller")
 	go func() { defer close(done); proxy.ServeHTTP(httptest.NewRecorder(), req) }()
-	defer func() { close(release); <-done }()
+	defer func() { finish(); <-done }()
 	select {
-	case o := <-observed:
-		if o.Target.InstanceID != "stream-instance" || o.Status != 200 {
-			t.Fatalf("observation=%+v", o)
-		}
+	case <-headersWritten:
 	case <-time.After(2 * time.Second):
-		t.Fatal("evidence waited for stream EOF")
+		t.Fatal("event stream did not write its headers")
 	}
 	select {
-	case <-done:
-		t.Fatal("stream ended before the observation assertion")
+	case o := <-observed:
+		t.Fatalf("event stream recorded before completion: %+v", o)
 	default:
+	}
+	finish()
+	<-done
+	if len(observed) != 1 {
+		t.Fatalf("completed event stream recorded %d outcomes", len(observed))
+	}
+	if o := <-observed; o.Target.InstanceID != "stream-instance" || o.Status != http.StatusOK {
+		t.Fatalf("observation=%+v", o)
 	}
 }
 

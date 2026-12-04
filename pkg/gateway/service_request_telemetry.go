@@ -94,7 +94,7 @@ func guestExecutionEvidenceSnapshotOf(r *http.Request) guestExecutionEvidenceSna
 	return snapshot
 }
 
-func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target ServiceTarget, caller ServiceCaller, endpoint ServiceEndpoint, woken bool) (*http.Request, func(*http.Request, int)) {
+func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target ServiceTarget, caller ServiceCaller, endpoint ServiceEndpoint, woken bool) (*http.Request, func(*http.Request, int, time.Time)) {
 	if p.observeRequest == nil {
 		return r, nil
 	}
@@ -107,17 +107,20 @@ func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target Ser
 	// Each retry gets its own marker. A transport error cannot inherit proof
 	// that another endpoint responded on an earlier attempt.
 	request := r.WithContext(WithFirstByteRecorder(r.Context(), &firstByteRecorder{}))
-	return request, func(request *http.Request, status int) {
+	return request, func(request *http.Request, status int, latencyEnd time.Time) {
 		_, handled := FirstByteFrom(request)
 		targetTimeout := status == http.StatusGatewayTimeout && appBudgetExpiredFrom(request)
 		if status < 100 || status > 599 || (!handled && !targetTimeout) {
 			return
 		}
+		if latencyEnd.IsZero() {
+			latencyEnd = p.now()
+		}
 		observation := ServiceRequestObservation{
 			AccountID: caller.AccountID, ScenarioTestRunID: target.ScenarioTestRunID,
 			ProjectID: target.ProjectID, Scope: scope, PreviewScoped: target.PreviewScoped,
 			Target: serviceEndpointTarget(target.AppID, endpoint), ReceivedAt: started,
-			LatencyMS: int(max(p.now().Sub(started), 0) / time.Millisecond), Status: status, ColdBoot: woken,
+			LatencyMS: int(max(latencyEnd.Sub(started), 0) / time.Millisecond), Status: status, ColdBoot: woken,
 		}
 		if woken {
 			observation.WakeID = serviceWakeIDOf(request)

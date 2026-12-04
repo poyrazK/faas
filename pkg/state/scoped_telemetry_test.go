@@ -300,6 +300,58 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	}
 }
 
+func TestRouteReleaseSnapshotsRequireCurrentBudgetPG(t *testing.T) {
+	s, _, ctx := pgStoreWithPool(t)
+	acct, app, baseline, candidate := checkedRollbackFixture(t, s, false)
+	config, err := s.SetRouteMonitor(ctx, acct.ID, app.ID, api.SetRouteMonitorRequest{
+		Enabled: true, ExpectedRevision: new(int64),
+		Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", Max5xxRateBPS: new(int64(1000))}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := api.RouteReleaseVerdict{BudgetSource: "app_policy", BudgetRevision: &config.Revision}
+	reviewEvidence := api.RouteReleaseReviewEvidence{
+		AppID: app.ID, Scope: api.DefaultEnvScope, BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID,
+		Routes: []api.RouteReleaseReviewRow{{Method: "GET", Path: "/checkout", Verdict: verdict}},
+	}
+	verdictEvidence := api.RouteReleaseVerdictEvidence{
+		AppID: app.ID, Scope: api.DefaultEnvScope, Method: "GET", Path: "/checkout",
+		Comparison: api.RouteReleaseComparison{BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, Verdict: &verdict},
+	}
+	digest := strings.Repeat("a", 64)
+	review, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, reviewEvidence, true)
+	if err != nil {
+		t.Fatalf("save review under current policy: %v", err)
+	}
+	exact, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, verdictEvidence, true)
+	if err != nil {
+		t.Fatalf("save verdict under current policy: %v", err)
+	}
+	if _, err := s.SetRouteMonitor(ctx, acct.ID, app.ID, api.SetRouteMonitorRequest{
+		Enabled: true, ExpectedRevision: &config.Revision,
+		Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", Max5xxRateBPS: new(int64(200))}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{digest, strings.Repeat("b", 64)} {
+		if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, reviewEvidence, true); !errors.Is(err, state.ErrRouteHealthRevision) {
+			t.Fatalf("gated review accepted the old policy for %s: %v", key, err)
+		}
+		if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, verdictEvidence, true); !errors.Is(err, state.ErrRouteHealthRevision) {
+			t.Fatalf("gated verdict accepted the old policy for %s: %v", key, err)
+		}
+	}
+	originalReview, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, reviewEvidence, false)
+	if err != nil || !originalReview.SavedAt.Equal(review.SavedAt) {
+		t.Fatalf("historical review replay changed: %+v (%v)", originalReview, err)
+	}
+	originalVerdict, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, verdictEvidence, false)
+	if err != nil || !originalVerdict.SavedAt.Equal(exact.SavedAt) {
+		t.Fatalf("historical verdict replay changed: %+v (%v)", originalVerdict, err)
+	}
+}
+
 func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)
 	acct, app, baseline, candidate := checkedRollbackFixture(t, store, false)

@@ -1865,14 +1865,14 @@ func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, ta
 	request = request.WithContext(withRawUpgradeObservation(request.Context(), func(handshake *http.Request) { //nolint:contextcheck // The recorder inherits the forwarded request context and its first-byte marker.
 		probeWriter.recordResponse(http.StatusSwitchingProtocols)
 		if observe != nil {
-			observe(handshake, http.StatusSwitchingProtocols)
+			observe(handshake, http.StatusSwitchingProtocols, time.Time{})
 			observedHandshake = true
 		}
 	}))
 	completed := false
 	defer func() {
 		if observe != nil && probeWriter.abortStatus != 0 {
-			observe(request, probeWriter.abortStatus)
+			observe(request, probeWriter.abortStatus, time.Time{})
 		}
 		// An interrupted fallback or handoff releases its reserved probe.
 		if reservedProbe && !signal.stale.Load() && !completed && !probeWriter.handshake {
@@ -1888,7 +1888,7 @@ func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, ta
 	}
 	completed = true
 	if observe != nil && !observedHandshake {
-		observe(request, probeWriter.status)
+		observe(request, probeWriter.status, time.Time{})
 	}
 	if !signal.stale.Load() && !probeWriter.handshake {
 		// A complete HTTP fallback also settles a half-open probe.
@@ -2062,12 +2062,12 @@ func (p *ServiceProxy) forwardOnce(w http.ResponseWriter, r *http.Request, targe
 		// withStaleTargetSignal intentionally inherits the inbound request
 		// context so the bridge can report a stale target to this retry loop.
 		forwardReq = forwardReq.WithContext(withStaleTargetSignal(forwardReq.Context(), signal)) //nolint:contextcheck // request context is deliberately wrapped with request-local stale-target state.
-		var observe func(*http.Request, int)
+		var observe func(*http.Request, int, time.Time)
 		forwardReq, observe = p.withServiceRequestObservation(forwardReq, target, caller, endpoint, woken)
 		recordTrafficAttempt(ctx)
 		forwardTarget := serviceEndpointTarget(appID, endpoint)
 		oteltrace.SpanFromContext(ctx).SetAttributes(completionTargetAttributes(forwardTarget)...)
-		buffer.serveObserved(p.forward(forwardTarget), forwardReq, observe) //nolint:contextcheck // The response hook runs synchronously with the same forwarded request.
+		buffer.serveObserved(p.forward(forwardTarget), forwardReq, observe, p.now) //nolint:contextcheck // The response hook runs synchronously with the same forwarded request.
 		if attempt > 0 && forwardReq.Body != nil {
 			_ = forwardReq.Body.Close()
 		}
@@ -2531,28 +2531,27 @@ func newServiceProxyResponseWriter(dst http.ResponseWriter) *serviceProxyRespons
 	return &serviceProxyResponseWriter{dst: dst, header: make(http.Header)}
 }
 
-func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http.Request, observe func(*http.Request, int)) {
+func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http.Request, observe func(*http.Request, int, time.Time), now func() time.Time) {
 	if observe == nil {
 		forward.ServeHTTP(w, r)
 		return
 	}
-	observedSession := false
+	var eventStreamHeadersAt time.Time
 	w.onResponse = func(status int) {
-		// Record an established event stream while it is open, without
-		// including its lifetime in route latency.
+		// Classify the stream at the response headers so its terminal
+		// outcome counts for reliability without affecting route latency.
 		if status >= http.StatusOK && status < http.StatusBadRequest && isEventStream(w.header) {
 			recordTrafficLongLivedSession(r.Context())
-			observe(r, status)
-			observedSession = true
+			eventStreamHeadersAt = now()
 		}
 	}
 	defer func() {
-		if !observedSession && w.abortStatus != 0 {
-			observe(r, w.abortStatus)
+		if w.abortStatus != 0 {
+			observe(r, w.abortStatus, eventStreamHeadersAt)
 		}
 	}()
 	forward.ServeHTTP(w, r)
-	if observedSession || w.abortStatus != 0 || w.clientWriteFailed {
+	if w.abortStatus != 0 || w.clientWriteFailed {
 		return
 	}
 	status := w.status
@@ -2563,7 +2562,7 @@ func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http
 			status = mapped
 		}
 	}
-	observe(r, status)
+	observe(r, status, eventStreamHeadersAt)
 }
 
 func (w *serviceProxyResponseWriter) Header() http.Header { return w.header }

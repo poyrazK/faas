@@ -18,7 +18,7 @@ const routeReviewSnapshotPageSize = 10
 
 type routeReviewSnapshotStore interface {
 	GetRouteReleaseReviewSnapshot(context.Context, string, string, string) (api.RouteReleaseReviewSnapshot, error)
-	SaveRouteReleaseReviewSnapshot(context.Context, string, string, api.RouteReleaseReviewEvidence) (api.RouteReleaseReviewSnapshot, error)
+	SaveRouteReleaseReviewSnapshot(context.Context, string, string, api.RouteReleaseReviewEvidence, bool) (api.RouteReleaseReviewSnapshot, error)
 	ListRouteReleaseReviewSnapshots(context.Context, string, string, string, string, string, string, int32) ([]api.RouteReleaseReviewSnapshot, error)
 }
 
@@ -116,11 +116,8 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	if problem := s.scopedTelemetryIdentity(ctx, acct, target.app, target.env); problem != nil {
 		return empty, problem
 	}
-	if lookupErr == nil {
-		return existing, nil
-	}
-	saved, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, evidence)
-	if errors.Is(err, state.ErrNotFound) {
+	saved, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, evidence, request.RequireCurrent)
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrRouteHealthRevision) {
 		return empty, staleRouteReview()
 	}
 	if err != nil {

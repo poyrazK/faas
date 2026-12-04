@@ -14,8 +14,16 @@ import (
 
 type routeReviewSnapshotTestStore struct {
 	routeReviewTestStore
-	saved  api.RouteReleaseReviewSnapshot
-	writes int
+	saved     api.RouteReleaseReviewSnapshot
+	writes    int
+	onOverlap func()
+}
+
+func (s *routeReviewSnapshotTestStore) ReadRouteReleaseOverlap(ctx context.Context, arg sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error) {
+	if s.onOverlap != nil {
+		s.onOverlap()
+	}
+	return s.routeReviewTestStore.ReadRouteReleaseOverlap(ctx, arg)
 }
 
 func (s *routeReviewSnapshotTestStore) GetRouteReleaseReviewSnapshot(_ context.Context, _, _, digest string) (api.RouteReleaseReviewSnapshot, error) {
@@ -25,7 +33,16 @@ func (s *routeReviewSnapshotTestStore) GetRouteReleaseReviewSnapshot(_ context.C
 	return s.saved, nil
 }
 
-func (s *routeReviewSnapshotTestStore) SaveRouteReleaseReviewSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseReviewEvidence) (api.RouteReleaseReviewSnapshot, error) {
+func (s *routeReviewSnapshotTestStore) SaveRouteReleaseReviewSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseReviewEvidence, requireCurrent bool) (api.RouteReleaseReviewSnapshot, error) {
+	if requireCurrent {
+		verdict := evidence.Routes[0].Verdict
+		if verdict.BudgetSource != s.policy.BudgetSource || verdict.BudgetRevision == nil || *verdict.BudgetRevision != s.policy.Config.Revision {
+			return api.RouteReleaseReviewSnapshot{}, state.ErrRouteHealthRevision
+		}
+	}
+	if s.saved.EvidenceSHA256 == digest {
+		return s.saved, nil
+	}
 	s.writes++
 	s.saved = api.RouteReleaseReviewSnapshot{EvidenceSHA256: digest, SavedAt: evidence.Until.Add(time.Minute), Evidence: evidence}
 	return s.saved, nil
@@ -37,7 +54,8 @@ func (s *routeReviewSnapshotTestStore) ListRouteReleaseReviewSnapshots(context.C
 
 func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-30 * time.Minute), AsOf: now}
+	until := now.Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
+	window := requestAnalyticsWindow{From: until.Add(-30 * time.Minute), Until: until, AsOf: now}
 	acct := state.Account{ID: testRouteBaseline}
 	target := routeReleaseReviewTarget{
 		app: state.App{ID: testRouteEnvID}, scope: api.DefaultEnvScope,
@@ -84,6 +102,13 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 		t.Fatalf("saved stale review after the budget revision changed: %v, writes %d", problem, store.writes)
 	}
 	store.policy.Config.Revision--
+	changeBudgetDuringOverlap := func() { store.policy.Config.Revision++ }
+	store.onOverlap = changeBudgetDuringOverlap
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
+		t.Fatalf("gate saved a review after its budget changed during the overlap read: %v, writes %d", problem, store.writes)
+	}
+	store.onOverlap = nil
+	store.policy.Config.Revision--
 	store.markers[1].TrafficPercent = 50
 	saved, problem := save(digest, false)
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 ||
@@ -93,6 +118,12 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	if again, problem := save(digest, true); problem != nil || !reflect.DeepEqual(again, saved) || store.writes != 1 {
 		t.Fatalf("current saved review was not reusable: %+v %v", again, problem)
 	}
+	store.onOverlap = changeBudgetDuringOverlap
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
+		t.Fatalf("gate reused a review after its budget changed during the overlap read: %v, writes %d", problem, store.writes)
+	}
+	store.onOverlap = nil
+	store.policy.Config.Revision--
 	window.AsOf = window.From.Add(24*time.Hour + time.Minute)
 	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
 		t.Fatalf("gate revalidated a review with a partially expired window: %v, writes %d", problem, store.writes)

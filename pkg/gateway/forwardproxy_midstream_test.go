@@ -164,7 +164,8 @@ func TestServiceRequestObservationRecordsCommittedResponseOutcome(t *testing.T) 
 		{name: "timed out", streamErr: context.DeadlineExceeded, timeout: true, wantStatus: http.StatusGatewayTimeout},
 		{name: "caller disconnected", streamErr: context.Canceled, disconnect: true},
 		{name: "caller disconnected during write", streamErr: io.EOF, failedWrite: true},
-		{name: "event stream", streamErr: status.Error(codes.Internal, "guest connection reset"), session: true, wantStatus: http.StatusOK},
+		{name: "completed event stream", streamErr: io.EOF, session: true, wantStatus: http.StatusOK},
+		{name: "truncated event stream", streamErr: status.Error(codes.Internal, "guest connection reset"), session: true, wantStatus: http.StatusBadGateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)

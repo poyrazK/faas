@@ -10,7 +10,11 @@ import (
 )
 
 func (s *PgStore) GetRouteReleaseVerdictSnapshot(ctx context.Context, accountID, appID, digest string) (api.RouteReleaseVerdictSnapshot, error) {
-	row, err := sqlc.New().ReadRouteReleaseVerdictSnapshot(ctx, s.pool, sqlc.ReadRouteReleaseVerdictSnapshotParams{
+	return getRouteReleaseVerdictSnapshot(ctx, s.pool, accountID, appID, digest)
+}
+
+func getRouteReleaseVerdictSnapshot(ctx context.Context, db sqlc.DBTX, accountID, appID, digest string) (api.RouteReleaseVerdictSnapshot, error) {
+	row, err := sqlc.New().ReadRouteReleaseVerdictSnapshot(ctx, db, sqlc.ReadRouteReleaseVerdictSnapshotParams{
 		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), EvidenceSha256: digest,
 	})
 	if err != nil {
@@ -19,21 +23,23 @@ func (s *PgStore) GetRouteReleaseVerdictSnapshot(ctx context.Context, accountID,
 	return decodeRouteVerdictSnapshot(row.EvidenceSha256, row.SavedAt.Time, row.Evidence)
 }
 
-func (s *PgStore) SaveRouteReleaseVerdictSnapshot(ctx context.Context, accountID, digest string, evidence api.RouteReleaseVerdictEvidence) (api.RouteReleaseVerdictSnapshot, error) {
+func (s *PgStore) SaveRouteReleaseVerdictSnapshot(ctx context.Context, accountID, digest string, evidence api.RouteReleaseVerdictEvidence, requireCurrent bool) (api.RouteReleaseVerdictSnapshot, error) {
 	data, err := json.Marshal(evidence)
 	if err != nil {
 		return api.RouteReleaseVerdictSnapshot{}, err
 	}
-	if err := sqlc.New().InsertRouteReleaseVerdictSnapshot(ctx, s.pool, sqlc.InsertRouteReleaseVerdictSnapshotParams{
-		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(evidence.AppID),
-		CandidateDeploymentID: mustPgUUID(evidence.Comparison.CandidateDeployment),
-		EvidenceSha256:        digest, Evidence: data,
-	}); err != nil {
-		return api.RouteReleaseVerdictSnapshot{}, mapErr(err)
-	}
-	// Read after the insert, so a concurrent identical save returns the
-	// original evidence and timestamp.
-	return s.GetRouteReleaseVerdictSnapshot(ctx, accountID, evidence.AppID, digest)
+	return saveRouteReleaseSnapshotWithBudget(ctx, s, accountID, evidence.AppID, evidence.Scope, evidence.EnvironmentID, evidence.Comparison.Verdict, requireCurrent,
+		func(db sqlc.DBTX) (api.RouteReleaseVerdictSnapshot, error) {
+			if err := sqlc.New().InsertRouteReleaseVerdictSnapshot(ctx, db, sqlc.InsertRouteReleaseVerdictSnapshotParams{
+				AccountID: mustPgUUID(accountID), AppID: mustPgUUID(evidence.AppID),
+				CandidateDeploymentID: mustPgUUID(evidence.Comparison.CandidateDeployment),
+				EvidenceSha256:        digest, Evidence: data,
+			}); err != nil {
+				return api.RouteReleaseVerdictSnapshot{}, mapErr(err)
+			}
+			// A concurrent identical save can win the insert and retain its timestamp.
+			return getRouteReleaseVerdictSnapshot(ctx, db, accountID, evidence.AppID, digest)
+		})
 }
 
 func (s *PgStore) ListRouteReleaseVerdictSnapshots(ctx context.Context, accountID, appID, candidateID, before string, limit int32) ([]api.RouteReleaseVerdictSnapshot, error) {
