@@ -349,7 +349,6 @@ const (
 	// retain the extra facets needed to recompute it with a different rule.
 	snapshotSchemaProjection schemaProjection = iota
 	releaseSchemaProjection
-	releaseArrayAnnotationProjection
 )
 
 func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
@@ -359,12 +358,6 @@ func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
 	}
 	if len(doc) == 0 {
 		return nil, errors.New("openapidiff: empty spec")
-	}
-	// An explicit items:true can affect unevaluatedItems through composition
-	// and references. Keep it conservatively when the document uses that
-	// keyword, including when the two keywords are on different schemas.
-	if projection == releaseSchemaProjection && containsUnevaluatedItems(doc) {
-		projection = releaseArrayAnnotationProjection
 	}
 	spec := &Spec{
 		Raw:        cloneOpenAPIMap(doc),
@@ -499,6 +492,13 @@ func (projection schemaProjection) parseResponse(raw any) (*Response, error) {
 //  3. description whitespace is trimmed (the differ strips
 //     fully so description-only changes never fire a break).
 func (projection schemaProjection) parseSchema(raw any) (*Schema, error) {
+	if allowed, boolean := raw.(bool); boolean && projection == releaseSchemaProjection {
+		// A boolean schema has the same assertions as one of these objects.
+		raw = map[string]any{}
+		if !allowed {
+			raw = map[string]any{"not": map[string]any{}}
+		}
+	}
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return &Schema{}, nil
@@ -551,7 +551,10 @@ func (projection schemaProjection) parseSchema(raw any) (*Schema, error) {
 		}
 		sort.Strings(sch.Required)
 	}
-	if rawItems, ok := m["items"].(map[string]any); ok {
+	rawItems := m["items"]
+	_, itemObject := rawItems.(map[string]any)
+	_, itemBoolean := rawItems.(bool)
+	if itemObject || itemBoolean && projection == releaseSchemaProjection {
 		child, err := projection.parseSchema(rawItems)
 		if err != nil {
 			return nil, fmt.Errorf("items: %w", err)
@@ -577,27 +580,6 @@ func (projection schemaProjection) parseSchema(raw any) (*Schema, error) {
 		}
 	}
 	return sch, nil
-}
-
-func containsUnevaluatedItems(raw any) bool {
-	switch value := raw.(type) {
-	case map[string]any:
-		if _, ok := value["unevaluatedItems"]; ok {
-			return true
-		}
-		for _, child := range value {
-			if containsUnevaluatedItems(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range value {
-			if containsUnevaluatedItems(child) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func schemaTypeList(value any) []string {

@@ -415,57 +415,99 @@ func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, baseline, target string
-		unknown                string
+		unknown, location      string
+		additions              int
 	}{
 		{name: "response type alternatives", baseline: `{"type":["string","integer"]}`, target: `{"type":["string","boolean"]}`, unknown: "unsupported_schema_change"},
-		{name: "boolean array items", baseline: `{"type":"array","items":false}`, target: `{"type":"array","items":true}`, unknown: "unsupported_schema_change"},
-		{name: "evaluated array items", baseline: `{"type":"array","items":true,"unevaluatedItems":false}`, target: `{"type":"array","unevaluatedItems":false}`, unknown: "unsupported_schema_change"},
+		{name: "single type removed", baseline: `{"type":["string"]}`, target: `{}`, unknown: "unsupported_schema_change", location: "type"},
+		{name: "an object item schema is removed", baseline: `{"type":"array","items":{"type":"integer"}}`, target: `{"type":"array"}`, unknown: "unsupported_schema_change", location: "items"},
+		{name: "an object item schema is added", baseline: `{"type":"array"}`, target: `{"type":"array","items":{"type":"integer"}}`, additions: 1},
+		{name: "evaluated object items are added", baseline: `{"type":"array","unevaluatedItems":false}`, target: `{"type":"array","items":{"type":"integer"},"unevaluatedItems":false}`, unknown: "unsupported_schema_change", location: "items"},
+		{name: "evaluated object items are removed", baseline: `{"type":"array","items":{},"unevaluatedItems":false}`, target: `{"type":"array","unevaluatedItems":false}`, unknown: "unsupported_schema_change", location: "items"},
+		{name: "boolean array items", baseline: `{"type":"array","items":false}`, target: `{"type":"array","items":true}`, unknown: "unsupported_schema_change", location: "items"},
+		{name: "evaluated boolean items are removed", baseline: `{"type":"array","items":true,"unevaluatedItems":false}`, target: `{"type":"array","unevaluatedItems":false}`, unknown: "unsupported_schema_change", location: "items"},
 		{name: "evaluated items inside an alternative", baseline: `{"type":"array","anyOf":[{"items":true}],"unevaluatedItems":false}`, target: `{"type":"array","anyOf":[{}],"unevaluatedItems":false}`, unknown: "unsupported_union_change"},
+		{name: "boolean alternative", baseline: `{"anyOf":[false,{"type":"integer"}]}`, target: `{"anyOf":[true,{"type":"integer"}]}`, unknown: "unsupported_union_change"},
+		{name: "equivalent boolean alternatives", baseline: `{"oneOf":[true,false]}`, target: `{"oneOf":[{},{"not":{}}]}`},
 		{name: "reordered type alternatives", baseline: `{"type":["string","integer","null"]}`, target: `{"type":["null","integer","string"]}`},
 		{name: "reordered nullable type", baseline: `{"type":["null","string"]}`, target: `{"type":["string","null"]}`},
 		{name: "singleton type", baseline: `{"type":["string"]}`, target: `{"type":"string"}`},
-		{name: "unconstrained array items", baseline: `{"type":"array","items":true}`, target: `{"type":"array"}`},
+		{name: "unconstrained boolean items", baseline: `{"type":"array"}`, target: `{"type":"array","items":true}`},
+		{name: "unconstrained object items", baseline: `{"type":"array","items":{}}`, target: `{"type":"array"}`},
+		{name: "equivalent evaluated items", baseline: `{"type":"array","items":true,"unevaluatedItems":false}`, target: `{"type":"array","items":{},"unevaluatedItems":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			baseline, target := document(tc.baseline), document(tc.target)
-			baseSnapshot, baseHash, err := MarshalSnapshot(baseline)
-			if err != nil {
-				t.Fatal(err)
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(document(tc.baseline), document(tc.target), true, &out)
+			if out.BreakingCount != 0 || out.AdditionCount != tc.additions {
+				t.Fatalf("expected %d compatible additions and no breaking changes: %+v", tc.additions, out)
 			}
-			targetSnapshot, targetHash, err := MarshalSnapshot(target)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (baseHash != targetHash) != (tc.unknown != "") {
-				t.Fatalf("finding=%q, got snapshot hashes %s and %s", tc.unknown, baseHash, targetHash)
-			}
-
-			compare := func(baseline, target *Spec, hasDocs bool) {
-				t.Helper()
-				out := api.ReleaseDiffAPIContract{RequestStatus: api.ReleaseDiffContractUnavailable}
-				CompareDeploymentContracts(baseline, target, hasDocs, &out)
-				if out.BreakingCount != 0 || out.AdditionCount != 0 {
-					t.Fatalf("unsupported variants must be classified without a confirmed change: %+v", out)
-				}
-				if tc.unknown != "" {
-					if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 ||
-						out.Unknowns[0].Kind != tc.unknown || out.Unknowns[0].MediaType != "application/json" {
-						t.Fatalf("expected unsupported response-schema evidence: %+v", out)
-					}
-				} else if out.UnknownCount != 0 || hasDocs && out.Status != api.ReleaseDiffContractComplete {
+			if tc.unknown == "" {
+				if out.UnknownCount != 0 || out.Status != api.ReleaseDiffContractComplete {
 					t.Fatalf("equivalent schemas should compare without findings: %+v", out)
 				}
+			} else if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 ||
+				out.Unknowns[0].Kind != tc.unknown || out.Unknowns[0].MediaType != "application/json" ||
+				out.Unknowns[0].Location != tc.location {
+				t.Fatalf("expected %s at %q: %+v", tc.unknown, tc.location, out)
 			}
-			compare(baseline, target, true)
-			baseline, err = UnmarshalSnapshot(baseSnapshot)
-			if err != nil {
-				t.Fatal(err)
+		})
+	}
+}
+
+func TestDeploymentContractScopesEvaluatedItemsToResponse(t *testing.T) {
+	document := func(order, audit, components string) *Spec {
+		operation := func(schema string) string {
+			return fmt.Sprintf(`{"get":{"responses":{"200":{"description":"ok","content":{"application/json":{"schema":%s}}}}}}`, schema)
+		}
+		return deploymentContractFixture(t, fmt.Sprintf(`{"openapi":"3.1.0","paths":{"/orders":%s,"/audit":%s},"components":%s}`,
+			operation(order), operation(audit), components))
+	}
+	const items = `{"type":"array","items":true}`
+	const array = `{"type":"array"}`
+	const referencedArray = `{"anyOf":[{"$ref":"#/components/schemas/OrderArray"}],"unevaluatedItems":false}`
+	for _, tc := range []struct {
+		name           string
+		before, after  *Spec
+		wantPath, kind string
+	}{
+		{
+			name:   "example data",
+			before: document(items, array, `{}`),
+			after:  document(items, array, `{"examples":{"sample":{"value":{"unevaluatedItems":false}}}}`),
+		},
+		{
+			name:     "independent operation",
+			before:   document(items, array, `{}`),
+			after:    document(items, `{"type":"array","unevaluatedItems":false}`, `{}`),
+			wantPath: "/audit", kind: "unsupported_schema_change",
+		},
+		{
+			name:     "referenced alternative on the same array instance",
+			before:   document(referencedArray, array, `{"schemas":{"OrderArray":{"type":"array","items":true}}}`),
+			after:    document(referencedArray, array, `{"schemas":{"OrderArray":{"type":"array"}}}`),
+			wantPath: "/orders", kind: "unsupported_union_change",
+		},
+		{
+			name:   "a property applies to a different instance",
+			before: document(`{"type":"object","anyOf":[{"properties":{"labels":{"type":"array","items":true}}}],"unevaluatedItems":false}`, array, `{}`),
+			after:  document(`{"type":"object","anyOf":[{"properties":{"labels":{"type":"array"}}}],"unevaluatedItems":false}`, array, `{}`),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(tc.before, tc.after, true, &out)
+			if out.BreakingCount != 0 || out.AdditionCount != 0 {
+				t.Fatalf("expected no confirmed change: %+v", out)
 			}
-			target, err = UnmarshalSnapshot(targetSnapshot)
-			if err != nil {
-				t.Fatal(err)
+			if tc.wantPath == "" {
+				if out.UnknownCount != 0 || out.Status != api.ReleaseDiffContractComplete {
+					t.Fatalf("expected no response changes: %+v", out)
+				}
+			} else if out.UnknownCount != 1 || out.Status != api.ReleaseDiffContractPartial ||
+				out.Unknowns[0].Path != tc.wantPath || out.Unknowns[0].Kind != tc.kind {
+				t.Fatalf("expected a single %s at %q: %+v", tc.kind, tc.wantPath, out)
 			}
-			compare(baseline, target, false)
 		})
 	}
 }

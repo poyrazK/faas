@@ -215,7 +215,9 @@ func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, bas
 		items.PathInSchema = joinPath(location.PathInSchema, "items")
 		items.Field = items.PathInSchema
 		if base.Items == nil {
-			out = append(out, items)
+			if !releaseSchemaPair(base, prop) || releaseObjectItemsAdded(base, prop) {
+				out = append(out, items)
+			}
 		} else {
 			out = appendAdditiveProperties(out, items, base.Items, prop.Items, baseline, proposed, referenceDepth)
 		}

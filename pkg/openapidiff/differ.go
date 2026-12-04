@@ -251,21 +251,33 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	// Unsupported union changes cannot yet be classified as breaking or
 	// additive. Other unsupported schema facets (enum, format, constraints,
 	// composition, and so on) receive the same treatment at their own node.
-	baselineIncompleteAtNode := false
+	var unknownCode SchemaUnknownCode
 	if hasSchemaUnion(base, prop) {
-		if code := schemaUnionUnknown(base, prop, baseSpec, propSpec); code != "" {
-			result.Unknowns = append(result.Unknowns, SchemaUnknown{
-				Path: path, Method: method, Status: status, MediaType: ct,
-				Code: code,
-			})
-		}
-	} else if code := schemaUnsupportedFacetUnknown(base, prop); code != "" {
-		baselineIncompleteAtNode = code == SchemaUnknownSchemaBaselineIncomplete
+		unknownCode = schemaUnionUnknown(base, prop, baseSpec, propSpec)
+	} else {
+		unknownCode = schemaUnsupportedFacetUnknown(base, prop)
+	}
+	if unknownCode != "" {
 		result.Unknowns = append(result.Unknowns, SchemaUnknown{
 			Path: path, Method: method, Status: status, MediaType: ct,
-			Code: code,
+			Code: unknownCode,
 		})
 	}
+	if releaseSchemaPair(base, prop) {
+		if unknownCode == "" && (base.Type == "") != (prop.Type == "") {
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				PathInSchema: "type", Code: SchemaUnknownUnsupportedSchemaChange,
+			})
+		}
+		if schemaItemsPresenceChanged(base, prop, hasUnevaluatedItems(base, prop)) && !releaseObjectItemsAdded(base, prop) {
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				PathInSchema: "items", Code: SchemaUnknownUnsupportedSchemaChange,
+			})
+		}
+	}
+	baselineIncompleteAtNode := unknownCode == SchemaUnknownSchemaBaselineIncomplete
 	// 5. Recurse into shared properties + Items.
 	for name, baseChild := range base.Properties {
 		if propChild, ok := prop.Properties[name]; ok {
@@ -321,10 +333,11 @@ func schemaUnionUnknown(base, prop *Schema, baseSpec, propSpec *Spec) SchemaUnkn
 		return ""
 	}
 	seen := make(map[schemaRefPair]bool)
-	if (len(base.OneOf) > 0 || len(prop.OneOf) > 0) && !schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, seen) {
+	observeItems := hasUnevaluatedItems(base, prop)
+	if (len(base.OneOf) > 0 || len(prop.OneOf) > 0) && !schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, observeItems, seen) {
 		return SchemaUnknownUnsupportedUnionChange
 	}
-	if (len(base.AnyOf) > 0 || len(prop.AnyOf) > 0) && !schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, seen) {
+	if (len(base.AnyOf) > 0 || len(prop.AnyOf) > 0) && !schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, observeItems, seen) {
 		return SchemaUnknownUnsupportedUnionChange
 	}
 	if !reflect.DeepEqual(schemaUnsupportedFacets(base), schemaUnsupportedFacets(prop)) {
@@ -374,7 +387,7 @@ func schemaUnsupportedFacetUnknown(base, prop *Schema) SchemaUnknownCode {
 	return SchemaUnknownSchemaBaselineIncomplete
 }
 
-func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, seen map[schemaRefPair]bool) bool {
+func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, observeItems bool, seen map[schemaRefPair]bool) bool {
 	if len(base) != len(prop) {
 		return false
 	}
@@ -382,7 +395,7 @@ func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, see
 	for _, baseSchema := range base {
 		found := false
 		for i, propSchema := range prop {
-			if matched[i] || !schemaEquivalent(baseSchema, propSchema, baseSpec, propSpec, 0, cloneSchemaRefPairs(seen)) {
+			if matched[i] || !schemaEquivalent(baseSchema, propSchema, baseSpec, propSpec, 0, observeItems, cloneSchemaRefPairs(seen)) {
 				continue
 			}
 			matched[i] = true
@@ -398,7 +411,7 @@ func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, see
 
 type schemaRefPair struct{ baseline, proposed string }
 
-func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, seen map[schemaRefPair]bool) bool {
+func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, observeItems bool, seen map[schemaRefPair]bool) bool {
 	const maxComparisonDepth = 16
 	if base == nil || prop == nil {
 		return base == prop
@@ -428,16 +441,19 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, s
 	}
 	for name, baseChild := range base.Properties {
 		propChild, ok := prop.Properties[name]
-		if !ok || !schemaEquivalent(baseChild, propChild, baseSpec, propSpec, depth+1, seen) {
+		if !ok || !schemaEquivalent(baseChild, propChild, baseSpec, propSpec, depth+1, false, seen) {
 			return false
 		}
 	}
-	if (base.Items == nil) != (prop.Items == nil) ||
-		(base.Items != nil && !schemaEquivalent(base.Items, prop.Items, baseSpec, propSpec, depth+1, seen)) {
+	// In-place alternatives can contribute evaluated items to an enclosing
+	// schema. Properties and item subschemas apply to a different instance.
+	observeItems = observeItems || hasUnevaluatedItems(base, prop)
+	if schemaItemsPresenceChanged(base, prop, observeItems) ||
+		(base.Items != nil && prop.Items != nil && !schemaEquivalent(base.Items, prop.Items, baseSpec, propSpec, depth+1, false, seen)) {
 		return false
 	}
-	if !schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, seen) ||
-		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, seen) {
+	if !schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, observeItems, seen) ||
+		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, observeItems, seen) {
 		return false
 	}
 	return true
@@ -466,6 +482,42 @@ func equalSchemaStrings(a, b []string) bool {
 	return true
 }
 
+func releaseSchemaPair(base, prop *Schema) bool {
+	return base.projection == releaseSchemaProjection && prop.projection == releaseSchemaProjection
+}
+
+func hasUnevaluatedItems(base, prop *Schema) bool {
+	_, before := base.Raw["unevaluatedItems"]
+	_, after := prop.Raw["unevaluatedItems"]
+	return before || after
+}
+
+// Adding an object-valued items schema can refine the response shape when
+// the array has no unevaluatedItems constraint depending on its annotations.
+func releaseObjectItemsAdded(base, prop *Schema) bool {
+	_, object := prop.Raw["items"].(map[string]any)
+	return base.Items == nil && object && !hasUnevaluatedItems(base, prop) && schemaItemsPresenceChanged(base, prop, false)
+}
+
+func schemaItemsPresenceChanged(base, prop *Schema, observeItems bool) bool {
+	if (base.Items == nil) == (prop.Items == nil) {
+		return false
+	}
+	if observeItems || !releaseSchemaPair(base, prop) {
+		return true
+	}
+	items := base.Items
+	if items == nil {
+		items = prop.Items
+	}
+	// Omitted items and an unconstrained items schema accept the same
+	// elements. An explicit schema can still contribute an annotation.
+	return items.Type != "" || items.Ref != "" || items.Nullable ||
+		len(items.Properties) != 0 || len(items.Required) != 0 || items.Items != nil ||
+		len(items.OneOf) != 0 || len(items.AnyOf) != 0 ||
+		items.UnsupportedFacetsSHA256 != emptyUnsupportedFacetsSHA256
+}
+
 func schemaUnsupportedFacets(schema *Schema) map[string]any {
 	if schema == nil || len(schema.Raw) == 0 {
 		return nil
@@ -473,7 +525,7 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 	out := make(map[string]any)
 	for key, value := range schema.Raw {
 		switch key {
-		case "$ref", "nullable", "description", "properties", "required", "oneOf", "anyOf":
+		case "$ref", "nullable", "description", "properties", "required", "oneOf", "anyOf", "items":
 			continue
 		case "type":
 			if schema.projection == snapshotSchemaProjection {
@@ -487,15 +539,6 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 				}
 			} else if _, scalar := value.(string); !scalar {
 				out[key] = value
-			}
-		case "items":
-			if schema.projection == snapshotSchemaProjection {
-				continue
-			}
-			// Object-valued items are compared structurally. A boolean true
-			// can record evaluated positions for unevaluatedItems.
-			if allowed, boolean := value.(bool); boolean && (!allowed || schema.projection == releaseArrayAnnotationProjection) {
-				out[key] = allowed
 			}
 		default:
 			out[key] = value
