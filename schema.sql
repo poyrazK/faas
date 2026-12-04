@@ -21892,27 +21892,27 @@ $$;
 CREATE FUNCTION public.invalidate_cache_inspection_roster() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE
-    old_target text;
-    new_target text;
-BEGIN
-    IF TG_OP <> 'INSERT' AND OLD.active THEN
-        old_target := NULLIF(BTRIM(OLD.gateway_target_url), '');
-    END IF;
-    IF TG_OP <> 'DELETE' AND NEW.active THEN
-        new_target := NULLIF(BTRIM(NEW.gateway_target_url), '');
-    END IF;
-    IF old_target IS DISTINCT FROM new_target OR
-       (TG_OP = 'UPDATE' AND new_target IS NOT NULL AND OLD.id IS DISTINCT FROM NEW.id) THEN
-        UPDATE cache_inspection_roster_guard
-        -- An addition changes the roster but cannot leave an unchecked
-        -- endpoint in a cached public snapshot.
-        SET generation = generation + 1,
-            observed_at = CASE WHEN old_target IS NOT NULL THEN NULL ELSE observed_at END;
-    END IF;
-    RETURN NULL;
-END;
-$$;
+        DECLARE
+            old_target text;
+            new_target text;
+        BEGIN
+            IF TG_OP <> 'INSERT' AND OLD.active THEN
+                old_target := NULLIF(BTRIM(OLD.gateway_target_url), '');
+            END IF;
+            IF TG_OP <> 'DELETE' AND NEW.active THEN
+                new_target := NULLIF(BTRIM(NEW.gateway_target_url), '');
+            END IF;
+            IF old_target IS DISTINCT FROM new_target OR
+               (TG_OP = 'UPDATE' AND new_target IS NOT NULL AND OLD.id IS DISTINCT FROM NEW.id) THEN
+                UPDATE cache_inspection_roster_guard
+                -- An addition changes the roster but cannot leave an unchecked
+                -- endpoint in a cached public snapshot.
+                SET generation = generation + 1,
+                    observed_at = CASE WHEN old_target IS NOT NULL THEN NULL ELSE observed_at END;
+            END IF;
+            RETURN NULL;
+        END;
+        $$;
 
 
 --

@@ -906,6 +906,7 @@ var dtoExclude = map[string]bool{
 	// Gateway control listener messages are internal.
 	"CacheInspectControlRequest":  true,
 	"CacheInspectControlResponse": true,
+	"CacheInspectFreshnessTiming": true,
 	// Client query builders; their filters are declared on the slow-route and
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
