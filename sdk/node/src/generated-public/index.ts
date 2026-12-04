@@ -350,6 +350,7 @@ export type { DailyUsageResponse } from './models/DailyUsageResponse.js';
 export type { DataAPIChangeWebhookPayload } from './models/DataAPIChangeWebhookPayload.js';
 export type { DataAPIChangeWebhookTestRequest } from './models/DataAPIChangeWebhookTestRequest.js';
 export type { DataAPIInspectionResponse } from './models/DataAPIInspectionResponse.js';
+export type { DataAPISignedLink } from './models/DataAPISignedLink.js';
 export type { DatabaseSwitch } from './models/DatabaseSwitch.js';
 export type { DatabaseSwitchDrain } from './models/DatabaseSwitchDrain.js';
 export type { DatabaseSwitchList } from './models/DatabaseSwitchList.js';
