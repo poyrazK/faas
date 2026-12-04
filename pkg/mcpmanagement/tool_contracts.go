@@ -234,10 +234,12 @@ func toolSuccessSchema(name string) map[string]any {
 		required = []string{"query", "results", "retrieved_at", "next"}
 		add("string", "query", "next")
 		add("boolean", "stale")
-		props["results"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"page", "title", "url", "snippet"}}}
+		// A preview page has no url (the docs site does not serve it); the
+		// agent reads it with gregale_get_docs_page instead.
+		props["results"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"page", "title", "snippet"}}}
 		props["retrieved_at"] = map[string]any{"type": "string", "format": "date-time"}
 	case name == "gregale_get_docs_page":
-		required = []string{"page", "title", "url", "markdown", "headings", "retrieved_at"}
+		required = []string{"page", "title", "markdown", "headings", "retrieved_at"}
 		add("string", "page", "title", "summary", "url", "section", "markdown", "next")
 		add("boolean", "truncated", "stale")
 		props["headings"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}

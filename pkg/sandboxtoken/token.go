@@ -64,7 +64,7 @@ type Claims struct {
 	ExecTimeoutMaxMillis int64 `json:"et,omitempty"`
 	ExecOutputMaxBytes   int64 `json:"eo,omitempty"`
 	// WorkspaceMaxBytes bounds what one workspace archive unpacks
-	// (SandboxWorkspaceMaxMB).
+	// (SandboxWorkspaceArchiveMaxMB).
 	WorkspaceMaxBytes int64 `json:"wb,omitempty"`
 }
 

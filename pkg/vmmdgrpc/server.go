@@ -2669,6 +2669,10 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(409, api.CodeInstanceNotFreezable,
 			"Instance cannot be frozen", err.Error())
 	}
+	if errors.Is(err, fcvm.ErrSandboxDiskLow) {
+		return api.NewProblem(503, api.CodeCapacity,
+			"Node disk low", "this node's sandbox disk is below its free-space floor (sandbox_node_min_free_disk_gb)")
+	}
 	if errors.Is(err, fcvm.ErrInstanceBusy) {
 		return api.NewProblem(409, api.CodeInstanceBusy,
 			"Instance busy", "the instance is serving a request, stream or session; it keeps running")

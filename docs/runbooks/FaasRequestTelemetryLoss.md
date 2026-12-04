@@ -35,6 +35,19 @@ not affected: it reads the usage outbox, not request telemetry.
    unattributed_dropped_total, clean_stop_at FROM request_telemetry_coverage;`
    A `healthy_since` that keeps moving means the node keeps losing rows or
    restarting uncleanly.
+3. Counted versus shipped across restarts: do not compare
+   `gateway_requests_total` with `gateway_request_telemetry_shipped_total`
+   over a window with gateway restarts. With
+   `FAAS_REQUEST_TELEMETRY_MINUTE_COLLAPSE=1` a gateway ships a minute's rows
+   up to about 65 s after counting them, and at a restart it ships them in
+   its final drain, after its last scrape: every restart under load looks
+   like a loss of up to a minute of traffic (load day 2026-11-23 read 26%).
+   Compare apid's side, which a gateway restart does not reset:
+   `sum by (node_id) (increase(apid_request_telemetry_received_requests_total[1h]))`
+   against `sum by (node_id) (increase(gateway_requests_total[1h]))`. Each
+   stop logs its final drain in the node's journal: `request telemetry final
+   drain` with `shipped_requests`, `lost_requests`, `refused_requests`,
+   `elapsed` and `clean`.
 
 ## Resolve
 

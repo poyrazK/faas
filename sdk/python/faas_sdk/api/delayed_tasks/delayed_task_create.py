@@ -108,7 +108,7 @@ def sync_detailed(
 
      Supply exactly one of `scheduled_at` or `delay_seconds`. Scheduling is
     bounded to one year. Cap-checked against the plan's
-    MaxDelayedTasksPerApp (Hobby 5, Pro 50, Scale 1_000_000). Accepted
+    MaxDelayedTasksPerApp (Hobby 100, Pro 1000, Scale 1_000_000). Accepted
     tasks are grandfathered across later plan changes. Delivery is at
     least once; handlers should use the invocation id to make side effects
     idempotent.
@@ -158,7 +158,7 @@ def sync(
 
      Supply exactly one of `scheduled_at` or `delay_seconds`. Scheduling is
     bounded to one year. Cap-checked against the plan's
-    MaxDelayedTasksPerApp (Hobby 5, Pro 50, Scale 1_000_000). Accepted
+    MaxDelayedTasksPerApp (Hobby 100, Pro 1000, Scale 1_000_000). Accepted
     tasks are grandfathered across later plan changes. Delivery is at
     least once; handlers should use the invocation id to make side effects
     idempotent.
@@ -203,7 +203,7 @@ async def asyncio_detailed(
 
      Supply exactly one of `scheduled_at` or `delay_seconds`. Scheduling is
     bounded to one year. Cap-checked against the plan's
-    MaxDelayedTasksPerApp (Hobby 5, Pro 50, Scale 1_000_000). Accepted
+    MaxDelayedTasksPerApp (Hobby 100, Pro 1000, Scale 1_000_000). Accepted
     tasks are grandfathered across later plan changes. Delivery is at
     least once; handlers should use the invocation id to make side effects
     idempotent.
@@ -251,7 +251,7 @@ async def asyncio(
 
      Supply exactly one of `scheduled_at` or `delay_seconds`. Scheduling is
     bounded to one year. Cap-checked against the plan's
-    MaxDelayedTasksPerApp (Hobby 5, Pro 50, Scale 1_000_000). Accepted
+    MaxDelayedTasksPerApp (Hobby 100, Pro 1000, Scale 1_000_000). Accepted
     tasks are grandfathered across later plan changes. Delivery is at
     least once; handlers should use the invocation id to make side effects
     idempotent.
