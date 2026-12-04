@@ -72,7 +72,7 @@ func TestOrgBrowserProfiles(t *testing.T) {
 	}
 	// A saved organization profile does not stop the hourly storage
 	// metering, which keys accounts.
-	if _, err := pool.Exec(ctx, "UPDATE sandbox_browser_profiles SET storage_key=$2, bytes=1024 WHERE id=$1", got.ProfileID,
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_browser_profiles SET storage_key=$2, bytes=1024, generation=1, sealed_key='\\x01', sha256=repeat('a', 64) WHERE id=$1", got.ProfileID,
 		save.StorageKey); err != nil {
 		t.Fatal(err)
 	}

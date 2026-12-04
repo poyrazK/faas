@@ -62,7 +62,11 @@ func (h *Handler) orgProfileOwner(ctx context.Context, actor state.Account, slug
 		return org, orgLookupProblem(err)
 	}
 	member.Role = snapshot.Role
-	if prob := authz.AuthorizeOrgAction(authmw.WithPrincipal(ctx, actor, key, &member), action, h.OrgAudit); prob != nil {
+	// AuthorizeOrgAction reads the principal off the request stamped on
+	// its context, as secret groups stamp it.
+	pctx := authmw.WithPrincipal(ctx, actor, key, &member)
+	pctx = authz.WithRequestOnContext(pctx, (&http.Request{Header: http.Header{}}).WithContext(pctx))
+	if prob := authz.AuthorizeOrgAction(pctx, action, h.OrgAudit); prob != nil {
 		return org, prob
 	}
 	switch {
