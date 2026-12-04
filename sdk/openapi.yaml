@@ -49811,6 +49811,16 @@ components:
           type: array
           maxItems: 100
           items: {type: string}
+        image_pins:
+          type: object
+          maxProperties: 64
+          description: For an atomic check, the digest each tagged image service would deploy.
+          additionalProperties: {$ref: '#/components/schemas/ProjectImagePin'}
+        local_images:
+          type: array
+          maxItems: 32
+          description: For an atomic check, the services whose images come from the local machine.
+          items: {type: string}
     ProjectDeploymentCheckWorkload:
       description: Planned workload and provided key names used by metadata-only deployment readiness checks.
       type: object
@@ -51309,6 +51319,22 @@ components:
         release_command: {$ref: '#/components/schemas/ProjectReleaseCommand'}
         worker: {$ref: '#/components/schemas/ProjectReleaseWorker'}
         restored_release_id: {type: string}
+        image_pins:
+          type: object
+          maxProperties: 64
+          description: Digest each tagged image service deploys, as the CLI resolved its Compose tag when it planned the release.
+          additionalProperties: {$ref: '#/components/schemas/ProjectImagePin'}
+    ProjectImagePin:
+      type: object
+      description: A Compose image tag and the digest the CLI resolved it to.
+      required: [image, digest]
+      properties:
+        image:
+          type: string
+          description: The image reference the Compose file names.
+        digest:
+          type: string
+          description: The immutable digest reference the tag named when the release was planned.
     ProjectReleaseAddition:
       type: object
       description: Source-owned settings bound by the plan. app_id is assigned during durable reservation.

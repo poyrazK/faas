@@ -2151,6 +2151,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
+	if err := writeProjectImagePins(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build image pins field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2295,6 +2298,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
+	if err := writeProjectImagePins(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build image pins field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
