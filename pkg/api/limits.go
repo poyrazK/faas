@@ -22504,4 +22504,10 @@ const (
 	// SealedHybridOverheadBytes is added to every sealed-value cap up to
 	// 64 KiB (§4): two hybrid stanzas add 2,918 bytes.
 	SealedHybridOverheadBytes = 3072
+	// OutboundCredentialKeySealedMaxBytes bounds a sealed outbound credential
+	// key, as outbound_integration_credential_keys_sealed_chk does.
+	OutboundCredentialKeySealedMaxBytes = 64<<10 + SealedHybridOverheadBytes
+	// SnapshotSealedKeyMaxBytes bounds a sealed snapshot capture key, as
+	// snapshots_sealed_key_check does.
+	SnapshotSealedKeyMaxBytes = 4<<10 + SealedHybridOverheadBytes
 )
