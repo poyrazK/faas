@@ -177,22 +177,59 @@ func TestAppLayerReportKeptSizes(t *testing.T) {
 // spec: §4.6
 // ADR-20261129100000: a hard link is one more directory entry in the staged
 // image, not a second copy of its target, so the split's block estimate
-// counts the target once; two separate files of the same size count twice.
+// counts the file once. Extraction replaces a file instead of writing
+// through it, so a link made before a later layer replaced its target
+// still holds the old file, and both count.
 func TestOverAppLayerCapCountsHardLinksOnce(t *testing.T) {
-	split := sharedRuntimeSplit{plan: api.PlanFree, guestInitBytes: 1 << 20}
-	note := func(r *appLayerReport, h tar.Header) { r.noteSize(&h) }
-	const big = 170 << 20
-	linked := &appLayerReport{trackSizes: true}
-	note(linked, tar.Header{Name: "app/.output/server/blob", Typeflag: tar.TypeReg, Size: big})
-	note(linked, tar.Header{Name: "app/.output/server/blob-link", Typeflag: tar.TypeLink, Linkname: "app/.output/server/blob"})
-	if split.overAppLayerCap(linked) {
-		t.Fatal("a 170 MB file and its hard link are over the Free app layer cap")
+	// A fixed 256 MB app filesystem, whatever the plans hold.
+	const capMB = 256
+	limits := api.Limits{Plan: api.PlanFree, AppLayerMaxMB: capMB}
+	split := sharedRuntimeSplit{
+		plan:           api.PlanFree,
+		guestInitBytes: 1 << 20,
+		limitsFor:      func(api.Plan) (api.Limits, bool) { return limits, true },
 	}
-	copied := &appLayerReport{trackSizes: true}
-	note(copied, tar.Header{Name: "app/.output/server/blob", Typeflag: tar.TypeReg, Size: big})
-	note(copied, tar.Header{Name: "app/.output/server/blob-copy", Typeflag: tar.TypeReg, Size: big})
-	if !split.overAppLayerCap(copied) {
-		t.Fatal("two 170 MB files fit the Free app layer cap")
+	// Each file alone fits; two of them do not.
+	const big = (capMB * 2 / 3) << 20
+	blob, link := "app/.output/server/blob", "app/.output/server/blob-link"
+	type entry struct {
+		layer int
+		hdr   tar.Header
+	}
+	for _, tc := range []struct {
+		name    string
+		entries []entry
+		over    bool
+	}{
+		{"file and its link", []entry{
+			{0, tar.Header{Name: blob, Typeflag: tar.TypeReg, Size: big}},
+			{0, tar.Header{Name: link, Typeflag: tar.TypeLink, Linkname: blob}},
+		}, false},
+		{"two files", []entry{
+			{0, tar.Header{Name: blob, Typeflag: tar.TypeReg, Size: big}},
+			{0, tar.Header{Name: link, Typeflag: tar.TypeReg, Size: big}},
+		}, true},
+		{"link kept after its target is replaced", []entry{
+			{0, tar.Header{Name: blob, Typeflag: tar.TypeReg, Size: big}},
+			{0, tar.Header{Name: link, Typeflag: tar.TypeLink, Linkname: blob}},
+			{1, tar.Header{Name: blob, Typeflag: tar.TypeReg, Size: big}},
+		}, true},
+		{"link to the replacement", []entry{
+			{0, tar.Header{Name: blob, Typeflag: tar.TypeReg, Size: 1}},
+			{1, tar.Header{Name: blob, Typeflag: tar.TypeReg, Size: big}},
+			{1, tar.Header{Name: link, Typeflag: tar.TypeLink, Linkname: blob}},
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &appLayerReport{trackSizes: true}
+			for _, e := range tc.entries {
+				r.layer = e.layer
+				r.noteSize(&e.hdr)
+			}
+			if got := split.overAppLayerCap(r); got != tc.over {
+				t.Fatalf("overAppLayerCap = %v, want %v", got, tc.over)
+			}
+		})
 	}
 }
 

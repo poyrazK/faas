@@ -424,16 +424,20 @@ type appLayerReport struct {
 	// the staged tree will hold them. Only the Nitro choice reads it.
 	trackSizes bool
 	keptSizes  map[string]keptFile
+	// inodes numbers the files keptSizes records; the last number given.
+	inodes int
 	// layer is the index of the layer being filtered.
 	layer int
 }
 
-// keptFile is a kept file's size and the layer that wrote it.
+// keptFile is a kept file's size, the layer that wrote it, and the file it
+// is: a hard link shares its target's inode, and a later layer's file at a
+// name is a new inode, so a link made before the name was replaced still
+// holds the old file.
 type keptFile struct {
 	size  int64
 	layer int
-	// linkOf is the kept name a hard link points at; empty for a file.
-	linkOf string
+	inode int
 }
 
 // keepName returns the name a kept entry has in the filtered layer: an /app

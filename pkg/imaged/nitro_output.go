@@ -23,7 +23,9 @@ func nitroOutputEntry(name string) bool {
 // a file or a whole directory, an opaque whiteout removes what earlier
 // layers put in its directory, and a hardlink is one more file of its
 // target's size (rootfs.InspectStaging's ContentBytes counts every link;
-// its block tally counts a link as one more directory entry).
+// its block tally counts each inode once, and a further link as one more
+// directory entry). Extraction replaces a file rather than writing through
+// it, so a link made before its target was replaced keeps the old inode.
 func (r *appLayerReport) noteSize(hdr *tar.Header) {
 	if !r.trackSizes {
 		return
@@ -49,11 +51,12 @@ func (r *appLayerReport) noteSize(hdr *tar.Header) {
 			}
 		}
 	case hdr.Typeflag == tar.TypeReg:
-		r.keptSizes[name] = keptFile{size: hdr.Size, layer: r.layer}
+		r.inodes++
+		r.keptSizes[name] = keptFile{size: hdr.Size, layer: r.layer, inode: r.inodes}
 	case hdr.Typeflag == tar.TypeLink:
 		if target, ok := r.keepName(hdr.Linkname); ok {
 			if f, ok := r.keptSizes[pathpkg.Clean(target)]; ok {
-				r.keptSizes[name] = keptFile{size: f.size, layer: r.layer, linkOf: pathpkg.Clean(target)}
+				r.keptSizes[name] = keptFile{size: f.size, layer: r.layer, inode: f.inode}
 			}
 		}
 	}
@@ -91,12 +94,14 @@ func (s sharedRuntimeSplit) overAppLayerCap(r *appLayerReport) bool {
 	// split and the build admit the same layers.
 	var tally rootfs.BlockTally
 	tally.File("sbin/init", s.guestInitBytes)
+	tallied := map[int]bool{}
 	for name, f := range r.keptSizes {
 		files++
 		bytes += f.size
-		if _, ok := r.keptSizes[f.linkOf]; ok && f.linkOf != "" {
+		if tallied[f.inode] {
 			tally.Link(name)
 		} else {
+			tallied[f.inode] = true
 			tally.File(name, f.size)
 		}
 		if f.size < 4096 {
