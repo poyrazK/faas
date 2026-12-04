@@ -9144,6 +9144,12 @@ func startupCrashExcerpt(detail string) []string {
 // error-looking one, or the last eight when none matches. Blank lines and
 // guest-init noise are dropped. A project deploy uses it on a failed
 // service's log lines, whose tail is often stack frames below the error.
+//
+// Stack frames ("at com.x.Exception...(X.java:1)", "... 12 more") are never
+// the start, though they may name an Exception class. A Python traceback
+// ends with its exception, whose class need not look like an error
+// ("psycopg2.errors.InsufficientPrivilege: ..."), so once the match is in a
+// traceback the excerpt is its tail.
 func crashExcerptLines(raw []string) []string {
 	var lines []string
 	for _, line := range raw {
@@ -9159,10 +9165,24 @@ func crashExcerptLines(raw []string) []string {
 	start := len(lines) - 8
 	for j := len(lines) - 1; j >= 0; j-- {
 		l := lines[j]
+		if strings.HasPrefix(l, "at ") || strings.HasPrefix(l, "... ") {
+			continue
+		}
 		if strings.Contains(l, "Error:") || strings.Contains(l, "[emerg]") || strings.HasPrefix(l, "Traceback ") ||
 			strings.HasPrefix(l, "panic:") || strings.Contains(l, "Exception") || strings.HasPrefix(l, "fatal error:") {
 			start = j
 			break
+		}
+	}
+	if match := start; match >= 0 {
+		for t := match; t >= 0; t-- {
+			if strings.HasPrefix(lines[t], "Traceback ") {
+				// The match is the traceback, or its final exception.
+				if t == match || match >= len(lines)-8 {
+					start = max(t, len(lines)-8)
+				}
+				break
+			}
 		}
 	}
 	if start < 0 {

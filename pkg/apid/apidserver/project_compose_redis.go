@@ -227,7 +227,7 @@ func (s *server) applyComposeRedis(r *http.Request, acct state.Account, scope st
 			if problem := s.grantRedisCache(r.Context(), acct, cacheApp, app, binding.EnvKey, api.RedisBindingSourceCompose); problem != nil {
 				return problem
 			}
-			if problem := s.sealAndPersistRecorded(r.Context(), configActor(r, acct), acct, app, scope, binding.EnvKey, binding.Value, api.SecretClassPersistent, limits); problem != nil {
+			if problem := s.sealAndPersistRecorded(r, acct, app, scope, binding.EnvKey, binding.Value, api.SecretClassPersistent, limits); problem != nil {
 				return problem
 			}
 		}

@@ -92,12 +92,13 @@ func (s *server) beginConfigChangeAs(ctx context.Context, store state.ConfigRevi
 // latest revision no longer matched its values, so every env batch with
 // that expected revision was refused as env_batch_revision_conflict, and an
 // MCP agent re-planned in a loop until some other write recorded one (agent
-// eval rc.381). The change is unguarded: no customer value is being tried.
-func (s *server) sealAndPersistRecorded(ctx context.Context, actor string, acct state.Account, app state.App, scope, key, value, secretClass string, limits api.Limits) *api.Problem {
-	var change *configChange
-	if store, ok := s.store.(state.ConfigRevisionStore); ok {
-		change = s.beginConfigChangeAs(ctx, store, acct, app, scope, actor, false, key)
-	}
+// eval rc.381). It goes through the request's guard like `secrets set`
+// (and like a redis unbind's unset): an unguarded change would close a
+// guard still watching the customer's last change as superseded, and that
+// change would lose its automatic restore.
+func (s *server) sealAndPersistRecorded(r *http.Request, acct state.Account, app state.App, scope, key, value, secretClass string, limits api.Limits) *api.Problem {
+	ctx := r.Context()
+	change := s.beginConfigChange(r, acct, app, scope, key)
 	if problem := s.sealAndPersist(ctx, acct, app, scope, key, value, secretClass, limits); problem != nil {
 		s.abandonConfigChange(ctx, change)
 		return problem
