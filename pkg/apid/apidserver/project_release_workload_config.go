@@ -64,6 +64,7 @@ func (s *server) projectReleaseWorkloadConfig(r *http.Request, acct state.Accoun
 		}
 	}
 	groupReader, _ := s.store.(state.SecretGroupReleasePresenceReader)
+	intentReader, _ := s.store.(state.ProjectReleaseSecretIntentReader)
 	savedComplete, effectiveComplete, effectiveAvailable := 0, 0, 0
 	for _, app := range apps {
 		identity := api.ProjectReleaseWorkloadConfigDiff{AppID: app.ID, AppSlug: app.Slug,
@@ -113,7 +114,24 @@ func (s *server) projectReleaseWorkloadConfig(r *http.Request, acct state.Accoun
 					}
 				}
 			}
-			effective = compareReleaseEffectiveConfig(effective, window, old, current, deployment.OverrideEnvSecrets, groups)
+			// Scoped secret references use the catalog slug. The reserved
+			// default storage lane has no catalog entry or scoped intent.
+			var intent projectReleaseSecretIntentWindow
+			if identity.Scope == api.DefaultEnvScope {
+				intent.beforeKnown, intent.afterKnown = true, true
+			} else if intentReader != nil {
+				presence, err := intentReader.ReadProjectReleaseSecretIntent(ctx, window.environment, app.ID)
+				if err != nil {
+					logCustomerFailure(s.log, "read secret intent for effective config comparison", err)
+				} else if !presence.KnownFrom.IsZero() {
+					intent = projectReleaseSecretIntentWindow{
+						ProjectReleaseSecretIntent: presence,
+						beforeKnown:                !diff.Activation.RecordedAt.Before(presence.KnownFrom),
+						afterKnown:                 !through.Before(presence.KnownFrom),
+					}
+				}
+			}
+			effective = compareReleaseEffectiveConfig(effective, window, old, current, deployment.OverrideEnvSecrets, groups, intent)
 			review.effective.Workloads[len(review.effective.Workloads)-1] = effective
 			if effective.Coverage == api.ProjectReleaseImpactComplete {
 				effectiveComplete++

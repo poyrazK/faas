@@ -21,6 +21,26 @@ type resolvedReleasePlainInput struct {
 	origin api.ReleaseDiffConfigOrigin
 }
 
+type projectReleaseSecretIntentWindow struct {
+	state.ProjectReleaseSecretIntent
+	beforeKnown, afterKnown bool
+}
+
+func (intent projectReleaseSecretIntentWindow) mayDeliverSecret(key string, known bool, grants map[string]json.RawMessage, revision *state.ConfigRevision) bool {
+	if !known || intent.References[key] {
+		return true
+	}
+	if intent.Suppressions[key] {
+		return false
+	}
+	if len(grants) != 0 {
+		_, selected := grants[key]
+		return selected
+	}
+	_, saved := revision.Secrets[key]
+	return saved
+}
+
 func resolveReleasePlainInput(key string, shared, own map[string]string) resolvedReleasePlainInput {
 	if value, exists := own[key]; exists {
 		return resolvedReleasePlainInput{value: value, origin: api.ReleaseDiffAppConfig}
@@ -33,6 +53,7 @@ func resolveReleasePlainInput(key string, shared, own map[string]string) resolve
 
 func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, window *projectReleasePlainConfigWindow,
 	before, after *state.ConfigRevision, secretOverrides json.RawMessage, groups state.ProjectEnvironmentSealedPresence,
+	intent projectReleaseSecretIntentWindow,
 ) api.ProjectReleaseEffectiveConfigDiff {
 	if window == nil || before == nil || after == nil {
 		return diff
@@ -55,15 +76,13 @@ func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, w
 	diff.Coverage = api.ProjectReleaseImpactComplete
 	for _, key := range slices.Sorted(maps.Keys(keys)) {
 		row := api.ProjectReleaseEffectiveConfigKey{Key: key}
-		_, sealedBefore := before.Secrets[key]
-		_, sealedAfter := after.Secrets[key]
-		_, ref := refs[key]
 		_, ownBefore := before.Variables[key]
 		_, ownAfter := after.Variables[key]
 		inheritedOpaque := len(refs) == 0 &&
 			(!ownBefore && (!window.sealed.BeforeKnown || !groups.BeforeKnown || window.sealed.Before[key] || groups.Before[key]) ||
 				!ownAfter && (!window.sealed.AfterKnown || !groups.AfterKnown || window.sealed.After[key] || groups.After[key]))
-		if sealedBefore || sealedAfter || ref || inheritedOpaque {
+		if inheritedOpaque || intent.mayDeliverSecret(key, intent.beforeKnown, refs, before) ||
+			intent.mayDeliverSecret(key, intent.afterKnown, refs, after) {
 			row.Kind = api.ProjectEffectiveConfigUnknown
 			diff.UnknownCount++
 			diff.Coverage = api.ProjectReleaseImpactPartial

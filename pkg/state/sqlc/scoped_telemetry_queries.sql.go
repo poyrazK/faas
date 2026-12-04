@@ -122,33 +122,35 @@ func (q *Queries) ListRouteTrafficReleases(ctx context.Context, db DBTX, arg Lis
 }
 
 const listScopedObservedRoutes = `-- name: ListScopedObservedRoutes :many
-SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
-  THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
-FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
-JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
-WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
-AND d.scope=$3 AND t.received_at>=$4 AND t.received_at<=$5
-AND t.route NOT IN ('', '__route_other__', t.method || ' __route_other__') AND t.method<>''
-ORDER BY route LIMIT $6
+WITH routes AS (
+  SELECT DISTINCT (CASE WHEN t.route IN ('__route_other__', t.method || ' __route_other__') THEN '__route_other__'
+    WHEN starts_with(t.route, t.method || ' ') THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
+  FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+  JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
+  WHERE a.id=$2 AND a.account_id=$3 AND a.status<>'deleted'
+  AND (d.scope=$4 OR ($4='production' AND d.scope='default'))
+  AND t.received_at>=$5 AND t.received_at<=$6 AND t.route<>'' AND t.method<>''
+)
+SELECT route FROM routes ORDER BY (route='__route_other__') DESC, route LIMIT $1
 `
 
 type ListScopedObservedRoutesParams struct {
+	RowLimit  int32
 	AppID     pgtype.UUID
 	AccountID pgtype.UUID
 	Scope     string
 	Since     pgtype.Timestamptz
 	Until     pgtype.Timestamptz
-	RowLimit  int32
 }
 
 func (q *Queries) ListScopedObservedRoutes(ctx context.Context, db DBTX, arg ListScopedObservedRoutesParams) ([]string, error) {
 	rows, err := db.Query(ctx, listScopedObservedRoutes,
+		arg.RowLimit,
 		arg.AppID,
 		arg.AccountID,
 		arg.Scope,
 		arg.Since,
 		arg.Until,
-		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -504,8 +506,8 @@ WITH route_rows AS (
   SELECT t.latency_ms, t.count, t.status, t.received_at,
          CASE WHEN $1::text='' THEN true
               WHEN d.id IS NULL THEN NULL
-              WHEN d.scope<>$1::text THEN false
-              WHEN d.scope='default' THEN true
+              WHEN d.scope<>$1::text AND NOT ($1::text='production' AND d.scope='default') THEN false
+              WHEN $1::text='default' THEN true
               WHEN EXISTS (
                 SELECT 1 FROM project_environment_workload_deployment_specs ds
                 JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
@@ -515,8 +517,8 @@ WITH route_rows AS (
               WHEN EXISTS (
                 SELECT 1 FROM project_environments e
                 JOIN apps a ON a.id=d.app_id AND a.project_id=e.project_id AND a.account_id=e.account_id
-                WHERE e.id=nullif($2::text,'')::uuid AND e.slug=d.scope AND e.account_id=t.account_id
-                AND (EXISTS (
+                WHERE e.id=nullif($2::text,'')::uuid AND e.slug=$1::text AND e.account_id=t.account_id
+                AND (d.scope='default' OR EXISTS (
                   SELECT 1 FROM project_release_activation_receipts r
                   WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
                 ) OR EXISTS (

@@ -99,8 +99,9 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 	}
 	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?environment=production", nil, nil)
 	routes = api.AppRoutesResponse{}
-	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 1 || routes.Routes[0] != "GET /default" || routes.CapHit {
-		t.Fatalf("production should show the serving legacy scope without a false cap: %d %s", r.Code, r.Body)
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 1 ||
+		routes.Routes[0] != "GET /production" || !routes.CapHit || !routes.ObservedCapHit || routes.RetainedCapHit {
+		t.Fatalf("production route inventory should preserve overflow: %d %s", r.Code, r.Body)
 	}
 	compareUntil := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
 	e.s.store = routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)}

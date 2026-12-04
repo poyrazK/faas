@@ -28994,6 +28994,29 @@ END $$;
 
 
 --
+-- Name: record_release_secret_intent_presence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_release_secret_intent_presence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    target record;
+BEGIN
+    IF TG_OP = 'DELETE' THEN target := OLD; ELSE target := NEW; END IF;
+    -- Intent identity is immutable. The reserved scope suffix keeps this
+    -- history independent of the ordinary runtime change boundary.
+    INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
+    SELECT id, target.scope || ':secret-intent', clock_timestamp()
+    FROM apps WHERE id = target.app_id AND status <> 'deleted'
+    ON CONFLICT (app_id, scope) DO UPDATE
+        SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: record_request_analytics_coverage(text, uuid, boolean, bigint, jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -62566,6 +62589,7 @@ CREATE TABLE public.project_environment_secret_history_state (
     singleton boolean DEFAULT true NOT NULL,
     recording_started_at timestamp with time zone NOT NULL,
     group_presence_recording_started_at timestamp with time zone,
+    secret_intent_recording_started_at timestamp with time zone,
     CONSTRAINT project_environment_secret_history_state_singleton_check CHECK (singleton)
 );
 
@@ -106598,10 +106622,24 @@ CREATE TRIGGER release_env_runtime_configuration BEFORE INSERT OR DELETE OR UPDA
 
 
 --
+-- Name: app_environment_secret_refs release_secret_reference_presence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_secret_reference_presence AFTER INSERT OR DELETE OR UPDATE ON public.app_environment_secret_refs FOR EACH ROW EXECUTE FUNCTION public.record_release_secret_intent_presence();
+
+
+--
 -- Name: app_secrets release_secret_snapshot_owned; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER release_secret_snapshot_owned BEFORE INSERT OR DELETE OR UPDATE ON public.app_secrets FOR EACH ROW EXECUTE FUNCTION public.reject_pinned_release_secret_mutation();
+
+
+--
+-- Name: app_environment_secret_ref_suppressions release_secret_suppression_presence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_secret_suppression_presence AFTER INSERT OR DELETE OR UPDATE ON public.app_environment_secret_ref_suppressions FOR EACH ROW EXECUTE FUNCTION public.record_release_secret_intent_presence();
 
 
 --

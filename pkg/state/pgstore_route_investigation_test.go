@@ -83,6 +83,40 @@ func TestPgRouteReleaseMarkersKeepActiveProjectGraph(t *testing.T) {
 	if !traffic.AmbiguousScope || traffic.Requests != 0 {
 		t.Fatalf("graph telemetry for a different environment = %+v", traffic)
 	}
+	// The production environment spans both deployment lanes across a cutover.
+	// An explicitly requested default scope still reads just the legacy lane.
+	legacyRequestAt := events[0].RecordedAt.Add(-time.Second)
+	_, err = pool.Exec(ctx, `
+		WITH legacy AS (
+			INSERT INTO deployments (app_id, revision, image_digest, status, traffic_percent, traffic_percent_explicit, rollout_state, created_at)
+			VALUES ($2, 53, 'sha256:legacy', 'superseded', 0, true, 'complete', $3::timestamptz - interval '1 minute')
+			RETURNING id
+		)
+		INSERT INTO request_telemetry (account_id, app_id, deployment_id, route, method, status, latency_ms, count, received_at)
+		SELECT $1, $2, id, 'GET /checkout', 'GET', 200, 10, 37, $3 FROM legacy`, accountID, appID, legacyRequestAt)
+	check(err)
+	args.EnvironmentID = env.ID
+	args.DeploymentID = pgtype.UUID{}
+	args.WindowFrom = state.NewPgtypeTime(legacyRequestAt.Add(-time.Second))
+	throughCutover := args.WindowUntil
+	args.WindowUntil = state.NewPgtypeTime(events[0].RecordedAt)
+	traffic, err = store.ReadRouteTraffic(ctx, args)
+	check(err)
+	if traffic.AmbiguousScope || traffic.Requests != 37 {
+		t.Fatalf("legacy window for the production environment = %+v", traffic)
+	}
+	args.WindowUntil = throughCutover
+	traffic, err = store.ReadRouteTraffic(ctx, args)
+	check(err)
+	if traffic.AmbiguousScope || traffic.Requests != 49 {
+		t.Fatalf("production window across the cutover = %+v", traffic)
+	}
+	args.Scope, args.EnvironmentID = api.DefaultEnvScope, ""
+	traffic, err = store.ReadRouteTraffic(ctx, args)
+	check(err)
+	if traffic.AmbiguousScope || traffic.Requests != 37 {
+		t.Fatalf("explicit default lane = %+v", traffic)
+	}
 }
 
 func TestPgRouteReleaseMarkersSurviveRepromotion(t *testing.T) {

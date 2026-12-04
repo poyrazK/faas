@@ -1,12 +1,14 @@
 -- name: ListScopedObservedRoutes :many
-SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
-  THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
-FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
-JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
-WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
-AND d.scope=sqlc.arg(scope) AND t.received_at>=sqlc.arg(since) AND t.received_at<=sqlc.arg(until)
-AND t.route NOT IN ('', '__route_other__', t.method || ' __route_other__') AND t.method<>''
-ORDER BY route LIMIT sqlc.arg(row_limit);
+WITH routes AS (
+  SELECT DISTINCT (CASE WHEN t.route IN ('__route_other__', t.method || ' __route_other__') THEN '__route_other__'
+    WHEN starts_with(t.route, t.method || ' ') THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
+  FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+  JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
+  WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
+  AND (d.scope=sqlc.arg(scope) OR (sqlc.arg(scope)='production' AND d.scope='default'))
+  AND t.received_at>=sqlc.arg(since) AND t.received_at<=sqlc.arg(until) AND t.route<>'' AND t.method<>''
+)
+SELECT route FROM routes ORDER BY (route='__route_other__') DESC, route LIMIT sqlc.arg(row_limit);
 
 -- name: ReadRouteTraffic :one
 -- Counts are weighted by collapsed telemetry rows, as in request analytics.
@@ -14,8 +16,8 @@ WITH route_rows AS (
   SELECT t.latency_ms, t.count, t.status, t.received_at,
          CASE WHEN sqlc.arg(scope)::text='' THEN true
               WHEN d.id IS NULL THEN NULL
-              WHEN d.scope<>sqlc.arg(scope)::text THEN false
-              WHEN d.scope='default' THEN true
+              WHEN d.scope<>sqlc.arg(scope)::text AND NOT (sqlc.arg(scope)::text='production' AND d.scope='default') THEN false
+              WHEN sqlc.arg(scope)::text='default' THEN true
               WHEN EXISTS (
                 SELECT 1 FROM project_environment_workload_deployment_specs ds
                 JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
@@ -25,8 +27,8 @@ WITH route_rows AS (
               WHEN EXISTS (
                 SELECT 1 FROM project_environments e
                 JOIN apps a ON a.id=d.app_id AND a.project_id=e.project_id AND a.account_id=e.account_id
-                WHERE e.id=nullif(sqlc.arg(environment_id)::text,'')::uuid AND e.slug=d.scope AND e.account_id=t.account_id
-                AND (EXISTS (
+                WHERE e.id=nullif(sqlc.arg(environment_id)::text,'')::uuid AND e.slug=sqlc.arg(scope)::text AND e.account_id=t.account_id
+                AND (d.scope='default' OR EXISTS (
                   SELECT 1 FROM project_release_activation_receipts r
                   WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
                 ) OR EXISTS (

@@ -612,7 +612,7 @@ func (m *MemStore) copyProjectEnvironmentSecretReferencesLocked(apps map[string]
 	}
 	for key, row := range rows {
 		m.appEnvironmentSecretRefs[key] = row
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(key.AppID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(key.AppID, target.Slug, now)
 	}
 	return len(rows)
 }
@@ -626,7 +626,7 @@ func (m *MemStore) copyProjectEnvironmentSecretSuppressionsLocked(apps map[strin
 	}
 	for key := range rows {
 		m.appEnvironmentSecretSuppressions[key] = now
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(key.AppID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(key.AppID, target.Slug, now)
 	}
 }
 

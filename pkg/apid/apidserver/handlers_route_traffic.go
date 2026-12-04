@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -130,15 +129,10 @@ func (s *server) readRouteTraffic(ctx context.Context, accountID string, window 
 	defer cancel()
 	params := sqlc.ReadRouteTrafficParams{
 		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(out.AppID), EnvironmentID: out.EnvironmentID,
-		Method: out.Method, Path: out.Path,
+		Method: out.Method, Path: out.Path, Scope: out.Scope,
 	}
-	// Resolve the serving lane at most once, even if Production moves between
-	// lanes during the read. Missing coverage doesn't require a lane lookup.
-	scope := sync.OnceValues(func() (string, error) {
-		return s.routeTelemetryStorageScope(ctx, out.AppID, out.Scope)
-	})
 	current := api.RouteTrafficWindow{From: window.From, Until: window.Until}
-	lastObservedAt, err := s.readRouteTrafficWindow(ctx, reader, params, scope, out.AppID, window.AsOf, &current)
+	lastObservedAt, err := s.readRouteTrafficWindow(ctx, reader, params, out.AppID, window.AsOf, &current)
 	if err != nil {
 		return routeAnalyticsProblem(err, "route traffic")
 	}
@@ -146,7 +140,7 @@ func (s *server) readRouteTraffic(ctx context.Context, accountID string, window 
 	out.Requests, out.ErrorRatePct, out.P95MS = current.Requests, current.ErrorRatePct, current.P95MS
 	out.LastObservedAt = lastObservedAt
 	if out.Previous != nil && len(out.Previous.TelemetryGaps) == 0 {
-		if _, err := s.readRouteTrafficWindow(ctx, reader, params, scope, out.AppID, window.AsOf, out.Previous); err != nil {
+		if _, err := s.readRouteTrafficWindow(ctx, reader, params, out.AppID, window.AsOf, out.Previous); err != nil {
 			out.Previous.TelemetryComplete = nil
 			out.Previous.TelemetryGaps = []string{"telemetry_read_unavailable"}
 		}
@@ -154,17 +148,12 @@ func (s *server) readRouteTraffic(ctx context.Context, accountID string, window 
 	return nil
 }
 
-func (s *server) readRouteTrafficWindow(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, scope func() (string, error), appID string, asOf time.Time, out *api.RouteTrafficWindow) (*time.Time, error) {
+func (s *server) readRouteTrafficWindow(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, appID string, asOf time.Time, out *api.RouteTrafficWindow) (*time.Time, error) {
 	window := requestAnalyticsWindow{From: out.From, Until: out.Until, AsOf: asOf}
 	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, appID, window)
 	out.TelemetryComplete, out.TelemetryGaps = coverageUnknownVerdict(complete, gaps)
 	if out.TelemetryComplete == nil || !*out.TelemetryComplete {
 		return nil, nil
-	}
-	var err error
-	params.Scope, err = scope()
-	if err != nil {
-		return nil, err
 	}
 	return readConfirmedRouteTraffic(ctx, reader, params, out)
 }

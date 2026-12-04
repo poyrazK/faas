@@ -15831,6 +15831,7 @@ type ProjectEnvironmentSecretHistoryState struct {
 	Singleton                       bool
 	RecordingStartedAt              pgtype.Timestamptz
 	GroupPresenceRecordingStartedAt pgtype.Timestamptz
+	SecretIntentRecordingStartedAt  pgtype.Timestamptz
 }
 
 type ProjectEnvironmentSecretVersion struct {

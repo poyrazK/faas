@@ -18679,6 +18679,7 @@
     "columns": [
       "group_presence_recording_started_at",
       "recording_started_at",
+      "secret_intent_recording_started_at",
       "singleton"
     ],
     "kind": "operational"

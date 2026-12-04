@@ -107,7 +107,7 @@ func (m *MemStore) materializeCloneSharedSecretsLocked(clone ProjectEnvironmentC
 			m.appEnvironmentSecretRefs = map[environmentSecretRefKey]environmentSecretRef{}
 		}
 		m.appEnvironmentSecretRefs[environmentSecretRefKey{app.ID, target.ID, r.Key}] = environmentSecretRef{Ref: r.SecretName, UpdatedAt: now}
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(app.ID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(app.ID, target.Slug, now)
 		refs++
 	}
 	for _, s := range captured.Suppressions {
@@ -119,7 +119,7 @@ func (m *MemStore) materializeCloneSharedSecretsLocked(clone ProjectEnvironmentC
 			m.appEnvironmentSecretSuppressions = map[environmentSecretRefKey]time.Time{}
 		}
 		m.appEnvironmentSecretSuppressions[environmentSecretRefKey{app.ID, target.ID, s.Key}] = now
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(app.ID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(app.ID, target.Slug, now)
 	}
 	m.linkCloneSecretGroupsLocked(clone, captured.GroupLinks, now)
 	return len(captured.Secrets), refs

@@ -29,7 +29,8 @@ func (s *PgStore) ListScopedObservedRoutes(ctx context.Context, account, app, sc
 	if err := s.operationalAppOwner(ctx, account, app); err != nil {
 		return nil, err
 	}
-	return sqlc.New().ListScopedObservedRoutes(ctx, s.pool, sqlc.ListScopedObservedRoutesParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), Scope: scope, Since: pgtype.Timestamptz{Time: since, Valid: true}, Until: pgtype.Timestamptz{Time: until, Valid: true}, RowLimit: api.RouteMetricsPerAppCap + 1})
+	// Leave room for the overflow marker as well as one extra named route.
+	return sqlc.New().ListScopedObservedRoutes(ctx, s.pool, sqlc.ListScopedObservedRoutesParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), Scope: scope, Since: pgtype.Timestamptz{Time: since, Valid: true}, Until: pgtype.Timestamptz{Time: until, Valid: true}, RowLimit: api.RouteMetricsPerAppCap + 2})
 }
 func (s *PgStore) ListScopedPendingRollbacks(ctx context.Context, account, app, scope string) ([]api.RollbackOperation, error) {
 	if err := s.operationalAppOwner(ctx, account, app); err != nil {

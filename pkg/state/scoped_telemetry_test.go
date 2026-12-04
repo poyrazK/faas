@@ -85,8 +85,8 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, app.ID, other.ID, now)
 	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'__route_other__','GET',504,1,$4)", acct.ID, app.ID, other.ID, now)
 	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, app.ID, "staging", now.Add(-time.Minute), now.Add(time.Minute))
-	if err != nil || len(routes) != 1 || routes[0] != "GET /stage" {
-		t.Fatalf("scope filtered after limiting: %v %v", routes, err)
+	if err != nil || len(routes) != 2 || routes[0] != "__route_other__" || routes[1] != "GET /stage" {
+		t.Fatalf("scoped route labels and overflow: %v %v", routes, err)
 	}
 	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), app.ID, "staging", now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("route ownership not checked")
