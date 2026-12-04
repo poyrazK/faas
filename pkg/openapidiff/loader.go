@@ -100,6 +100,9 @@ const (
 	// facet fingerprints, so the comparator cannot establish that unsupported
 	// facets were absent or unchanged.
 	SchemaUnknownSchemaBaselineIncomplete SchemaUnknownCode = "schema_baseline_incomplete"
+	// SchemaUnknownResponsePropertyAddition means the baseline may reject
+	// a response containing a newly declared field.
+	SchemaUnknownResponsePropertyAddition SchemaUnknownCode = "response_property_addition_unclassified"
 )
 
 // emptyUnsupportedFacetsSHA256 is the SHA-256 of JSON null, the canonical
@@ -279,6 +282,9 @@ type Schema struct {
 	// finding when their observable schema shape changes.
 	OneOf []*Schema `json:"oneOf,omitempty"`
 	AnyOf []*Schema `json:"anyOf,omitempty"`
+	// allOf retains release-document dependencies for comparison. V1
+	// promotion snapshots continue to fingerprint allOf as a raw facet.
+	allOf []*Schema
 	// Ref is the unresolved $ref string ("#/components/schemas/Foo").
 	// Empty when inlined.
 	Ref string `json:"$ref,omitempty"`
@@ -561,22 +567,24 @@ func (projection schemaProjection) parseSchema(raw any) (*Schema, error) {
 		}
 		sch.Items = child
 	}
-	if oneOf, ok := m["oneOf"].([]any); ok {
-		for _, v := range oneOf {
-			child, err := projection.parseSchema(v)
-			if err != nil {
-				return nil, fmt.Errorf("oneOf: %w", err)
-			}
-			sch.OneOf = append(sch.OneOf, child)
+	for _, group := range []struct {
+		keyword string
+		schemas *[]*Schema
+	}{
+		{keyword: "oneOf", schemas: &sch.OneOf},
+		{keyword: "anyOf", schemas: &sch.AnyOf},
+		{keyword: "allOf", schemas: &sch.allOf},
+	} {
+		if group.keyword == "allOf" && projection != releaseSchemaProjection {
+			continue
 		}
-	}
-	if anyOf, ok := m["anyOf"].([]any); ok {
-		for _, v := range anyOf {
-			child, err := projection.parseSchema(v)
+		alternatives, _ := m[group.keyword].([]any)
+		for _, raw := range alternatives {
+			child, err := projection.parseSchema(raw)
 			if err != nil {
-				return nil, fmt.Errorf("anyOf: %w", err)
+				return nil, fmt.Errorf("%s: %w", group.keyword, err)
 			}
-			sch.AnyOf = append(sch.AnyOf, child)
+			*group.schemas = append(*group.schemas, child)
 		}
 	}
 	return sch, nil

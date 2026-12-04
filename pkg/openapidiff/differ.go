@@ -57,6 +57,10 @@ func Compare(baseline, proposed *Spec) []SchemaBreak {
 // changes. Callers deciding whether to allow a promotion must inspect both
 // slices.
 func CompareDetailed(baseline, proposed *Spec) SchemaComparison {
+	return compareDetailed(baseline, proposed, false)
+}
+
+func compareDetailed(baseline, proposed *Spec, release bool) SchemaComparison {
 	if baseline == nil || proposed == nil {
 		return SchemaComparison{}
 	}
@@ -140,7 +144,7 @@ func CompareDetailed(baseline, proposed *Spec) SchemaComparison {
 						})
 						continue
 					}
-					comparison := diffSchema(pathKey, method, status, ct, baseSch, propSch, baseline, proposed)
+					comparison := diffSchemaDepth(pathKey, method, status, ct, baseSch, propSch, baseline, proposed, 0, release)
 					result.Breaks = append(result.Breaks, comparison.Breaks...)
 					result.Unknowns = append(result.Unknowns, comparison.Unknowns...)
 				}
@@ -155,29 +159,16 @@ func CompareDetailed(baseline, proposed *Spec) SchemaComparison {
 	return result
 }
 
-// diffSchema recursively compares two schemas at a known
-// path/method/status/content-type location. Returns a slice
-// of SchemaBreaks anchored to the same Path/Method/Status —
-// the caller appends.
-//
-// The recursion walks Properties and Items. Refs are resolved
-// against the parent Specs (each spec has its own Components
-// map, so a $ref may resolve differently on each side — the
-// differ treats that as a structural break too).
-func diffSchema(path, method, status, ct string, base, prop *Schema, baseSpec, propSpec *Spec) SchemaComparison {
-	return diffSchemaDepth(path, method, status, ct, base, prop, baseSpec, propSpec, 0)
-}
-
 const maxSchemaComparisonDepth = 8
 
-// diffSchemaDepth is the depth-bounded variant of diffSchema.
+// diffSchemaDepth recursively compares two schemas at a known response.
 // The OpenAPI schema graph is allowed to be cyclic (FilterCriteria
 // self-references for its $or/$and/payload branches; the schema
 // loader survives the cycle, but the recursive differ does not).
 // depth 0 starts at the initial node; depth 8 mirrors resolveRef's
 // maxDepth and any deeper walk returns no further breaks (the
 // already-recorded break at the cycle edge is what the user reads).
-func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSpec, propSpec *Spec, depth int) SchemaComparison {
+func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSpec, propSpec *Spec, depth int, release bool) SchemaComparison {
 	if depth >= maxSchemaComparisonDepth {
 		return SchemaComparison{}
 	}
@@ -248,6 +239,20 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			Before:       name,
 		})
 	}
+	if release && responsePropertyAdditionUnclassified(base) {
+		for name := range prop.Properties {
+			_, alreadyDeclared := base.Properties[name]
+			_, wasRequired := baseReq[name]
+			_, isRequired := propReq[name]
+			if alreadyDeclared || isRequired && !wasRequired {
+				continue
+			}
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				PathInSchema: "properties." + name, Code: SchemaUnknownResponsePropertyAddition,
+			})
+		}
+	}
 	// Unsupported union changes cannot yet be classified as breaking or
 	// additive. Other unsupported schema facets (enum, format, constraints,
 	// composition, and so on) receive the same treatment at their own node.
@@ -256,6 +261,10 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		unknownCode = schemaUnionUnknown(base, prop, baseSpec, propSpec)
 	} else {
 		unknownCode = schemaUnsupportedFacetUnknown(base, prop)
+	}
+	if unknownCode == "" && (len(base.allOf) != 0 || len(prop.allOf) != 0) &&
+		!schemaAlternativesEqual(base.allOf, prop.allOf, baseSpec, propSpec, hasUnevaluatedItems(base, prop), make(map[schemaRefPair]bool)) {
+		unknownCode = SchemaUnknownUnsupportedSchemaChange
 	}
 	if unknownCode != "" {
 		result.Unknowns = append(result.Unknowns, SchemaUnknown{
@@ -282,31 +291,31 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	for name, baseChild := range base.Properties {
 		if propChild, ok := prop.Properties[name]; ok {
 			childPathInSchema := "properties." + name
-			child := diffSchemaDepth(path, method, status, ct, baseChild, propChild, baseSpec, propSpec, depth+1)
+			child := diffSchemaDepth(path, method, status, ct, baseChild, propChild, baseSpec, propSpec, depth+1, release)
 			for _, b := range child.Breaks {
-				b.PathInSchema = joinPath(b.PathInSchema, childPathInSchema)
+				b.PathInSchema = joinPath(childPathInSchema, b.PathInSchema)
 				result.Breaks = append(result.Breaks, b)
 			}
 			for _, unknown := range child.Unknowns {
 				if baselineIncompleteAtNode && unknown.Code == SchemaUnknownSchemaBaselineIncomplete {
 					continue
 				}
-				unknown.PathInSchema = joinPath(unknown.PathInSchema, childPathInSchema)
+				unknown.PathInSchema = joinPath(childPathInSchema, unknown.PathInSchema)
 				result.Unknowns = append(result.Unknowns, unknown)
 			}
 		}
 	}
 	if base.Items != nil && prop.Items != nil {
-		child := diffSchemaDepth(path, method, status, ct, base.Items, prop.Items, baseSpec, propSpec, depth+1)
+		child := diffSchemaDepth(path, method, status, ct, base.Items, prop.Items, baseSpec, propSpec, depth+1, release)
 		for _, b := range child.Breaks {
-			b.PathInSchema = joinPath(b.PathInSchema, "items")
+			b.PathInSchema = joinPath("items", b.PathInSchema)
 			result.Breaks = append(result.Breaks, b)
 		}
 		for _, unknown := range child.Unknowns {
 			if baselineIncompleteAtNode && unknown.Code == SchemaUnknownSchemaBaselineIncomplete {
 				continue
 			}
-			unknown.PathInSchema = joinPath(unknown.PathInSchema, "items")
+			unknown.PathInSchema = joinPath("items", unknown.PathInSchema)
 			result.Unknowns = append(result.Unknowns, unknown)
 		}
 	}
@@ -387,7 +396,7 @@ func schemaUnsupportedFacetUnknown(base, prop *Schema) SchemaUnknownCode {
 	return SchemaUnknownSchemaBaselineIncomplete
 }
 
-func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, observeItems bool, seen map[schemaRefPair]bool) bool {
+func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, observeItems bool, activeRefs map[schemaRefPair]bool) bool {
 	if len(base) != len(prop) {
 		return false
 	}
@@ -395,7 +404,7 @@ func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, obs
 	for _, baseSchema := range base {
 		found := false
 		for i, propSchema := range prop {
-			if matched[i] || !schemaEquivalent(baseSchema, propSchema, baseSpec, propSpec, 0, observeItems, cloneSchemaRefPairs(seen)) {
+			if matched[i] || !schemaEquivalent(baseSchema, propSchema, baseSpec, propSpec, 0, observeItems, activeRefs) {
 				continue
 			}
 			matched[i] = true
@@ -409,9 +418,12 @@ func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, obs
 	return true
 }
 
-type schemaRefPair struct{ baseline, proposed string }
+type schemaRefPair struct {
+	baseline, proposed string
+	observeItems       bool
+}
 
-func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, observeItems bool, seen map[schemaRefPair]bool) bool {
+func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, observeItems bool, activeRefs map[schemaRefPair]bool) bool {
 	const maxComparisonDepth = 16
 	if base == nil || prop == nil {
 		return base == prop
@@ -420,11 +432,12 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, o
 		return false // uncertainty at the containing union is safer than a clean result.
 	}
 	if base.Ref != "" || prop.Ref != "" {
-		pair := schemaRefPair{baseline: base.Ref, proposed: prop.Ref}
-		if seen[pair] {
+		pair := schemaRefPair{baseline: base.Ref, proposed: prop.Ref, observeItems: observeItems}
+		if activeRefs[pair] {
 			return true
 		}
-		seen[pair] = true
+		activeRefs[pair] = true
+		defer delete(activeRefs, pair)
 	}
 	base = resolveRef(base, baseSpec)
 	prop = resolveRef(prop, propSpec)
@@ -441,7 +454,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, o
 	}
 	for name, baseChild := range base.Properties {
 		propChild, ok := prop.Properties[name]
-		if !ok || !schemaEquivalent(baseChild, propChild, baseSpec, propSpec, depth+1, false, seen) {
+		if !ok || !schemaEquivalent(baseChild, propChild, baseSpec, propSpec, depth+1, false, activeRefs) {
 			return false
 		}
 	}
@@ -449,22 +462,15 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, o
 	// schema. Properties and item subschemas apply to a different instance.
 	observeItems = observeItems || hasUnevaluatedItems(base, prop)
 	if schemaItemsPresenceChanged(base, prop, observeItems) ||
-		(base.Items != nil && prop.Items != nil && !schemaEquivalent(base.Items, prop.Items, baseSpec, propSpec, depth+1, false, seen)) {
+		(base.Items != nil && prop.Items != nil && !schemaEquivalent(base.Items, prop.Items, baseSpec, propSpec, depth+1, false, activeRefs)) {
 		return false
 	}
-	if !schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, observeItems, seen) ||
-		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, observeItems, seen) {
+	if !schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, observeItems, activeRefs) ||
+		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, observeItems, activeRefs) ||
+		!schemaAlternativesEqual(base.allOf, prop.allOf, baseSpec, propSpec, observeItems, activeRefs) {
 		return false
 	}
 	return true
-}
-
-func cloneSchemaRefPairs(in map[schemaRefPair]bool) map[schemaRefPair]bool {
-	copy := make(map[schemaRefPair]bool, len(in))
-	for pair := range in {
-		copy[pair] = true
-	}
-	return copy
 }
 
 func equalSchemaStrings(a, b []string) bool {
@@ -480,6 +486,44 @@ func equalSchemaStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// A property absent from the baseline's declarations may already be
+// constrained by another keyword. Retained snapshots can only prove an open
+// baseline when their fingerprint records no unsupported facets.
+func responsePropertyAdditionUnclassified(base *Schema) bool {
+	if base.Raw == nil {
+		return base.UnsupportedFacetsSHA256 != emptyUnsupportedFacetsSHA256
+	}
+	for _, key := range []string{"additionalProperties", "unevaluatedProperties"} {
+		raw, present := base.Raw[key]
+		if !present {
+			continue
+		}
+		switch value := raw.(type) {
+		case bool:
+			if !value {
+				return true
+			}
+		case map[string]any:
+			if len(value) != 0 {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	if patterns, ok := base.Raw["patternProperties"]; ok {
+		if entries, object := patterns.(map[string]any); !object || len(entries) != 0 {
+			return true
+		}
+	}
+	for _, key := range []string{"allOf", "anyOf", "oneOf", "not", "if", "dependentSchemas", "dependentRequired", "propertyNames", "maxProperties", "enum", "const"} {
+		if _, present := base.Raw[key]; present {
+			return true
+		}
+	}
+	return false
 }
 
 func releaseSchemaPair(base, prop *Schema) bool {
@@ -514,7 +558,7 @@ func schemaItemsPresenceChanged(base, prop *Schema, observeItems bool) bool {
 	// elements. An explicit schema can still contribute an annotation.
 	return items.Type != "" || items.Ref != "" || items.Nullable ||
 		len(items.Properties) != 0 || len(items.Required) != 0 || items.Items != nil ||
-		len(items.OneOf) != 0 || len(items.AnyOf) != 0 ||
+		len(items.OneOf) != 0 || len(items.AnyOf) != 0 || len(items.allOf) != 0 ||
 		items.UnsupportedFacetsSHA256 != emptyUnsupportedFacetsSHA256
 }
 

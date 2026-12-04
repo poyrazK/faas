@@ -42,8 +42,13 @@ func LoadDeploymentContract(raw []byte) (*Spec, error) {
 // request classifier. Captured response snapshots have no raw request inputs.
 func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.ReleaseDiffAPIContract) {
 	left, right := releaseResponseViews(base, target, hasDocuments, &out.Unknowns)
-	responses := CompareDetailed(left, right)
-	breakingFields := make(map[[5]string]bool, len(responses.Breaks))
+	responses := compareDetailed(left, right, true)
+	nonAdditiveFields := make(map[[5]string]bool, len(responses.Breaks))
+	for _, u := range responses.Unknowns {
+		if u.Code == SchemaUnknownResponsePropertyAddition {
+			nonAdditiveFields[[5]string{u.Path, u.Method, u.Status, u.MediaType, u.PathInSchema}] = true
+		}
+	}
 	for _, b := range responses.Breaks {
 		kind := string(b.Kind)
 		if b.Kind == SchemaKindFieldRemoved && b.PathInSchema == "" {
@@ -56,10 +61,10 @@ func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.
 			Kind: kind, Path: b.Path, Method: strings.ToUpper(b.Method), ResponseStatus: b.Status,
 			MediaType: b.MediaType, Location: b.PathInSchema, Before: b.Before, After: b.After,
 		})
-		breakingFields[[5]string{b.Path, b.Method, b.Status, b.MediaType, b.PathInSchema}] = true
+		nonAdditiveFields[[5]string{b.Path, b.Method, b.Status, b.MediaType, b.PathInSchema}] = true
 	}
 	for _, a := range CompareAdditive(left, right) {
-		if a.PathInSchema != "" && breakingFields[[5]string{a.Path, a.Method, a.Status, a.MediaType, a.PathInSchema}] {
+		if a.PathInSchema != "" && nonAdditiveFields[[5]string{a.Path, a.Method, a.Status, a.MediaType, a.PathInSchema}] {
 			continue
 		}
 		out.Additions = append(out.Additions, api.ReleaseDiffContractFinding{
@@ -363,7 +368,8 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 		}
 		resolved = spec.Components[name]
 	}
-	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) + len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf)
+	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) +
+		len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
 	if *budget < 0 || depth >= 8 {
 		return false
 	}
@@ -372,7 +378,7 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 			return false
 		}
 	}
-	for _, alternatives := range [][]*Schema{resolved.OneOf, resolved.AnyOf} {
+	for _, alternatives := range [][]*Schema{resolved.OneOf, resolved.AnyOf, resolved.allOf} {
 		for _, child := range alternatives {
 			if !releaseResponseSchemaReady(spec, child, depth+1, budget) {
 				return false

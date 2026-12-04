@@ -466,10 +466,18 @@ func TestDeploymentContractScopesEvaluatedItemsToResponse(t *testing.T) {
 	const items = `{"type":"array","items":true}`
 	const array = `{"type":"array"}`
 	const referencedArray = `{"anyOf":[{"$ref":"#/components/schemas/OrderArray"}],"unevaluatedItems":false}`
+	const composedArray = `{"allOf":[{"$ref":"#/components/schemas/OrderArray"}],"unevaluatedItems":false}`
+	const sharedReference = `{"anyOf":[{"type":"object","properties":{
+		"unrestricted":{"$ref":"#/components/schemas/OrderArray"},
+		"closed":{"anyOf":[{"$ref":"#/components/schemas/OrderArray"}],"unevaluatedItems":false}
+	}}]}`
+	const componentWithItems = `{"schemas":{"OrderArray":{"type":"array","items":true}}}`
+	const componentWithoutItems = `{"schemas":{"OrderArray":{"type":"array"}}}`
 	for _, tc := range []struct {
 		name           string
 		before, after  *Spec
 		wantPath, kind string
+		repetitions    int
 	}{
 		{
 			name:   "example data",
@@ -484,9 +492,28 @@ func TestDeploymentContractScopesEvaluatedItemsToResponse(t *testing.T) {
 		},
 		{
 			name:     "referenced alternative on the same array instance",
-			before:   document(referencedArray, array, `{"schemas":{"OrderArray":{"type":"array","items":true}}}`),
-			after:    document(referencedArray, array, `{"schemas":{"OrderArray":{"type":"array"}}}`),
+			before:   document(referencedArray, array, componentWithItems),
+			after:    document(referencedArray, array, componentWithoutItems),
 			wantPath: "/orders", kind: "unsupported_union_change",
+		},
+		{
+			name:     "referenced allOf on the same array instance",
+			before:   document(composedArray, array, componentWithItems),
+			after:    document(composedArray, array, componentWithoutItems),
+			wantPath: "/orders", kind: "unsupported_schema_change",
+		},
+		{
+			name:   "stable allOf reference",
+			before: document(composedArray, array, componentWithItems),
+			after:  document(composedArray, array, componentWithItems),
+		},
+		{
+			name:        "a sibling reference must be compared in its own context",
+			before:      document(sharedReference, array, componentWithItems),
+			after:       document(sharedReference, array, componentWithoutItems),
+			wantPath:    "/orders",
+			kind:        "unsupported_union_change",
+			repetitions: 128,
 		},
 		{
 			name:   "a property applies to a different instance",
@@ -495,20 +522,106 @@ func TestDeploymentContractScopesEvaluatedItemsToResponse(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var out api.ReleaseDiffAPIContract
-			CompareDeploymentContracts(tc.before, tc.after, true, &out)
-			if out.BreakingCount != 0 || out.AdditionCount != 0 {
-				t.Fatalf("expected no confirmed change: %+v", out)
-			}
-			if tc.wantPath == "" {
-				if out.UnknownCount != 0 || out.Status != api.ReleaseDiffContractComplete {
-					t.Fatalf("expected no response changes: %+v", out)
+			for range max(1, tc.repetitions) {
+				var out api.ReleaseDiffAPIContract
+				CompareDeploymentContracts(tc.before, tc.after, true, &out)
+				if out.BreakingCount != 0 || out.AdditionCount != 0 {
+					t.Fatalf("expected no confirmed change: %+v", out)
 				}
-			} else if out.UnknownCount != 1 || out.Status != api.ReleaseDiffContractPartial ||
-				out.Unknowns[0].Path != tc.wantPath || out.Unknowns[0].Kind != tc.kind {
-				t.Fatalf("expected a single %s at %q: %+v", tc.kind, tc.wantPath, out)
+				if tc.wantPath == "" {
+					if out.UnknownCount != 0 || out.Status != api.ReleaseDiffContractComplete {
+						t.Fatalf("expected no response changes: %+v", out)
+					}
+				} else if out.UnknownCount != 1 || out.Status != api.ReleaseDiffContractPartial ||
+					out.Unknowns[0].Path != tc.wantPath || out.Unknowns[0].Kind != tc.kind {
+					t.Fatalf("expected a single %s at %q: %+v", tc.kind, tc.wantPath, out)
+				}
 			}
 		})
+	}
+}
+
+func TestDeploymentContractClassifiesNewPropertiesAgainstBaseline(t *testing.T) {
+	document := func(schema string) string {
+		return fmt.Sprintf(`{"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{
+			"200":{"description":"ok","content":{"application/json":{"schema":%s}}}
+		}}}}}`, schema)
+	}
+	const baselineShape = `"type":"object","properties":{"id":{"type":"string"}}`
+	const targetShape = `"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"}}`
+	for _, tc := range []struct {
+		name, constraint string
+		unclassified     bool
+	}{
+		{name: "open baseline"},
+		{name: "explicitly open baseline", constraint: `,"additionalProperties":true`},
+		{name: "closed baseline", constraint: `,"additionalProperties":false`, unclassified: true},
+		{name: "typed extra properties", constraint: `,"additionalProperties":{"type":"integer"}`, unclassified: true},
+		{name: "pattern constrains new property", constraint: `,"patternProperties":{"^label$":{"type":"integer"}}`, unclassified: true},
+		{name: "unevaluated properties are forbidden", constraint: `,"unevaluatedProperties":false`, unclassified: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := document("{" + baselineShape + tc.constraint + "}")
+			after := document("{" + targetShape + tc.constraint + "}")
+			check := func(base, target *Spec, hasDocuments bool) {
+				t.Helper()
+				var out api.ReleaseDiffAPIContract
+				CompareDeploymentContracts(base, target, hasDocuments, &out)
+				if tc.unclassified {
+					if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount != 0 || out.AdditionCount != 0 || out.UnknownCount != 1 ||
+						out.Unknowns[0].Kind != string(SchemaUnknownResponsePropertyAddition) || out.Unknowns[0].Location != "properties.label" {
+						t.Fatalf("new property should be unclassified against a constrained baseline: %+v", out)
+					}
+				} else if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount != 0 || out.UnknownCount != 0 || out.AdditionCount != 1 {
+					t.Fatalf("open baseline should permit the addition: %+v", out)
+				}
+			}
+			check(deploymentContractFixture(t, before), deploymentContractFixture(t, after), true)
+			if tc.name == "closed baseline" {
+				capture := func(document string) *Spec {
+					t.Helper()
+					spec, err := LoadBytes([]byte(document))
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, _, err := MarshalSnapshot(spec)
+					if err != nil {
+						t.Fatal(err)
+					}
+					spec, err = UnmarshalSnapshot(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return spec
+				}
+				check(capture(before), capture(after), false)
+			}
+		})
+	}
+}
+
+func TestDeploymentContractNestedFindingsUseParentFirstPaths(t *testing.T) {
+	document := func(item string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{
+			"200":{"description":"ok","content":{"application/json":{"schema":{
+				"type":"object","properties":{"orders":{"type":"array","items":%s}}
+			}}}}
+		}}}}}`, item))
+	}
+	from := document(`{"type":"object"}`)
+	to := document(`{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}`)
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(from, to, true, &out)
+	const location = "properties.orders.items.properties.id"
+	if out.BreakingCount != 1 || out.AdditionCount != 0 || out.UnknownCount != 0 ||
+		out.Breaking[0].Kind != "required_added" || out.Breaking[0].Location != location {
+		t.Fatalf("a required property should produce a single finding at %q: %+v", location, out)
+	}
+
+	out = api.ReleaseDiffAPIContract{}
+	CompareDeploymentContracts(to, document(`{"type":"object","required":["id"],"properties":{"id":{}}}`), true, &out)
+	if out.UnknownCount != 1 || out.Unknowns[0].Location != location+".type" {
+		t.Fatalf("nested unknown should use the same parent-first path: %+v", out)
 	}
 }
 
