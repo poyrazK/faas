@@ -1,0 +1,157 @@
+// adr: 20261124075005
+package mcpmanagement
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/png"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// fakeEvalDesktop answers gregale-desktop runs like the desktop image does.
+type fakeEvalDesktop struct {
+	mu   sync.Mutex
+	runs [][]string
+}
+
+func (f *fakeEvalDesktop) exec(_ context.Context, id string, cmd []string, env map[string]string, _ time.Duration, _ int) (DesktopExecResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id != "gde-1" {
+		return DesktopExecResult{ExitCode: desktopNotADesktop}, nil
+	}
+	if env["DISPLAY"] != ":0" || cmd[0] != desktopCommand {
+		return DesktopExecResult{ExitCode: 2, Stderr: "bad call"}, nil
+	}
+	f.runs = append(f.runs, cmd[1:])
+	switch cmd[1] {
+	case "screenshot":
+		var buf bytes.Buffer
+		_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 3)))
+		return DesktopExecResult{Stdout: base64.StdEncoding.EncodeToString(buf.Bytes())}, nil
+	case "tree":
+		return DesktopExecResult{Stdout: "[1] push button \"Save\" @10,10 actions=press\n"}, nil
+	}
+	return DesktopExecResult{}, nil
+}
+
+func connectDesktopEval(t *testing.T, pixels bool) (*mcp.ClientSession, *fakeEvalDesktop) {
+	t.Helper()
+	fake := &fakeEvalDesktop{}
+	s, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: fake.exec, PixelsOnly: pixels})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := s.Connect(t.Context(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "desktop-eval-test", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs, fake
+}
+
+func evalCall(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) (*mcp.CallToolResult, string) {
+	t.Helper()
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	text := ""
+	if len(res.Content) > 0 {
+		if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+			text = tc.Text
+		}
+	}
+	return res, text
+}
+
+func TestDesktopEvalServerToolsAndSchemas(t *testing.T) {
+	for _, tc := range []struct {
+		pixels   bool
+		hasTree  bool
+		describe string
+	}{{false, true, desktopActDescription}, {true, false, desktopActPixelsDescription}} {
+		cs, _ := connectDesktopEval(t, tc.pixels)
+		list, err := cs.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		props := map[string][]string{}
+		for _, tool := range list.Tools {
+			names = append(names, tool.Name)
+			raw, _ := json.Marshal(tool.InputSchema)
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+			}
+			_ = json.Unmarshal(raw, &schema)
+			for p := range schema.Properties {
+				props[tool.Name] = append(props[tool.Name], p)
+			}
+			if tool.Name == "gregale_act_sandbox_desktop" && tool.Description != tc.describe {
+				t.Errorf("pixels=%v: act description %q", tc.pixels, tool.Description)
+			}
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, []string{"gregale_act_sandbox_desktop", "gregale_screenshot_sandbox_desktop"}) {
+			t.Fatalf("tools = %v", names)
+		}
+		for tool, field := range map[string]string{"gregale_screenshot_sandbox_desktop": "tree", "gregale_act_sandbox_desktop": "ref"} {
+			if got := slices.Contains(props[tool], field); got != tc.hasTree {
+				t.Errorf("pixels=%v: %s has %s = %v", tc.pixels, tool, field, got)
+			}
+		}
+	}
+}
+
+func TestDesktopEvalServerRunsTheToolsThroughExec(t *testing.T) {
+	cs, fake := connectDesktopEval(t, false)
+	res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "tree": true})
+	if res.IsError || !strings.Contains(text, `"width":4`) || !strings.Contains(text, "push button") || len(res.Content) != 2 {
+		t.Fatalf("screenshot: error=%v %s", res.IsError, text)
+	}
+	if _, ok := res.Content[1].(*mcp.ImageContent); !ok {
+		t.Fatalf("second content is %T, want the screen image", res.Content[1])
+	}
+	res, text = evalCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "element", "ref": 1, "element_action": "press", "screenshot": false})
+	if res.IsError || !strings.Contains(text, `"done":true`) {
+		t.Fatalf("element: error=%v %s", res.IsError, text)
+	}
+	if want := []string{"element", "1", "press"}; !slices.ContainsFunc(fake.runs, func(r []string) bool { return slices.Equal(r, want) }) {
+		t.Fatalf("runs = %v, want %v among them", fake.runs, want)
+	}
+	res, text = evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "other"})
+	if !res.IsError || !strings.Contains(text, "sandbox_not_desktop") {
+		t.Fatalf("another container: error=%v %s", res.IsError, text)
+	}
+}
+
+func TestDesktopEvalPixelsRefusesTheTree(t *testing.T) {
+	cs, fake := connectDesktopEval(t, true)
+	res, _ := evalCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "element", "screenshot": false})
+	if !res.IsError {
+		t.Fatal("pixels variant ran an element action")
+	}
+	res, text := evalCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "click", "x": 5, "y": 6, "screenshot": false})
+	if res.IsError {
+		t.Fatalf("click: %s", text)
+	}
+	if want := []string{"click", "5", "6"}; !slices.ContainsFunc(fake.runs, func(r []string) bool { return slices.Equal(r, want) }) || slices.ContainsFunc(fake.runs, func(r []string) bool { return r[0] == "element" || r[0] == "tree" }) {
+		t.Fatalf("runs = %v", fake.runs)
+	}
+}

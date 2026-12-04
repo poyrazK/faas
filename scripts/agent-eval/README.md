@@ -181,3 +181,35 @@ exact app/release/instance identity and actual application status.
 `first-hour-edit` starts with a private deployment and grades the changed source
 on a new release of the same app. Select these with `fix-failed-deploy` for the
 first-hour agent lane. See [the acceptance and baseline guide](../../docs/first-hour-acceptance.md).
+
+## Desktop tasks
+
+`desktop_eval.py` measures how well an agent uses a desktop through the two
+desktop tools (`gregale_screenshot_sandbox_desktop`,
+`gregale_act_sandbox_desktop`), with the accessibility tree
+(ADR-20261124075005 amendment 9) and without it. Each run starts a fresh
+desktop from the sandbox desktop image in a Docker container, here or on a
+host reached with `--ssh`; `cmd/desktop-eval-mcp` serves the agent the
+management server's own tool handlers over `docker exec`, and nothing else.
+The desktop is not a Gregale session, so a run measures the agent with the
+tools and the guest programs, not the microVM path.
+
+| Task | Kind | Checked by |
+|---|---|---|
+| `mousepad-note` | native app editing | the saved `~/Desktop/notes.txt` |
+| `signup-form` | browser form | the form page's last submission |
+| `terminal-scrollback` | settings navigation | xfconf's `xfce4-terminal /scrolling-lines` |
+| `csv-fix` | file round trip | `~/Desktop/sales-fixed.csv`, and `sales.csv` unchanged |
+
+The variants: `tree` serves the tools as Gregale does; `pixels` leaves out
+`tree` and the element action.
+
+```sh
+docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host
+python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \
+  --ssh ubuntu@HOST --ssh-key KEY.pem --sudo --image gregale/sandbox-desktop:eval
+```
+
+Results go to `results.jsonl` and `summary.md` in `--out`: success and the
+checks, turns, cost, tokens, agent time, and the tool calls by kind
+(screenshots, tree reads, element and pixel actions).

@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Desktop agent eval: how well an agent uses a desktop through Gregale's
+desktop tools, with the accessibility tree (ADR-20261124075005 amendment 9)
+and with pixels only.
+
+Each run starts a fresh desktop from the sandbox desktop image in a Docker
+container (on this machine, or on a KVM-less host reached with --ssh), applies
+the task's setup, gives a headless agent the two desktop tools from
+cmd/desktop-eval-mcp (the management server's own handlers, over docker exec)
+and nothing else, then checks the desktop's end state and records success,
+turns, tool use, tokens, cost and time. The variants:
+
+  tree    gregale_screenshot_sandbox_desktop with tree and the act tool's
+          element action, as Gregale serves them
+  pixels  the same tools without the tree fields and the element action
+
+  python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \\
+      --ssh ubuntu@host --ssh-key key.pem --sudo --image gregale/sandbox-desktop:eval
+
+The desktop is not a Gregale session: this measures the agent with the tools
+and the guest programs, not the microVM path (agentd, schedd, vmmd).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
+
+TASKS = HERE / "desktop_tasks.json"
+REPO = HERE.parent.parent
+VARIANTS = ("tree", "pixels")
+SERVER = "desktop"
+TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
+DESKTOP_USER = "1000:1000"
+RESOLUTION = "1280x800"
+PROMPT = ("You are using a Linux desktop (Xfce) through the gregale desktop tools; its sandbox_id is {sandbox}. "
+          "Work only through those tools: look at the screen, then act on it.\n\nTask: {task}\n\n"
+          "When the task is done, reply with DONE and one line on what you did.")
+SETUP_KINDS = ("mkdir", "write", "start", "wait_http")
+CHECK_KINDS = ("file", "jsonl_last", "xfconf")
+
+
+class EvalError(Exception):
+    pass
+
+
+def load_tasks(path: Path = TASKS) -> list[dict]:
+    tasks = json.loads(path.read_text())
+    seen = set()
+    for t in tasks:
+        for key in ("id", "kind", "prompt", "setup", "checks", "budget_usd", "timeout_s"):
+            if key not in t:
+                raise EvalError(f"task {t.get('id', '?')} has no {key}")
+        if t["id"] in seen:
+            raise EvalError(f"task {t['id']} is listed twice")
+        seen.add(t["id"])
+        for step in t["setup"]:
+            if step["kind"] not in SETUP_KINDS:
+                raise EvalError(f"task {t['id']}: setup kind {step['kind']}")
+            if step["kind"] == "write" and ("content" in step) == ("content_file" in step):
+                raise EvalError(f"task {t['id']}: write needs content or content_file")
+        if not t["checks"]:
+            raise EvalError(f"task {t['id']} has no checks")
+        for check in t["checks"]:
+            if check["kind"] not in CHECK_KINDS:
+                raise EvalError(f"task {t['id']}: check kind {check['kind']}")
+    return tasks
+
+
+class Docker:
+    """docker on this machine, or on --ssh's host."""
+
+    def __init__(self, ssh: str = "", ssh_key: str = "", sudo: bool = False):
+        self.ssh, self.ssh_key, self.sudo = ssh, ssh_key, sudo
+
+    def argv(self, args: list[str]) -> list[str]:
+        docker = (["sudo", "-n"] if self.sudo else []) + ["docker", *args]
+        if not self.ssh:
+            return docker
+        ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o",
+               "ControlPath=/tmp/de-%C", "-o", "ControlPersist=300"]
+        if self.ssh_key:
+            ssh += ["-i", self.ssh_key]
+        return ssh + [self.ssh, "--", " ".join(shlex.quote(a) for a in docker)]
+
+    def run(self, args: list[str], data: bytes | None = None, timeout: float = 120, check: bool = True) -> subprocess.CompletedProcess:
+        done = subprocess.run(self.argv(args), input=data, capture_output=True, timeout=timeout)
+        if check and done.returncode != 0:
+            raise EvalError(f"docker {args[0]} failed ({done.returncode}): {agent_eval._text(done.stderr)[-300:]}")
+        return done
+
+    def exec(self, name: str, cmd: list[str], data: bytes | None = None, check: bool = True, timeout: float = 60) -> subprocess.CompletedProcess:
+        args = ["exec"] + (["-i"] if data is not None else []) + ["-e", "DISPLAY=:0", name] + cmd
+        return self.run(args, data=data, check=check, timeout=timeout)
+
+
+def start_desktop(docker: Docker, image: str, name: str) -> None:
+    """A fresh desktop as the session's uid with no network, like the image smoke test."""
+    docker.run(["run", "-d", "--name", name, "--network", "none", "--user", DESKTOP_USER, "-e", "HOME=/home/app",
+                "--shm-size", "512m", "--entrypoint", "/usr/local/bin/gregale-desktop", image, "start", "--resolution", RESOLUTION])
+    docker.exec(name, ["/usr/local/bin/gregale-desktop", "wait", "--timeout", "90"], timeout=120)
+
+
+def apply_setup(docker: Docker, name: str, setup: list[dict]) -> None:
+    for step in setup:
+        kind = step["kind"]
+        if kind == "mkdir":
+            docker.exec(name, ["mkdir", "-p", step["path"]])
+        elif kind == "write":
+            content = step["content"].encode() if "content" in step else (HERE / step["content_file"]).read_bytes()
+            docker.exec(name, ["sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", step["path"]], data=content)
+        elif kind == "start":
+            docker.run(["exec", "-d", name] + step["cmd"])
+        elif kind == "wait_http":
+            probe = "import sys,urllib.request\nurllib.request.urlopen(sys.argv[1], timeout=2)"
+            for _ in range(30):
+                if docker.exec(name, ["python3", "-c", probe, step["url"]], check=False).returncode == 0:
+                    break
+                time.sleep(1)
+            else:
+                raise EvalError(f"setup: {step['url']} never answered")
+
+
+def _read(docker: Docker, name: str, path: str) -> str | None:
+    done = docker.exec(name, ["cat", path], check=False)
+    return agent_eval._text(done.stdout) if done.returncode == 0 else None
+
+
+def check_file(text: str | None, check: dict) -> tuple[bool, str]:
+    if text is None:
+        return False, f"{check['path']} is missing"
+    lines = [line.rstrip() for line in text.rstrip("\n").split("\n")]
+    if lines != check["lines"]:
+        return False, f"{check['path']} has {lines!r}"
+    return True, f"{check['path']} matches"
+
+
+def check_jsonl_last(text: str | None, check: dict) -> tuple[bool, str]:
+    if not text or not text.strip():
+        return False, f"nothing was submitted ({check['path']} is empty)"
+    last = json.loads(text.strip().splitlines()[-1])
+    wrong = {k: last.get(k) for k, v in check["fields"].items() if last.get(k) != v}
+    present = [k for k in check.get("absent", []) if k in last]
+    if wrong or present:
+        return False, f"last submission {last!r}: wrong {wrong!r}, should be absent {present!r}"
+    return True, "the last submission matches"
+
+
+# xfconf keeps settings in xfconfd, which writes its files late; the check asks
+# it over the desktop's session bus, found in xfsettingsd's environment.
+XFCONF_QUERY = ('p=$(pgrep -u "$(id -u)" -x xfsettingsd | head -1) && '
+                'export "$(tr "\\0" "\\n" < /proc/$p/environ | grep ^DBUS_SESSION_BUS_ADDRESS=)" && '
+                'xfconf-query -c "$1" -p "$2"')
+
+
+def check_xfconf(value: str | None, check: dict) -> tuple[bool, str]:
+    if value is None:
+        return False, f"{check['channel']} {check['property']} is not set"
+    if value.strip() != check["equals"]:
+        return False, f"{check['channel']} {check['property']} = {value.strip()!r}"
+    return True, f"{check['channel']} {check['property']} = {check['equals']}"
+
+
+def run_checks(docker: Docker, name: str, checks: list[dict]) -> list[dict]:
+    results = []
+    for check in checks:
+        if check["kind"] == "file":
+            ok, why = check_file(_read(docker, name, check["path"]), check)
+        elif check["kind"] == "jsonl_last":
+            ok, why = check_jsonl_last(_read(docker, name, check["path"]), check)
+        else:
+            done = docker.exec(name, ["sh", "-c", XFCONF_QUERY, "sh", check["channel"], check["property"]], check=False)
+            ok, why = check_xfconf(agent_eval._text(done.stdout) if done.returncode == 0 else None, check)
+        results.append({"kind": check["kind"], "ok": ok, "detail": why})
+    return results
+
+
+def tool_use(metrics: dict) -> dict:
+    """The desktop tools' calls by what they asked for."""
+    use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0}
+    pixel = {"click", "double_click", "right_click", "middle_click", "move", "drag", "mouse_down", "mouse_up"}
+    names = [n for n, count in (metrics.get("tool_calls") or {}).items() for _ in range(count)]
+    inputs = metrics.get("tool_inputs") or []
+    for raw in inputs:
+        try:
+            args = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if "action" in args:
+            use["actions"] += 1
+            if args["action"] == "element":
+                use["element_actions"] += 1
+            elif args["action"] in pixel:
+                use["pixel_actions"] += 1
+        elif "sandbox_id" in args:
+            use["screenshots"] += 1
+            if args.get("tree"):
+                use["tree_reads"] += 1
+    use["other_tools"] = sum(1 for n in names if n not in TOOLS)
+    return use
+
+
+def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, sandbox: str, variant: str, budget: float, model: str | None) -> list[str]:
+    args = ["-sandbox", sandbox]
+    if variant == "pixels":
+        args.append("-pixels")
+    if docker.ssh:
+        args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
+    if docker.sudo:
+        args.append("-sudo")
+    config = {"mcpServers": {SERVER: {"command": mcp_binary, "args": args}}}
+    path = run_dir / "mcp.json"
+    path.write_text(json.dumps(config))
+    command = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+               "--max-budget-usd", f"{budget:.2f}", "--permission-mode", "dontAsk", "--allowedTools", *TOOLS,
+               "--strict-mcp-config", "--mcp-config", str(path)]
+    if model:
+        command += ["--model", model]
+    return command
+
+
+def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
+    sandbox = f"gde-{task['id']}-{variant}-{uuid.uuid4().hex[:6]}"
+    run_dir = Path(tempfile.mkdtemp(prefix=f"desktop-eval-{task['id']}-{variant}-"))
+    record = {"task": task["id"], "kind": task["kind"], "variant": variant, "agent": "claude", "sandbox": sandbox}
+    started = time.monotonic()
+    try:
+        start_desktop(docker, options.image, sandbox)
+        apply_setup(docker, sandbox, task["setup"])
+        prompt = PROMPT.format(sandbox=sandbox, task=task["prompt"])
+        command = claude_command(prompt, run_dir, options.mcp_binary, docker, sandbox, variant, task["budget_usd"], options.model)
+        agent_started = time.monotonic()
+        lines = agent_eval.invoke(command, run_dir, dict(os.environ), task["timeout_s"], record)
+        record["agent_s"] = round(time.monotonic() - agent_started, 1)
+        (run_dir / "agent.jsonl").write_text("\n".join(lines))
+        metrics = agent_eval.parse_claude(lines)
+        record.update({k: metrics[k] for k in ("completed", "turns", "cost_usd", "input_tokens", "output_tokens",
+                                                "cache_read_tokens", "cache_write_tokens", "error")})
+        record["answer"] = metrics["answer"][-300:]
+        record["tools"] = tool_use(metrics)
+        record["checks"] = run_checks(docker, sandbox, task["checks"])
+        record["success"] = all(c["ok"] for c in record["checks"])
+    except (EvalError, subprocess.TimeoutExpired) as e:
+        record["success"], record["error"] = False, f"harness: {e}"
+    finally:
+        record["wall_s"] = round(time.monotonic() - started, 1)
+        record["log"] = str(run_dir / "agent.jsonl")
+        if not options.keep:
+            docker.run(["rm", "-f", sandbox], check=False)
+    return record
+
+
+def summary(records: list[dict]) -> str:
+    rows = ["| Task | Variant | Success | Turns | Actions (element/pixel) | Tree reads | Screenshots | Cost $ | Agent s |",
+            "|---|---|---|---|---|---|---|---|---|"]
+    for r in records:
+        t = r.get("tools") or {}
+        rows.append(f"| {r['task']} | {r['variant']} | {'yes' if r.get('success') else 'no'} | {r.get('turns', '-')} | "
+                    f"{t.get('actions', '-')} ({t.get('element_actions', '-')}/{t.get('pixel_actions', '-')}) | {t.get('tree_reads', '-')} | "
+                    f"{t.get('screenshots', '-')} | {r.get('cost_usd', 0):.2f} | {r.get('agent_s', '-')} |")
+    by_variant = {}
+    for r in records:
+        v = by_variant.setdefault(r["variant"], {"runs": 0, "ok": 0, "cost": 0.0, "turns": 0, "secs": 0.0})
+        v["runs"] += 1
+        v["ok"] += 1 if r.get("success") else 0
+        v["cost"] += r.get("cost_usd") or 0
+        v["turns"] += r.get("turns") or 0
+        v["secs"] += r.get("agent_s") or 0
+    rows += ["", "| Variant | Success | Mean turns | Mean cost $ | Mean agent s |", "|---|---|---|---|---|"]
+    for name, v in by_variant.items():
+        n = v["runs"]
+        rows.append(f"| {name} | {v['ok']}/{n} | {v['turns'] / n:.1f} | {v['cost'] / n:.2f} | {v['secs'] / n:.0f} |")
+    return "\n".join(rows) + "\n"
+
+
+def build_mcp(out: Path) -> str:
+    binary = out / "desktop-eval-mcp"
+    subprocess.run(["go", "build", "-o", str(binary), "./cmd/desktop-eval-mcp"], cwd=REPO, check=True)
+    return str(binary)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run", help="run tasks × variants")
+    run.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
+    run.add_argument("--variants", default=",".join(VARIANTS))
+    run.add_argument("--repeat", type=int, default=1)
+    run.add_argument("--image", default="gregale/sandbox-desktop:eval")
+    run.add_argument("--ssh", default="", help="run docker on this ssh destination")
+    run.add_argument("--ssh-key", default="")
+    run.add_argument("--sudo", action="store_true", help="run docker with sudo")
+    run.add_argument("--model", default=None)
+    run.add_argument("--mcp-binary", default="", help="a built cmd/desktop-eval-mcp (default: go build it)")
+    run.add_argument("--out", default="", help="results directory (default: a new temp directory)")
+    run.add_argument("--keep", action="store_true", help="keep each run's desktop container")
+    sub.add_parser("list", help="list the tasks")
+    options = parser.parse_args(argv)
+    tasks = load_tasks()
+    if options.command == "list":
+        for t in tasks:
+            print(f"{t['id']:22} {t['kind']}")
+        return 0
+    wanted = [x for x in options.tasks.split(",") if x]
+    unknown = set(wanted) - {t["id"] for t in tasks}
+    variants = [v for v in options.variants.split(",") if v]
+    if unknown or not set(variants) <= set(VARIANTS):
+        parser.error(f"unknown tasks {sorted(unknown)} or variants {variants}")
+    selected = [t for t in tasks if not wanted or t["id"] in wanted]
+    out = Path(options.out or tempfile.mkdtemp(prefix="desktop-eval-"))
+    out.mkdir(parents=True, exist_ok=True)
+    options.mcp_binary = options.mcp_binary or build_mcp(out)
+    docker = Docker(options.ssh, options.ssh_key, options.sudo)
+    records = []
+    for _ in range(options.repeat):
+        for task in selected:
+            for variant in variants:
+                record = run_one(task, variant, docker, options)
+                records.append(record)
+                with (out / "results.jsonl").open("a") as f:
+                    f.write(json.dumps(record) + "\n")
+                print(f"{task['id']} {variant}: {'PASS' if record.get('success') else 'FAIL'} "
+                      f"turns={record.get('turns')} cost=${record.get('cost_usd') or 0:.2f} {record.get('error') or ''}", flush=True)
+    (out / "summary.md").write_text(summary(records))
+    print(summary(records))
+    print(f"results: {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
