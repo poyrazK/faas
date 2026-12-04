@@ -319,6 +319,37 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertEqual(self.sleep.call_count, 3)
         self.assertIn("status=passed", self.outputs.read_text())
 
+    def test_retries_proxy_errors_during_preparation_read_and_save(self):
+        def proxy_error(status):
+            return subprocess.CompletedProcess(
+                [], 3, b"",
+                json.dumps({"status": status, "code": "http_error", "retry_after_seconds": 120}).encode(),
+            )
+
+        self.cli.side_effect = [
+            proxy_error(522),
+            self.reply(dict(self.evidence, status="ready")),
+            proxy_error(524),
+            self.reply(self.ready),
+            proxy_error(520),
+            self.reply(self.snapshot),
+        ]
+        self.assertEqual(review.main(review.prepare), 0)
+        self.assertEqual(review.main(), 0)
+        prepare, prepare_retry, read, read_retry, save, save_retry = [call.args[0] for call in self.cli.call_args_list]
+        self.assertEqual(prepare, prepare_retry)
+        self.assertEqual(read, read_retry)
+        self.assertEqual(save, save_retry)
+        self.assertIn(DIGEST, save_retry)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [120, 120, 120])
+        self.assertIn("status=passed", self.outputs.read_text())
+
+    def test_does_not_retry_a_proxy_tls_failure(self):
+        self.cli.return_value = subprocess.CompletedProcess([], 3, b"", b'{"status":526,"code":"http_error"}')
+        self.assertEqual(review.main(), 1)
+        self.cli.assert_called_once()
+        self.sleep.assert_not_called()
+
     def test_does_not_retry_a_forbidden_review_read(self):
         self.cli.return_value = subprocess.CompletedProcess([], 6, b"", b'{"status":403,"code":"forbidden"}')
         self.assertEqual(review.main(), 1)

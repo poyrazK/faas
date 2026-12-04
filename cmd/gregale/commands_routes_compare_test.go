@@ -290,3 +290,75 @@ func TestRouteReleaseReviewCLISavesOnlyPinnedEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestRouteReleaseCLISavesWithFreshDeadline(t *testing.T) {
+	const baseline = "11111111-1111-4111-8111-111111111111"
+	const candidate = "22222222-2222-4222-8222-222222222222"
+	digest := strings.Repeat("c", 64)
+	from := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	until := from.Add(time.Hour)
+	reviewPath := "/v1/apps/demo/deployments/" + candidate + "/route-review"
+	review := api.RouteReleaseReview{
+		AppID: "app-id", Scope: "default", From: from, Until: until, BaselineDeployment: baseline, CandidateDeployment: candidate,
+		EvidenceSHA256: digest, Routes: []api.RouteReleaseReviewRow{{Method: "GET", Path: "/orders"}},
+	}
+	comparison := api.RouteReleaseComparison{
+		BaselineDeployment: baseline, CandidateDeployment: candidate, EvidenceSHA256: digest,
+		Baseline: api.RouteTrafficWindow{From: from, Until: until}, Candidate: api.RouteTrafficWindow{From: from, Until: until},
+		Verdict: &api.RouteReleaseVerdict{Status: "within_policy"},
+	}
+	verdict := api.RouteReleaseVerdictEvidence{
+		Version: 1, AppID: "app-id", Scope: "default", Method: "GET", Path: "/orders", From: from, Until: until, Comparison: comparison,
+	}
+	for _, tc := range []struct {
+		name, readPath, savePath string
+		flags                    []string
+		read, save               any
+	}{
+		{
+			name: "budgeted review", readPath: reviewPath, savePath: reviewPath, flags: []string{"--budgeted", "--save-review"},
+			read: review, save: api.RouteReleaseReviewSnapshot{EvidenceSHA256: digest, SavedAt: until, Evidence: review.Evidence()},
+		},
+		{
+			name: "single route verdict", readPath: "/v1/apps/demo/routes/releases", savePath: "/v1/apps/demo/routes/verdicts",
+			flags: []string{"--route", "GET /orders", "--save-verdict"},
+			read: api.RouteReleaseTraffic{AppID: verdict.AppID, Scope: verdict.Scope, Method: verdict.Method, Path: verdict.Path,
+				From: from, Until: until, Comparison: &comparison},
+			save: api.RouteReleaseVerdictSnapshot{EvidenceSHA256: digest, SavedAt: until, Evidence: verdict},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			main.SetPreviewTestAuth(t)
+			t.Setenv("GREGALE_API_URL", "https://routes-fixture.invalid")
+			t.Setenv("GREGALE_TOKEN", "test-token")
+			main.ResetJSONOut(t)
+			stdout, stderr, restore := main.SwapIO(t)
+			defer restore()
+			transport := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = transport })
+			var readDeadline, saveDeadline time.Time
+			http.DefaultTransport = debugRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				w := httptest.NewRecorder()
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == tc.readPath:
+					readDeadline, _ = r.Context().Deadline()
+					main.WriteJSONTest(w, tc.read)
+				case r.Method == http.MethodPost && r.URL.Path == tc.savePath:
+					saveDeadline, _ = r.Context().Deadline()
+					main.WriteJSONTest(w, tc.save)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+				}
+				return w.Result(), nil
+			})
+			args := []string{"api", "route", "compare", "demo", "--candidate", candidate, "--baseline", baseline, "--scope", "default", "--json"}
+			if code := main.Run(append(args, tc.flags...)); code != 0 {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr())
+			}
+			if readDeadline.IsZero() || !saveDeadline.After(readDeadline) {
+				t.Fatalf("read deadline %v, save deadline %v, want a fresh deadline for the save", readDeadline, saveDeadline)
+			}
+		})
+	}
+}

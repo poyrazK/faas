@@ -55,12 +55,15 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), api.RouteCheckTimeout)
-	defer cancel()
+	ctx := context.Background()
 	if evidenceDigest != "" {
-		return savePinnedRouteReleaseReview(ctx, client, slug, candidate, opts, checks, evidenceDigest)
+		saveCtx, cancelSave := context.WithTimeout(ctx, api.RouteCheckTimeout)
+		defer cancelSave()
+		return savePinnedRouteReleaseReview(saveCtx, client, slug, candidate, opts, checks, evidenceDigest)
 	}
-	review, err := client.GetAppRouteReleaseReview(ctx, slug, candidate, opts)
+	readCtx, cancelRead := context.WithTimeout(ctx, api.RouteCheckTimeout)
+	review, err := client.GetAppRouteReleaseReview(readCtx, slug, candidate, opts)
+	cancelRead()
 	if err != nil {
 		return printErr("Could not review release routes", err)
 	}
@@ -88,9 +91,11 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 		}
 		opts.Since, opts.Until = review.From.UTC().Format(time.RFC3339Nano), review.Until.UTC().Format(time.RFC3339Nano)
 		opts.BaselineDeployment = review.BaselineDeployment
-		saved, err := client.SaveAppRouteReleaseReview(ctx, slug, candidate, opts, api.SaveRouteReleaseReviewRequest{
+		saveCtx, cancelSave := context.WithTimeout(ctx, api.RouteCheckTimeout)
+		saved, err := client.SaveAppRouteReleaseReview(saveCtx, slug, candidate, opts, api.SaveRouteReleaseReviewRequest{
 			EvidenceSHA256: review.EvidenceSHA256, RequireCurrent: checks.revalidateSave(),
 		})
+		cancelSave()
 		if err != nil {
 			return printErr("Could not save route review", err)
 		}

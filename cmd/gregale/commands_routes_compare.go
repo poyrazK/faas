@@ -89,13 +89,13 @@ func cmdRoutesCompare(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), api.RouteCheckTimeout)
-	defer cancel()
 	if releaseMode {
-		return cmdRouteReleaseComparison(ctx, client, positional[0], api.RouteReleaseOptions{
+		return cmdRouteReleaseComparison(context.Background(), client, positional[0], api.RouteReleaseOptions{
 			RouteTrafficOptions: opts, BaselineDeployment: *baseline, CandidateDeployment: *candidate,
 		}, checks, *saveVerdict)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), api.RouteCheckTimeout)
+	defer cancel()
 	report, err := client.GetAppRouteTraffic(ctx, positional[0], opts)
 	if err != nil {
 		return printErr("Could not compare route traffic", err)
@@ -162,7 +162,9 @@ func renderRouteComparisonTable(w io.Writer, leftLabel, rightLabel string, left,
 }
 
 func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, checks routeReleaseChecks, saveVerdict bool) int {
-	report, err := client.GetAppRouteReleases(ctx, slug, opts)
+	readCtx, cancelRead := context.WithTimeout(ctx, api.RouteCheckTimeout)
+	report, err := client.GetAppRouteReleases(readCtx, slug, opts)
+	cancelRead()
 	if err != nil {
 		return printErr("Could not compare releases", err)
 	}
@@ -196,9 +198,11 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 		}
 		opts.Since = report.From.UTC().Format(time.RFC3339Nano)
 		opts.Until = report.Until.UTC().Format(time.RFC3339Nano)
-		saved, err := client.SaveAppRouteReleaseVerdict(ctx, slug, opts, api.SaveRouteReleaseVerdictRequest{
+		saveCtx, cancelSave := context.WithTimeout(ctx, api.RouteCheckTimeout)
+		saved, err := client.SaveAppRouteReleaseVerdict(saveCtx, slug, opts, api.SaveRouteReleaseVerdictRequest{
 			EvidenceSHA256: pair.EvidenceSHA256, RequireCurrent: checks.revalidateSave(),
 		})
+		cancelSave()
 		if err != nil {
 			return printErr("Could not save route verdict", err)
 		}
