@@ -212,7 +212,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		nullabilityBreak = baseKnown && propKnown && !baseNullable && propNullable && prop.Type != "null"
 	}
 	if release && base.Type != "" && prop.Type != "" {
-		typeBreak = !responseAllowsType(base, prop.Type)
+		typeBreak = responseTypeWidens(base, prop)
 		if !typeBreak && !nullabilityBreak && releaseSchemaPair(base, prop) && responseSchemaNarrows(base, prop, baseSpec, propSpec) {
 			result.narrowings = append(result.narrowings, AdditiveChange{
 				Kind: AdditiveResponseSchemaNarrowed, Path: path, Method: method, Status: status, MediaType: ct,
@@ -382,7 +382,52 @@ func responseAllowsType(schema *Schema, kind string) bool {
 	return schema.Type == kind || (schema.Type == "number" && kind == "integer") || (schema.Nullable && kind == "null")
 }
 
+// An enum can rule out every value of a newly declared response type.
+func responseTypeWidens(base, prop *Schema) bool {
+	if responseAllowsType(base, prop.Type) {
+		return false
+	}
+	values, hasEnum := prop.Raw["enum"].([]any)
+	if !hasEnum {
+		return true
+	}
+	for _, value := range values {
+		kind := responseEnumValueType(value)
+		// Report nullable types separately unless null is the primary type.
+		if kind == "" || (kind != "null" || prop.Type == "null") && responseAllowsType(prop, kind) && !responseAllowsType(base, kind) {
+			return true
+		}
+	}
+	return false
+}
+
+func responseEnumValueType(value any) string {
+	switch value.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	}
+	number := requestNumber(value)
+	if number == nil {
+		return ""
+	}
+	if number.IsInt() {
+		return "integer"
+	}
+	return "number"
+}
+
 func responseDeclaredNullability(schema *Schema, spec *Spec) (nullable, known bool) {
+	if values, hasEnum := schema.Raw["enum"].([]any); hasEnum && !slices.Contains(values, nil) {
+		return false, true
+	}
 	if schema.Type != "" {
 		return responseAllowsType(schema, "null"), true
 	}
@@ -404,7 +449,10 @@ func responseDeclaredNullability(schema *Schema, spec *Spec) (nullable, known bo
 // Record a compatible refinement when the response's declared types narrow
 // and the remaining assertions compare equal.
 func responseSchemaNarrows(base, prop *Schema, baseSpec, propSpec *Spec) bool {
-	if responseAllowsType(prop, base.Type) && (!responseAllowsType(base, "null") || responseAllowsType(prop, "null")) {
+	baseNullable, baseKnown := responseDeclaredNullability(base, baseSpec)
+	propNullable, propKnown := responseDeclaredNullability(prop, propSpec)
+	nullRemoved := baseKnown && propKnown && baseNullable && !propNullable
+	if !responseTypeWidens(prop, base) && !nullRemoved {
 		return false
 	}
 	narrowed := *base
@@ -709,6 +757,11 @@ func comparableResponseArrayItems(base, prop *Schema) bool {
 	return responseMayBeType(base, "array") && responseMayBeType(prop, "array")
 }
 
+func responseArrayAlwaysEmpty(schema *Schema) bool {
+	maxItems := requestNumber(schema.Raw["maxItems"])
+	return maxItems != nil && maxItems.Sign() == 0
+}
+
 func releaseOpenAPI30(schema *Schema, spec *Spec) bool {
 	return schema.projection == releaseSchemaProjection && spec != nil && strings.HasPrefix(spec.version, "3.0.")
 }
@@ -807,6 +860,10 @@ func releaseObjectItemsAdded(base, prop *Schema) bool {
 
 func schemaItemsPresenceChanged(base, prop *Schema, observeItems bool) bool {
 	if (base.Items == nil) == (prop.Items == nil) {
+		return false
+	}
+	if releaseSchemaPair(base, prop) && (responseArrayAlwaysEmpty(base) || responseArrayAlwaysEmpty(prop)) {
+		// A change in whether elements are possible is covered by maxItems.
 		return false
 	}
 	if observeItems || !releaseSchemaPair(base, prop) {

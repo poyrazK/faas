@@ -649,6 +649,8 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 			for _, keyword := range []string{"items", "prefixItems", "contains", "minContains", "maxContains", "unevaluatedItems", "minItems", "maxItems", "uniqueItems"} {
 				delete(m, keyword)
 			}
+		} else if responseArrayAlwaysEmpty(sch) {
+			delete(m, "items")
 		}
 		if !responseMayBeType(sch, "object") {
 			delete(m, "propertyNames")

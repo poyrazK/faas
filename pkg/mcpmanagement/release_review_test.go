@@ -180,15 +180,15 @@ func TestReleaseReviewURLValidation(t *testing.T) {
 	}
 }
 
-func TestReleaseReviewProjectsFlagSettingsChangesPerPublication(t *testing.T) {
+func TestReleaseReviewProjectsFlagSettingsAndRestoreSource(t *testing.T) {
 	args := releaseReviewArgs{ReviewURL: strings.Replace(reviewTestLink, "projectReviewKind=sealed", "projectReviewKind=flag", 1)}
 	selection, path, err := parseReleaseReviewURL(args.ReviewURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	edit := func(version int64, id string, at time.Time) api.ProjectReleaseChangeEvent {
+	edit := func(version, restoredFrom int64, id string, at time.Time) api.ProjectReleaseChangeEvent {
 		return api.ProjectReleaseChangeEvent{ID: id, Kind: api.ProjectReleaseChangeFlag, RecordedAt: at,
-			Flag: &api.ProjectReleaseFlagPublication{Version: version, PublishedAt: at, Diff: api.ReleaseDiffFeatureFlags{
+			Flag: &api.ProjectReleaseFlagPublication{Version: version, RestoredFrom: restoredFrom, PublishedAt: at, Diff: api.ReleaseDiffFeatureFlags{
 				Status: api.ReleaseDiffFeatureFlagsComplete, EnvironmentSettingsChanged: true,
 			}},
 		}
@@ -197,7 +197,7 @@ func TestReleaseReviewProjectsFlagSettingsChangesPerPublication(t *testing.T) {
 		Activation:   api.ProjectReleaseActivation{ID: selection.Activation, RecordedAt: selection.Through.Add(-time.Minute)},
 		FeatureFlags: &api.ReleaseDiffFeatureFlags{Status: api.ReleaseDiffFeatureFlagsComplete},
 		ChangeTimeline: &api.ProjectReleaseChangeTimeline{Through: &selection.Through,
-			Items: []api.ProjectReleaseChangeEvent{edit(3, "3", selection.Through), edit(2, "2", selection.Through.Add(-time.Second))},
+			Items: []api.ProjectReleaseChangeEvent{edit(3, 1, "3", selection.Through), edit(2, 0, "2", selection.Through.Add(-time.Second))},
 		},
 	}
 	page, err := (&management{}).releaseReviewPage(selection, path, args, diff)
@@ -211,6 +211,9 @@ func TestReleaseReviewProjectsFlagSettingsChangesPerPublication(t *testing.T) {
 	if strings.Count(string(wire), `"settings_changed":true`) != 2 || page.FeatureFlags == nil ||
 		page.FeatureFlags.ChangeCount != 0 || page.FeatureFlags.SettingsChanged {
 		t.Fatalf("expected both settings-only publications and an unchanged net comparison: %s", wire)
+	}
+	if strings.Count(string(wire), `"restored_from"`) != 1 || page.Events[0].RestoredFrom != 1 || page.Events[1].RestoredFrom != 0 {
+		t.Fatalf("expected the source version only on the restored publication: %s", wire)
 	}
 	for _, event := range page.Events {
 		if event.ChangeCount == nil || *event.ChangeCount != 0 {

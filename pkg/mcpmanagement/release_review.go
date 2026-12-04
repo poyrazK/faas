@@ -110,6 +110,7 @@ type releaseReviewEvent struct {
 	Kind            api.ProjectReleaseChangeKind          `json:"kind"`
 	RecordedAt      time.Time                             `json:"recorded_at"`
 	Version         int64                                 `json:"version,omitempty"`
+	RestoredFrom    int64                                 `json:"restored_from,omitempty"`
 	Coverage        string                                `json:"coverage,omitempty"`
 	ChangeCount     *int                                  `json:"change_count,omitempty"`
 	SettingsChanged bool                                  `json:"settings_changed,omitempty"`
@@ -295,6 +296,7 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 			event.Version, event.Coverage, event.ChangeCount = item.Config.Version, string(item.Config.Coverage), new(len(item.Config.Changes))
 		case item.Kind == api.ProjectReleaseChangeFlag && item.Flag != nil:
 			event.Version, event.Coverage, event.ChangeCount = item.Flag.Version, item.Flag.Diff.Status, &item.Flag.Diff.ChangeCount
+			event.RestoredFrom = item.Flag.RestoredFrom
 			event.SettingsChanged = item.Flag.Diff.EnvironmentSettingsChanged
 		case item.Kind == api.ProjectReleaseChangeGateway && item.Gateway != nil:
 			if err := m.releaseReviewWorkloadAccess(selection, item.Gateway.AppSlug, item.Gateway.AppID); err != nil {

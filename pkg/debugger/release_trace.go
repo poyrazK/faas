@@ -2,6 +2,7 @@ package debugger
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -57,7 +58,7 @@ func releaseTraceCoverage(sample ReleaseTraceSamples) (api.DebugCompareTraceCove
 		}) {
 			continue
 		}
-		path := BuildCriticalPath(spans)
+		path := releaseTraceCriticalPath(spans)
 		if path == nil || !path.Complete || path.DurationMS <= 0 {
 			continue
 		}
@@ -82,6 +83,22 @@ func releaseTraceCoverage(sample ReleaseTraceSamples) (api.DebugCompareTraceCove
 		}
 	}
 	return coverage, patterns
+}
+
+func releaseTraceCriticalPath(spans []api.DebugTelemetrySpan) *api.DebugRequestCriticalPath {
+	spanIDs := make(map[string]bool, len(spans))
+	for _, span := range spans {
+		spanIDs[span.SpanID] = true
+	}
+	for i := range spans {
+		span := &spans[i]
+		// Release evidence is app-scoped. A server span whose caller is
+		// outside the retained graph serves as an app-local root.
+		if !spanIDs[span.ParentSpanID] && (strings.EqualFold(span.Kind, "SERVER") || strings.EqualFold(span.Kind, "SPAN_KIND_SERVER")) {
+			span.ParentSpanID = ""
+		}
+	}
+	return BuildCriticalPath(spans)
 }
 
 func releaseTracePattern(span api.DebugCriticalPathSpan) string {

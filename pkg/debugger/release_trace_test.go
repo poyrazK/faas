@@ -54,6 +54,44 @@ func TestReleaseTraceBreakdownCapsBeforeReadingLookahead(t *testing.T) {
 	}
 }
 
+func TestReleaseTraceBreakdownRecognizesAppIngress(t *testing.T) {
+	for _, tc := range []struct {
+		name, serverKind   string
+		missingChildParent bool
+		wantUsable         int
+	}{
+		{name: "OTLP server", serverKind: "SPAN_KIND_SERVER", wantUsable: 1},
+		{name: "retained server", serverKind: "SERVER", wantUsable: 1},
+		{name: "non-server root", serverKind: "SPAN_KIND_INTERNAL"},
+		{name: "missing local parent", serverKind: "SPAN_KIND_SERVER", missingChildParent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := releaseTraceFixture(t, "db-example", 1, map[string]string{"db.system": "postgresql"})
+			var spans []StoredSpan
+			if err := json.Unmarshal(row.Spans, &spans); err != nil {
+				t.Fatal(err)
+			}
+			spans[0].Kind = tc.serverKind
+			spans[0].ParentSpanID = "upstream-caller"
+			if tc.missingChildParent {
+				spans[1].ParentSpanID = "missing-internal-span"
+			}
+			raw, err := json.Marshal(spans)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row.Spans = raw
+			out := ReleaseTraceBreakdown("/checkout", 1_000, ReleaseTraceSamples{Rows: []ReleaseTraceSample{row}}, ReleaseTraceSamples{})
+			if out.Baseline.UsableTraces != tc.wantUsable || len(out.Patterns) != tc.wantUsable {
+				t.Fatalf("unexpected evidence: %+v", out)
+			}
+			if tc.wantUsable > 0 && (out.Patterns[0].Kind != "postgresql" || out.Patterns[0].Baseline.ExampleRequestID != row.RequestID) {
+				t.Fatalf("expected PostgreSQL evidence from the app-local path: %+v", out.Patterns)
+			}
+		})
+	}
+}
+
 func releaseTraceFixture(t *testing.T, request string, number int, attrs map[string]string) ReleaseTraceSample {
 	t.Helper()
 	trace := fmt.Sprintf("%032x", number)
