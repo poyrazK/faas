@@ -89,14 +89,16 @@ func (s *server) cacheInspectionTargets(ctx context.Context) (cacheInspectionRos
 	if !ok {
 		return cacheInspectionRoster{}, errors.New("cache inspection roster observation unavailable")
 	}
-	observed, err := store.ReadCacheInspectionRoster(ctx)
+	discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
+	observed, err := store.ReadCacheInspectionRoster(discoveryCtx)
+	cancel()
 	if err != nil {
 		return cacheInspectionRoster{}, err
 	}
 	if !observed.Stable {
 		return cacheInspectionRoster{}, errCacheInspectionRosterSettling
 	}
-	if !checkCacheInspectionEdgeLeases(ctx, s.cacheInspectionEdgeTargets) {
+	if !s.cacheInspectionEdgeLeasesCurrent(ctx) {
 		return cacheInspectionRoster{}, errCacheInspectionEdgeLeaseUnavailable
 	}
 	firstByHost := make(map[string]int)

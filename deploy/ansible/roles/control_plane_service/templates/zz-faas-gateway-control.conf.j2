@@ -5,16 +5,3 @@
 # instead calls the private control listener (port 9097) of an active compute
 # node from the compute_nodes registry; nftables admits only this host there.
 Environment=FAAS_GATEWAYD_CONTROL_FROM_REGISTRY=1
-# Probe the public listeners from deployment inventory, including hosts whose
-# gateway rows have been drained or removed. The control-plane lane installs
-# this before the edge lane, so old edges keep verification incomplete.
-{% set lease_targets = [faas_public_control_addr | default('127.0.0.1:9092', true)] %}
-{% if faas_edge_on_compute_nodes | default(false) | bool %}
-{% for edge in groups['compute_nodes'] | default([]) %}
-{% set private = hostvars[edge].faas_gateway_target_url | default('') %}
-{% set _ = lease_targets.append(private | regex_replace('^tcp://', '') | regex_replace(':[0-9]+$', ':9109') or 'missing') %}
-{% else %}
-{% set _ = lease_targets.append('missing') %}
-{% endfor %}
-{% endif %}
-Environment="FAAS_CACHE_INSPECTION_EDGE_TARGETS={{ (lease_targets + (faas_cache_inspection_additional_edge_targets | default([]))) | join(',') }}"

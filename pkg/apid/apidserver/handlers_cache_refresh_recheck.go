@@ -113,7 +113,7 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 		indexes = append(indexes, i)
 	}
 	if len(inputs) > 0 {
-		roster, err := s.cacheInspectionTargets(ctx)
+		roster, err := s.cacheInspectionTargets(r.Context())
 		detail := cacheInspectionDiscoveryDetail(err)
 		var results [][]api.CacheSavedCheckGatewayResult
 		if err == nil && len(roster.targets) > 0 {

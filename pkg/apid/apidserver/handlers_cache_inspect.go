@@ -65,11 +65,7 @@ func (s *server) inspectCacheMetadata(ctx context.Context, app state.App, ruleID
 }
 
 func (s *server) inspectCacheAcrossGateways(ctx context.Context, app state.App, ruleID string, input api.CacheInspectRequest) ([]api.CacheSavedCheckGatewayResult, string) {
-	// Bound discovery separately so the probe scheduler can apply its
-	// roster-dependent budget within the caller's deadline.
-	discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
-	roster, err := s.cacheInspectionTargets(discoveryCtx)
-	cancel()
+	roster, err := s.cacheInspectionTargets(ctx)
 	if err != nil || len(roster.targets) == 0 {
 		return nil, cacheInspectionDiscoveryDetail(err)
 	}
@@ -88,9 +84,7 @@ func (s *server) inspectCacheFleet(ctx context.Context, roster cacheInspectionRo
 		if !s.gatewaydControlFromRegistry {
 			return true
 		}
-		discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
-		defer cancel()
-		latest, err := s.cacheInspectionTargets(discoveryCtx)
+		latest, err := s.cacheInspectionTargets(ctx)
 		if err != nil {
 			detail = cacheInspectionDiscoveryDetail(err)
 		} else if latest.generation != roster.generation || !sameCacheInspectionRoster(roster.targets, latest.targets) {

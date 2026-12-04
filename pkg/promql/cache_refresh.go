@@ -100,7 +100,9 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	departedGap := fmt.Sprintf(`((present_over_time(%[1]s[%[2]s]) or present_over_time(%[1]s[%[3]ds] @ %[4]s)) unless %[1]s)`, targets, window, departureLookback, start)
 	baselineGap := cacheActivityBaselineGap(window, start)
 	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
-	discoveryGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_discovery_gap[%s]) > 0)`, window)
+	// Discovery can keep an unsampled target in service until it is removed.
+	// Its last known discovery gap can therefore outlast its last up sample.
+	discoveryGap := fmt.Sprintf(`((max_over_time(faas_cache_activity_discovery_gap[%s]) > 0) or (max_over_time(faas_cache_activity_discovery_gap[%ds] @ %s) > 0))`, window, departureLookback, start)
 	dropGap := "(" + cacheActivityDropGap(dropped, window, start) + " or " + cacheActivityDropGap(appDropped, window, start) + ")"
 	return "((" + split + " or on() " + singleBox + ") and on() " + windowStart + " unless on() (" +
 		strings.Join([]string{stale, unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, dropGap}, " or on() ") + "))"

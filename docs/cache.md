@@ -572,8 +572,9 @@ When a gateway is removed or its address changes, checks for database-backed
 public routing can remain incomplete until older routing snapshots expire. This
 can take up to ten minutes after Gregale observes the change.
 During a rolling upgrade, checks remain incomplete while any serving public
-edge is unreachable or lacks inventory lease support. Ansible configures the
-probe targets from deployment inventory. Operators with additional ingress
+edge is unreachable or lacks inventory lease support. Ansible publishes the
+probe targets from deployment inventory, including during node joins. APID
+reads the current file for each check. Operators with additional ingress
 edges can add their private control listeners to
 `faas_cache_inspection_additional_edge_targets`. Hand-managed split deployments
 set `FAAS_CACHE_INSPECTION_EDGE_TARGETS` to the complete list of serving public

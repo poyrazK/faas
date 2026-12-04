@@ -672,6 +672,10 @@
     mode: "0644"
   when: (faas_box_role | default('single-box')) == 'control-plane'
 
+- name: control_plane_service — publish the public edge inventory for cache verification
+  ansible.builtin.include_tasks: ../../_shared/tasks/cache_inspection_edge_targets.yml
+  when: (faas_box_role | default('single-box')) == 'control-plane'
+
 - name: control_plane_service — reach compute gateway control listeners (ADR-20261022004500)
   notify: restart faas-apid
   ansible.builtin.template:

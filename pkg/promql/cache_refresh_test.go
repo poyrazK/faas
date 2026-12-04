@@ -845,6 +845,51 @@ tests:
 	testCacheActivityPromQL(t, fixture)
 }
 
+func TestCacheTelemetryRetainsSilentDepartureGap(t *testing.T) {
+	rules, err := filepath.Abs("../../deploy/ansible/roles/prometheus/files/faas.rules.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gateway a is not scraped after minute 30 but stays in the registry
+	// until minute 35. An isolated edge could still use it after minute 42.
+	fixture := fmt.Sprintf(`rule_files: [%q]
+evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="a"}'
+    values: '1x120 _x19 stale'
+  - series: 'up{job="gatewayd-internal",instance="b"}'
+    values: '1x480'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="a"}'
+    values: '1x120 _x19 stale'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="b"}'
+    values: '1x480'
+  - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
+    values: '2x140 1x339'
+  - series: 'apid_metrics_discovery_invalid_targets{job="apid",exported_job="gatewayd-internal"}'
+    values: '0x480'
+  - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
+    values: '0+15x480'
+  promql_expr_test:
+  - expr: 'faas_cache_activity_discovery_gap'
+    eval_time: 34m
+    exp_samples:
+    - labels: 'faas_cache_activity_discovery_gap'
+      value: 1
+  - expr: '%s'
+    eval_time: 102m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 107m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, rules, CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(42*60, 0)),
+		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(47*60, 0)))
+	testCacheActivityPromQL(t, fixture)
+}
+
 func TestCacheActivityChecksForCounterChangesAcrossTheCutoff(t *testing.T) {
 	from := time.Unix(905, 0)
 	fixture := fmt.Sprintf(`evaluation_interval: 15s

@@ -23,6 +23,9 @@
       changed_when: false
       failed_when: false
 
+    - name: Publish the joining node's edge to cache verification before activation
+      ansible.builtin.include_tasks: roles/_shared/tasks/cache_inspection_edge_targets.yml
+
     - name: End unchanged control-plane peer convergence
       ansible.builtin.meta: end_host
       when: faas_join_peer_contract_probe.rc == 0

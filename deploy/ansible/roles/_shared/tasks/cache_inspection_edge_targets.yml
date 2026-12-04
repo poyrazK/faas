@@ -1,0 +1,10 @@
+---
+# APID reads this inventory for every verification, including after probing.
+# Publish it at the control plane before a joining edge can accept requests.
+- name: Write the public edge inventory used for cache verification
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/roles/_shared/templates/cache-inspection-edge-targets.j2"
+    dest: /etc/faas/cache-inspection-edge-targets
+    owner: root
+    group: root
+    mode: "0644"
