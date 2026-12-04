@@ -58,6 +58,14 @@ type Inspector struct {
 	baselineInlineEngine lazyEngine
 
 	engines [api.MaxEdgeWAFParanoiaLevel + 1]lazyEngine
+
+	// emergency is the WAF emergency rule set (ADR-20261202210153); nil
+	// checks none. Its checks have slots and per-app budgets of their own,
+	// so they never spend what an app's kind=waf rule needs.
+	emergency        *EmergencyRules
+	emergencySlots   *slotPool
+	emergencyMu      sync.Mutex
+	emergencyBudgets budgets
 }
 
 // job is a queued sample with the worker time charged for it on admission.
@@ -87,6 +95,9 @@ func New(obs Observer, log *slog.Logger) *Inspector {
 		inlineSlots:   newSlotPool(api.EdgeWAFInlineSlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
 		inlineWait:    api.EdgeWAFInlineSlotWait,
 		inlineBudgets: newBudgets(inlineRate),
+
+		emergencySlots:   newSlotPool(api.EdgeWAFEmergencySlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
+		emergencyBudgets: newBudgets(emergencyRate),
 	}
 }
 

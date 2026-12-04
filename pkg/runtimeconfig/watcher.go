@@ -137,9 +137,13 @@ type Watcher struct {
 	// fingerprint is the global rows' fingerprint as of the last repair
 	// that applied every row it read; "" until one has.
 	fingerprint string
-	// failed is the last version whose apply failure was reported, so a
-	// value that keeps failing is recorded once rather than every repair.
-	failed map[string]int64
+	// failed is the last version whose apply failure was reported, and
+	// failedErr its error text, so a value that keeps failing the same way
+	// is recorded once rather than every repair; a new error for the same
+	// version (a WAF emergency gateway that fell back on a retry,
+	// ADR-20261202210153) is recorded again.
+	failed    map[string]int64
+	failedErr map[string]string
 }
 
 // New builds a watcher for the supplied keys. A nil logger is replaced with
@@ -330,8 +334,12 @@ func (w *Watcher) Reconcile(ctx context.Context) error {
 			if w.failed == nil {
 				w.failed = make(map[string]int64)
 			}
-			report := w.failed[row.Key] != row.Version
+			if w.failedErr == nil {
+				w.failedErr = make(map[string]string)
+			}
+			report := w.failed[row.Key] != row.Version || w.failedErr[row.Key] != err.Error()
 			w.failed[row.Key] = row.Version
+			w.failedErr[row.Key] = err.Error()
 			w.mu.Unlock()
 			if report {
 				w.recordReceipt(ctx, row, state.RuntimeConfigReceiptFailed, err.Error())
@@ -343,6 +351,7 @@ func (w *Watcher) Reconcile(ctx context.Context) error {
 			w.versions[row.Key] = row.Version
 		}
 		delete(w.failed, row.Key)
+		delete(w.failedErr, row.Key)
 		w.mu.Unlock()
 		w.recordReceipt(ctx, row, state.RuntimeConfigReceiptApplied, "")
 	}

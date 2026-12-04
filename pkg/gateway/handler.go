@@ -110,6 +110,9 @@ type App struct {
 	// app cache: one app can serve several independent customer hostnames.
 	RoutedSurfaceID  string
 	PlatformTenantID string
+	// WAFEmergencyExclusions are the WAF emergency rules (GM-NNNN ids) the
+	// app's owner excluded; the in-path check skips them (ADR-20261202210153).
+	WAFEmergencyExclusions []string `json:",omitempty"`
 	// SecurityQuarantined is set when the live deployment has a durable
 	// security_scan_regressed parking reason. The edge rejects requests before
 	// auth, wake, or proxy work so a stale target cannot serve after quarantine.
@@ -1471,6 +1474,9 @@ type Handler struct {
 	// wafInline checks headers and URI in-path for warn and block
 	// kind=waf rules (ADR-831 amendment 4). Nil makes them observe.
 	wafInline WAFInlineChecker
+	// wafEmergency checks every app's requests in-path against the WAF
+	// emergency rules (ADR-20261202210153). Nil disables them.
+	wafEmergency WAFEmergencyChecker
 	// challengeKey signs kind=challenge tokens and passes (ADR-831
 	// amendment 7). Nil leaves challenge rules unenforced.
 	challengeKey []byte
@@ -7237,7 +7243,15 @@ haveApp:
 	// a body admitRequestBody reads to the end anyway (ADR-831 amendment
 	// 22), and put it back. Every rule records the body prefix as later
 	// stages read it and submits the sample when ServeHTTP returns.
-	if blocked, submitWAF := h.applyEdgeRuleWAF(w, r, app, rec); blocked {
+	// ADR-20261202210153: WAF emergency rules run for every app before its
+	// own waf rules, sharing their in-path body read.
+	var wafBody wafInlineBody
+	if h.applyWAFEmergency(w, r, app, &wafBody) {
+		h.metrics.ObserveEdgeRejection(app.ID, "waf", rec.status)
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+		return
+	}
+	if blocked, submitWAF := h.applyEdgeRuleWAFBody(w, r, app, rec, &wafBody); blocked {
 		h.metrics.ObserveEdgeRejection(app.ID, "waf", rec.status)
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
