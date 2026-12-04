@@ -1552,11 +1552,11 @@ func NewMetrics() *Metrics {
 		}, []string{"app", "rule_id"}),
 		wafEmergencyChecks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_waf_emergency_checks_total",
-			Help: "In-path WAF emergency rule checks (ADR-20261202210153), by outcome (clean|matched|skipped|error). skipped means the app's emergency check budget or the node's emergency check slots were exhausted and the request passed unchecked; gateway_waf_emergency_skips_total says which.",
+			Help: "In-path WAF emergency rule checks (ADR-20261202210153), by outcome (clean|matched|skipped|refused|error). skipped means the app's emergency check budget, the client network's share of it or the node's emergency check slots were exhausted and the request passed unchecked; refused that the client network was over its share while a block rule applied, so the request got 429 (amendment 4); gateway_waf_emergency_skips_total says which.",
 		}, []string{"outcome"}),
 		wafEmergencySkips: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_waf_emergency_skips_total",
-			Help: "Skipped in-path WAF emergency rule checks (outcome=\"skipped\" in gateway_waf_emergency_checks_total) by app and reason: budget (the app used its emergency check budget, as under a flood), busy (every emergency check slot on the node stayed busy through the slot wait, a capacity shortfall) or account_share (the app's account held its share of the slots while others waited).",
+			Help: "Skipped in-path WAF emergency rule checks (outcome=\"skipped\" or \"refused\" in gateway_waf_emergency_checks_total) by app and reason: budget (the app used its emergency check budget, as under a flood from many networks), network_budget (the client's /24 or IPv6 /48 used its share of it; refused with 429 while a block rule applies), busy (every emergency check slot on the node stayed busy through the slot wait, a capacity shortfall) or account_share (the app's account held its share of the slots while others waited).",
 		}, []string{"app", "reason"}),
 		wafEmergencyMatches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_waf_emergency_matches_total",
@@ -3148,7 +3148,7 @@ func (m *Metrics) ObserveWAFEmergencySkip(appID, reason string) {
 	if m == nil || m.wafEmergencySkips == nil {
 		return
 	}
-	if reason != WAFInlineSkipBudget && reason != WAFInlineSkipAccountShare {
+	if reason != WAFInlineSkipBudget && reason != WAFInlineSkipAccountShare && reason != WAFInlineSkipNetworkBudget {
 		reason = WAFInlineSkipBusy
 	}
 	m.wafEmergencySkips.WithLabelValues(appID, reason).Inc()

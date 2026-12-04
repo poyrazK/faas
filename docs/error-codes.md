@@ -4334,6 +4334,12 @@ HTTP 403 Forbidden · Request blocked
 
 See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `waf_emergency_network_limited`
+
+HTTP 429 Too Many Requests · Too many requests from this network
+
+See [Security](security.md#gregale-emergency-rules).
+
 ### `wait_for_warm`
 
 HTTP 503 Service Unavailable · Scale-out cooldown in effect
