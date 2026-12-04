@@ -621,10 +621,9 @@ func TestReleaseDiffUsesRecordedServingBaselineForStagedRelease(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	store := *e.Store()
 	app := apidserver.CreateApp(t, e, "diff-first-traffic")
-	start := time.Now().UTC().Add(-time.Hour)
-	deploy := func(offset time.Duration, stage bool) state.Deployment {
+	deploy := func(stage bool) state.Deployment {
 		t.Helper()
-		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:image", CreatedAt: start.Add(offset), TrafficPercentExplicit: stage})
+		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:image", TrafficPercentExplicit: stage})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -646,14 +645,18 @@ func TestReleaseDiffUsesRecordedServingBaselineForStagedRelease(t *testing.T) {
 		}
 		return diff
 	}
-	a := deploy(0, false)
-	b := deploy(time.Second, true)
-	c := deploy(2*time.Second, true)
+	a := deploy(false)
+	b := deploy(true)
+	c := deploy(true)
+	pending := deploy(true)
 	if diff := read(b.ID, ""); diff.From == nil || diff.From.DeploymentID != a.ID || diff.Baseline.Source != api.ReleaseDiffInferredFromHistory {
 		t.Fatalf("staged comparison = %+v", diff)
 	}
 	if _, err := store.UpdateDeploymentTraffic(ctx, c.ID, 100, a.ID); err != nil {
 		t.Fatal(err)
+	}
+	if diff := read(pending.ID, ""); diff.From == nil || diff.From.DeploymentID != a.ID || diff.Baseline.Source != api.ReleaseDiffInferredFromHistory {
+		t.Fatalf("later promotion changed the pending release baseline: %+v", diff)
 	}
 	if _, err := store.UpdateDeploymentTraffic(ctx, b.ID, 10, c.ID); err != nil {
 		t.Fatal(err)
@@ -666,7 +669,7 @@ func TestReleaseDiffUsesRecordedServingBaselineForStagedRelease(t *testing.T) {
 	if diff := read(b.ID, a.ID); diff.From == nil || diff.From.DeploymentID != a.ID || diff.Baseline.Source != api.ReleaseDiffExplicitPair {
 		t.Fatalf("explicit comparison = %+v", diff)
 	}
-	d := deploy(3*time.Second, true)
+	d := deploy(true)
 	if _, err := store.UpdateDeploymentTraffic(ctx, d.ID, 20); err != nil {
 		t.Fatal(err)
 	}
@@ -775,7 +778,7 @@ func TestReleaseDiffFindsPredecessorOutsideRecentHistory(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	store := *e.Store()
 	app := apidserver.CreateApp(t, e, "diff-long-history")
-	start := time.Now().UTC().Add(-time.Hour)
+	start := time.Now().UTC()
 	deploy := func(at time.Time) state.Deployment {
 		t.Helper()
 		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:image", CreatedAt: at})
@@ -788,7 +791,8 @@ func TestReleaseDiffFindsPredecessorOutsideRecentHistory(t *testing.T) {
 	if err := store.MarkDeploymentLive(ctx, served.ID); err != nil {
 		t.Fatal(err)
 	}
-	target := deploy(start.Add(time.Second))
+	start = time.Now().UTC()
+	target := deploy(start)
 	for i := 2; i <= 501; i++ {
 		deploy(start.Add(time.Duration(i) * time.Second))
 	}

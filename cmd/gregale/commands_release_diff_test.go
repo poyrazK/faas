@@ -396,12 +396,26 @@ func TestReleaseDiffPerformanceAroundCutover(t *testing.T) {
 	const target = "00000000-0000-4000-8000-000000000042"
 	const cutover = "2026-12-01T14:00:00Z"
 	const targetEnd = "2026-12-01T14:30:00Z"
-	for _, mode := range []string{"recorded_handoff", "manual"} {
-		t.Run(mode, func(t *testing.T) {
+	const activationID = "00000000-0000-4000-8000-000000000043"
+	for _, tc := range []struct {
+		name               string
+		manual, activation bool
+	}{
+		{name: "recorded handoff"},
+		{name: "manual", manual: true},
+		{name: "project activation", activation: true},
+		{name: "manual project activation", manual: true, activation: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mode := "recorded_handoff"
 			wantSelection := api.DebugCompareBeforeAfterRequest{}
 			wantCutover := cutover
 			args := []string{"release", "diff", target, "--around-cutover", "--json"}
-			if mode == "manual" {
+			if tc.activation {
+				args = append(args, "--activation", activationID)
+			}
+			if tc.manual {
+				mode = "manual"
 				wantSelection = api.DebugCompareBeforeAfterRequest{BaselineUntil: cutover, TargetUntil: targetEnd}
 				wantCutover = ""
 				args = append(args, "--baseline-until", cutover, "--target-until", targetEnd)
@@ -415,11 +429,24 @@ func TestReleaseDiffPerformanceAroundCutover(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/deployments/"+target+"/diff":
-					_ = json.NewEncoder(w).Encode(api.ReleaseDiff{
+					diff := api.ReleaseDiff{
 						App: "shop", From: &api.ReleaseDiffSide{DeploymentID: baseline, Revision: 41},
 						To: api.ReleaseDiffSide{DeploymentID: target, Revision: 42},
-					})
+					}
+					if tc.activation {
+						if r.URL.Query().Get("activation") != activationID {
+							t.Errorf("wrong selected activation: %q", r.URL.RawQuery)
+						}
+						diff.Baseline = &api.ReleaseDiffBaseline{
+							Source: api.ReleaseDiffRecordedAtProjectActivation, RecordedAt: "2026-12-01T14:15:00Z",
+							ProjectActivation: &api.ReleaseDiffProjectActivation{ID: activationID},
+						}
+					}
+					_ = json.NewEncoder(w).Encode(diff)
 				case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/shop/debug/compare":
+					if tc.activation && !tc.manual {
+						t.Error("requested a weighted handoff for a project activation")
+					}
 					var request api.DebugCompareRequest
 					if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
 						request.Source != baseline || request.Mirror != target || request.Since != "30m" ||
@@ -445,6 +472,7 @@ func TestReleaseDiffPerformanceAroundCutover(t *testing.T) {
 			code := main.Run(args)
 			var result struct {
 				Performance struct {
+					Problem     *api.Problem                `json:"problem"`
 					Status      string                      `json:"status"`
 					BeforeAfter api.DebugCompareBeforeAfter `json:"before_after"`
 					Routes      []struct {
@@ -456,6 +484,12 @@ func TestReleaseDiffPerformanceAroundCutover(t *testing.T) {
 				t.Fatalf("performance JSON exit %d: %s, %s, %v", code, stdout, stderr(), err)
 			}
 			impact := result.Performance
+			if tc.activation && !tc.manual {
+				if impact.Status != "unavailable" || impact.Problem == nil || impact.Problem.Code != "release_cutover_unavailable" || len(impact.Routes) != 0 {
+					t.Fatalf("unexpected automatic cutover for selected activation: %s", stdout)
+				}
+				return
+			}
 			if impact.Status != "available" || impact.BeforeAfter != wantWindows ||
 				len(impact.Routes) != 1 || impact.Routes[0].P95Delta != 150 {
 				t.Fatalf("unexpected cutover evidence: %s", stdout)

@@ -41,6 +41,7 @@ func LoadDeploymentContract(raw []byte) (*Spec, error) {
 // CompareDeploymentContracts reuses the structural response differ and the
 // request classifier. Captured response snapshots have no raw request inputs.
 func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.ReleaseDiffAPIContract) {
+	base, renames := alignReleaseContractPaths(base, target)
 	left, right := releaseResponseViews(base, target, hasDocuments, &out.Unknowns)
 	responses := compareDetailed(left, right, true)
 	nonAdditiveFields := make(map[[5]string]bool, len(responses.Breaks))
@@ -78,7 +79,7 @@ func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.
 		})
 	}
 	if hasDocuments {
-		compareReleaseRequests(base, target, out)
+		compareReleaseRequests(base, target, renames, out)
 	}
 	for _, group := range []*[]api.ReleaseDiffContractFinding{&out.Breaking, &out.Additions} {
 		*group = slices.DeleteFunc(*group, func(f api.ReleaseDiffContractFinding) bool {
@@ -105,9 +106,9 @@ func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.
 	out.Truncated = out.BreakingCount > len(out.Breaking) || out.AdditionCount > len(out.Additions) || out.UnknownCount > len(out.Unknowns)
 }
 
-func compareReleaseRequests(base, target *Spec, out *api.ReleaseDiffAPIContract) {
+func compareReleaseRequests(base, target *Spec, renames map[string]map[string]string, out *api.ReleaseDiffAPIContract) {
 	out.RequestStatus = api.ReleaseDiffContractComplete
-	requests, err := CompareRequests(base, target)
+	requests, err := compareRequests(base, target, renames)
 	if err != nil {
 		out.RequestStatus = api.ReleaseDiffContractPartial
 		out.Unknowns = append(out.Unknowns, api.ReleaseDiffContractFinding{Kind: "request_comparison_incomplete"})
@@ -138,6 +139,73 @@ func compareReleaseRequests(base, target *Spec, out *api.ReleaseDiffAPIContract)
 			out.RequestStatus = api.ReleaseDiffContractPartial
 			out.Unknowns = append(out.Unknowns, change)
 		}
+	}
+}
+
+// Align template renames without rewriting raw parameter references or the
+// source specs. A literal path match takes precedence over a template match.
+func alignReleaseContractPaths(base, target *Spec) (*Spec, map[string]map[string]string) {
+	baselineTemplates := releaseContractPathTemplates(base)
+	targetTemplates := releaseContractPathTemplates(target)
+	aligned := base
+	var renames map[string]map[string]string
+	for shape, old := range baselineTemplates {
+		next := targetTemplates[shape]
+		if len(old) != 1 || len(next) != 1 || base.Paths[next[0].path] != nil || target.Paths[old[0].path] != nil {
+			continue
+		}
+		if aligned == base {
+			copy := *base
+			copy.Paths = maps.Clone(base.Paths)
+			aligned = &copy
+			renames = make(map[string]map[string]string)
+		}
+		aligned.Paths[next[0].path] = base.Paths[old[0].path]
+		delete(aligned.Paths, old[0].path)
+		parameters := make(map[string]string, len(old[0].parameters))
+		for i, name := range old[0].parameters {
+			parameters[name] = next[0].parameters[i]
+		}
+		renames[next[0].path] = parameters
+	}
+	return aligned, renames
+}
+
+type releaseContractPath struct {
+	path       string
+	parameters []string
+}
+
+func releaseContractPathTemplates(spec *Spec) map[string][]releaseContractPath {
+	templates := make(map[string][]releaseContractPath)
+	for path := range spec.Paths {
+		shape, parameters := releaseContractPathShape(path)
+		if len(parameters) != 0 {
+			templates[shape] = append(templates[shape], releaseContractPath{path: path, parameters: parameters})
+		}
+	}
+	return templates
+}
+
+func releaseContractPathShape(path string) (string, []string) {
+	var shape strings.Builder
+	var parameters []string
+	for {
+		literal, rest, templated := strings.Cut(path, "{")
+		if strings.Contains(literal, "}") {
+			return "", nil
+		}
+		shape.WriteString(literal)
+		if !templated {
+			return shape.String(), parameters
+		}
+		name, tail, closed := strings.Cut(rest, "}")
+		if !closed || name == "" || strings.Contains(name, "{") || slices.Contains(parameters, name) {
+			return "", nil
+		}
+		parameters = append(parameters, name)
+		shape.WriteString("{}")
+		path = tail
 	}
 }
 
@@ -394,6 +462,11 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 			if !releaseResponseSchemaReady(spec, child, depth+1, budget) {
 				return false
 			}
+		}
+	}
+	for _, keyword := range requestSortedKeys(resolved.unevaluated) {
+		if !releaseResponseSchemaReady(spec, resolved.unevaluated[keyword], depth+1, budget) {
+			return false
 		}
 	}
 	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget) &&

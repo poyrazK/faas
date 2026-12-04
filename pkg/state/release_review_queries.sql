@@ -60,12 +60,15 @@ SELECT (serving_ended_at IS NOT NULL OR (status = 'live' AND traffic_percent > 0
 FROM deployments WHERE id = sqlc.arg(id)::uuid;
 
 -- name: ReleaseDiffPredecessorID :one
--- Keep row eligibility in sync with state.servedRelease. Named environments
--- can also serve by recorded project release membership at zero weight.
+-- Use the first-traffic timestamp when recorded and keep the legacy row
+-- eligibility rules in sync with state.servedRelease. Named environments can
+-- also serve by recorded project release membership at zero weight.
 SELECT d.id::text AS id FROM deployments d
+LEFT JOIN deployment_first_traffic f ON f.deployment_id = d.id
 WHERE d.app_id = sqlc.arg(app_id)::uuid AND d.scope = sqlc.arg(scope)::text
   AND d.created_at < sqlc.arg(before_at)::timestamptz
-  AND ((NOT (d.canary_total_steps > 0 AND d.rollout_state = 'aborted' AND d.rollout_completed_at IS NULL)
+  AND (((f.recorded_at IS NULL OR f.recorded_at < sqlc.arg(before_at)::timestamptz)
+      AND NOT (d.canary_total_steps > 0 AND d.rollout_state = 'aborted' AND d.rollout_completed_at IS NULL)
       AND (d.serving_ended_at IS NOT NULL
         OR (d.status IN ('live', 'superseded') AND d.traffic_percent > 0)
         OR (NOT d.traffic_percent_explicit AND CASE WHEN d.scope <> 'default' THEN

@@ -292,6 +292,7 @@ type Schema struct {
 	contains             *Schema
 	not                  *Schema
 	patternProperties    map[string]*Schema
+	unevaluated          map[string]*Schema
 	// Ref is the unresolved $ref string ("#/components/schemas/Foo").
 	// Empty when inlined.
 	Ref string `json:"$ref,omitempty"`
@@ -656,6 +657,22 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 			return err
 		}
 		sch.patternProperties = patterns
+		for _, keyword := range []string{"unevaluatedItems", "unevaluatedProperties"} {
+			// Boolean assertions remain in the opaque fingerprint. Object
+			// schemas can depend on a reference whose definition may change.
+			value, ok := m[keyword].(map[string]any)
+			if !ok {
+				continue
+			}
+			child, err := parser.parseSchema(value)
+			if err != nil {
+				return fmt.Errorf("%s: %w", keyword, err)
+			}
+			if sch.unevaluated == nil {
+				sch.unevaluated = make(map[string]*Schema)
+			}
+			sch.unevaluated[keyword] = child
+		}
 	}
 	for _, group := range []struct {
 		keyword string

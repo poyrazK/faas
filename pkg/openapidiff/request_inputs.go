@@ -12,7 +12,7 @@ type requestBody struct {
 }
 type requestParameter struct {
 	required, opaque, explode, allowReserved, allowEmpty bool
-	style, location                                      string
+	style, location, matrixName                          string
 	schema                                               *requestSchema
 }
 
@@ -151,7 +151,7 @@ func (work *requestWork) compareBody(row *RequestRoute, before, after *requestBo
 
 // Merge path-level and operation parameters by their declared name/location
 // before parsing schemas. A valid operation override replaces shared metadata.
-func (parser *requestParser) parameters(shared, operation map[string]any) (map[string]*requestParameter, bool) {
+func (parser *requestParser) parameters(shared, operation map[string]any, pathRenames map[string]string) (map[string]*requestParameter, bool) {
 	identitiesKnown := true
 	merged := map[string]map[string]any{}
 	ambiguous := map[string]bool{}
@@ -207,13 +207,24 @@ func (parser *requestParser) parameters(shared, operation map[string]any) (map[s
 		canonical := key
 		if in == "header" {
 			canonical = in + " " + strings.ToLower(name)
+		} else if renamed := pathRenames[name]; in == "path" && renamed != "" {
+			name = renamed
+			canonical = in + " " + name
 		}
 		location := "/parameters/" + in + "/" + requestPointer(name)
 		parameter := parser.parameter(value, in, name, location)
+		if in == "path" && parameter.style == "matrix" {
+			// Matrix serialization can include the declared name on the wire.
+			parameter.matrixName = value["name"].(string)
+		}
 		parameter.opaque = parameter.opaque || ambiguous[key]
 		if existing, duplicate := result[canonical]; duplicate {
 			existing.opaque, parameter.opaque = true, true
-			parser.unknown("ambiguous_header_parameter", location)
+			if in == "header" {
+				parser.unknown("ambiguous_header_parameter", location)
+			} else {
+				parser.unknown("duplicate_parameter", location)
+			}
 		}
 		result[canonical] = parameter
 	}

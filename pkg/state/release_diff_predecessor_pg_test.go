@@ -16,11 +16,10 @@ func TestReleaseDiffPredecessorPG(t *testing.T) {
 	store, ctx := pgStore(t)
 	accountID := createAccount(t, store, ctx, "release-diff-history@example.com")
 	appID := createApp(t, store, ctx, accountID, "release-diff-history")
-	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
-	deploy := func(scope string, offset time.Duration, live bool) state.Deployment {
+	deploy := func(scope string, live bool) state.Deployment {
 		t.Helper()
 		d, err := store.CreateDeployment(ctx, state.Deployment{
-			AppID: appID, Scope: scope, Kind: state.DeploymentKindImage, ImageDigest: "sha256:image", CreatedAt: start.Add(offset),
+			AppID: appID, Scope: scope, Kind: state.DeploymentKindImage, ImageDigest: "sha256:image",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -32,13 +31,13 @@ func TestReleaseDiffPredecessorPG(t *testing.T) {
 		}
 		return d
 	}
-	stable := deploy(api.DefaultEnvScope, 0, true)
-	staging := deploy("staging", time.Second, true)
-	failed := deploy(api.DefaultEnvScope, 2*time.Second, false)
+	stable := deploy(api.DefaultEnvScope, true)
+	staging := deploy("staging", true)
+	failed := deploy(api.DefaultEnvScope, false)
 	if err := store.UpdateDeploymentStatus(ctx, failed.ID, state.DeployFailed, "build failed"); err != nil {
 		t.Fatal(err)
 	}
-	newer := deploy(api.DefaultEnvScope, 3*time.Second, true)
+	newer := deploy(api.DefaultEnvScope, true)
 	for _, tc := range []struct {
 		scope string
 		want  string
@@ -70,12 +69,11 @@ func TestNamedReleaseDiffPredecessorPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
-	deploy := func(offset time.Duration, dark bool) state.Deployment {
+	deploy := func(dark bool) state.Deployment {
 		t.Helper()
 		d, err := store.CreateDeployment(ctx, state.Deployment{
 			AppID: app.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: "sha256:image",
-			TrafficPercentExplicit: dark, CreatedAt: start.Add(offset),
+			TrafficPercentExplicit: dark,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -85,9 +83,9 @@ func TestNamedReleaseDiffPredecessorPG(t *testing.T) {
 		}
 		return d
 	}
-	stable := deploy(0, false)
-	graph := deploy(time.Second, true)
-	deploy(2*time.Second, true)
+	stable := deploy(false)
+	graph := deploy(true)
+	pending := deploy(true)
 	if _, err := store.PublishProjectReleaseSet(ctx, accountID, project.ID, "production", 1800,
 		[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: graph.ID}}); err != nil {
 		t.Fatal(err)
@@ -152,6 +150,9 @@ func TestDeploymentFirstTrafficPG(t *testing.T) {
 	got := splitBaseline.ServingBefore
 	if got[0].DeploymentID != newer.ID || got[0].TrafficPercent != 90 || got[1].DeploymentID != staged.ID || got[1].TrafficPercent != 10 {
 		t.Fatalf("split traffic before cutover = %+v", got)
+	}
+	if id, err := store.ReleaseDiffPredecessorID(ctx, appID, api.DefaultEnvScope, newer.CreatedAt); err != nil || id != stable.ID {
+		t.Fatalf("first traffic after the cutoff changed predecessor to %q, %v, want %q", id, err, stable.ID)
 	}
 	update(staged, 100)
 	if saved, err := store.DeploymentFirstTraffic(ctx, staged.ID); err != nil || !reflect.DeepEqual(saved, baseline) {

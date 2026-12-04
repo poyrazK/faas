@@ -51,7 +51,15 @@ func (m *MemStore) ReleaseDiffPredecessorID(_ context.Context, appID, scope stri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	app := m.apps[appID]
-	activated := func(d Deployment) bool {
+	scope = normalizedDeploymentScope(scope)
+	served := func(d Deployment) bool {
+		first := m.deploymentFirstTraffic[d.ID].recordedAt
+		if (first.IsZero() || first.Before(before)) && servedRelease(d, scope) {
+			return true
+		}
+		if scope == DefaultEnvScope {
+			return false
+		}
 		for _, receipt := range m.projectReleaseActivations[d.ID] {
 			if receipt.flagScope.ProjectID == app.ProjectID && receipt.flagScope.AccountID == app.AccountID &&
 				receipt.baseline.ProjectActivation.Environment == scope && receipt.recordedAt.Before(before) {
@@ -60,7 +68,7 @@ func (m *MemStore) ReleaseDiffPredecessorID(_ context.Context, appID, scope stri
 		}
 		return false
 	}
-	previous, found := inferReleaseDiffPredecessor(maps.Values(m.deployments), appID, scope, before, activated)
+	previous, found := inferReleaseDiffPredecessor(maps.Values(m.deployments), appID, scope, before, served)
 	if !found {
 		return "", ErrNotFound
 	}
@@ -70,18 +78,20 @@ func (m *MemStore) ReleaseDiffPredecessorID(_ context.Context, appID, scope stri
 // InferReleaseDiffPredecessor selects from deployment rows when activation
 // history is unavailable.
 func InferReleaseDiffPredecessor(deployments []Deployment, to Deployment) (Deployment, bool) {
-	return inferReleaseDiffPredecessor(slices.Values(deployments), to.AppID, to.Scope, to.CreatedAt, nil)
+	scope := normalizedDeploymentScope(to.Scope)
+	return inferReleaseDiffPredecessor(slices.Values(deployments), to.AppID, scope, to.CreatedAt, func(d Deployment) bool {
+		return servedRelease(d, scope)
+	})
 }
 
-func inferReleaseDiffPredecessor(deployments iter.Seq[Deployment], appID, scope string, before time.Time, activated func(Deployment) bool) (Deployment, bool) {
-	scope = normalizedDeploymentScope(scope)
+func inferReleaseDiffPredecessor(deployments iter.Seq[Deployment], appID, scope string, before time.Time, served func(Deployment) bool) (Deployment, bool) {
 	var best Deployment
 	found := false
 	for d := range deployments {
 		if d.AppID != appID || normalizedDeploymentScope(d.Scope) != scope || !d.CreatedAt.Before(before) {
 			continue
 		}
-		if !servedRelease(d, scope) && (scope == DefaultEnvScope || activated == nil || !activated(d)) {
+		if !served(d) {
 			continue
 		}
 		if !found || d.CreatedAt.After(best.CreatedAt) || (d.CreatedAt.Equal(best.CreatedAt) && d.ID > best.ID) {

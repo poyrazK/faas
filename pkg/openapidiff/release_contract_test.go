@@ -120,6 +120,51 @@ func TestDeploymentContractIgnoresResponseExtensionsAndComparesTRACE(t *testing.
 	}
 }
 
+func TestDeploymentContractMatchesRenamedPathParameters(t *testing.T) {
+	document := func(path, name, kind, style string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","components":{"parameters":{"Order":{"name":%q,"in":"path",
+				"required":true,"style":%q,"schema":{"type":%q}}}},
+			"paths":{%q:{"parameters":[{"$ref":"#/components/parameters/Order"}],
+				"get":{"responses":{"204":{"description":"ok"}}}}}
+		}`, name, style, kind, path))
+	}
+	const beforePath, afterPath = "/orders/order-{id}.json", "/orders/order-{orderId}.json"
+	const location = "/parameters/path/orderId"
+	for _, tc := range []struct {
+		name, before, after, style string
+		breaking, unknown          string
+	}{
+		{name: "rename", before: "number", after: "number", style: "simple"},
+		{name: "narrowing", before: "number", after: "integer", style: "simple", breaking: "accepted_type_narrowed"},
+		{name: "matrix serialization", before: "number", after: "number", style: "matrix", unknown: "parameter_serialization_changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := document(beforePath, "id", tc.before, tc.style)
+			after := document(afterPath, "orderId", tc.after, tc.style)
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(before, after, true, &out)
+			if out.AdditionCount != 0 || before.Paths[beforePath] == nil || before.Paths[afterPath] != nil {
+				t.Fatalf("route rename produced an addition or mutated the baseline: %+v", out)
+			}
+			if tc.breaking != "" {
+				if out.BreakingCount != 1 || out.Breaking[0].Kind != tc.breaking || out.Breaking[0].Path != afterPath || out.Breaking[0].Location != location+"/schema" {
+					t.Fatalf("wrong breaking finding: %+v", out)
+				}
+			} else if out.BreakingCount != 0 {
+				t.Fatalf("route rename produced a break: %+v", out)
+			}
+			if tc.unknown != "" {
+				if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 || out.Unknowns[0].Kind != tc.unknown {
+					t.Fatalf("wrong serialization finding: %+v", out)
+				}
+			} else if out.Status != api.ReleaseDiffContractComplete || out.UnknownCount != 0 {
+				t.Fatalf("expected complete result: %+v", out)
+			}
+		})
+	}
+}
+
 func TestDeploymentContractUsesEffectiveResponseSchemas(t *testing.T) {
 	stringResponse := `{"description":"ok","content":{"application/json":{"schema":{"type":"string"}}}}`
 	integerResponse := `{"description":"ok","content":{"application/json":{"schema":{"type":"integer"}}}}`
@@ -648,6 +693,8 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 	const explicitOpen = `{"type":"object","additionalProperties":true}`
 	const evaluated = `{"type":"object","additionalProperties":true,"unevaluatedProperties":false}`
 	const unevaluated = `{"type":"object","unevaluatedProperties":false}`
+	const unevaluatedProperties = `{"type":"object","unevaluatedProperties":` + ref + `}`
+	const unevaluatedItems = `{"type":"array","unevaluatedItems":` + ref + `}`
 	for _, tc := range []struct {
 		name, before, after, fromComponent, toComponent string
 		location, kind                                  string
@@ -658,6 +705,12 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 		{name: "narrowing with changed negated reference", before: `{"type":"number","not":` + ref + `}`, after: `{"type":"integer","not":` + ref + `}`, fromComponent: number, toComponent: text, location: "not", kind: "unsupported_schema_change"},
 		{name: "unchanged negated reference", before: `{"not":` + ref + `}`, after: `{"not":` + ref + `}`, fromComponent: text, toComponent: text},
 		{name: "unresolved negated reference", before: `{"not":` + ref + `}`, after: `{"not":{"$ref":"#/components/schemas/Missing"}}`, fromComponent: text, toComponent: text, location: "application/json", kind: "response_comparison_incomplete"},
+		{name: "unevaluated properties", before: unevaluatedProperties, after: unevaluatedProperties, fromComponent: text, toComponent: number, location: "unevaluatedProperties", kind: "unsupported_schema_change"},
+		{name: "unevaluated items", before: unevaluatedItems, after: unevaluatedItems, fromComponent: text, toComponent: number, location: "unevaluatedItems", kind: "unsupported_schema_change"},
+		{name: "unevaluated properties removed", before: unevaluatedProperties, after: open, fromComponent: text, toComponent: text, location: "unevaluatedProperties", kind: "unsupported_schema_change"},
+		{name: "unevaluated properties changed from a boolean", before: unevaluated, after: unevaluatedProperties, fromComponent: text, toComponent: text, kind: "unsupported_schema_change"},
+		{name: "unchanged unevaluated properties", before: unevaluatedProperties, after: unevaluatedProperties, fromComponent: text, toComponent: text},
+		{name: "unresolved unevaluated property schema", before: unevaluatedProperties, after: `{"type":"object","unevaluatedProperties":{"$ref":"#/components/schemas/Missing"}}`, fromComponent: text, toComponent: text, location: "application/json", kind: "response_comparison_incomplete"},
 		{name: "pattern property values", before: pattern, after: pattern, fromComponent: text, toComponent: number, location: "patternProperties", kind: "unsupported_schema_change"},
 		{name: "pattern property inside a union", before: `{"anyOf":[` + pattern + `]}`, after: `{"anyOf":[` + pattern + `]}`, fromComponent: text, toComponent: number, kind: "unsupported_union_change"},
 		{name: "explicitly open object", before: open, after: explicitOpen, fromComponent: text, toComponent: text},

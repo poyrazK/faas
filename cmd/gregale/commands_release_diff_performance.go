@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -65,6 +66,12 @@ func readReleaseDiffPerformance(ctx context.Context, client *api.Client, diff ap
 	target, targetErr := uuid.Parse(result.TargetDeploymentID)
 	if baselineErr != nil || targetErr != nil || baseline == uuid.Nil || target == uuid.Nil || baseline == target {
 		result.Message = "Choose two distinct releases to compare performance."
+		return result
+	}
+	if req.BeforeAfter != nil && req.BeforeAfter.BaselineUntil == "" && req.BeforeAfter.TargetUntil == "" &&
+		diff.Baseline != nil && diff.Baseline.ProjectActivation != nil {
+		result.Problem = api.NewProblem(http.StatusConflict, "release_cutover_unavailable",
+			"Recorded cutover unavailable", "For this project activation, set both --baseline-until and --target-until to compare the intended windows.")
 		return result
 	}
 	req.Source, req.Mirror = result.BaselineDeploymentID, result.TargetDeploymentID

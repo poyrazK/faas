@@ -658,9 +658,11 @@ func (q *Queries) RecordReleaseTaskPostgresBindings(ctx context.Context, db DBTX
 
 const releaseDiffPredecessorID = `-- name: ReleaseDiffPredecessorID :one
 SELECT d.id::text AS id FROM deployments d
+LEFT JOIN deployment_first_traffic f ON f.deployment_id = d.id
 WHERE d.app_id = $1::uuid AND d.scope = $2::text
   AND d.created_at < $3::timestamptz
-  AND ((NOT (d.canary_total_steps > 0 AND d.rollout_state = 'aborted' AND d.rollout_completed_at IS NULL)
+  AND (((f.recorded_at IS NULL OR f.recorded_at < $3::timestamptz)
+      AND NOT (d.canary_total_steps > 0 AND d.rollout_state = 'aborted' AND d.rollout_completed_at IS NULL)
       AND (d.serving_ended_at IS NOT NULL
         OR (d.status IN ('live', 'superseded') AND d.traffic_percent > 0)
         OR (NOT d.traffic_percent_explicit AND CASE WHEN d.scope <> 'default' THEN
@@ -681,8 +683,9 @@ type ReleaseDiffPredecessorIDParams struct {
 	BeforeAt pgtype.Timestamptz
 }
 
-// Keep row eligibility in sync with state.servedRelease. Named environments
-// can also serve by recorded project release membership at zero weight.
+// Use the first-traffic timestamp when recorded and keep the legacy row
+// eligibility rules in sync with state.servedRelease. Named environments can
+// also serve by recorded project release membership at zero weight.
 func (q *Queries) ReleaseDiffPredecessorID(ctx context.Context, db DBTX, arg ReleaseDiffPredecessorIDParams) (string, error) {
 	row := db.QueryRow(ctx, releaseDiffPredecessorID, arg.AppID, arg.Scope, arg.BeforeAt)
 	var id string

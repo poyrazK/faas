@@ -40,6 +40,10 @@ var ErrRequestComparisonLimit = errors.New("request compatibility comparison exc
 // and removals remain the route/response classifier's responsibility. Local
 // references resolve only in the supplied document; nothing is fetched.
 func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
+	return compareRequests(base, candidate, nil)
+}
+
+func compareRequests(base, candidate *Spec, renames map[string]map[string]string) (RequestComparison, error) {
 	if base == nil || candidate == nil {
 		return RequestComparison{}, errors.New("request compatibility requires both captured documents")
 	}
@@ -99,8 +103,8 @@ func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
 				new.unknown("invalid_request_body", "/requestBody")
 			}
 			oldBody, newBody := old.body(before.Raw["requestBody"]), new.body(after.Raw["requestBody"])
-			oldParams, oldIdentitiesKnown := old.parameters(base.Paths[path].Raw, before.Raw)
-			newParams, newIdentitiesKnown := new.parameters(candidate.Paths[path].Raw, after.Raw)
+			oldParams, oldIdentitiesKnown := old.parameters(base.Paths[path].Raw, before.Raw, renames[path])
+			newParams, newIdentitiesKnown := new.parameters(candidate.Paths[path].Raw, after.Raw, nil)
 			row.Changed = !reflect.DeepEqual(oldBody, newBody) || !requestParametersEqual(oldParams, newParams)
 			work.compareBody(&row, oldBody, newBody)
 			for _, name := range requestSortedKeys(oldParams) {
@@ -122,7 +126,7 @@ func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
 					}
 				}
 				if baseline != nil && !baseline.opaque && !proposed.opaque {
-					if baseline.style != proposed.style || baseline.explode != proposed.explode || baseline.allowReserved != proposed.allowReserved || baseline.allowEmpty != proposed.allowEmpty {
+					if baseline.style != proposed.style || baseline.explode != proposed.explode || baseline.allowReserved != proposed.allowReserved || baseline.allowEmpty != proposed.allowEmpty || baseline.matrixName != proposed.matrixName {
 						work.unknown(&row, "parameter_serialization_changed", proposed.location, "")
 					} else {
 						work.compareSchema(&row, baseline.schema, proposed.schema, proposed.location+"/schema", 0)

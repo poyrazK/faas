@@ -454,6 +454,19 @@ func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []s
 	if !schemaPropertyMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, 0, activeRefs) {
 		changed = append(changed, "patternProperties")
 	}
+	for _, keyword := range unionSortedKeys(base.unevaluated, prop.unevaluated) {
+		before, after := base.unevaluated[keyword], prop.unevaluated[keyword]
+		_, baselineDeclared := base.Raw[keyword]
+		_, targetDeclared := prop.Raw[keyword]
+		// A declared value with no parsed schema is covered by the opaque
+		// fingerprint comparison.
+		if (baselineDeclared && before == nil) || (targetDeclared && after == nil) {
+			continue
+		}
+		if !schemaEquivalent(before, after, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
+			changed = append(changed, keyword)
+		}
+	}
 	return changed
 }
 
@@ -562,6 +575,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 		!schemaEquivalent(base.contains, prop.contains, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaEquivalent(base.not, prop.not, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaPropertyMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, depth+1, activeRefs) ||
+		!schemaPropertyMapsEqual(base.unevaluated, prop.unevaluated, baseSpec, propSpec, depth+1, activeRefs) ||
 		!schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.allOf, prop.allOf, baseSpec, propSpec, annotations, activeRefs) {
@@ -674,7 +688,7 @@ func schemaUnconstrained(schema *Schema) bool {
 		len(schema.Properties) == 0 && len(schema.Required) == 0 && schema.Items == nil &&
 		len(schema.OneOf) == 0 && len(schema.AnyOf) == 0 && len(schema.allOf) == 0 &&
 		schema.additionalProperties == nil && len(schema.prefixItems) == 0 &&
-		schema.contains == nil && schema.not == nil && len(schema.patternProperties) == 0 &&
+		schema.contains == nil && schema.not == nil && len(schema.patternProperties) == 0 && len(schema.unevaluated) == 0 &&
 		schema.UnsupportedFacetsSHA256 == emptyUnsupportedFacetsSHA256
 }
 
@@ -713,6 +727,10 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 			}
 		case "patternProperties":
 			if len(schema.patternProperties) == 0 {
+				out[key] = value
+			}
+		case "unevaluatedItems", "unevaluatedProperties":
+			if schema.unevaluated[key] == nil {
 				out[key] = value
 			}
 		case "type":
