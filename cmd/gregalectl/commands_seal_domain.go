@@ -138,6 +138,7 @@ func runSealDomainVerify(args []string) error {
 	dbEnv := fs.String("db-env", "", "systemd env file containing DATABASE_URL")
 	metricsFile := fs.String("metrics-file", "", "optional node_exporter textfile output")
 	recipientOnly := fs.Bool("recipient-only", false, "check the staged <domain>.age.pub against the published probe; needs no identity")
+	writes := fs.String("writes", "", "with --recipient-only: the writers' write mode (empty for auto, fleet, dual or domain); a post-quantum recipient needs domain or fleet (ADR-20261203090749)")
 	jsonOut := fs.Bool("json", false, "emit JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -146,12 +147,23 @@ func runSealDomainVerify(args []string) error {
 	if err != nil {
 		return err
 	}
+	var writeMode *sealdomain.WriteMode
+	if flagWasSet(fs, "writes") {
+		if !*recipientOnly {
+			return errors.New("--writes applies to --recipient-only")
+		}
+		mode, err := sealdomain.ParseWriteMode(*writes)
+		if err != nil {
+			return err
+		}
+		writeMode = &mode
+	}
 	if *recipientOnly {
-		return verifySealDomainRecipient(d, *dir, *dsn, *dbEnv, *jsonOut || jsonOutput)
+		return verifySealDomainRecipient(d, *dir, *dsn, *dbEnv, writeMode, *jsonOut || jsonOutput)
 	}
 	report := sealDomainVerifyReport{Domain: d}
 	fail := func(err error) error {
-		_ = writeSealDomainMetric(*metricsFile, d, report.Kind, false)
+		_ = writeSealDomainMetric(*metricsFile, d, false)
 		return err
 	}
 	id, err := secretbox.LoadHostKey(sealdomain.IdentityPath(*dir, d))
@@ -200,13 +212,19 @@ func runSealDomainVerify(args []string) error {
 	}
 	report.ProbePublished = true
 	if probe.Recipient != report.Recipient {
-		return fail(fmt.Errorf("the %s %s probe is sealed to %s but this node stages %s", d, id.Kind(), probe.Recipient, report.Recipient))
+		err := fmt.Errorf("the %s %s probe is sealed to %s but this node stages %s", d, id.Kind(), probe.Recipient, report.Recipient)
+		if id.Kind() == agekey.Hybrid {
+			// Only a previous hybrid identity moves a hybrid probe. A probe
+			// left by an abandoned move to a post-quantum key has none.
+			err = fmt.Errorf("%w; if it is left from an abandoned move to a post-quantum key that no writer seals to, delete the %s seal_domain_probe row and publish again (docs/runbooks/seal-domain-key-escrow.md)", err, probeKey)
+		}
+		return fail(err)
 	}
 	if err := sealdomain.OpenProbe(d, []*agekey.Identity{id}, probe.SealedBlob); err != nil {
 		return fail(err)
 	}
 	report.Ready = true
-	if err := writeSealDomainMetric(*metricsFile, d, report.Kind, true); err != nil {
+	if err := writeSealDomainMetric(*metricsFile, d, true); err != nil {
 		return err
 	}
 	if *jsonOut || jsonOutput {
@@ -287,10 +305,13 @@ func rotateSealDomainProbe(ctx context.Context, store *state.PgStore, d sealdoma
 // mismatch means writers would seal to a key no reader holds, for example a
 // recipient pasted from another pair. Before any reader has published the
 // probe there is nothing to compare: the report says so and the check passes.
-func verifySealDomainRecipient(d sealdomain.Domain, dir, dsn, dbEnv string, jsonOut bool) error {
+func verifySealDomainRecipient(d sealdomain.Domain, dir, dsn, dbEnv string, writeMode *sealdomain.WriteMode, jsonOut bool) error {
 	r, err := secretbox.LoadRecipient(sealdomain.IdentityPath(dir, d) + ".pub")
 	if err != nil {
 		return fmt.Errorf("load %s recipient: %w", d, err)
+	}
+	if err := checkRecipientWriteMode(d, r, writeMode); err != nil {
+		return err
 	}
 	report := sealDomainVerifyReport{Domain: d, Recipient: r.String()}
 	pool, err := openFleetSealPool(dsn, dbEnv)
@@ -321,6 +342,35 @@ func verifySealDomainRecipient(d sealdomain.Domain, dir, dsn, dbEnv string, json
 	return nil
 }
 
+// checkRecipientWriteMode refuses a post-quantum domain recipient for writers
+// that also seal to the fleet recipient (write mode auto or dual). The fleet
+// recipient is classical, age refuses to seal one value to both kinds, and
+// every such writer would fail its boot (ADR-20261203090749 §2). A nil mode
+// means the caller did not say, which keeps the old behavior.
+func checkRecipientWriteMode(d sealdomain.Domain, r *agekey.Recipient, mode *sealdomain.WriteMode) error {
+	if mode == nil || r.Kind() != agekey.Hybrid {
+		return nil
+	}
+	switch *mode {
+	case sealdomain.WriteDomain, sealdomain.WriteFleet:
+		return nil
+	}
+	name := string(*mode)
+	if name == "" {
+		name = "auto"
+	}
+	return fmt.Errorf("the %s recipient is post-quantum but its writers use write mode %s, which also seals to the classical fleet recipient; "+
+		"age refuses to seal one value to both kinds, so every writer would fail its boot. Move the writers to write mode domain first, "+
+		"or stage a classical key (seal-domain init --kind classic)", d, name)
+}
+
+// flagWasSet reports whether name was given on the command line.
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
+}
+
 // runSealDomainMigrate re-seals a domain's stored envelopes (ADR
 // 20261022111812, step 3). For outbound it re-seals every credential to
 // the domain alone, so it refuses to run until the operator states that
@@ -342,7 +392,7 @@ func runSealDomainMigrate(args []string) error {
 	runtimeSigningKey := fs.String("runtime-signing-key", "", "runtime only: apid's runtime secret signing key; signs what this re-seals (ADR 20261028161502)")
 	check := fs.Bool("check", false, "every domain but account: write nothing, and fail while a value still opens with the fleet or host identity (run before its readers drop them)")
 	previous := fs.Bool("previous", false, "with --check: also fail while a value opens with <domain>.age.previous (run before readers drop it, e.g. the classical identity after a move to a hybrid key, ADR-20261203090749)")
-	metricsFile := fs.String("metrics-file", "", "with --check --previous: node_exporter textfile for faas_seal_domain_classical_envelopes once the domain identity is hybrid")
+	metricsFile := fs.String("metrics-file", "", "with --check --previous: node_exporter textfile for faas_seal_domain_classical_envelopes while a hybrid domain identity replaces a classical one (removed otherwise)")
 	jsonOut := fs.Bool("json", false, "emit JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -357,6 +407,9 @@ func runSealDomainMigrate(args []string) error {
 			sealdomain.Edge, sealdomain.Delivery, sealdomain.Control:
 		default:
 			return errors.New("--check applies to --domain outbound, storage, alerting, source, build, runtime, edge, delivery and control only in this release")
+		}
+		if *metricsFile != "" && !*previous {
+			return errors.New("--metrics-file applies to --check --previous only")
 		}
 		return runSealDomainCheck(sealDomainCheckOptions{
 			dsn: *dsn, dbEnv: *dbEnv, domain: d, dir: *dir, fleetKey: *fleetKey, hostKey: *hostKey,
@@ -511,9 +564,19 @@ func runSealDomainCheck(o sealDomainCheckOptions) error {
 	// Only the identities the readers drop count: the domain's own
 	// .previous stays with them through a rotation unless the check is
 	// for dropping it.
-	previousPath := ""
+	previousPath, previousKind := "", agekey.Kind("")
 	if o.previous {
+		// A missing .previous would leave nothing to count, and the census
+		// would pass without proving anything about the key being dropped.
 		previousPath = sealdomain.PreviousIdentityPath(dir, d)
+		prev, err := secretbox.LoadHostKey(previousPath)
+		if errors.Is(err, secretbox.ErrHostKeyNotFound) {
+			return fmt.Errorf("--previous: no %s identity at %s; run the check where readers still stage it, or without --previous once it is gone", d, previousPath)
+		}
+		if err != nil {
+			return fmt.Errorf("load the previous %s identity: %w", d, err)
+		}
+		previousKind = prev.Kind()
 	}
 	legacy, err := sealdomain.LoadReaderIdentities(previousPath, o.fleetKey, o.hostKey)
 	if err != nil && !errors.Is(err, sealdomain.ErrNoIdentity) {
@@ -543,11 +606,20 @@ func runSealDomainCheck(o sealDomainCheckOptions) error {
 	if err != nil {
 		return err
 	}
-	// Once the domain's own identity is hybrid, every legacy identity is
-	// classical (fleet, host and the pre-move .previous), so what they
-	// still open is what the move has left to re-seal.
-	if o.previous && domain.Kind() == agekey.Hybrid {
-		if err := writeSealDomainClassicalMetric(o.metricsFile, d, report.Pending); err != nil {
+	// Fleet and host identities are classical. When the domain's own
+	// identity is hybrid and its .previous classical (the move to a hybrid
+	// key), every legacy identity is classical, so what they still open is
+	// what the move has left to re-seal. In any other rotation the count is
+	// not a classical one: the metric's file is removed rather than left
+	// holding an older value.
+	if o.previous {
+		var err error
+		if domain.Kind() == agekey.Hybrid && previousKind == agekey.Classic {
+			err = writeSealDomainClassicalMetric(o.metricsFile, d, report.Pending)
+		} else {
+			err = removeTextfileMetric(o.metricsFile)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -713,7 +785,9 @@ func migrateDomain(ctx context.Context, store *state.PgStore, d sealdomain.Domai
 	return sealmigrate.MigrateOutbound(ctx, store, domain, legacy)
 }
 
-func writeSealDomainMetric(path string, d sealdomain.Domain, kind agekey.Kind, ready bool) error {
+// writeSealDomainMetric keeps the series one label wide: a node stages one
+// identity per domain, and the JSON report names its kind.
+func writeSealDomainMetric(path string, d sealdomain.Domain, ready bool) error {
 	if path == "" {
 		return nil
 	}
@@ -721,14 +795,10 @@ func writeSealDomainMetric(path string, d sealdomain.Domain, kind agekey.Kind, r
 	if ready {
 		value = 1
 	}
-	labels := "domain=\"" + string(d) + "\""
-	if kind != "" {
-		labels += ",kind=\"" + string(kind) + "\""
-	}
 	return writeTextfileMetric(path,
 		"# HELP faas_seal_domain_ready 1 when this node opened the seal domain's probe with its staged identity.\n"+
 			"# TYPE faas_seal_domain_ready gauge\n"+
-			"faas_seal_domain_ready{"+labels+"} "+strconv.Itoa(value)+"\n")
+			"faas_seal_domain_ready{domain=\""+string(d)+"\"} "+strconv.Itoa(value)+"\n")
 }
 
 // writeSealDomainClassicalMetric records how many of d's values still open
@@ -743,6 +813,17 @@ func writeSealDomainClassicalMetric(path string, d sealdomain.Domain, n int) err
 		"# HELP faas_seal_domain_classical_envelopes Values of the seal domain that a classical identity still opens after the domain moved to a hybrid post-quantum key.\n"+
 			"# TYPE faas_seal_domain_classical_envelopes gauge\n"+
 			"faas_seal_domain_classical_envelopes{domain=\""+string(d)+"\"} "+strconv.Itoa(n)+"\n")
+}
+
+// removeTextfileMetric removes a node_exporter textfile, if there is one.
+func removeTextfileMetric(path string) error {
+	if path == "" {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // writeTextfileMetric replaces a node_exporter textfile atomically.

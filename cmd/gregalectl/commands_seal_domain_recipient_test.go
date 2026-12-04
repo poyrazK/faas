@@ -51,7 +51,7 @@ func TestSealDomainVerifyRecipientPostgres(t *testing.T) {
 	}
 	verify := func() (sealDomainVerifyReport, error) {
 		out.Reset()
-		err := verifySealDomainRecipient(sealdomain.Build, dir, dsn, "", true)
+		err := verifySealDomainRecipient(sealdomain.Build, dir, dsn, "", nil, true)
 		var report sealDomainVerifyReport
 		if err == nil {
 			if jerr := json.Unmarshal(out.Bytes(), &report); jerr != nil {

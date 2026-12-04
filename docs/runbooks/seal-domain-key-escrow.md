@@ -95,7 +95,18 @@ with three differences:
 - Before **Retire**, `sudo gregalectl seal-domain migrate --domain <d> --check
   --previous --metrics-file <textfile>` must pass: it fails while the
   classical previous, fleet or host identity still opens a value, and writes
-  `faas_seal_domain_classical_envelopes{domain="<d>"}`, which must be 0.
+  `faas_seal_domain_classical_envelopes{domain="<d>"}`, which must be 0. It
+  refuses to run on a node without `<d>.age.previous`.
+- The deploy refuses a post-quantum `<d>.age.pub` while
+  `faas_seal_domain_<d>_writes` is empty (auto) or `dual`
+  (`seal-domain verify --recipient-only --writes`).
+- If a move to a post-quantum key is abandoned after readers published
+  `<d>-pq`, and no writer was ever switched to that recipient, a later attempt
+  with a new post-quantum key fails verify: only the abandoned key could move
+  that probe. Delete the row from the control-plane database, then publish
+  again: `DELETE FROM seal_domain_probe WHERE domain = '<d>-pq';`. Never do
+  this while a writer seals to the recipient in that row: values sealed to it
+  would be stranded.
 
 The fleet identity is not rotated. It is retired
 (`faas_compute_fleet_key_retired`, then the control-plane contract).

@@ -145,6 +145,8 @@
       - --domain
       - outbound
       - --recipient-only
+      - --writes
+      - "{{ faas_seal_domain_outbound_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json
