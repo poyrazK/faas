@@ -150,6 +150,8 @@
       - --domain
       - source
       - --recipient-only
+      - --writes
+      - "{{ faas_seal_domain_source_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json

@@ -158,7 +158,10 @@ domain D moves like this:
    alone (write mode `domain`): in `auto` or `dual` they also seal to the
    classical fleet recipient, and age refuses the mix. A writer whose domain
    and fleet recipients differ in kind fails its boot in every write mode
-   (`sealdomain.BootError`), rather than every write. apid checks the
+   (`sealdomain.BootError`), rather than every write. Before that, the
+   deploy refuses to stage a post-quantum recipient for writers in `auto` or
+   `dual` (`seal-domain verify --recipient-only --writes`), since `init` and
+   the escrow `rotate` cannot see the writers' mode. apid checks the
    account domain against each recipient its account writers seal beside:
    the host secret recipient and the fleet identity's.
 2. **Switch writers.** Only after every reader of D reports
