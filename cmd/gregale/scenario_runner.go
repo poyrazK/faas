@@ -983,10 +983,30 @@ func validateTestSecrets(workload string, secrets map[string]string, scenario te
 // to get the public app URL, so service calls never crossed the internal
 // HTTP service proxy where HTTP chaos rules act; a rule installed and
 // matched nothing.
-func scenarioInternalServiceURLs(workloads map[string]string) map[string]string {
+//
+// A service that declares async_routes keeps its public URL: async routes
+// act only at the edge, so a sibling must call the public hostname to reach
+// the durable 202 queue entry the docs promise. Calls into that service are
+// then outside the internal proxy's HTTP chaos rules.
+func scenarioInternalServiceURLs(workloads, publicURLs map[string]string, asyncRouted map[string]bool) map[string]string {
 	out := make(map[string]string, len(workloads))
 	for name := range workloads {
+		if asyncRouted[name] && publicURLs[name] != "" {
+			out[name] = publicURLs[name]
+			continue
+		}
 		out[name] = fmt.Sprintf("http://%s.%s:%d", name, appNetworkServiceDomain, api.ServiceBindingPort)
+	}
+	return out
+}
+
+// scenarioAsyncRoutedServices names the services that declare async_routes.
+func scenarioAsyncRoutedServices(scenario testScenario) map[string]bool {
+	out := map[string]bool{}
+	for name, service := range scenario.Services {
+		if len(service.AsyncRoutes) > 0 {
+			out[name] = true
+		}
 	}
 	return out
 }
@@ -1491,7 +1511,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	tcpPorts := make(map[string][]int, len(workloads))
 	// serviceURLs are the public app URLs, for the CLI's own requests and
 	// local commands. Workload secrets get the in-platform service URLs
-	// instead (scenarioInternalServiceURLs).
+	// instead, except for async-routed services (scenarioInternalServiceURLs).
 	serviceURLs := make(map[string]string, len(workloads))
 	serviceSlugs := make(map[string]string, len(workloads))
 	serviceAppIDs := make(map[string]string, len(workloads))
@@ -1507,7 +1527,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		serviceSlugs[workload.name] = workload.session.App.Slug
 		serviceAppIDs[workload.name] = workload.session.App.ID
 	}
-	internalServiceURLs := scenarioInternalServiceURLs(serviceSlugs)
+	internalServiceURLs := scenarioInternalServiceURLs(serviceSlugs, serviceURLs, scenarioAsyncRoutedServices(scenario))
 	for _, workload := range workloads {
 		secrets := scenario.Secrets
 		if workload.name != scenario.Project {
@@ -1932,6 +1952,12 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 				wakeBaseline, plannedRestarts := testServiceRestartBaseline(serviceWakeBaseline[workload.name], receipt.Steps, workload.name)
 				if len(scenario.Services[workload.name].TCPPorts) > 0 {
 					evidence, err = verifyTestServiceTCPHot(ctx, client, workload.session.App.Slug, wakeBaseline)
+				} else if len(scenario.Services[workload.name].AsyncRoutes) > 0 && completedTestInvocation(receipt.Invocations, workload.name) {
+					// The async dispatcher, not a sibling's HTTP request, calls
+					// an async-routed service; its completed invocation is the
+					// served request, and the wake timeline proves it ran hot.
+					evidence, err = verifyTestServiceTCPHot(ctx, client, workload.session.App.Slug, wakeBaseline)
+					evidence.Transport = "async"
 				} else {
 					evidence, err = verifyTestServiceHot(ctx, client, workload.session.App.Slug,
 						wakeBaseline, serviceRequestBaseline[workload.name], serviceRequestCutoff[workload.name])
@@ -2478,6 +2504,17 @@ func firstNewTestServiceRequest(requests []api.DebugTelemetryRequestItem, baseli
 		}
 	}
 	return api.DebugTelemetryRequestItem{}, false
+}
+
+// completedTestInvocation reports whether wait_for saw service's invocation
+// complete in this run.
+func completedTestInvocation(invocations []testInvocationEvidence, service string) bool {
+	for _, invocation := range invocations {
+		if invocation.Service == service && invocation.State == "completed" {
+			return true
+		}
+	}
+	return false
 }
 
 func verifyTestServiceHot(ctx context.Context, client testServiceHotClient, slug string,

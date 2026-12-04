@@ -94,6 +94,52 @@ func (s *server) applyProjectManifestPathRoutes(
 	return nil
 }
 
+// projectPathRouteNotes compares the same desired path and rewrite rules
+// apply uses, without touching edge state. An omitted routes section never
+// enters this helper; an explicitly empty list can remove owned rules.
+func (s *server) projectPathRouteNotes(ctx context.Context, acct state.Account, routes []gregalemanifest.PathRoute, apps []state.App) (map[string][]string, *api.Problem) {
+	notes := make(map[string][]string)
+	for _, app := range apps {
+		var desired []state.CreateEdgeRuleParams
+		for _, route := range projectPathRoutesForApp(routes, app) {
+			params, problem := sourceRefManifestPathRouteParams(acct, app, route)
+			if problem != nil {
+				return nil, problem
+			}
+			desired = append(desired, params...)
+		}
+		existing, err := s.store.ListEdgeRulesForApp(ctx, app.ID)
+		if err != nil {
+			return nil, api.ErrCapacity("could not check manifest-owned path routes")
+		}
+		removed, changed := projectPathRouteDelta(existing, desired)
+		if removed {
+			notes[app.Slug] = append(notes[app.Slug], "manifest-owned path rule removals")
+		}
+		if changed {
+			notes[app.Slug] = append(notes[app.Slug], "manifest-owned path rule additions or updates")
+		}
+	}
+	return notes, nil
+}
+
+func projectPathRouteDelta(existing []state.EdgeRule, desired []state.CreateEdgeRuleParams) (removed, changed bool) {
+	byKey := make(map[string]state.EdgeRule)
+	for _, rule := range existing {
+		if strings.HasPrefix(rule.ManifestKey, manifestPathRouteKeyPrefix) {
+			byKey[rule.ManifestKey] = rule
+		}
+	}
+	for _, rule := range desired {
+		current, ok := byKey[rule.ManifestKey]
+		if !ok || !manifestPathRouteMatches(current, rule) {
+			changed = true
+		}
+		delete(byKey, rule.ManifestKey)
+	}
+	return len(byKey) > 0, changed
+}
+
 // projectPathRoutesForApp returns the routes that target app, by slug or
 // workload name, rewritten to the slug. The result is never nil, so an app
 // the manifest no longer routes to has its manifest-owned routes cleared.

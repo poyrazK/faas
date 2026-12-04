@@ -3242,7 +3242,10 @@ For a worker reached through a public async edge route, declare
 `services.NAME.async_routes`. Gregale creates each route on the isolated
 workload's actual hostname after deployment and waits for the fleet to apply
 it. The worker URL in a sibling secret then reaches a durable HTTP 202 queue
-entry before the worker processes the request.
+entry before the worker processes the request. Async routes act at the edge,
+so `${service.NAME.url}` for a service with `async_routes` is its public
+URL; other services get the in-platform `http://NAME.svc.gregale:10081` URL,
+where HTTP chaos rules act.
 The runner sets per-workload `secrets` on these expiring apps before deploying.
 Values can reference `${service.NAME.url}`, `${service.NAME.slug}`,
 `${bucket.NAME.name}`, `${run.id}`, or `${run.secret}`. The latter is a fresh

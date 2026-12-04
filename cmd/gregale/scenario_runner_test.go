@@ -189,13 +189,45 @@ func TestExpandTestSecretValue(t *testing.T) {
 }
 
 func TestScenarioWorkloadSecretsUseInternalServiceURLs(t *testing.T) {
-	urls := main.ScenarioInternalServiceURLs(map[string]string{"back": "dev-h9c-back-1", "export-api": "dev-export-api-1"})
+	urls := main.ScenarioInternalServiceURLs(map[string]string{"back": "dev-h9c-back-1", "export-api": "dev-export-api-1"}, nil, nil)
 	got, err := main.ExpandTestSecretValue("${service.back.url}/x", urls, nil, nil, "run-123", "secret-456")
 	if err != nil || got != "http://back.svc.gregale:10081/x" {
 		t.Fatalf("expanded = (%q, %v), want the in-platform service URL", got, err)
 	}
 	if urls["export-api"] != "http://export-api.svc.gregale:10081" {
 		t.Fatalf("primary workload URL = %q", urls["export-api"])
+	}
+}
+
+// Async routes act only at the edge, so a sibling's secret must carry an
+// async-routed service's public URL to reach its durable 202 queue entry.
+func TestScenarioAsyncRoutedServiceKeepsPublicURL(t *testing.T) {
+	urls := main.ScenarioInternalServiceURLs(
+		map[string]string{"worker": "dev-worker-1", "notifications": "dev-sink-1"},
+		map[string]string{"worker": "https://dev-worker-1.gregale.app", "notifications": "https://dev-sink-1.gregale.app"},
+		map[string]bool{"worker": true},
+	)
+	if urls["worker"] != "https://dev-worker-1.gregale.app" {
+		t.Fatalf("async-routed worker URL = %q, want its public URL", urls["worker"])
+	}
+	if urls["notifications"] != "http://notifications.svc.gregale:10081" {
+		t.Fatalf("plain service URL = %q, want the in-platform URL", urls["notifications"])
+	}
+}
+
+// An async-routed service's warm evidence is its completed invocation; a
+// failed or another service's invocation does not count.
+func TestCompletedTestInvocation(t *testing.T) {
+	invocations := []main.TestInvocationEvidence{
+		{Service: "worker", State: "failed"},
+		{Service: "other", State: "completed"},
+	}
+	if main.CompletedTestInvocation(invocations, "worker") {
+		t.Fatal("failed invocation counted as completed")
+	}
+	invocations = append(invocations, main.TestInvocationEvidence{Service: "worker", State: "completed"})
+	if !main.CompletedTestInvocation(invocations, "worker") {
+		t.Fatal("completed invocation not found")
 	}
 }
 
