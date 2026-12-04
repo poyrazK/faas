@@ -73,6 +73,7 @@ func registerDataAPI(s *mcp.Server, m *management) {
 		register(s, m, "gregale_query_data", "Read rows from a Data API table or view with a PostgREST query string. Row-level security applies, as the subject the owner chose."+dataUntrusted, m.queryData)
 		register(s, m, "gregale_get_data_insights", "Rank a Data API's query shapes (columns and operators, never values) by database time from its request log, optionally against the previous deployment, and advise missing indexes from the live ones. Index advice needs the owner's MCP data tools on. Write an advised index with gregale data-api insights APP --write-migration SHAPE.", m.getDataInsights)
 		register(s, m, "gregale_call_data_function", "Call a read-only (STABLE or IMMUTABLE) Data API function by GET with named arguments."+dataUntrusted, m.callDataFunction)
+		register(s, m, "gregale_create_data_file_link", "Make a signed link to a file in a Data API's storage that anyone holding it can download until it expires (1 hour by default, at most 7 days); replacing or removing the file ends it early. storage_objects' row-level security decides, as the subject the owner chose. Share the link only with the people the user names.", m.createDataFileLink)
 	}
 	if m.opts.AllowWrites && m.hasCapability(api.ScopeDeployWrite) {
 		registerTool(s, m, "gregale_insert_data", "Insert or upsert rows into a Data API table and return them. A person approves each write: follow the approval_required recovery, then repeat this call with the same inputs. Row-level security applies.", false, m.insertData)
@@ -209,6 +210,37 @@ func (m *management) getDataSchema(ctx context.Context, a dataSchemaArgs) (any, 
 
 func (m *management) queryData(ctx context.Context, a dataQueryArgs) (any, error) {
 	return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPSelect, Schema: a.Schema, Relation: a.Relation, Query: a.Query})
+}
+
+// dataFileLinkArgs shape gregale_create_data_file_link (ADR-20261021101510
+// amendment 4).
+type dataFileLinkArgs struct {
+	App              string `json:"app" jsonschema:"Data API app slug (its owner ran gregale data-api configure APP --mcp on)"`
+	Bucket           string `json:"bucket" jsonschema:"Storage bucket name, as in storage_objects.bucket"`
+	File             string `json:"file" jsonschema:"File name in the bucket, as in storage_objects.name"`
+	ExpiresInSeconds int64  `json:"expires_in_seconds,omitempty" jsonschema:"How long the link works, 1 to 604800 seconds; default 3600"`
+	Download         bool   `json:"download,omitempty" jsonschema:"Make browsers save the file under its own name instead of showing it"`
+	DownloadAs       string `json:"download_as,omitempty" jsonschema:"Make browsers save the file under this name"`
+}
+
+func (m *management) createDataFileLink(ctx context.Context, a dataFileLinkArgs) (any, error) {
+	if a.Download && a.DownloadAs != "" {
+		return nil, invalid("invalid_argument", "set download or download_as, not both")
+	}
+	options := map[string]any{"expires_in": a.ExpiresInSeconds}
+	if a.ExpiresInSeconds == 0 {
+		options["expires_in"] = int64(time.Hour / time.Second)
+	}
+	if a.Download {
+		options["download"] = true
+	} else if a.DownloadAs != "" {
+		options["download"] = a.DownloadAs
+	}
+	body, err := json.Marshal(options)
+	if err != nil {
+		return nil, err
+	}
+	return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPSignFile, Bucket: a.Bucket, File: a.File, Body: body})
 }
 
 func (m *management) callDataFunction(ctx context.Context, a dataFunctionArgs) (any, error) {

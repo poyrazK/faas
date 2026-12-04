@@ -6661,6 +6661,13 @@ var cliCommands = []cliCommand{
 				{Name: "status", Short: "Show whether storage is on and its bound buckets", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 				}},
+				{Name: "link", Short: "Make a signed link to a stored file, up to 7 days", Positionals: []string{"<name>", "<bucket/file>"},
+					Notes: []string{"Anyone with the link can download the file until it expires; replacing or removing the file ends it early.",
+						"Signs through the API's MCP data tools, so storage_objects' policies decide as their subject (configure --mcp on)."}, Flags: []cliFlag{
+						{Name: "expires", Value: "DURATION", Short: "how long the link works, 1s to 7d (default 1h)"},
+						{Name: "download", Short: "save the file instead of showing it"},
+						{Name: "download-as", Value: "NAME", Short: "save the file under this name"},
+					}, Examples: []string{"gregale data-api storage link shop-data uploads/alice/invoice.pdf --expires 7d --download"}},
 				{Name: "disable", Short: "Turn storage off; buckets stay bound and keep their files", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 					{Name: "no-restart", Short: "store settings without a fresh restart"},

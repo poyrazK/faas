@@ -123,6 +123,42 @@ func TestDataToolsSendEachOperationToItsRoute(t *testing.T) {
 	}
 }
 
+func TestDataFileLinkSignsOnTheReadRoute(t *testing.T) {
+	read, f := newDataFixture(t, []string{api.ScopeDataRead}, false)
+	if !read.toolNames["gregale_create_data_file_link"] || read.toolWrites["gregale_create_data_file_link"] {
+		t.Fatal("data:read catalog lacks gregale_create_data_file_link as a read tool")
+	}
+	ctx := t.Context()
+	for _, tc := range []struct {
+		args dataFileLinkArgs
+		body string
+	}{
+		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf"}, `{"expires_in":3600}`},
+		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf", ExpiresInSeconds: 604800, Download: true}, `{"download":true,"expires_in":604800}`},
+		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf", DownloadAs: "Q4.pdf"}, `{"download":"Q4.pdf","expires_in":3600}`},
+	} {
+		if _, err := read.createDataFileLink(ctx, tc.args); err != nil {
+			t.Fatal(err)
+		}
+		r := f.requests[len(f.requests)-1]
+		if r.Operation != api.DataAPIMCPSignFile || r.Bucket != "uploads" || r.File != "alice/q4.pdf" || string(r.Body) != tc.body {
+			t.Fatalf("link request = %+v %s, want body %s", r, r.Body, tc.body)
+		}
+	}
+	for _, bad := range []dataFileLinkArgs{
+		{App: "notes-data", Bucket: "uploads", File: "a.pdf", Download: true, DownloadAs: "b.pdf"},
+		{App: "notes-data", Bucket: "uploads", File: "../a.pdf"},
+		{App: "notes-data", Bucket: "Uploads", File: "a.pdf"},
+	} {
+		if _, err := read.createDataFileLink(ctx, bad); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+	if got := strings.Join(f.routes, ","); got != "read,read,read" {
+		t.Fatalf("routes = %s; refused calls must not reach apid", got)
+	}
+}
+
 func TestDataSchemaSummarizesTheOpenAPIDocument(t *testing.T) {
 	m, f := newDataFixture(t, []string{api.ScopeDataRead}, false)
 	f.body = json.RawMessage(`{"definitions":{"notes":{"properties":{"title":{"type":"string","format":"text"},"id":{"type":"integer","format":"bigint"}}}},"paths":{"/":{},"/notes":{},"/rpc/search":{}}}`)

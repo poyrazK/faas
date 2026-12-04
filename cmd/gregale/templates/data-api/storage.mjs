@@ -106,8 +106,9 @@ export function objectURL(binding, key) {
 }
 
 // presign returns a SigV4 query-signed URL for method on url, valid for
-// expires seconds and signing only the host header.
-export function presign({ method, url, region, accessKeyId, secretAccessKey, expires, now = new Date() }) {
+// expires seconds and signing only the host header. extra adds signed query
+// parameters, such as response-content-disposition.
+export function presign({ method, url, region, accessKeyId, secretAccessKey, expires, extra = {}, now = new Date() }) {
   const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
   const date = amzDate.slice(0, 8)
   const scope = `${date}/${region}/s3/aws4_request`
@@ -117,6 +118,7 @@ export function presign({ method, url, region, accessKeyId, secretAccessKey, exp
     'X-Amz-Date': amzDate,
     'X-Amz-Expires': String(expires),
     'X-Amz-SignedHeaders': 'host',
+    ...extra,
   }
   const query = Object.keys(params).sort().map(k => `${rfc3986(k)}=${rfc3986(params[k])}`).join('&')
   const canonical = [method, url.pathname, query, `host:${url.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
@@ -388,13 +390,66 @@ async function download(ctx) {
   })
 }
 
+// readSignOptions reads a sign request's optional JSON body,
+// {"expires_in": seconds, "download": true | "file name"} (amendment 4). It
+// answers the problem itself and returns null when the body is invalid.
+async function readSignOptions(ctx) {
+  const { req, res } = ctx
+  const chunks = []
+  let bytes = 0
+  try {
+    for await (const chunk of req) {
+      bytes += chunk.length
+      if (bytes > limits.storageSignBodyBytes) { ctx.problem(res, 413, 'request_too_large', { limit: limits.storageSignBodyBytes, observed: bytes }); return null }
+      chunks.push(chunk)
+    }
+  } catch { return null }
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  if (!text) return { expires: limits.storageSignSeconds, download: false }
+  let body
+  try { body = JSON.parse(text) } catch { body = null }
+  if (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => k !== 'expires_in' && k !== 'download')) {
+    ctx.problem(res, 400, 'storage_invalid_sign_options')
+    return null
+  }
+  const expires = body.expires_in ?? limits.storageSignSeconds
+  if (!Number.isSafeInteger(expires) || expires < 1 || expires > limits.storageSignMaxSeconds) {
+    ctx.problem(res, 400, 'storage_invalid_expiry', { limit: limits.storageSignMaxSeconds, observed: body.expires_in, docs: 'https://gregale.dev/docs/data-api#file-storage' })
+    return null
+  }
+  const download = body.download ?? false
+  if (download !== false && download !== true && !downloadName(download)) {
+    ctx.problem(res, 400, 'storage_invalid_download_name', { limit: limits.storageDownloadNameBytes })
+    return null
+  }
+  return { expires, download }
+}
+
+// downloadName accepts a name a browser may save a file as: 1–255 bytes, no
+// control characters, quotes, slashes or backslashes.
+function downloadName(name) {
+  return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && Buffer.byteLength(name) <= limits.storageDownloadNameBytes && !/[\x00-\x1f\x7f"/\\]/.test(name)
+}
+
+// contentDisposition makes an attachment header with an ASCII fallback name
+// and the exact UTF-8 name (RFC 6266).
+export function contentDisposition(name) {
+  const fallback = name.replace(/[^\x20-\x7e]|[%;]/g, '_')
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${rfc3986(name)}`
+}
+
 async function sign(ctx) {
+  const options = await readSignOptions(ctx)
+  if (!options) return
   const row = await readRow(ctx)
   if (!row) return
   const binding = ctx.config.storage.buckets.get(ctx.route.bucket)
   const now = new Date()
-  const url = presign({ method: 'GET', url: objectURL(binding, storedKey(row)), region: binding.region, accessKeyId: binding.accessKeyId, secretAccessKey: binding.secretAccessKey, expires: limits.storageSignSeconds, now })
-  sendJSON(ctx.res, 200, { url, expires_at: new Date(now.getTime() + limits.storageSignSeconds * 1000).toISOString() })
+  // download: true saves the file under the last segment of its name.
+  const saveAs = options.download === true ? ctx.route.name.split('/').pop() : options.download
+  const extra = saveAs ? { 'response-content-disposition': contentDisposition(saveAs) } : {}
+  const url = presign({ method: 'GET', url: objectURL(binding, storedKey(row)), region: binding.region, accessKeyId: binding.accessKeyId, secretAccessKey: binding.secretAccessKey, expires: options.expires, extra, now })
+  sendJSON(ctx.res, 200, { url, expires_at: new Date(now.getTime() + options.expires * 1000).toISOString() })
 }
 
 async function remove(ctx) {

@@ -404,6 +404,54 @@ test('signed links and anonymous reads follow the public-read allowlist and RLS'
   assert.equal((await listed.send('/storage/v1/object/avatars/alice.png', { method: 'DELETE' })).status, 401)
 })
 
+test('a signed link takes the caller\'s expiry up to 7 days and a download name', async t => {
+  const { send } = await fixture(t)
+  await send('/storage/v1/object/uploads/alice/reports/q4%20report.pdf', { method: 'PUT', headers: { ...as('alice'), 'content-type': 'application/pdf' }, body: 'pdf' })
+  const sign = body => send('/storage/v1/sign/uploads/alice/reports/q4%20report.pdf', { method: 'POST', headers: { ...as('alice'), 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+  for (const { name, body, expires, disposition } of [
+    { name: 'empty body keeps 60 s', body: '', expires: 60 },
+    { name: 'a week', body: { expires_in: 604800 }, expires: 604800 },
+    { name: 'download true uses the last name segment', body: { expires_in: 3600, download: true }, expires: 3600, disposition: 'attachment; filename="q4 report.pdf"; filename*=UTF-8\'\'q4%20report.pdf' },
+    { name: 'a chosen UTF-8 name', body: { download: 'Résumé 2026.pdf' }, expires: 60, disposition: 'attachment; filename="R_sum_ 2026.pdf"; filename*=UTF-8\'\'R%C3%A9sum%C3%A9%202026.pdf' },
+  ]) {
+    const response = await sign(body)
+    assert.equal(response.status, 200, name)
+    const { url, expires_at: expiresAt } = JSON.parse(response.body)
+    const query = new URL(url).searchParams
+    assert.equal(query.get('X-Amz-Expires'), String(expires), name)
+    assert.equal(query.get('response-content-disposition'), disposition ?? null, name)
+    assert.ok(Math.abs(Date.parse(expiresAt) - Date.now() - expires * 1000) < 5000, name)
+  }
+  for (const { name, body, code } of [
+    { name: 'past the 7-day cap', body: { expires_in: 604801 }, code: 'storage_invalid_expiry' },
+    { name: 'zero', body: { expires_in: 0 }, code: 'storage_invalid_expiry' },
+    { name: 'a fraction', body: { expires_in: 1.5 }, code: 'storage_invalid_expiry' },
+    { name: 'a string', body: { expires_in: '60' }, code: 'storage_invalid_expiry' },
+    { name: 'an unknown field', body: { expiresIn: 60 }, code: 'storage_invalid_sign_options' },
+    { name: 'not JSON', body: 'nope', code: 'storage_invalid_sign_options' },
+    { name: 'a slash in the name', body: { download: '../x.pdf' }, code: 'storage_invalid_download_name' },
+    { name: 'a quote in the name', body: { download: 'a".pdf' }, code: 'storage_invalid_download_name' },
+    { name: 'a newline in the name', body: { download: 'a\r\nb.pdf' }, code: 'storage_invalid_download_name' },
+    { name: 'a name too long', body: { download: 'a'.repeat(256) }, code: 'storage_invalid_download_name' },
+  ]) {
+    const response = await sign(body)
+    assert.equal(response.status, 400, name)
+    assert.equal(JSON.parse(response.body).code, code, name)
+  }
+  const over = JSON.parse((await sign({ expires_in: 604801 })).body)
+  assert.equal(over.limit, 604800)
+  assert.equal((await sign('x'.repeat(5000))).status, 413)
+})
+
+test('presign signs extra query parameters', () => {
+  const credentials = { region: 'us-east-1', accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', now: new Date('2013-05-24T00:00:00Z') }
+  const url = new URL('https://examplebucket.s3.amazonaws.com/test.txt')
+  const plain = presign({ method: 'GET', url, expires: 86400, ...credentials })
+  const named = presign({ method: 'GET', url, expires: 86400, extra: { 'response-content-disposition': 'attachment; filename="a b.txt"' }, ...credentials })
+  assert.match(named, /&X-Amz-SignedHeaders=host&response-content-disposition=attachment%3B%20filename%3D%22a%20b\.txt%22&X-Amz-Signature=[a-f0-9]{64}$/)
+  assert.notEqual(new URL(named).searchParams.get('X-Amz-Signature'), new URL(plain).searchParams.get('X-Amz-Signature'))
+})
+
 test('removal checks the caller and commits metadata before deleting bytes', async t => {
   const { state, s3, send } = await fixture(t)
   await send('/storage/v1/object/uploads/alice/old.txt', { method: 'PUT', headers: as('alice'), body: 'old' })
