@@ -89,9 +89,9 @@ func TestTargetPublicationMirrorReadinessDoesNotPublishPublicResident(t *testing
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	}}
 	inv := state.Invocation{ID: uuid.NewString(), AppID: app.ID, Source: state.InvocationReplay}
-	for _, state := range []bool{false, true} {
-		ready = state
-		_, status, _, err := adapter.forwardInvocationWithStatusAndBody(t.Context(), target, inv, false)
+	for _, targetReady := range []bool{false, true} {
+		ready = targetReady
+		_, status, _, err := adapter.forwardInvocationWithStatusAndBody(t.Context(), target, inv, state.InvocationVersion{}, false)
 		if backend.CapacityCount(app.ID) != 0 || backend.Pick(app.ID).OK {
 			t.Fatal("dedicated mirror entered public placement or capacity")
 		}

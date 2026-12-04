@@ -142,7 +142,7 @@ func TestSynthAdapterSendsTheAppsAsyncDeadline(t *testing.T) {
 		// The deadline is stamped after dispatch verification (ADR-570),
 		// which invocation_scope_test.go covers; call the forwarding layer.
 		if _, _, _, err := a.forwardInvocationWithStatusAndBody(ctx, gateway.Target{InstanceID: "i", NodeID: "n"},
-			state.Invocation{ID: "inv-" + tc.slug, AppID: app.ID, Source: state.InvocationAsyncInvoke}, false); err != nil {
+			state.Invocation{ID: "inv-" + tc.slug, AppID: app.ID, Source: state.InvocationAsyncInvoke}, state.InvocationVersion{}, false); err != nil {
 			t.Fatalf("%s: forwardInvocation: %v", tc.slug, err)
 		}
 		// The budget starts at the timeout and only counts down.

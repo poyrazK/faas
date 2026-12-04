@@ -2746,6 +2746,11 @@ from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalytic
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
 from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
+from .get_app_route_release_review_scope import GetAppRouteReleaseReviewScope
+from .get_app_route_release_review_window_scope import GetAppRouteReleaseReviewWindowScope
+from .get_app_route_releases_scope import GetAppRouteReleasesScope
+from .get_app_route_traffic_compare import GetAppRouteTrafficCompare
+from .get_app_route_traffic_scope import GetAppRouteTrafficScope
 from .get_app_routes_scope import GetAppRoutesScope
 from .get_app_slo_window import GetAppSLOWindow
 from .get_app_wake_timeline_pagination import GetAppWakeTimelinePagination
@@ -3140,6 +3145,7 @@ from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflow
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
 from .list_app_debug_requests_method import ListAppDebugRequestsMethod
+from .list_app_route_release_reviews_scope import ListAppRouteReleaseReviewsScope
 from .list_audit_events_response import ListAuditEventsResponse
 from .list_audit_log_response import ListAuditLogResponse
 from .list_billing_run_items_outcome import ListBillingRunItemsOutcome
@@ -6711,6 +6717,24 @@ from .route_regression_rollback_comparison import RouteRegressionRollbackCompari
 from .route_regression_rollback_reason import RouteRegressionRollbackReason
 from .route_regression_rollback_status import RouteRegressionRollbackStatus
 from .route_regression_snapshot import RouteRegressionSnapshot
+from .route_release_comparison import RouteReleaseComparison
+from .route_release_review import RouteReleaseReview
+from .route_release_review_evidence import RouteReleaseReviewEvidence
+from .route_release_review_reason import RouteReleaseReviewReason
+from .route_release_review_row import RouteReleaseReviewRow
+from .route_release_review_snapshot import RouteReleaseReviewSnapshot
+from .route_release_review_snapshot_page import RouteReleaseReviewSnapshotPage
+from .route_release_review_window import RouteReleaseReviewWindow
+from .route_release_review_window_status import RouteReleaseReviewWindowStatus
+from .route_release_traffic import RouteReleaseTraffic
+from .route_release_verdict import RouteReleaseVerdict
+from .route_release_verdict_evidence import RouteReleaseVerdictEvidence
+from .route_release_verdict_signal import RouteReleaseVerdictSignal
+from .route_release_verdict_signal_metric import RouteReleaseVerdictSignalMetric
+from .route_release_verdict_signal_status import RouteReleaseVerdictSignalStatus
+from .route_release_verdict_snapshot import RouteReleaseVerdictSnapshot
+from .route_release_verdict_snapshot_page import RouteReleaseVerdictSnapshotPage
+from .route_release_verdict_status import RouteReleaseVerdictStatus
 from .route_removal_approval import RouteRemovalApproval
 from .route_removal_approval_coverage import RouteRemovalApprovalCoverage
 from .route_removal_check import RouteRemovalCheck
@@ -6740,6 +6764,10 @@ from .route_splits_response import RouteSplitsResponse
 from .route_throttle_requirement import RouteThrottleRequirement
 from .route_throttle_requirement_key_by import RouteThrottleRequirementKeyBy
 from .route_throttle_requirement_missing_key_policy import RouteThrottleRequirementMissingKeyPolicy
+from .route_traffic import RouteTraffic
+from .route_traffic_release import RouteTrafficRelease
+from .route_traffic_release_marker_kind import RouteTrafficReleaseMarkerKind
+from .route_traffic_window import RouteTrafficWindow
 from .run_artifact_delivery import RunArtifactDelivery
 from .run_artifact_delivery_status import RunArtifactDeliveryStatus
 from .run_artifact_object import RunArtifactObject
@@ -6791,8 +6819,12 @@ from .safe_apply_project_project_release_mode import SafeApplyProjectProjectRele
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
+from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
+from .save_app_route_release_verdict_scope import SaveAppRouteReleaseVerdictScope
 from .save_profile_deployment_policy_request import SaveProfileDeploymentPolicyRequest
 from .save_profile_investigation_request import SaveProfileInvestigationRequest
+from .save_route_release_review_request import SaveRouteReleaseReviewRequest
+from .save_route_release_verdict_request import SaveRouteReleaseVerdictRequest
 from .save_route_requirements_request import SaveRouteRequirementsRequest
 from .save_stored_workflow_draft_request import SaveStoredWorkflowDraftRequest
 from .save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
@@ -10612,7 +10644,12 @@ __all__ = (
     "GetAppRequestAnalyticsTimeseriesMethod",
     "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
+    "GetAppRouteReleaseReviewScope",
+    "GetAppRouteReleaseReviewWindowScope",
+    "GetAppRouteReleasesScope",
     "GetAppRoutesScope",
+    "GetAppRouteTrafficCompare",
+    "GetAppRouteTrafficScope",
     "GetAppSLOWindow",
     "GetAppsMetricsRange",
     "GetAppWakeTimelinePagination",
@@ -10994,6 +11031,7 @@ __all__ = (
     "ListAccountWorkflowReadinessQueueRequirement",
     "ListAdminStatusEventsKind",
     "ListAppDebugRequestsMethod",
+    "ListAppRouteReleaseReviewsScope",
     "ListAuditEventsResponse",
     "ListAuditLogResponse",
     "ListBillingRunItemsOutcome",
@@ -14333,6 +14371,24 @@ __all__ = (
     "RouteRegressionRollbackReason",
     "RouteRegressionRollbackStatus",
     "RouteRegressionSnapshot",
+    "RouteReleaseComparison",
+    "RouteReleaseReview",
+    "RouteReleaseReviewEvidence",
+    "RouteReleaseReviewReason",
+    "RouteReleaseReviewRow",
+    "RouteReleaseReviewSnapshot",
+    "RouteReleaseReviewSnapshotPage",
+    "RouteReleaseReviewWindow",
+    "RouteReleaseReviewWindowStatus",
+    "RouteReleaseTraffic",
+    "RouteReleaseVerdict",
+    "RouteReleaseVerdictEvidence",
+    "RouteReleaseVerdictSignal",
+    "RouteReleaseVerdictSignalMetric",
+    "RouteReleaseVerdictSignalStatus",
+    "RouteReleaseVerdictSnapshot",
+    "RouteReleaseVerdictSnapshotPage",
+    "RouteReleaseVerdictStatus",
     "RouteRemovalApproval",
     "RouteRemovalApprovalCoverage",
     "RouteRemovalCheck",
@@ -14362,6 +14418,10 @@ __all__ = (
     "RouteThrottleRequirement",
     "RouteThrottleRequirementKeyBy",
     "RouteThrottleRequirementMissingKeyPolicy",
+    "RouteTraffic",
+    "RouteTrafficRelease",
+    "RouteTrafficReleaseMarkerKind",
+    "RouteTrafficWindow",
     "RunArtifactDelivery",
     "RunArtifactDeliveryStatus",
     "RunArtifactObject",
@@ -14413,6 +14473,8 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
+    "SaveAppRouteReleaseReviewScope",
+    "SaveAppRouteReleaseVerdictScope",
     "SavedInsight",
     "SavedInsightAlert",
     "SavedInsightAlertComparison",
@@ -14426,6 +14488,8 @@ __all__ = (
     "SavedRouteRequirements",
     "SaveProfileDeploymentPolicyRequest",
     "SaveProfileInvestigationRequest",
+    "SaveRouteReleaseReviewRequest",
+    "SaveRouteReleaseVerdictRequest",
     "SaveRouteRequirementsRequest",
     "SaveStoredWorkflowDraftRequest",
     "SaveStoredWorkflowLiveSuiteRequest",

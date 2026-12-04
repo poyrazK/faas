@@ -189,16 +189,17 @@ func TestEarlyHintsDoNotBypassDurableUsage(t *testing.T) {
 
 func TestServiceUpgradeAfterEarlyHintsReportsHandshake(t *testing.T) {
 	live := &interimHeaderProbe{header: make(http.Header)}
-	var statuses []int
 	handshakes := 0
 	w := &serviceProxyUpgradeProbeWriter{ResponseWriter: live,
-		onResponse:  func(status int) { statuses = append(statuses, status) },
 		onHandshake: func() { handshakes++ },
 	}
 	w.WriteHeader(http.StatusEarlyHints)
+	if w.status != 0 || handshakes != 0 {
+		t.Fatalf("early hints recorded a terminal response: status=%d handshakes=%d", w.status, handshakes)
+	}
 	w.WriteHeader(http.StatusSwitchingProtocols)
-	if handshakes != 1 || !w.handshake || !slices.Equal(statuses, []int{http.StatusSwitchingProtocols}) {
-		t.Fatalf("handshakes=%d, handshake=%v, statuses=%v; want one 101 handshake", handshakes, w.handshake, statuses)
+	if handshakes != 1 || !w.handshake || w.status != http.StatusSwitchingProtocols {
+		t.Fatalf("handshakes=%d, handshake=%v, status=%d, want one 101 handshake", handshakes, w.handshake, w.status)
 	}
 }
 

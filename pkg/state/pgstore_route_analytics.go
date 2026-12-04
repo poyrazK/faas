@@ -40,8 +40,7 @@ func routeAnalyticsReadTransaction[T any](ctx context.Context, s *PgStore, timeo
 		return zero, mapErr(err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := tx.Exec(ctx, `select set_config('statement_timeout', $1, true)`,
-		strconv.FormatInt(timeout.Milliseconds(), 10)); err != nil {
+	if err := setRouteAnalyticsStatementTimeout(ctx, tx, timeout); err != nil {
 		return zero, mapErr(err)
 	}
 	out, err := fn(tx)
@@ -55,9 +54,38 @@ func routeAnalyticsReadTransaction[T any](ctx context.Context, s *PgStore, timeo
 	return out, mapErr(tx.Commit(ctx))
 }
 
+func setRouteAnalyticsStatementTimeout(ctx context.Context, db sqlc.DBTX, timeout time.Duration) error {
+	_, err := db.Exec(ctx, `select set_config('statement_timeout', $1, true)`, strconv.FormatInt(timeout.Milliseconds(), 10))
+	return err
+}
+
 func (s *PgStore) RequestTelemetrySlowRoutes(ctx context.Context, arg sqlc.RequestTelemetrySlowRoutesParams) ([]sqlc.RequestTelemetrySlowRoutesRow, error) {
 	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestTelemetrySlowRoutesRow, error) {
 		return s.appErrorsQueries().RequestTelemetrySlowRoutes(ctx, db, arg)
+	})
+}
+
+func (s *PgStore) ReadRouteTraffic(ctx context.Context, arg sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) (sqlc.ReadRouteTrafficRow, error) {
+		return sqlc.New().ReadRouteTraffic(ctx, db, arg)
+	})
+}
+
+func (s *PgStore) ListRouteTrafficReleases(ctx context.Context, arg sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.ListRouteTrafficReleasesRow, error) {
+		return sqlc.New().ListRouteTrafficReleases(ctx, db, arg)
+	})
+}
+
+func (s *PgStore) ReadRouteReleaseOverlap(ctx context.Context, arg sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.ReadRouteReleaseOverlapRow, error) {
+		return sqlc.New().ReadRouteReleaseOverlap(ctx, db, arg)
+	})
+}
+
+func (s *PgStore) ReadRouteReleaseWindow(ctx context.Context, arg sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+		return sqlc.New().ReadRouteReleaseWindow(ctx, db, arg)
 	})
 }
 
@@ -66,20 +94,29 @@ func (s *PgStore) RequestTelemetrySlowRoutes(ctx context.Context, arg sqlc.Reque
 // Current node state cannot overwrite historical evidence. Missing proof is
 // reported as telemetry_coverage_unknown; an empty list proves full delivery.
 func (s *PgStore) RequestTelemetryCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
-	return s.requestAnalyticsCoverageGaps(ctx, appID, from, until, false)
+	return pgRequestAnalyticsCoverageGaps(ctx, s.pool, appID, from, until, false)
 }
 
-func (s *PgStore) requestAnalyticsCoverageGaps(ctx context.Context, appID string, from, until time.Time, rollups bool) ([]string, error) {
-	return pgRequestAnalyticsCoverageGaps(ctx, s.pool, appID, from, until, rollups)
+// RouteReleaseTelemetryCompleteness checks delivery through completionUntil
+// for gateways that could have admitted requests in [from, admissionUntil).
+func (s *PgStore) RouteReleaseTelemetryCompleteness(ctx context.Context, appID string, from, admissionUntil, completionUntil time.Time) ([]string, error) {
+	return pgRequestAnalyticsCohortCoverageGaps(ctx, s.pool, appID, from, admissionUntil, completionUntil, false)
 }
 
 func pgRequestAnalyticsCoverageGaps(ctx context.Context, db sqlc.DBTX, appID string, from, until time.Time, rollups bool) ([]string, error) {
+	return pgRequestAnalyticsCohortCoverageGaps(ctx, db, appID, from, until, until, rollups)
+}
+
+func pgRequestAnalyticsCohortCoverageGaps(ctx context.Context, db sqlc.DBTX, appID string, from, admissionUntil, completionUntil time.Time, rollups bool) ([]string, error) {
 	id, err := uuid.Parse(appID)
 	if err != nil {
 		return nil, fmt.Errorf("request telemetry completeness: app id: %w", err)
 	}
 	rows, err := sqlc.New().RequestAnalyticsCoverageGaps(ctx, db, sqlc.RequestAnalyticsCoverageGapsParams{
-		Rollups: rollups, AppIds: []pgtype.UUID{NewPgtypeUUID(id)}, WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+		Rollups: rollups, AppIds: []pgtype.UUID{NewPgtypeUUID(id)},
+		WindowFrom:     pgtype.Timestamptz{Time: from, Valid: true},
+		AdmissionUntil: pgtype.Timestamptz{Time: admissionUntil, Valid: true},
+		WindowUntil:    pgtype.Timestamptz{Time: completionUntil, Valid: true},
 	})
 	if err != nil {
 		return nil, mapErr(err)

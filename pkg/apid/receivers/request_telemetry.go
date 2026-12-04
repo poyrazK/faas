@@ -650,6 +650,14 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		contentOutcome = ""
 	}
 	executionPath, executionWakeID, wakeWaitMS := requestExecutionEvidence(req)
+	receivedAt := msToTime(req.GetReceivedAtUnixMs())
+	var admittedMinute pgtype.Timestamptz
+	if ms := req.GetAdmittedMinuteUnixMs(); ms > 0 {
+		minute := msToTime(ms)
+		if minute.Equal(minute.Truncate(time.Minute)) && !minute.After(receivedAt) {
+			admittedMinute = state.NewPgtypeTime(minute)
+		}
+	}
 	// The exact latency sum route request time reads; NULL when the
 	// gateway sent none or one its bucket cannot hold.
 	var latencySum pgtype.Int8
@@ -666,7 +674,8 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		LatencyMs:                   int32(req.GetLatencyMs()),
 		ColdBoot:                    req.GetColdBoot(),
 		TraceID:                     pgtype.Text{String: req.GetTraceId(), Valid: req.GetTraceId() != ""},
-		ReceivedAt:                  state.NewPgtypeTime(msToTime(req.GetReceivedAtUnixMs())),
+		ReceivedAt:                  state.NewPgtypeTime(receivedAt),
+		AdmittedMinute:              admittedMinute,
 		Count:                       int32(count),
 		UaFamily:                    uaFamily,
 		ReferrerHost:                referrerHost,

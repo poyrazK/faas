@@ -11,30 +11,71 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+type rawUpgradeObservationKey struct{}
+
+type rawUpgradeObservation struct {
+	onHandshake func(*http.Request)
+	recorded    bool
+}
+
+func withRawUpgradeObservation(ctx context.Context, onHandshake func(*http.Request)) context.Context {
+	observation := &rawUpgradeObservation{onHandshake: onHandshake}
+	return context.WithValue(ctx, rawUpgradeObservationKey{}, observation)
+}
+
+func observeRawUpgrade(r *http.Request) {
+	observation, _ := r.Context().Value(rawUpgradeObservationKey{}).(*rawUpgradeObservation)
+	if observation != nil && !observation.recorded {
+		observation.recorded = true
+		observation.onHandshake(r)
+	}
+}
+
+func rawUpgradeObserved(ctx context.Context) bool {
+	observation, _ := ctx.Value(rawUpgradeObservationKey{}).(*rawUpgradeObservation)
+	return observation != nil && observation.recorded
+}
+
 // A 101 leaves net/http's body framing. The hijacked connection owns both
 // directions, including client bytes already buffered with the request head.
-func beginRawUpgrade(w http.ResponseWriter) (net.Conn, io.ReadCloser, error) {
+func beginRawUpgrade(w http.ResponseWriter) (conn net.Conn, reader io.ReadCloser, responseStarted bool, err error) {
 	writer := w
+	var recorder *statusRecorder
+	var probe *serviceProxyUpgradeProbeWriter
 	for {
+		switch current := writer.(type) {
+		case *statusRecorder:
+			recorder = current
+		case *serviceProxyUpgradeProbeWriter:
+			probe = current
+		}
 		if _, ok := writer.(http.Hijacker); ok {
 			break
 		}
 		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
 		if !ok {
-			return nil, nil, http.ErrNotSupported
+			return nil, nil, false, http.ErrNotSupported
 		}
 		writer = unwrapper.Unwrap()
 	}
+	if probe != nil {
+		probe.rawHandshakePending = true
+	}
+	// net/http flushes the staged response during Hijack. Its fallible
+	// socket handoff controls when the raw handshake can be observed.
 	w.WriteHeader(http.StatusSwitchingProtocols)
+	if recorder != nil && recorder.upgradeUsageRefused {
+		return nil, nil, true, errUsageNotDurable
+	}
 	conn, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, true, err
 	}
-	reader := struct {
+	reader = struct {
 		io.Reader
 		io.Closer
 	}{buffered.Reader, conn}
-	return conn, reader, nil
+	return conn, reader, true, nil
 }
 
 type rawUpgradeOutput struct {

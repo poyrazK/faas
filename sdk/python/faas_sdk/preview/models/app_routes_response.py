@@ -15,18 +15,13 @@ T = TypeVar("T", bound="AppRoutesResponse")
 
 @_attrs_define
 class AppRoutesResponse:
-    """Fleet-wide per-route label snapshot. The control-plane
-    Prometheus instance aggregates every active, scrape-ready compute
-    gateway; collector counts distinguish complete, partial, and
-    unavailable observations from a healthy no-traffic result.
-    Each item is `"<METHOD> <PATH>"` (pre-edge-rule-rewrite) for
-    an admitted route, or the reserved `"__route_other__"` overflow
-    bucket label. The fleet union is bounded again at 50 distinct real
-    routes plus the reserved overflow bucket.
-
-    `cap_hit` is true when a compute collector emitted the overflow
-    bucket or the fleet union reached the 50-route bound. It is false
-    on `source: unavailable`, where cap state is unknown.
+    """Bounded route inventory. With no selector, the app-wide response
+    combines fleet observations and retained discoveries. Scoped reads
+    use deployment-attributed history. Each route label is `"<METHOD> <PATH>"`
+    from before edge rewrites, or the reserved `"__route_other__"` bucket
+    for unclassified requests and routes beyond the observation limit.
+    Collector counts describe the fleet observations. When observations
+    are unavailable, retained routes may still be present.
 
     """
 
@@ -38,18 +33,21 @@ class AppRoutesResponse:
     collectors_healthy: int
     """Expected collectors with a current successful Prometheus scrape."""
     cap_hit: bool = False
-    """True when the fleet route union reaches `RouteMetricsPerAppCap`
-    (50) or a collector reports `__route_other__`. False on
-    `source: unavailable`, where cap state is unknown.
-    """
+    """True when a route source is known to have been truncated."""
     scope: str | Unset = UNSET
     project_id: str | Unset = UNSET
     environment_id: str | Unset = UNSET
     coverage: str | Unset = UNSET
-    """Explicit scopes use deployment_attributed_history over the supplied observation window."""
+    """Source of the observation window, such as fleet_metrics, gateway_snapshot, or deployment_attributed_history."""
     window_start: datetime.datetime | Unset = UNSET
     window_end: datetime.datetime | Unset = UNSET
     app_id: str | Unset = UNSET
+    retained_only_routes: list[str] | Unset = UNSET
+    """Subset of routes supplied only by the durable discovery catalog."""
+    observed_cap_hit: bool | Unset = UNSET
+    """The observed route inventory was truncated."""
+    retained_cap_hit: bool | Unset = UNSET
+    """The durable discovery catalog was truncated."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -83,6 +81,14 @@ class AppRoutesResponse:
 
         app_id = self.app_id
 
+        retained_only_routes: list[str] | Unset = UNSET
+        if not isinstance(self.retained_only_routes, Unset):
+            retained_only_routes = self.retained_only_routes
+
+        observed_cap_hit = self.observed_cap_hit
+
+        retained_cap_hit = self.retained_cap_hit
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -109,6 +115,12 @@ class AppRoutesResponse:
             field_dict["window_end"] = window_end
         if app_id is not UNSET:
             field_dict["app_id"] = app_id
+        if retained_only_routes is not UNSET:
+            field_dict["retained_only_routes"] = retained_only_routes
+        if observed_cap_hit is not UNSET:
+            field_dict["observed_cap_hit"] = observed_cap_hit
+        if retained_cap_hit is not UNSET:
+            field_dict["retained_cap_hit"] = retained_cap_hit
 
         return field_dict
 
@@ -151,6 +163,12 @@ class AppRoutesResponse:
 
         app_id = d.pop("app_id", UNSET)
 
+        retained_only_routes = cast(list[str], d.pop("retained_only_routes", UNSET))
+
+        observed_cap_hit = d.pop("observed_cap_hit", UNSET)
+
+        retained_cap_hit = d.pop("retained_cap_hit", UNSET)
+
         app_routes_response = cls(
             slug=slug,
             routes=routes,
@@ -165,6 +183,9 @@ class AppRoutesResponse:
             window_start=window_start,
             window_end=window_end,
             app_id=app_id,
+            retained_only_routes=retained_only_routes,
+            observed_cap_hit=observed_cap_hit,
+            retained_cap_hit=retained_cap_hit,
         )
 
         app_routes_response.additional_properties = d
