@@ -69,9 +69,12 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 		delays    []time.Duration
 		freshness int64
 		want      int64
+		wantState string
 	}{
-		{name: "copy expires during probe", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, want: 0},
-		{name: "round once at batch end", delays: []time.Duration{10 * time.Millisecond, 120 * time.Millisecond}, freshness: 2, want: 1},
+		{name: "copy expires while waiting for another gateway", delays: []time.Duration{10 * time.Millisecond, 1100 * time.Millisecond}, freshness: 1, want: 0, wantState: "stale"},
+		{name: "round once at batch end", delays: []time.Duration{10 * time.Millisecond, 120 * time.Millisecond}, freshness: 2, want: 1, wantState: "fresh"},
+		{name: "rounding to zero can still be fresh", delays: []time.Duration{10 * time.Millisecond}, freshness: 1, want: 0, wantState: "fresh"},
+		{name: "already less than a second at the gateway", delays: []time.Duration{10 * time.Millisecond}, freshness: 0, want: 0, wantState: "fresh"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			targets := make([]string, len(test.delays))
@@ -93,7 +96,7 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 			observations := InspectCacheGateways(t.Context(), targets, "shop", input)
 			for _, observation := range observations {
 				result := observation.Result
-				if !observation.Responded || result.ContentVersion != "v1" ||
+				if !observation.Responded || result.State != test.wantState || result.ContentVersion != "v1" ||
 					result.FreshForSeconds == nil || *result.FreshForSeconds != test.want ||
 					observation.CheckedAt.IsZero() || !observation.CheckedAt.Equal(observations[0].CheckedAt) {
 					t.Fatalf("unexpected freshness at batch completion: %+v", observations)

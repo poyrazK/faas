@@ -93,9 +93,15 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 			if observation.Result.FreshForSeconds != nil {
 				// The probe started before the gateway measured freshness.
 				// Round the full interval through batch completion once.
-				elapsed := int64((completed.Sub(observation.CheckedAt) + time.Second - 1) / time.Second)
-				remaining := max(0, *observation.Result.FreshForSeconds-elapsed)
+				elapsed := completed.Sub(observation.CheckedAt)
+				freshSeconds := *observation.Result.FreshForSeconds
+				remaining := max(0, freshSeconds-int64((elapsed+time.Second-1)/time.Second))
 				observation.Result.FreshForSeconds = &remaining
+				// Freshness at completion is conservative. Allow an
+				// observation rounded to zero a sub-second interval.
+				if observation.Result.State == "fresh" && int64(elapsed/time.Second) >= max(1, freshSeconds) {
+					observation.Result.State = "stale"
+				}
 			}
 			observation.CheckedAt = completed.UTC()
 		}

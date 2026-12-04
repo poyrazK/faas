@@ -3,10 +3,10 @@
   "fingerprint_algorithm": "promql_ast_v1",
   "sets": [
     {
-      "revision": "550e03e5f8994800ae6989204fa3f34322593c43f1b43e2085fb254d2b6bc81f",
+      "revision": "a83993e210d0aa32f3539816f9245333c00c522dd2eecbc8c832e21630cce8cb",
       "expected": {
         "id": "gregale-core-v1",
-        "revision": "4cdf1d484981c2354132ec91b452ba986b1a6647f87b8c7a28c4a96616ed8d01",
+        "revision": "489a4fb3c4d996d6439cf6b5826407858757ca980f2257463f548ac26ef83e18",
         "files": [
           "faas.rules.yml"
         ],
@@ -550,11 +550,11 @@
             "group_name": "faas_cache_activity",
             "rule_name": "faas_cache_activity_recovered_gap_end_timestamp_seconds",
             "definition": {
-              "expression_hash": "c301df1a09aed6240ab9ee4bcc68327b5d7c1f70b1a6a6752cf1550b12e1136c",
+              "expression_hash": "a5d9c0d667b68bb03e29c595313320bdcda9e0414a8ea5bd067e6d860d89edac",
               "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
-              "fingerprint": "8fdc9bacc3f608821475b3a17189d3cf7b6dd2dcaa2d61d6cc0768ea03545a6d"
+              "fingerprint": "0a8bfd6a3eb3ebc510dcbc9c932534fa1264dd95e29e11b166b897e797383798"
             }
           },
           {
@@ -4540,10 +4540,10 @@
       ]
     },
     {
-      "revision": "f4a7915d29ee2abdda8ce4e35c36e7ba5a9c9dc92845f34a0ed10195724d8f54",
+      "revision": "185729cd77c6da95fed32780a159ac855193e84d7e3b335cb1c1732f585427ad",
       "expected": {
         "id": "gregale-full-v1",
-        "revision": "ff0a0057988a7773aa3a83ca09dfa42eb935aed192d316875cb6b6985dc04e73",
+        "revision": "be78917a8db5cd3913c7169e36a2cdd07a203b89f81c159f166743292a2d1e3b",
         "files": [
           "bridge.rules.yml",
           "data_placement.yaml",
@@ -5091,11 +5091,11 @@
             "group_name": "faas_cache_activity",
             "rule_name": "faas_cache_activity_recovered_gap_end_timestamp_seconds",
             "definition": {
-              "expression_hash": "c301df1a09aed6240ab9ee4bcc68327b5d7c1f70b1a6a6752cf1550b12e1136c",
+              "expression_hash": "a5d9c0d667b68bb03e29c595313320bdcda9e0414a8ea5bd067e6d860d89edac",
               "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
-              "fingerprint": "8fdc9bacc3f608821475b3a17189d3cf7b6dd2dcaa2d61d6cc0768ea03545a6d"
+              "fingerprint": "0a8bfd6a3eb3ebc510dcbc9c932534fa1264dd95e29e11b166b897e797383798"
             }
           },
           {

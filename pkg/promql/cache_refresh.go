@@ -45,12 +45,12 @@ func cacheActivityWindowStart(from time.Time) string {
 
 func cacheActivityTelemetryCoverage(appID, ruleID, outcomeSelector, window, start string) string {
 	series, created := cacheActivitySelectors(appID, ruleID, outcomeSelector)
-	// A single positive sample needs an in-window creation timestamp to
-	// establish that its count accrued during the selected window.
+	// A single positive sample needs a boundary baseline or an in-window
+	// creation timestamp to establish what accrued during the window.
 	ambiguous := fmt.Sprintf(
 		`(((count_over_time(%[1]s[%[3]s]) == 1) and (last_over_time(%[1]s[%[3]s]) > 0))`+
-			` unless ignoring(outcome) (last_over_time(%[2]s[%[3]s]) > %[4]s))`,
-		series, created, window, start)
+			` unless ignoring(outcome) (last_over_time(%[2]s[%[3]s]) > %[4]s) unless %[5]s)`,
+		series, created, window, start, cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start))
 	return "(" + cacheGatewayTelemetryCoverage(appID, window, start) + " unless on() " + ambiguous + ")"
 }
 
@@ -112,9 +112,20 @@ func cacheActivitySelectors(appID, ruleID, outcomeSelector string) (series, crea
 
 func cacheActivityIncrease(appID, ruleID, outcomeSelector, window, start string) string {
 	series, created := cacheActivitySelectors(appID, ruleID, outcomeSelector)
-	// Include the first observed count when the series was created inside the
-	// window. New gateways use a distinct label set for each counter lifetime.
-	// Fall back to increase for older series and any observed resets.
-	return fmt.Sprintf(`(max_over_time(%[1]s[%[2]s]) and ignoring(outcome) (last_over_time(%[3]s[%[2]s]) > %[4]s) unless (resets(%[1]s[%[2]s]) > 0)) or increase(%[1]s[%[2]s])`,
-		series, window, created, start)
+	// Include the first observed count for series created inside the window.
+	// For older series, use the boundary delta when available. Keep increase
+	// as the fallback for legacy series, missing baselines and observed resets.
+	return fmt.Sprintf(
+		`(max_over_time(%[1]s[%[2]s]) and ignoring(outcome) (last_over_time(%[3]s[%[2]s]) > %[4]s) unless (resets(%[1]s[%[2]s]) > 0))`+
+			` or %[5]s or increase(%[1]s[%[2]s])`,
+		series, window, created, start, cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start))
+}
+
+func cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start string) string {
+	series, _ := cacheActivitySelectors(appID, ruleID, outcomeSelector+`,cache_activity_generation!=""`)
+	// Generation labels identify monotonic lifetimes. Use a nearby pre-window
+	// sample so a burst visible on the first in-window scrape is counted.
+	return fmt.Sprintf(
+		`(((last_over_time(%[1]s[%[2]s]) - (%[1]s @ %[3]s and (timestamp(%[1]s @ %[3]s) >= %[3]s - 30))) >= 0)`+
+			` unless (resets(%[1]s[%[2]s]) > 0))`, series, window, start)
 }
