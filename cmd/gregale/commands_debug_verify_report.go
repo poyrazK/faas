@@ -126,6 +126,9 @@ func (r debugVerificationReport) document() any {
 	if r.FollowUpProgress != nil {
 		result["follow_up_progress"] = r.FollowUpProgress
 	}
+	if r.NextCommand != "" {
+		result["next_command"] = r.NextCommand
+	}
 	return result
 }
 

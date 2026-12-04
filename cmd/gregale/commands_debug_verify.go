@@ -276,6 +276,12 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if err != nil {
 			return printErr("Could not resume recovery verification", err)
 		}
+		if dir != nil && input.resume != "" {
+			previous, err = dir.verificationReport(digest, &previous)
+			if err != nil {
+				return printErr("Could not read saved verification retry", err)
+			}
+		}
 		if target := previous.verificationTarget(); options.ExpectedRollout != nil && target != nil &&
 			target.DeploymentID == options.ExpectedRollout.DeploymentID {
 			replacementOf = target.ReplacementOf
@@ -315,12 +321,8 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			}
 		}
 		previous.WaitTimedOut = previous.WaitTimedOut || timedOut
-		var next func(string) string
-		if timedOut || previous.shouldResumeRollout() || (dir != nil && input.resume != "") {
-			next = retryCommand
-		}
 		// Only an explicitly requested output file copies the prior report.
-		return finishDebugVerificationReport(previous, nil, output, next, true, nil, nil, nil, render)
+		return finishDebugVerificationReport(previous, nil, output, retryCommand, true, nil, nil, nil, render)
 	}
 	signalCtx := context.Background()
 	if wait > 0 || input.saveOnFailure {
@@ -330,8 +332,8 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 	}
 	var client *api.Client
 	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, serverRetryAt time.Time) int {
-		if out == nil && resumeSet && previous.Reason != debugVerifyWaitExpired {
-			previous.WaitTimedOut = timedOut
+		if out == nil && resumeSet {
+			previous.WaitTimedOut = previous.WaitTimedOut || timedOut
 			if serverRetryAt.After(time.Now()) && (previous.RetryAt == nil || serverRetryAt.After(*previous.RetryAt)) {
 				previous.RetryAt = new(serverRetryAt.UTC())
 			}
@@ -424,6 +426,12 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			return code
 		}
 		if err != nil {
+			if resumeSet && (dir != nil || output != "") && api.TransientReadError(err) {
+				now := time.Now()
+				if retryAt := api.RetryAfterAt(err, now); retryAt.After(now) {
+					return finish(nil, false, retryAt)
+				}
+			}
 			return printErr("Could not verify recovery", err)
 		}
 		return finish(&out, false, time.Time{})
@@ -543,6 +551,12 @@ func renderDebugVerifyResult(report debugVerificationReport, offline bool) int {
 				_, _ = fmt.Fprintf(w, "%s recovery inconclusive — %s\n", report.StartupGroup, report.Summary)
 			} else {
 				_, _ = fmt.Fprintln(w, "Inconclusive — "+report.Summary)
+			}
+			if report.RetryAt != nil {
+				_, _ = fmt.Fprintf(w, "  Retry    %s\n", report.RetryAt.Format(time.RFC3339))
+			}
+			if report.NextCommand != "" {
+				_, _ = fmt.Fprintf(w, "  Run      %s\n", report.NextCommand)
 			}
 		} else {
 			if report.WaitTimedOut {

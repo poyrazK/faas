@@ -880,6 +880,95 @@ func TestCmdDebugVerifyDeferredResumeReusesSavedReport(t *testing.T) {
 	}
 }
 
+func TestCmdDebugVerifyResumePersistsBackoff(t *testing.T) {
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if r.URL.Path != "/v1/apps/checkout" {
+			t.Errorf("unexpected app lookup: %s", r.URL)
+		}
+		problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+		api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+	}))
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var out, stderr bytes.Buffer
+	oldOut, oldErr := osStdout, osStderr
+	osStdout, osStderr = &out, &stderr
+	t.Cleanup(func() { osStdout, osStderr = oldOut, oldErr })
+
+	now := time.Now().UTC()
+	captured := now.Add(-25 * time.Minute).Format(time.RFC3339Nano)
+	bundle, err := json.Marshal(map[string]any{
+		"schema_version": mcpmanagement.ScopedIncidentBundleSchema, "app": "checkout", "app_id": "app-one",
+		"project_id": "project-one", "environment_id": "stage-one", "scope": "staging", "generated_at": captured,
+		"status": "ok", "triage": map[string]any{"code": "request_errors"},
+		"health": map[string]any{"status": "ok", "read_finished_at": captured, "result": api.AppHealthResponse{
+			AppID: "app-one", ProjectID: "project-one", EnvironmentID: "stage-one", Scope: "staging",
+			Status: "degraded", Phase: "serving", EvaluatedAt: captured, MetricsAsOf: captured,
+			ValidForSeconds: 120, ServingDeploymentIDs: []string{"old-release"},
+			Requests: &api.AppHealthRequests{Known: true, Coverage: "serving_deployments", DeploymentIDs: []string{"old-release"},
+				WindowSeconds: 300, RequestCount: 100, ServerErrors: 20},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := openDebugIncidentDirectory(filepath.Join(t.TempDir(), "incident"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.root.Close()
+	if err := dir.writeArtifact(debugIncidentBundleName, bundle); err != nil {
+		t.Fatal(err)
+	}
+
+	digest := debugVerificationIncidentDigest(bundle)
+	saved := newDebugVerificationReport(nil, true, "")
+	saved.IncidentSHA256 = digest
+	saved.Resume = &debugVerificationResume{IncidentSHA256: digest, After: new(now.Add(-10 * time.Minute))}
+	original, err := dir.appendReport(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--json", "debug", "verify", "--incident-dir", dir.path}
+	started := time.Now()
+	code := Run(append(append([]string{}, args...), "--resume", original))
+	var limited debugVerificationReport
+	if err := json.Unmarshal(out.Bytes(), &limited); err != nil || code != 2 || reads.Load() != 1 ||
+		limited.RetryAt == nil || limited.RetryAt.Sub(started) < 90*time.Second ||
+		!limited.CheckedAt.Equal(saved.CheckedAt) || !strings.Contains(limited.NextCommand, " --resume ") {
+		t.Fatalf("one-shot resume lost the backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
+	}
+
+	unrelated := newDebugVerificationReport(saved.RecoveryVerification, true, "")
+	unrelated.IncidentSHA256 = digest
+	unrelated.Resume = &debugVerificationResume{IncidentSHA256: digest, After: new(now.Add(-15 * time.Minute))}
+	unrelated.RetryAt = new(now.Add(3 * time.Minute))
+	if _, err := dir.appendReport(unrelated); err != nil {
+		t.Fatal(err)
+	}
+	saved.RetryAt = new(now.Add(time.Minute))
+	if _, err := dir.appendReport(saved); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, resume := range [][]string{{"--resume", original}, {"--resume-latest"}} {
+		out.Reset()
+		code := Run(append(append([]string{}, args...), resume...))
+		var deferred debugVerificationReport
+		if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 2 || reads.Load() != 1 ||
+			deferred.RetryAt == nil || !deferred.RetryAt.Equal(*limited.RetryAt) ||
+			deferred.Resume == nil || deferred.Resume.After == nil || !deferred.Resume.After.Equal(*saved.Resume.After) {
+			t.Fatalf("resume %v chose the wrong backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", resume, code, reads.Load(), err, &out, &stderr)
+		}
+	}
+	if names, err := dir.reportNames(); err != nil || len(names) != 4 {
+		t.Fatalf("deferred resumes changed the verification history: names=%v err=%v", names, err)
+	}
+}
+
 func TestWaitDebugVerificationResumeRetryTime(t *testing.T) {
 	for _, timeout := range []time.Duration{5 * time.Second, 10 * time.Second} {
 		t.Run(timeout.String(), func(t *testing.T) {

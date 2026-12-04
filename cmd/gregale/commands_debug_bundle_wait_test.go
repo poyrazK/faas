@@ -354,57 +354,74 @@ func TestReadDebugIncidentCaptureHistoryRetainsLongestBackoff(t *testing.T) {
 }
 
 func TestCmdDebugResumeCaptureSavesFirstReadBackoff(t *testing.T) {
-	var reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reads.Add(1)
-		if r.URL.Path != "/v1/apps/checkout/routes" || r.URL.Query().Get("environment") != "staging" {
-			t.Errorf("unexpected capture request: %s", r.URL)
+	for _, wait := range []string{"", "1s"} {
+		name := "without wait"
+		if wait != "" {
+			name = "bounded wait"
 		}
-		problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
-		api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
-	}))
-	defer server.Close()
-	t.Setenv("FAAS_API", server.URL)
-	t.Setenv("FAAS_TOKEN", "fp_live_test")
-	var out, stderr bytes.Buffer
-	oldOut, oldErr := osStdout, osStderr
-	osStdout, osStderr = &out, &stderr
-	t.Cleanup(func() { osStdout, osStderr = oldOut, oldErr })
+		t.Run(name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				if r.URL.Path != "/v1/apps/checkout/routes" || r.URL.Query().Get("environment") != "staging" {
+					t.Errorf("unexpected capture request: %s", r.URL)
+				}
+				problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+				api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var out, stderr bytes.Buffer
+			oldOut, oldErr := osStdout, osStderr
+			osStdout, osStderr = &out, &stderr
+			t.Cleanup(func() { osStdout, osStderr = oldOut, oldErr })
 
-	dir := filepath.Join(t.TempDir(), "incident")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	captured := time.Now().UTC().Add(-3 * time.Minute)
-	end := api.DebugRouteClientWindowEnd(captured)
-	original := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","environment_id":"stage-one","scope":"staging","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"route_capture_temporarily_unavailable"}]}}`,
-		mcpmanagement.ScopedIncidentBundleSchema, captured.Format(time.RFC3339Nano), end.Format(time.RFC3339))
-	path := filepath.Join(dir, debugIncidentBundleName)
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	code := Run([]string{"--json", "debug", "bundle", "--incident-dir", dir, "--resume-capture", "--wait", "1s"})
-	var receipt struct {
-		Path         string
-		WaitTimedOut bool                             `json:"wait_timed_out"`
-		Selection    *mcpmanagement.TopRouteSelection `json:"route_selection"`
-	}
-	if err := json.Unmarshal(out.Bytes(), &receipt); err != nil || code != 0 || !receipt.WaitTimedOut ||
-		receipt.Path == "" || receipt.Path == path || receipt.Selection == nil || receipt.Selection.RetryAt == nil ||
-		receipt.Selection.RetryAt.Sub(start) < 90*time.Second || reads.Load() != 1 {
-		t.Fatalf("resume lost the first backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
-	}
-	if current, err := os.ReadFile(path); err != nil || string(current) != original {
-		t.Fatalf("resume changed the original capture: %v", err)
-	}
-	out.Reset()
-	code = Run([]string{"--json", "debug", "continue", "--incident-dir", dir})
-	var deferred debugIncidentContinuation
-	if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 0 || deferred.ActionTaken != "none" ||
-		reads.Load() != 1 || !deferred.RecordedAt.Equal(captured) ||
-		deferred.Next.RetryAt == nil || !deferred.Next.RetryAt.Equal(*receipt.Selection.RetryAt) {
-		t.Fatalf("continue ignored the saved backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
+			dir := filepath.Join(t.TempDir(), "incident")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			captured := time.Now().UTC().Add(-3 * time.Minute)
+			end := api.DebugRouteClientWindowEnd(captured)
+			original := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","environment_id":"stage-one","scope":"staging","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"route_capture_temporarily_unavailable"}]}}`,
+				mcpmanagement.ScopedIncidentBundleSchema, captured.Format(time.RFC3339Nano), end.Format(time.RFC3339))
+			path := filepath.Join(dir, debugIncidentBundleName)
+			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			args := []string{"--json", "debug", "bundle", "--incident-dir", dir, "--resume-capture"}
+			if wait != "" {
+				args = append(args, "--wait", wait)
+			}
+			code := Run(args)
+			var receipt struct {
+				Path         string
+				WaitTimedOut bool                             `json:"wait_timed_out"`
+				Selection    *mcpmanagement.TopRouteSelection `json:"route_selection"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &receipt); err != nil || code != 0 || receipt.WaitTimedOut != (wait != "") ||
+				receipt.Path == "" || receipt.Path == path || receipt.Selection == nil || receipt.Selection.RetryAt == nil ||
+				receipt.Selection.RetryAt.Sub(start) < 90*time.Second || reads.Load() != 1 {
+				t.Fatalf("resume lost the first backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
+			}
+			if current, err := os.ReadFile(path); err != nil || string(current) != original {
+				t.Fatalf("resume changed the original capture: %v", err)
+			}
+			out.Reset()
+			code = Run([]string{"--json", "debug", "continue", "--incident-dir", dir})
+			var deferred debugIncidentContinuation
+			if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 0 || deferred.ActionTaken != "none" ||
+				reads.Load() != 1 || !deferred.RecordedAt.Equal(captured) ||
+				deferred.Next.RetryAt == nil || !deferred.Next.RetryAt.Equal(*receipt.Selection.RetryAt) {
+				t.Fatalf("continue ignored the saved backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
+			}
+			out.Reset()
+			code = Run(args)
+			if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 0 || deferred.ActionTaken != "none" || reads.Load() != 1 {
+				t.Fatalf("second resume ignored the saved backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
+			}
+		})
 	}
 }
 

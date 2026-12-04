@@ -203,31 +203,57 @@ func (d *debugIncidentDirectory) readReport(name string) (debugVerificationRepor
 }
 
 func (d *debugIncidentDirectory) latestReport(digest string) (debugVerificationReport, error) {
-	var latest debugVerificationReport
+	return d.verificationReport(digest, nil)
+}
+
+func (d *debugIncidentDirectory) verificationReport(digest string, pinned *debugVerificationReport) (debugVerificationReport, error) {
+	var selected debugVerificationReport
+	if pinned != nil {
+		selected = *pinned
+	}
 	names, err := d.reportNames()
 	if err != nil {
-		return latest, err
+		return selected, err
 	}
-	for _, name := range names {
+	// Read the newest filenames first to retain their precedence for ties
+	// between distinct observations with the same check time.
+	for _, name := range slices.Backward(names) {
 		report, err := d.readReport(name)
-		if err != nil {
-			return latest, fmt.Errorf("read %q: %w", name, err)
+		var savedDigest string
+		if err == nil {
+			savedDigest, err = report.bundleDigest()
 		}
-		savedDigest, err := report.bundleDigest()
 		if err != nil {
-			return latest, fmt.Errorf("read %q: %w", name, err)
+			// A validated pinned report can still be resumed if another
+			// artifact cannot supply a retry time.
+			if pinned != nil {
+				continue
+			}
+			return selected, fmt.Errorf("read %q: %w", name, err)
 		}
 		if savedDigest != digest {
 			continue
 		}
-		if latest.RecoveryVerification == nil || !report.CheckedAt.Before(latest.CheckedAt) {
-			latest = report
+		if pinned == nil && (selected.RecoveryVerification == nil || report.CheckedAt.After(selected.CheckedAt)) {
+			selected = report
+			continue
+		}
+		if report.RetryAt == nil || (selected.RetryAt != nil && !report.RetryAt.After(*selected.RetryAt)) ||
+			!selected.sameResumableObservation(report) {
+			continue
+		}
+		if pinned == nil {
+			selected = report
+		} else {
+			observation := *selected.RecoveryVerification
+			observation.RetryAt = report.RetryAt
+			selected.RecoveryVerification = &observation
 		}
 	}
-	if latest.RecoveryVerification == nil {
-		return latest, errNoIncidentVerificationReports
+	if selected.RecoveryVerification == nil {
+		return selected, errNoIncidentVerificationReports
 	}
-	return latest, nil
+	return selected, nil
 }
 
 func (d *debugIncidentDirectory) appendReport(report debugVerificationReport) (string, error) {

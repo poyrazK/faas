@@ -69,6 +69,23 @@ func (report debugVerificationReport) resumeOptions(digest string) (mcpmanagemen
 	return report.Resume.options(time.Now())
 }
 
+// The caller has already matched the reports to the same baseline digest.
+func (report debugVerificationReport) sameResumableObservation(other debugVerificationReport) bool {
+	if report.Verdict != "inconclusive" || other.Verdict != "inconclusive" ||
+		report.Reason != other.Reason || !report.CheckedAt.Equal(other.CheckedAt) {
+		return false
+	}
+	a, b := report.Resume, other.Resume
+	if a == nil || b == nil || a.RollbackOperationID != b.RollbackOperationID || a.StartupGroup != b.StartupGroup {
+		return false
+	}
+	if a.After != b.After && (a.After == nil || b.After == nil || !a.After.Equal(*b.After)) {
+		return false
+	}
+	return a.Rollout == b.Rollout || (a.Rollout != nil && b.Rollout != nil &&
+		a.Rollout.DeploymentID == b.Rollout.DeploymentID && a.Rollout.CompletedAt.Equal(b.Rollout.CompletedAt))
+}
+
 func (report debugVerificationReport) shouldResumeRollout() bool {
 	return report.Resume != nil && report.Resume.Rollout != nil &&
 		(report.WaitTimedOut || report.Reason == "rollout_pending") &&

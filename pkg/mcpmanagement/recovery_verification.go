@@ -811,6 +811,7 @@ func (m *management) confirmAppRecoveryServingPeriod(ctx context.Context, out *R
 		d.Status != "live" || d.TrafficPercent != 100 {
 		out.ServingDeploymentIDs = serving
 		out.inconclusive("serving_period_unconfirmed", "The current serving period could not be verified. Refresh the scoped health assessment.")
+		out.keepLaterRetry(api.RetryAfterAt(err, time.Now()))
 		return nil
 	}
 	servingSince := d.RolloutCompletedAt

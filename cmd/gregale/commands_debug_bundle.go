@@ -234,22 +234,18 @@ func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duratio
 		}
 		return renderDebugIncidentContinuation(dir.path, status, "none", true, nil)
 	}
-	var previous []byte
-	if wait > 0 {
-		index := slices.IndexFunc(captures, func(capture debugIncidentCapture) bool {
-			return capture.review.incidentDigest == active.incidentDigest
-		})
-		if index < 0 {
-			return printErr("Could not resume capture", errors.New("the pending capture is missing from its history"))
-		}
-		name := captures[index].name
-		previous, _, err = dir.readArtifact(name)
-		if err != nil {
-			return printErr("Could not read the pending capture", err)
-		}
-		if debugVerificationIncidentDigest(previous) != active.incidentDigest {
-			return printErr("Could not resume capture", errors.New("the pending capture changed while reading it"))
-		}
+	index := slices.IndexFunc(captures, func(capture debugIncidentCapture) bool {
+		return capture.review.incidentDigest == active.incidentDigest
+	})
+	if index < 0 {
+		return printErr("Could not resume capture", errors.New("the pending capture is missing from its history"))
+	}
+	previous, _, err := dir.readArtifact(captures[index].name)
+	if err != nil {
+		return printErr("Could not read the pending capture", err)
+	}
+	if debugVerificationIncidentDigest(previous) != active.incidentDigest {
+		return printErr("Could not resume capture", errors.New("the pending capture changed while reading it"))
 	}
 	scope := active.captureScope
 	environment := scope.Scope
@@ -371,6 +367,9 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 	}
 	if selection := receipt.Selection; selection != nil {
 		_, _ = fmt.Fprintf(osStdout, "  %s\n", selection.Summary)
+		if selection.RetryAt != nil && selection.RetryAt.After(time.Now()) {
+			_, _ = fmt.Fprintf(osStdout, "  Next eligible check at %s.\n", selection.RetryAt.Format(time.RFC3339Nano))
+		}
 	}
 	if r := receipt.Route; r != nil {
 		verdict := strings.ReplaceAll(r.Verdict, "_", " ")

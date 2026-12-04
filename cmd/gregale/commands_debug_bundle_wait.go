@@ -18,6 +18,12 @@ import (
 func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, previous json.RawMessage, capture func(context.Context) (json.RawMessage, error)) (json.RawMessage, bool, error) {
 	if wait == 0 {
 		bundle, err := capture(context.Background())
+		if len(previous) != 0 && api.TransientReadError(err) {
+			now := time.Now()
+			if retryAt := api.RetryAfterAt(err, now); retryAt.After(now) {
+				bundle, err = debugAutoCaptureWithRetryAt(previous, retryAt)
+			}
+		}
 		return bundle, false, err
 	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

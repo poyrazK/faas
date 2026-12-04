@@ -361,6 +361,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		eligible.CheckedAt = time.Now().UTC()
 		eligible.RetryAt = nil
 		retryPath, err := second.appendReport(eligible)
 		if err != nil {
@@ -536,7 +537,8 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Make the saved retry eligible immediately in this fixture.
+	// Record a fresh eligible observation to advance the fixture.
+	latest.CheckedAt = time.Now().UTC()
 	latest.RetryAt = new(latest.CheckedAt)
 	if _, err = dir.appendReport(latest); err != nil {
 		t.Fatal(err)
@@ -559,6 +561,8 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		reads.Load() != checksBefore || rateDeferred.Next.RetryAt == nil || !rateDeferred.Next.RetryAt.Equal(*limited.RetryAt) {
 		t.Fatalf("continue ignored the saved verify backoff: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
+	latest.CheckedAt = time.Now().UTC()
+	latest.RetryAt = new(latest.CheckedAt)
 	if _, err := dir.appendReport(latest); err != nil {
 		t.Fatal(err)
 	}
@@ -576,6 +580,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	latest.CheckedAt = time.Now().UTC()
 	latest.RetryAt = new(latest.CheckedAt)
 	if _, err = dir.appendReport(latest); err != nil {
 		t.Fatal(err)
@@ -673,6 +678,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 			t.Fatalf("deferred verification (dry run %t) lost the evidence option: exit=%d decode=%v stdout=%s", dryRun, code, err, &out)
 		}
 	}
+	latest.CheckedAt = time.Now().UTC()
 	latest.RetryAt = new(latest.CheckedAt)
 	if _, err = dir.appendReport(latest); err != nil {
 		t.Fatal(err)

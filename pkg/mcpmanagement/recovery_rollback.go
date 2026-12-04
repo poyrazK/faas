@@ -24,6 +24,7 @@ func (m *management) recoveryRollbackBoundary(ctx context.Context, out *Recovery
 	if err != nil {
 		if api.TransientReadError(err) {
 			out.inconclusive("rollback_operation_unavailable", "The rollback operation could not be read. Try again shortly.")
+			out.keepLaterRetry(api.RetryAfterAt(err, time.Now()))
 			return nil
 		}
 		return err

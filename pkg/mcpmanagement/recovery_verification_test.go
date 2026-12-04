@@ -81,6 +81,42 @@ func TestIncidentRecoveryRetriesPinnedCompletion(t *testing.T) {
 	}
 }
 
+func TestIncidentRecoveryMetadataRetryAfter(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, reason string
+		rollback           bool
+	}{
+		{"rollback", "/v1/apps/checkout/rollbacks/00000000-0000-4000-8000-000000000569", "rollback_operation_unavailable", true},
+		{"serving period", "/v1/deployments/fixed-release", "serving_period_unconfirmed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.path {
+					t.Errorf("unexpected metadata request: %s", r.URL)
+				}
+				problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+				api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+			}))
+			defer server.Close()
+			now := time.Now().UTC()
+			health := recoveryHealthFixture(now, "fixed-release", 1000, 0)
+			out := &RecoveryVerification{App: "checkout", AppID: health.AppID, Scope: health.Scope, CheckedAt: now}
+			m := &management{client: api.NewClient(server.URL, testToken)}
+			var err error
+			if tc.rollback {
+				err = m.recoveryRollbackBoundary(t.Context(), out, health, "00000000-0000-4000-8000-000000000569")
+			} else {
+				out.Change = &recoveryChange{At: now.Add(-20 * time.Minute), Basis: "supplied_completion_time"}
+				err = m.confirmAppRecoveryServingPeriod(t.Context(), out, health, now)
+			}
+			out.setRetryGuidance()
+			if err != nil || out.Reason != tc.reason || out.RetryAt == nil || out.RetryAt.Sub(now) < 90*time.Second {
+				t.Fatalf("metadata read lost its backoff: error=%v reason=%q checked_at=%s retry_at=%v", err, out.Reason, now, out.RetryAt)
+			}
+		})
+	}
+}
+
 func TestRecoveryBaselineToleratesClockSkew(t *testing.T) {
 	now := time.Date(2026, time.December, 3, 10, 0, 0, 0, time.UTC)
 	health := recoveryHealthFixture(now.Add(2*time.Second), "release-one", 100, 20)
