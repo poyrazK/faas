@@ -108,6 +108,9 @@ func (r debugVerificationReport) document() any {
 		"schema_version": r.SchemaVersion, "verdict": r.Verdict, "reason": r.Reason,
 		"summary": r.Summary, "checked_at": r.CheckedAt, "wait_timed_out": r.WaitTimedOut,
 	}
+	if r.RetryAt != nil {
+		result["retry_at"] = r.RetryAt
+	}
 	if r.StartupGroup != "" {
 		result["startup_group"] = r.StartupGroup
 	}

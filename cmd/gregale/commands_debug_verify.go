@@ -312,12 +312,18 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		defer stop()
 	}
 	var client *api.Client
-	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool) int {
+	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, serverRetryAt time.Time) int {
 		if out == nil && resumeSet && previous.Reason != debugVerifyWaitExpired {
 			previous.WaitTimedOut = timedOut
+			if serverRetryAt.After(time.Now()) && (previous.RetryAt == nil || serverRetryAt.After(*previous.RetryAt)) {
+				previous.RetryAt = new(serverRetryAt.UTC())
+			}
 			return finishDebugVerificationReport(previous, dir, output, retryCommand, true, nil, nil, guard, render)
 		}
 		report := newDebugVerificationReport(out, timedOut, options.StartupGroup)
+		if out == nil && serverRetryAt.After(time.Now()) {
+			report.RetryAt = new(serverRetryAt.UTC())
+		}
 		report.IncidentSHA256 = digest
 		if rollout := options.ExpectedRollout; rollout != nil {
 			report.VerificationTarget = &debugVerificationTarget{DeploymentID: rollout.DeploymentID, ReplacementOf: replacementOf}
@@ -362,7 +368,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 	}
 	if retryErr != nil {
 		if errors.Is(retryErr, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return finish(nil, true)
+			return finish(nil, true, time.Time{})
 		}
 		return printErr("Could not verify recovery", retryErr)
 	}
@@ -404,28 +410,29 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if err != nil {
 			return printErr("Could not verify recovery", err)
 		}
-		return finish(&out, false)
+		return finish(&out, false, time.Time{})
 	}
-	out, err := waitDebugVerification(ctx, check, debugVerifyPollInterval, progress)
+	out, serverRetryAt, err := waitDebugVerification(ctx, check, debugVerifyPollInterval, progress)
 	if code, stop := debugIncidentPlanStopCode(err); stop {
 		return code
 	}
 	if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return finish(out, true)
+		return finish(out, true, serverRetryAt)
 	}
 	if err != nil {
 		return printErr("Could not verify recovery", err)
 	}
-	return finish(out, false)
+	return finish(out, false, time.Time{})
 }
 
-func waitDebugVerification(ctx context.Context, check func(context.Context) (mcpmanagement.RecoveryVerification, error), interval time.Duration, progress io.Writer) (*mcpmanagement.RecoveryVerification, error) {
+func waitDebugVerification(ctx context.Context, check func(context.Context) (mcpmanagement.RecoveryVerification, error), interval time.Duration, progress io.Writer) (*mcpmanagement.RecoveryVerification, time.Time, error) {
 	var latest *mcpmanagement.RecoveryVerification
+	var serverRetryAt time.Time
 	var previous string
 	for ctx.Err() == nil {
 		out, err := check(ctx)
 		if _, stop := debugIncidentPlanStopCode(err); stop {
-			return latest, err
+			return latest, time.Time{}, err
 		}
 		if ctx.Err() != nil {
 			break
@@ -435,10 +442,11 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 		var message string
 		if err != nil {
 			if !api.TransientReadError(err) {
-				return latest, err
+				return latest, time.Time{}, err
 			}
 			message = "Waiting — A temporary read failure interrupted verification."
 			if retryAt := api.RetryAfterAt(err, now); retryAt.After(now) {
+				serverRetryAt = retryAt
 				if retryAt.After(next) {
 					next = retryAt
 				}
@@ -449,8 +457,9 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			}
 		} else {
 			latest = &out
+			serverRetryAt = time.Time{}
 			if !debugVerificationCanWait(out) {
-				return latest, nil
+				return latest, time.Time{}, nil
 			}
 			message = "Waiting — " + out.Summary
 			if traffic := debugVerificationTraffic(out); traffic != "" {
@@ -466,7 +475,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 		}
 		if message != previous {
 			if _, err := fmt.Fprintln(progress, message); err != nil {
-				return latest, err
+				return latest, time.Time{}, err
 			}
 			previous = message
 		}
@@ -474,7 +483,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			break
 		}
 	}
-	return latest, ctx.Err()
+	return latest, serverRetryAt, ctx.Err()
 }
 
 func debugVerificationCanWait(out mcpmanagement.RecoveryVerification) bool {

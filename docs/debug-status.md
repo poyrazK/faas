@@ -535,9 +535,9 @@ A runnable preview includes a `plan_fingerprint` and adds `--expect-plan`
 to the command for the exact incident directory. The fingerprint covers the
 active capture, latest report for that capture, stage, change input, wait
 budget, connection selection, conditional evidence collection, and any
-follow-up ID. If the
-plan changes before a live check, the guarded command exits 1 and returns a fresh preview with
-`outcome: plan_changed` and `action_taken: none`.
+follow-up ID. If the plan changes before a live check, the guarded command
+exits 1 and returns a fresh preview with `outcome: plan_changed` and
+`action_taken: none`.
 
 If Gregale can't confirm when the fix took effect, set `CHANGE_TIME` to the
 recorded completion time in RFC3339 format.
@@ -550,6 +550,7 @@ Use either `--after` or `--rollback-operation UUID` to start a new verification
 against the saved baseline. Later retries reuse that input. For agents,
 `next_action.kind` is `provide_change` when a change must be supplied, and
 `next_action.inputs` lists the accepted flags and formats. Supply one input.
+The suggested command carries forward an explicit `--for-follow-up` ID.
 When a one-shot check shows an ongoing rollout or an unconfirmed gateway
 handoff, `next_action.kind` is `inspect_rollout` and the command opens that
 deployment with `release get`. After a rollout wait expires,
@@ -972,6 +973,8 @@ The next eligible check accounts for the closed telemetry window and any
 saved server retry time. `debug status` and deferred resume commands show it
 as `next_action.retry_at` in JSON mode. Both `debug bundle --resume-capture`
 and `debug continue` wait if that check fits within the supplied budget.
+If a temporary failure delays the first resumed read past the budget, the
+saved capture keeps its observation time and records the new retry time.
 
 The directory keeps the original `incident.json` and each subsequent capture.
 The first saved capture with a usable verification baseline is
@@ -1175,6 +1178,8 @@ its rollout and is the sole serving release. An abort, failure, or replacement
 ends the wait with an inconclusive result. If the wait expires, the report
 saves the deployment ID and next eligible check time. Resume from the incident
 directory to continue tracking the same deployment.
+If the first resumed read returns a server retry time beyond the wait budget,
+the saved result carries that time into the next resume.
 
 ```sh
 gregale debug verify --incident-dir incident --wait 10m

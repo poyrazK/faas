@@ -39,6 +39,7 @@ const routeServingReleasesChanged = "serving_releases_changed"
 const routeServingReleasesChangedSummary = "The serving releases changed during capture. Retry with a fresh route discovery window."
 const routeHealthTemporarilyUnavailable = "scoped_health_temporarily_unavailable"
 const routeCaptureTemporarilyUnavailable = "route_capture_temporarily_unavailable"
+const routeDiscoveryTemporarilyUnavailable = "route_discovery_temporarily_unavailable"
 
 func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedIncidentBundle, args appArgs, automatic bool) bool {
 	out.Status, out.Evidence.Status = "partial", "unavailable"
@@ -63,6 +64,7 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 
 	errorCheck := TopRouteSignalCheck{Signal: "errors", Status: report.Status, Reason: cmp.Or(report.Reason, report.Status), Summary: report.Summary}
 	if report.Status == "failing_routes" || report.Reason == "serving_period_unconfirmed" || report.Reason == routeServingReleasesChanged ||
+		report.Reason == routeDiscoveryTemporarilyUnavailable ||
 		report.Reason == "route_access_denied" || report.Reason == "scoped_health_unavailable" || report.Reason == routeHealthTemporarilyUnavailable {
 		requestRead := m.captureTopErrorFinding(ctx, out, args.Environment, report)
 		selection := out.RouteSelection
@@ -106,7 +108,7 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 			selection.Status, selection.Reason = "no_confirmed_regression", "no_confirmed_regression"
 		} else {
 			selection.Status = "insufficient_evidence"
-			if selection.Reason != routeServingReleasesChanged {
+			if selection.Reason != routeServingReleasesChanged && selection.Reason != routeDiscoveryTemporarilyUnavailable {
 				selection.Reason = "route_signals_unconfirmed"
 			}
 			out.Status, out.Evidence.Status = "partial", "unavailable"
@@ -118,7 +120,7 @@ func (m *management) captureTopRouteIncident(ctx context.Context, out *scopedInc
 
 func (m *management) captureTopErrorFinding(ctx context.Context, out *scopedIncidentBundle, environment string, report DebugRouteFindings) bool {
 	selection := &TopRouteSelection{Status: report.Status, Reason: cmp.Or(report.Reason, report.Status),
-		Summary: report.Summary, WindowEnd: report.WindowEnd}
+		Summary: report.Summary, WindowEnd: report.WindowEnd, RetryAt: report.retryAt}
 	out.RouteSelection = selection
 	out.Triage = api.AppHealthTriage{Code: "unconfirmed", Summary: report.Summary}
 	if report.Status == "no_failing_routes" {

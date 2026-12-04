@@ -24,6 +24,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	const replacementID = "00000000-0000-4000-8000-000000000571"
 	const otherID = "00000000-0000-4000-8000-000000000572"
 	var reads atomic.Int32
+	var scopeRateLimited atomic.Bool
 	var requestEvidenceReads atomic.Int32
 	var rolloutStarted, rolloutCompleted atomic.Bool
 	var replaced, multipleReplacements atomic.Bool
@@ -41,6 +42,11 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		enc := json.NewEncoder(w)
 		switch r.URL.Path {
 		case "/v1/apps/checkout":
+			if scopeRateLimited.Load() {
+				problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+				api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+				return
+			}
 			_ = enc.Encode(api.AppResponse{ID: "app-1", Slug: "checkout", ProjectID: "project-1"})
 		case "/v1/apps/checkout/rollbacks/" + rollbackID:
 			_ = enc.Encode(api.RollbackOperation{
@@ -191,6 +197,21 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		reads.Load() != checksBefore {
 		t.Fatalf("preview should show the required change input offline: exit=%d decode=%v stdout=%s", code, err, &out)
 	}
+	out.Reset()
+	code = Run([]string{"--json", "debug", "incidents", "note", "--incident-dir", path, "--kind", "next_step", "--text", "Verify recovery"})
+	var followUp debugIncidentNoteReceipt
+	if err := json.Unmarshal(out.Bytes(), &followUp); err != nil || code != 0 || followUp.NoteID == "" {
+		t.Fatalf("create follow-up: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+	}
+	out.Reset()
+	linkedContinue := append(slices.Clone(continueArgs), "--for-follow-up", followUp.NoteID)
+	code = Run(linkedContinue)
+	var needChange debugIncidentContinuation
+	if err := json.Unmarshal(out.Bytes(), &needChange); err != nil || code != 0 || needChange.ActionTaken != "none" ||
+		needChange.Next.Kind != "provide_change" || reads.Load() != checksBefore ||
+		!strings.HasSuffix(needChange.Next.Command, ` --after "$CHANGE_TIME" --for-follow-up `+followUp.NoteID) {
+		t.Fatalf("change handoff dropped the follow-up: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+	}
 	for _, invalid := range []struct {
 		flags []string
 		want  string
@@ -234,7 +255,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if err != nil || len(reports) != 1 {
 		t.Fatalf("preview changed the saved verification reports: %v %v", reports, err)
 	}
-	verificationArgs := append(continueArgs, "--after", after)
+	verificationArgs := append(linkedContinue, "--after", after)
 	out.Reset()
 	code = Run(append(verificationArgs, "--dry-run"))
 	var approved debugIncidentContinuationPreview
@@ -287,7 +308,8 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	var supplied debugIncidentContinuation
 	if err := json.Unmarshal(out.Bytes(), &supplied); err != nil || code != 0 || supplied.ActionTaken != "verify" ||
 		supplied.Next.Reason != "post_change_window_pending" || supplied.Next.Kind != "resume_verification" ||
-		supplied.Next.RetryAt == nil || len(supplied.Next.Inputs) != 0 {
+		supplied.Next.RetryAt == nil || len(supplied.Next.Inputs) != 0 ||
+		supplied.FollowUpProgress == nil || supplied.FollowUpProgress.FollowUpNoteID != followUp.NoteID || supplied.FollowUpProgress.ResultNoteID == "" {
 		t.Fatalf("continue with a change time exit=%d error=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	first, err := dir.latestReport(digest)
@@ -515,6 +537,27 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if _, err = dir.appendReport(latest); err != nil {
 		t.Fatal(err)
 	}
+	scopeRateLimited.Store(true)
+	out.Reset()
+	start := time.Now()
+	code = Run(append(slices.Clone(latestArgs), "--wait", "1s"))
+	scopeRateLimited.Store(false)
+	var limited debugVerificationReport
+	if err := json.Unmarshal(out.Bytes(), &limited); err != nil || code != 2 || !limited.WaitTimedOut ||
+		limited.RetryAt == nil || limited.RetryAt.Sub(start) < 90*time.Second || !limited.CheckedAt.Equal(latest.CheckedAt) {
+		t.Fatalf("resumed verification lost the first backoff: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+	}
+	checksBefore = reads.Load()
+	out.Reset()
+	code = Run(continueArgs)
+	var rateDeferred debugIncidentContinuation
+	if err := json.Unmarshal(out.Bytes(), &rateDeferred); err != nil || code != 0 || rateDeferred.ActionTaken != "none" ||
+		reads.Load() != checksBefore || rateDeferred.Next.RetryAt == nil || !rateDeferred.Next.RetryAt.Equal(*limited.RetryAt) {
+		t.Fatalf("continue ignored the saved verify backoff: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+	}
+	if _, err := dir.appendReport(latest); err != nil {
+		t.Fatal(err)
+	}
 	completedAt = latest.CheckedAt
 	rolloutCompleted.Store(true)
 	out.Reset()
@@ -535,12 +578,6 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	}
 	replaced.Store(true)
 	multipleReplacements.Store(true)
-	out.Reset()
-	code = Run([]string{"--json", "debug", "incidents", "note", "--incident-dir", path, "--kind", "next_step", "--text", "Verify the replacement"})
-	var followUp debugIncidentNoteReceipt
-	if err := json.Unmarshal(out.Bytes(), &followUp); err != nil || code != 0 || followUp.NoteID == "" {
-		t.Fatalf("create follow-up: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
-	}
 	out.Reset()
 	saveLatestArgs := append(slices.Clone(latestArgs), "--save-on-failure", "--for-follow-up", followUp.NoteID)
 	followUpOptions := " --save-on-failure --for-follow-up " + followUp.NoteID

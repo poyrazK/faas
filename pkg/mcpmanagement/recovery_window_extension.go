@@ -75,6 +75,9 @@ func (m *management) extendRouteRecoveryWindow(ctx context.Context, out *Recover
 			if native != nil && native.Problem.LimitKind == "debug_route_retention_seconds" {
 				attempt.StopReason = RecoveryWindowStopRetentionLimit
 			}
+			if api.TransientReadError(err) {
+				out.keepLaterRetry(api.RetryAfterAt(err, time.Now()))
+			}
 			out.WindowExtension = attempt
 			return evidence, nil
 		}

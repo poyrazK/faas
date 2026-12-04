@@ -22,6 +22,7 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 		{"confirmed errors take priority", "failing", "", "errors", "selected", "highest_observed_5xx", 1, 1, 0},
 		{"discovery waits for routing", "split_pending", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
 		{"temporary health outage is retryable", "health_unavailable", "", "", "insufficient_evidence", "scoped_health_temporarily_unavailable", 1, 0, 0},
+		{"error discovery waits after a temporary error", "capacity_at_discovery", "", "", "insufficient_evidence", "route_discovery_temporarily_unavailable", 1, 1, 0},
 		{"health access denied is terminal", "health_denied", "", "", "insufficient_evidence", "scoped_health_unavailable", 1, 0, 0},
 		{"serving releases change before error discovery", "new_releases_at_discovery", "", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 0},
 		{"routing changes before exact capture", "split_at_capture", "", "", "insufficient_evidence", "serving_period_unconfirmed", 1, 1, 0},
@@ -31,6 +32,7 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 		{"environment changes before exact capture", "new_environment_at_capture", "", "", "insufficient_evidence", "route_scope_unconfirmed", 1, 1, 0},
 		{"confirmed latency after clear 5xx", "clear", "regressed", "latency", "selected", "largest_p95_increase", 1, 1, 1},
 		{"confirmed latency after sparse 5xx", "sparse", "regressed", "latency", "selected", "largest_p95_increase", 1, 1, 1},
+		{"latency discovery waits after a temporary error", "clear", "capacity_at_discovery", "", "insufficient_evidence", "route_discovery_temporarily_unavailable", 1, 1, 1},
 		{"both clear", "clear", "no_latency_regression", "", "no_confirmed_regression", "no_confirmed_regression", 1, 1, 1},
 		{"both conditions lack evidence", "sparse", "latency_samples_insufficient", "", "insufficient_evidence", "route_signals_unconfirmed", 1, 1, 1},
 		{"serving release changes before latency discovery", "clear", "changed_release", "", "insufficient_evidence", "serving_releases_changed", 1, 1, 1},
@@ -77,6 +79,9 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 						errorsReads.Add(1)
 						errorWindow.Store(end.Unix())
 						switch tc.errors {
+						case "capacity_at_discovery":
+							api.WriteProblem(w, api.ErrCapacity("error discovery temporarily unavailable").WithHeader("Retry-After", "90"))
+							return
 						case "denied":
 							w.WriteHeader(http.StatusForbidden)
 							return
@@ -95,6 +100,9 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 							t.Errorf("latency changed the closed window: %s", r.URL)
 						}
 						switch tc.latency {
+						case "capacity_at_discovery":
+							api.WriteProblem(w, api.ErrCapacity("latency discovery temporarily unavailable").WithHeader("Retry-After", "90"))
+							return
 						case "regressed", "changed_release":
 							serving := release
 							if tc.latency == "changed_release" {
@@ -184,8 +192,9 @@ func TestScopedAutoRouteIncident(t *testing.T) {
 				t.Fatalf("incomplete evidence lost a signal outcome: %s", raw)
 			}
 			switch tc.reason {
-			case "scoped_health_temporarily_unavailable", "route_capture_temporarily_unavailable":
-				if selection.Checks[0].Reason != tc.reason || selection.WindowEnd == nil || selection.Finding != nil ||
+			case "scoped_health_temporarily_unavailable", "route_capture_temporarily_unavailable", "route_discovery_temporarily_unavailable":
+				check := selection.Checks[len(selection.Checks)-1]
+				if check.Reason != tc.reason || selection.WindowEnd == nil || selection.Finding != nil ||
 					selection.RetryAt == nil || selection.RetryAt.Sub(bundle.GeneratedAt) <= time.Minute {
 					t.Fatalf("capture did not preserve the window and server backoff: %s", raw)
 				}

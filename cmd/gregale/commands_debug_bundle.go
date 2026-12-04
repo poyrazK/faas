@@ -215,7 +215,7 @@ func resumeDebugIncidentCapture(path string, wait time.Duration) int {
 }
 
 func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duration, apiBase string, saved func() int, beforeCheck debugIncidentContinuationCheck) int {
-	_, active, err := dir.captureHistory()
+	captures, active, err := dir.captureHistory()
 	if err != nil {
 		return printErr("Could not read capture history", err)
 	}
@@ -233,12 +233,25 @@ func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duratio
 		}
 		return renderDebugIncidentContinuation(dir.path, status, "none", true, nil)
 	}
+	var previous []byte
+	if wait > 0 {
+		name := captures[len(captures)-1].name
+		previous, _, err = dir.readArtifact(name)
+		if err != nil {
+			return printErr("Could not read the pending capture", err)
+		}
+		if debugVerificationIncidentDigest(previous) != active.incidentDigest {
+			return printErr("Could not resume capture", errors.New("the pending capture changed while reading it"))
+		}
+	}
 	scope := active.captureScope
 	environment := scope.Scope
 	if environment == api.DefaultEnvScope {
 		environment = ""
 	}
-	destination := debugBundleOutput{path: dir.bundlePath(), dir: dir, resumeScope: &scope, resumeRetryAt: retryAt, apiBase: apiBase}
+	destination := debugBundleOutput{
+		path: dir.bundlePath(), dir: dir, resumeScope: &scope, resumeRetryAt: retryAt, resumeBundle: previous, apiBase: apiBase,
+	}
 	destination.beforeCapture = beforeCheck.guard(active.incidentDigest, "")
 	return exportScopedIncident(scope.App, environment, "", destination, mcpmanagement.RouteFindingWindow{}, true, "auto", "", wait, saved)
 }
@@ -279,7 +292,7 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 			return mcpmanagement.CaptureScopedIncidentForFinding(readCtx, client, slug, environment, route, finding)
 		}
 	}
-	bundle, timedOut, err := runDebugBundleCapture(wait, destination.resumeRetryAt, capture)
+	bundle, timedOut, err := runDebugBundleCapture(wait, destination.resumeRetryAt, destination.resumeBundle, capture)
 	if code, stop := debugIncidentPlanStopCode(err); stop {
 		return code
 	}

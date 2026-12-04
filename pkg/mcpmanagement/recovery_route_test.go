@@ -37,6 +37,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 		{name: "extension scope mismatch", requests: 20, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopEvidenceMismatch},
 		{name: "extended telemetry outside retention", requests: 20, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopRetentionLimit},
 		{name: "extension has an unknown reason", requests: 20, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopEvidenceUnavailable},
+		{name: "extension rate limited", requests: 20, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, lastRead: 10, wantStop: RecoveryWindowStopEvidenceUnavailable},
 		{name: "sparse split traffic", requests: 20, verdict: "inconclusive", reason: "insufficient_traffic", wantRead: true, wantStop: RecoveryWindowStopSplitTraffic},
 		{name: "known gap", verdict: "inconclusive", reason: "route_telemetry_incomplete", wantRead: true},
 		{name: "full traffic period still pending", verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
@@ -128,6 +129,11 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 						problem := api.ErrValidation("the route window is outside debugger retention")
 						problem.LimitKind = "debug_route_retention_seconds"
 						api.WriteProblem(w, problem)
+						return
+					}
+					if tc.name == "extension rate limited" && minutes > 5 {
+						problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+						api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
 						return
 					}
 					if tc.name == "temporary route outage" {
@@ -243,7 +249,7 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 				t.Fatalf("unexpected verdict: %+v", out)
 			}
 			switch tc.name {
-			case "temporary route outage", "scoped health rate limit":
+			case "temporary route outage", "scoped health rate limit", "extension rate limited":
 				if out.RetryAt == nil || out.RetryAt.Sub(out.CheckedAt) < time.Minute {
 					t.Fatalf("verification lost Retry-After: reason=%s retry_at=%v", out.Reason, out.RetryAt)
 				}

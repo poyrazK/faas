@@ -29,7 +29,7 @@ func TestWaitDebugVerification(t *testing.T) {
 			stale := false
 			guard := debugIncidentContinuationCheck(func(_, _ string) (int, bool) { return 1, stale }).guard("capture", "report")
 			var liveChecks int
-			_, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+			_, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
 				if err := guard(); err != nil {
 					return mcpmanagement.RecoveryVerification{}, err
 				}
@@ -60,7 +60,7 @@ func TestWaitDebugVerification(t *testing.T) {
 				return mcpmanagement.RecoveryVerification{Verdict: "still_failing"}, nil
 			}
 			var progress bytes.Buffer
-			out, err := waitDebugVerification(ctx, check, time.Hour, &progress)
+			out, _, err := waitDebugVerification(ctx, check, time.Hour, &progress)
 			if err != nil || out == nil || out.Verdict != "still_failing" || calls != 2 ||
 				!strings.Contains(progress.String(), "The first window is pending.") || !strings.Contains(progress.String(), next.Format(time.RFC3339)) {
 				t.Fatalf("wait result %+v, calls %d, progress %q, error %v", out, calls, progress.String(), err)
@@ -73,7 +73,7 @@ func TestWaitDebugVerification(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
 			calls := 0
-			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+			out, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
 				calls++
 				if calls == 1 {
 					return mcpmanagement.RecoveryVerification{
@@ -113,7 +113,7 @@ func TestWaitDebugVerification(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), tc.budget)
 				defer cancel()
 				calls := 0
-				out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				out, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
 					calls++
 					switch calls {
 					case 1:
@@ -144,7 +144,7 @@ func TestWaitDebugVerification(t *testing.T) {
 			widerAt := time.Now().Add(2 * time.Minute)
 			calls := 0
 			var progress bytes.Buffer
-			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+			out, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
 				calls++
 				if calls > 1 {
 					return mcpmanagement.RecoveryVerification{Verdict: "recovered"}, nil
@@ -176,7 +176,7 @@ func TestWaitDebugVerification(t *testing.T) {
 			}
 			start := time.Now()
 			var progress bytes.Buffer
-			out, err := waitDebugVerification(ctx, check, 10*time.Second, &progress)
+			out, _, err := waitDebugVerification(ctx, check, 10*time.Second, &progress)
 			if !errors.Is(err, context.DeadlineExceeded) || out == nil || out.Reason != "insufficient_traffic" ||
 				!out.CheckedAt.Equal(start.Add(10*time.Second)) || calls != 3 || time.Since(start) != 25*time.Second ||
 				strings.Count(progress.String(), "Waiting for requests.") != 1 {
@@ -188,7 +188,7 @@ func TestWaitDebugVerification(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			out, err := waitDebugVerification(ctx, func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+			out, _, err := waitDebugVerification(ctx, func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
 				<-ctx.Done()
 				return mcpmanagement.RecoveryVerification{}, ctx.Err()
 			}, time.Minute, io.Discard)
@@ -206,7 +206,7 @@ func TestWaitDebugVerification(t *testing.T) {
 				"rollback_failed", "rollback_target_not_serving", "rollback_completion_unverified",
 				"startup_baseline_unavailable", "insufficient_startup_baseline_traffic", "startup_evidence_unavailable"} {
 				calls := 0
-				out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				out, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
 					calls++
 					return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: reason}, nil
 				}, time.Second, io.Discard)
@@ -225,7 +225,7 @@ func TestWaitDebugVerification(t *testing.T) {
 			nextWindow := nextStatus.Add(5*time.Minute + 30*time.Second)
 			var progress bytes.Buffer
 			calls := 0
-			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+			out, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
 				calls++
 				switch calls {
 				case 1:
@@ -255,7 +255,7 @@ func TestWaitDebugVerification(t *testing.T) {
 			next := time.Now().Add(8 * time.Second)
 			calls := 0
 			var progress bytes.Buffer
-			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+			out, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
 				calls++
 				out := mcpmanagement.RecoveryVerification{StartupGroup: "cold-start",
 					Latency: &mcpmanagement.RecoveryLatencyVerification{RouteVerdict: "recovered"}}

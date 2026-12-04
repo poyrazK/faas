@@ -112,6 +112,14 @@ func (m *management) captureLatencyRouteIncident(ctx context.Context, out *scope
 	}
 	cancel()
 	if err != nil {
+		if !exact && api.TransientReadError(err) {
+			out.RouteSelection.WindowEnd = &until
+			if retryAt := api.RetryAfterAt(err, time.Now()); !retryAt.IsZero() {
+				out.RouteSelection.RetryAt = &retryAt
+			}
+			fail(routeDiscoveryTemporarilyUnavailable, "Route latency discovery is temporarily unavailable.")
+			return false
+		}
 		var native *api.APIError
 		if errors.As(err, &native) {
 			switch native.Problem.Status {

@@ -271,7 +271,7 @@ func preserveDebugVerificationOptions(next *debugIncidentNextAction, saveOnFailu
 		return
 	}
 	switch next.Kind {
-	case "resume_verification", "follow_replacement", "choose_replacement":
+	case "resume_verification", "follow_replacement", "choose_replacement", "provide_change":
 		if saveOnFailure {
 			next.Command += " --save-on-failure"
 		}
@@ -441,6 +441,9 @@ func renderDebugIncidentContinuation(path string, status debugIncidentStatus, ac
 	switch action {
 	case "resume_capture":
 		notice = "Saved a new capture.\n"
+		if status.WaitTimedOut {
+			notice = "Capture wait expired. Saved the latest completed capture.\n"
+		}
 	case "verify", "resume_verification", "follow_replacement":
 		notice = "Saved a verification report.\n"
 	}

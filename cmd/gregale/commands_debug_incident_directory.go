@@ -37,6 +37,7 @@ type debugBundleOutput struct {
 	dir           *debugIncidentDirectory
 	resumeScope   *debugCaptureScope
 	resumeRetryAt *time.Time
+	resumeBundle  []byte
 	beforeCapture func() error
 	apiBase       string
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 )
 
-func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, capture func(context.Context) (json.RawMessage, error)) (json.RawMessage, bool, error) {
+func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, previous json.RawMessage, capture func(context.Context) (json.RawMessage, error)) (json.RawMessage, bool, error) {
 	if wait == 0 {
 		bundle, err := capture(context.Background())
 		return bundle, false, err
@@ -31,7 +31,7 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, capture func(
 	var latest json.RawMessage
 	err := waitForDebugRetry(ctx, retryAt, progress)
 	if err == nil {
-		latest, err = waitDebugAutoCapture(ctx, capture, progress)
+		latest, err = waitDebugAutoCapture(ctx, capture, progress, previous)
 	}
 	if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		if len(latest) == 0 {
@@ -42,7 +42,7 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, capture func(
 	return latest, false, err
 }
 
-func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (json.RawMessage, error), progress io.Writer) (json.RawMessage, error) {
+func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (json.RawMessage, error), progress io.Writer, previous json.RawMessage) (json.RawMessage, error) {
 	var latest json.RawMessage
 	var serverRetryAt time.Time
 	for ctx.Err() == nil {
@@ -90,6 +90,9 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 		if !waitDebugWatch(ctx, time.Until(next)) {
 			break
 		}
+	}
+	if len(latest) == 0 && serverRetryAt.After(time.Now()) {
+		latest = previous
 	}
 	if len(latest) != 0 && !serverRetryAt.IsZero() {
 		bundle, err := debugAutoCaptureWithRetryAt(latest, serverRetryAt)
@@ -174,7 +177,7 @@ func debugAutoCaptureWaitReason(selection *mcpmanagement.TopRouteSelection) stri
 			return ""
 		case "post_rollout_window_pending", "no_observed_routes", "route_samples_insufficient", "latency_samples_insufficient",
 			"route_telemetry_incomplete", "route_attribution_incomplete", "split_traffic", "serving_period_unconfirmed", "serving_releases_changed",
-			"scoped_health_temporarily_unavailable", "route_capture_temporarily_unavailable":
+			"scoped_health_temporarily_unavailable", "route_capture_temporarily_unavailable", "route_discovery_temporarily_unavailable":
 			if pending == "" {
 				pending = check.Reason
 			}

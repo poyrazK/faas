@@ -29,6 +29,7 @@ type DebugRouteFindings struct {
 	AttributionIncomplete bool                `json:"attribution_incomplete"`
 	Findings              []DebugRouteFinding `json:"findings"`
 	Truncated             bool                `json:"truncated"`
+	retryAt               *time.Time
 }
 
 // DiscoverDebugRoutes reads the same route findings as the MCP health tool.
@@ -58,6 +59,14 @@ func (m *management) discoverDebugRoutesAt(ctx context.Context, args appArgs, he
 	defer cancel()
 	n, err := m.client.GetAppDebugRouteDiscovery(readCtx, args.App, args.Environment, until)
 	if err != nil {
+		if api.TransientReadError(err) {
+			out.Reason, out.Summary = routeDiscoveryTemporarilyUnavailable, "Route error discovery is temporarily unavailable."
+			out.WindowEnd = &until
+			if retryAt := api.RetryAfterAt(err, time.Now()); !retryAt.IsZero() {
+				out.retryAt = &retryAt
+			}
+			return out
+		}
 		out.Reason, out.Summary = routeCoverageFailure("")
 		var native *api.APIError
 		if errors.As(err, &native) {
