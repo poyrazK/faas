@@ -16,7 +16,7 @@ import (
 // copy from (deploy/waf-emergency/README.md), relative to this package.
 const emergencyLibraryPath = "../../deploy/waf-emergency/library.json"
 
-func loadEmergencyLibrary(t *testing.T) api.EdgeWAFEmergencyRuleSet {
+func loadEmergencyLibrary(t testing.TB) api.EdgeWAFEmergencyRuleSet {
 	t.Helper()
 	raw, err := os.ReadFile(emergencyLibraryPath)
 	if err != nil {
