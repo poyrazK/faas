@@ -203,9 +203,8 @@ func deploymentCheckWorkloads(root, secretsFile string, limits func() api.Limits
 				keys = append(keys, key)
 			}
 		}
-		item := api.ProjectDeploymentCheckWorkload{Workload: reposcan.PlanWorkload(workload), CommandShell: workload.CommandShell, ReleaseCommand: workload.ReleaseCommand, ReleaseCommandShell: workload.ReleaseCommandShell, ProvidedKeys: keys}
-		item.ReadinessCheck = workload.ReadinessCheck.Clone()
-		item.InternalPorts = slices.Clone(workload.InternalPorts)
+		item := reposcan.DeploymentCheckWorkload(workload)
+		item.ProvidedKeys = keys
 		if request.Atomic && workload.Image != "" {
 			present, err := gregalemanifest.HasSourceManifest(fsys, workload.RootDir)
 			if err != nil {

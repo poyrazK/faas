@@ -115,22 +115,27 @@ func TestPinnedImageReadinessRoundTrip(t *testing.T) {
 		name     string
 		presence *bool
 		changed  bool
+		policy   reposcan.ServiceBindingPolicy
 		status   string
 		code     string
 	}{
-		{"digest only", new(false), false, "ready", "atomic_source_compatible"},
-		{"changed probe", new(false), true, "blocked", "atomic_source_incompatible"},
-		{"manifest present", new(true), false, "blocked", "atomic_image_manifest_unsupported"},
-		{"old metadata", nil, false, "unknown", "atomic_image_manifest_unknown"},
+		{"digest only with inherited account policy", new(false), false, "", "ready", "atomic_source_compatible"},
+		{"explicit unchanged account policy", new(false), false, reposcan.ServiceBindingPolicyAccount, "ready", "atomic_source_compatible"},
+		{"explicit project policy change", new(false), false, reposcan.ServiceBindingPolicyProject, "blocked", "atomic_source_incompatible"},
+		{"changed probe", new(false), true, "", "blocked", "atomic_source_incompatible"},
+		{"manifest present", new(true), false, "", "blocked", "atomic_image_manifest_unsupported"},
+		{"old metadata", nil, false, "", "unknown", "atomic_image_manifest_unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probe := workload.ReadinessCheck.Clone()
 			if tc.changed {
 				probe.Path = "/changed"
 			}
-			req := api.ProjectDeploymentCheckRequest{Environment: "production", Atomic: true, Workloads: []api.ProjectDeploymentCheckWorkload{{
-				Workload: reposcan.PlanWorkload(workload), ReadinessCheck: probe, InternalPorts: workload.InternalPorts, SourceManifestPresent: tc.presence,
-			}}}
+			w := workload
+			w.ReadinessCheck, w.ServiceBindingPolicy = probe, tc.policy
+			item := reposcan.DeploymentCheckWorkload(w)
+			item.SourceManifestPresent = tc.presence
+			req := api.ProjectDeploymentCheckRequest{Environment: "production", Atomic: true, Workloads: []api.ProjectDeploymentCheckWorkload{item}}
 			wire, err := json.Marshal(req)
 			must(t, err)
 			request := httptest.NewRequest(http.MethodPost, "/readiness", bytes.NewReader(wire))
