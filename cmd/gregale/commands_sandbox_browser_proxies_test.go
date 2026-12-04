@@ -215,6 +215,7 @@ func TestSandboxSessionCreateLocale(t *testing.T) {
 	if c := f.created; c.Locale != "de-DE" || c.Timezone != "Europe/Berlin" || c.Geolocation == nil || *c.Geolocation != want {
 		t.Fatalf("request %+v", c)
 	}
+	f.created = api.CreateSandboxRequest{}
 	if code := main.Run([]string{"sandbox-sessions", "create", "--browser", "--geolocation", "1,2"}); code != 0 ||
 		f.created.Geolocation == nil || *f.created.Geolocation != (api.SandboxGeolocation{Latitude: 1, Longitude: 2}) {
 		t.Fatalf("no accuracy = %d %+v", code, f.created.Geolocation)

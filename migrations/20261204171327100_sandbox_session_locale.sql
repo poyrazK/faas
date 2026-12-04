@@ -28,7 +28,8 @@ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='sandbox_sessions'::regclass AND conname='sandbox_sessions_geolocation_check') THEN
   ALTER TABLE sandbox_sessions ADD CONSTRAINT sandbox_sessions_geolocation_check
    CHECK ((geo_latitude IS NULL AND geo_longitude IS NULL AND geo_accuracy_m IS NULL)
-     OR (geo_latitude BETWEEN -90 AND 90 AND geo_longitude BETWEEN -180 AND 180 AND geo_accuracy_m BETWEEN 1 AND 100000)) NOT VALID;
+     OR (geo_latitude IS NOT NULL AND geo_longitude IS NOT NULL AND geo_accuracy_m IS NOT NULL
+       AND geo_latitude BETWEEN -90 AND 90 AND geo_longitude BETWEEN -180 AND 180 AND geo_accuracy_m BETWEEN 1 AND 100000)) NOT VALID;
  END IF;
 END $$;
 -- +goose StatementEnd
