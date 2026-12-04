@@ -944,8 +944,12 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	target := clean
 	if _, info, err := lstatStaging(staging, target); err == nil {
 		if info.IsDir() {
-			if customerHandlerFile(handlerPath) {
-				return api.ErrFunctionHandlerNotFound(handlerPath)
+			// Only Python's target is the customer's own file (handler.py is
+			// both source and manifest path). Node's target is the runner's
+			// node22.js, which the customer never wrote, so naming it in a
+			// customer-facing problem would point at the wrong file.
+			if filepath.Ext(target) == ".py" {
+				return api.ErrFunctionHandlerNotFound(target)
 			}
 			return fmt.Errorf("rootfs: function handler path %q is a directory", handlerPath)
 		}
@@ -1059,19 +1063,20 @@ func NormalizeFunctionHandlerFrom(staging, sourcePath, handlerPath string) error
 	_, info, err := lstatStaging(staging, sourceClean)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			if customerHandlerFile(sourcePath) {
+			if customerHandlerFile(sourceClean) {
 				// The customer's source decides this, so it carries a
 				// stable code imaged keeps, not a raw rootfs error under
-				// deploy_failed.
-				return api.ErrFunctionHandlerNotFound(sourcePath)
+				// deploy_failed. The detail names the cleaned guest path
+				// the build actually looked at.
+				return api.ErrFunctionHandlerNotFound(sourceClean)
 			}
 			return fmt.Errorf("rootfs: function handler source %q not found", sourcePath)
 		}
 		return fmt.Errorf("rootfs: stat function handler source %q: %w", sourcePath, err)
 	}
 	if info.IsDir() {
-		if customerHandlerFile(sourcePath) {
-			return api.ErrFunctionHandlerNotFound(sourcePath)
+		if customerHandlerFile(sourceClean) {
+			return api.ErrFunctionHandlerNotFound(sourceClean)
 		}
 		return fmt.Errorf("rootfs: function handler source %q is a directory", sourcePath)
 	}
