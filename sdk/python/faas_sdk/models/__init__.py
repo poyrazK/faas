@@ -928,6 +928,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_emergency_app_response import EdgeWAFEmergencyAppResponse
+from .edge_waf_emergency_app_response_matches import EdgeWAFEmergencyAppResponseMatches
+from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseWindow
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
@@ -1151,6 +1153,7 @@ from .get_apps_metrics_range import GetAppsMetricsRange
 from .get_build_sbom_response_200 import GetBuildSbomResponse200
 from .get_builds_status import GetBuildsStatus
 from .get_edge_rule_stats_window import GetEdgeRuleStatsWindow
+from .get_edge_waf_emergency_window import GetEdgeWAFEmergencyWindow
 from .get_financial_costs_by import GetFinancialCostsBy
 from .get_mcp_readiness_pager_duty_acknowledgements_destination import (
     GetMCPReadinessPagerDutyAcknowledgementsDestination,
@@ -4396,6 +4399,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFEmergencyAppResponse",
+    "EdgeWAFEmergencyAppResponseMatches",
+    "EdgeWAFEmergencyAppResponseWindow",
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
@@ -4607,6 +4612,7 @@ __all__ = (
     "GetBuildSbomResponse200",
     "GetBuildsStatus",
     "GetEdgeRuleStatsWindow",
+    "GetEdgeWAFEmergencyWindow",
     "GetFinancialCostsBy",
     "GetMCPReadinessPagerDutyAcknowledgementsDestination",
     "GetOpenAPISpecJSONResponse200",

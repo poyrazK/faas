@@ -10,6 +10,7 @@ from ..models.edge_waf_emergency_app_rule_mode import (
     EdgeWAFEmergencyAppRuleMode,
     check_edge_waf_emergency_app_rule_mode,
 )
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="EdgeWAFEmergencyAppRule")
 
@@ -27,6 +28,10 @@ class EdgeWAFEmergencyAppRule:
     """observe records matches; block answers 403."""
     excluded: bool
     """The app excludes the rule, so it does not run for this app."""
+    observed: int | Unset = UNSET
+    """Matches recorded by the rule in observe over the window; 0 unless matches is observed."""
+    blocked: int | Unset = UNSET
+    """Requests the rule answered 403 over the window; 0 unless matches is observed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +45,10 @@ class EdgeWAFEmergencyAppRule:
 
         excluded = self.excluded
 
+        observed = self.observed
+
+        blocked = self.blocked
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -51,6 +60,10 @@ class EdgeWAFEmergencyAppRule:
                 "excluded": excluded,
             }
         )
+        if observed is not UNSET:
+            field_dict["observed"] = observed
+        if blocked is not UNSET:
+            field_dict["blocked"] = blocked
 
         return field_dict
 
@@ -67,12 +80,18 @@ class EdgeWAFEmergencyAppRule:
 
         excluded = d.pop("excluded")
 
+        observed = d.pop("observed", UNSET)
+
+        blocked = d.pop("blocked", UNSET)
+
         edge_waf_emergency_app_rule = cls(
             id=id,
             title=title,
             reference=reference,
             mode=mode,
             excluded=excluded,
+            observed=observed,
+            blocked=blocked,
         )
 
         edge_waf_emergency_app_rule.additional_properties = d
