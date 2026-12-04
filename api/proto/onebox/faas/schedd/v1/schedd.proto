@@ -1414,6 +1414,17 @@ message SandboxRunResume {
 
 // SandboxRunStart is the session's machine, already checked against the
 // account's plan.
+// SandboxLocale is a browser session's locale, timezone and location
+// (ADR-20261204171327 §3): empty strings and has_geo false are unset.
+message SandboxLocale {
+  string locale = 1;
+  string timezone = 2;
+  bool has_geo = 3;
+  double latitude = 4;
+  double longitude = 5;
+  int32 accuracy_m = 6;
+}
+
 message SandboxRunStart {
   string sandbox_id = 1;
   string account_id = 2;
@@ -1492,6 +1503,8 @@ message SandboxRunStart {
   // egress proxy, passed through to vmmd (ADR-20261202083459 §1).
   string egress_proxy_id = 30;
   bytes egress_proxy_sealed = 31;
+  // ADR-20261204171327 §3: the browser's locale, timezone and location.
+  SandboxLocale locale = 32;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.

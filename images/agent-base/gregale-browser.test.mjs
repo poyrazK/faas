@@ -575,3 +575,24 @@ test("an action's snapshot file is put into its answer", () => {
   assert.equal(mcpInlineSnapshot('no snapshot here', dir), 'no snapshot here');
   assert.equal(mcpInlineSnapshot(text, dir, 4), text.replace(/- \[Snapshot\]\([^)]*\)/, '```yaml\n\n```'));
 });
+
+// adr: 20261204171327 §3 — the start command's locale, timezone and
+// location become Chromium's language flags and each page's DevTools
+// overrides; values that do not match their patterns are left out.
+test('locale settings become flags and page overrides', async () => {
+  const { localeArgs, localePageCommands, localeSettings } = await import('./gregale-browser.mjs');
+  const s = localeSettings({ GREGALE_BROWSER_LOCALE: 'de-DE', GREGALE_BROWSER_TIMEZONE: 'Europe/Berlin', GREGALE_BROWSER_GEO: '52.52,13.405,50' });
+  assert.deepEqual(s, { locale: 'de-DE', timezone: 'Europe/Berlin', geo: { latitude: 52.52, longitude: 13.405, accuracy: 50 } });
+  assert.deepEqual(localeArgs(s), ['--lang=de-DE', '--accept-lang=de-DE,de']);
+  assert.deepEqual(localeArgs({ locale: 'fr' }), ['--lang=fr', '--accept-lang=fr']);
+  assert.deepEqual(localePageCommands(s), [
+    ['Emulation.setLocaleOverride', { locale: 'de-DE' }],
+    ['Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' }],
+    ['Emulation.setGeolocationOverride', { latitude: 52.52, longitude: 13.405, accuracy: 50 }],
+  ]);
+  assert.deepEqual(localeSettings({}), {});
+  assert.deepEqual(localePageCommands({}), []);
+  assert.deepEqual(localeArgs({}), []);
+  assert.deepEqual(localeSettings({ GREGALE_BROWSER_LOCALE: 'de-DE;rm -rf', GREGALE_BROWSER_TIMEZONE: '../etc', GREGALE_BROWSER_GEO: '91,0,10' }), {});
+  assert.deepEqual(localeSettings({ GREGALE_BROWSER_GEO: '1,2' }), {});
+});

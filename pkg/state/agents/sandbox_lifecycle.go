@@ -58,6 +58,9 @@ type SandboxClaim struct {
 	DesktopResolution string
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// Locale is the session's locale, timezone and location
+	// (ADR-20261204171327 §1): its start commands carry them.
+	Locale SessionLocale
 	// Task is the session's sandbox task, if it is one
 	// (ADR-20261116182615 §3).
 	Task *SandboxTask
@@ -235,6 +238,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		ImageMissing: row.FromImage && row.ImageKey == "", StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
 		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
+		Locale: localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }

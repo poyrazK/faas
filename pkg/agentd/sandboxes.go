@@ -451,6 +451,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
+		Locale: sandboxLocaleToProto(claim),
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if err != nil {

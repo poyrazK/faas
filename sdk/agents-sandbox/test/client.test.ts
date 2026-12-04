@@ -306,7 +306,11 @@ test('create waits for the VM and materializes the manifest', async () => {
   // adr: 20261203195815 §2, §4 — an organization's profile and an action cap.
   await client.create({
     manifest: new Manifest({ entries: {} }),
-    options: { network: 'web', browser: true, browserProfile: { name: 'crm', org: 'acme' }, maxActions: 40 },
+    options: {
+      network: 'web', browser: true, browserProfile: { name: 'crm', org: 'acme' }, maxActions: 40,
+      // adr: 20261204171327 §1 — the session's locale, timezone and location.
+      locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
+    },
   });
   assert.deepEqual(fake.created, {
     preset: 'codex',
@@ -314,6 +318,9 @@ test('create waits for the VM and materializes the manifest', async () => {
     browser: true,
     browser_profile: { name: 'crm', org: 'acme' },
     max_actions: 40,
+    locale: 'de-DE',
+    timezone: 'Europe/Berlin',
+    geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
   });
   assert.equal(fake.hydrated.length, 1);
   const archive = new TextDecoder('latin1').decode(gunzipSync(fake.hydrated[0]!));

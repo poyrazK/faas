@@ -417,6 +417,7 @@ type SandboxEgressProxy struct {
 	AupAcceptedBy pgtype.UUID
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+	Country       pgtype.Text
 }
 
 type SandboxPort struct {
@@ -482,6 +483,11 @@ type SandboxSession struct {
 	ResumeNotBefore     pgtype.Timestamptz
 	EgressProxyID       pgtype.UUID
 	MaxActions          pgtype.Int4
+	Locale              pgtype.Text
+	Timezone            pgtype.Text
+	GeoLatitude         pgtype.Float8
+	GeoLongitude        pgtype.Float8
+	GeoAccuracyM        pgtype.Int4
 }
 
 type SandboxSessionCapture struct {

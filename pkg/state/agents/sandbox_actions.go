@@ -484,6 +484,11 @@ type BrowserOpen struct {
 	EgressProxy string
 	LifetimeS   int
 	MaxActions  int
+	// Locale, Timezone and Geolocation are the session's
+	// (ADR-20261204171327 §1); apid checks them.
+	Locale      string
+	Timezone    string
+	Geolocation *api.SandboxGeolocation
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A

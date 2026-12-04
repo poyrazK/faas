@@ -195,6 +195,9 @@ class Sandbox:
         browser_profile_org: Optional[str] = None,
         record: bool = False,
         max_actions: Optional[int] = None,
+        locale: Optional[str] = None,
+        timezone: Optional[str] = None,
+        geolocation: Optional[Tuple[float, ...]] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -233,6 +236,9 @@ class Sandbox:
         )
         body["record"] = True if record else None
         body["max_actions"] = max_actions or None
+        body["locale"] = locale or None
+        body["timezone"] = timezone or None
+        body["geolocation"] = _geolocation(geolocation)
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)
@@ -695,6 +701,19 @@ def _create_body(
         "vcpu": vcpu,
         "resolution": f"{resolution[0]}x{resolution[1]}" if resolution else None,
     }
+
+
+def _geolocation(geo: Optional[Tuple[float, ...]]) -> Optional[Dict[str, Any]]:
+    """The create request's geolocation for (latitude, longitude[, accuracy
+    metres]) (ADR-20261204171327 §1); apid checks the ranges."""
+    if geo is None:
+        return None
+    if len(geo) not in (2, 3):
+        raise InvalidArgumentException("geolocation is (latitude, longitude) or (latitude, longitude, accuracy_m)")
+    out: Dict[str, Any] = {"latitude": float(geo[0]), "longitude": float(geo[1])}
+    if len(geo) == 3:
+        out["accuracy"] = int(geo[2])
+    return out
 
 
 def _kill_quietly(sandboxes: List["Sandbox"]) -> None:

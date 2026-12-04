@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -77,6 +78,9 @@ func cmdSandboxSessionCreate(args []string) int {
 	profile := fs.String("profile", "", "start the browser with this saved browser profile")
 	profileOrg := fs.String("profile-org", "", "the organization that owns --profile")
 	profileMode := fs.String("profile-mode", "", "read_write (default) or read_only")
+	locale := fs.String("locale", "", "the browser's or desktop's language, such as de-DE")
+	timezone := fs.String("timezone", "", "the browser's or desktop's IANA timezone, such as Europe/Berlin")
+	geolocation := fs.String("geolocation", "", "the browser's location: LAT,LONG[,ACCURACY_METRES]")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {
@@ -102,8 +106,14 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
+	geo, err := sandboxGeolocationFlag(*geolocation)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
 	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels,
-		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second)}
+		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second),
+		Locale: *locale, Timezone: *timezone, Geolocation: geo}
 	if *profile != "" {
 		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}
 	}
@@ -160,6 +170,32 @@ func sandboxBrowserFlagsProblem(browser, desktop, record bool, maxActions int, p
 		return "--profile-org and --profile-mode go with --profile"
 	}
 	return ""
+}
+
+// sandboxGeolocationFlag parses --geolocation LAT,LONG[,ACCURACY]; apid
+// checks the ranges (ADR-20261204171327 §1).
+func sandboxGeolocationFlag(v string) (*api.SandboxGeolocation, error) {
+	if v == "" {
+		return nil, nil
+	}
+	parts := strings.Split(v, ",")
+	if len(parts) < 2 || len(parts) > 3 {
+		return nil, fmt.Errorf("--geolocation is LAT,LONG or LAT,LONG,ACCURACY_METRES; got %q", v)
+	}
+	lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	long, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	if err1 != nil || err2 != nil {
+		return nil, fmt.Errorf("--geolocation latitude and longitude are numbers such as 52.52,13.405; got %q", v)
+	}
+	geo := &api.SandboxGeolocation{Latitude: lat, Longitude: long}
+	if len(parts) == 3 {
+		acc, err := strconv.Atoi(strings.TrimSpace(parts[2]))
+		if err != nil || acc < 1 {
+			return nil, fmt.Errorf("--geolocation accuracy is whole metres of at least 1; got %q", parts[2])
+		}
+		geo.Accuracy = acc
+	}
+	return geo, nil
 }
 
 // sandboxSessionLabels parses repeated K=V flags.
