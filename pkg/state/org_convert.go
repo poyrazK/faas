@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -151,7 +152,7 @@ func convertOrgToPersonalTx(ctx context.Context, tx pgx.Tx, req OrgConvertReques
 		}
 		move.SubjectName = subject.name
 		if req.DryRun {
-			move.DryRun, move.ID = true, ""
+			move.DryRun, move.ID, move.CreatedAt = true, "", time.Time{}
 		}
 		out.Moves = append(out.Moves, move)
 	}
@@ -170,13 +171,19 @@ func convertOrgToPersonalTx(ctx context.Context, tx pgx.Tx, req OrgConvertReques
 		}
 		return OrgConversion{}, blocked
 	}
-	// Read again now the moves hold the organization's lock: a member who
-	// joined meanwhile is seen here or waits for the conversion.
-	if err := convertOtherMembersTx(ctx, tx, req); err != nil {
-		return OrgConversion{}, err
+	// Lock the organization against new memberships (a membership insert's
+	// foreign key takes KEY SHARE, which FOR UPDATE blocks), revoke the
+	// invitations an accept would consume, then count again: a member who
+	// joined meanwhile is seen here, and one joining now waits and then
+	// finds the invitation revoked.
+	if _, err := q.ConvertLockOrg(ctx, tx, org); err != nil {
+		return OrgConversion{}, fmt.Errorf("state: convert: lock org: %w", mapOrgResourceMoveErr(err))
 	}
 	if err := q.ConvertRevokeInvitations(ctx, tx, org); err != nil {
-		return OrgConversion{}, fmt.Errorf("state: convert: revoke invitations: %w", err)
+		return OrgConversion{}, fmt.Errorf("state: convert: revoke invitations: %w", mapOrgResourceMoveErr(err))
+	}
+	if err := convertOtherMembersTx(ctx, tx, req); err != nil {
+		return OrgConversion{}, err
 	}
 	keys, err := q.ConvertRevokeKeys(ctx, tx, org)
 	if err != nil {

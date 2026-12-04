@@ -10,7 +10,10 @@ import (
 
 // ConvertOrgToPersonal mirrors PgStore.ConvertOrgToPersonal over what the
 // MemStore models: it runs the moves in a row and restores every map it
-// touched when one refuses or the conversion is a dry run.
+// touched when one refuses or the conversion is a dry run. Managed
+// PostgreSQL databases live outside the MemStore, so the refusal of a
+// database bound to no app (OrgConvertBlockerDatabase) is PostgreSQL-only;
+// unbound buckets refuse here too.
 func (m *MemStore) ConvertOrgToPersonal(ctx context.Context, req OrgConvertRequest) (OrgConversion, error) {
 	if err := validateOrgConvert(req); err != nil {
 		return OrgConversion{}, err

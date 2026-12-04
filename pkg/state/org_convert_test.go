@@ -4,8 +4,11 @@ package state_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -159,6 +162,26 @@ func exerciseOrgConvertToPersonal(t *testing.T, newStore func() state.Store) {
 			t.Fatalf("convert with another account's app = %v", err)
 		}
 		if org := orgOf(t, store, "cns-api"); org != f.company.ID {
+			t.Fatalf("a refused conversion moved the app to %s", org)
+		}
+	})
+
+	t.Run("a bucket bound to no app refuses after the moves and rolls them back", func(t *testing.T) {
+		store, f, _ := setup(t, "cbkt")
+		bucketID := uuid.NewString()
+		if _, err := store.ReserveObjectBucket(t.Context(), state.ObjectBucket{
+			ID: bucketID, OrgID: f.company.ID, AccountID: f.alice.ID, Name: "cbkt-loose", Scope: "default", Region: "us-east-1",
+			BackendID: "test", BackendFingerprint: strings.Repeat("a", 64), PhysicalName: "gregale-" + strings.ReplaceAll(bucketID, "-", ""),
+		}, 10); err != nil {
+			t.Fatal(err)
+		}
+		_, err := convert(t, store, f, pro, false)
+		var blocked *state.OrgResourceMoveBlockedError
+		if !errors.As(err, &blocked) || len(blocked.Blockers) != 1 ||
+			blocked.Blockers[0].Kind != state.OrgConvertBlockerBucket || blocked.Blockers[0].Name != "cbkt-loose" {
+			t.Fatalf("convert with an unbound bucket = %v", err)
+		}
+		if org := orgOf(t, store, "cbkt-api"); org != f.company.ID {
 			t.Fatalf("a refused conversion moved the app to %s", org)
 		}
 	})

@@ -116,6 +116,21 @@ func (q *Queries) ConvertLeftoverData(ctx context.Context, db DBTX, orgID pgtype
 	return items, nil
 }
 
+const convertLockOrg = `-- name: ConvertLockOrg :one
+SELECT id FROM orgs WHERE id = $1::uuid FOR UPDATE
+`
+
+// The converting organization, locked so a membership insert (whose foreign
+// key takes KEY SHARE on the row) waits for the conversion or is seen by the
+// member count that follows. Taken after the moves' namespace and NO KEY
+// UPDATE locks, so it only strengthens a lock this transaction holds.
+func (q *Queries) ConvertLockOrg(ctx context.Context, db DBTX, orgID pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, convertLockOrg, orgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const convertOtherMembers = `-- name: ConvertOtherMembers :one
 SELECT count(*)::integer FROM org_memberships
 WHERE org_id = $1::uuid AND account_id <> $2::uuid AND removed_at IS NULL

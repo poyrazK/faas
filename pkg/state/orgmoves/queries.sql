@@ -138,3 +138,10 @@ RETURNING id, account_id, coalesce(label, '')::text AS label;
 -- name: ConvertRevokeInvitations :exec
 UPDATE org_invitations SET revoked_at = now()
 WHERE org_id = sqlc.arg(org_id)::uuid AND consumed_at IS NULL AND revoked_at IS NULL;
+
+-- name: ConvertLockOrg :one
+-- The converting organization, locked so a membership insert (whose foreign
+-- key takes KEY SHARE on the row) waits for the conversion or is seen by the
+-- member count that follows. Taken after the moves' namespace and NO KEY
+-- UPDATE locks, so it only strengthens a lock this transaction holds.
+SELECT id FROM orgs WHERE id = sqlc.arg(org_id)::uuid FOR UPDATE;
