@@ -86,8 +86,8 @@ func TestRouteReleaseTelemetryCompletenessAcceptsCleanDrainPG(t *testing.T) {
 	stoppedAt := drainedAt.Add(time.Minute)
 	const node = "retired-gateway"
 	productionMonitorExec(t, pool, `INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,
-		active,lifecycle,created_at,drain_completed_at)
-		VALUES($1,'unix:///run/retired-gateway.sock',2,1024,10,512,false,'maintenance',$2,$3)`, node, from.Add(-time.Hour), drainedAt)
+		lifecycle,created_at,drain_completed_at)
+		VALUES($1,'unix:///run/retired-gateway.sock',2,1024,10,512,'maintenance',$2,$3)`, node, from.Add(-time.Hour), drainedAt)
 	productionMonitorExec(t, pool, `INSERT INTO request_telemetry_coverage(node_name,boot_id,sequence,enabled,sampling_basis_points,
 		dropped_total,pending_count,source_at,received_at,healthy_since,clean_stop_at)
 		VALUES($1,gen_random_uuid(),1,true,10000,0,0,$2,$2,$3,$2)`, node, stoppedAt, from.Add(-time.Minute))
@@ -110,9 +110,9 @@ func TestRouteReleaseTelemetryCompletenessAcceptsCleanDrainPG(t *testing.T) {
 	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=$2,pending_count=1 WHERE node_name=$1", node, stoppedAt)
 	check("backlog at stop", "telemetry_coverage_unknown")
 	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET pending_count=0 WHERE node_name=$1", node)
-	productionMonitorExec(t, pool, "UPDATE compute_nodes SET active=true WHERE name=$1", node)
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET lifecycle='active' WHERE name=$1", node)
 	check("node still active", "telemetry_coverage_unknown")
-	productionMonitorExec(t, pool, "UPDATE compute_nodes SET active=false WHERE name=$1", node)
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET lifecycle='maintenance' WHERE name=$1", node)
 	productionMonitorExec(t, pool, "UPDATE compute_nodes SET drain_completed_at=$2 WHERE name=$1", node, stoppedAt.Add(time.Minute))
 	check("stop before drain", "telemetry_coverage_unknown")
 	productionMonitorExec(t, pool, "UPDATE compute_nodes SET drain_completed_at=$2 WHERE name=$1", node, drainedAt)
