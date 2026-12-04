@@ -219,7 +219,7 @@ func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, bas
 	}
 	for name, propChild := range propProperties {
 		child := location
-		child.PathInSchema = joinPath(location.PathInSchema, "properties."+name)
+		child.PathInSchema = joinPath(location.PathInSchema, schemaPropertyPath(name, active != nil))
 		child.Field = child.PathInSchema
 		if baseChild, ok := baseProperties[name]; ok {
 			out = appendAdditiveProperties(out, child, baseChild, propChild, baseline, proposed, depth, active)

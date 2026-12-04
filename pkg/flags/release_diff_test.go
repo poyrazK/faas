@@ -51,13 +51,16 @@ func TestCompareReleasedFlagsReportsRolloutAndRedactsTargeting(t *testing.T) {
 
 func TestCompareReleasedFlagsReportsGroupChangesWithoutValues(t *testing.T) {
 	flag := Flag{Key: "checkout", Enabled: true, Default: false, Rules: []Rule{{ID: "matched", Group: "pilots", Value: true}}}
-	before := Config{Flags: []Flag{flag}, Groups: map[string][]string{"pilots": {"old"}}}
-	after := Config{Flags: []Flag{flag}, Groups: map[string][]string{"pilots": {"new"}}}
-	var untouched, changed api.ReleaseDiffFeatureFlags
+	before := Config{Flags: []Flag{flag}, Groups: map[string][]string{"pilots": {"keep", "old"}}}
+	reordered := Config{Flags: []Flag{flag}, Groups: map[string][]string{"pilots": {"old", "keep"}}}
+	after := Config{Flags: []Flag{flag}, Groups: map[string][]string{"pilots": {"new", "keep"}}}
+	var untouched, reorderedDiff, changed api.ReleaseDiffFeatureFlags
 	CompareReleasedFlags(&before, &before, &untouched)
+	CompareReleasedFlags(&before, &reordered, &reorderedDiff)
 	CompareReleasedFlags(&before, &after, &changed)
-	if untouched.ChangeCount != 0 || untouched.EnvironmentSettingsChanged || !changed.EnvironmentSettingsChanged ||
+	if untouched.ChangeCount != 0 || untouched.EnvironmentSettingsChanged || reorderedDiff.ChangeCount != 0 ||
+		reorderedDiff.EnvironmentSettingsChanged || !changed.EnvironmentSettingsChanged ||
 		changed.ChangeCount != 1 || !slices.Equal(changed.Changes[0].ChangedFields, []string{"targeting"}) {
-		t.Fatalf("unchanged = %+v, changed = %+v", untouched, changed)
+		t.Fatalf("unchanged = %+v, reordered = %+v, changed = %+v", untouched, reorderedDiff, changed)
 	}
 }

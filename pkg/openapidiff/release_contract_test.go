@@ -713,6 +713,83 @@ func TestDeploymentContractNestedFindingsUseParentFirstPaths(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractPreservesExactNumericConstraints(t *testing.T) {
+	document := func(maximum string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","paths":{"/orders":{"post":{
+				"requestBody":{"content":{"application/json":{"schema":{"type":"integer","maximum":%[1]s}}}},
+				"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{
+					"anyOf":[{"type":"integer","maximum":%[1]s}]
+				}}}}}
+			}}}
+		}`, maximum))
+	}
+	base := document("9007199254740993.0")
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(base, document("9007199254740992.0"), true, &out)
+	if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount != 1 || out.AdditionCount != 0 ||
+		out.UnknownCount != 1 || out.Breaking[0].Kind != "numeric_maximum_restricted" ||
+		out.Unknowns[0].Kind != "unsupported_union_change" {
+		t.Fatalf("both the request and response must observe the exact bound change: %+v", out)
+	}
+
+	out = api.ReleaseDiffAPIContract{}
+	CompareDeploymentContracts(base, document("90071992547409930e-1"), true, &out)
+	if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount+out.AdditionCount+out.UnknownCount != 0 {
+		t.Fatalf("equivalent numeric spellings should compare equal: %+v", out)
+	}
+}
+
+func TestDeploymentContractKeepsLiteralPropertyNamesDistinct(t *testing.T) {
+	document := func(properties string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{
+				"200":{"description":"ok","content":{"application/json":{"schema":{"type":"object","properties":%s}}}}
+			}}}}
+		}`, properties))
+	}
+	from := document(`{"profile":{"type":"object","properties":{"id":{"type":"string"}}}}`)
+	to := document(`{"profile":{"type":"object"},"profile.properties.id":{"type":"string"},"profile\\.properties.id":{"type":"string"}}`)
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(from, to, true, &out)
+	if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount != 1 || out.AdditionCount != 2 || out.UnknownCount != 0 ||
+		out.Breaking[0].Kind != "field_removed" || out.Breaking[0].Location != "properties.profile.properties.id" {
+		t.Fatalf("nested removal must not hide the literal additions: %+v", out)
+	}
+	locations := []string{out.Additions[0].Location, out.Additions[1].Location}
+	for _, want := range []string{`properties.profile\.properties\.id`, `properties.profile\\\.properties\.id`} {
+		if !slices.Contains(locations, want) {
+			t.Fatalf("missing distinct escaped location %q in %q", want, locations)
+		}
+	}
+}
+
+func TestDeploymentContractIgnoresObjectKeywordsOnNonObjects(t *testing.T) {
+	document := func(schema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{
+				"200":{"description":"ok","content":{"application/json":{"schema":%s}}}
+			}}}}
+		}`, schema))
+	}
+	for _, kind := range []string{`"array"`, `["array","string"]`} {
+		before := document(`{"type":` + kind + `,"items":{"type":"string"},"required":["id"],"properties":{"legacy":{"type":"string"}}}`)
+		after := document(`{"type":` + kind + `,"items":{"type":"string"},"properties":{"added":{"type":"string"}}}`)
+		var out api.ReleaseDiffAPIContract
+		CompareDeploymentContracts(before, after, true, &out)
+		if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount+out.AdditionCount+out.UnknownCount != 0 {
+			t.Fatalf("object-only keywords should not affect %s responses: %+v", kind, out)
+		}
+	}
+	before := document(`{"type":["array","object"],"required":["id"]}`)
+	after := document(`{"type":["array","object"]}`)
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(before, after, true, &out)
+	if out.BreakingCount != 1 || out.Breaking[0].Kind != "required_removed" {
+		t.Fatalf("the object variant still promises the required property: %+v", out)
+	}
+}
+
 func TestDeploymentContractResponseRequiredGuarantees(t *testing.T) {
 	document := func(schema string) *Spec {
 		return deploymentContractFixture(t, fmt.Sprintf(`{"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{

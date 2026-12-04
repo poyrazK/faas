@@ -20,7 +20,7 @@ func CompareReleasedFlags(before, after *Config, out *api.ReleaseDiffFeatureFlag
 	}
 	slices.Sort(keys)
 	out.Status = api.ReleaseDiffFeatureFlagsComplete
-	out.EnvironmentSettingsChanged = !maps.EqualFunc(before.Groups, after.Groups, slices.Equal[[]string]) ||
+	out.EnvironmentSettingsChanged = !maps.EqualFunc(before.Groups, after.Groups, sameReleaseFlagGroup) ||
 		!reflect.DeepEqual(before.Holdout, after.Holdout) || !slices.EqualFunc(before.Layers, after.Layers, reflectEqual[Layer])
 	for _, key := range keys {
 		old, hasOld := left[key]
@@ -79,7 +79,7 @@ func releaseFlagChanges(before, after Flag, baseConfig, targetConfig *Config) ([
 		old := before.Rules[pos]
 		if old.Group != next.Group || !slices.Equal(old.Customers, next.Customers) || !slices.Equal(old.Subjects, next.Subjects) ||
 			!slices.EqualFunc(old.Attributes, next.Attributes, reflectEqual[Condition]) ||
-			!slices.Equal(baseConfig.Groups[old.Group], targetConfig.Groups[next.Group]) {
+			!sameReleaseFlagGroup(baseConfig.Groups[old.Group], targetConfig.Groups[next.Group]) {
 			targetingChanged = true
 		}
 		a, b := flagRolloutBasisPoints(old), flagRolloutBasisPoints(next)
@@ -114,6 +114,26 @@ func releaseFlagChanges(before, after Flag, baseConfig, targetConfig *Config) ([
 		}
 	}
 	return fields, rollouts
+}
+
+func sameReleaseFlagGroup(before, after []string) bool {
+	if slices.Equal(before, after) {
+		return true
+	}
+	if len(before) != len(after) {
+		return false
+	}
+	members := make(map[string]bool, len(before))
+	for _, customer := range before {
+		members[customer] = true
+	}
+	for _, customer := range after {
+		if !members[customer] {
+			return false
+		}
+		delete(members, customer)
+	}
+	return len(members) == 0
 }
 
 func flagRolloutBasisPoints(rule Rule) int {

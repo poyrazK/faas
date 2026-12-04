@@ -183,6 +183,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	prop = resolveRef(prop, propSpec)
 	var result SchemaComparison
 	baseProperties, propProperties := base.Properties, prop.Properties
+	baseRequired, propRequired := base.Required, prop.Required
 	if release {
 		pair := responseSchemaPair{base: base, target: prop}
 		if active[pair] {
@@ -198,6 +199,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		active[pair] = true
 		defer delete(active, pair)
 		baseProperties, propProperties = responseProperties(base, baseSpec), responseProperties(prop, propSpec)
+		baseRequired, propRequired = responseRequiredProperties(base, baseSpec), responseRequiredProperties(prop, propSpec)
 	}
 	// Type and nullability are directional for response documents.
 	typeBreak := base.Type != prop.Type && base.Type != "" && prop.Type != ""
@@ -229,22 +231,20 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			result.Breaks = append(result.Breaks, SchemaBreak{
 				Path: path, Method: method, Status: status, MediaType: ct,
 				Kind:         SchemaKindFieldRemoved,
-				PathInSchema: "properties." + name,
+				PathInSchema: schemaPropertyPath(name, release),
 				Before:       name,
 			})
 		}
 	}
 	// 4. A required response property is a guarantee clients can rely on.
 	// Removed declarations already receive a field_removed finding.
-	baseRequired := responseRequiredProperties(base, baseSpec)
-	propRequired := responseRequiredProperties(prop, propSpec)
 	baseReq := keySetString(baseRequired)
 	propReq := keySetString(propRequired)
 	for _, name := range propRequired {
 		if _, alreadyRequired := baseReq[name]; alreadyRequired {
 			continue
 		}
-		location := "properties." + name
+		location := schemaPropertyPath(name, release)
 		if release {
 			_, baselineDeclared := baseProperties[name]
 			_, targetDeclared := propProperties[name]
@@ -272,7 +272,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		result.Breaks = append(result.Breaks, SchemaBreak{
 			Path: path, Method: method, Status: status, MediaType: ct,
 			Kind:         SchemaKindRequiredRemoved,
-			PathInSchema: "properties." + name,
+			PathInSchema: schemaPropertyPath(name, release),
 			Before:       name,
 		})
 	}
@@ -283,7 +283,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			}
 			result.Unknowns = append(result.Unknowns, SchemaUnknown{
 				Path: path, Method: method, Status: status, MediaType: ct,
-				PathInSchema: "properties." + name, Code: SchemaUnknownResponsePropertyAddition,
+				PathInSchema: schemaPropertyPath(name, release), Code: SchemaUnknownResponsePropertyAddition,
 			})
 		}
 	}
@@ -330,7 +330,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	// 5. Recurse into shared properties + Items.
 	for name, baseChild := range baseProperties {
 		if propChild, ok := propProperties[name]; ok {
-			childPathInSchema := "properties." + name
+			childPathInSchema := schemaPropertyPath(name, release)
 			child := diffSchemaDepth(path, method, status, ct, baseChild, propChild, baseSpec, propSpec, depth+1, active)
 			result.narrowings = appendNestedNarrowings(result.narrowings, child.narrowings, childPathInSchema)
 			for _, b := range child.Breaks {
@@ -593,13 +593,19 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 	if base == nil || prop == nil {
 		return base == prop
 	}
+	baseProperties, propProperties := base.Properties, prop.Properties
+	baseRequired, propRequired := base.Required, prop.Required
+	if releaseSchemaPair(base, prop) {
+		baseProperties, propProperties = responseProperties(base, baseSpec), responseProperties(prop, propSpec)
+		baseRequired, propRequired = responseRequiredProperties(base, baseSpec), responseRequiredProperties(prop, propSpec)
+	}
 	if base.Type != prop.Type || base.Nullable != prop.Nullable || base.Ref != prop.Ref ||
-		!equalSchemaStrings(responseRequiredProperties(base, baseSpec), responseRequiredProperties(prop, propSpec)) ||
+		!equalSchemaStrings(baseRequired, propRequired) ||
 		(base.UnsupportedFacetsSHA256 != "" && prop.UnsupportedFacetsSHA256 != "" &&
 			base.UnsupportedFacetsSHA256 != prop.UnsupportedFacetsSHA256) ||
 		schemaDialectsDiffer(base, prop) ||
 		!reflect.DeepEqual(schemaUnsupportedFacets(base), schemaUnsupportedFacets(prop)) ||
-		!schemaMapsEqual(responseProperties(base, baseSpec), responseProperties(prop, propSpec), baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) {
+		!schemaMapsEqual(baseProperties, propProperties, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) {
 		return false
 	}
 	// In-place alternatives share annotations. Properties and array
@@ -627,6 +633,9 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 
 // OpenAPI 3.0 write-only properties apply to the request contract.
 func responseProperties(schema *Schema, spec *Spec) map[string]*Schema {
+	if !responseMayBeObject(schema) {
+		return nil
+	}
 	if !releaseOpenAPI30(schema, spec) {
 		return schema.Properties
 	}
@@ -646,12 +655,27 @@ func responseProperties(schema *Schema, spec *Spec) map[string]*Schema {
 }
 
 func responseRequiredProperties(schema *Schema, spec *Spec) []string {
+	if !responseMayBeObject(schema) {
+		return nil
+	}
 	if !releaseOpenAPI30(schema, spec) {
 		return schema.Required
 	}
 	return slices.DeleteFunc(slices.Clone(schema.Required), func(name string) bool {
 		return responsePropertyWriteOnly(schema.Properties[name], spec)
 	})
+}
+
+func responseMayBeObject(schema *Schema) bool {
+	switch schema.Type {
+	case "object":
+		return true
+	case "array", "boolean", "integer", "null", "number", "string":
+		return false
+	}
+	types := schemaTypeList(schema.Raw["type"])
+	// A schema without a usable type may accept objects.
+	return len(types) == 0 || slices.Contains(types, "object")
 }
 
 func releaseOpenAPI30(schema *Schema, spec *Spec) bool {
@@ -872,6 +896,17 @@ func resolveRef(s *Schema, spec *Spec) *Schema {
 		s = target
 	}
 	return s
+}
+
+var responsePropertyPathEscaper = strings.NewReplacer("\\", "\\\\", ".", "\\.")
+
+// Escape literal path separators in release findings so a property name
+// cannot share the finding location of a different, nested property.
+func schemaPropertyPath(name string, release bool) string {
+	if release {
+		name = responsePropertyPathEscaper.Replace(name)
+	}
+	return "properties." + name
 }
 
 // joinPath prepends a parent property path to a child path

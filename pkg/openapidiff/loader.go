@@ -39,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"sort"
 	"strings"
 	"sync"
@@ -378,6 +379,20 @@ func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("openapidiff: parse yaml: %w", err)
 	}
+	if projection == releaseSchemaProjection {
+		// Deployment captures are JSON. Retain YAML's document validation,
+		// including its duplicate-key checks, and decode JSON numbers exactly.
+		raw := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+		if json.Valid(raw) {
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.UseNumber()
+			doc = nil
+			if err := decoder.Decode(&doc); err != nil {
+				return nil, fmt.Errorf("openapidiff: parse deployment JSON: %w", err)
+			}
+		}
+		normalizeContractNumbers(doc)
+	}
 	if len(doc) == 0 {
 		return nil, errors.New("openapidiff: empty spec")
 	}
@@ -422,6 +437,54 @@ func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
 		}
 	}
 	return spec, nil
+}
+
+// Normalize the numeric representation throughout the release document so
+// equivalent spellings compare equal in both schema hashes and raw facets.
+func normalizeContractNumbers(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, child := range value {
+			value[key] = normalizeContractNumbers(child)
+		}
+	case []any:
+		for i, child := range value {
+			value[i] = normalizeContractNumbers(child)
+		}
+	case json.Number:
+		return canonicalContractNumber(value)
+	case int, int64, uint64, float64:
+		// The YAML fallback has already resolved these into native numbers.
+		if raw, err := json.Marshal(value); err == nil {
+			return canonicalContractNumber(json.Number(raw))
+		}
+	}
+	return value
+}
+
+// Represent a number as significant decimal digits and an optional exponent.
+// Keep the exponent compact instead of expanding it into a run of zeroes.
+func canonicalContractNumber(number json.Number) json.Number {
+	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(number.String()), "e")
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	integer, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(integer+fraction, "0")
+	if digits == "" {
+		return "0"
+	}
+	significant := strings.TrimRight(digits, "0")
+	power := new(big.Int)
+	if hasExponent {
+		power.SetString(exponent, 10)
+	}
+	power.Add(power, big.NewInt(int64(len(digits)-len(significant)-len(fraction))))
+	if power.Sign() != 0 {
+		significant += "e" + power.String()
+	}
+	if negative {
+		significant = "-" + significant
+	}
+	return json.Number(significant)
 }
 
 var pathItemMethods = [...]string{"get", "post", "put", "patch", "delete", "options", "head", "trace"}
