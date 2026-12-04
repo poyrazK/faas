@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -183,7 +184,8 @@ func TestServiceRequestTelemetryPrefersScopedRouteBudget(t *testing.T) {
 func TestServiceRequestObservationPublishedWhenEventStreamCloses(t *testing.T) {
 	observed := make(chan ServiceRequestObservation, 2)
 	headersWritten := make(chan struct{})
-	release, finish := context.WithCancel(t.Context())
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
 	done := make(chan struct{})
 	appID := uuid.NewString()
 	proxy := NewServiceProxy(ServiceProxyConfig{
@@ -206,7 +208,7 @@ func TestServiceRequestObservationPublishedWhenEventStreamCloses(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(200)
 				close(headersWritten)
-				<-release.Done()
+				<-release
 			})
 		},
 	})

@@ -366,18 +366,21 @@ DELETE FROM request_analytics_rollup_windows WHERE id=sqlc.arg(id)::uuid AND sta
 -- require raw delivery proof. Later heartbeats never rewrite historical proof.
 WITH scope AS (
  SELECT DISTINCT unnest(sqlc.arg(app_ids)::uuid[]) AS app_id
+), admissions AS (
+ -- A release can admit requests before the delivery proof window ends.
+ SELECT COALESCE(sqlc.narg(admission_until)::timestamptz, sqlc.arg(window_until)::timestamptz) AS until
 ), participating_nodes AS (
  -- A node that went silent may still have served the window, but one that
  -- finished draining out of the fleet before it began served none of it
  -- (prod 2026-11-24: two nodes retired days earlier left every window
  -- telemetry_coverage_unknown).
- SELECT w.node_name FROM request_analytics_coverage_watermarks w WHERE w.registered_at < sqlc.arg(window_until)::timestamptz
+ SELECT w.node_name FROM request_analytics_coverage_watermarks w WHERE w.registered_at < (SELECT until FROM admissions)
  AND NOT EXISTS(SELECT 1 FROM compute_nodes c WHERE c.name=w.node_name AND NOT c.active
   AND c.drain_completed_at <= sqlc.arg(window_from)::timestamptz AND w.source_at <= c.drain_completed_at)
  UNION
- SELECT name AS node_name FROM compute_nodes WHERE active AND created_at < sqlc.arg(window_until)::timestamptz
+ SELECT name AS node_name FROM compute_nodes WHERE active AND created_at < (SELECT until FROM admissions)
  UNION
- SELECT node_name FROM request_analytics_coverage_intervals WHERE covered_since < sqlc.arg(window_until)::timestamptz AND covered_until>=sqlc.arg(window_from)::timestamptz
+ SELECT node_name FROM request_analytics_coverage_intervals WHERE covered_since < (SELECT until FROM admissions) AND covered_until>=sqlc.arg(window_from)::timestamptz
 ), evidence AS (
  SELECT n.node_name, CASE WHEN sqlc.arg(rollups)::boolean AND EXISTS(
  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'

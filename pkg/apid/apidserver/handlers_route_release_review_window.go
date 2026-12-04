@@ -15,7 +15,7 @@ import (
 )
 
 type routeReleaseWindowReader interface {
-	requestAnalyticsCompletenessReader
+	routeReleaseCoverageReader
 	ReadRouteReleaseWindow(context.Context, sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error)
 }
 

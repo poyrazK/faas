@@ -17,6 +17,7 @@ const routeTrafficReleaseLimit = 50
 
 type routeReleaseReader interface {
 	routeTrafficReader
+	routeReleaseCoverageReader
 	ListRouteTrafficReleases(context.Context, sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error)
 }
 

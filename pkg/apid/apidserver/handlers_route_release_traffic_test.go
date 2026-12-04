@@ -26,6 +26,7 @@ type routeReleaseTestStore struct {
 	reads         []sqlc.ReadRouteTrafficParams
 	gaps          []string
 	coverageErr   error
+	coverageTimes [3]time.Time
 	trafficErr    error
 	environmentID string
 	windowRows    []sqlc.ReadRouteReleaseWindowRow
@@ -38,6 +39,11 @@ func (s *routeReleaseTestStore) ListRouteTrafficReleases(_ context.Context, arg 
 }
 
 func (s *routeReleaseTestStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {
+	return s.gaps, s.coverageErr
+}
+
+func (s *routeReleaseTestStore) RouteReleaseTelemetryCompleteness(_ context.Context, _ string, from, admissionUntil, completionUntil time.Time) ([]string, error) {
+	s.coverageTimes = [3]time.Time{from, admissionUntil, completionUntil}
 	return s.gaps, s.coverageErr
 }
 
@@ -86,9 +92,13 @@ func TestRouteReleaseTrafficWindowDefaultsToSettledEvidence(t *testing.T) {
 	if problem != nil || !window.Until.Equal(wantUntil) || window.Until.Sub(window.From) != time.Hour {
 		t.Fatalf("comparison defaults to %v, want one hour ending %s: %v", window, wantUntil, problem)
 	}
-	complete, gaps, err := readRouteReleaseCoverage(t.Context(), &routeReleaseTestStore{}, testRouteEnvID, window)
+	store := &routeReleaseTestStore{}
+	complete, gaps, err := readRouteReleaseCoverage(t.Context(), store, testRouteEnvID, window)
 	if err != nil || complete == nil || !*complete || len(gaps) != 0 {
 		t.Fatalf("the default window is still settling: %v (%v)", gaps, err)
+	}
+	if want := [3]time.Time{window.From, window.Until, window.Until.Add(api.CustomerRequestEnvelopeTimeout)}; store.coverageTimes != want {
+		t.Fatalf("coverage bounds = %v, want %v", store.coverageTimes, want)
 	}
 	markers, problem := routeReleaseTrafficWindow(request, now, retention, false)
 	if problem != nil || !markers.Until.Equal(now.Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute)) {

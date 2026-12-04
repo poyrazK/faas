@@ -24,12 +24,19 @@ type routeReleaseOverlapReader interface {
 	ReadRouteReleaseOverlap(context.Context, sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error)
 }
 
-func readRouteReleaseCoverage(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, window requestAnalyticsWindow) (*bool, []string, error) {
-	if window.Until.After(window.AsOf.Add(-api.RouteReleaseEvidenceSettleLag)) {
+type routeReleaseCoverageReader interface {
+	RouteReleaseTelemetryCompleteness(ctx context.Context, appID string, from, admissionUntil, completionUntil time.Time) ([]string, error)
+}
+
+func readRouteReleaseCoverage(ctx context.Context, reader routeReleaseCoverageReader, appID string, window requestAnalyticsWindow) (*bool, []string, error) {
+	if !window.Until.After(window.From) || window.Until.After(window.AsOf.Add(-api.RouteReleaseEvidenceSettleLag)) {
 		return new(false), []string{"telemetry_ingestion_pending"}, nil
 	}
-	window.Until = window.Until.Add(api.CustomerRequestEnvelopeTimeout)
-	return readRequestAnalyticsCompleteness(ctx, reader, appID, window)
+	gaps, err := reader.RouteReleaseTelemetryCompleteness(ctx, appID, window.From, window.Until, window.Until.Add(api.CustomerRequestEnvelopeTimeout))
+	if err != nil {
+		return nil, nil, err
+	}
+	return new(len(gaps) == 0), gaps, nil
 }
 
 func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool, gaps []string) (*api.RouteReleaseVerdict, *api.Problem) {

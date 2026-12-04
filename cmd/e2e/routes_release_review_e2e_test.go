@@ -220,7 +220,7 @@ func runRouteReleaseReviewAction(t *testing.T, apiURL, key, cli string, canary r
 	case check.mode == "report-only":
 		wantLabel = "**Reported**"
 	}
-	wantURL := "https://gregale.dev/dashboard/releases/" + canary.candidate.ID
+	wantURL := strings.TrimRight(apiURL, "/") + "/dashboard/releases/" + canary.candidate.ID
 	if outputs["status"] != wantStatus || outputs["evidence-path"] == "" || outputs["release-url"] != wantURL {
 		t.Fatalf("Action did not preserve the %s review: %v\n%s", wantStatus, outputs, summary)
 	}

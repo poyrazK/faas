@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Historical analytics uses retained interval evidence; missing proof remains
@@ -34,5 +36,43 @@ func TestRequestTelemetryCompletenessPG(t *testing.T) {
 	}
 	if _, err := store.RequestTelemetryCompleteness(ctx, "not-a-uuid", from, until); err == nil {
 		t.Fatal("malformed app id accepted")
+	}
+}
+
+func TestRouteReleaseTelemetryCompletenessUsesAdmissionWindowPG(t *testing.T) {
+	store, pool, ctx, _, app, _, _, _ := routeRemovalFixture(t)
+	admissionUntil := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	from := admissionUntil.Add(-2 * time.Minute)
+	completionUntil := admissionUntil.Add(api.CustomerRequestEnvelopeTimeout)
+	joinedAt := admissionUntil.Add(time.Minute)
+	if _, err := pool.Exec(ctx, `INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,created_at)
+ VALUES('late-gateway','unix:///run/test.sock',2,1024,10,512,$1)`, joinedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO request_analytics_coverage_watermarks(node_name,registered_at,previous_source_at,source_at)
+ VALUES('late-gateway',$1,$1,$2)`, joinedAt, completionUntil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO request_analytics_coverage_intervals(node_name,covered_since,covered_until)
+ VALUES('late-gateway',$1,$2)`, joinedAt, completionUntil); err != nil {
+		t.Fatal(err)
+	}
+
+	gaps, err := store.RouteReleaseTelemetryCompleteness(ctx, app.ID, from, admissionUntil, completionUntil)
+	if err != nil || len(gaps) != 0 {
+		t.Fatalf("gateway joined after admission: gaps %v err %v, want none", gaps, err)
+	}
+	gaps, err = store.RequestTelemetryCompleteness(ctx, app.ID, from, completionUntil)
+	if err != nil || !slices.Contains(gaps, "telemetry_coverage_unknown") {
+		t.Fatalf("ordinary window includes the late gateway: gaps %v err %v, want telemetry_coverage_unknown", gaps, err)
+	}
+	if tag, err := pool.Exec(ctx, `INSERT INTO request_analytics_coverage_gaps(node_name,app_id,gap_from,gap_until)
+ SELECT node_name,$1,$3,$4 FROM request_analytics_coverage_intervals WHERE source_kind='raw' AND covered_since<=$2 LIMIT 1`,
+		app.ID, from, joinedAt, joinedAt.Add(time.Minute)); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("record delivery loss on a participating gateway: %v (%v)", tag, err)
+	}
+	gaps, err = store.RouteReleaseTelemetryCompleteness(ctx, app.ID, from, admissionUntil, completionUntil)
+	if err != nil || !slices.Contains(gaps, "telemetry_window_incomplete") {
+		t.Fatalf("delivery loss after admission closed: gaps %v err %v, want telemetry_window_incomplete", gaps, err)
 	}
 }
