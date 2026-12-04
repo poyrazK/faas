@@ -2,6 +2,7 @@ package openapidiff
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -472,8 +473,24 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 	out := make(map[string]any)
 	for key, value := range schema.Raw {
 		switch key {
-		case "$ref", "type", "nullable", "description", "properties", "required", "items", "oneOf", "anyOf":
+		case "$ref", "nullable", "description", "properties", "required", "oneOf", "anyOf":
 			continue
+		case "type":
+			if types := schemaTypeList(value); types != nil {
+				if nullableSchemaType(types) == "" {
+					alternatives := slices.Clone(types)
+					sort.Strings(alternatives)
+					out[key] = alternatives
+				}
+			} else if _, scalar := value.(string); !scalar {
+				out[key] = value
+			}
+		case "items":
+			// Object-valued items are compared structurally. An unconstrained
+			// boolean true is equivalent to leaving the keyword out.
+			if allowed, boolean := value.(bool); boolean && !allowed {
+				out[key] = allowed
+			}
 		default:
 			out[key] = value
 		}

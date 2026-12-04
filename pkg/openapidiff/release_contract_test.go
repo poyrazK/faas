@@ -404,6 +404,69 @@ func TestDeploymentContractHandlesReferenceSiblings(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
+	document := func(schema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","info":{"title":"Orders","version":"1"},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s}
+			}}}}}}
+		}`, schema))
+	}
+	for _, tc := range []struct {
+		name, baseline, target string
+		changed                bool
+	}{
+		{name: "response type alternatives", baseline: `{"type":["string","integer"]}`, target: `{"type":["string","boolean"]}`, changed: true},
+		{name: "boolean array items", baseline: `{"type":"array","items":false}`, target: `{"type":"array","items":true}`, changed: true},
+		{name: "reordered type alternatives", baseline: `{"type":["string","integer","null"]}`, target: `{"type":["null","integer","string"]}`},
+		{name: "reordered nullable type", baseline: `{"type":["null","string"]}`, target: `{"type":["string","null"]}`},
+		{name: "unconstrained array items", baseline: `{"type":"array","items":true}`, target: `{"type":"array"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseline, target := document(tc.baseline), document(tc.target)
+			baseSnapshot, baseHash, err := MarshalSnapshot(baseline)
+			if err != nil {
+				t.Fatal(err)
+			}
+			targetSnapshot, targetHash, err := MarshalSnapshot(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (baseHash != targetHash) != tc.changed {
+				t.Fatalf("changed=%t, got snapshot hashes %s and %s", tc.changed, baseHash, targetHash)
+			}
+
+			compare := func(baseline, target *Spec, hasDocs bool) {
+				t.Helper()
+				out := api.ReleaseDiffAPIContract{RequestStatus: api.ReleaseDiffContractUnavailable}
+				CompareDeploymentContracts(baseline, target, hasDocs, &out)
+				if out.BreakingCount != 0 || out.AdditionCount != 0 {
+					t.Fatalf("unsupported variants must be classified without a confirmed change: %+v", out)
+				}
+				if tc.changed {
+					if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 ||
+						out.Unknowns[0].Kind != "unsupported_schema_change" || out.Unknowns[0].MediaType != "application/json" {
+						t.Fatalf("expected unsupported response-schema evidence: %+v", out)
+					}
+				} else if out.UnknownCount != 0 || hasDocs && out.Status != api.ReleaseDiffContractComplete {
+					t.Fatalf("equivalent schemas should compare without findings: %+v", out)
+				}
+			}
+			compare(baseline, target, true)
+			baseline, err = UnmarshalSnapshot(baseSnapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err = UnmarshalSnapshot(targetSnapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compare(baseline, target, false)
+		})
+	}
+}
+
 func TestDeploymentContractCapsDetailsAndKeepsDeterministicCounts(t *testing.T) {
 	paths := make([]string, 0, api.ReleaseDiffContractFindingsMax+3)
 	for i := api.ReleaseDiffContractFindingsMax + 2; i >= 0; i-- {

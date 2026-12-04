@@ -494,28 +494,10 @@ func parseSchema(raw any) (*Schema, error) {
 		sch.Ref = ref
 		return sch, nil
 	}
-	// OpenAPI 3.1 nullable form: type is a 2-element array with
-	// one of "null".
-	if tArr, ok := m["type"].([]any); ok && len(tArr) == 2 {
-		var nonNull string
-		var sawNull bool
-		for _, v := range tArr {
-			s, ok := v.(string)
-			if !ok {
-				continue
-			}
-			if s == "null" {
-				sawNull = true
-				continue
-			}
-			nonNull = s
-		}
-		if sawNull && nonNull != "" {
-			sch.Type = nonNull
-			sch.Nullable = true
-		}
-	} else if t, ok := m["type"].(string); ok {
-		sch.Type = t
+	if kind, ok := m["type"].(string); ok {
+		sch.Type = kind
+	} else if kind := nullableSchemaType(schemaTypeList(m["type"])); kind != "" {
+		sch.Type, sch.Nullable = kind, true
 	}
 	// OpenAPI 3.0 nullable: true facet.
 	if n, ok := m["nullable"].(bool); ok && n {
@@ -574,6 +556,41 @@ func parseSchema(raw any) (*Schema, error) {
 		}
 	}
 	return sch, nil
+}
+
+func schemaTypeList(value any) []string {
+	switch types := value.(type) {
+	case []string:
+		return types
+	case []any:
+		out := make([]string, len(types))
+		for i, raw := range types {
+			kind, ok := raw.(string)
+			if !ok {
+				return nil
+			}
+			out[i] = kind
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// nullableSchemaType recognizes the two-member union the structural differ
+// can normalize to a single type plus null.
+func nullableSchemaType(types []string) string {
+	if len(types) != 2 {
+		return ""
+	}
+	kind, other := types[0], types[1]
+	if kind == "null" {
+		kind, other = other, kind
+	}
+	if kind != "null" && other == "null" {
+		return kind
+	}
+	return ""
 }
 
 // cloneOpenAPIMap copies the current object level. Nested maps are treated as
