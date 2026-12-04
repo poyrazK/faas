@@ -2,10 +2,7 @@ package apidserver
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/orgmoves"
@@ -51,11 +48,13 @@ func (s *server) convertOrgToPersonal(w http.ResponseWriter, r *http.Request, ac
 		writeConvertAnswer(w, out, problem)
 		return
 	}
-	s.recordOrgConversion(r, acct, org, out)
-	// The moves are committed; a failed deletion leaves the organization
-	// empty, and converting again only deletes it.
+	// A conversion run again after a failed deletion moves nothing; it only
+	// deletes, so it records and mails nothing a second time.
+	if out.Changed() {
+		s.recordOrgConversion(r, acct, org, out)
+	}
 	if problem := s.deleteEmptyOrg(r.Context(), org); problem != nil {
-		api.WriteProblem(w, problem.WithHint("Everything moved to your personal account; convert again to delete the empty organization."))
+		api.WriteProblem(w, problem.WithHint(convertDeleteHint(problem)))
 		return
 	}
 	s.audit.Emit(r.Context(), "org.deleted", &acct.ID, map[string]any{"org_id": org.ID, "slug": org.Slug, "soft": true, "converted": true})
@@ -70,10 +69,19 @@ func writeConvertAnswer(w http.ResponseWriter, out orgmoves.Conversion, problem 
 	writeJSON(w, http.StatusOK, out.Response)
 }
 
+// convertDeleteHint explains a deletion that failed after the moves
+// committed. A conflict means something was added to the organization while
+// it converted, which converting again moves; anything else left it empty.
+func convertDeleteHint(problem *api.Problem) string {
+	if problem.Status == http.StatusConflict {
+		return "Something was added to the organization while it converted; convert again to move it and delete the organization."
+	}
+	return "Everything moved to your personal account; convert again to delete the empty organization."
+}
+
 // recordOrgConversion runs once the moves commit, before the deletion: the
 // gateway drops the revoked keys, the audit log and activity feeds record
-// what moved, and the owner gets one mail (not one per move); each other
-// creator of a revoked key gets one mail naming their keys.
+// what moved, and the conversion's mails go out (Conversion.Mails).
 func (s *server) recordOrgConversion(r *http.Request, acct state.Account, org state.Org, out orgmoves.Conversion) {
 	ctx := r.Context()
 	if len(out.RevokedKeys) > 0 {
@@ -91,53 +99,9 @@ func (s *server) recordOrgConversion(r *http.Request, acct state.Account, org st
 			}
 		}
 	}
-	keys := revokedKeyLabels(out.RevokedKeys)
-	moved := make([]string, 0, len(out.Response.Moves))
-	for _, m := range out.Response.Moves {
-		moved = append(moved, m.Kind+" "+m.Name)
+	for _, mail := range out.Mails(acct.ID, s.orgMemberLabel(ctx, acct.ID)) {
+		s.mailOrgSecurityEventTo(ctx, "org_converted_to_personal", org.ID, mail.Change, []string{mail.AccountID})
 	}
-	summary := fmt.Sprintf("%s converted the organization to their personal account %s; moved: %s",
-		s.orgMemberLabel(ctx, acct.ID), out.Response.PersonalOrg, orNone(moved))
-	if mine := keys[acct.ID]; len(mine) > 0 {
-		summary += "; revoked API keys: " + strings.Join(mine, ", ")
-	}
-	s.mailOrgSecurityEventTo(ctx, "org_converted_to_personal", org.ID, summary, []string{acct.ID})
-	s.mailRevokedKeyCreators(ctx, acct, org, keys)
-}
-
-func (s *server) mailRevokedKeyCreators(ctx context.Context, acct state.Account, org state.Org, keys map[string][]string) {
-	ids := make([]string, 0, len(keys))
-	for id := range keys {
-		if id != acct.ID {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		change := fmt.Sprintf("%s converted the organization to a personal account; API keys you created for it were revoked: %s",
-			s.orgMemberLabel(ctx, acct.ID), strings.Join(keys[id], ", "))
-		s.mailOrgSecurityEventTo(ctx, "org_converted_to_personal", org.ID, change, []string{id})
-	}
-}
-
-// revokedKeyLabels groups the revoked keys' labels by creator.
-func revokedKeyLabels(keys []state.OrgConvertedKey) map[string][]string {
-	out := map[string][]string{}
-	for _, k := range keys {
-		label := k.Label
-		if label == "" {
-			label = "(unnamed key)"
-		}
-		out[k.AccountID] = append(out[k.AccountID], label)
-	}
-	return out
-}
-
-func orNone(items []string) string {
-	if len(items) == 0 {
-		return "nothing"
-	}
-	return strings.Join(items, ", ")
 }
 
 // convertNotifier records each move of a conversion in the activity feeds

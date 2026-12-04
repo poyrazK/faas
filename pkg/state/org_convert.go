@@ -126,6 +126,15 @@ func (s *PgStore) ConvertOrgToPersonal(ctx context.Context, req OrgConvertReques
 func convertOrgToPersonalTx(ctx context.Context, tx pgx.Tx, req OrgConvertRequest) (OrgConversion, error) {
 	q := movesql.New()
 	org, actor := mustPgUUID(req.OrgID), mustPgUUID(req.ActorAccountID)
+	// Revoke the pending invitations before taking any lock on the
+	// organization row. An accept locks its invitation, then the organization
+	// (LockOrgInvitationTarget); taking the invitations first keeps the same
+	// order, so the two cannot deadlock. An accept already holding its
+	// invitation commits first and its member is counted below; a later one
+	// waits and then finds the invitation revoked.
+	if err := q.ConvertRevokeInvitations(ctx, tx, org); err != nil {
+		return OrgConversion{}, fmt.Errorf("state: convert: revoke invitations: %w", mapOrgResourceMoveErr(err))
+	}
 	if err := convertOtherMembersTx(ctx, tx, req); err != nil {
 		return OrgConversion{}, err
 	}
@@ -171,16 +180,12 @@ func convertOrgToPersonalTx(ctx context.Context, tx pgx.Tx, req OrgConvertReques
 		}
 		return OrgConversion{}, blocked
 	}
-	// Lock the organization against new memberships (a membership insert's
-	// foreign key takes KEY SHARE, which FOR UPDATE blocks), revoke the
-	// invitations an accept would consume, then count again: a member who
-	// joined meanwhile is seen here, and one joining now waits and then
-	// finds the invitation revoked.
+	// Lock the organization against memberships added any other way (a
+	// membership insert's foreign key takes KEY SHARE, which FOR UPDATE
+	// blocks), then count again: a member who joined during the moves is
+	// seen here.
 	if _, err := q.ConvertLockOrg(ctx, tx, org); err != nil {
 		return OrgConversion{}, fmt.Errorf("state: convert: lock org: %w", mapOrgResourceMoveErr(err))
-	}
-	if err := q.ConvertRevokeInvitations(ctx, tx, org); err != nil {
-		return OrgConversion{}, fmt.Errorf("state: convert: revoke invitations: %w", mapOrgResourceMoveErr(err))
 	}
 	if err := convertOtherMembersTx(ctx, tx, req); err != nil {
 		return OrgConversion{}, err

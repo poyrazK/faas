@@ -106,3 +106,50 @@ func TestConvert(t *testing.T) {
 		}
 	})
 }
+
+// TestConvertProblemWrappedSentinels pins that a move's source-unavailable
+// and changed refusals answer for the whole conversion, though the store
+// wraps them in the move that hit them.
+func TestConvertProblemWrappedSentinels(t *testing.T) {
+	org := state.Org{Slug: "acme"}
+	for _, tc := range []struct {
+		err   error
+		title string
+	}{
+		{state.ErrOrgResourceMoveSourceUnavailable, "Organization cannot give up apps"},
+		{state.ErrOrgResourceMoveChanged, "Changed during the conversion"},
+	} {
+		wrapped := &state.OrgConvertMoveError{Kind: state.OrgResourceMoveApp, Name: "api", Err: tc.err}
+		if got := orgmoves.ConvertProblem(wrapped, org, api.PlanPro); got.Status != http.StatusConflict || got.Title != tc.title {
+			t.Errorf("ConvertProblem(%v) = %d %q, want 409 %q", tc.err, got.Status, got.Title, tc.title)
+		}
+	}
+}
+
+// TestConversionMails pins that a conversion sends one summary to the actor,
+// naming what moved and the actor's own revoked keys, and one mail to each
+// other creator of a revoked key.
+func TestConversionMails(t *testing.T) {
+	c := orgmoves.Conversion{
+		Response: api.OrgConvertResponse{PersonalOrg: "alice", Moves: []api.OrgMoveResponse{{Kind: "project", Name: "shop"}, {Kind: "app", Name: "solo"}}},
+		RevokedKeys: []state.OrgConvertedKey{
+			{ID: "k1", AccountID: "alice-id", Label: "ci"},
+			{ID: "k2", AccountID: "bob-id"},
+		},
+	}
+	if !c.Changed() || (orgmoves.Conversion{}).Changed() {
+		t.Fatal("Changed must be true only when something moved or was revoked")
+	}
+	mails := c.Mails("alice-id", "Alice")
+	if len(mails) != 2 || mails[0].AccountID != "alice-id" || mails[1].AccountID != "bob-id" {
+		t.Fatalf("mails = %+v", mails)
+	}
+	for _, want := range []string{"moved: project shop, app solo", "revoked API keys: ci"} {
+		if !strings.Contains(mails[0].Change, want) {
+			t.Errorf("summary %q lacks %q", mails[0].Change, want)
+		}
+	}
+	if !strings.Contains(mails[1].Change, "(unnamed key)") {
+		t.Errorf("creator mail %q does not name the unnamed key", mails[1].Change)
+	}
+}

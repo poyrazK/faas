@@ -56,10 +56,13 @@ caller's personal account when the resources live in the caller's namespace
    downgrading to Free does today; nothing is prorated.
 7. **After the moves.** The deletion runs after the moves commit. If it fails
    (billing provider down), the organization is left empty and the owner
-   retries: a conversion with nothing to move only deletes. Each move is
-   announced as a single move is (activity feeds, owner mail); the audit log
-   records one `org.converted_to_personal` event, and each revoked key's
-   creator gets one mail naming their keys.
+   retries: a conversion with nothing to move only deletes, and records and
+   mails nothing again. If something was added to the organization during the
+   conversion, the deletion refuses and converting again moves it. Each move
+   is recorded in the activity feeds as a single move is; the owner gets one
+   summary mail instead of a mail per move; the audit log records one
+   `org.converted_to_personal` event, and each other revoked key's creator
+   gets one mail naming their keys.
 8. **Rollout.** The route is behind the `org_resource_moves` flag, the same
    flag as moves, since a conversion is a set of moves.
 

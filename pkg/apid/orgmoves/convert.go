@@ -73,6 +73,16 @@ func ConvertProblem(err error, org state.Org, plan api.Plan) *api.Problem {
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization has other members",
 			fmt.Sprintf("%s has members besides you; only an organization with one member converts to a personal account.", org.Slug)).
 			WithHint("Remove the other members first, or transfer the organization to one of them.").WithDocs(convertDocsURL)
+	// The moves return these wrapped in an OrgConvertMoveError; answer them
+	// for the whole conversion, not for the one move.
+	case errors.Is(err, state.ErrOrgResourceMoveSourceUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization cannot give up apps",
+			fmt.Sprintf("%s is suspended, past due or being deleted, so nothing moves out of it.", org.Slug)).
+			WithHint("Settle the organization's billing or account hold first.").WithDocs(convertDocsURL)
+	case errors.Is(err, state.ErrOrgResourceMoveChanged):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Changed during the conversion",
+			"An app or database was added or removed while the organization was converting; nothing was converted.").
+			WithHint("Convert again; the conversion checks what is there now.")
 	case errors.As(err, &moveErr):
 		// One project or app did not fit or was blocked: answer as its move
 		// would, naming it, with the personal account as the target.
@@ -92,14 +102,6 @@ func ConvertProblem(err error, org state.Org, plan api.Plan) *api.Problem {
 			fmt.Sprintf("%s cannot become part of your personal account yet: %s.", org.Slug, strings.Join(items, "; "))).
 			WithHint("Delete each one, move it to another organization, or bind it to an app, then convert again.").
 			WithDocs(convertDocsURL)
-	case errors.Is(err, state.ErrOrgResourceMoveSourceUnavailable):
-		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization cannot give up apps",
-			fmt.Sprintf("%s is suspended, past due or being deleted, so nothing moves out of it.", org.Slug)).
-			WithHint("Settle the organization's billing or account hold first.").WithDocs(convertDocsURL)
-	case errors.Is(err, state.ErrOrgResourceMoveChanged):
-		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Changed during the conversion",
-			"An app or database was added or removed while the organization was converting; nothing was converted.").
-			WithHint("Convert again; the conversion checks what is there now.")
 	}
 	return api.ErrInternal("Gregale could not convert the organization.").
 		WithHint("Try again in a moment; if it keeps failing, contact support.")
