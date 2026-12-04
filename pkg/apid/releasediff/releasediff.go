@@ -423,6 +423,9 @@ func Summary(d api.ReleaseDiff) string {
 		if contract.AdditionCount > 0 {
 			parts = append(parts, plural(contract.AdditionCount, "compatible API addition"))
 		}
+		if slices.ContainsFunc(contract.Unknowns, api.ReleaseDiffContractFinding.AuthenticationWeakened) {
+			parts = append(parts, "weakened authentication requires review")
+		}
 	}
 	if policy := d.RoutePolicy; policy != nil && policy.ChangeCount > 0 {
 		parts = append(parts, plural(policy.ChangeCount, "gateway policy change"))

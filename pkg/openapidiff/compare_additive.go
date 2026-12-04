@@ -74,6 +74,14 @@ type AdditiveChange struct {
 // "baseline → proposed" delta the engine surfaces as a
 // customer-facing message.
 func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
+	return compareAdditive(baseline, proposed, false)
+}
+
+func compareAdditive(baseline, proposed *Spec, release bool) []AdditiveChange {
+	var active map[responseSchemaPair]bool
+	if release {
+		active = make(map[responseSchemaPair]bool)
+	}
 	if baseline == nil || proposed == nil {
 		return nil
 	}
@@ -157,7 +165,7 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 						continue
 					}
 					location := AdditiveChange{Kind: AdditivePropertyAdded, Path: p, Method: m, Status: s, MediaType: ct}
-					out = appendAdditiveProperties(out, location, bSch, pSch, baseline, proposed, 0)
+					out = appendAdditiveProperties(out, location, bSch, pSch, baseline, proposed, 0, active)
 				}
 			}
 		}
@@ -183,28 +191,38 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 
 // appendAdditiveProperties walks the schema body and emits one
 // AdditivePropertyAdded per property present in proposed but not
-// in baseline. Bound expansion of references, which may be recursive.
-// Inline properties and items are finite and keep their full traversal.
-func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, base, prop *Schema, baseline, proposed *Spec, referenceDepth int) []AdditiveChange {
+// in baseline. Promotion comparisons bound reference expansion. Release
+// comparisons also bound structural depth and skip active schema pairs.
+func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, base, prop *Schema, baseline, proposed *Spec, depth int, active map[responseSchemaPair]bool) []AdditiveChange {
 	if base == nil || prop == nil {
 		return out
 	}
-	if base.Ref != "" || prop.Ref != "" {
-		if referenceDepth >= maxSchemaComparisonDepth {
+	if active != nil || base.Ref != "" || prop.Ref != "" {
+		if depth >= maxSchemaComparisonDepth {
 			return out
 		}
-		referenceDepth++
+		depth++
 	}
 	base, prop = resolveRef(base, baseline), resolveRef(prop, proposed)
 	if base == nil || prop == nil || base.Ref != "" || prop.Ref != "" {
 		return out
 	}
-	for name, propChild := range prop.Properties {
+	baseProperties, propProperties := base.Properties, prop.Properties
+	if active != nil {
+		pair := responseSchemaPair{base: base, target: prop}
+		if active[pair] {
+			return out
+		}
+		active[pair] = true
+		defer delete(active, pair)
+		baseProperties, propProperties = responseProperties(base, baseline), responseProperties(prop, proposed)
+	}
+	for name, propChild := range propProperties {
 		child := location
 		child.PathInSchema = joinPath(location.PathInSchema, "properties."+name)
 		child.Field = child.PathInSchema
-		if baseChild, ok := base.Properties[name]; ok {
-			out = appendAdditiveProperties(out, child, baseChild, propChild, baseline, proposed, referenceDepth)
+		if baseChild, ok := baseProperties[name]; ok {
+			out = appendAdditiveProperties(out, child, baseChild, propChild, baseline, proposed, depth, active)
 		} else {
 			out = append(out, child)
 		}
@@ -218,7 +236,7 @@ func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, bas
 				out = append(out, items)
 			}
 		} else {
-			out = appendAdditiveProperties(out, items, base.Items, prop.Items, baseline, proposed, referenceDepth)
+			out = appendAdditiveProperties(out, items, base.Items, prop.Items, baseline, proposed, depth, active)
 		}
 	}
 	return out

@@ -64,7 +64,7 @@ func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.
 		})
 		nonAdditiveFields[[5]string{b.Path, b.Method, b.Status, b.MediaType, b.PathInSchema}] = true
 	}
-	for _, a := range append(CompareAdditive(left, right), responses.narrowings...) {
+	for _, a := range append(compareAdditive(left, right, true), responses.narrowings...) {
 		if a.PathInSchema != "" && nonAdditiveFields[[5]string{a.Path, a.Method, a.Status, a.MediaType, a.PathInSchema}] {
 			continue
 		}
@@ -438,14 +438,14 @@ func releaseResponseContent(spec *Spec, response *Response, hasDocuments bool, b
 			return nil, false
 		}
 		normalized[media] = schema
-		if !releaseResponseSchemaReady(spec, schema, 0, budget) {
+		if !releaseResponseSchemaReady(spec, schema, 0, budget, make(map[*Schema]bool)) {
 			opaqueMedia[media] = true
 		}
 	}
 	return normalized, true
 }
 
-func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *int) bool {
+func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *int, active map[*Schema]bool) bool {
 	if schema == nil {
 		return true
 	}
@@ -468,29 +468,35 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 	if dialect, declared := resolved.Raw["$schema"]; declared && !supportedResponseDialect(dialect) {
 		return false
 	}
-	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) + len(resolved.prefixItems) + len(resolved.patternProperties) +
+	if active[resolved] {
+		return true
+	}
+	properties := responseProperties(resolved, spec)
+	*budget -= 1 + len(properties) + len(resolved.Required) + len(resolved.prefixItems) + len(resolved.patternProperties) +
 		len(resolved.dependentSchemas) + len(resolved.conditionals) + len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
-	if *budget < 0 || depth >= 8 {
+	if *budget < 0 || depth >= maxSchemaComparisonDepth {
 		return false
 	}
-	for _, group := range []map[string]*Schema{resolved.Properties, resolved.patternProperties, resolved.dependentSchemas, resolved.conditionals, resolved.unevaluated} {
+	active[resolved] = true
+	defer delete(active, resolved)
+	for _, group := range []map[string]*Schema{properties, resolved.patternProperties, resolved.dependentSchemas, resolved.conditionals, resolved.unevaluated} {
 		for _, key := range requestSortedKeys(group) {
-			if !releaseResponseSchemaReady(spec, group[key], depth+1, budget) {
+			if !releaseResponseSchemaReady(spec, group[key], depth+1, budget, active) {
 				return false
 			}
 		}
 	}
 	for _, alternatives := range [][]*Schema{resolved.OneOf, resolved.AnyOf, resolved.allOf, resolved.prefixItems} {
 		for _, child := range alternatives {
-			if !releaseResponseSchemaReady(spec, child, depth+1, budget) {
+			if !releaseResponseSchemaReady(spec, child, depth+1, budget, active) {
 				return false
 			}
 		}
 	}
-	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget) &&
-		releaseResponseSchemaReady(spec, resolved.additionalProperties, depth+1, budget) &&
-		releaseResponseSchemaReady(spec, resolved.contains, depth+1, budget) &&
-		releaseResponseSchemaReady(spec, resolved.not, depth+1, budget)
+	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget, active) &&
+		releaseResponseSchemaReady(spec, resolved.additionalProperties, depth+1, budget, active) &&
+		releaseResponseSchemaReady(spec, resolved.contains, depth+1, budget, active) &&
+		releaseResponseSchemaReady(spec, resolved.not, depth+1, budget, active)
 }
 
 const defaultOpenAPIResponseDialect = "https://spec.openapis.org/oas/3.1/dialect/base"
@@ -523,6 +529,13 @@ func releaseFindingSafe(f api.ReleaseDiffContractFinding) bool {
 
 func limitReleaseFindings(findings []api.ReleaseDiffContractFinding) ([]api.ReleaseDiffContractFinding, int) {
 	compare := func(a, b api.ReleaseDiffContractFinding) int {
+		// Keep confirmed authentication regressions visible through the detail cap.
+		if aWeakened, bWeakened := a.AuthenticationWeakened(), b.AuthenticationWeakened(); aWeakened != bWeakened {
+			if aWeakened {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Method, b.Method), strings.Compare(a.ResponseStatus, b.ResponseStatus),
 			strings.Compare(a.Location, b.Location), strings.Compare(a.Kind, b.Kind), strings.Compare(a.Side, b.Side),
 			strings.Compare(a.MediaType, b.MediaType))

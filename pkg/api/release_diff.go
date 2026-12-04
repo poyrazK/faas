@@ -166,6 +166,11 @@ type ReleaseDiffContractFinding struct {
 	After          any    `json:"after,omitempty"`
 }
 
+// AuthenticationWeakened reports a confirmed weakening of declared authentication.
+func (f ReleaseDiffContractFinding) AuthenticationWeakened() bool {
+	return f.Kind == "anonymous_access_added" || f.Kind == "security_requirements_weakened"
+}
+
 // ReleaseDiffBindings reports managed PostgreSQL inputs for the main workload
 // and the release command separately.
 type ReleaseDiffBindings struct {

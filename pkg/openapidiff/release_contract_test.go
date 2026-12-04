@@ -393,6 +393,46 @@ func TestDeploymentContractResolvesResponseReferencesForAdditions(t *testing.T) 
 	})
 }
 
+func TestDeploymentContractComparesRecursiveResponses(t *testing.T) {
+	document := func(schema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","components":{"schemas":{"Node":%s}},
+			"paths":{"/catalog":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":{"$ref":"#/components/schemas/Node"}}
+			}}}}}}
+		}`, schema))
+	}
+	const node = `{"type":"object","properties":{"id":{"type":"string"},"children":{"type":"array","items":{"$ref":"#/components/schemas/Node"}}}`
+	base := document(node + `,"required":["id"]}`)
+	withLabel := strings.Replace(node, `"properties":{`, `"properties":{"label":{"type":"string"},`, 1)
+	for _, tc := range []struct {
+		name, schema, kind, location string
+		breaking                     bool
+	}{
+		{name: "unchanged", schema: node + `,"required":["id"]}`},
+		{name: "removed guarantee", schema: node + "}", kind: "required_removed", location: "properties.id", breaking: true},
+		{name: "added guarantee", schema: node + `,"required":["id","label"]}`, kind: "optional_to_required", location: "properties.label"},
+		{name: "added property", schema: withLabel + `,"required":["id"]}`, kind: "property_added", location: "properties.label"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(base, document(tc.schema), true, &out)
+			if out.Status != api.ReleaseDiffContractComplete || out.UnknownCount != 0 {
+				t.Fatalf("recursive response comparison lost coverage: %+v", out)
+			}
+			findings := append(out.Breaking, out.Additions...)
+			if tc.kind == "" {
+				if len(findings) != 0 {
+					t.Fatalf("unchanged recursive schema produced findings: %+v", findings)
+				}
+			} else if len(findings) != 1 || findings[0].Kind != tc.kind || findings[0].Location != tc.location ||
+				(out.BreakingCount == 1) != tc.breaking {
+				t.Fatalf("expected one %s at %s: %+v", tc.kind, tc.location, out)
+			}
+		})
+	}
+}
+
 func TestDeploymentContractHandlesReferenceSiblings(t *testing.T) {
 	document := func(version, response, textType string) *Spec {
 		return deploymentContractFixture(t, fmt.Sprintf(`{
@@ -696,12 +736,12 @@ func TestDeploymentContractResponseRequiredGuarantees(t *testing.T) {
 	}
 }
 
-func TestDeploymentContractIgnoresOpenAPI30WriteOnlyResponseRequirements(t *testing.T) {
+func TestDeploymentContractIgnoresOpenAPI30WriteOnlyResponseProperties(t *testing.T) {
 	document := func(property, required string) *Spec {
 		return deploymentContractFixture(t, fmt.Sprintf(`{
 			"openapi":"3.0.4","components":{"schemas":{"Hint":{"type":"string","writeOnly":true}}},
 			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
-				"application/json":{"schema":{"type":"object","properties":{"requestHint":%s}%s}}
+				"application/json":{"schema":{"type":"object","properties":{%s}%s}}
 			}}}}}}
 		}`, property, required))
 	}
@@ -712,13 +752,17 @@ func TestDeploymentContractIgnoresOpenAPI30WriteOnlyResponseRequirements(t *test
 		{name: "reference", schema: `{"$ref":"#/components/schemas/Hint"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			optional := document(tc.schema, "")
-			required := document(tc.schema, `,"required":["requestHint"]`)
-			for _, pair := range [][2]*Spec{{optional, required}, {required, optional}} {
+			property := `"requestHint":` + tc.schema
+			omitted := document("", "")
+			optional := document(property, "")
+			required := document(property, `,"required":["requestHint"]`)
+			for _, pair := range [][2]*Spec{
+				{optional, required}, {required, optional}, {omitted, optional}, {required, omitted},
+			} {
 				var out api.ReleaseDiffAPIContract
 				CompareDeploymentContracts(pair[0], pair[1], true, &out)
 				if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount+out.AdditionCount+out.UnknownCount != 0 {
-					t.Fatalf("request-only requirements should leave the response contract unchanged: %+v", out)
+					t.Fatalf("request-only properties should leave the response contract unchanged: %+v", out)
 				}
 			}
 		})
@@ -746,6 +790,18 @@ func TestDeploymentContractComparesSecurityRequirements(t *testing.T) {
 	if out.Status != api.ReleaseDiffContractPartial || out.RequestStatus != api.ReleaseDiffContractPartial ||
 		out.BreakingCount != 0 || out.AdditionCount != 0 || out.UnknownCount != 1 || out.Unknowns[0].Kind != "anonymous_access_added" {
 		t.Fatalf("new anonymous access should appear as a security change for review: %+v", out)
+	}
+}
+
+func TestReleaseContractFindingLimitKeepsAuthenticationRegressions(t *testing.T) {
+	findings := make([]api.ReleaseDiffContractFinding, api.ReleaseDiffContractFindingsMax+1)
+	for i := range findings {
+		findings[i] = api.ReleaseDiffContractFinding{Path: "/a", Kind: "request_comparison_incomplete"}
+	}
+	findings[len(findings)-1] = api.ReleaseDiffContractFinding{Path: "/z", Kind: "security_requirements_weakened"}
+	limited, total := limitReleaseFindings(findings)
+	if len(limited) != api.ReleaseDiffContractFindingsMax || total != len(findings) || !limited[0].AuthenticationWeakened() {
+		t.Fatalf("authentication regression should survive the finding cap: %d of %d findings, first %+v", len(limited), total, limited[0])
 	}
 }
 

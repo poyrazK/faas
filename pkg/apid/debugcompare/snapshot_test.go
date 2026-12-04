@@ -111,6 +111,53 @@ func TestPrepareSnapshotRejectsTamperingAndMismatchedTraceScope(t *testing.T) {
 	}
 }
 
+func TestPrepareSnapshotRequiresMatchingTraceSlowCounts(t *testing.T) {
+	key := []byte("test-comparison-binding-key")
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	baselineSlow, targetSlow := int64(10), int64(12)
+	comparison := snapshotFixture(now.Add(-time.Hour))
+	comparison.Routes[0].SourceSlowRequests = &baselineSlow
+	comparison.Routes[0].MirrorSlowRequests = &targetSlow
+	comparison.Routes[0].SourceN, comparison.Routes[0].MirrorN = 120, 120
+	comparison.SnapshotProof = SnapshotProof(key, comparison, now, true)
+
+	for _, tc := range []struct {
+		name             string
+		baseline, target int64
+		wantError        bool
+	}{
+		{name: "matching counts", baseline: baselineSlow, target: targetSlow},
+		{name: "older baseline count", baseline: 1, target: targetSlow, wantError: true},
+		{name: "older target count", baseline: baselineSlow, target: 2, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := comparison
+			trace.RouteFilter = "/checkout"
+			trace.TraceBreakdown = &api.DebugCompareTraceBreakdown{
+				Route: trace.RouteFilter, SlowRequestThresholdMS: 1000,
+				Baseline: api.DebugCompareTraceCoverage{RetainedSlowRequests: tc.baseline},
+				Target:   api.DebugCompareTraceCoverage{RetainedSlowRequests: tc.target},
+			}
+			trace.SnapshotProof = SnapshotProof(key, trace, now.Add(-time.Minute), false)
+			req := api.SaveReleasePerformanceSnapshotRequest{Comparison: comparison, TraceComparisons: []api.DebugCompareResponse{trace}}
+			saved, raw, err := PrepareSnapshot(key, comparison.AppID, req, now)
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "slow-request counts differ") {
+					t.Fatalf("stale trace breakdown was accepted or rejected for the wrong reason: %v", err)
+				}
+				return
+			}
+			if err != nil || saved.EvidenceStatus != api.ReleasePerformanceEvidenceAvailable {
+				t.Fatalf("coherent snapshot should be available: %+v, %v", saved, err)
+			}
+			var evidence api.ReleasePerformanceSnapshotEvidence
+			if err := json.Unmarshal(raw, &evidence); err != nil || len(evidence.TraceBreakdowns) != 1 {
+				t.Fatalf("coherent trace was not retained: %s, %v", raw, err)
+			}
+		})
+	}
+}
+
 func snapshotFixture(now time.Time) api.DebugCompareResponse {
 	return api.DebugCompareResponse{
 		AppID:       "00000000-0000-4000-8000-000000000010",

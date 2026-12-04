@@ -201,6 +201,23 @@ func TestConfigAtPicksTheRevisionInForce(t *testing.T) {
 	}
 }
 
+func TestSummarySurfacesWeakenedAuthentication(t *testing.T) {
+	for _, kind := range []string{"anonymous_access_added", "security_requirements_weakened"} {
+		t.Run(kind, func(t *testing.T) {
+			report := api.ReleaseDiff{
+				Config: api.ReleaseDiffConfig{Known: true}, Dependencies: api.ReleaseDiffDependencies{Known: true},
+				APIContract: &api.ReleaseDiffAPIContract{
+					Status: api.ReleaseDiffContractPartial, UnknownCount: 2,
+					Unknowns: []api.ReleaseDiffContractFinding{{Kind: "response_comparison_incomplete"}, {Kind: kind}},
+				},
+			}
+			if got := Summary(report); got != "weakened authentication requires review (API contract coverage unknown)" {
+				t.Fatalf("summary omitted the confirmed authentication change: %q", got)
+			}
+		})
+	}
+}
+
 func TestCompareURLOnlyForTheSameGitHubRepository(t *testing.T) {
 	a, b := "1111111", "2222222"
 	for _, tc := range []struct {

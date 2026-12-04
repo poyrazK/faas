@@ -55,20 +55,26 @@ func PrepareSnapshot(key []byte, appID string, req api.SaveReleasePerformanceSna
 	}
 	out.SnapshotProof = ""
 	evidence := api.ReleasePerformanceSnapshotEvidence{Comparison: out, TraceBreakdowns: []api.DebugCompareTraceBreakdown{}}
-	routes := make(map[string]struct{}, len(out.Routes))
+	routes := make(map[string]api.DebugCompareRouteStats, len(out.Routes))
 	for _, row := range out.Routes {
-		routes[row.Route] = struct{}{}
+		routes[row.Route] = row
 	}
 	for _, trace := range req.TraceComparisons {
 		if _, _, ok := verifySnapshotProof(key, trace, now); !ok ||
 			!snapshotTraceMatches(out, trace, baseline, target) {
 			return api.ReleasePerformanceSnapshotSummary{}, nil, errors.New("trace breakdown must come from the same comparison windows and traffic cohort")
 		}
-		if _, ok := routes[trace.RouteFilter]; !ok {
+		route, ok := routes[trace.RouteFilter]
+		if !ok {
 			return api.ReleasePerformanceSnapshotSummary{}, nil, errors.New("trace breakdown route is outside the comparison or was included more than once")
 		}
+		breakdown := *trace.TraceBreakdown
+		if breakdown.Baseline.RetainedSlowRequests != slowRequestCount(route.SourceSlowRequests) ||
+			breakdown.Target.RetainedSlowRequests != slowRequestCount(route.MirrorSlowRequests) {
+			return api.ReleasePerformanceSnapshotSummary{}, nil, errors.New("trace breakdown slow-request counts differ from the comparison. Reload the comparison and trace breakdown before saving")
+		}
 		delete(routes, trace.RouteFilter)
-		evidence.TraceBreakdowns = append(evidence.TraceBreakdowns, *trace.TraceBreakdown)
+		evidence.TraceBreakdowns = append(evidence.TraceBreakdowns, breakdown)
 	}
 	sort.Slice(evidence.TraceBreakdowns, func(i, j int) bool { return evidence.TraceBreakdowns[i].Route < evidence.TraceBreakdowns[j].Route })
 	raw, err := json.Marshal(evidence)
@@ -92,6 +98,13 @@ func PrepareSnapshot(key []byte, appID string, req api.SaveReleasePerformanceSna
 		ID: uuid.NewSHA1(appUUID, identity).String(), BaselineDeploymentID: out.Source,
 		TargetDeploymentID: out.Mirror, ObservedAt: observed, EvidenceStatus: status,
 	}, raw, nil
+}
+
+func slowRequestCount(count *int64) int64 {
+	if count == nil {
+		return 0
+	}
+	return *count
 }
 
 func snapshotTraceMatches(base, trace api.DebugCompareResponse, before, after api.DebugCompareInterval) bool {

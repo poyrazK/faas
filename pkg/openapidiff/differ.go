@@ -1,6 +1,7 @@
 package openapidiff
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -65,6 +66,10 @@ func compareDetailed(baseline, proposed *Spec, release bool) SchemaComparison {
 		return SchemaComparison{}
 	}
 	var result SchemaComparison
+	var active map[responseSchemaPair]bool
+	if release {
+		active = make(map[responseSchemaPair]bool)
+	}
 	// Sort path keys for deterministic output (the engine sorts
 	// its own emit too, but sorting here keeps Compare pure).
 	pathKeys := unionSortedKeys(baseline.Paths, proposed.Paths)
@@ -144,7 +149,7 @@ func compareDetailed(baseline, proposed *Spec, release bool) SchemaComparison {
 						})
 						continue
 					}
-					comparison := diffSchemaDepth(pathKey, method, status, ct, baseSch, propSch, baseline, proposed, 0, release)
+					comparison := diffSchemaDepth(pathKey, method, status, ct, baseSch, propSch, baseline, proposed, 0, active)
 					result.Breaks = append(result.Breaks, comparison.Breaks...)
 					result.Unknowns = append(result.Unknowns, comparison.Unknowns...)
 					result.narrowings = append(result.narrowings, comparison.narrowings...)
@@ -162,23 +167,38 @@ func compareDetailed(baseline, proposed *Spec, release bool) SchemaComparison {
 
 const maxSchemaComparisonDepth = 8
 
-// diffSchemaDepth recursively compares two schemas at a known response.
-// The OpenAPI schema graph is allowed to be cyclic (FilterCriteria
-// self-references for its $or/$and/payload branches; the schema
-// loader survives the cycle, but the recursive differ does not).
-// depth 0 starts at the initial node; depth 8 mirrors resolveRef's
-// maxDepth and any deeper walk returns no further breaks (the
-// already-recorded break at the cycle edge is what the user reads).
-func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSpec, propSpec *Spec, depth int, release bool) SchemaComparison {
-	if depth >= maxSchemaComparisonDepth {
+type responseSchemaPair struct {
+	base, target *Schema
+}
+
+// diffSchemaDepth compares the resolved response schemas. Release diffs track
+// pairs along the active path so a repeated pair does not duplicate findings.
+// A nil active map selects the promotion comparison's existing depth limit.
+func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSpec, propSpec *Spec, depth int, active map[responseSchemaPair]bool) SchemaComparison {
+	release := active != nil
+	if !release && depth >= maxSchemaComparisonDepth {
 		return SchemaComparison{}
 	}
-	var result SchemaComparison
-	// $ref resolution. baseSpec / propSpec own their own
-	// Components; we resolve each side independently. When
-	// the resolved schemas differ the recursion handles it.
 	base = resolveRef(base, baseSpec)
 	prop = resolveRef(prop, propSpec)
+	var result SchemaComparison
+	baseProperties, propProperties := base.Properties, prop.Properties
+	if release {
+		pair := responseSchemaPair{base: base, target: prop}
+		if active[pair] {
+			return result
+		}
+		if depth >= maxSchemaComparisonDepth {
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				Code: "response_comparison_incomplete",
+			})
+			return result
+		}
+		active[pair] = true
+		defer delete(active, pair)
+		baseProperties, propProperties = responseProperties(base, baseSpec), responseProperties(prop, propSpec)
+	}
 	// Type and nullability are directional for response documents.
 	typeBreak := base.Type != prop.Type && base.Type != "" && prop.Type != ""
 	nullabilityBreak := base.Nullable != prop.Nullable
@@ -204,8 +224,8 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		})
 	}
 	// 3. Removed properties.
-	for name := range base.Properties {
-		if _, ok := prop.Properties[name]; !ok {
+	for name := range baseProperties {
+		if _, ok := propProperties[name]; !ok {
 			result.Breaks = append(result.Breaks, SchemaBreak{
 				Path: path, Method: method, Status: status, MediaType: ct,
 				Kind:         SchemaKindFieldRemoved,
@@ -226,8 +246,8 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		}
 		location := "properties." + name
 		if release {
-			_, baselineDeclared := base.Properties[name]
-			_, targetDeclared := prop.Properties[name]
+			_, baselineDeclared := baseProperties[name]
+			_, targetDeclared := propProperties[name]
 			// New declarations are already handled as property additions.
 			if baselineDeclared || !targetDeclared {
 				result.narrowings = append(result.narrowings, AdditiveChange{
@@ -245,8 +265,8 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		if _, stillRequired := propReq[name]; stillRequired {
 			continue
 		}
-		_, wasDeclared := base.Properties[name]
-		if _, stillDeclared := prop.Properties[name]; !stillDeclared && (!release || wasDeclared) {
+		_, wasDeclared := baseProperties[name]
+		if _, stillDeclared := propProperties[name]; !stillDeclared && (!release || wasDeclared) {
 			continue
 		}
 		result.Breaks = append(result.Breaks, SchemaBreak{
@@ -257,8 +277,8 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		})
 	}
 	if release && responsePropertyAdditionUnclassified(base) {
-		for name := range prop.Properties {
-			if _, alreadyDeclared := base.Properties[name]; alreadyDeclared {
+		for name := range propProperties {
+			if _, alreadyDeclared := baseProperties[name]; alreadyDeclared {
 				continue
 			}
 			result.Unknowns = append(result.Unknowns, SchemaUnknown{
@@ -308,10 +328,10 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	}
 	baselineIncompleteAtNode := unknownCode == SchemaUnknownSchemaBaselineIncomplete
 	// 5. Recurse into shared properties + Items.
-	for name, baseChild := range base.Properties {
-		if propChild, ok := prop.Properties[name]; ok {
+	for name, baseChild := range baseProperties {
+		if propChild, ok := propProperties[name]; ok {
 			childPathInSchema := "properties." + name
-			child := diffSchemaDepth(path, method, status, ct, baseChild, propChild, baseSpec, propSpec, depth+1, release)
+			child := diffSchemaDepth(path, method, status, ct, baseChild, propChild, baseSpec, propSpec, depth+1, active)
 			result.narrowings = appendNestedNarrowings(result.narrowings, child.narrowings, childPathInSchema)
 			for _, b := range child.Breaks {
 				b.PathInSchema = joinPath(childPathInSchema, b.PathInSchema)
@@ -327,7 +347,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		}
 	}
 	if base.Items != nil && prop.Items != nil {
-		child := diffSchemaDepth(path, method, status, ct, base.Items, prop.Items, baseSpec, propSpec, depth+1, release)
+		child := diffSchemaDepth(path, method, status, ct, base.Items, prop.Items, baseSpec, propSpec, depth+1, active)
 		result.narrowings = appendNestedNarrowings(result.narrowings, child.narrowings, "items")
 		for _, b := range child.Breaks {
 			b.PathInSchema = joinPath("items", b.PathInSchema)
@@ -579,7 +599,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 			base.UnsupportedFacetsSHA256 != prop.UnsupportedFacetsSHA256) ||
 		schemaDialectsDiffer(base, prop) ||
 		!reflect.DeepEqual(schemaUnsupportedFacets(base), schemaUnsupportedFacets(prop)) ||
-		!schemaMapsEqual(base.Properties, prop.Properties, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) {
+		!schemaMapsEqual(responseProperties(base, baseSpec), responseProperties(prop, propSpec), baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) {
 		return false
 	}
 	// In-place alternatives share annotations. Properties and array
@@ -605,19 +625,46 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 	return true
 }
 
-// In OpenAPI 3.0, a write-only property is required on requests only.
+// OpenAPI 3.0 write-only properties apply to the request contract.
+func responseProperties(schema *Schema, spec *Spec) map[string]*Schema {
+	if !releaseOpenAPI30(schema, spec) {
+		return schema.Properties
+	}
+	var visible map[string]*Schema
+	for name, property := range schema.Properties {
+		if responsePropertyWriteOnly(property, spec) {
+			if visible == nil {
+				visible = maps.Clone(schema.Properties)
+			}
+			delete(visible, name)
+		}
+	}
+	if visible == nil {
+		return schema.Properties
+	}
+	return visible
+}
+
 func responseRequiredProperties(schema *Schema, spec *Spec) []string {
-	if schema.projection != releaseSchemaProjection || spec == nil || !strings.HasPrefix(spec.version, "3.0.") {
+	if !releaseOpenAPI30(schema, spec) {
 		return schema.Required
 	}
 	return slices.DeleteFunc(slices.Clone(schema.Required), func(name string) bool {
-		child := resolveRef(schema.Properties[name], spec)
-		if child == nil {
-			return false
-		}
-		writeOnly, _ := child.Raw["writeOnly"].(bool)
-		return writeOnly
+		return responsePropertyWriteOnly(schema.Properties[name], spec)
 	})
+}
+
+func releaseOpenAPI30(schema *Schema, spec *Spec) bool {
+	return schema.projection == releaseSchemaProjection && spec != nil && strings.HasPrefix(spec.version, "3.0.")
+}
+
+func responsePropertyWriteOnly(property *Schema, spec *Spec) bool {
+	property = resolveRef(property, spec)
+	if property == nil {
+		return false
+	}
+	writeOnly, _ := property.Raw["writeOnly"].(bool)
+	return writeOnly
 }
 
 func equalSchemaStrings(a, b []string) bool {
