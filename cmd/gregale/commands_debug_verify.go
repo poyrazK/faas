@@ -493,7 +493,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			if out.RetryAt != nil && out.RetryAt.After(now) {
 				next = *out.RetryAt
 				message += " Next check at " + next.Format(time.RFC3339) + "."
-			} else {
+			} else if out.Reason == "health_unavailable" {
 				latest.RetryAt = new(next.UTC())
 			}
 		}

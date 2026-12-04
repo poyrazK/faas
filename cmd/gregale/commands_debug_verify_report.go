@@ -371,14 +371,14 @@ func (d *debugIncidentDirectory) recordVerificationProgress(target debugVerifica
 		return progress
 	}
 	progress.VerificationSHA256 = saved.artifactFingerprint
-	receipt, err := d.appendNote(debugIncidentNote{
+	receipt, err := d.appendNoteWithFollowUpCheck(debugIncidentNote{
 		SchemaVersion:      debugIncidentNoteSchema,
 		IncidentSHA256:     target.incidentSHA256,
 		Kind:               "test_result",
 		Text:               fmt.Sprintf("Verification %s. %s", strings.ReplaceAll(saved.Verdict, "_", " "), saved.Summary),
 		VerificationSHA256: saved.artifactFingerprint,
 		ForFollowUp:        target.noteID,
-	})
+	}, true)
 	if err != nil {
 		progress.Error = err.Error()
 		return progress

@@ -277,6 +277,10 @@ type debugIncidentNoteReceipt struct {
 }
 
 func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncidentNoteReceipt, error) {
+	return d.appendNoteWithFollowUpCheck(note, false)
+}
+
+func (d *debugIncidentDirectory) appendNoteWithFollowUpCheck(note debugIncidentNote, requireOpen bool) (debugIncidentNoteReceipt, error) {
 	lock, err := d.lockArtifacts(syscall.LOCK_EX)
 	if err != nil {
 		return debugIncidentNoteReceipt{}, err
@@ -298,7 +302,7 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 		case note.Completes != "":
 			err = d.prepareFollowUpCompletion(original, &note)
 		default:
-			err = d.validateDebugFollowUpTarget(original, note.ForFollowUp)
+			err = d.validateDebugFollowUpTarget(original, note.ForFollowUp, requireOpen)
 		}
 		if err != nil {
 			return debugIncidentNoteReceipt{}, err
@@ -321,7 +325,7 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 	}, nil
 }
 
-func (d *debugIncidentDirectory) validateDebugFollowUpTarget(incident debugBundleReview, noteID string) error {
+func (d *debugIncidentDirectory) validateDebugFollowUpTarget(incident debugBundleReview, noteID string, requireOpen bool) error {
 	notes, err := d.readNotes(incident)
 	if err != nil {
 		return err
@@ -333,7 +337,7 @@ func (d *debugIncidentDirectory) validateDebugFollowUpTarget(incident debugBundl
 	if notes[index].Kind != "next_step" {
 		return errors.New("the selected note is not a next step")
 	}
-	if debugFollowUpStates(notes)[noteID].completed() {
+	if requireOpen && debugFollowUpStates(notes)[noteID].completed() {
 		return errors.New("the follow-up is already completed")
 	}
 	return nil
