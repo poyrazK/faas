@@ -514,9 +514,39 @@ type synthAdapter struct {
 	// requestObserver records each delivered invocation in request metrics
 	// and telemetry (invocation_telemetry.go); nil records nothing.
 	requestObserver *invocationRequestObserver
+	// answerWriters bounds the background writes that record which
+	// deployment answered an event delivery; nil records inline.
+	answerWriters chan struct{}
 }
 
 func (a *synthAdapter) Wake(ctx context.Context, appID string) error { return a.wake(ctx, appID) }
+
+// recordExecutionAnswer records which deployment answered an event delivery
+// without holding the delivery: the write runs in the background while a
+// writer slot is free and inline otherwise, so a slow database delays
+// deliveries only once every slot is busy. The execution watch waits
+// api.ReleaseEventExecutionAnswerGrace for a background answer.
+func (a *synthAdapter) recordExecutionAnswer(ctx context.Context, store state.ReleaseEventExecutionAnswerStore, inv state.Invocation, deployment string) {
+	record := func(ctx context.Context) {
+		bounded, cancel := context.WithTimeout(ctx, api.ReleaseEventExecutionAnswerTimeout)
+		defer cancel()
+		if err := store.RecordReleaseEventExecutionAnswer(bounded, inv, deployment); err != nil && a.log != nil {
+			a.log.Warn("record release event handler response", "invocation", inv.ID, "err", err)
+		}
+	}
+	select {
+	case a.answerWriters <- struct{}{}:
+		// The delivery finishes before the write; keep its values, not its
+		// cancellation.
+		background := context.WithoutCancel(ctx)
+		go func() {
+			defer func() { <-a.answerWriters }()
+			record(background)
+		}()
+	default:
+		record(ctx)
+	}
+}
 
 // Invoke first wakes an instance (idempotent if RUNNING — always-Wake
 // per the Move 1 plan), then routes the synthetic envelope through
@@ -1097,12 +1127,7 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	}
 	if answeredBy != nil {
 		if deployment := answeredBy(); deployment != "" && ctx.Err() == nil {
-			bounded, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-			err := recordAnswer.RecordReleaseEventExecutionAnswer(bounded, inv, deployment)
-			cancel()
-			if err != nil && a.log != nil {
-				a.log.Warn("record release event handler response", "invocation", inv.ID, "err", err)
-			}
+			a.recordExecutionAnswer(ctx, recordAnswer, inv, deployment)
 		}
 	}
 	if rec.Code == 0 {
@@ -2054,6 +2079,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		store:           pgStore,
 		log:             log,
 		requestObserver: deps.invocationObserver,
+		answerWriters:   make(chan struct{}, api.ReleaseEventExecutionAnswerWriters),
 		wake: func(ctx context.Context, appID string) error {
 			// wake_id is discarded on the synth path (gaps analysis
 			// 2026-07-23): synthesized requests don't return a

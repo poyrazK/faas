@@ -236,15 +236,22 @@ func lockBeforeRoutingRetryItem(ctx context.Context, tx pgx.Tx, lock func(pgx.Tx
 
 // lockRoutingRetryGrantAndJob is the lock step of the deferred and batch
 // workers: the saved grant, then the replay job. A revoked grant ends the
-// attempt before the job lock, so a busy job cannot hide the revocation.
-func lockRoutingRetryGrantAndJob(ctx context.Context, q *sqlc.Queries, confirmedAccess []byte, account, job pgtype.UUID) func(pgx.Tx) error {
+// attempt before the job lock, so a busy job cannot hide the revocation. The
+// job is taken without waiting: workers on one job's items run one at a time
+// by design, so a job another worker (or a request) holds makes this retry
+// taken (key is its claim key) and the worker claims another, without
+// counting contention against it.
+func lockRoutingRetryGrantAndJob(ctx context.Context, q *sqlc.Queries, confirmedAccess []byte, account, job pgtype.UUID, key string) func(pgx.Tx) error {
 	return func(savepoint pgx.Tx) error {
 		if err := lockConfirmedRoutingRetryGrant(ctx, q, savepoint, confirmedAccess, account); err != nil {
 			return err
 		}
-		_, err := q.EventReplayBackfillLockAnyJob(ctx, savepoint, sqlc.EventReplayBackfillLockAnyJobParams{ID: job, AccountID: account})
-		if errors.Is(err, pgx.ErrNoRows) {
+		_, err := q.EventReplayBackfillTryLockAnyJob(ctx, savepoint, sqlc.EventReplayBackfillTryLockAnyJobParams{ID: job, AccountID: account})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
 			return nil
+		case routingRetryLockContended(err):
+			return routingRetryTaken{key}
 		}
 		return err
 	}
@@ -273,9 +280,12 @@ func (s *PgStore) processNextDeferredRoutingRetry(ctx context.Context, now time.
 	if err != nil {
 		return false, err
 	}
-	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, lockRoutingRetryGrantAndJob(ctx, q, item.ConfirmedAccess, item.AccountID, item.JobID))
+	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, lockRoutingRetryGrantAndJob(ctx, q, item.ConfirmedAccess, item.AccountID, item.JobID, item.ClaimKey))
 	if err != nil {
 		return false, err
+	}
+	if errors.Is(attemptErr, errRoutingRetryTaken) {
+		return false, attemptErr
 	}
 	locked, err := q.LockReleaseEventRoutingDeferredRetry(ctx, tx, sqlc.LockReleaseEventRoutingDeferredRetryParams{
 		JobID: item.JobID, OutboxID: item.OutboxID, Generation: item.Generation, NowAt: pgtypeFromTime(now),

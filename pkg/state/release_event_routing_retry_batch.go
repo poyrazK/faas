@@ -388,9 +388,12 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 	if err != nil {
 		return false, err
 	}
-	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, lockRoutingRetryGrantAndJob(ctx, q, item.ConfirmedAccess, item.AccountID, item.JobID))
+	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, lockRoutingRetryGrantAndJob(ctx, q, item.ConfirmedAccess, item.AccountID, item.JobID, item.ClaimKey))
 	if err != nil {
 		return false, err
+	}
+	if errors.Is(attemptErr, errRoutingRetryTaken) {
+		return false, attemptErr
 	}
 	// The batch's grant and the item's receipt never change after insert, so
 	// only the item's state needs the recheck under its row lock.

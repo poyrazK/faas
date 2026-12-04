@@ -19812,6 +19812,18 @@ const EventExecutionLedgerPruneBatchMax = 5000
 const ReleaseEventExecutionWatchMaxDeliveries = 1000
 const ReleaseEventExecutionWatchMaxAttempts = 5000
 
+// gatewayd-internal records which deployment answered an event subscription
+// delivery off the delivery path: at most ReleaseEventExecutionAnswerWriters
+// writes run in the background, each bounded by
+// ReleaseEventExecutionAnswerTimeout, and a delivery records inline when all
+// are busy. The execution watch counts an attempt that finished less than
+// ReleaseEventExecutionAnswerGrace ago with no answer yet as still running,
+// so a background write that lands after the attempt finished is not counted
+// as an unknown answer.
+const ReleaseEventExecutionAnswerWriters = 64
+const ReleaseEventExecutionAnswerTimeout = 500 * time.Millisecond
+const ReleaseEventExecutionAnswerGrace = 5 * time.Second
+
 const (
 	ReleaseEventHandlerCheckMaxFixtures           = 10
 	ReleaseEventHandlerCheckJSONMaxBytes          = 16 << 10

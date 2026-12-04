@@ -60,6 +60,7 @@ func checkReleaseEventExecutionRollbackEvidence(ctx context.Context, tx pgx.Tx, 
 	setReleaseEventExecutionRollbackPolicy(&report, row.MaxTerminalFailedEvents, row.PreviousDeploymentID)
 	if err := sampleReleaseEventExecutionAttempts(ctx, tx, &report, row.DeploymentID, sqlc.ReleaseEventExecutionWatchAttemptsParams{
 		WindowID: windowID, AccountID: row.AccountID, AppID: row.AppID, WindowEnd: clock,
+		AnswerGraceSince: pgtypeFromTime(clock.Time.Add(-api.ReleaseEventExecutionAnswerGrace)),
 	}); err != nil {
 		return err
 	}

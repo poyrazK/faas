@@ -1369,6 +1369,25 @@ func (q *Queries) EventReplayBackfillTryLockAccountRange(ctx context.Context, db
 	return acquired, err
 }
 
+const eventReplayBackfillTryLockAnyJob = `-- name: EventReplayBackfillTryLockAnyJob :one
+SELECT id FROM event_replay_jobs WHERE id=$1::uuid
+  AND account_id=$2::uuid FOR UPDATE NOWAIT
+`
+
+type EventReplayBackfillTryLockAnyJobParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// Routing retry workers take the job without waiting: a job another worker
+// or a request holds makes the retry taken, not contended.
+func (q *Queries) EventReplayBackfillTryLockAnyJob(ctx context.Context, db DBTX, arg EventReplayBackfillTryLockAnyJobParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, eventReplayBackfillTryLockAnyJob, arg.ID, arg.AccountID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const eventReplayBackfillWorkflowExpireRetry = `-- name: EventReplayBackfillWorkflowExpireRetry :execrows
 UPDATE event_replay_job_items i SET failure_code='target_unavailable',
        last_error='source event is no longer retained',retryable=false,updated_at=clock_timestamp()

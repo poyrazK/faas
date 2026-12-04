@@ -117,6 +117,7 @@ func (s *PgStore) SampleReleaseEventExecutionWatch(ctx context.Context, id strin
 	setReleaseEventExecutionRollbackPolicy(&report, row.MaxTerminalFailedEvents, row.PreviousDeploymentID)
 	if err := sampleReleaseEventExecutionAttempts(ctx, tx, &report, row.DeploymentID, sqlc.ReleaseEventExecutionWatchAttemptsParams{
 		WindowID: windowID, AccountID: row.AccountID, AppID: row.AppID, WindowEnd: pgtypeFromTime(earlierReleaseEventLossTime(now, end)),
+		AnswerGraceSince: pgtypeFromTime(now.Add(-api.ReleaseEventExecutionAnswerGrace)),
 	}); err != nil {
 		return nil, err
 	}

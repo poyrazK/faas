@@ -108,10 +108,15 @@ func SweepHandlerChecks(ctx context.Context, store state.Store, log *slog.Logger
 	}
 	ids, err := checks.DueReleaseEventHandlerChecks(ctx, api.PostReleaseWatchBatchSize)
 	if err != nil {
-		log.Warn("list release event handler checks", "err", err)
+		if ctx.Err() == nil {
+			log.Warn("list release event handler checks", "err", err)
+		}
 		return
 	}
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
 		bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
 		err := checks.SampleReleaseEventHandlerCheck(bounded, id)
 		cancel()

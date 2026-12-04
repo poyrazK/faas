@@ -173,6 +173,12 @@ WHERE id=sqlc.arg(id)::uuid AND state='running' FOR UPDATE;
 SELECT id FROM event_replay_jobs WHERE id=sqlc.arg(id)::uuid
   AND account_id=sqlc.arg(account_id)::uuid FOR UPDATE;
 
+-- Routing retry workers take the job without waiting: a job another worker
+-- or a request holds makes the retry taken, not contended.
+-- name: EventReplayBackfillTryLockAnyJob :one
+SELECT id FROM event_replay_jobs WHERE id=sqlc.arg(id)::uuid
+  AND account_id=sqlc.arg(account_id)::uuid FOR UPDATE NOWAIT;
+
 -- name: EventReplayBackfillInFlightCount :one
 SELECT count(*)::bigint FROM event_replay_job_items
 WHERE job_id=sqlc.arg(job_id)::uuid AND state IN ('pending','processing');

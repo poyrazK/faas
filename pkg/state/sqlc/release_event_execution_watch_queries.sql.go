@@ -241,15 +241,18 @@ const releaseEventExecutionWatchAttempts = `-- name: ReleaseEventExecutionWatchA
 WITH roots AS MATERIALIZED (
     SELECT r.root_invocation_id, r.root_created_at, r.outbox_id, r.accepted_at
     FROM event_execution_roots r
-    WHERE r.release_event_watch_id = $4::uuid
-      AND r.account_id = $2::uuid AND r.app_id = $5::uuid
+    WHERE r.release_event_watch_id = $5::uuid
+      AND r.account_id = $3::uuid AND r.app_id = $6::uuid
       AND r.accepted_at < $1::timestamptz
-    ORDER BY r.accepted_at, r.root_invocation_id LIMIT $6::integer
+    ORDER BY r.accepted_at, r.root_invocation_id LIMIT $7::integer
 )
 SELECT r.outbox_id, r.root_invocation_id, r.accepted_at,
        coalesce(o.source, '')::text AS event_source, coalesce(o.event_id, '')::text AS event_id,
        coalesce(h.attempt, 0)::integer AS attempt,
        CASE WHEN h.finished_at >= $1::timestamptz THEN 'running'
+            -- The gateway records the answer just after the attempt; a recent
+            -- attempt without one is still settling, not unknown.
+            WHEN h.finished_at > $2::timestamptz AND h.answered_by_deployment_id IS NULL THEN 'running'
             ELSE coalesce(h.outcome, '') END::text AS outcome,
        CASE WHEN h.finished_at < $1::timestamptz THEN h.answered_by_deployment_id
             END::uuid AS answered_by_deployment_id,
@@ -260,17 +263,18 @@ LEFT JOIN invocation_attempt_history h ON h.invocation_id = r.root_invocation_id
     AND h.root_created_at = r.root_created_at AND h.root_invocation_id = r.root_invocation_id
     AND h.replay_generation = 0 AND h.started_at < $1::timestamptz
 LEFT JOIN invocations i ON i.id = r.root_invocation_id AND i.created_at = r.root_created_at AND i.replay_generation = 0
-LEFT JOIN event_fanout_outbox o ON o.id = r.outbox_id AND o.account_id = $2::uuid AND o.created_at = r.accepted_at
-ORDER BY r.accepted_at, r.root_invocation_id, h.attempt LIMIT $3::integer
+LEFT JOIN event_fanout_outbox o ON o.id = r.outbox_id AND o.account_id = $3::uuid AND o.created_at = r.accepted_at
+ORDER BY r.accepted_at, r.root_invocation_id, h.attempt LIMIT $4::integer
 `
 
 type ReleaseEventExecutionWatchAttemptsParams struct {
-	WindowEnd    pgtype.Timestamptz
-	AccountID    pgtype.UUID
-	AttemptLimit int32
-	WindowID     pgtype.UUID
-	AppID        pgtype.UUID
-	RootLimit    int32
+	WindowEnd        pgtype.Timestamptz
+	AnswerGraceSince pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	AttemptLimit     int32
+	WindowID         pgtype.UUID
+	AppID            pgtype.UUID
+	RootLimit        int32
 }
 
 type ReleaseEventExecutionWatchAttemptsRow struct {
@@ -288,6 +292,7 @@ type ReleaseEventExecutionWatchAttemptsRow struct {
 func (q *Queries) ReleaseEventExecutionWatchAttempts(ctx context.Context, db DBTX, arg ReleaseEventExecutionWatchAttemptsParams) ([]ReleaseEventExecutionWatchAttemptsRow, error) {
 	rows, err := db.Query(ctx, releaseEventExecutionWatchAttempts,
 		arg.WindowEnd,
+		arg.AnswerGraceSince,
 		arg.AccountID,
 		arg.AttemptLimit,
 		arg.WindowID,

@@ -77,6 +77,9 @@ SELECT r.outbox_id, r.root_invocation_id, r.accepted_at,
        coalesce(o.source, '')::text AS event_source, coalesce(o.event_id, '')::text AS event_id,
        coalesce(h.attempt, 0)::integer AS attempt,
        CASE WHEN h.finished_at >= sqlc.arg(window_end)::timestamptz THEN 'running'
+            -- The gateway records the answer just after the attempt; a recent
+            -- attempt without one is still settling, not unknown.
+            WHEN h.finished_at > sqlc.arg(answer_grace_since)::timestamptz AND h.answered_by_deployment_id IS NULL THEN 'running'
             ELSE coalesce(h.outcome, '') END::text AS outcome,
        CASE WHEN h.finished_at < sqlc.arg(window_end)::timestamptz THEN h.answered_by_deployment_id
             END::uuid AS answered_by_deployment_id,
