@@ -70,7 +70,7 @@ func growSandboxLayer(ctx context.Context, log *slog.Logger, want int64) (res sa
 	}
 	res.FromBytes = int64(before.Blocks) * before.Bsize
 	blocks := uint64(size) / uint64(before.Bsize)
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, root.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&blocks))); errno != 0 {
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, root.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&blocks))); errno != 0 { //nolint:gosec // blocks is on this goroutine's stack and the ioctl is synchronous: no escape
 		return res, fmt.Errorf("resize %s to %d blocks: %w", dev, blocks, errno)
 	}
 	var after unix.Statfs_t
@@ -126,7 +126,7 @@ func blockDeviceBytes(dev string) (int64, error) {
 	}
 	defer func() { _ = f.Close() }()
 	var size uint64
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), unix.BLKGETSIZE64, uintptr(unsafe.Pointer(&size))); errno != 0 {
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), unix.BLKGETSIZE64, uintptr(unsafe.Pointer(&size))); errno != 0 { //nolint:gosec // size is on this goroutine's stack and the ioctl is synchronous: no escape
 		return 0, fmt.Errorf("size of %s: %w", dev, errno)
 	}
 	return int64(size), nil
