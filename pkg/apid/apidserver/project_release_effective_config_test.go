@@ -104,3 +104,46 @@ func TestProjectReleaseEffectiveConfigComparison(t *testing.T) {
 		t.Fatalf("alias changed without edits to the plain snapshots = %+v", aliasOnly)
 	}
 }
+
+func TestProjectReleaseEffectiveConfigInheritedSecretChanges(t *testing.T) {
+	plain := map[string]string{"MODE": "safe"}
+	saved := &state.ConfigRevision{}
+	own := &state.ConfigRevision{Variables: plain}
+	noSecrets := state.ProjectEnvironmentSealedPresence{BeforeKnown: true, AfterKnown: true}
+	added := state.ProjectEnvironmentSealedPresence{
+		BeforeKnown: true, AfterKnown: true, After: map[string]bool{"MODE": true},
+	}
+	removed := state.ProjectEnvironmentSealedPresence{
+		BeforeKnown: true, AfterKnown: true, Before: map[string]bool{"MODE": true},
+	}
+	unknown := state.ProjectEnvironmentSealedPresence{AfterKnown: true}
+	for _, tc := range []struct {
+		name           string
+		sealed, groups state.ProjectEnvironmentSealedPresence
+		revision       *state.ConfigRevision
+		grants         json.RawMessage
+		wantUnknown    bool
+	}{
+		{name: "sealed key added", sealed: added, groups: noSecrets, revision: saved, wantUnknown: true},
+		{name: "sealed key removed", sealed: removed, groups: noSecrets, revision: saved, wantUnknown: true},
+		{name: "group presence changed across the cutoff", sealed: noSecrets, groups: unknown, revision: saved, wantUnknown: true},
+		{name: "known group presence changed", sealed: noSecrets, groups: added, revision: saved, wantUnknown: true},
+		{name: "app override masks the inherited change", sealed: added, groups: unknown, revision: own},
+		{name: "explicit grants exclude inheritance", sealed: added, groups: unknown, revision: saved, grants: json.RawMessage(`{"OTHER":"secret:OTHER"}`)},
+		{name: "sealed source replaced by group", sealed: removed, groups: added, revision: saved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			window := &projectReleasePlainConfigWindow{before: plain, after: plain, sealed: tc.sealed}
+			intent := projectReleaseSecretIntentWindow{beforeKnown: true, afterKnown: true}
+			got := compareReleaseEffectiveConfig(api.ProjectReleaseEffectiveConfigDiff{}, window, tc.revision, tc.revision, tc.grants, tc.groups, intent)
+			if tc.wantUnknown {
+				if got.Coverage != api.ProjectReleaseImpactPartial || got.ChangedCount != 0 || got.UnknownCount != 1 ||
+					len(got.Keys) != 1 || got.Keys[0] != (api.ProjectReleaseEffectiveConfigKey{Key: "MODE", Kind: api.ProjectEffectiveConfigUnknown}) {
+					t.Fatalf("inherited secret change should leave MODE unknown: %+v", got)
+				}
+			} else if got.Coverage != api.ProjectReleaseImpactComplete || len(got.Keys) != 0 {
+				t.Fatalf("stable effective inputs should have complete coverage with no rows: %+v", got)
+			}
+		})
+	}
+}

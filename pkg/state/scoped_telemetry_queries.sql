@@ -27,28 +27,29 @@ WITH route_rows AS (
               WHEN d.id IS NULL THEN NULL
               WHEN d.scope<>sqlc.arg(scope)::text AND NOT (sqlc.arg(scope)::text='production' AND d.scope='default') THEN false
               WHEN sqlc.arg(scope)::text='default' THEN true
+              WHEN e.id IS NULL THEN NULL
+              -- The production environment also includes its historical default lane.
+              WHEN d.scope='default' THEN true
+              WHEN t.received_at<e.created_at THEN false
+              WHEN spec.environment_id IS NOT NULL THEN spec.environment_id=e.id
               WHEN EXISTS (
-                SELECT 1 FROM project_environment_workload_deployment_specs ds
-                JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
-                WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-                AND spec.environment_id=nullif(sqlc.arg(environment_id)::text,'')::uuid
+                SELECT 1 FROM project_release_activation_receipts r
+                WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
+              ) OR EXISTS (
+                SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
+                WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
+                  AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
               ) THEN true
-              WHEN EXISTS (
-                SELECT 1 FROM project_environments e
-                JOIN apps a ON a.id=d.app_id AND a.project_id=e.project_id AND a.account_id=e.account_id
-                WHERE e.id=nullif(sqlc.arg(environment_id)::text,'')::uuid AND e.slug=sqlc.arg(scope)::text AND e.account_id=t.account_id
-                AND (d.scope='default' OR EXISTS (
-                  SELECT 1 FROM project_release_activation_receipts r
-                  WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
-                ) OR EXISTS (
-                  SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
-                  WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
-                    AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
-                ))
-              ) THEN true
+              -- A pre-existing deployment needs a current pin or graph association.
+              WHEN d.created_at<e.created_at THEN false
               ELSE NULL END AS in_scope
   FROM request_telemetry t
   LEFT JOIN deployments d ON sqlc.arg(scope)::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
+  LEFT JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
+  LEFT JOIN project_environments e ON e.id=nullif(sqlc.arg(environment_id)::text,'')::uuid
+    AND e.project_id=a.project_id AND e.account_id=a.account_id AND e.slug=sqlc.arg(scope)::text
+  LEFT JOIN project_environment_workload_deployment_specs ds ON ds.deployment_id=d.id AND e.id IS NOT NULL
+  LEFT JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id AND spec.app_id=d.app_id
   WHERE t.account_id=sqlc.arg(account_id) AND t.app_id=sqlc.arg(app_id)
   AND (sqlc.narg(deployment_id)::uuid IS NULL OR t.deployment_id=sqlc.narg(deployment_id)::uuid OR t.deployment_id IS NULL)
   AND t.method=sqlc.arg(method)::text

@@ -51,6 +51,19 @@ func resolveReleasePlainInput(key string, shared, own map[string]string) resolve
 	return resolvedReleasePlainInput{}
 }
 
+type releaseInheritedSecrets struct {
+	sealed, groups           map[string]bool
+	sealedKnown, groupsKnown bool
+}
+
+func (secrets releaseInheritedSecrets) presence(key string, plain resolvedReleasePlainInput) (present, unknown bool) {
+	if plain.origin == api.ReleaseDiffAppConfig {
+		return false, false
+	}
+	present = secrets.sealedKnown && secrets.sealed[key] || secrets.groupsKnown && secrets.groups[key]
+	return present, !present && (!secrets.sealedKnown || !secrets.groupsKnown)
+}
+
 func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, window *projectReleasePlainConfigWindow,
 	before, after *state.ConfigRevision, secretOverrides json.RawMessage, groups state.ProjectEnvironmentSealedPresence,
 	intent projectReleaseSecretIntentWindow,
@@ -62,45 +75,46 @@ func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, w
 	if len(secretOverrides) != 0 && json.Unmarshal(secretOverrides, &refs) != nil {
 		return diff
 	}
-	// The bool identifies shared edits for which an unchanged override may
-	// explain the outcome.
-	keys := make(map[string]bool, len(window.changes))
+	// Secret presence can change the effective input while both plain snapshots
+	// stay the same. The boolean records shared edits that an override can mask.
+	keys := make(map[string]bool, len(window.before)+len(before.Variables))
+	for _, inputs := range []map[string]string{window.before, window.after, before.Variables, after.Variables} {
+		for key := range inputs {
+			keys[key] = false
+		}
+	}
 	for _, change := range window.changes {
 		keys[change.Key] = true
 	}
-	for _, change := range api.ComparePlainVariableKeys(before.Variables, after.Variables) {
-		if _, exists := keys[change.Key]; !exists {
-			keys[change.Key] = false
-		}
+	inheritedBefore := releaseInheritedSecrets{
+		sealed: window.sealed.Before, groups: groups.Before,
+		sealedKnown: window.sealed.BeforeKnown, groupsKnown: groups.BeforeKnown,
 	}
-	if !intent.beforeKnown || !intent.afterKnown {
-		// An alias or suppression can change which value is delivered without
-		// changing either plain snapshot. Without intent at both boundaries
-		// every key with a saved plain value is a candidate.
-		for _, inputs := range []map[string]string{window.before, window.after, before.Variables, after.Variables} {
-			for key := range inputs {
-				if _, edited := keys[key]; !edited {
-					keys[key] = false
-				}
-			}
-		}
+	inheritedAfter := releaseInheritedSecrets{
+		sealed: window.sealed.After, groups: groups.After,
+		sealedKnown: window.sealed.AfterKnown, groupsKnown: groups.AfterKnown,
 	}
 	diff.Coverage = api.ProjectReleaseImpactComplete
 	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		from := resolveReleasePlainInput(key, window.before, before.Variables)
+		to := resolveReleasePlainInput(key, window.after, after.Variables)
+		var beforeSealed, afterSealed, beforeUnknown, afterUnknown bool
+		if len(refs) == 0 {
+			beforeSealed, beforeUnknown = inheritedBefore.presence(key, from)
+			afterSealed, afterUnknown = inheritedAfter.presence(key, to)
+		}
+		if !keys[key] && from == to && intent.beforeKnown && intent.afterKnown &&
+			!beforeUnknown && !afterUnknown && beforeSealed == afterSealed {
+			continue
+		}
 		row := api.ProjectReleaseEffectiveConfigKey{Key: key}
-		_, ownBefore := before.Variables[key]
-		_, ownAfter := after.Variables[key]
-		inheritedOpaque := len(refs) == 0 &&
-			(!ownBefore && (!window.sealed.BeforeKnown || !groups.BeforeKnown || window.sealed.Before[key] || groups.Before[key]) ||
-				!ownAfter && (!window.sealed.AfterKnown || !groups.AfterKnown || window.sealed.After[key] || groups.After[key]))
-		if inheritedOpaque || intent.mayDeliverSecret(key, intent.beforeKnown, refs, before) ||
+		if beforeSealed || afterSealed || beforeUnknown || afterUnknown ||
+			intent.mayDeliverSecret(key, intent.beforeKnown, refs, before) ||
 			intent.mayDeliverSecret(key, intent.afterKnown, refs, after) {
 			row.Kind = api.ProjectEffectiveConfigUnknown
 			diff.UnknownCount++
 			diff.Coverage = api.ProjectReleaseImpactPartial
 		} else {
-			from := resolveReleasePlainInput(key, window.before, before.Variables)
-			to := resolveReleasePlainInput(key, window.after, after.Variables)
 			row.FromOrigin, row.ToOrigin = from.origin, to.origin
 			switch {
 			case from.origin == "" && to.origin != "":

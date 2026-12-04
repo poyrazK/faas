@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 func TestScopedWorkerObservationMem(t *testing.T) {
@@ -76,7 +77,8 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	scopedApp, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "scoped-telemetry-app", Type: state.AppTypeApp, RAMMB: 128})
+	scopedApp, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "scoped-telemetry-app",
+		Type: state.AppTypeApp, RAMMB: 128, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,10 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	}
 	createDeployment := func(scope string) state.Deployment {
 		t.Helper()
-		deployment, err := s.CreateDeployment(ctx, state.Deployment{Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: scopedApp.ID, Scope: scope, ImageDigest: "sha256:scoped"})
+		deployment, err := s.CreateDeployment(ctx, state.Deployment{
+			Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: scopedApp.ID,
+			Scope: scope, ImageDigest: "sha256:scoped", TrafficPercentExplicit: true,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,6 +104,7 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	retiredStage := createStage()
 	retired := createDeployment("staging")
 	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'/retired-stage','GET',200,1,$4)", acct.ID, scopedApp.ID, retired.ID, time.Now().UTC())
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',500,999,$4)", acct.ID, scopedApp.ID, retired.ID, time.Now().UTC())
 	if err := s.UpdateDeploymentStatus(ctx, retired.ID, state.DeployCancelled, "retired stage"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +114,15 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	stage := createStage()
 	neighbor := createDeployment(api.DefaultEnvScope)
 	active := createDeployment(stage.Slug)
+	if err := s.SetDeploymentRootfs(ctx, active.ID, "/test/rootfs", "test/"+active.ID, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkDeploymentLiveDark(ctx, active.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PublishProjectReleaseSet(ctx, acct.ID, project.ID, stage.Slug, 1800, []state.ProjectReleaseMember{{AppID: scopedApp.ID, DeploymentID: active.ID}}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	// Add more neighboring route names than the route page permits.
 	for i := 0; i < api.RouteMetricsPerAppCap+2; i++ {
@@ -125,6 +140,19 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	}
 	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), scopedApp.ID, stage.Slug, stage.ID, now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("route ownership not checked")
+	}
+	trafficQuery := sqlc.ReadRouteTrafficParams{
+		AccountID: mustPgUUID(t, acct.ID), AppID: mustPgUUID(t, scopedApp.ID), Scope: stage.Slug, EnvironmentID: stage.ID,
+		Method: "GET", Path: "/stage", WindowFrom: state.NewPgtypeTime(retiredStage.CreatedAt), WindowUntil: state.NewPgtypeTime(now.Add(time.Minute)),
+	}
+	traffic, err := s.ReadRouteTraffic(ctx, trafficQuery)
+	if err != nil || traffic.AmbiguousScope || traffic.Requests != 2 || traffic.ErrorRequests != 0 || traffic.P95Ms != 1 {
+		t.Fatalf("current stage route metrics: %+v, %v", traffic, err)
+	}
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, scopedApp.ID, uuid.NewString(), now)
+	traffic, err = s.ReadRouteTraffic(ctx, trafficQuery)
+	if err != nil || !traffic.AmbiguousScope {
+		t.Fatalf("current unattributed telemetry must remain ambiguous: %+v, %v", traffic, err)
 	}
 	operation, err := s.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, serving.ID, "checked")
 	if err != nil {
