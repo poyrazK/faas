@@ -69,6 +69,7 @@ func releaseFlagChanges(before, after Flag, baseConfig, targetConfig *Config) ([
 		baselineRules[rule.ID] = i
 	}
 	rulesChanged, targetingChanged := len(before.Rules) != len(after.Rules), false
+	allocationChanged := before.Seed != after.Seed
 	var rollouts []api.ReleaseDiffFlagRollout
 	for i, next := range after.Rules {
 		pos, found := baselineRules[next.ID]
@@ -92,6 +93,7 @@ func releaseFlagChanges(before, after Flag, baseConfig, targetConfig *Config) ([
 			!reflect.DeepEqual(old.Progression, next.Progression) || !reflect.DeepEqual(old.Experiment, next.Experiment) {
 			rulesChanged = true
 		}
+		allocationChanged = allocationChanged || releaseExperimentAllocationChanged(old.Experiment, next.Experiment, baseConfig, targetConfig)
 	}
 	var fields []string
 	for _, comparison := range []struct {
@@ -107,13 +109,40 @@ func releaseFlagChanges(before, after Flag, baseConfig, targetConfig *Config) ([
 		{"rules", rulesChanged},
 		{"variants", !slices.Equal(before.Variants, after.Variants)},
 		{"edge", !reflect.DeepEqual(before.Edge, after.Edge)},
-		{"allocation", before.Seed != after.Seed},
+		{"allocation", allocationChanged},
 	} {
 		if comparison.changed {
 			fields = append(fields, comparison.field)
 		}
 	}
 	return fields, rollouts
+}
+
+func releaseExperimentAllocationChanged(before, after *RuleExperiment, baseConfig, targetConfig *Config) bool {
+	if before == nil || after == nil {
+		return false
+	}
+	return effectiveReleaseHoldout(baseConfig.Holdout) != effectiveReleaseHoldout(targetConfig.Holdout) ||
+		effectiveReleaseLayerSeed(baseConfig.Layers, before) != effectiveReleaseLayerSeed(targetConfig.Layers, after)
+}
+
+func effectiveReleaseHoldout(holdout *Holdout) Holdout {
+	if holdout == nil || holdout.BasisPoints <= 0 {
+		return Holdout{}
+	}
+	return *holdout
+}
+
+func effectiveReleaseLayerSeed(layers []Layer, experiment *RuleExperiment) string {
+	if experiment.Layer == "" || experiment.From == 0 && experiment.To == 10000 {
+		return ""
+	}
+	for _, layer := range layers {
+		if layer.Key == experiment.Layer {
+			return layer.Seed
+		}
+	}
+	return ""
 }
 
 // Target lists contain unique values and the evaluator matches by membership.

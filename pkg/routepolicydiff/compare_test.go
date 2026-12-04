@@ -61,6 +61,34 @@ func TestCompareIgnoresOrderingAndRetainsKnownChanges(t *testing.T) {
 	}
 }
 
+func TestCompareStructuredMatchIgnoresConditionOrder(t *testing.T) {
+	match := func() *api.EdgeRuleMatchExpr {
+		return &api.EdgeRuleMatchExpr{All: []api.EdgeRuleMatchExpr{
+			{Field: "method", Op: "eq", Value: "GET"},
+			{Not: &api.EdgeRuleMatchExpr{Any: []api.EdgeRuleMatchExpr{
+				{Field: "path", Op: "eq", Value: "/admin"},
+				{Field: "path", Op: "eq", Value: "/internal"},
+			}}},
+		}}
+	}
+	base := api.EdgeRuleResponse{ID: "rule", Kind: "throttle", Match: match(), Action: json.RawMessage(`{}`)}
+	next := base
+	next.Match = match()
+	slices.Reverse(next.Match.All[1].Not.Any)
+	slices.Reverse(next.Match.All)
+	var out api.ReleaseDiffRoutePolicy
+	Compare([]api.EdgeRuleResponse{base}, []api.EdgeRuleResponse{next}, &out)
+	if out.Status != api.ReleaseDiffRoutePolicyComplete || out.ChangeCount != 0 {
+		t.Fatalf("reordering a conjunction and nested disjunction should have no net effect: %+v", out)
+	}
+
+	next.Match.All[0].Not.Any[0].Value = "/other"
+	Compare([]api.EdgeRuleResponse{base}, []api.EdgeRuleResponse{next}, &out)
+	if out.ChangeCount != 1 || !slices.Equal(out.Changes[0].ChangedFields, []string{"match_expression"}) {
+		t.Fatalf("a changed selector should be reported: %+v", out)
+	}
+}
+
 func TestCompareLimitsChangesButPreservesCount(t *testing.T) {
 	rules := make([]api.EdgeRuleResponse, api.ReleaseDiffRoutePolicyChangesMax+2)
 	for i := range rules {

@@ -1099,6 +1099,11 @@ func TestDeploymentContractReportsResponseTypeDirection(t *testing.T) {
 		{name: "output starts permitting null", baseline: text, target: nullableText, breakingKind: "nullability_change"},
 		{name: "number type narrows but starts permitting null", baseline: number, target: nullableInteger, breakingKind: "nullability_change"},
 		{name: "number type narrows while constraints change", baseline: `{"type":"number","maximum":10}`, target: `{"type":"integer","maximum":20}`, unknowns: 1},
+		{name: "nullable union drops a non-null type", baseline: `{"type":["string","integer","null"]}`, target: nullableText, unknowns: 1},
+		{name: "nullable union adds a non-null type", baseline: nullableText, target: `{"type":["string","integer","null"]}`, unknowns: 1},
+		{name: "wider union starts permitting null", baseline: `{"type":["string","integer"]}`, target: `{"type":["string","integer","null"]}`, breakingKind: "nullability_change", unknowns: 1},
+		{name: "wider union has an enum that excludes null", baseline: `{"type":["string","integer"],"enum":["only"]}`, target: `{"type":["string","integer","null"],"enum":["only"]}`, unknowns: 1},
+		{name: "baseline has no declared type", baseline: `{}`, target: nullableText, unknowns: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out api.ReleaseDiffAPIContract
@@ -1112,6 +1117,8 @@ func TestDeploymentContractReportsResponseTypeDirection(t *testing.T) {
 				}
 			} else if out.BreakingCount != 1 || out.Breaking[0].Kind != tc.breakingKind {
 				t.Fatalf("expected one %s breaking finding: %+v", tc.breakingKind, out)
+			} else if tc.breakingKind == "nullability_change" && (out.Breaking[0].Before != false || out.Breaking[0].After != true) {
+				t.Fatalf("expected newly permitted null values: %+v", out.Breaking[0])
 			}
 			if tc.additions == 1 && out.Additions[0].Kind != "response_schema_narrowed" {
 				t.Fatalf("expected a compatible narrowing: %+v", out.Additions)

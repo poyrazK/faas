@@ -108,3 +108,48 @@ func TestCompareReleasedFlagsIgnoresDirectTargetingOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareReleasedFlagsAttributesExperimentAllocation(t *testing.T) {
+	fullRollout := 10000
+	experiment := func(key, layer string) Flag {
+		return Flag{Key: key, Type: "variant", Default: "control", Enabled: true,
+			Variants: []FlagVariant{{Key: "control", Weight: 5000}, {Key: "treatment", Weight: 5000}},
+			Rules: []Rule{{ID: "experiment", Rollout: &fullRollout, Experiment: &RuleExperiment{
+				Key: key + "-experiment", Unit: ExperimentUnitCustomer, Control: "control", Layer: layer, From: 0, To: 5000,
+			}}},
+		}
+	}
+	before := Config{Flags: []Flag{experiment("checkout", "checkout-layer"), experiment("search", "search-layer"), {Key: "banner", Default: true}},
+		Layers: []Layer{{Key: "checkout-layer", Seed: "checkout-seed"}, {Key: "search-layer", Seed: "search-seed"}}}
+	before.Flags[1].Rules[0].Experiment.To = 10000
+	for _, tc := range []struct {
+		name   string
+		update func(*Config)
+		keys   []string
+	}{
+		{name: "one layer changes", update: func(config *Config) { config.Layers[0].Seed = "new-checkout-seed" }, keys: []string{"checkout"}},
+		{name: "full layer changes seed", update: func(config *Config) { config.Layers[1].Seed = "new-search-seed" }},
+		{name: "holdout changes", update: func(config *Config) { config.Holdout = &Holdout{Seed: "holdout-seed", BasisPoints: 1000} }, keys: []string{"checkout", "search"}},
+		{name: "disabled holdout", update: func(config *Config) { config.Holdout = &Holdout{Seed: "holdout-seed"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after := before
+			after.Layers = slices.Clone(before.Layers)
+			tc.update(&after)
+			if err := Validate(after); err != nil {
+				t.Fatal(err)
+			}
+			var out api.ReleaseDiffFeatureFlags
+			CompareReleasedFlags(&before, &after, &out)
+			if out.Status != api.ReleaseDiffFeatureFlagsComplete || !out.EnvironmentSettingsChanged || out.ChangeCount != len(tc.keys) {
+				t.Fatalf("expected allocation changes for %v: %+v", tc.keys, out)
+			}
+			for i, key := range tc.keys {
+				change := out.Changes[i]
+				if change.Key != key || !slices.Equal(change.ChangedFields, []string{"allocation"}) {
+					t.Fatalf("expected allocation change for %s: %+v", key, change)
+				}
+			}
+		})
+	}
+}

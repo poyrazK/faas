@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -87,7 +86,7 @@ func changedFields(before, after api.EdgeRuleResponse) ([]string, bool) {
 		{"validation_mode", before.ValidateMode != after.ValidateMode},
 		{"mode", cmp.Or(before.Mode, api.EdgeRuleModeEnforce) != cmp.Or(after.Mode, api.EdgeRuleModeEnforce)},
 		{"expires_at", !equalExpiry(before.ExpiresAt, after.ExpiresAt)},
-		{"match_expression", !reflect.DeepEqual(before.Match, after.Match)},
+		{"match_expression", !equalMatchExpression(before.Match, after.Match)},
 		{"action", complete && oldAction != newAction},
 	} {
 		if check.changed {
@@ -95,6 +94,41 @@ func changedFields(before, after api.EdgeRuleResponse) ([]string, bool) {
 		}
 	}
 	return fields, complete
+}
+
+func equalMatchExpression(before, after *api.EdgeRuleMatchExpr) bool {
+	if before == nil || after == nil {
+		return before == after
+	}
+	return before.Field == after.Field && before.Op == after.Op && before.Value == after.Value &&
+		before.List == after.List && slices.Equal(before.Values, after.Values) &&
+		equalMatchExpression(before.Not, after.Not) &&
+		equalMatchChildren(before.All, after.All) && equalMatchChildren(before.Any, after.Any)
+}
+
+// Both all and any match independently of the order of their children.
+func equalMatchChildren(before, after []api.EdgeRuleMatchExpr) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for i := range before {
+		if !equalMatchExpression(&before[i], &after[i]) {
+			remaining := slices.Clone(after[i:])
+			for j := i; j < len(before); j++ {
+				pos := slices.IndexFunc(remaining, func(candidate api.EdgeRuleMatchExpr) bool {
+					return equalMatchExpression(&before[j], &candidate)
+				})
+				if pos < 0 {
+					return false
+				}
+				last := len(remaining) - 1
+				remaining[pos] = remaining[last]
+				remaining = remaining[:last]
+			}
+			return true
+		}
+	}
+	return true
 }
 
 func equalExpiry(before, after *time.Time) bool {

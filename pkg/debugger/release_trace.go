@@ -46,9 +46,9 @@ func releaseTraceCoverage(sample ReleaseTraceSamples) (api.DebugCompareTraceCove
 		SampleTruncated: len(rows) < len(sample.Rows),
 	}
 	patterns := make(map[string]api.DebugCompareTraceOccurrences)
-	seen := make(map[string]bool, len(rows))
+	tracePatterns := make(map[string]map[string]bool, len(rows))
 	for _, row := range rows {
-		if row.RequestID == "" || row.TraceID == "" || row.TraceInferred || seen[row.TraceID] {
+		if row.RequestID == "" || row.TraceID == "" || row.TraceInferred {
 			continue
 		}
 		spans, truncated := ParseSpans(row.Spans)
@@ -61,15 +61,18 @@ func releaseTraceCoverage(sample ReleaseTraceSamples) (api.DebugCompareTraceCove
 		if path == nil || !path.Complete || path.DurationMS <= 0 {
 			continue
 		}
-		coverage.UsableTraces++
-		seen[row.TraceID] = true
-		onPath := make(map[string]bool)
-		for _, span := range path.Spans {
-			if kind := releaseTracePattern(span); kind != "" {
-				onPath[kind] = true
-			}
+		seen, usable := tracePatterns[row.TraceID]
+		if !usable {
+			coverage.UsableTraces++
+			seen = make(map[string]bool)
+			tracePatterns[row.TraceID] = seen
 		}
-		for kind := range onPath {
+		for _, span := range path.Spans {
+			kind := releaseTracePattern(span)
+			if kind == "" || seen[kind] {
+				continue
+			}
+			seen[kind] = true
 			pattern := patterns[kind]
 			pattern.Traces++
 			if pattern.ExampleRequestID == "" {

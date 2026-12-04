@@ -203,10 +203,16 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	}
 	// Type and nullability are directional for response documents.
 	typeBreak := base.Type != prop.Type && base.Type != "" && prop.Type != ""
-	nullabilityBreak := base.Nullable != prop.Nullable
+	baseNullable, propNullable := base.Nullable, prop.Nullable
+	nullabilityBreak := baseNullable != propNullable
+	if release {
+		var baseKnown, propKnown bool
+		baseNullable, baseKnown = responseDeclaredNullability(base, baseSpec)
+		propNullable, propKnown = responseDeclaredNullability(prop, propSpec)
+		nullabilityBreak = baseKnown && propKnown && !baseNullable && propNullable && prop.Type != "null"
+	}
 	if release && base.Type != "" && prop.Type != "" {
 		typeBreak = !responseAllowsType(base, prop.Type)
-		nullabilityBreak = prop.Type != "null" && prop.Nullable && !responseAllowsType(base, "null")
 		if !typeBreak && !nullabilityBreak && releaseSchemaPair(base, prop) && responseSchemaNarrows(base, prop, baseSpec, propSpec) {
 			result.narrowings = append(result.narrowings, AdditiveChange{
 				Kind: AdditiveResponseSchemaNarrowed, Path: path, Method: method, Status: status, MediaType: ct,
@@ -222,7 +228,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	if nullabilityBreak {
 		result.Breaks = append(result.Breaks, SchemaBreak{
 			Path: path, Method: method, Status: status, MediaType: ct,
-			Kind: SchemaKindNullabilityChange, Before: base.Nullable, After: prop.Nullable,
+			Kind: SchemaKindNullabilityChange, Before: baseNullable, After: propNullable,
 		})
 	}
 	// 3. Removed properties.
@@ -374,6 +380,25 @@ func appendNestedNarrowings(out, nested []AdditiveChange, parent string) []Addit
 
 func responseAllowsType(schema *Schema, kind string) bool {
 	return schema.Type == kind || (schema.Type == "number" && kind == "integer") || (schema.Nullable && kind == "null")
+}
+
+func responseDeclaredNullability(schema *Schema, spec *Spec) (nullable, known bool) {
+	if schema.Type != "" {
+		return responseAllowsType(schema, "null"), true
+	}
+	if strings.HasPrefix(spec.OpenAPIVersion(), "3.1.") {
+		// Larger unions retain their types in the document's raw schema.
+		types := schemaTypeList(schema.Raw["type"])
+		if !slices.Contains(types, "null") {
+			return false, len(types) > 0
+		}
+		facets := schemaUnsupportedFacets(schema)
+		delete(facets, "type")
+		// Other assertions can still exclude null from a declared union.
+		return true, len(facets) == 0 && len(schema.OneOf) == 0 && len(schema.AnyOf) == 0 &&
+			len(schema.allOf) == 0 && schema.not == nil && len(schema.conditionals) == 0
+	}
+	return false, false
 }
 
 // Record a compatible refinement when the response's declared types narrow
