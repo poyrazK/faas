@@ -7,6 +7,11 @@ for one customer's traffic.
 
 ## Write the rule
 
+Start from `deploy/waf-emergency/library.json` when the CVE is already
+there (Log4Shell, Spring4Shell, Text4Shell, the Next.js middleware bypass,
+React Server Components); `deploy/waf-emergency/README.md` says what each
+matches and what to watch for.
+
 One SecLang `SecRule` per rule (a chain counts as one):
 
 - its `id` is 10000 plus the GM number (`GM-0042` → `id:10042`);
@@ -56,8 +61,8 @@ with `[running v0]`.
 
 ## Cost
 
-Emergency checks have their own check slots on each gateway (a quarter of the
-`kind=waf` in-path slots, at least one, in a pool of their own; under a flood
+Emergency checks have their own check slots on each gateway (half the
+`kind=waf` in-path slots rounded up, at least two, in a pool of their own; under a flood
 of both kinds the checks can hold every processor) and their own
 budget per app (250 ms of checking a second), apart from the slots and budget
 of apps' `kind=waf` rules, so a flood of emergency checks never takes an app's own
@@ -68,6 +73,10 @@ through and counts `gateway_waf_emergency_checks_total{outcome="skipped"}`;
 `gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
 an app's exclusions; the gateway then serves the app as last read, within the
 stale window.
-`gateway_waf_emergency_check_seconds` is the latency the check adds (50
-rules: about 60 µs on an M3 Pro). `FAAS_EDGE_WAF_INLINE_DISABLED=1` on a
+`gateway_waf_emergency_check_seconds` is the latency the check adds. It
+grows with the number of active rules, a few microseconds per rule per
+request: with 50 rules on the 4-vCPU test box the in-path check is about
+0.19 ms at the median and 0.4–0.6 ms at p95 up to 250 req/s
+(`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_EMERGENCY=50`). Keep
+the active set small: retire a rule once its CVE is patched upstream. `FAAS_EDGE_WAF_INLINE_DISABLED=1` on a
 gateway turns these checks off with the other in-path WAF checks.

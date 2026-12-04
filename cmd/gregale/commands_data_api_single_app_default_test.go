@@ -74,6 +74,7 @@ func TestDataAPIDeployShipsLocalMigrationsToSingleAppAPIs(t *testing.T) {
 			defer base.Close()
 			served := servedDataAPIRuntime(t, "served-by-the-control-plane")
 			var uploaded map[string]string
+			var keys []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == "GET" && r.URL.Path == "/v1/apps/notes-data/data-api/runtime":
@@ -92,6 +93,7 @@ func TestDataAPIDeployShipsLocalMigrationsToSingleAppAPIs(t *testing.T) {
 						t.Error(err)
 					}
 					uploaded = uploadedSourceFiles(t, r.Header.Get("Content-Type"), body)
+					keys = append(keys, r.Header.Get("Idempotency-Key"))
 					r.Body = io.NopCloser(strings.NewReader(string(body)))
 					base.Config.Handler.ServeHTTP(w, r)
 				default:
@@ -109,6 +111,14 @@ func TestDataAPIDeployShipsLocalMigrationsToSingleAppAPIs(t *testing.T) {
 			}
 			if tc.want && !strings.Contains(uploaded["data-api/Procfile"], "release: node migrations/release.mjs") {
 				t.Fatalf("Procfile lacks the release task: %q", uploaded["data-api/Procfile"])
+			}
+			// The same project deployed again (say after gregale add ai
+			// changed only env) is a new deploy, not a replay of the first.
+			if code := cmdDataAPI(append([]string{"deploy", "notes-data"}, tc.args...)); code != 0 {
+				t.Fatal("second deploy failed", code)
+			}
+			if len(keys) != 2 || keys[0] == "" || keys[0] == keys[1] {
+				t.Fatalf("deploy Idempotency-Keys = %q, want two distinct keys", keys)
 			}
 		})
 	}

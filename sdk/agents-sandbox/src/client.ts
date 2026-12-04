@@ -55,6 +55,14 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
   /**
+   * Start a preset desktop session on a saved desktop profile, the desktop
+   * user's home without caches (ADR-20261124075005 amendment 10). read_write
+   * (default) saves it back at close, on saveDesktopProfile() and when a
+   * person leaves the live view; one live session at a time may hold a
+   * profile read_write. Desktop and browser profiles share names.
+   */
+  desktopProfile?: { name: string; mode?: 'read_write' | 'read_only' };
+  /**
    * Record the browser session (needs browser), or the desktop of a preset
    * desktop session: its frames, paused while a person holds control, and a
    * timeline of its actions, kept for the plan's retention days.
@@ -209,20 +217,23 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   /** The account's saved browser profiles, by name. */
   async listBrowserProfiles(): Promise<GregaleBrowserProfile[]> {
     const list = await this.#api.control<{ items: BrowserProfileView[] }>('GET', '/v1/browser-profiles');
-    return list.items.map((p) => ({
-      name: p.name,
-      bytes: p.bytes,
-      generation: p.generation,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-      lastUsedAt: p.last_used_at,
-      ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
-    }));
+    return list.items.map(profileView);
   }
 
   /** Deletes a saved browser profile; refused while a live session holds it. */
   async deleteBrowserProfile(name: string): Promise<void> {
     await this.#api.control('DELETE', `/v1/browser-profiles/${encodeURIComponent(name)}`);
+  }
+
+  /** The account's saved desktop profiles, by name. */
+  async listDesktopProfiles(): Promise<GregaleBrowserProfile[]> {
+    const list = await this.#api.control<{ items: BrowserProfileView[] }>('GET', '/v1/desktop-profiles');
+    return list.items.map(profileView);
+  }
+
+  /** Deletes a saved desktop profile; refused while a live session holds it. */
+  async deleteDesktopProfile(name: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/desktop-profiles/${encodeURIComponent(name)}`);
   }
 
   /**
@@ -289,6 +300,19 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   }
 }
 
+/** A browser or desktop profile as the API lists it. */
+function profileView(p: BrowserProfileView): GregaleBrowserProfile {
+  return {
+    name: p.name,
+    bytes: p.bytes,
+    generation: p.generation,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+    lastUsedAt: p.last_used_at,
+    ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
+  };
+}
+
 /** The create request for options, as POST /v1/sandboxes takes it. */
 function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
   let network = options.network;
@@ -311,6 +335,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,
     browser_profile: options.browserProfile,
+    desktop_profile: options.desktopProfile,
     record: options.record || undefined,
   };
 }

@@ -80,11 +80,15 @@ func TestLocalImagesPlanProblem(t *testing.T) {
 }
 
 func TestLocalImagesFlagProblem(t *testing.T) {
-	if err := main.LocalImagesFlagProblem(map[string]bool{"local-images": true, "only": true}); err != nil {
-		t.Fatalf("--only refused: %v", err)
+	// Atomic releases and the project preview work with local images
+	// (ADR-20261130140000 amendment 1).
+	for _, flag := range []string{"only", "atomic", "safe", "verify", "migrate", "workers", "stabilize", "progressive", "dry-run", "diff"} {
+		if err := main.LocalImagesFlagProblem(map[string]bool{"local-images": true, flag: true}); err != nil {
+			t.Fatalf("--%s refused: %v", flag, err)
+		}
 	}
-	err := main.LocalImagesFlagProblem(map[string]bool{"local-images": true, "image": true, "atomic": true})
-	if err == nil || !strings.Contains(err.Error(), "--atomic, --image") {
+	err := main.LocalImagesFlagProblem(map[string]bool{"local-images": true, "image": true, "server-diff": true})
+	if err == nil || !strings.Contains(err.Error(), "--image, --server-diff") {
 		t.Fatalf("conflicts: %v", err)
 	}
 }
