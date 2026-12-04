@@ -110,4 +110,39 @@ asks for a digest reference or credentials.
 
 **Compatibility.** An apid without this amendment ignores `image_pins` and
 refuses tags and mixed projects as before, so a newer CLI fails closed.
-Deploy apid before the CLI. Managed resource declarations are still refused.
+Deploy apid before the CLI. Managed resource declarations were still refused (see amendment 2).
+
+## Amendment 2 (2026-12-05): Compose datastores in atomic releases
+
+Amendment 1 still refused any project that declares a datastore (a Compose
+`postgres`, `redis`, `mysql`, … service), so the common shape of an app plus
+its database could never release atomically.
+
+Datastores are not release members: a project deploy provides some of them
+as managed databases and caches and binds their connection keys to the
+services that use them, which is application configuration, not a candidate
+artifact. An atomic release may therefore carry datastores only when it
+leaves them exactly as they are:
+
+- **Membership.** The Compose file declares the same datastore services as
+  the project's last non-atomic production deploy. apid records that list in
+  `project_compose_datastores` on every such deploy. Adding or removing a
+  datastore service is refused, and so is a project with datastores whose
+  last deploy predates the record.
+- **Bound.** For every datastore Gregale provides (managed PostgreSQL, and
+  managed Redis where enabled), the release plan would provision and bind
+  nothing: every consuming service already has its connection key. A
+  datastore that still needs a database, a cache or a binding is refused.
+- **Not provided.** Datastores Gregale does not provide (mysql, mongo, a
+  postgres the plan cannot hold) change nothing at deploy. They are admitted
+  and listed with their usual warning.
+
+Each refusal names the datastore and the remedy: deploy once without
+`--atomic`, which provisions, binds or records the change, then release
+atomically. The plan evaluates datastores in the default production
+configuration scope a normal production deploy writes. `deploy check
+--atomic` reports the membership rule; the binding rule needs the Compose
+configuration, so the check reports it as decided at plan time. Service
+additions (`--add-services`) follow the same rules. The migration is
+expand-only; an apid without this amendment keeps refusing datastores, so
+there is no ordering requirement beyond deploying apid.

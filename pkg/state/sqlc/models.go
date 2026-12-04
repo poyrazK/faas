@@ -14579,6 +14579,13 @@ type ProjectBindingVerificationRun struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type ProjectComposeDatastore struct {
+	ProjectID pgtype.UUID
+	AccountID pgtype.UUID
+	Names     []string
+	UpdatedAt pgtype.Timestamptz
+}
+
 type ProjectDeployRollbackMember struct {
 	DeploymentID  pgtype.UUID
 	ProjectID     pgtype.UUID

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/releasedatastores"
 	"github.com/onebox-faas/faas/pkg/apid/serviceadditions"
 	"github.com/onebox-faas/faas/pkg/reconcile"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -45,7 +46,7 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 	var sourceErr error
 	if req.AddServices {
 		safe := &api.ProjectSafeRelease{AddServices: true, PreviousReleaseID: baseline.ID, TTLSeconds: baseline.TTLSeconds}
-		_, sourceErr = serviceadditions.Plan(ctx, store, account, project, safe, apps, scan)
+		_, sourceErr = serviceadditions.Plan(ctx, store, account, project, safe, apps, scan, serviceadditions.PlanSources{DatastoresVerified: true})
 		r.identities["service_additions"] = api.ProjectReleaseAdditionsPolicyID(safe.Additions)
 	} else {
 		apps, sourceErr = state.ProjectAppsForEnvironment(ctx, store, account.ID, project.ID, "production", apps)
@@ -63,7 +64,9 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 			sourceErr = fmt.Errorf("an atomic release pins at most %d image tags and uploads at most %d local images", api.MaxProjectImagePins, api.MaxProjectLocalImages)
 		}
 		if sourceErr == nil {
-			_, sourceErr = reconcile.ProjectSafeReleaseApps(serving, scan, req.Migrate, req.Workers, reconcile.NewProjectReleaseSources(req.LocalImages, req.ImagePins))
+			sources := reconcile.NewProjectReleaseSources(req.LocalImages, req.ImagePins)
+			sources.DatastoresVerified = true // checkAtomicDatastores reports them
+			_, sourceErr = reconcile.ProjectSafeReleaseApps(serving, scan, req.Migrate, req.Workers, sources)
 			if sourceErr == nil && reconcile.ProjectReleaseHasImages(scan) && len(req.ReleaseConfig) > 0 {
 				sourceErr = fmt.Errorf("atomic image releases cannot also change configuration")
 			}
@@ -74,6 +77,7 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 	} else {
 		r.add("atomic_source_compatible", "passed", "", "Source matches the requested atomic project membership and workload settings.", "")
 	}
+	checkAtomicDatastores(ctx, r, store, account, project, scan)
 	if reconcile.ProjectReleaseHasImages(scan) {
 		checkAtomicImageSourceManifests(r, req.Workloads)
 	}
@@ -176,5 +180,28 @@ func checkAtomicImageSourceManifests(r *report, items []api.ProjectDeploymentChe
 		default:
 			r.add("atomic_image_manifest_absent", "passed", item.Workload.Name, "No Gregale source manifest was found.", "")
 		}
+	}
+}
+
+// checkAtomicDatastores reports whether the release leaves the project's
+// datastores as they are (ADR-20261019120004 amendment 2). Membership is
+// checked against what the last deploy recorded; whether each one is already
+// bound needs the Compose configuration, so the release plan checks that.
+func checkAtomicDatastores(ctx context.Context, r *report, store Reader, account state.Account, project state.Project, scan reposcan.Result) {
+	var record releasedatastores.Record
+	if reader, ok := store.(state.ProjectComposeDatastoreStore); ok {
+		names, known, err := reader.ProjectComposeDatastores(ctx, account.ID, project.ID)
+		if err != nil {
+			r.add("atomic_datastores_unavailable", "unknown", "", "The project's recorded datastores could not be read.", "Retry the check.")
+			return
+		}
+		record = releasedatastores.Record{Names: names, Known: known}
+	}
+	if err := releasedatastores.Verify(scan.Managed, record, nil); err != nil {
+		r.add("atomic_datastores_changed", "blocked", "", "The release would change the project's datastores: "+err.Error()+".", "Deploy once without --atomic to apply the datastore change, then release atomically.")
+		return
+	}
+	if len(scan.Managed) > 0 {
+		r.add("atomic_datastores_bound_at_plan", "unknown", "", "The datastores match the project's last deploy; the release plan confirms each one Gregale provides is already bound.", "Run the atomic deploy; its plan refuses a datastore that still needs provisioning.")
 	}
 }

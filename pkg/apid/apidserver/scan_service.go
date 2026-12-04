@@ -2338,7 +2338,9 @@ func (s *server) scanService(
 		callableServices = append(callableServices, w.Name)
 	}
 	planScope := req.Environment
-	if planScope == "" {
+	if state.IsProductionScope(planScope) {
+		// An atomic release names production explicitly; its configuration
+		// lives in the default scope a production deploy writes.
 		planScope = api.DefaultEnvScope
 	}
 	// Compose postgres services become managed databases where the account
@@ -2605,6 +2607,9 @@ func (s *server) scanService(
 				return nil, state.Project{}, nil, nil, nil, nil, api.ErrValidation(fmt.Sprintf("workload %q: %s", workload.Name, api.AtomicImageSourceManifestMessage))
 			}
 		}
+		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
 		if _, _, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}
@@ -2706,6 +2711,9 @@ func (s *server) scanService(
 	}
 
 	if req.SafeRelease != nil {
+		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
 		project, apps, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier})
 		if prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
@@ -3159,6 +3167,7 @@ func (s *server) scanService(
 			return postReconcileProblem(problem)
 		}
 	}
+	s.recordProjectComposeDatastores(r.Context(), acct, project, req.Environment, result.Managed)
 	if len(manifestBuckets) > 0 {
 		apps, err := s.store.AppsForProject(r.Context(), acct.ID, project.ID)
 		if err != nil {
