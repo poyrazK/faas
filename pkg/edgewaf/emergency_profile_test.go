@@ -12,7 +12,7 @@ import (
 // emergencyLoadSet is the WAF load test's emergency set
 // (cmd/e2e wafEmergencyLoadRules): the starter library, then generated rules
 // of the same four shapes, n rules in all.
-func emergencyLoadSet(b *testing.B, n int) api.EdgeWAFEmergencyRuleSet {
+func emergencyLoadSet(b testing.TB, n int) api.EdgeWAFEmergencyRuleSet {
 	b.Helper()
 	set := loadEmergencyLibrary(b)
 	if len(set.Rules) > n {
