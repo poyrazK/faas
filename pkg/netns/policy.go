@@ -410,10 +410,12 @@ type PrivateInputAllowRule struct {
 // that resolves to this node (ADR-20261020123000).
 var tenantHairpinTCPPorts = []int{80, 443}
 
-// hostICMPv6Types are the ICMPv6 types the host's input chain accepts on
-// every interface: neighbor discovery (its own IPv6 needs it) and the error
-// types path MTU discovery and connection failures depend on.
-const hostICMPv6Types = "destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert"
+// hostNDTypes are the neighbor discovery messages the host accepts on its
+// public interface: its own IPv6 needs them, and neighbor advertisements are
+// not conntrack-tracked. Router advertisements stay dropped (hosts configure
+// IPv6 statically) and ICMPv6 errors for real flows already pass as
+// ct related, so neither is listed. Echo requests stay dropped like IPv4's.
+const hostNDTypes = "nd-neighbor-solicit, nd-neighbor-advert"
 
 // DefaultHostPolicy is the platform-wide host nftables policy. Source of
 // truth for the deny-lists per spec §11. Do not inline these values
@@ -783,12 +785,16 @@ func (h HostPolicy) Render() string {
 	fmt.Fprintf(&b, "    iifname %q tcp dport { %s } accept\n", h.BridgeName, joinInts(tenantHairpinTCPPorts, ","))
 	fmt.Fprintf(&b, "    iifname %q meta l4proto { icmp, ipv6-icmp } accept\n", h.BridgeName)
 	fmt.Fprintf(&b, "    iifname %q drop\n", h.BridgeName)
-	// The host's own IPv6 needs neighbor discovery: neighbor advertisements
-	// are not conntrack-tracked, so without this the gateway's replies drop
-	// under policy drop and IPv6 egress dies once the neighbor cache is
-	// flushed (2026-12-03: every Neon connect waited ~9 s for v6 to time
-	// out). Packet-too-big keeps v6 path MTU discovery working.
-	b.WriteString("    meta l4proto ipv6-icmp icmpv6 type { " + hostICMPv6Types + " } accept comment \"host ICMPv6: neighbor discovery and errors\"\n")
+	// The host's own IPv6 needs neighbor discovery on its public interface:
+	// without it the gateway's advertisements drop under policy drop and IPv6
+	// egress dies once the neighbor cache is flushed (2026-12-03: every Neon
+	// connect waited ~9 s for v6 to time out). Only the public interface, so
+	// tenant bridges (br-tenants, private networks) never reach the host's
+	// neighbor cache; hop limit 255 proves on-link origin (RFC 4861), and MLD
+	// queries from the link keep solicited-node membership alive on snooping
+	// switches.
+	fmt.Fprintf(&b, "    iifname %q icmpv6 type { %s } ip6 hoplimit 255 accept comment %q\n", h.PublicIface, hostNDTypes, "host IPv6 neighbor discovery")
+	fmt.Fprintf(&b, "    iifname %q icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept comment %q\n", h.PublicIface, "host IPv6 multicast listener queries")
 	switch {
 	case len(h.PublicEntryAddrs) > 0:
 		// The drops come before sshd's accept, so the entry addresses carry

@@ -1264,24 +1264,38 @@ func TestHostPolicyPublicEntryNoHTTPClosesPort80(t *testing.T) {
 
 // TestHostPolicyRenderAcceptsHostNeighborDiscovery: the input chain's policy
 // is drop and neighbor advertisements are not conntrack-tracked, so the host's
-// own IPv6 needs an explicit ICMPv6 accept on every interface, not just the
-// tenant bridge. Without it IPv6 egress dies once the gateway's neighbor entry
-// is flushed (2026-12-03 on the OVH control plane).
+// own IPv6 needs an explicit neighbor discovery accept, or IPv6 egress dies
+// once the gateway's neighbor entry is flushed (2026-12-03 on the OVH control
+// plane). The accept is limited to the public interface: tenant bridges and
+// private network bridges must never reach the host's neighbor cache, and
+// router advertisements stay dropped.
 func TestHostPolicyRenderAcceptsHostNeighborDiscovery(t *testing.T) {
-	out := DefaultHostPolicy.Render()
+	policy := DefaultHostPolicy
+	policy.PublicIface = "enp1s0f0"
+	policy.PrivateNetworkBridges = []string{"gpn-abc123"}
+	out := policy.Render()
 	input := out[strings.Index(out, "chain input {"):]
 	input = input[:strings.Index(input, "\n  }")]
-	rule := "    meta l4proto ipv6-icmp icmpv6 type { " + hostICMPv6Types + " } accept"
-	at := strings.Index(input, rule)
-	if at < 0 {
-		t.Fatalf("input chain lacks the host ICMPv6 accept %q:\n%s", rule, input)
-	}
-	for _, typ := range []string{"nd-neighbor-solicit", "nd-neighbor-advert", "nd-router-advert", "packet-too-big"} {
-		if !strings.Contains(hostICMPv6Types, typ) {
-			t.Errorf("host ICMPv6 accept misses %s", typ)
+	for _, rule := range []string{
+		`iifname "enp1s0f0" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept`,
+		`iifname "enp1s0f0" icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept`,
+	} {
+		if !strings.Contains(input, rule) {
+			t.Fatalf("input chain lacks %q:\n%s", rule, input)
 		}
 	}
-	if bridgeDrop := strings.Index(input, `iifname "br-tenants" drop`); bridgeDrop < 0 || bridgeDrop > at {
-		t.Fatalf("host ICMPv6 accept must follow the tenant bridge drop so guests stay confined:\n%s", input)
+	for _, line := range strings.Split(input, "\n") {
+		if !strings.Contains(line, "icmpv6") && !strings.Contains(line, "ipv6-icmp") {
+			continue
+		}
+		if strings.Contains(line, "nd-router-advert") {
+			t.Errorf("host accepts router advertisements: %s", line)
+		}
+		if strings.Contains(line, "accept") && !strings.Contains(line, `iifname "enp1s0f0"`) && !strings.Contains(line, `iifname "br-tenants"`) {
+			t.Errorf("ICMPv6 accept not bound to the public interface: %s", line)
+		}
+		if strings.Contains(line, "gpn-abc123") {
+			t.Errorf("private network bridge reaches a host ICMPv6 accept: %s", line)
+		}
 	}
 }
