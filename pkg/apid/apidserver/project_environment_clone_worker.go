@@ -68,11 +68,6 @@ func runProjectEnvironmentCloneWorker(ctx context.Context, log *slog.Logger) (er
 	if err = loadCloneWorkerSealing(os.Getenv, log); err != nil {
 		return err
 	}
-	// ADR 20261022111812: clone values are account values; the worker seals
-	// and opens them as apid does.
-	if err = loadAccountDomain(os.Getenv, log); err != nil {
-		return err
-	}
 	pool, err := db.OpenWithAppName(ctx, cfg.DBURL, "faas-apid-clone-worker")
 	if err != nil {
 		return errors.New("clone worker: control-plane database unavailable")
@@ -135,12 +130,21 @@ func runProjectEnvironmentCloneWorker(ctx context.Context, log *slog.Logger) (er
 // loadCloneWorkerSealing loads what the clone worker seals with. A clone
 // checkpoint seals an app secret, so the worker seals it as apid does: to
 // the runtime domain once writes moved there, bound to the account once
-// binding is on (ADR 20261022111812, ADR-20261023173624).
+// binding is on (ADR 20261022111812, ADR-20261023173624). Clone values are
+// account values, sealed and opened as apid does; recipients the worker
+// could not seal them to fail its start, as they fail apid's boot
+// (ADR-20261203090749 §2), rather than every clone.
 func loadCloneWorkerSealing(getenv func(string) string, log *slog.Logger) error {
 	if err := loadProjectEnvironmentCloneWorkerKeys(getenv); err != nil {
 		return err
 	}
-	return loadRuntimeSealDomain(getenv, log)
+	if err := loadRuntimeSealDomain(getenv, log); err != nil {
+		return err
+	}
+	if err := loadAccountDomain(getenv, log); err != nil {
+		return err
+	}
+	return checkAccountRecipients()
 }
 
 func loadProjectEnvironmentCloneWorkerKeys(getenv func(string) string) error {
