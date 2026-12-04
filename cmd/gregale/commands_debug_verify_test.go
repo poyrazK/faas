@@ -392,6 +392,7 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 	}{
 		{"idle", "inconclusive", "insufficient_traffic", 0, 0, 2, ""},
 		{"observed recovery", "recovered", "http_5xx_below_threshold", 100, 1, 0, ""},
+		{"serving release changes during verification", "inconclusive", "serving_releases_changed", 100, 1, 2, ""},
 		{"still failing", "still_failing", "http_5xx_threshold_met", 100, 10, 1, ""},
 		{"completed rollback", "recovered", "http_5xx_below_threshold", 100, 1, 0, "complete"},
 		{"pending rollback", "inconclusive", "rollback_pending", 100, 1, 2, "preparing"},
@@ -420,7 +421,8 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 						t.Errorf("expected the file's staging scope: %s", r.URL)
 					}
 					serving := "new-release"
-					if tc.reason == "rollback_target_not_serving" || replaced.Load() {
+					if tc.reason == "rollback_target_not_serving" || replaced.Load() ||
+						(tc.reason == "serving_releases_changed" && servingReads.Load() > 0) {
 						serving = "replacement-release"
 					}
 					count, failures := tc.count, tc.failures
@@ -494,6 +496,8 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 				wantNext = "rollback status --operation " + rollbackID + " -- checkout"
 			case "rollback_target_not_serving":
 				wantNext = "debug status --environment staging -- checkout"
+			case "serving_releases_changed":
+				wantNext = "--resume " + recoveryArgument(reportPath) + " --save-next"
 			}
 			if (out.NextCommand == "") != (wantNext == "") || wantNext != "" && !strings.Contains(out.NextCommand, wantNext) {
 				t.Fatalf("wrong follow-up command: %s", stdout.String())
@@ -569,6 +573,14 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 			if exit := Run([]string{"--json", "debug", "verify", "--report", reportPath}); exit != tc.exit || !bytes.Equal(saved, stdout.Bytes()) {
 				t.Fatalf("offline verify exit=%d, output=%s", exit, stdout.String())
 			}
+			if tc.reason == "serving_releases_changed" {
+				if out.Current != nil || out.Change != nil || out.RetryAt == nil || out.Resume == nil ||
+					out.Resume.Rollout != nil || servingReads.Load() != 1 ||
+					len(out.ServingDeploymentIDs) != 1 || out.ServingDeploymentIDs[0] != "replacement-release" {
+					t.Fatalf("saved verification retained superseded release evidence: %s", saved)
+				}
+				return
+			}
 			if tc.reason == "rollback_failed" || tc.reason == "rollback_target_not_serving" {
 				if out.Current != nil {
 					t.Fatalf("terminal rollback result contains post-change traffic: %s", stdout.String())
@@ -594,23 +606,31 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, limitedPath, reason, flag, value string
+		limitFinalHealth                       bool
 	}{
-		{"serving", "/v1/deployments/new-release", "serving_period_unconfirmed", "--after", rollbackCompleted.Format(time.RFC3339Nano)},
-		{"health", "/v1/apps/checkout/health", "health_unavailable", "--after", rollbackCompleted.Format(time.RFC3339Nano)},
-		{"rollback", "/v1/apps/checkout/rollbacks/" + rollbackID, "rollback_operation_unavailable", "--rollback-operation", rollbackID},
+		{"serving", "/v1/deployments/new-release", "serving_period_unconfirmed", "--after", rollbackCompleted.Format(time.RFC3339Nano), false},
+		{"health", "/v1/apps/checkout/health", "health_unavailable", "--after", rollbackCompleted.Format(time.RFC3339Nano), false},
+		{"final health", "/v1/apps/checkout/health", "health_unavailable", "--after", rollbackCompleted.Format(time.RFC3339Nano), true},
+		{"rollback", "/v1/apps/checkout/rollbacks/" + rollbackID, "rollback_operation_unavailable", "--rollback-operation", rollbackID, false},
 	} {
 		t.Run("first saved report honors the "+tc.name+" cooldown", func(t *testing.T) {
-			var limitedReads atomic.Int32
+			var limitedReads, servingReads, totalReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case tc.limitedPath:
+				totalReads.Add(1)
+				path := r.URL.Path
+				switch {
+				case path == tc.limitedPath && (!tc.limitFinalHealth || servingReads.Load() > 0):
 					limitedReads.Add(1)
 					problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
 					api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
-				case "/v1/apps/checkout":
+				case path == "/v1/apps/checkout":
 					_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
-				case "/v1/apps/checkout/health":
+				case path == "/v1/apps/checkout/health":
 					_ = json.NewEncoder(w).Encode(health(time.Now().UTC(), "new-release", 100, 0))
+				case path == "/v1/deployments/new-release" && tc.limitFinalHealth:
+					servingReads.Add(1)
+					_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: "new-release", AppID: "app-one", Scope: "staging", Status: "live",
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &rollbackCompleted, PromotedAt: &rollbackCompleted})
 				default:
 					t.Errorf("unexpected verification request: %s", r.URL)
 					http.NotFound(w, r)
@@ -637,13 +657,21 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 			if tc.flag == "--rollback-operation" && (report.Resume == nil || report.Resume.RollbackOperationID != rollbackID) {
 				t.Fatalf("resume lost the rollback operation: %s", &stdout)
 			}
+			if tc.limitFinalHealth {
+				saved, err := readDebugVerificationReport(reportPath)
+				if err != nil || saved.Resume == nil || saved.Resume.After == nil || !saved.Resume.After.Equal(rollbackCompleted) ||
+					saved.Verdict != "inconclusive" || saved.Current != nil || saved.RetryAt == nil || !saved.RetryAt.Equal(*report.RetryAt) {
+					t.Fatalf("final health read did not save a resumable check: error=%v report=%+v", err, saved)
+				}
+			}
 
+			readsBeforeResume := totalReads.Load()
 			stdout.Reset()
 			code = Run(append(args, "--resume", reportPath, "--save-next"))
 			var deferred debugVerificationReport
-			if err := json.Unmarshal(stdout.Bytes(), &deferred); err != nil || code != 2 || limitedReads.Load() != 1 ||
+			if err := json.Unmarshal(stdout.Bytes(), &deferred); err != nil || code != 2 || totalReads.Load() != readsBeforeResume ||
 				deferred.RetryAt == nil || !deferred.RetryAt.Equal(*report.RetryAt) || deferred.SavedReport != "" {
-				t.Fatalf("next command checked before the cooldown: exit=%d reads=%d decode=%v output=%s", code, limitedReads.Load(), err, &stdout)
+				t.Fatalf("next command checked before the cooldown: exit=%d reads=%d decode=%v output=%s", code, totalReads.Load()-readsBeforeResume, err, &stdout)
 			}
 		})
 	}

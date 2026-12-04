@@ -457,9 +457,14 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			if errors.Is(err, errNoOpenDebugVerificationFollowUp) {
 				return printErr("Could not recheck the verification follow-up", err)
 			}
-			if resumeSet && (dir != nil || checkOutput != "") && api.TransientReadError(err) {
+			if (resumeSet || out.Verdict == "inconclusive") && (dir != nil || checkOutput != "") && api.TransientReadError(err) {
 				now := time.Now()
-				return finish(nil, false, debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval), out.RetryAt), nil)
+				next := debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval), out.RetryAt)
+				if resumeSet {
+					return finish(nil, false, next, nil)
+				}
+				out.RetryAt = &next
+				return finish(&out, false, time.Time{}, nil)
 			}
 			return printErr("Could not verify recovery", err)
 		}
@@ -557,7 +562,7 @@ func debugVerificationCanWait(out mcpmanagement.RecoveryVerification) bool {
 	}
 	switch out.Reason {
 	case "rollout_pending", "rollback_pending", "rollback_operation_unavailable",
-		"post_change_window_pending", "serving_period_unconfirmed", "insufficient_traffic", "insufficient_error_samples",
+		"post_change_window_pending", "serving_period_unconfirmed", "serving_releases_changed", "insufficient_traffic", "insufficient_error_samples",
 		"stale_health", "stale_request_evidence", "health_unavailable",
 		"request_evidence_unavailable", "route_evidence_temporarily_unavailable", "incomplete_request_coverage",
 		"route_telemetry_incomplete", "route_attribution_incomplete":

@@ -168,7 +168,7 @@ func VerifyIncidentRecovery(ctx context.Context, client *api.Client, data []byte
 }
 
 // VerifyIncidentRecoveryWithOptions verifies a saved bundle against the selected change and symptom.
-// A transient error from the final scope check may carry retry guidance in the result.
+// A transient error from the final scope check may return the saved baseline and retry guidance.
 func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, data []byte, opts RecoveryVerificationOptions) (RecoveryVerification, error) {
 	baseline, err := decodeScopedRecoveryBaseline(data)
 	if err != nil {
@@ -185,6 +185,11 @@ func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, 
 	verification := result.value.(*RecoveryVerification)
 	if err := result.check(ctx); err != nil {
 		if api.TransientReadError(err) {
+			if retry, baselineErr := m.prepareRecoveryBaseline(baseline.appArgs(), *baseline, verification.CheckedAt); baselineErr == nil {
+				retry.inconclusive("health_unavailable", "The final scope check could not be completed. Try verification again.")
+				retry.CheckedAt, retry.RetryAt, retry.StartupGroup = verification.CheckedAt, verification.RetryAt, verification.StartupGroup
+				return *retry, err
+			}
 			return RecoveryVerification{RetryAt: verification.RetryAt}, err
 		}
 		return RecoveryVerification{}, err
@@ -462,6 +467,17 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 			}
 			if !matchesScope(current) {
 				return invalid("baseline_scope_changed", "the app or environment changed during verification")
+			}
+			if out.Verdict != "inconclusive" &&
+				!slices.Equal(sortedDeploymentIDs(health.ServingDeploymentIDs), sortedDeploymentIDs(current.ServingDeploymentIDs)) {
+				fresh, err := m.prepareRecoveryBaseline(args.appArgs, baseline, out.CheckedAt)
+				if err != nil {
+					return err
+				}
+				fresh.CheckedAt, fresh.StartupGroup = time.Now().UTC(), out.StartupGroup
+				fresh.ServingDeploymentIDs = current.ServingDeploymentIDs
+				fresh.inconclusive("serving_releases_changed", "The serving releases changed during verification. Check recovery again.")
+				*out = *fresh
 			}
 		} else {
 			current, currentEnv, err := m.scopedIncidentTarget(ctx, target)
@@ -961,7 +977,7 @@ func (o *RecoveryVerification) setRetryGuidance() {
 	}
 	var next time.Time
 	switch o.Reason {
-	case "rollout_pending", "route_evidence_temporarily_unavailable":
+	case "rollout_pending", "route_evidence_temporarily_unavailable", "serving_releases_changed":
 		next = o.CheckedAt.Add(recoveryRolloutPollInterval)
 	case "change_time_unavailable":
 		if o.awaitingRollout() {

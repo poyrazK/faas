@@ -16,7 +16,7 @@ func (out *RecoveryVerification) inconclusiveNextAction(scope appArgs, recapture
 		if id := out.ChangeDetection.DeploymentToInspect(); validateSegment(id, "deployment_id") == nil {
 			return &Recovery{Action: "inspect", Tool: "gregale_get_deployment", Arguments: map[string]any{"deployment_id": id}}
 		}
-	case "insufficient_traffic", "serving_period_unconfirmed", "route_evidence_temporarily_unavailable":
+	case "insufficient_traffic", "serving_period_unconfirmed", "serving_releases_changed", "route_evidence_temporarily_unavailable":
 		return &Recovery{Action: "retry_read", Tool: "gregale_verify_incident_recovery", ReuseInputs: true}
 	case "rollback_failed":
 		if op := out.RollbackOperation; op != nil {
