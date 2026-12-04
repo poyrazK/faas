@@ -1455,7 +1455,7 @@ export class EdgeRulesService {
      */
     slug: string,
     /**
-     * Only detections of this kind=waf edge rule id.
+     * Only detections of this kind=waf edge rule id, or of this Gregale WAF emergency rule (GM-NNNN).
      */
     rule?: string,
     /**
@@ -1494,24 +1494,34 @@ export class EdgeRulesService {
    * rules, on every plan. A rule in observe records its matches; a rule in
    * block answers 403. Lists the active rules and the rules this app
    * excludes. A rule's matches appear in the app's edge rule events as
-   * "Gregale emergency rule GM-NNNN".
+   * "Gregale emergency rule GM-NNNN". Each rule carries its observed and
+   * blocked matches on the app's requests over the window, counted by the
+   * gateways; `matches` says whether they could be read.
    *
    * @returns EdgeWAFEmergencyAppResponse The active rules and the app's exclusions.
    * @throws ApiError
    */
   public static getEdgeWafEmergency({
     slug,
+    window = '24h',
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Window to count matches over.
+     */
+    window?: '1h' | '24h' | '7d',
   }): CancelablePromise<EdgeWAFEmergencyAppResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/edge-rules/waf-emergency',
       path: {
         'slug': slug,
+      },
+      query: {
+        'window': window,
       },
       errors: {
         401: `code: unauthorized`,
