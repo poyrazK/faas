@@ -56,7 +56,7 @@ COPY --chmod=0755 images/agent-base/gregale-browser.mjs /opt/gregale/browser/gre
 RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     apk upgrade --no-cache && \
     apk add --no-cache bash git python3 ripgrep libstdc++ libgcc 'zlib>=1.4-r0' \
-      chromium nss freetype harfbuzz ttf-freefont font-noto-emoji && \
+      chromium nss freetype harfbuzz ttf-freefont font-noto-emoji sudo && \
     chmod 0755 /opt/gregale /opt/gregale/agents /opt/gregale/browser /usr/share/faas && \
     cd /opt/gregale/agents && \
     NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt npm ci --omit=dev --no-audit --no-fund && \
@@ -69,7 +69,12 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     npm cache clean --force && rm -rf /root/.npm /tmp/* && \
     if id app >/dev/null 2>&1; then :; \
     elif id node >/dev/null 2>&1; then sed -i 's/^node:/app:/' /etc/passwd; \
-    else adduser -D -u 1000 app; fi
+    else adduser -D -u 1000 app; fi && \
+    # ADR-20261027090013 §10: root inside the guest is the VM's, so app gets
+    # passwordless sudo and tools that call sudo work.
+    echo 'app ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/app && \
+    chmod 0440 /etc/sudoers.d/app && \
+    visudo -cf /etc/sudoers.d/app
 
 # The run environment comes from the preset catalog's env (vmmd sets it per
 # run); these copies only serve containers started from the OCI image, such
