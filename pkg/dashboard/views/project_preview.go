@@ -123,9 +123,16 @@ type ProjectPreviewAsyncRoute struct {
 // skip-deploy when an existing app row is matched). Empty
 // AppliedAt renders as a server-side time.Time — populated by
 // the apply handler.
+type ProjectPreviewDeploymentProblem struct {
+	Slug     string
+	Detail   string
+	Accepted bool
+}
+
 type ProjectPreviewApplyResult struct {
-	AddedSlugs   []string
-	ChangedSlugs []string
-	RemovedSlugs []string
-	AppliedAt    string
+	DeploymentProblems []ProjectPreviewDeploymentProblem
+	AddedSlugs         []string
+	ChangedSlugs       []string
+	RemovedSlugs       []string
+	AppliedAt          string
 }

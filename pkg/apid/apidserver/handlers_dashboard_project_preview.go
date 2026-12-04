@@ -59,6 +59,19 @@ func projectPreviewConfigurationNotes(hints []api.FeatureHint) []views.ProjectPr
 	return notes
 }
 
+func projectPreviewDeploymentProblems(builds []appliedBuild) []views.ProjectPreviewDeploymentProblem {
+	var problems []views.ProjectPreviewDeploymentProblem
+	for _, b := range builds {
+		if b.Error == "" {
+			continue
+		}
+		problems = append(problems, views.ProjectPreviewDeploymentProblem{
+			Slug: b.Slug, Detail: b.Error, Accepted: b.DeploymentID != "",
+		})
+	}
+	return problems
+}
+
 // projectPreviewAction is the CSRF action binding for the preview
 // form. Same shape as dashboardFireCronAction
 // (dashboard_cron_fire.go:45). Distinct from the apply-action
@@ -329,7 +342,7 @@ func (s *server) applyProjectPreview(w http.ResponseWriter, r *http.Request, log
 		ProjectSlug: slug,
 		Preview:     true,
 	}
-	resp, project, added, changed, removedSlugs, _, prob := s.scanService(synthReq, acct, planToken, true)
+	resp, project, added, changed, removedSlugs, builds, prob := s.scanService(synthReq, acct, planToken, true)
 	if prob != nil {
 		// Same contract as applyProject: apps reconcile inserted before
 		// the failing step still need kind=created for schedd to place them.
@@ -371,10 +384,11 @@ func (s *server) applyProjectPreview(w http.ResponseWriter, r *http.Request, log
 		}
 	}
 	view.ApplyResult = &views.ProjectPreviewApplyResult{
-		AddedSlugs:   addedSlugs,
-		ChangedSlugs: changedSlugs,
-		RemovedSlugs: removedSlugs,
-		AppliedAt:    time.Now().UTC().Format(time.RFC3339),
+		DeploymentProblems: projectPreviewDeploymentProblems(builds),
+		AddedSlugs:         addedSlugs,
+		ChangedSlugs:       changedSlugs,
+		RemovedSlugs:       removedSlugs,
+		AppliedAt:          time.Now().UTC().Format(time.RFC3339),
 	}
 	// Map scanPlanResponse → view (mirror submitProjectPreview
 	// success branch). The partition is the operator's record of

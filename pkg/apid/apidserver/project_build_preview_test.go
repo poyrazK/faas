@@ -1,12 +1,15 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
 	"github.com/onebox-faas/faas/pkg/featurehints"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -181,4 +184,68 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	// predicted even though the original release remains live.
 	assertPlan(webOnly, []string{"web"}, []string{"api"})
 
+}
+
+func TestProjectPreviewResourceBindingNotes(t *testing.T) {
+	workloads := []reposcan.Workload{
+		{Name: "api", AppSlug: "my-api"},
+		{Name: "web", AppSlug: "my-web"},
+	}
+	bindings := projectBindingNotes(workloads,
+		[]resolvedManagedPostgresBinding{{appSlug: "my-api"}},
+		[]resolvedManifestBucket{{appSlug: "my-web"}},
+		map[string]composePostgresProvision{"db": {bindings: []projectsetup.ManagedConsumer{{Workload: "api"}}}},
+		map[string]composeRedisProvision{"cache": {bindings: []composeRedisBinding{{Workload: "web", Value: "fixture-not-for-output"}}}},
+	)
+	if !slices.Equal(bindings["my-api"], []string{"managed PostgreSQL binding reconciliation"}) ||
+		!slices.Equal(bindings["my-web"], []string{"bucket binding reconciliation", "managed cache binding reconciliation"}) {
+		t.Fatalf("bad resource notes: %v", bindings)
+	}
+	s := &server{}
+	apps := []state.App{{ID: "a", Slug: "my-api", WorkloadName: "api"}, {ID: "b", Slug: "my-web", WorkloadName: "web"}}
+	plan := &scanPlanResponse{WillDeploy: []api.PlanAffectedApp{
+		{Slug: "my-api", ID: "a", Action: "update"}, {Slug: "my-web", ID: "b", Action: "update"},
+	}}
+	config, err := s.projectBuildConfigurations(t.Context(), state.Account{}, scanPlanRequest{Environment: "default"}, plan, workloads, apps, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectBuildPartition(plan, config, func(api.PlanAffectedApp) (bool, bool) { return false, false })
+	if len(plan.Unaffected) != 0 || len(plan.WillDeploy) != 0 || len(plan.FeatureHints) != 2 {
+		t.Fatalf("binding targets lost from configuration section: %+v", plan)
+	}
+}
+
+type previewBatchSpy struct {
+	state.Store
+	reads  int
+	states map[string]state.ProjectPreviewState
+}
+
+func (s *previewBatchSpy) ReadProductionProjectPreview(_ context.Context, _ string, _ []string, _ bool) (map[string]state.ProjectPreviewState, error) {
+	s.reads++
+	return s.states, nil
+}
+
+func TestProjectPreviewBatchesIdleLookupsAndRetainsRecovery(t *testing.T) {
+	spy := &previewBatchSpy{states: map[string]state.ProjectPreviewState{
+		"healthy": {LiveID: "base", LatestID: "base", LatestStatus: state.DeployLive},
+		"failed":  {LiveID: "before", LatestID: "broken", LatestStatus: state.DeployFailed, LatestScope: "default"},
+		"fresh":   {},
+		"stage":   {LiveID: "before", LatestID: "stage-failed", LatestStatus: state.DeployFailed, LatestScope: "staging"},
+		"active":  {LatestID: "candidate", LatestStatus: state.DeployBuilding},
+	}}
+	s := &server{store: spy}
+	selected := []state.App{{ID: "healthy"}, {ID: "failed"}, {ID: "fresh"}, {ID: "stage"}, {ID: "active"}}
+	got, err := s.projectPreviewBuildTargets(t.Context(), state.Account{}, "project", selected, nil, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, app := range got {
+		ids = append(ids, app.ID)
+	}
+	if spy.reads != 1 || !slices.Equal(ids, []string{"failed", "fresh"}) {
+		t.Fatalf("batched reads=%d builds=%v", spy.reads, ids)
+	}
 }

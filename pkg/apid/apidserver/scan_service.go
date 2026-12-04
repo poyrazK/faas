@@ -2545,7 +2545,8 @@ func (s *server) scanService(
 	var projectConfig map[string][]string
 	if ordinaryProduction && projectID != "" {
 		var err error
-		projectConfig, err = s.projectBuildConfigurations(r.Context(), acct, *req, resp, filteredW, projectApps)
+		bindingNotes := projectBindingNotes(filteredW, resolvedManifest.PostgresBindings, manifestBuckets, composePostgres, composeRedis)
+		projectConfig, err = s.projectBuildConfigurations(r.Context(), acct, *req, resp, filteredW, projectApps, bindingNotes)
 		if err != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "inspect configuration for project deploy",
 				"Gregale could not check which workload settings would change.", "Retry the project deployment plan.", err)

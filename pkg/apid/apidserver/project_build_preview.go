@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -14,7 +15,7 @@ import (
 
 // projectBuildConfigurations describes app-wide settings applied outside the
 // build diff. Keep the values themselves out of the receipt.
-func (s *server) projectBuildConfigurations(ctx context.Context, acct state.Account, req scanPlanRequest, plan *scanPlanResponse, workloads []reposcan.Workload, apps []state.App) (map[string][]string, error) {
+func (s *server) projectBuildConfigurations(ctx context.Context, acct state.Account, req scanPlanRequest, plan *scanPlanResponse, workloads []reposcan.Workload, apps []state.App, bindings map[string][]string) (map[string][]string, error) {
 	imports := make(map[string]bool)
 	for _, w := range plan.Workloads {
 		imports[w.Name] = len(w.ImportedEnvKeys) > 0
@@ -25,7 +26,7 @@ func (s *server) projectBuildConfigurations(ctx context.Context, acct state.Acco
 		if !ok {
 			continue
 		}
-		var changes []string
+		changes := append([]string(nil), bindings[app.Slug]...)
 		if w.AppProtocol != "" && w.AppProtocol != app.AppProtocol {
 			changes = append(changes, "app protocol")
 		}
@@ -71,14 +72,11 @@ func (s *server) projectBuildConfigurations(ctx context.Context, acct state.Acco
 func (s *server) refineProductionBuildPreview(ctx context.Context, acct state.Account, plan *scanPlanResponse, project state.Project, scan reposcan.Result, apps []state.App, exclude map[string]bool, noTriggers bool, crons []planCron, config map[string][]string) error {
 	changed := reconcile.PreviewWorkloadUpdates(scan, project, apps, exclude)
 	selected := selectedProjectManifestApps(scan.Workloads, apps)
-	recovery, err := productionAppsWithoutRelease(ctx, s.store, selected, nil, changed)
+	changed, err := s.projectPreviewBuildTargets(ctx, acct, project.ID, selected, changed, noTriggers, crons)
 	if err != nil {
 		return err
 	}
-	changed = append(changed, recovery...)
-	if !noTriggers {
-		changed, _ = s.planProjectDeploymentCrons(ctx, acct, selected, nil, changed, crons)
-	}
+
 	buildIDs := make(map[string]bool, len(changed))
 	for _, app := range changed {
 		buildIDs[app.ID] = true
@@ -91,6 +89,110 @@ func (s *server) refineProductionBuildPreview(ctx context.Context, acct state.Ac
 		Applied: "This preview does not include configuration supplied only at apply time. An apply with a project secrets bundle can create deployments for selected services even if their source is unchanged.",
 	})
 	return nil
+}
+
+// projectPreviewBuildTargets adds recovery and cron-driven deploys to the
+// source diff. On PostgreSQL one read serves healthy cron-free workloads;
+// only cron-active apps need the full cron planner.
+func (s *server) projectPreviewBuildTargets(ctx context.Context, acct state.Account, projectID string, selected, changed []state.App, noTriggers bool, crons []planCron) ([]state.App, error) {
+	reader, ok := s.store.(state.ProjectPreviewReader)
+	if !ok {
+		recovery, err := productionAppsWithoutRelease(ctx, s.store, selected, nil, changed)
+		if err != nil {
+			return nil, err
+		}
+		changed = append(changed, recovery...)
+		if !noTriggers {
+			changed, _ = s.planProjectDeploymentCrons(ctx, acct, selected, nil, changed, crons)
+		}
+		return changed, nil
+	}
+	queued := make(map[string]bool, len(changed))
+	for _, app := range changed {
+		queued[app.ID] = true
+	}
+	ids := make([]string, 0, len(selected))
+	for _, app := range selected {
+		if !queued[app.ID] {
+			ids = append(ids, app.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return changed, nil
+	}
+	states, err := reader.ReadProductionProjectPreview(ctx, projectID, ids, !noTriggers)
+	if err != nil {
+		return nil, err
+	}
+	desired := make(map[string]bool, len(crons))
+	for _, cron := range crons {
+		desired[strings.ToLower(cron.WorkloadName)] = true
+	}
+	var cronApps []state.App
+	for _, app := range selected {
+		if queued[app.ID] {
+			continue
+		}
+		current, ok := states[app.ID]
+		if !ok {
+			return nil, errors.New("a selected app changed while reading the preview")
+		}
+		if projectPreviewNeedsRecovery(current) {
+			changed = append(changed, app)
+			continue
+		}
+		if !noTriggers && (current.HasHTTPCrons || current.HasPreparedCron || desired[strings.ToLower(app.WorkloadName)]) {
+			cronApps = append(cronApps, app)
+		}
+	}
+	if len(cronApps) > 0 {
+		changed, _ = s.planProjectDeploymentCrons(ctx, acct, cronApps, nil, changed, crons)
+	}
+	return changed, nil
+}
+
+func projectPreviewNeedsRecovery(current state.ProjectPreviewState) bool {
+	if current.LiveID == "" {
+		return current.LatestID == "" || current.LatestStatus.IsTerminal()
+	}
+	return current.LatestID != "" && current.LatestID != current.LiveID &&
+		current.LatestStatus == state.DeployFailed && sameDeploymentScope(current.LatestScope, state.DefaultEnvScope)
+}
+
+// projectBindingNotes conservatively identifies app targets whose bindings
+// apply will reconcile. Existing bindings can be reused, so do not promise
+// a new resource or credential change.
+func projectBindingNotes(workloads []reposcan.Workload, postgres []resolvedManagedPostgresBinding, buckets []resolvedManifestBucket, composePostgres map[string]composePostgresProvision, composeRedis map[string]composeRedisProvision) map[string][]string {
+	notes := make(map[string][]string)
+	add := func(slug, note string) {
+		if slug != "" && !slices.Contains(notes[slug], note) {
+			notes[slug] = append(notes[slug], note)
+		}
+	}
+	slugs := make(map[string]string, len(workloads))
+	for _, w := range workloads {
+		slugs[w.Name] = reconcile.AppSlug(w)
+	}
+	for _, b := range postgres {
+		add(b.appSlug, "managed PostgreSQL binding reconciliation")
+	}
+	for _, b := range buckets {
+		add(b.appSlug, "bucket binding reconciliation")
+	}
+	for _, service := range composePostgres {
+		for _, b := range service.bindings {
+			add(slugs[b.Workload], "managed PostgreSQL binding reconciliation")
+		}
+	}
+	for _, service := range composeRedis {
+		for _, b := range service.bindings {
+			add(slugs[b.Workload], "managed cache binding reconciliation")
+		}
+	}
+	for _, changes := range notes {
+		slices.Sort(changes)
+	}
+	return notes
 }
 
 // recordProductionAcceptedBuilds classifies the apply receipt from actual
@@ -141,7 +243,7 @@ func projectBuildPartition(plan *scanPlanResponse, config map[string][]string, d
 			plan.FeatureHints = append(plan.FeatureHints, api.FeatureHint{
 				ID:        featurehints.IDProjectConfigurationOnly,
 				Workloads: []string{app.Slug},
-				Applied:   app.Slug + ": configuration change without a deployment: " + strings.Join(changes, ", ") + ".",
+				Applied:   app.Slug + ": configuration to reconcile without a deployment: " + strings.Join(changes, ", ") + ".",
 			})
 			continue
 		}

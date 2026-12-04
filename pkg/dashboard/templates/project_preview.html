@@ -73,7 +73,16 @@
 
     {{if .Data.ApplyResult}}
       <section class="apply-result">
-        <h2>Apply complete at <span class="stamp">{{.Data.ApplyResult.AppliedAt}}</span></h2>
+        {{if .Data.ApplyResult.DeploymentProblems}}
+          <h2>Apply recorded with deployment problems at <span class="stamp">{{.Data.ApplyResult.AppliedAt}}</span></h2>
+          <ul>
+          {{range .Data.ApplyResult.DeploymentProblems}}
+            <li><code>{{.Slug}}</code>: {{if .Accepted}}deployment accepted with a warning{{else}}deployment not accepted{{end}}. {{.Detail}}</li>
+          {{end}}
+          </ul>
+        {{else}}
+          <h2>Apply complete at <span class="stamp">{{.Data.ApplyResult.AppliedAt}}</span></h2>
+        {{end}}
         <p>
           {{if .Data.ApplyResult.AddedSlugs}}<strong>Added:</strong> {{range .Data.ApplyResult.AddedSlugs}}<code>{{.}}</code> {{end}}<br>{{end}}
           {{if .Data.ApplyResult.ChangedSlugs}}<strong>Updated:</strong> {{range .Data.ApplyResult.ChangedSlugs}}<code>{{.}}</code> {{end}}<br>{{end}}
