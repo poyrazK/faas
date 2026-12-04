@@ -27,5 +27,9 @@ export type ProjectSafeRelease = {
   release_command?: ProjectReleaseCommand;
   worker?: ProjectReleaseWorker;
   restored_release_id?: string;
+  /**
+   * Digest each tagged image service deploys, as the CLI resolved its Compose tag when it planned the release.
+   */
+  image_pins?: Record<string, string>;
 };
 

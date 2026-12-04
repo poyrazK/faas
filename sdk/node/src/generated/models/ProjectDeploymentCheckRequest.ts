@@ -23,5 +23,13 @@ export type ProjectDeploymentCheckRequest = {
   release_config?: ProjectReleaseConfigRequest;
   workloads?: Array<ProjectDeploymentCheckWorkload>;
   managed?: Array<string>;
+  /**
+   * For an atomic check, the digest each tagged image service would deploy.
+   */
+  image_pins?: Record<string, string>;
+  /**
+   * For an atomic check, the services whose images come from the local machine.
+   */
+  local_images?: Array<string>;
 };
 
