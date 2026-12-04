@@ -29,7 +29,12 @@ ready. The project needs an active production release set.
   deploys exactly that digest even if the tag moves before the cutover. It
   reads private registries with your `docker login` credentials, or the Docker
   config `--docker-config` names. A full `registry/repository@sha256:…`
-  reference needs no lookup.
+  reference needs no lookup. One release pins at most 64 tags, and each
+  service needs a unique name. Deploy the files you planned: if the uploaded
+  Compose file names a different image than the CLI pinned, the release is
+  refused.
+- **Check first.** `deploy check --atomic` pins tags the same way; add
+  `--local-images` to check the services you upload from your machine.
 - **Only images and source change.** Each image must stay in its configured
   repository. Membership, commands, runtime configuration and managed
   resource declarations cannot change in the same release. An image service's

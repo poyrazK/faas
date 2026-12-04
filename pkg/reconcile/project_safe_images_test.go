@@ -58,19 +58,23 @@ func TestProjectSafeImageTagPins(t *testing.T) {
 		Tier: reposcan.TierCompose, Image: "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)}
 	app := workloadToDraftApp(state.Project{}, base, "", api.PlanPro, workloadNameSet([]reposcan.Workload{base}))
 	pin := "ghcr.io/acme/web@sha256:" + strings.Repeat("c", 64)
+	tagged := func(image, digest string) map[string]api.ProjectImagePin {
+		return map[string]api.ProjectImagePin{"web": {Image: image, Digest: digest}}
+	}
 	for _, tc := range []struct {
 		name  string
 		image string
-		pins  map[string]string
+		pins  map[string]api.ProjectImagePin
 		want  string
 	}{
-		{"tag with pin", "ghcr.io/acme/web:1.4", map[string]string{"web": pin}, pin},
+		{"tag with pin", "ghcr.io/acme/web:1.4", tagged("ghcr.io/acme/web:1.4", pin), pin},
 		{"tag without pin", "ghcr.io/acme/web:1.4", nil, ""},
-		{"pin in another repository", "ghcr.io/acme/web:1.4", map[string]string{"web": "ghcr.io/acme/other@sha256:" + strings.Repeat("c", 64)}, ""},
-		{"pin is a tag", "ghcr.io/acme/web:1.4", map[string]string{"web": "ghcr.io/acme/web:1.5"}, ""},
-		{"tag in another repository", "ghcr.io/acme/other:1.4", map[string]string{"web": "ghcr.io/acme/other@sha256:" + strings.Repeat("c", 64)}, ""},
-		{"digest with a different pin", pin, map[string]string{"web": "ghcr.io/acme/web@sha256:" + strings.Repeat("d", 64)}, ""},
-		{"pin for an unknown workload", pin, map[string]string{"api": pin}, ""},
+		{"pin from another tag", "ghcr.io/acme/web:1.4", tagged("ghcr.io/acme/web:2.0", pin), ""},
+		{"pin in another repository", "ghcr.io/acme/web:1.4", tagged("ghcr.io/acme/web:1.4", "ghcr.io/acme/other@sha256:"+strings.Repeat("c", 64)), ""},
+		{"pin is a tag", "ghcr.io/acme/web:1.4", tagged("ghcr.io/acme/web:1.4", "ghcr.io/acme/web:1.5"), ""},
+		{"tag in another repository", "ghcr.io/acme/other:1.4", tagged("ghcr.io/acme/other:1.4", "ghcr.io/acme/other@sha256:"+strings.Repeat("c", 64)), ""},
+		{"digest with a different pin", pin, tagged(pin, "ghcr.io/acme/web@sha256:"+strings.Repeat("d", 64)), ""},
+		{"pin for an unknown workload", pin, map[string]api.ProjectImagePin{"api": {Image: pin, Digest: pin}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := base
@@ -122,6 +126,15 @@ func TestProjectSafeMixedRelease(t *testing.T) {
 	}
 	if _, err := ProjectSafeReleaseApps(apps, scan, false, false, ProjectReleaseSources{}); err == nil {
 		t.Fatal("a local tag without its upload was admitted as a registry image")
+	}
+	pinnedLocal := NewProjectReleaseSources([]string{"admin"}, map[string]api.ProjectImagePin{"admin": {Image: "admin:next", Digest: digest}})
+	if _, err := ProjectSafeReleaseApps(apps, scan, false, false, pinnedLocal); err == nil {
+		t.Fatal("a pin on an uploaded image was admitted and would be ignored")
+	}
+	twice := scan
+	twice.Workloads = []reposcan.Workload{source, next, nextLocal, {Name: "WEB", RootDir: "other", Class: reposcan.ClassHTTP, Tier: reposcan.TierCompose, Image: digest}}
+	if _, err := ProjectSafeReleaseApps(append(apps, apps[1]), twice, false, false, sources); err == nil {
+		t.Fatal("two image workloads with one name were admitted")
 	}
 
 	t.Run("image release command needs --migrate", func(t *testing.T) {

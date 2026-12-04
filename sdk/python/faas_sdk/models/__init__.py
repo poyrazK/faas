@@ -2495,6 +2495,7 @@ from .project_environment_config_versions_response import ProjectEnvironmentConf
 from .project_environment_shared_secret import ProjectEnvironmentSharedSecret
 from .project_environment_shared_secret_response import ProjectEnvironmentSharedSecretResponse
 from .project_environment_shared_secrets_response import ProjectEnvironmentSharedSecretsResponse
+from .project_image_pin import ProjectImagePin
 from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
@@ -5811,6 +5812,7 @@ __all__ = (
     "ProjectEnvironmentSharedSecret",
     "ProjectEnvironmentSharedSecretResponse",
     "ProjectEnvironmentSharedSecretsResponse",
+    "ProjectImagePin",
     "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",

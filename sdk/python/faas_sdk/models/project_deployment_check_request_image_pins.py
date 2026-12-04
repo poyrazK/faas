@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+if TYPE_CHECKING:
+    from ..models.project_image_pin import ProjectImagePin
+
 
 T = TypeVar("T", bound="ProjectDeploymentCheckRequestImagePins")
 
@@ -13,31 +17,40 @@ T = TypeVar("T", bound="ProjectDeploymentCheckRequestImagePins")
 class ProjectDeploymentCheckRequestImagePins:
     """For an atomic check, the digest each tagged image service would deploy."""
 
-    additional_properties: dict[str, str] = _attrs_field(init=False, factory=dict)
+    additional_properties: dict[str, ProjectImagePin] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
 
         field_dict: dict[str, Any] = {}
-        field_dict.update(self.additional_properties)
+        for prop_name, prop in self.additional_properties.items():
+            field_dict[prop_name] = prop.to_dict()
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.project_image_pin import ProjectImagePin
+
         d = dict(src_dict)
         project_deployment_check_request_image_pins = cls()
 
-        project_deployment_check_request_image_pins.additional_properties = d
+        additional_properties = {}
+        for prop_name, prop_dict in d.items():
+            additional_property = ProjectImagePin.from_dict(prop_dict)
+
+            additional_properties[prop_name] = additional_property
+
+        project_deployment_check_request_image_pins.additional_properties = additional_properties
         return project_deployment_check_request_image_pins
 
     @property
     def additional_keys(self) -> list[str]:
         return list(self.additional_properties.keys())
 
-    def __getitem__(self, key: str) -> str:
+    def __getitem__(self, key: str) -> ProjectImagePin:
         return self.additional_properties[key]
 
-    def __setitem__(self, key: str, value: str) -> None:
+    def __setitem__(self, key: str, value: ProjectImagePin) -> None:
         self.additional_properties[key] = value
 
     def __delitem__(self, key: str) -> None:

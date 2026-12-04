@@ -31,15 +31,23 @@ type atomicImageCredentials func(ctx context.Context, image string) *oci.BasicAu
 // resolveAtomicImagePins pins every registry image tag in the Compose project
 // at root. Digest references and the services --local-images uploads need no
 // pin.
-func resolveAtomicImagePins(ctx context.Context, root string, local map[string]bool, resolver atomicImageResolver, creds atomicImageCredentials) (map[string]string, error) {
+func resolveAtomicImagePins(ctx context.Context, root string, local map[string]bool, resolver atomicImageResolver, creds atomicImageCredentials) (map[string]api.ProjectImagePin, error) {
 	scan, err := reposcan.Scan(os.DirFS(root))
 	if err != nil {
-		return nil, fmt.Errorf("scan the project for image tags: %w", err)
+		// The server scans the upload and explains a project it cannot
+		// read; a source-only release needs no pins.
+		return nil, nil
 	}
-	pins := map[string]string{}
+	pins := map[string]api.ProjectImagePin{}
+	seen := make(map[string]bool, len(scan.Workloads))
 	workloads := append([]reposcan.Workload(nil), scan.Workloads...)
 	sort.Slice(workloads, func(i, j int) bool { return workloads[i].Name < workloads[j].Name })
 	for _, w := range workloads {
+		name := strings.ToLower(w.Name)
+		if seen[name] && w.Image != "" {
+			return nil, fmt.Errorf("atomic image releases need unique service names; %q appears twice", w.Name)
+		}
+		seen[name] = true
 		if w.Image == "" || api.ValidDeploymentImage(w.Image) || local[strings.ToLower(w.Name)] {
 			continue
 		}
@@ -59,7 +67,7 @@ func resolveAtomicImagePins(ctx context.Context, root string, local map[string]b
 		if !api.ValidDeploymentImage(pin) {
 			return nil, fmt.Errorf("service %q: %s resolved to %q, which is not a digest reference", w.Name, w.Image, pin)
 		}
-		pins[w.Name] = pin
+		pins[w.Name] = api.ProjectImagePin{Image: w.Image, Digest: pin}
 	}
 	return pins, nil
 }
@@ -78,7 +86,7 @@ func atomicImagePinsContext(ctx context.Context, sourceDir string, localImages [
 	}
 	if !jsonOutput {
 		for _, name := range sortedKeys(pins) {
-			PrintProgress(osStderr, "pinned %s to %s", name, pins[name])
+			PrintProgress(osStderr, "pinned %s to %s", pins[name].Image, pins[name].Digest)
 		}
 	}
 	return api.ContextWithProjectImagePins(ctx, pins), nil

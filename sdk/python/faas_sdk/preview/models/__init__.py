@@ -5824,6 +5824,7 @@ from .project_environment_variable_change_response import ProjectEnvironmentVari
 from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
 from .project_environment_variable_response import ProjectEnvironmentVariableResponse
 from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
+from .project_image_pin import ProjectImagePin
 from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
@@ -13403,6 +13404,7 @@ __all__ = (
     "ProjectEnvironmentVariableChangeResponseKind",
     "ProjectEnvironmentVariableResponse",
     "ProjectEnvironmentWorkloadDiffResponse",
+    "ProjectImagePin",
     "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",

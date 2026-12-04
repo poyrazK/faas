@@ -26,7 +26,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -2874,8 +2873,3 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
-
-// ParseProjectImagePinsForTest reads an image_pins multipart field.
-func ParseProjectImagePinsForTest(raw string) (map[string]string, *api.Problem) {
-	return parseProjectImagePins(strings.NewReader(raw))
-}

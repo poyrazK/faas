@@ -3557,7 +3557,7 @@ func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key
 
 // ResolveAtomicImagePinsForTest pins the Compose image tags of an atomic
 // release with a fake registry and no credentials.
-func ResolveAtomicImagePinsForTest(ctx context.Context, root string, local map[string]bool, resolve func(ref string) (oci.ImageResolution, error)) (map[string]string, error) {
+func ResolveAtomicImagePinsForTest(ctx context.Context, root string, local map[string]bool, resolve func(ref string) (oci.ImageResolution, error)) (map[string]api.ProjectImagePin, error) {
 	return resolveAtomicImagePins(ctx, root, local, fakeAtomicImageResolver(resolve), func(context.Context, string) *oci.BasicAuth { return nil })
 }
 

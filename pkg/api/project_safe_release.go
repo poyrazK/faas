@@ -27,7 +27,7 @@ type ProjectSafeRelease struct {
 	// ImagePins maps each image workload whose Compose image is a tag to the
 	// digest the CLI resolved it to when it planned the release
 	// (ADR-20261019120004 amendment 1). The release deploys the pin.
-	ImagePins map[string]string `json:"image_pins,omitempty"`
+	ImagePins map[string]ProjectImagePin `json:"image_pins,omitempty"`
 }
 
 type projectSafeReleaseContextKey struct{}

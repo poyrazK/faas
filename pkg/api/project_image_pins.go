@@ -15,19 +15,24 @@ import (
 // an atomic project scan and apply.
 const ProjectImagePinsField = "image_pins"
 
-// MaxProjectImagePins bounds the pins one release may carry.
-const MaxProjectImagePins = 64
+// ProjectImagePin is the digest one image workload deploys. Image is the
+// Compose `image:` value the CLI resolved; the server deploys the pin only
+// when its own scan of the uploaded source reads the same value, so a pin
+// can never apply to a different tag.
+type ProjectImagePin struct {
+	Image  string `json:"image"`
+	Digest string `json:"digest"`
+}
 
 type projectImagePinsContextKey struct{}
 
 // ContextWithProjectImagePins makes the next project scan or apply send
-// image_pins: each workload name maps to the `repo@sha256:…` its tag
-// resolved to.
-func ContextWithProjectImagePins(ctx context.Context, pins map[string]string) context.Context {
+// image_pins, keyed by workload name.
+func ContextWithProjectImagePins(ctx context.Context, pins map[string]ProjectImagePin) context.Context {
 	if len(pins) == 0 {
 		return ctx
 	}
-	clone := make(map[string]string, len(pins))
+	clone := make(map[string]ProjectImagePin, len(pins))
 	for name, pin := range pins {
 		clone[name] = pin
 	}
@@ -35,7 +40,7 @@ func ContextWithProjectImagePins(ctx context.Context, pins map[string]string) co
 }
 
 func writeProjectImagePins(ctx context.Context, w *multipart.Writer) error {
-	pins, _ := ctx.Value(projectImagePinsContextKey{}).(map[string]string)
+	pins, _ := ctx.Value(projectImagePinsContextKey{}).(map[string]ProjectImagePin)
 	if len(pins) == 0 {
 		return nil
 	}

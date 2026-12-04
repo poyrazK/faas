@@ -131167,7 +131167,7 @@ components:
           type: object
           maxProperties: 64
           description: For an atomic check, the digest each tagged image service would deploy.
-          additionalProperties: { type: string }
+          additionalProperties: { $ref: '#/components/schemas/ProjectImagePin' }
         local_images:
           type: array
           maxItems: 32
@@ -133573,7 +133573,19 @@ components:
           type: object
           maxProperties: 64
           description: Digest each tagged image service deploys, as the CLI resolved its Compose tag when it planned the release.
-          additionalProperties: { type: string }
+          additionalProperties: { $ref: '#/components/schemas/ProjectImagePin' }
+
+    ProjectImagePin:
+      type: object
+      description: A Compose image tag and the digest the CLI resolved it to.
+      required: [image, digest]
+      properties:
+        image:
+          type: string
+          description: The image reference the Compose file names.
+        digest:
+          type: string
+          description: The immutable digest reference the tag named when the release was planned.
 
     ProjectReleaseAddition:
       type: object

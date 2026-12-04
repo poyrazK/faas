@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ProjectImagePin } from './ProjectImagePin.js';
 import type { ProjectReleaseAddition } from './ProjectReleaseAddition.js';
 import type { ProjectReleaseCommand } from './ProjectReleaseCommand.js';
 import type { ProjectReleaseConfiguration } from './ProjectReleaseConfiguration.js';
@@ -30,6 +31,6 @@ export type ProjectSafeRelease = {
   /**
    * Digest each tagged image service deploys, as the CLI resolved its Compose tag when it planned the release.
    */
-  image_pins?: Record<string, string>;
+  image_pins?: Record<string, ProjectImagePin>;
 };
 

@@ -2621,7 +2621,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	// Read the registry credential before any network call, so a missing
 	// `docker login` fails before the deploy changes anything.
-	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, *dockerConfigPath, *image, runDockerCredentialHelper)
+	// An atomic project release reads --docker-config only to pin its
+	// Compose image tags (ADR-20261019120004 amendment 1).
+	singleImageConfig := *dockerConfigPath
+	if *safeProjectDeploy && *image == "" {
+		singleImageConfig = ""
+	}
+	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, singleImageConfig, *image, runDockerCredentialHelper)
 	if credentialErr != nil {
 		return printErr("Could not read registry credentials", credentialErr)
 	}
@@ -4313,6 +4319,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if *profile != "" {
 				return printErr("Invalid flags", fmt.Errorf("%s applies to a single app and cannot be combined with --project, --only, or --project-slug", resourceSizeSpelling(explicit)))
 			}
+			var previewImages []composeLocalImage
 			if *localImages {
 				// The preview names the local-image services on the scan
 				// but builds and uploads nothing.
@@ -4320,7 +4327,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				if err != nil {
 					return printErr("Could not prepare local images", err)
 				}
+				previewImages = images
 				ctx = localImagesScanContext(ctx, images)
+			}
+			if *safeProjectDeploy {
+				// Preview the digests the release would deploy.
+				var err error
+				if ctx, err = atomicImagePinsContext(ctx, sourceDir, previewImages, *dockerConfigPath); err != nil {
+					return printErr("Could not pin image tags", err)
+				}
 			}
 			return runProjectDeployPreviewWithMode(ctx, client, *tarball, *projectSlug,
 				*bindingRepo, *productionBranch, *deployOnly, *deployExclude, *installID,

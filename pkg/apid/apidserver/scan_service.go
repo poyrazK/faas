@@ -121,7 +121,7 @@ type scanPlanRequest struct {
 	// ImagePins maps each image workload whose Compose image is a tag to the
 	// digest the CLI pinned it to, for an atomic release
 	// (ADR-20261019120004 amendment 1).
-	ImagePins    map[string]string
+	ImagePins    map[string]api.ProjectImagePin
 	Migration    bool
 	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
 	SourceSHA256 string // hex digest of the original compressed bytes
@@ -3219,7 +3219,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		initialSecrets         api.ProjectInitialSecrets
 		initialSecretsSet      bool
 		localImages            map[string]string
-		imagePins              map[string]string
+		imagePins              map[string]api.ProjectImagePin
 	)
 	parsed := false
 	defer func() {
@@ -3289,7 +3289,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 				return nil, api.ErrValidation("image_pins must be supplied once")
 			}
 			var prob *api.Problem
-			if imagePins, prob = parseProjectImagePins(part); prob != nil {
+			if imagePins, prob = serviceadditions.ParseImagePins(part); prob != nil {
 				return nil, prob
 			}
 		case "app_slug_prefix":

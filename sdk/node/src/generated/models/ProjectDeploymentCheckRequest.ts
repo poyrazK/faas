@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProjectDeploymentCheckWorkload } from './ProjectDeploymentCheckWorkload.js';
+import type { ProjectImagePin } from './ProjectImagePin.js';
 import type { ProjectReleaseConfigRequest } from './ProjectReleaseConfigRequest.js';
 /**
  * Metadata-only project intent. Local source checks provide workloads; promotion checks provide from_environment instead. Proposed files never stage production changes.
@@ -26,7 +27,7 @@ export type ProjectDeploymentCheckRequest = {
   /**
    * For an atomic check, the digest each tagged image service would deploy.
    */
-  image_pins?: Record<string, string>;
+  image_pins?: Record<string, ProjectImagePin>;
   /**
    * For an atomic check, the services whose images come from the local machine.
    */

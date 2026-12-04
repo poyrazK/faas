@@ -42,7 +42,7 @@ func TestResolveAtomicImagePins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pins) != 1 || pins["web"] != indexPin {
+	if len(pins) != 1 || pins["web"].Digest != indexPin || pins["web"].Image != "ghcr.io/acme/api:1.4" {
 		t.Fatalf("pins = %v, want web pinned to the tag's own digest", pins)
 	}
 	if len(asked) != 1 || asked[0] != "ghcr.io/acme/api:1.4" {
@@ -55,5 +55,14 @@ func TestResolveAtomicImagePins(t *testing.T) {
 	_, err = main.ResolveAtomicImagePinsForTest(context.Background(), dir, map[string]bool{"admin": true}, failing)
 	if err == nil || !strings.Contains(err.Error(), "docker login") || !strings.Contains(err.Error(), "by digest") {
 		t.Fatalf("unresolvable tag = %v, want the docker login / digest remedy", err)
+	}
+
+	// A project the CLI cannot read pins nothing; the server explains it.
+	empty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(empty, "compose.yaml"), []byte("services: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if pins, err := main.ResolveAtomicImagePinsForTest(context.Background(), empty, nil, failing); err != nil || len(pins) != 0 {
+		t.Fatalf("unreadable project = %v %v, want no pins and no error", pins, err)
 	}
 }

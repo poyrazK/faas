@@ -58,8 +58,8 @@ func ProjectSafeReleasePolicyID(safe *ProjectSafeRelease) string {
 // ProjectReleaseImagePinsPolicyID hashes an atomic release's tag pins, so the
 // plan token binds the digests the CLI resolved. Workload names are matched
 // case-insensitively, as everywhere in a project release.
-func ProjectReleaseImagePinsPolicyID(pins map[string]string) string {
-	lower := make(map[string]string, len(pins))
+func ProjectReleaseImagePinsPolicyID(pins map[string]ProjectImagePin) string {
+	lower := make(map[string]ProjectImagePin, len(pins))
 	for name, pin := range pins {
 		lower[strings.ToLower(name)] = pin
 	}

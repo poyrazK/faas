@@ -19,11 +19,11 @@ type ProjectReleaseSources struct {
 	LocalImages map[string]bool
 	// ImagePins maps a workload whose image is a tag to the digest the CLI
 	// resolved it to when it planned the release.
-	ImagePins map[string]string
+	ImagePins map[string]api.ProjectImagePin
 }
 
 // NewProjectReleaseSources builds the lookup from request fields.
-func NewProjectReleaseSources(localImages []string, pins map[string]string) ProjectReleaseSources {
+func NewProjectReleaseSources(localImages []string, pins map[string]api.ProjectImagePin) ProjectReleaseSources {
 	out := ProjectReleaseSources{}
 	if len(localImages) > 0 {
 		out.LocalImages = make(map[string]bool, len(localImages))
@@ -32,7 +32,7 @@ func NewProjectReleaseSources(localImages []string, pins map[string]string) Proj
 		}
 	}
 	if len(pins) > 0 {
-		out.ImagePins = make(map[string]string, len(pins))
+		out.ImagePins = make(map[string]api.ProjectImagePin, len(pins))
 		for name, pin := range pins {
 			out.ImagePins[strings.ToLower(name)] = pin
 		}
@@ -53,11 +53,24 @@ func ProjectSafeReleaseApps(existing []state.App, scan reposcan.Result, migrate,
 	if !ProjectReleaseHasImages(scan) {
 		return ProjectSafeSourceApps(existing, scan, migrate, workers)
 	}
+	// Pins, uploads and the apply's per-workload lookups go by name, so each
+	// workload of an image release needs its own.
+	seen := make(map[string]bool, len(scan.Workloads))
+	for _, w := range scan.Workloads {
+		name := strings.ToLower(w.Name)
+		if seen[name] {
+			return nil, fmt.Errorf("atomic image releases need unique service names; %q appears twice", w.Name)
+		}
+		seen[name] = true
+	}
 	for name, pin := range sources.ImagePins {
 		if !slices.ContainsFunc(scan.Workloads, func(w reposcan.Workload) bool { return strings.EqualFold(w.Name, name) && w.Image != "" }) {
 			return nil, fmt.Errorf("image pin %q names no image workload of this release", name)
 		}
-		if !api.ValidDeploymentImage(pin) {
+		if sources.LocalImages[strings.ToLower(name)] {
+			return nil, fmt.Errorf("image pin %q names a service whose image is uploaded from this machine", name)
+		}
+		if !api.ValidDeploymentImage(pin.Digest) {
 			return nil, fmt.Errorf("image pin for %q must be an immutable digest reference", name)
 		}
 	}
@@ -145,22 +158,28 @@ func projectReleaseImage(app state.App, w reposcan.Workload, names map[string]st
 // own digest reference, or the pin the CLI resolved its tag to. Either must
 // stay in the app's configured registry and repository.
 func pinnedRegistryImage(app state.App, w reposcan.Workload, sources ProjectReleaseSources) (string, error) {
-	pin := sources.ImagePins[strings.ToLower(w.Name)]
+	pin, pinned := sources.ImagePins[strings.ToLower(w.Name)]
+	// A pin applies only to the image it was resolved from: the CLI scans
+	// its local copy, the server the uploaded one, and the two can differ
+	// (an excluded .env changing ${TAG}, another file selection).
+	if pinned && pin.Image != w.Image {
+		return "", fmt.Errorf("atomic release image workload %q: the CLI pinned %s, but the uploaded Compose file names %s; deploy the same files you planned", w.Name, pin.Image, w.Image)
+	}
 	candidate := w.Image
 	if api.ValidDeploymentImage(w.Image) {
-		if pin != "" && pin != w.Image {
+		if pinned && pin.Digest != w.Image {
 			return "", fmt.Errorf("atomic release image workload %q is already a digest; its pin must match it", w.Name)
 		}
 	} else {
-		if pin == "" {
+		if !pinned {
 			return "", fmt.Errorf("atomic release image workload %q uses a tag; update the CLI so it pins the tag to a digest, or reference the image by digest", w.Name)
 		}
 		tag, tagErr := oci.ParseReference(w.Image)
-		pinned, pinErr := oci.ParseReference(pin)
-		if tagErr != nil || pinErr != nil || tag.Registry != pinned.Registry || tag.Repository != pinned.Repository {
+		pinRef, pinErr := oci.ParseReference(pin.Digest)
+		if tagErr != nil || pinErr != nil || tag.Registry != pinRef.Registry || tag.Repository != pinRef.Repository {
 			return "", fmt.Errorf("atomic release image workload %q: the pin is not an image of %s", w.Name, w.Image)
 		}
-		candidate = pin
+		candidate = pin.Digest
 	}
 	declared, err := oci.ParseReference(app.Manifest.ProjectImage)
 	requested, parseErr := oci.ParseReference(candidate)
