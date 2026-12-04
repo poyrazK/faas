@@ -132,6 +132,10 @@ func captureScopedIncidentForClient(ctx context.Context, client *api.Client, arg
 		return nil, err
 	}
 	if err := guard.check(ctx); err != nil {
+		selection := guard.value.(*scopedIncidentBundle).RouteSelection
+		if selection != nil && selection.RetryAt != nil && api.TransientReadError(err) {
+			err = api.WithReadRetryAt(err, *selection.RetryAt)
+		}
 		return nil, err
 	}
 	out, err := m.safeOutput(guard.value)

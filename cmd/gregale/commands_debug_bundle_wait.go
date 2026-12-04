@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -63,15 +64,22 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			return latest, err
 		}
 		now := time.Now()
+		ctxErr := ctx.Err()
 		transient := api.TransientReadError(err)
+		if debugTerminalReadError(err, ctxErr, transient) {
+			return latest, err
+		}
 		if transient {
 			readErr, serverRetryAt = err, api.RetryAfterAt(err, now)
 		}
-		if ctx.Err() != nil {
+		if ctxErr != nil {
 			var replyRetryAt *time.Time
-			if err == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if err == nil && errors.Is(ctxErr, context.DeadlineExceeded) {
 				if selection, decodeErr := debugAutoCaptureSelection(bundle); decodeErr == nil && debugAutoCaptureWaitReason(selection) != "" {
 					replyRetryAt = selection.RetryAt
+					if replyRetryAt != nil {
+						readErr, serverRetryAt = nil, *replyRetryAt
+					}
 				}
 			}
 			readRetryAt = debugReadRetryAtDeadline(ctx, err, replyRetryAt, readRetryAt)
@@ -80,9 +88,6 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 		next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(now))
 		var summary string
 		if err != nil {
-			if !transient {
-				return latest, err
-			}
 			summary = "A temporary read failure interrupted capture."
 			if serverRetryAt.After(next) {
 				next = serverRetryAt
@@ -125,15 +130,25 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 	}
 	if len(latest) == 0 && len(previous) == 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		var readProblem *api.APIError
-		if errors.As(readErr, &readProblem) && (serverRetryAt.IsZero() || serverRetryAt.After(now)) {
-			problem := *readProblem
-			if serverRetryAt.After(now) {
-				problem.Problem.RetryAfterSeconds = new(int64(math.Ceil(serverRetryAt.Sub(now).Seconds())))
+		if serverRetryAt.After(now) {
+			if !errors.As(readErr, &readProblem) {
+				readProblem = &api.APIError{Problem: *api.NewProblem(http.StatusServiceUnavailable, "temporarily_unavailable",
+					"Automatic capture is waiting", "The wait expired before an automatic capture completed. Retry after the server delay.")}
 			}
+			problem := *readProblem
+			problem.Problem.RetryAfterSeconds = new(int64(math.Ceil(serverRetryAt.Sub(now).Seconds())))
 			return nil, &problem
+		}
+		if serverRetryAt.IsZero() && errors.As(readErr, &readProblem) {
+			return nil, readProblem
 		}
 	}
 	return latest, ctx.Err()
+}
+
+func debugTerminalReadError(err, ctxErr error, transient bool) bool {
+	return err != nil && !transient && (ctxErr == nil ||
+		errors.Is(ctxErr, context.DeadlineExceeded) && !errors.Is(err, context.Canceled))
 }
 
 func debugAutoCaptureSelection(bundle json.RawMessage) (*mcpmanagement.TopRouteSelection, error) {

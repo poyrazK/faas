@@ -337,4 +337,13 @@ func TestRetryAfterAt(t *testing.T) {
 			}
 		})
 	}
+	wrapped := api.WithReadRetryAt(context.DeadlineExceeded, later)
+	if !errors.Is(wrapped, context.DeadlineExceeded) || !api.TransientReadError(wrapped) ||
+		!api.RetryAfterAt(wrapped, now).Equal(later) || !api.RetryAfterAt(wrapped, later).IsZero() {
+		t.Fatalf("deadline lost its retry time or original error: %v", wrapped)
+	}
+	serverErr := &api.APIError{Problem: *problem}
+	if got := api.RetryAfterAt(api.WithReadRetryAt(serverErr, now.Add(time.Second)), now); !got.Equal(later) {
+		t.Fatalf("attached retry time shortened Retry-After: %s, want %s", got, later)
+	}
 }

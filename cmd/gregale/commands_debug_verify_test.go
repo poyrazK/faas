@@ -264,6 +264,20 @@ func TestWaitDebugVerification(t *testing.T) {
 			}
 		})
 	})
+	t.Run("terminal refusal at the deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			denied := &api.APIError{Problem: *api.NewProblem(http.StatusForbidden, "http_error", "Read denied", "fixture")}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			got, retryAt, err := waitDebugVerification(ctx, func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+				<-ctx.Done()
+				return mcpmanagement.RecoveryVerification{}, denied
+			}, time.Minute, io.Discard)
+			if got != nil || !retryAt.IsZero() || !errors.Is(err, denied) {
+				t.Fatalf("verification=%+v retry=%v error=%v, want explicit refusal", got, retryAt, err)
+			}
+		})
+	})
 	t.Run("terminal refusal", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1096,16 +1110,18 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth, retryAfter bool)
 			t.Fatalf("file-based resume lost the saved retry: retry=%v error=%v", savedOutput.RetryAt, err)
 		}
 		resumeArgs := "gregale --json debug verify --from " + recoveryArgument(dir.bundlePath()) + " --resume " + recoveryArgument(output)
-		outputArg, ok := strings.CutPrefix(result.NextCommand, resumeArgs+" --output ")
-		nextOutput := strings.Trim(outputArg, "'")
-		if !ok || nextOutput == output || filepath.Dir(nextOutput) != filepath.Dir(output) {
+		if result.NextCommand != resumeArgs+" --save-next" {
 			t.Fatalf("file-based resume must save each result to a new report: %q", result.NextCommand)
 		}
 		out.Reset()
-		code = Run([]string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--resume", output, "--output", nextOutput})
-		deferred, err := readDebugVerificationReport(nextOutput)
-		if err != nil || code != 2 || reads.Load() != 2 || deferred.RetryAt == nil || !deferred.RetryAt.Equal(*result.RetryAt) {
-			t.Fatalf("generated resume lost the saved cooldown: exit=%d reads=%d error=%v stdout=%s", code, reads.Load(), err, &out)
+		code = Run([]string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--resume", output, "--save-next"})
+		var deferred debugVerificationReport
+		if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 2 || reads.Load() != 2 || deferred.RetryAt == nil ||
+			!deferred.RetryAt.Equal(*result.RetryAt) || deferred.NextCommand != result.NextCommand || deferred.SavedReport != "" {
+			t.Fatalf("generated resume lost the saved cooldown: exit=%d reads=%d decode=%v stdout=%s", code, reads.Load(), err, &out)
+		}
+		if files, err := os.ReadDir(filepath.Dir(output)); err != nil || len(files) != 1 {
+			t.Fatalf("deferral should not create a report: files=%v error=%v", files, err)
 		}
 
 		out.Reset()
@@ -1115,7 +1131,7 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth, retryAfter bool)
 		var expired debugVerificationReport
 		if err := json.Unmarshal(out.Bytes(), &expired); err != nil || code != 2 || reads.Load() != 2 ||
 			!expired.WaitTimedOut || expired.Reason != debugVerifyWaitExpired || expired.Resume == nil ||
-			!strings.Contains(expired.NextCommand, " --resume "+recoveryArgument(deadlineOutput)+" --wait 1ns --output ") {
+			!strings.HasSuffix(expired.NextCommand, " --resume "+recoveryArgument(deadlineOutput)+" --wait 1ns --save-next") {
 			t.Fatalf("fresh timeout lost the saved continuation: exit=%d reads=%d decode=%v stdout=%s", code, reads.Load(), err, &out)
 		}
 
@@ -1128,6 +1144,37 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth, retryAfter bool)
 		if err != nil || code != 2 || reads.Load() != 3 || !guarded.WaitTimedOut || guarded.RetryAt == nil ||
 			guarded.RetryAt.Sub(started) < minimumRetry || !guarded.CheckedAt.Equal(saved.CheckedAt) || guarded.Reason != debugVerifyWaitExpired {
 			t.Fatalf("scope check timeout lost the retry or replaced the prior observation: exit=%d reads=%d error=%v stdout=%s", code, reads.Load(), err, &out)
+		}
+
+		stallScopeAfter.Store(0)
+		eligible := time.Now().Add(3 * time.Second)
+		pending := savedOutput
+		pending.RetryAt = &eligible
+		pendingPath := filepath.Join(t.TempDir(), "pending.json")
+		if err := writeDebugVerificationReport(pendingPath, pending); err != nil {
+			t.Fatal(err)
+		}
+		resume := []string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--resume", pendingPath, "--save-next"}
+		out.Reset()
+		if code := Run(resume); code != 2 || reads.Load() != 3 {
+			t.Fatalf("resume checked before the cooldown: exit=%d reads=%d stdout=%s", code, reads.Load(), &out)
+		}
+		time.Sleep(time.Until(eligible))
+		out.Reset()
+		if code := Run(resume); code != 2 || reads.Load() != 4 {
+			t.Fatalf("resume did not check after the cooldown: exit=%d reads=%d stdout=%s", code, reads.Load(), &out)
+		}
+		reports, err := filepath.Glob(filepath.Join(filepath.Dir(pendingPath), "recovery-*.json"))
+		if err != nil || len(reports) != 1 {
+			t.Fatalf("resume should save exactly one new report: files=%v error=%v", reports, err)
+		}
+		var receipt debugVerificationReport
+		if err := json.Unmarshal(out.Bytes(), &receipt); err != nil || receipt.SavedReport != reports[0] {
+			t.Fatalf("resume should report the result path: decode=%v stdout=%s, want %q", err, &out, reports[0])
+		}
+		next, err := readDebugVerificationReport(reports[0])
+		if err != nil || next.RetryAt == nil || next.RetryAt.Sub(eligible) < minimumRetry {
+			t.Fatalf("resume did not persist the new cooldown: retry=%v error=%v", next.RetryAt, err)
 		}
 	}
 }

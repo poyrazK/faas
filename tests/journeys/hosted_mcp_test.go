@@ -281,6 +281,7 @@ func asList(v any) []any {
 
 type mcpSession struct {
 	endpoint, key, id string
+	toolsets          string // Gregale-MCP-Toolsets; empty is the core set
 	next              int
 }
 
@@ -296,7 +297,7 @@ func listToolsRequest() map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 }
 
-func mcpPost(endpoint, key, session string, msg map[string]any) httpResult {
+func mcpPost(endpoint, key, session string, msg map[string]any, toolsets ...string) httpResult {
 	body, _ := json.Marshal(msg)
 	header := map[string]string{
 		"Authorization":        "Bearer " + key,
@@ -307,17 +308,27 @@ func mcpPost(endpoint, key, session string, msg map[string]any) httpResult {
 	if session != "" {
 		header["Mcp-Session-Id"] = session
 	}
+	if len(toolsets) > 0 && toolsets[0] != "" {
+		header["Gregale-MCP-Toolsets"] = toolsets[0]
+	}
 	return send(http.MethodPost, endpoint, header, body)
 }
 
-// openMCP initializes a session and sends notifications/initialized.
-func openMCP(t *testing.T, endpoint, key string) *mcpSession {
+// openMCP initializes a session and sends notifications/initialized. An
+// optional toolsets list (such as "diagnose,operate") goes in the
+// Gregale-MCP-Toolsets header of every request; without it the session lists
+// only the core tools.
+func openMCP(t *testing.T, endpoint, key string, toolsets ...string) *mcpSession {
 	t.Helper()
-	r := mcpPost(endpoint, key, "", initializeRequest())
+	ts := ""
+	if len(toolsets) > 0 {
+		ts = toolsets[0]
+	}
+	r := mcpPost(endpoint, key, "", initializeRequest(), ts)
 	if r.err != nil || r.status != http.StatusOK {
 		t.Fatalf("initialize = %s", r)
 	}
-	s := &mcpSession{endpoint: endpoint, key: key, id: r.header.Get("Mcp-Session-Id"), next: 1}
+	s := &mcpSession{endpoint: endpoint, key: key, id: r.header.Get("Mcp-Session-Id"), toolsets: ts, next: 1}
 	if result := rpcResult(t, r); str(result, "serverInfo.name") == "" {
 		t.Fatalf("initialize result names no server: %s", compact(result))
 	}
@@ -328,7 +339,7 @@ func openMCP(t *testing.T, endpoint, key string) *mcpSession {
 }
 
 func (s *mcpSession) post(msg map[string]any) httpResult {
-	return mcpPost(s.endpoint, s.key, s.id, msg)
+	return mcpPost(s.endpoint, s.key, s.id, msg, s.toolsets)
 }
 
 func (s *mcpSession) call(t *testing.T, method string, params map[string]any) map[string]any {

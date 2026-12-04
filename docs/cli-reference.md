@@ -9369,7 +9369,7 @@ gregale debug bundle --incident-dir checkout-incident --resume-capture --wait 5m
 
 Verify 5xx or latency recovery against a captured incident
 
-`gregale debug verify [--from <PATH>] [--after <RFC3339>] [--rollback-operation <UUID>] [--startup-group <GROUP>] [--wait <DURATION>] [--output <PATH>] [--report <PATH>] [--against <PATH>] [--archive <PATH>] [--verification-sha256 <SHA256>] [--against-sha256 <SHA256>] [--resume <PATH>] [--incident-dir <DIR>] [--resume-latest] [--save-on-failure] [--for-follow-up <NOTE_ID>]`
+`gregale debug verify [--from <PATH>] [--after <RFC3339>] [--rollback-operation <UUID>] [--startup-group <GROUP>] [--wait <DURATION>] [--output <PATH>] [--report <PATH>] [--against <PATH>] [--archive <PATH>] [--verification-sha256 <SHA256>] [--against-sha256 <SHA256>] [--resume <PATH>] [--save-next] [--incident-dir <DIR>] [--resume-latest] [--save-on-failure] [--for-follow-up <NOTE_ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -9385,6 +9385,7 @@ Verify 5xx or latency recovery against a captured incident
 | `--verification-sha256 <SHA256>` | SHA-256 of the saved check to review |  |
 | `--against-sha256 <SHA256>` | SHA-256 of the previous saved check to compare |  |
 | `--resume <PATH>` | resume an inconclusive report with the original --from bundle |  |
+| `--save-next` | save the next check or retry time in a new private report beside --resume |  |
 | `--incident-dir <DIR>` | verify the saved bundle and append a report in this directory |  |
 | `--resume-latest` | resume the latest inconclusive report in --incident-dir |  |
 | `--save-on-failure` | collect and save evidence after a failed replacement check in --incident-dir |  |

@@ -292,6 +292,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerAsyncMonitoring(s, m)
 	registerEdgeRules(s, m)
 	registerVerificationContracts(s, m)
+	registerRouteSplits(s, m)
 	registerPreviewsObjectsTests(s, m)
 	registerEventsConsumers(s, m)
 	registerAuditBudgets(s, m)

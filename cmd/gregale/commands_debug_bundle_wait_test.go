@@ -274,6 +274,19 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			}
 		})
 	})
+	t.Run("terminal refusal at the deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			got, err := waitDebugAutoCapture(ctx, func(ctx context.Context) (json.RawMessage, error) {
+				<-ctx.Done()
+				return nil, denied
+			}, io.Discard, pending)
+			if len(got) != 0 || !errors.Is(err, denied) {
+				t.Fatalf("capture=%s error=%v, want explicit refusal", got, err)
+			}
+		})
+	})
 	t.Run("saved retry time precedes first capture", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			retryAt := time.Now().Add(15 * time.Second)
@@ -538,6 +551,52 @@ func TestCmdDebugResumeCaptureSavesFirstReadBackoff(t *testing.T) {
 				t.Fatalf("second resume ignored the saved backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
 			}
 		})
+	}
+}
+
+func TestCmdDebugResumeCaptureRetainsRetryThroughScopeTimeout(t *testing.T) {
+	captured := time.Now().UTC().Add(-5 * time.Minute)
+	end := api.DebugRouteClientWindowEnd(captured)
+	bundle := fmt.Sprintf(`{"schema_version":%q,"generated_at":%q,"app":"checkout","app_id":"app-one","project_id":"project-one","scope":"default","status":"partial","route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"route_capture_temporarily_unavailable"}]}}`,
+		mcpmanagement.ScopedIncidentBundleSchema, captured.Format(time.RFC3339Nano), end.Format(time.RFC3339))
+	dir := filepath.Join(t.TempDir(), "incident")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, debugIncidentBundleName), []byte(bundle), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var scopes, health atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/apps/checkout":
+			if scopes.Add(1) == 1 {
+				_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
+			} else {
+				<-r.Context().Done()
+			}
+		case "/v1/apps/checkout/health":
+			health.Add(1)
+			api.WriteProblem(w, api.ErrCapacity("fixture").WithHeader("Retry-After", "90"))
+		default:
+			t.Errorf("unexpected capture request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var out bytes.Buffer
+	old := osStdout
+	osStdout = &out
+	t.Cleanup(func() { osStdout = old })
+	start := time.Now()
+	code := Run([]string{"--json", "debug", "continue", "--incident-dir", dir, "--wait", "1s"})
+	var result debugIncidentContinuation
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 0 || !result.WaitTimedOut ||
+		scopes.Load() != 2 || health.Load() != 1 || result.Next.RetryAt == nil || result.Next.RetryAt.Sub(start) < 90*time.Second ||
+		!result.RecordedAt.Equal(captured) || result.Next.Reason != "route_capture_temporarily_unavailable" {
+		t.Fatalf("resume lost the retry or replaced the previous observation: exit=%d reads=%d/%d decode=%v stdout=%s", code, scopes.Load(), health.Load(), err, &out)
 	}
 }
 

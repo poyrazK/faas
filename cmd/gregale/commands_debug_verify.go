@@ -22,8 +22,9 @@ import (
 const debugVerifyBundleMaxBytes = 512 << 10
 const debugVerifyPollInterval = 30 * time.Second
 const debugVerifyFollowUpHelp = "record verification as progress on an open follow-up in --incident-dir"
+const debugVerifySaveNextHelp = "save the next check or retry time in a new private report beside --resume"
 const debugVerifyUsage = "usage: gregale debug verify --from PATH [--after RFC3339 | --rollback-operation UUID] [--startup-group warm|cold-start] [--wait DURATION] [--output PATH]\n" +
-	"       gregale debug verify --from PATH --resume REPORT [--wait DURATION] [--output PATH]\n" +
+	"       gregale debug verify --from PATH --resume REPORT [--wait DURATION] [--output PATH | --save-next]\n" +
 	"       gregale debug verify --incident-dir DIR [--resume REPORT | --resume-latest] [--wait DURATION] [--save-on-failure] [--for-follow-up NOTE_ID]\n" +
 	"       gregale debug verify --report PATH [--against PATH]\n" +
 	"       gregale debug verify (--incident-dir DIR | --archive PATH) --verification-sha256 SHA256 [--against-sha256 SHA256]"
@@ -44,6 +45,7 @@ func cmdDebugVerify(args []string) int {
 	startupGroup := fs.String("startup-group", "", "latency verification target (warm or cold-start)")
 	wait := fs.Duration("wait", 0, "maximum time to wait for rollout or rollback completion and post-change evidence (for example 10m)")
 	output := fs.String("output", "", "save the final verification result to a new private JSON file")
+	saveNext := fs.Bool("save-next", false, debugVerifySaveNextHelp)
 	saveOnFailure := fs.Bool("save-on-failure", false, "collect and save evidence after a failed replacement check in --incident-dir")
 	forFollowUp := fs.String("for-follow-up", "", debugVerifyFollowUpHelp)
 	if err := fs.Parse(args); err != nil {
@@ -151,6 +153,9 @@ func cmdDebugVerify(args []string) int {
 	if resumeSet && *resume == "" {
 		return printErr("Invalid resume options", errors.New("--resume requires a verification report path"))
 	}
+	if *saveNext && (!resumeSet || *directory != "" || *output != "") {
+		return printErr("Invalid resume options", errors.New("--save-next requires --from and --resume without --output"))
+	}
 	if (resumeSet || *resumeLatest) && resumeOverride != "" {
 		return printErr("Invalid resume options", fmt.Errorf("resume reads the original check options from the report. Omit --%s", resumeOverride))
 	}
@@ -175,7 +180,7 @@ func cmdDebugVerify(args []string) int {
 	}
 	input := debugVerificationInput{
 		from: *from, output: *output, resume: *resume, resumeLatest: *resumeLatest, wait: *wait,
-		saveOnFailure: *saveOnFailure,
+		saveNext: *saveNext, saveOnFailure: *saveOnFailure,
 		options: mcpmanagement.RecoveryVerificationOptions{
 			After: *after, RollbackOperationID: *rollbackOperation, StartupGroup: *startupGroup,
 		},
@@ -224,6 +229,7 @@ type debugVerificationInput struct {
 	resume        string
 	resumeLatest  bool
 	wait          time.Duration
+	saveNext      bool
 	saveOnFailure bool
 	followUp      *debugVerificationFollowUpTarget
 	options       mcpmanagement.RecoveryVerificationOptions
@@ -235,6 +241,10 @@ type debugVerificationInput struct {
 func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInput, render func(debugVerificationReport, bool) int) int {
 	from, output, wait := input.from, input.output, input.wait
 	resumeSet := input.resume != "" || input.resumeLatest
+	checkOutput := output
+	if input.saveNext {
+		checkOutput = filepath.Join(filepath.Dir(input.resume), debugIncidentArtifactName("recovery-"))
+	}
 	var file *os.File
 	var err error
 	if dir != nil {
@@ -332,13 +342,19 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		defer stop()
 	}
 	var client *api.Client
+	renderCheck := func(report debugVerificationReport, offline bool) int {
+		if input.saveNext {
+			report.SavedReport = checkOutput
+		}
+		return render(report, offline)
+	}
 	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, readRetryAt time.Time) int {
 		if out == nil && resumeSet {
 			previous.WaitTimedOut = previous.WaitTimedOut || timedOut
 			if readRetryAt.After(time.Now()) && (previous.RetryAt == nil || readRetryAt.After(*previous.RetryAt)) {
 				previous.RetryAt = new(readRetryAt.UTC())
 			}
-			return finishDebugVerificationReport(previous, dir, output, retryCommand, true, nil, nil, guard, render)
+			return finishDebugVerificationReport(previous, dir, checkOutput, retryCommand, true, nil, nil, guard, renderCheck)
 		}
 		if out != nil && out.RetryAt == nil && out.Reason == "health_unavailable" && debugVerificationCanWait(*out) {
 			out.RetryAt = new(time.Now().UTC().Add(debugVerifyPollInterval))
@@ -363,7 +379,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			}
 			next := debugVerificationNextCommand(out, from, options, wait)
 			if ((resumeSet || dir != nil) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
-				((dir != nil || output != "") && report.shouldResumeRollout()) ||
+				((dir != nil || checkOutput != "") && report.shouldResumeRollout()) ||
 				((dir != nil || savedPath != "") && report.Resume != nil && report.Reason == debugVerifyWaitExpired) ||
 				((dir != nil || (resumeSet && savedPath != "")) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
 				return retryCommand(savedPath)
@@ -376,7 +392,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 				return dir.collectFailedVerificationEvidence(signalCtx, client, data, from, filepath.Base(path))
 			}
 		}
-		return finishDebugVerificationReport(report, dir, output, next, false, input.followUp, afterSave, guard, render)
+		return finishDebugVerificationReport(report, dir, checkOutput, next, false, input.followUp, afterSave, guard, renderCheck)
 	}
 	ctx := signalCtx
 	progress := osStderr
@@ -431,7 +447,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			return code
 		}
 		if err != nil {
-			if resumeSet && (dir != nil || output != "") && api.TransientReadError(err) {
+			if resumeSet && (dir != nil || checkOutput != "") && api.TransientReadError(err) {
 				now := time.Now()
 				return finish(nil, false, debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval), out.RetryAt))
 			}
@@ -464,7 +480,11 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 		if _, stop := debugIncidentPlanStopCode(err); stop {
 			return latest, time.Time{}, err
 		}
-		if ctx.Err() != nil {
+		ctxErr := ctx.Err()
+		if debugTerminalReadError(err, ctxErr, api.TransientReadError(err)) {
+			return latest, time.Time{}, err
+		}
+		if ctxErr != nil {
 			var replyRetryAt *time.Time
 			if err != nil || debugVerificationCanWait(out) {
 				replyRetryAt = out.RetryAt
@@ -476,9 +496,6 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 		next := now.Add(interval)
 		var message string
 		if err != nil {
-			if !api.TransientReadError(err) {
-				return latest, time.Time{}, err
-			}
 			next = debugTransientReadRetryAt(err, now, next, out.RetryAt)
 			readRetryAt = next
 			message = "Waiting — A temporary read failure interrupted verification. Next check at " + next.Format(time.RFC3339) + "."

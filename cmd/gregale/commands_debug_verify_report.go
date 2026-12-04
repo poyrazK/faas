@@ -26,6 +26,7 @@ type debugVerificationReport struct {
 	VerificationTarget  *debugVerificationTarget             `json:"verification_target,omitempty"`
 	EvidenceCollection  *debugVerificationEvidenceCollection `json:"evidence_collection,omitempty"`
 	FollowUpProgress    *debugVerificationFollowUpProgress   `json:"follow_up_progress,omitempty"`
+	SavedReport         string                               `json:"saved_report,omitempty"`
 	NextCommand         string                               `json:"next_command,omitempty"`
 	artifactFingerprint string
 	artifactName        string
@@ -126,6 +127,9 @@ func (r debugVerificationReport) document() any {
 	}
 	if r.FollowUpProgress != nil {
 		result["follow_up_progress"] = r.FollowUpProgress
+	}
+	if r.SavedReport != "" {
+		result["saved_report"] = r.SavedReport
 	}
 	if r.NextCommand != "" {
 		result["next_command"] = r.NextCommand
@@ -260,7 +264,7 @@ func decodeDebugVerificationReportData(raw []byte, fingerprint string) (debugVer
 	}
 	// A saved command could refer to the creator's local profile or incident
 	// path. Request inspection is rendered from the typed evidence instead.
-	report.Next, report.NextCommand = nil, ""
+	report.Next, report.NextCommand, report.SavedReport = nil, "", ""
 	report.EvidenceCollection = nil
 	report.artifactFingerprint = fingerprint
 	return report, nil

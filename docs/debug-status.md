@@ -1245,8 +1245,11 @@ checked time, measured evidence, serving releases, and any wait timeout.
 `--report` reviews that file offline and returns the saved verdict's exit
 code. Share the report with a teammate or pass the JSON to CI. Run the
 follow-up printed by the original verification to reuse your local bundle
-path and connection settings. A printed file-based resume command saves its
-next result to a new report in the same directory.
+path and connection settings. A printed file-based resume uses `--save-next`
+to write a new report in the same directory when the check runs or the
+server supplies a new retry time. If the check is still waiting on its saved
+retry time, the command can be run again once the check is eligible.
+In JSON mode, `saved_report` gives the path when the command writes a report.
 
 ```sh
 gregale debug verify --from incident.json --resume first-check.json --wait 10m --output retry.json

@@ -5600,6 +5600,7 @@ var cliCommands = []cliCommand{
 					{Name: "verification-sha256", Value: "SHA256", Short: "SHA-256 of the saved check to review"},
 					{Name: "against-sha256", Value: "SHA256", Short: "SHA-256 of the previous saved check to compare"},
 					{Name: "resume", Value: "PATH", Short: "resume an inconclusive report with the original --from bundle"},
+					{Name: "save-next", Bool: true, Short: debugVerifySaveNextHelp},
 					{Name: "incident-dir", Value: "DIR", Short: "verify the saved bundle and append a report in this directory"},
 					{Name: "resume-latest", Bool: true, Short: "resume the latest inconclusive report in --incident-dir"},
 					{Name: "save-on-failure", Bool: true, Short: "collect and save evidence after a failed replacement check in --incident-dir"},

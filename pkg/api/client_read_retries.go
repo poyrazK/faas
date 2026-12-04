@@ -132,22 +132,43 @@ func TransientReadError(err error) bool {
 	return transientReadTransport(err)
 }
 
-// RetryAfterAt returns the server's retry time for an API error, when available.
+type readRetryError struct {
+	error
+	at time.Time
+}
+
+func (e *readRetryError) Unwrap() error { return e.error }
+
+// WithReadRetryAt attaches an observed retry time to a failed read.
+func WithReadRetryAt(err error, at time.Time) error {
+	if err == nil || at.IsZero() {
+		return err
+	}
+	return &readRetryError{error: err, at: at}
+}
+
+// RetryAfterAt returns the server's retry time for a failed read, when available.
 // Callers should apply their own wait deadline.
 func RetryAfterAt(err error, now time.Time) time.Time {
+	var retryAt time.Time
+	var readErr *readRetryError
+	if errors.As(err, &readErr) && readErr.at.After(now) {
+		retryAt = readErr.at
+	}
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
-		return time.Time{}
+		return retryAt
 	}
 	if seconds := apiErr.Problem.RetryAfterSeconds; seconds != nil && *seconds > 0 {
-		return now.Add(time.Duration(min(*seconds, math.MaxInt64/int64(time.Second))) * time.Second)
-	}
-	if raw := apiErr.Problem.HasHeader("Retry-After"); len(raw) == 1 {
-		if at, err := http.ParseTime(strings.TrimSpace(raw[0])); err == nil && at.After(now) {
-			return at
+		if at := now.Add(time.Duration(min(*seconds, math.MaxInt64/int64(time.Second))) * time.Second); at.After(retryAt) {
+			retryAt = at
+		}
+	} else if raw := apiErr.Problem.HasHeader("Retry-After"); len(raw) == 1 {
+		if at, err := http.ParseTime(strings.TrimSpace(raw[0])); err == nil && at.After(now) && at.After(retryAt) {
+			retryAt = at
 		}
 	}
-	return time.Time{}
+	return retryAt
 }
 
 func transientReadProblem(status int, code string) bool {
