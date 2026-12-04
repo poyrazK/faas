@@ -143,7 +143,6 @@ func cmdSandboxSessionCreate(args []string) int {
 	return 0
 }
 
-// sandboxSessionLabels parses repeated K=V flags.
 // sandboxBrowserFlagsProblem refuses browser flags without --browser and a
 // negative cap; apid checks them against the plan.
 func sandboxBrowserFlagsProblem(browser, record bool, maxActions int, profile, profileOrg, profileMode string, lifetime time.Duration) string {
@@ -160,6 +159,7 @@ func sandboxBrowserFlagsProblem(browser, record bool, maxActions int, profile, p
 	return ""
 }
 
+// sandboxSessionLabels parses repeated K=V flags.
 func sandboxSessionLabels(args []string) (map[string]string, error) {
 	if len(args) == 0 {
 		return nil, nil

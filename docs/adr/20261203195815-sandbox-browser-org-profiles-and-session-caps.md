@@ -96,7 +96,7 @@ time is what RAM-seconds bill.
   (`sandbox_sessions.max_actions`, NULL = the plan's). Recording an action
   past it is refused with `SandboxBrowserActionsMax`'s limit problem whose
   limit is the session's, in the same statement that takes the action's seq
-  (no race).
+  (no race). Forks keep their source's `max_actions`.
 - `gregale_browser` `open` gains `lifetime_s` (at most the plan's
   `SandboxMaxLifetimeSec`) and `max_actions`. Its idle close stays the plan's.
 - The CLI's `sandbox session create` gains `--browser`, `--record`,
@@ -111,9 +111,15 @@ time is what RAM-seconds bill.
 
 - Teams share logged-in sessions without sharing an account, and owners
   decide who may change them.
-- An organization profile's archives are sealed and stored as personal ones;
-  nothing in the guest or vmmd changes. agentd reserves a save against the
-  profile's owner, not the session's account.
+- An organization profile's archives are sealed and stored as personal ones,
+  under the organization's key prefix. agentd reserves a save against the
+  profile's owner, not the session's account, and names that owner on the
+  start (`owner_id` on schedd's `SandboxBrowserProfile` and vmmd's
+  `RunSandboxBrowserProfile`); vmmd checks the archive's key against it
+  rather than the session's account. Empty means the session's account, so
+  a schedd or agentd from before the field keeps personal profiles working;
+  an old vmmd refuses an org profile's saved archive until it is upgraded.
+  Nothing in the guest changes.
 - With the foreign keys on namespaces, deleting an account or organization
   no longer cascades its profile rows away (leaving their archives behind):
   a trigger asks for them to be deleted, and agentd's sweep removes rows and

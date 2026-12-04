@@ -198,7 +198,7 @@ func (h *Handler) startDesktop(ctx context.Context, grant CallbackToken, inv rap
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
 	if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
-		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (SandboxBrowserActionsMax); open a new one",
+		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (max_actions or SandboxBrowserActionsMax); open a new one",
 			toolDesktop, limit))
 	}
 	if _, _, err := h.BrowserSessions.CreateSandboxAction(ctx, caller.Account.ID, args.SessionID, kind, act, call); err != nil {

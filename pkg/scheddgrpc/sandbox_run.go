@@ -310,5 +310,5 @@ func browserProfileFromProto(p *scheddpb.SandboxBrowserProfile) *sched.SandboxBr
 		return nil
 	}
 	return &sched.SandboxBrowserProfile{ProfileID: p.GetProfileId(), Mode: p.GetMode(), StorageKey: p.GetStorageKey(),
-		SealedKey: p.GetSealedKey(), MaxBytes: p.GetMaxBytes()}
+		SealedKey: p.GetSealedKey(), MaxBytes: p.GetMaxBytes(), OwnerID: p.GetOwnerId()}
 }

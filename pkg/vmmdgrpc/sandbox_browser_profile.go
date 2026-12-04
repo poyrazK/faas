@@ -67,8 +67,13 @@ func browserProfileProblem(status int, detail string) *api.Problem {
 }
 
 // validBrowserProfile checks a start's profile: its archive, if any, is
-// the session account's and the profile's.
+// the profile's and sits under its owner, the session's account or, for an
+// organization profile, the organization (ADR-20261203195815 §1).
 func validBrowserProfile(p *vmmdpb.RunSandboxBrowserProfile, accountID string) error {
+	owner := accountID
+	if p.GetOwnerId() != "" {
+		owner = p.GetOwnerId()
+	}
 	switch {
 	case p == nil:
 		return nil
@@ -80,8 +85,10 @@ func validBrowserProfile(p *vmmdpb.RunSandboxBrowserProfile, accountID string) e
 		return errors.New("browser_profile needs max_bytes")
 	case p.GetStorageKey() == "":
 		return nil
-	case !strings.HasPrefix(p.GetStorageKey(), browserProfilePrefix(accountID, p.GetProfileId())) || len(p.GetSealedKey()) == 0:
-		return errors.New("browser_profile's archive is not the session account's profile, or has no key")
+	case owner != accountID && uuid.Validate(owner) != nil:
+		return errors.New("browser_profile's owner is not an id")
+	case !strings.HasPrefix(p.GetStorageKey(), browserProfilePrefix(owner, p.GetProfileId())) || len(p.GetSealedKey()) == 0:
+		return errors.New("browser_profile's archive is not its owner's profile, or has no key")
 	}
 	_, err := browserProfileSaveID(p.GetStorageKey())
 	return err

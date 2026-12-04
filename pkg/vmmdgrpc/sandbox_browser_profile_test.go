@@ -272,23 +272,35 @@ func TestSessionBootsOnItsSavedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (crashcrypt.Backend{Inner: store, Identity: identity, Chunked: true}).Put(context.Background(), profileKey(saveID),
-		strings.NewReader("a profile archive")); err != nil {
-		t.Fatal(err)
+	// An organization profile's saves sit under the organization
+	// (ADR-20261203195815 §1), which agentd names as the profile's owner.
+	org := uuid.NewString()
+	orgKey := strings.Replace(profileKey(saveID), "acct-1", org, 1)
+	for _, key := range []string{profileKey(saveID), orgKey} {
+		if err := (crashcrypt.Backend{Inner: store, Identity: identity, Chunked: true}).Put(context.Background(), key,
+			strings.NewReader("a profile archive")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cli := newWorkspaceClient(t, vmm, store)
 	otherAccount := strings.Replace(profileKey(saveID), "acct-1", "acct-2", 1)
 	for _, tc := range []struct {
 		name   string
 		key    string
+		owner  string
 		sealed []byte
 		code   codes.Code
 	}{
-		{"saved profile", profileKey(saveID), sealed, codes.OK},
-		{"another account's archive", otherAccount, sealed, codes.InvalidArgument},
-		{"a key sealed for another save", profileKey(uuid.NewString()), sealed, codes.Unavailable},
+		{"saved profile", profileKey(saveID), "", sealed, codes.OK},
+		{"organization profile", orgKey, org, sealed, codes.OK},
+		{"organization archive without its owner", orgKey, "", sealed, codes.InvalidArgument},
+		{"archive outside the named owner", profileKey(saveID), org, sealed, codes.InvalidArgument},
+		{"another account's archive", otherAccount, "", sealed, codes.InvalidArgument},
+		{"a key sealed for another save", profileKey(uuid.NewString()), "", sealed, codes.Unavailable},
 	} {
-		_, ev, err := openProfileSession(t, cli, profileStart("read_only", tc.key, tc.sealed))
+		start := profileStart("read_only", tc.key, tc.sealed)
+		start.GetStart().GetBrowserProfile().OwnerId = tc.owner
+		_, ev, err := openProfileSession(t, cli, start)
 		if tc.code == codes.OK {
 			if err != nil || ev.GetBooted() == nil {
 				t.Fatalf("%s: first event = %v, %v", tc.name, ev, err)
@@ -302,10 +314,10 @@ func TestSessionBootsOnItsSavedProfile(t *testing.T) {
 			t.Fatalf("%s: start = %v, want browser_profile_unavailable", tc.name, err)
 		}
 	}
-	if len(vmm.extracted) != 1 || vmm.extracted[0] != "a profile archive" {
+	if len(vmm.extracted) != 2 || vmm.extracted[0] != "a profile archive" || vmm.extracted[1] != "a profile archive" {
 		t.Fatalf("unpacked %q", vmm.extracted)
 	}
-	if got := vmm.commands(); len(got) != 1 || got[0] != "gregale-browser profile-load" {
+	if got := vmm.commands(); len(got) != 2 || got[0] != "gregale-browser profile-load" || got[1] != got[0] {
 		t.Fatalf("guest commands %v", got)
 	}
 }

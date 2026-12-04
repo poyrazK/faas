@@ -392,6 +392,9 @@ type SandboxBrowserProfile struct {
 	StorageKey string
 	SealedKey  []byte
 	MaxBytes   int64
+	// OwnerID is the profile's owner namespace, an organization's for an
+	// org profile (ADR-20261203195815 §1); empty is the session's account.
+	OwnerID string
 }
 
 // SandboxBrowserRecording is a browser session's recording
@@ -1133,7 +1136,7 @@ func browserProfileToVMMProto(p *SandboxBrowserProfile) *vmmdpb.RunSandboxBrowse
 		return nil
 	}
 	return &vmmdpb.RunSandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, StorageKey: p.StorageKey, SealedKey: p.SealedKey,
-		MaxBytes: p.MaxBytes}
+		MaxBytes: p.MaxBytes, OwnerId: p.OwnerID}
 }
 
 // desktopActionToVMMD is a desktop action's fields on vmmd's stream, or nil

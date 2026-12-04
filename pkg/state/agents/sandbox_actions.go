@@ -179,8 +179,18 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 var ErrIdempotencyKeyReused = errors.New("agents: idempotency key already used for another action")
 
 // ErrSandboxActionsFull is a live session that already has its plan's
-// actions (SandboxBrowserActionsMax).
+// actions (SandboxBrowserActionsMax) or its own max_actions.
 var ErrSandboxActionsFull = errors.New("agents: sandbox session has its most actions")
+
+// SandboxActionsFullError is ErrSandboxActionsFull with the cap that
+// refused the action: the smaller of the plan's and the session's own
+// (ADR-20261203195815 §4).
+type SandboxActionsFullError struct{ Limit int }
+
+func (e *SandboxActionsFullError) Error() string { return ErrSandboxActionsFull.Error() }
+
+// Is makes it ErrSandboxActionsFull.
+func (e *SandboxActionsFullError) Is(target error) bool { return target == ErrSandboxActionsFull }
 
 // ErrSandboxActionBusy is an action that lost the race for the session's
 // next seq apiActionInsertAttempts times; the caller retries it.
@@ -266,8 +276,9 @@ func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID strin
 		return err
 	}
 	th, err := s.BrowserSessionThread(ctx, accountID, sessionID)
-	if err == nil && th.Actions >= api.SessionActionsCap(maxActions, th.MaxActions) && !slices.Contains([]string{"closed", "expired", "failed"}, th.State) {
-		return ErrSandboxActionsFull
+	if limit := api.SessionActionsCap(maxActions, th.MaxActions); err == nil && th.Actions >= limit &&
+		!slices.Contains([]string{"closed", "expired", "failed"}, th.State) {
+		return &SandboxActionsFullError{Limit: limit}
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err

@@ -3,13 +3,15 @@
 // members name it, never create it, and share one writer; a session holding
 // it reads the organization as the owner whose plan bounds its saves;
 // deleting the organization asks for its profiles to be swept; and a
-// session's own action cap stops the HTTP API at it.
+// session's own action cap stops the HTTP API at it and carries to its
+// forks.
 package agents_test
 
 import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -83,7 +85,7 @@ func TestOrgBrowserProfiles(t *testing.T) {
 }
 
 func TestSessionActionCap(t *testing.T) {
-	_, s := agentdFixture(t)
+	pool, s := agentdFixture(t)
 	ctx := context.Background()
 	sb, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Browser: true, MaxActions: 2}))
 	if err != nil {
@@ -97,6 +99,22 @@ func TestSessionActionCap(t *testing.T) {
 		if i == 2 && !errors.Is(err, agents.ErrSandboxActionsFull) {
 			t.Fatalf("the third action = %v, want ErrSandboxActionsFull", err)
 		}
+	}
+	// A fork keeps its source's cap.
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_sessions SET state='ready' WHERE id=$1", sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	forks, err := s.ForkSandbox(ctx, agents.SandboxForkAdmission{AccountID: account, SourceID: sb.ID, Count: 1, Kind: sb.Kind,
+		ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, PersistentMax: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forkCap *int32
+	if err := pool.QueryRow(ctx, "SELECT max_actions FROM sandbox_sessions WHERE id=$1", forks[0].ID).Scan(&forkCap); err != nil {
+		t.Fatal(err)
+	}
+	if forkCap == nil || *forkCap != 2 {
+		t.Fatalf("fork max_actions = %v, want its source's 2", forkCap)
 	}
 	// The plan's cap still holds when it is the lower.
 	sb, err = s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Browser: true, MaxActions: 50}))

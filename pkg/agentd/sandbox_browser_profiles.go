@@ -73,7 +73,7 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 	if err != nil {
 		return nil, nil, fmt.Errorf("read session browser profile: %w", err)
 	}
-	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes()}
+	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes(), OwnerId: p.OwnerID}
 	if bootsNewBrowser(claim) {
 		out.StorageKey, out.SealedKey = p.StorageKey, p.SealedKey
 	}

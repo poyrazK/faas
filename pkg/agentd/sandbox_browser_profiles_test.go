@@ -171,7 +171,12 @@ func TestOrgBrowserProfileSavesAgainstTheOrganization(t *testing.T) {
 	}
 	fake.mu.Lock()
 	grant := fake.persists[0].grant
+	start := fake.starts[0]
 	fake.mu.Unlock()
+	// vmmd checks a saved archive against the owner agentd names.
+	if p := start.GetBrowserProfile(); p == nil || p.GetOwnerId() != agentdTestOrg {
+		t.Fatalf("start's profile %v; want the organization as its owner", p)
+	}
 	scale := api.PlanScale.PlanIndex()
 	if len(grant.GetRefusal()) > 0 || grant.GetStorageKey() != agentstore.BrowserProfileSaveKey(agentdTestOrg, prof.ProfileID, grant.GetSnapshotId()) ||
 		grant.GetMaxBytes() != int64(api.SandboxBrowserProfileMaxMB[scale])<<20 {
