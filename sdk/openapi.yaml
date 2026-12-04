@@ -19812,8 +19812,8 @@ paths:
         - name: rule
           in: query
           required: false
-          description: Only detections of this kind=waf edge rule id.
-          schema: {type: string, format: uuid}
+          description: Only detections of this kind=waf edge rule id, or of this Gregale WAF emergency rule (GM-NNNN).
+          schema: {type: string}
         - name: since
           in: query
           required: false
@@ -19842,7 +19842,15 @@ paths:
         rules, on every plan. A rule in observe records its matches; a rule in
         block answers 403. Lists the active rules and the rules this app
         excludes. A rule's matches appear in the app's edge rule events as
-        "Gregale emergency rule GM-NNNN".
+        "Gregale emergency rule GM-NNNN". Each rule carries its observed and
+        blocked matches on the app's requests over the window, counted by the
+        gateways; `matches` says whether they could be read.
+      parameters:
+        - name: window
+          in: query
+          required: false
+          description: Window to count matches over.
+          schema: {type: string, enum: ['1h', '24h', '7d'], default: '24h'}
       responses:
         '200':
           description: The active rules and the app's exclusions.
@@ -54115,6 +54123,11 @@ components:
           description: Every rule the app excludes, including rules Gregale has since retired.
           items: {type: string, pattern: '^GM-[0-9]{4}$'}
         max_exclusions: {type: integer, minimum: 1, description: Most rules one app can exclude.}
+        window: {type: string, enum: ['1h', '24h', '7d'], description: 'Window of the match counts; set on GET only.'}
+        matches:
+          type: string
+          enum: [observed, unavailable, not_configured]
+          description: 'Whether the match counts were read: unavailable when the metrics store did not answer, not_configured when none is set up. Set on GET only.'
     EdgeWAFEmergencyAppRule:
       description: One active Gregale WAF emergency rule.
       type: object
@@ -54125,6 +54138,8 @@ components:
         reference: {type: string, description: CVE or advisory the rule answers.}
         mode: {type: string, enum: [observe, block], description: 'observe records matches; block answers 403.'}
         excluded: {type: boolean, description: 'The app excludes the rule, so it does not run for this app.'}
+        observed: {type: integer, format: int64, minimum: 0, description: 'Matches recorded by the rule in observe over the window; 0 unless matches is observed.'}
+        blocked: {type: integer, format: int64, minimum: 0, description: 'Requests the rule answered 403 over the window; 0 unless matches is observed.'}
     EdgeWAFReviewResponse:
       description: An app's sampled kind=waf detections grouped for a false-positive review.
       type: object

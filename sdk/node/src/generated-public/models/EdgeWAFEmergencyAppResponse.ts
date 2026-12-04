@@ -20,5 +20,13 @@ export type EdgeWAFEmergencyAppResponse = {
    * Most rules one app can exclude.
    */
   max_exclusions: number;
+  /**
+   * Window of the match counts; set on GET only.
+   */
+  window?: '1h' | '24h' | '7d';
+  /**
+   * Whether the match counts were read: unavailable when the metrics store did not answer, not_configured when none is set up. Set on GET only.
+   */
+  matches?: 'observed' | 'unavailable' | 'not_configured';
 };
 

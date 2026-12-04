@@ -218,3 +218,26 @@ gives the check's outcomes, its skips by reason and its p95. Rules in the
 stored set come first; a rule since removed that still matched in the
 window is listed as `retired`. The hint never blocks or excludes anything:
 it tells the operator which examples to open first.
+
+## Amendment 3 (2026-12-04): customers see each rule's matches
+
+An app's owner could list the active rules but not whether any of them
+matched the app's traffic; the matches were only sampled events in the
+WAF review, mixed with the app's own rules.
+
+1. `GET /v1/apps/{slug}/edge-rules/waf-emergency?window=1h|24h|7d`
+   (default 24h) gives each active rule's `observed` and `blocked` counts on
+   the app's requests, with `window` and `matches` (`observed`,
+   `unavailable` or `not_configured`). apid reads them from the gateways'
+   `gateway_waf_emergency_matches_total{app,rule,action}`, which counts every
+   match, with a 3 s budget; a slow or missing metrics store costs the list
+   its counts, never the list. An exclude or include answers without them.
+2. The WAF review's `rule` filter also takes a GM id, read as the rule's
+   event rule id, so `gregale edge rule waf review --rule GM-0001` shows one
+   rule's example requests. `gregale edge rule emergency list` shows the
+   counts (`--window`) and that command for each rule that matched.
+
+Rejected: counting in `edge_rule_hit_counts` like the app's own rules. Its
+key is `(rule_id, bucket_start, outcome)` with no app, and one emergency
+rule spans every app, so it would need a new key and a migration for
+counts the per-app counter already has.
