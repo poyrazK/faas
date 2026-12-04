@@ -53,6 +53,7 @@ func TestCompletion_ManifestDrift(t *testing.T) {
 		"dispatchBilling":          "billing",           // operator billing catalog + reconciliation diagnostics
 		"dispatchConfig":           "config",            // zero-downtime runtime configuration controls
 		"dispatchFlags":            "flags",             // ADR-1700 platform flags
+		"dispatchWAFEmergency":     "waf-emergency",     // ADR-20261202210153 WAF emergency rules
 		"dispatchStaticEgress":     "static-egress-ips", // ADR-20261128090000 static egress address inventory
 		"dispatchAudit":            "audit",             // exact operator trace correlation
 		"dispatchBuilds":           "builds",            // P2c of operator-obs mega-PR (Commit 5c)
