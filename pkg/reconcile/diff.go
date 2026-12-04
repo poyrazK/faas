@@ -184,6 +184,19 @@ func workloadDiff(
 	return out
 }
 
+// PreviewWorkloadUpdates returns the existing apps whose selected workload
+// would be changed by production reconciliation. The caller still decides
+// whether an unchanged app needs a build (for example a failed deployment).
+func PreviewWorkloadUpdates(scan reposcan.Result, project state.Project, existing []state.App, exclude map[string]bool) []state.App {
+	var changed []state.App
+	for _, action := range workloadDiff(scan, project, existing, exclude) {
+		if action.Op == "update" {
+			changed = append(changed, action.App)
+		}
+	}
+	return changed
+}
+
 func sortActionsByDependencyOrder(as []Action, order []string) {
 	position := make(map[string]int, len(order))
 	for i, name := range order {

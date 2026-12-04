@@ -51,10 +51,15 @@ class _HTTPResult:
 
 
 class _EventTransport:
-    def __init__(self, scope: PipelineScope, token: str, httpx_args: dict[str, Any] | None = None):
+    def __init__(
+        self, scope: PipelineScope, token: str, httpx_args: dict[str, Any] | None = None, *, forward_hop: bool = False
+    ):
         if not isinstance(token, str) or not token or any(c in token for c in "\r\n\0"):
             raise EventOutboxError("invalid_request")
         self.scope, self.token = scope, token
+        # Only a direct publish forwards the hop: outbox recovery publishes rows
+        # staged by other requests, so the recovering request's hop is not theirs.
+        self.forward_hop = forward_hop
         self.args = dict(httpx_args or {})
         if set(self.args) & {"base_url", "headers", "auth", "params", "cookies", "follow_redirects"}:
             raise EventOutboxError("invalid_request")
@@ -62,6 +67,13 @@ class _EventTransport:
 
     async def send(self, slug: str, body: str, *, verify: bool = False, timeout: float) -> _HTTPResult:
         from urllib.parse import quote
+
+        from ..release_context import GREGALE_ASYNC_HOP_HEADER, current_gregale_async_hop
+
+        # An event published while handling an async delivery is one hop past
+        # it, so Gregale can stop a handler that publishes the event it handles.
+        hop = current_gregale_async_hop() if self.forward_hop else None
+        hop_headers = {GREGALE_ASYNC_HOP_HEADER: hop} if hop is not None else {}
 
         async def run(check: Callable[[], None], remaining: Callable[[], float]) -> _HTTPResult:
             try:
@@ -74,6 +86,7 @@ class _EventTransport:
                         "authorization": "Bearer " + self.token,
                         "content-type": "application/json",
                         "accept": "application/json",
+                        **hop_headers,
                     },
                     follow_redirects=False,
                     **self.args,
