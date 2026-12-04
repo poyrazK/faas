@@ -16,7 +16,7 @@ const (
 	InternalMailProducerOutboxMaintenanceBatch = 100
 	InternalMailOutboxOperatorMaxConnections   = 1
 	InternalMailVerificationIdentityMaxBytes   = 4096
-	InternalMailVerificationCipherMaxBytes     = 4096
+	InternalMailVerificationCipherMaxBytes     = 4096 + SealedHybridOverheadBytes // the outbox sealed-value CHECKs (ADR-20261203090749 §4)
 	InternalMailVerificationOriginMaxBytes     = 2048
 	InternalMailMFARecoveryAlertTTL            = 24 * time.Hour
 	InternalMailMFARecoveryAlertMaxBytes       = 512

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agekey"
@@ -460,21 +461,24 @@ func TestRecipientsSealToHybrid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h, o, c := hybrid.Recipient(), other.Recipient(), classic.Recipient()
 	cases := []struct {
 		mode          sealdomain.WriteMode
 		domain, fleet *agekey.Recipient
-		want          int
+		want          []*agekey.Recipient
 	}{
-		{sealdomain.WriteDomain, hybrid.Recipient(), classic.Recipient(), 1},
-		{sealdomain.WriteDual, hybrid.Recipient(), other.Recipient(), 2},
-		{sealdomain.WriteAuto, hybrid.Recipient(), other.Recipient(), 2},
-		{sealdomain.WriteAuto, nil, hybrid.Recipient(), 1},
-		{sealdomain.WriteFleet, classic.Recipient(), hybrid.Recipient(), 1},
+		{sealdomain.WriteDomain, h, c, []*agekey.Recipient{h}},
+		{sealdomain.WriteDual, h, o, []*agekey.Recipient{h, o}},
+		{sealdomain.WriteAuto, h, o, []*agekey.Recipient{h, o}},
+		{sealdomain.WriteAuto, nil, h, []*agekey.Recipient{h}},
+		// fleet mode seals to the fleet alone, whatever kind of domain is staged.
+		{sealdomain.WriteFleet, c, h, []*agekey.Recipient{h}},
+		{sealdomain.WriteFleet, h, c, []*agekey.Recipient{c}},
 	}
 	for _, tc := range cases {
 		got, err := sealdomain.Recipients(tc.mode, tc.domain, tc.fleet)
-		if err != nil || len(got) != tc.want {
-			t.Errorf("mode %q: Recipients = %v, %v; want %d recipients", tc.mode, got, err, tc.want)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("mode %q: Recipients = %v, %v; want %v", tc.mode, got, err, tc.want)
 		}
 	}
 }
