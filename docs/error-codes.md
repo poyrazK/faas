@@ -818,6 +818,24 @@ HTTP 409 Conflict · A database variable is already set in this developer enviro
 
 See [`gregale dev`](gregale-dev.md).
 
+### `dev_postgres_local_login_limit`
+
+HTTP 409 Conflict · Local database login limit reached
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_postgres_not_provisioned`
+
+HTTP 404 Not Found · No developer database
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_session_lease_ended`
+
+HTTP 409 Conflict · Developer session expired
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
 ### `dev_session_tearing_down`
 
 HTTP 409 Conflict · Developer environment is being removed
@@ -914,6 +932,12 @@ HTTP 404 Not Found · Edge rule not found
 
 HTTP 412 Precondition Failed · Edge rules changed
 
+### `edge_waf_emergency_exclusion_limit`
+
+HTTP 409 Conflict · WAF emergency rule exclusion limit reached
+
+See [Security](security.md#gregale-emergency-rules).
+
 ### `egress_allowlist_too_long`
 
 HTTP 400 Bad Request · Egress allowlist too long
@@ -925,6 +949,10 @@ See [Networking](networking.md#outbound-connections).
 HTTP 400 Bad Request · Too many egress ports
 
 See [Networking](networking.md#outbound-connections).
+
+### `egress_proxy_unavailable`
+
+HTTP 409 Conflict · Egress proxy unavailable
 
 ### `email_missing`
 
@@ -1816,7 +1844,7 @@ See [Event-driven workloads](event-driven.md).
 
 ### `managed_cache_app`
 
-HTTP 409 Conflict · Managed Redis cache
+HTTP 409 Conflict · Redis-compatible cache
 
 ### `managed_postgres_ambiguous`
 
@@ -1868,7 +1896,7 @@ HTTP 422 Unprocessable Entity · Managed PostgreSQL plan unknown
 
 ### `managed_postgres_quota_exceeded`
 
-HTTP 403 Forbidden · Managed PostgreSQL quota exceeded
+HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in plan; Database limit reached
 
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
@@ -1890,11 +1918,11 @@ HTTP 409 Conflict · Cache missing
 
 ### `managed_redis_limit`
 
-HTTP 403 Forbidden · Managed Redis cache limit reached
+HTTP 403 Forbidden · Redis cache limit reached
 
 ### `managed_redis_not_in_plan`
 
-HTTP 403 Forbidden · Managed Redis is not included in this plan
+HTTP 403 Forbidden · Redis-compatible caches are not included in this plan
 
 ### `max_min_instances_exceeded`
 
@@ -2110,7 +2138,7 @@ See [Account and organization management](account.md#invitations).
 
 ### `org_last_owner`
 
-HTTP 409 Conflict · Cannot remove the last owner; Owner cannot leave
+HTTP 409 Conflict · Cannot remove the last owner
 
 See [Account and organization management](account.md#changing-roles-removing-members-and-ownership).
 
@@ -2594,7 +2622,7 @@ See [Apps](apps.md#task-history).
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
 
 ### `plan_limit_build_minutes`
 
@@ -2661,6 +2689,24 @@ See [Secrets](secrets.md#project-environment-secrets).
 HTTP 403 Forbidden · RAM over plan limit
 
 See [Plans and pricing](plans.md#at-a-glance).
+
+### `plan_limit_secret_group_keys`
+
+HTTP 403 Forbidden · Secret group key limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_group_links`
+
+HTTP 403 Forbidden · Secret group link limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_groups`
+
+HTTP 403 Forbidden · Secret group limit reached
+
+See [Secrets](secrets.md#secret-groups).
 
 ### `plan_limit_secrets`
 
@@ -3482,7 +3528,7 @@ HTTP 409 Conflict · Release cannot be scheduled
 
 ### `release_outcome_uncertain`
 
-HTTP 422 Unprocessable Entity
+HTTP 409 Conflict · Release outcome unknown
 
 See [Safe releases](releases.md).
 
@@ -3693,6 +3739,20 @@ HTTP 404 Not Found · No persisted exclusion matches
 ### `secret_entry_unavailable`
 
 HTTP 410 Gone · Secret entry unavailable
+
+### `secret_group_key_conflict`
+
+HTTP 409 Conflict · Secret group key conflict
+
+See [Secrets](secrets.md).
+
+### `secret_group_linked`
+
+HTTP 409 Conflict · Secret group is linked
+
+### `secret_group_ownership_required`
+
+HTTP 409 Conflict · Organization billing adoption required
 
 ### `secret_invalid_key`
 

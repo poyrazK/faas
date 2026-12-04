@@ -19,7 +19,7 @@ func TestManagedRealtimeEndpointSlug(t *testing.T) {
 	create := func(slug string) (int, api.ManagedRealtimeEndpointResponse) {
 		t.Helper()
 		rec := e.Do(t, http.MethodPost, "/v1/apps/rt-slugs/realtime/endpoints", api.CreateManagedRealtimeEndpointRequest{
-			CallbackURL: "https://example.com/callback", CallbackAuthToken: "callback-secret", Slug: slug,
+			CallbackURL: "https://example.com/callback", CallbackAuthToken: "callback-secret", Slug: slug, AuthMode: "none",
 		}, nil)
 		var out api.ManagedRealtimeEndpointResponse
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)

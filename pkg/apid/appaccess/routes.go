@@ -224,8 +224,10 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/attempts": authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":   authz.OrgActionManageAppSecurity,
-	"GET /v1/apps/{slug}/outbound-bindings":                       authz.OrgActionReadApp,
-	"DELETE /v1/apps/{slug}/outbound-bindings/{integration}":      authz.OrgActionManageAppSecurity,
+	// Sends a sample data_api.change delivery to the endpoint (ADR-20261130140000).
+	"POST /v1/apps/{slug}/webhooks/{id}/data-change-test":    authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/outbound-bindings":                  authz.OrgActionReadApp,
+	"DELETE /v1/apps/{slug}/outbound-bindings/{integration}": authz.OrgActionManageAppSecurity,
 
 	// Standalone issue deletion complements the Issues feature route inventory.
 	"DELETE /v1/apps/{slug}/issues/{issue_id}": authz.OrgActionDeployApp,
@@ -408,6 +410,9 @@ var routeActions = map[string]authz.OrgAction{
 	"PATCH /v1/edge-rules/{id}":                                                   authz.OrgActionManageAppSecurity,
 	"DELETE /v1/edge-rules/{id}":                                                  authz.OrgActionManageAppSecurity,
 	"POST /v1/edge-rules/{id}/waf-exclusions":                                     authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/edge-rules/waf-emergency":                                authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":               authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":            authz.OrgActionManageAppSecurity,
 	"POST /v1/apps/{slug}/edge-rules/rollback":                                    authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/edge-protection/attack-mode":                             authz.OrgActionManageAppSecurity,
 	"DELETE /v1/apps/{slug}/edge-protection/attack-mode":                          authz.OrgActionManageAppSecurity,
@@ -419,6 +424,7 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/delete":                          authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/edit":                            authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/waf-exclusions":                  authz.OrgActionManageAppSecurity,
+	"POST /dashboard/apps/{slug}/edge-rules/{id}/waf-block":                       authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/rollback":                             authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/security-headers":                     authz.OrgActionManageAppSecurity,
 	"POST /dashboard/apps/{slug}/edge-rules/recipes":                              authz.OrgActionManageAppSecurity,

@@ -24,6 +24,9 @@ type createBody struct {
 	api.CreateSandboxRequest
 	Manifest json.RawMessage `json:"manifest"`
 	Env      json.RawMessage `json:"env"`
+	// desktop marks a create that named preset desktop: a preset session on
+	// the shared desktop base (ADR-20261124075005 amendment 2).
+	desktop bool
 }
 
 // notYet names each field sessions do not take yet, and what to use.
@@ -68,9 +71,14 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
+		func() *api.Problem {
+			return validDesktop(acct, h.ephemeralShape(acct.Plan), &a, in, body.desktop, h.PreviewDomain != "")
+		},
 		func() *api.Problem { return h.validBrowserProfile(acct, &a, in.BrowserProfile) },
+		func() *api.Problem { return h.validDesktopProfile(acct, &a, in.DesktopProfile, body.desktop) },
 		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
@@ -288,9 +296,11 @@ func validPreset(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.S
 			return api.ErrValidation("name one of preset, image or template")
 		}
 		a.Preset = api.SandboxPresetTemplate
-	case a.Preset == api.SandboxPresetUbuntu:
-		// Only platformImage lets ubuntu through as a preset: with the
-		// Ubuntu base on (ADR-20261128180407 amendment 2).
+	case a.Preset == api.SandboxPresetUbuntu, a.Preset == api.SandboxPresetDesktop:
+		// Only platformImage lets ubuntu through as a preset, with the
+		// Ubuntu base on (ADR-20261128180407 amendment 2), and only desktop
+		// lets desktop through, with the desktop base on (ADR-20261124075005
+		// amendment 2).
 	default:
 		preset, ok := agentpresets.Lookup(a.Preset)
 		if !ok {

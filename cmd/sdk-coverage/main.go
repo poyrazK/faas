@@ -279,6 +279,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/workload/object-storage/credentials":      true, // gregale:bindings workload identity; guest-init's loopback endpoint calls it, never customer code (ADR-20261122191423).
 	"POST /v1/runtime/data-api/events":                  true,
 	"POST /v1/runtime/data-api/change-status":           true,
+	"POST /v1/runtime/data-api/embedding-status":        true,
 
 	// ADR-1027 in-place major upgrades: a preview gated by
 	// FAAS_MANAGED_POSTGRES_UPGRADE_ACCOUNTS and answering like unregistered
@@ -387,6 +388,8 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
 	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
 	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/desktop-profiles":                                  true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                        true,
 	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
 	"GET /v1/sandboxes/{id}/recording":                          true,
 	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
@@ -398,6 +401,11 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
+	"GET /v1/sandbox-egress-proxies":                            true,
+	"POST /v1/sandbox-egress-proxies":                           true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-browser-challenge-channels":                true,
+	"PUT /v1/sandbox-browser-challenge-channels":                true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,
@@ -689,6 +697,34 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Secret groups (ADR-20261130214124): one client method serves the
+	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-groups":                                                  "ListSecretGroups",
+	"POST /v1/secret-groups":                                                 "CreateSecretGroup",
+	"GET /v1/secret-groups/{name}":                                           "GetSecretGroup",
+	"DELETE /v1/secret-groups/{name}":                                        "DeleteSecretGroup",
+	"PUT /v1/secret-groups/{name}/values/{key}":                              "SetSecretGroupValue",
+	"DELETE /v1/secret-groups/{name}/values/{key}":                           "DeleteSecretGroupValue",
+	"POST /v1/secret-groups/{name}/values/{key}/rotate":                      "RotateSecretGroupValue",
+	"GET /v1/secret-groups/{name}/values/{key}/versions":                     "ListSecretGroupValueVersions",
+	"POST /v1/secret-groups/{name}/values/{key}/undo":                        "UndoSecretGroupValue",
+	"GET /v1/secret-groups/{name}/links":                                     "ListSecretGroupLinks",
+	"POST /v1/secret-groups/{name}/links":                                    "LinkSecretGroup",
+	"DELETE /v1/secret-groups/{name}/links/{link}":                           "UnlinkSecretGroup",
+	"GET /v1/secret-groups/{name}/reach":                                     "SecretGroupReach",
+	"GET /v1/orgs/{organization}/secret-groups":                              "ListSecretGroups",
+	"POST /v1/orgs/{organization}/secret-groups":                             "CreateSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}":                       "GetSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}":                    "DeleteSecretGroup",
+	"PUT /v1/orgs/{organization}/secret-groups/{name}/values/{key}":          "SetSecretGroupValue",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/values/{key}":       "DeleteSecretGroupValue",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate":  "RotateSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions": "ListSecretGroupValueVersions",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo":    "UndoSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/links":                 "ListSecretGroupLinks",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/links":                "LinkSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}":       "UnlinkSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/reach":                 "SecretGroupReach",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",
@@ -803,6 +839,18 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/projects":                             "ApplyOrgProjectPlan",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/exclusions/{slug2}": "DeleteOrgProjectDeploymentScopeExclusion",
 
+	// Compose --local-images staged uploads (ADR-20261130140000): literal
+	// hyphen. One client method serves both forms; projectRoute adds the
+	// organization when the context names one.
+	"POST /v1/projects/_image-uploads":                       "StartProjectImageUpload",
+	"GET /v1/projects/_image-uploads":                        "GetProjectImageUpload",
+	"PATCH /v1/projects/_image-uploads":                      "AppendProjectImageUpload",
+	"DELETE /v1/projects/_image-uploads":                     "CancelProjectImageUpload",
+	"POST /v1/orgs/{organization}/projects/_image-uploads":   "StartProjectImageUpload",
+	"GET /v1/orgs/{organization}/projects/_image-uploads":    "GetProjectImageUpload",
+	"PATCH /v1/orgs/{organization}/projects/_image-uploads":  "AppendProjectImageUpload",
+	"DELETE /v1/orgs/{organization}/projects/_image-uploads": "CancelProjectImageUpload",
+
 	// Reviewed organization billing, project and PostgreSQL routes (ADRs 1348–1350).
 	"GET /v1/orgs/{slug}/billing/status":                                                                 "GetOrgBillingStatus",
 	"GET /v1/orgs/{slug}/usage":                                                                          "GetOrgUsage",
@@ -842,6 +890,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "GetOrgProjectEnvironmentConfig",
 	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "UpdateOrgProjectEnvironmentConfig",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff":                 "GetOrgProjectEnvironmentConfigDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions":             "ListOrgProjectEnvironmentConfigVersions",
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":                                 "ListProjectEnvironmentConfigVersions", // ADR-20261128195037 §1.6
 	"GET /v1/projects/{slug}/environments/{environment}/secrets":                                         "ListProjectEnvironmentSecrets",
 	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                   "SetProjectEnvironmentSecret",
 	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                           "RotateProjectEnvironmentSecret",
@@ -2066,16 +2116,19 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/mcp-task-compatibility":                                   "GetAppMCPTaskCompatibilityReport",
 	"PUT /v1/apps/{slug}/mcp-task-compatibility":                                   "PutAppMCPTaskCompatibilityReport",
 	"POST /v1/deployments/{id}/mcp-task-hold/retry":                                "RetryDeploymentMCPTaskHold",
-	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",         // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
-	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",    // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
-	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",           // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
-	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",           // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
-	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",        // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
-	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",        // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
-	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",        // read-only edge-rule suggestions (item #2 D3)
-	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy", // read-only declared-vs-observed route-policy preview (roadmap item 11)
-	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",   // explicit plan/confirm policy apply
-	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",  // ADR-121 production contract gate preview
+	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",              // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
+	"GET /v1/apps/{slug}/edge-rules/waf-emergency":                                 "GetEdgeWAFEmergency",          // literal hyphens; ADR-20261202210153
+	"PUT /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":                "SetEdgeWAFEmergencyExclusion", // exclude=true
+	"DELETE /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":             "SetEdgeWAFEmergencyExclusion", // exclude=false
+	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",         // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
+	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",                // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
+	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",                // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
+	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",             // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
+	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",             // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
+	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",             // read-only edge-rule suggestions (item #2 D3)
+	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy",      // read-only declared-vs-observed route-policy preview (roadmap item 11)
+	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",        // explicit plan/confirm policy apply
+	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",       // ADR-121 production contract gate preview
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"GET /v1/apps/{slug}/github/deployment-policy":                                 "GetGitHubDeploymentPolicy",
@@ -2398,6 +2451,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/webhooks/{id}":                                                   "GetAppWebhook",
 	"PATCH /v1/apps/{slug}/webhooks/{id}":                                                 "UpdateAppWebhook",
 	"DELETE /v1/apps/{slug}/webhooks/{id}":                                                "DeleteAppWebhook",
+	"POST /v1/apps/{slug}/webhooks/{id}/data-change-test":                                 "TestAppWebhookDataChange", // ADR-20261130140000 sample data_api.change delivery
+	"GET /v1/apps/{slug}/data-api/mcp":                                                    "DataAPIMCPSettings",       // ADR-20261129150000 MCP data tools
+	"PUT /v1/apps/{slug}/data-api/mcp":                                                    "EnableDataAPIMCP",
+	"DELETE /v1/apps/{slug}/data-api/mcp":                                                 "DisableDataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/read":                                              "DataAPIMCP", // route picks read/write/delete
+	"POST /v1/apps/{slug}/data-api/mcp/write":                                             "DataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/delete":                                            "DataAPIMCP",
 	"POST /v1/apps/{slug}/webhooks/{id}/rotate-secret":                                    "RotateAppWebhookSecret",
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                                        "ListAppWebhookDeliveries",
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":                           "RetryAppWebhookDelivery",
@@ -3245,6 +3305,8 @@ var methodRouteMap = map[string]string{
 	"PATCH /v1/orgs/{slug}/members/{user_id}":    "ChangeOrgMemberRole",
 	"DELETE /v1/orgs/{slug}/members/{user_id}":   "RemoveOrgMember",
 	"POST /v1/orgs/{slug}/transfer_ownership":    "TransferOrgOwnership",
+	"POST /v1/orgs/{slug}/moves":                 "MoveIntoOrg",
+	"POST /v1/orgs/{slug}/owners":                "AddOrgOwner",
 	"GET /v1/orgs/{slug}/security-policy":        "GetOrgSecurityPolicy", // literal hyphen; follows operationId getOrgSecurityPolicy (ADR-20261114170352)
 	"PUT /v1/orgs/{slug}/security-policy":        "PutOrgSecurityPolicy", // follows operationId putOrgSecurityPolicy
 	"GET /v1/invitations/{token}":                "PeekInvitation",
@@ -3396,6 +3458,11 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}":                         "DeliverRunArtifact",
 	"GET /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}":               "GetRunArtifactDelivery",
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}/download-url": "SignRunArtifactDelivery",
+
+	// Literal hyphen; follows operationIds issueDevPostgresLocalLogin and
+	// revokeDevPostgresLocalLogin (ADR-20261203140817).
+	"POST /v1/dev/sessions/{project}/postgres/local-logins":        "IssueDevPostgresLocalLogin",
+	"DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}": "RevokeDevPostgresLocalLogin",
 }
 
 func main() {
@@ -3455,6 +3522,7 @@ func (r *reportT) print() {
 // Convenience aliases share a route with its checked path-shaped method.
 // An alias is accounted for only while that route still exists in the spec.
 var methodAliasRoutes = map[string]string{
+	"DeleteSecretGroupValuePurgingHistory": "DELETE /v1/secret-groups/{name}/values/{key}",
 	"ResumeProjectRollback":                "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
 	"StreamExecutionPipeline":              "GET /v1/execution-pipelines/{id}/events",
 	"WatchExecutionPipeline":               "GET /v1/execution-pipelines/{id}/events",

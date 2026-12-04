@@ -282,6 +282,9 @@ var routeExclude = map[string]bool{
 	"GET /dashboard/apps/{slug}/issues/responses":          true, // ADR-1495 authenticated browser-only response inbox
 	"GET /dashboard/orgs/{slug}/transfer":                  true, // ADR-20261128150000 browser-only ownership transfer confirm page
 	"GET /dashboard/orgs/{slug}/delete":                    true, // ADR-20261128150000 browser-only organization delete confirm page
+	"GET /dashboard/orgs/{slug}/move":                      true, // ADR-20261129140000 browser-only org resource move confirm page
+	"GET /dashboard/orgs/{slug}/owners/add":                true, // ADR-20261201201442 browser-only add-owner confirm page
+	"GET /dashboard/orgs/{slug}/owners/remove":             true, // ADR-20261201201442 browser-only remove-owner confirm page
 	"GET /dashboard/apps/{slug}/issues/{issue_id}/triage":  true, // ADR-1492 authenticated browser-only native response surface
 	"POST /dashboard/apps/{slug}/issues/{issue_id}/triage": true, // ADR-1492 authenticated browser-only native response surface
 
@@ -528,6 +531,8 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
 	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
 	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/desktop-profiles":                                  true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                        true,
 	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
 	"GET /v1/sandboxes/{id}/recording":                          true,
 	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
@@ -539,6 +544,11 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
+	"GET /v1/sandbox-egress-proxies":                            true,
+	"POST /v1/sandbox-egress-proxies":                           true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-browser-challenge-channels":                true,
+	"PUT /v1/sandbox-browser-challenge-channels":                true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,
@@ -740,6 +750,7 @@ var routeExclude = map[string]bool{
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/mode":              true, // HTML form, edge-rule enforce/log switch (ADR-960)
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/delete":            true, // HTML form, edge-rule delete (issue #1397 G4)
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/waf-exclusions":    true, // HTML form, WAF review exclude button (ADR-831 amendment 13)
+	"POST /dashboard/apps/{slug}/edge-rules/{id}/waf-block":         true, // HTML form, WAF "Switch to block" (ADR-20261020105000 amendment 2)
 	"POST /dashboard/apps/{slug}/edge-rules/security-headers":       true, // HTML form, security-headers preset (issue #1397 G4)
 	"POST /dashboard/apps/{slug}/edge-rules/recipes":                true, // HTML form, protection recipe (ADR-986)
 	"POST /dashboard/apps/{slug}/edge-rules/{id}/edit":              true, // HTML form, edge-rule edit (ADR-091 amendment 2026-10-30)
@@ -892,6 +903,9 @@ var dtoExclude = map[string]bool{
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
 	"WorkspaceRouteRegressionHistoryQuery": true,
+	// ADR-20261130140000: the slice of a change event apid reads to match
+	// webhook rules; the payload's data is documented as an open object.
+	"DataAPIChangeData": true,
 	// ADR-20261124094745: bodies of the consumer link path the gateway
 	// serves on an app's own host, not an apid route.
 	"LinkConsumerRequest":  true,
@@ -1658,6 +1672,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_postgres_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_object_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"), // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -1884,8 +1899,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_contract_tasks.go"), // ADR-20261027123814 Data API contract tasks.
 		filepath.Join(root, "pkg", "api", "data_api_runtime.go"),        // ADR-20261031095954 runtime served by apid.
 		filepath.Join(root, "pkg", "api", "data_api_status.go"),         // ADR-20261022121642 amd 1: Data API status and change hook reports.
+		filepath.Join(root, "pkg", "api", "data_api_embeddings.go"),     // ADR-20261129170000 Data API embedding progress reports.
+		filepath.Join(root, "pkg", "api", "data_api_webhooks.go"),       // ADR-20261129210000 Data API change rules on app webhooks.
+		filepath.Join(root, "pkg", "api", "data_api_mcp.go"),            // ADR-20261129150000 MCP data tools.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
 		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
+		filepath.Join(root, "pkg", "api", "project_local_images.go"), // ADR-20261130140000 Compose local images.
 		filepath.Join(root, "pkg", "api", "compose_process.go"),      // ADR-1337 Compose process overrides for prebuilt images.
 		filepath.Join(root, "pkg", "api", "compose_resources.go"),    // ADR-20261023120000 Compose deploy resources and replicas.
 		filepath.Join(root, "pkg", "api", "secret_files.go"),         // ADR-20261023090000 Compose secrets written to /run/secrets.
@@ -2105,6 +2124,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "edge_rule_validate_params.go"),       // kind=validate parameter schemas
 		filepath.Join(root, "pkg", "api", "edge_rule_waf.go"),                   // kind=waf action (ADR-831)
 		filepath.Join(root, "pkg", "api", "edge_waf_review.go"),                 // WAF false-positive review (ADR-831 amendment 13)
+		filepath.Join(root, "pkg", "api", "edge_waf_emergency_app.go"),          // WAF emergency rules an app sees (ADR-20261202210153)
 		filepath.Join(root, "pkg", "api", "edge_rule_recipe_suggestion_dto.go"), // suggested protections (ADR-20261020105000)
 		filepath.Join(root, "pkg", "api", "edge_rule_challenge.go"),             // kind=challenge action (ADR-831)
 		filepath.Join(root, "pkg", "api", "edge_attack_mode.go"),                // attack mode (ADR-20261021220456)
@@ -2230,6 +2250,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_environment_branches.go"), // ADR-20261031193635
 		filepath.Join(root, "pkg", "api", "project_environment_queues.go"),
 		filepath.Join(root, "pkg", "api", "project_environment_secrets.go"), // ADR-1139
+		filepath.Join(root, "pkg", "api", "secret_groups.go"),               // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),
 		filepath.Join(root, "pkg", "api", "project_release_staging.go"),
 		filepath.Join(root, "pkg", "api", "queue_binding_canary.go"),

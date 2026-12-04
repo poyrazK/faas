@@ -1,0 +1,72 @@
+package agentd
+
+// adr: 20261124075005 §2 — a desktop session's start and ready commands are
+// agentd's constants at the session's resolution, and only a session that
+// boots the desktop base (amendment 2) with a well-formed resolution gets
+// them.
+
+import (
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func TestDesktopCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		claim agentstore.SandboxClaim
+		start string
+		ok    bool
+	}{
+		{"desktop", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800"},
+			"gregale-desktop start --resolution 1280x800", true},
+		{"no resolution", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop}, "", false},
+		{"another preset", agentstore.SandboxClaim{Preset: api.SandboxPresetUbuntu, DesktopResolution: "1280x800"}, "", false},
+		{"an image", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, ImageKey: "jobs/j.ext4", DesktopResolution: "1280x800"}, "", false},
+		{"shell text", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800; reboot"}, "", false},
+	} {
+		start, ready, timeout, ok := desktopCommands(tc.claim)
+		if ok != tc.ok || start != tc.start {
+			t.Errorf("%s: start %q ok %v, want %q %v", tc.name, start, ok, tc.start, tc.ok)
+			continue
+		}
+		if ok && (ready != "gregale-desktop wait" || timeout != time.Duration(api.SandboxDesktopReadyTimeoutSec)*time.Second) {
+			t.Errorf("%s: ready %q within %s", tc.name, ready, timeout)
+		}
+	}
+}
+
+// adr: 20261124075005 amendment 4 — a desktop session takes actions like a
+// browser does, and a desktop action travels with its fields: its point
+// only when it has one, its settle wait defaulted.
+func TestDesktopActionFrames(t *testing.T) {
+	desktop := agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"}
+	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || takesActions(agentstore.SandboxClaim{}) {
+		t.Fatal("takesActions")
+	}
+	if takesActions(agentstore.SandboxClaim{Browser: true, Task: &agentstore.SandboxTask{}}) {
+		t.Fatal("a task session takes actions")
+	}
+	if desktopActionFrame(agentstore.SandboxAction{Kind: "click"}) != nil {
+		t.Fatal("a browser action carries desktop fields")
+	}
+	x, y, settle := 0, 9, 0
+	d := desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_click", Args: agentstore.SandboxActionArgs{X: &x, Y: &y, Button: "right", SettleMS: &settle}})
+	if d == nil || !d.GetHasPoint() || d.GetX() != 0 || d.GetY() != 9 || d.GetButton() != "right" || d.GetSettleMs() != 0 {
+		t.Fatalf("click frame = %+v", d)
+	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_scroll", Args: agentstore.SandboxActionArgs{Direction: "down", Amount: 4}})
+	if d.GetHasPoint() || d.GetAmount() != 4 || int(d.GetSettleMs()) != api.SandboxDesktopSettleDefaultMS {
+		t.Fatalf("scroll frame = %+v", d)
+	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_element", Args: agentstore.SandboxActionArgs{Ref: 7, ElementAction: "set_text", Text: "x"}})
+	if d.GetRef() != 7 || d.GetElementAction() != "set_text" {
+		t.Fatalf("element frame = %+v", d)
+	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_tree", Args: agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}})
+	if d.GetScope() != "all" || d.GetApp() != "chromium" {
+		t.Fatalf("tree frame = %+v", d)
+	}
+}

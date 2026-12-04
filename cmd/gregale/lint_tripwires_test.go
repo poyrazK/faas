@@ -160,6 +160,13 @@ func TestLintTripwire_NoBareOsOpenInCLI(t *testing.T) {
 				if strings.HasSuffix(fileName, "deploy_local_image_reuse.go") && enclosingFuncName(call, file) == "thinArchive" {
 					return true
 				}
+				// Documented exception: stageComposeLocalImage in
+				// cmd/gregale/deploy_compose_local_images.go reads the
+				// layer archive the CLI itself just wrote (or the thin
+				// archive from thinArchive), never a customer path.
+				if strings.HasSuffix(fileName, "deploy_compose_local_images.go") && enclosingFuncName(call, file) == "stageComposeLocalImage" {
+					return true
+				}
 				pos := fset.Position(call.Pos())
 				violations = append(violations, pos.String())
 				return true

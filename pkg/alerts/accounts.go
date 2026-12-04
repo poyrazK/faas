@@ -110,25 +110,39 @@ func (e *Evaluator) recordRuleOutcomes(stats Stats) {
 	e.ruleOutcome("over_plan_limit", stats.SkippedOverPlanLimit)
 }
 
-// groupByAccount splits the enabled rules by account, keeping list order.
-func groupByAccount(rules []state.AlertRule) [][]state.AlertRule {
-	var out [][]state.AlertRule
+type alertAccountWork struct {
+	rules      []state.AlertRule
+	pending    []state.AlertDeferredFire
+	overLimits map[string]bool
+}
+
+// groupByAccount keeps rule order and gives each account its own resumed sends.
+func groupByAccount(rules []state.AlertRule, pending []state.AlertDeferredFire) []alertAccountWork {
+	var out []alertAccountWork
 	index := map[string]int{}
-	for _, rule := range rules {
-		i, ok := index[rule.AccountID]
+	accountIndex := func(accountID string) int {
+		i, ok := index[accountID]
 		if !ok {
 			i = len(out)
-			index[rule.AccountID] = i
-			out = append(out, nil)
+			index[accountID] = i
+			out = append(out, alertAccountWork{})
 		}
-		out[i] = append(out[i], rule)
+		return i
+	}
+	for _, rule := range rules {
+		i := accountIndex(rule.AccountID)
+		out[i].rules = append(out[i].rules, rule)
+	}
+	for _, fire := range pending {
+		i := accountIndex(fire.AccountID)
+		out[i].pending = append(out[i].pending, fire)
 	}
 	return out
 }
 
 // evalAccounts evaluates every account's rules, e.workers accounts at a time,
 // and returns each account's counters.
-func (e *Evaluator) evalAccounts(ctx context.Context, accounts [][]state.AlertRule, now time.Time) []Stats {
+func (e *Evaluator) evalAccounts(ctx context.Context, accounts []alertAccountWork, now time.Time) []Stats {
 	results := make([]Stats, len(accounts))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -137,7 +151,12 @@ func (e *Evaluator) evalAccounts(ctx context.Context, accounts [][]state.AlertRu
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				results[i] = e.evalAccount(ctx, accounts[i], now)
+				account := &accounts[i]
+				if e.ruleLimits != nil {
+					account.overLimits = overPlanLimits(ctx, account.rules, e.ruleLimits)
+				}
+				e.deliverDeferredAlertFires(ctx, now, &results[i], account.pending, account.overLimits)
+				results[i].add(e.evalAccount(ctx, account.rules, now, account.overLimits))
 			}
 		}()
 	}
@@ -156,7 +175,7 @@ feed:
 
 // evalAccount evaluates one account's rules in order within its tick budget.
 // A rule already started always finishes; the budget is checked between rules.
-func (e *Evaluator) evalAccount(ctx context.Context, rules []state.AlertRule, now time.Time) (stats Stats) {
+func (e *Evaluator) evalAccount(ctx context.Context, rules []state.AlertRule, now time.Time, over map[string]bool) (stats Stats) {
 	if len(rules) == 0 {
 		return stats
 	}
@@ -166,10 +185,6 @@ func (e *Evaluator) evalAccount(ctx context.Context, rules []state.AlertRule, no
 	ctx = withWebhookPool(ctx, pool)
 	defer func() { stats.add(pool.wait()) }()
 	accountID := rules[0].AccountID
-	var over map[string]bool
-	if e.ruleLimits != nil {
-		over = overPlanLimits(ctx, rules, e.ruleLimits)
-	}
 	rules = e.resumeOrder(accountID, rules)
 	var release RuleRelease
 	if e.release != nil {

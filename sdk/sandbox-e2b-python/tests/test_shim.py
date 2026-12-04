@@ -17,9 +17,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
     CommandExitException,
+    InvalidArgumentException,
     NotFoundException,
     PtySize,
     Sandbox,
+    SandboxException,
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
@@ -67,10 +69,13 @@ class FakeGregale:
         self.execs: List[Dict[str, Any]] = []
         self.files: Dict[str, bytes] = {}
         self.ports: List[Dict[str, Any]] = []
+        self.tcp_answer: Optional[str] = None
+        self.keep_tcp = False  # an apid of the previous release answers the address even to tcp=False
         self.background: Dict[str, Dict[str, Any]] = {}
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
+        self.browser_running = False
 
     def view(self) -> Dict[str, Any]:
         v: Dict[str, Any] = {
@@ -140,9 +145,16 @@ class FakeGregale:
                 view = {"port": req["port"], "url": f"https://{req['port']}-{ID}.preview.test"}
                 if req["visibility"] == "private":
                     view["preview_token"] = "sbxp1.tok"
+                tcp = (self.tcp_answer if self.tcp_answer is not None else f"tcp.test:{50000 + req['port']}") if req.get("tcp") is True or (req.get("tcp") is False and self.keep_tcp) else ""
+                if tcp:
+                    view["tcp_public_port"] = int(tcp.rsplit(":", 1)[1])
+                    view["tcp_address"] = tcp
                 return js(201, view)
             if method == "GET" and path == f"{base}/ports":
-                return js(200, {"items": [{"port": 8080, "url": f"https://8080-{ID}.preview.test"}]})
+                return js(200, {"items": [
+                    {"port": 8080, "url": f"https://8080-{ID}.preview.test"},
+                    {"port": 5432, "url": f"https://5432-{ID}.preview.test", "tcp_public_port": 55432, "tcp_address": "tcp.test:55432"},
+                ]})
             if method == "POST" and path == f"{base}/file-links":
                 req = json.loads(text)
                 self.links.append(req)
@@ -156,12 +168,16 @@ class FakeGregale:
             req = json.loads(text)
             self.execs.append(req)
             script = req["cmd"][-1]
+            if script == "gregale-browser" and req.get("background"):
+                self.browser_running = True
             if req.get("background"):
                 handle = f"c{len(self.background) + 1}"
                 out = "$ " if req.get("tty") else "serving\n"
                 self.background[handle] = {"out": out, "polls": 0, "finish_after": 2 if req.get("tty") else 100 if "server" in script else 1, "exit": 0}
                 return js(202, {"handle": handle, "exit_code": 0, "wall_time_ms": 0})
             code = 1 if "false" in script else 0
+            if script.startswith("gregale-browser --wait") and not self.browser_running:
+                code = 1
             if "base64 < " in script:
                 return js(200, {"stdout": base64.b64encode(b"outside").decode() + "\n", "stderr": "", "exit_code": 0, "wall_time_s": 0})
             if headers.get("Accept") == "text/event-stream":
@@ -273,6 +289,28 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(custom.sandbox_id, ID)
         self.assertEqual(self.fake.created, {"template": "my-template"})
 
+    def test_create_names_an_egress_proxy_on_a_web_session(self) -> None:
+        # adr: 20261202083459 §1 — an egress proxy implies network web.
+        Sandbox.create("base", egress_proxy="office", **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web", "egress_proxy": "office"}})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="none", egress_proxy="office", **self.opts)
+
+    def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
+        # adr: 20261201180101 §1 — browser() starts Chromium once and hands
+        # back a private CDP URL with its preview token.
+        sbx = Sandbox.create("base", network="web", ram_mb=1024, browser=True, browser_profile="shop", record=True, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "ram_mb": 1024, "network": {"mode": "web"}, "browser": True,
+                                             "browser_profile": {"name": "shop"}, "record": True})
+        b = sbx.browser(timeout=500)
+        scripts = [(e["cmd"][-1], bool(e.get("background"))) for e in self.fake.execs]
+        self.assertEqual(scripts, [("gregale-browser --wait 1", False), ("gregale-browser", True), ("gregale-browser --wait 120", False)])
+        self.assertEqual(b.cdp_url, f"https://9222-{ID}.preview.test")
+        self.assertEqual(b.headers, {"Authorization": "Bearer sbxp1.tok"})
+        self.assertEqual(self.fake.ports[-1], {"port": 9222, "visibility": "private"})
+        sbx.browser()
+        self.assertEqual(len(self.fake.execs), 4, "a running browser is not started again")
+
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
         res = sbx.commands.run("ls -la", cwd="/workspace/app", user="root", timeout=5, envs={"A": "b"})
@@ -336,6 +374,8 @@ class ShimTest(unittest.TestCase):
         first = Sandbox.create(**self.opts)
         again = Sandbox.connect(first.sandbox_id, **self.opts)
         self.assertEqual(again.get_host(8080), f"8080-{ID}.preview.test")
+        # A port's public TCP address survives connect from another process.
+        self.assertEqual(again.get_tcp_address(5432), "tcp.test:55432")
         page = Sandbox.list(query=SandboxQuery(metadata={"team": "evals"}), **self.opts)
         items = page.next_items()
         self.assertEqual([(i.sandbox_id, i.state, i.memory_mb, i.metadata["team"]) for i in items], [(ID, SandboxState.RUNNING, 2048, "evals")])
@@ -361,6 +401,37 @@ class ShimTest(unittest.TestCase):
         with Sandbox.create(**self.opts) as sbx:
             sbx.commands.run("true")
         self.assertEqual(self.fake.deleted, 1)
+
+    # adr: 20261027090013 item 17 — tcp on expose_port is sent only when
+    # set: left out, the server keeps the port's public TCP port.
+    def test_public_tcp_ports(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        with self.assertRaisesRegex(SandboxException, "tcp=True"):
+            sbx.get_tcp_address(5432)
+        self.assertEqual(sbx.expose_port(5432, tcp=True), f"5432-{ID}.preview.test")
+        self.assertEqual(sbx.get_tcp_address(5432), "tcp.test:55432")
+        sbx.expose_port(5432, tcp=False)
+        with self.assertRaises(SandboxException):
+            sbx.get_tcp_address(5432)
+        sbx.expose_port(3000)
+        self.assertEqual(self.fake.ports, [
+            {"port": 5432, "visibility": "private", "tcp": True},
+            {"port": 5432, "visibility": "private", "tcp": False},
+            {"port": 3000, "visibility": "private"},
+        ])
+        self.fake.tcp_answer = ""
+        with self.assertRaisesRegex(SandboxException, "stays exposed"):
+            sbx.expose_port(6379, tcp=True)
+        # An apid that ignores tcp=False still answers the address.
+        self.fake.tcp_answer = None
+        sbx.expose_port(5432, tcp=True)
+        self.fake.keep_tcp = True
+        with self.assertRaisesRegex(SandboxException, "did not give up"):
+            sbx.expose_port(5432, tcp=False)
+        # A killed session's addresses may go to another session.
+        sbx.kill()
+        with self.assertRaises(SandboxException):
+            sbx.get_tcp_address(5432)
 
     def test_unsupported_calls_name_the_call_and_the_alternative(self) -> None:
         sbx = Sandbox.create(**self.opts)

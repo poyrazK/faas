@@ -45,9 +45,27 @@ const AgentRunBaseRuntime = "agent"
 // (ADR-20261128180407 amendment 2).
 const SandboxUbuntuBaseRuntime = "sandbox-ubuntu"
 
+// SandboxDesktopBaseRuntime is the sandbox desktop's name in the runtime
+// base key space: an agent-pool imaged stages images/sandbox-desktop at
+// BaseForArch(SandboxDesktopBaseRuntime, arch), and preset desktop sessions
+// boot it as drive0 (ADR-20261124075005 amendment 2).
+const SandboxDesktopBaseRuntime = "sandbox-desktop"
+
 // SandboxBaseRuntimes maps the platform bases a preset session may name to
 // their runtime in the base key space.
-var SandboxBaseRuntimes = map[string]string{"ubuntu": SandboxUbuntuBaseRuntime}
+var SandboxBaseRuntimes = map[string]string{"ubuntu": SandboxUbuntuBaseRuntime, "desktop": SandboxDesktopBaseRuntime}
+
+// IsSandboxDesktopBase reports whether key is the sandbox desktop's drive0
+// for some arch: the one base whose preset sessions run start and ready
+// commands of their own (ADR-20261124075005 amendment 2).
+func IsSandboxDesktopBase(key string) bool {
+	for _, arch := range []string{"amd64", "arm64"} {
+		if key == BaseForArch(SandboxDesktopBaseRuntime, arch) {
+			return true
+		}
+	}
+	return false
+}
 
 // AgentRunLayerForArch is where imaged publishes the platform agent layer,
 // drive1 holding only the agent marker (ADR-20261027090010 §2). The version
@@ -238,6 +256,25 @@ func BaseDigest(runtime string) string {
 // Firecracker version. vmmd fetches it on the first boot of the version.
 func Kernel(fcVersion string) string {
 	return "kernel/" + fcVersion
+}
+
+// KernelForDigest is the content-addressed key of a Firecracker kernel:
+// kernel/<fcVersion>-<sha256 hex> (ADR-20261112030000 amendment 1). A kernel
+// key holds one immutable object, so a kernel whose bytes change under the
+// same Firecracker version needs its own key. One path segment keeps the key
+// a valid OCI tag (71 characters for a 64-hex digest). The digest may carry a
+// "sha256:" prefix and any case; anything that is not 64 hex characters
+// returns "", so a caller falls back to Kernel rather than inventing a key.
+func KernelForDigest(fcVersion, digest string) string {
+	d := strings.ToLower(strings.TrimSpace(digest))
+	d = strings.TrimPrefix(d, "sha256:")
+	if fcVersion == "" || len(d) != 64 {
+		return ""
+	}
+	if _, err := hex.DecodeString(d); err != nil {
+		return ""
+	}
+	return Kernel(fcVersion) + "-" + d
 }
 
 // IsParentBase reports whether storageKey names the parent ext4 for an

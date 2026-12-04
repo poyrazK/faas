@@ -122,7 +122,12 @@ func (e *Evaluator) retryChannelFires(ctx context.Context, now time.Time) (retri
 		if !now.Before(r.firedAt.Add(cooldown)) || !e.channelsReleased(ctx, rule) {
 			continue // the next fire is due and will page on its own
 		}
-		ch, found := boundChannel(ctx, bindings, rule.ID, r.channelID)
+		ch, found, err := boundChannel(ctx, bindings, rule.ID, r.channelID)
+		if err != nil {
+			r.next = now.Add(fireRetryBackoff(1))
+			e.queueChannelFire(r)
+			continue
+		}
 		if !found {
 			continue
 		}

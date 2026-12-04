@@ -36,6 +36,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/projects/{slug}/environments/{environment}/diff":                        authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/config":                      authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/config/diff":                 authz.OrgActionReadProject,
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":             authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/secrets":                     authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/promotion-preview":           authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/approvals/{approval}":        authz.OrgActionReadProject,
@@ -52,6 +53,11 @@ var routeActions = map[string]authz.OrgAction{
 	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":      authz.OrgActionManageProjectSecrets,
 	"POST /v1/projects":      authz.OrgActionDeployProject,
 	"POST /v1/projects/scan": authz.OrgActionDeployProject,
+	// Compose local images staged for a project apply (ADR-20261130140000).
+	"POST /v1/projects/_image-uploads":   authz.OrgActionDeployProject,
+	"GET /v1/projects/_image-uploads":    authz.OrgActionDeployProject,
+	"PATCH /v1/projects/_image-uploads":  authz.OrgActionDeployProject,
+	"DELETE /v1/projects/_image-uploads": authz.OrgActionDeployProject,
 	// Reviewed-plan, safe-release and connected-repository company deploys
 	// (ADR-20261113090000).
 	"POST /v1/projects/scan/source-ref":                                                   authz.OrgActionDeployProject,

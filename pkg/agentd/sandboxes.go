@@ -30,6 +30,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -157,6 +158,10 @@ const (
 	// sandboxOutcomeImage: the seller image the session boots was deleted
 	// or evicted after the claim.
 	sandboxOutcomeImage = "image_unavailable"
+	// sandboxOutcomeEgressProxy: the session's customer egress proxy was
+	// deleted, or its node could not send it through one
+	// (ADR-20261202083459 §1).
+	sandboxOutcomeEgressProxy = "egress_proxy_unavailable"
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -404,6 +409,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the snapshot the session starts from was deleted or expired"})
 		return
 	}
+	// A session whose proxy was deleted never leaves from Gregale's
+	// addresses in its place (ADR-20261202083459 §1).
+	if claim.EgressProxyID != "" && len(claim.EgressProxySealed) == 0 {
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the session's egress proxy was deleted"})
+		return
+	}
 	// A resume restores its image's drive from its capture.
 	if claim.ImageMissing && (!claim.Resuming || claim.Resume == nil) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeImage, "the image the session boots was deleted before it started"})
@@ -439,6 +450,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
+		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if err != nil {
@@ -451,6 +463,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.log.Warn("agentd: sandbox start waits for its browser recording", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
 		return
+	}
+	if cmd, ready, timeout, ok := desktopCommands(claim); ok {
+		start.StartCmd, start.ReadyCmd, start.ReadyTimeoutMs = cmd, ready, timeout.Milliseconds()
 	}
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
@@ -574,6 +589,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
+	case egressProxyRefused(recvErr):
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -581,6 +598,13 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	default:
 		s.requeue(ctx, claim, recvErr)
 	}
+}
+
+// egressProxyRefused reports a boot that vmmd refused because the node
+// could not use the session's customer egress proxy (ADR-20261202083459 §3).
+func egressProxyRefused(err error) bool {
+	p, ok := grpcerr.FromStatus(err)
+	return ok && p != nil && p.Code == api.CodeSandboxEgressProxyUnavailable
 }
 
 // receive handles schedd's events until the stream ends.
@@ -628,6 +652,15 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				}
 				continue
 			}
+			// A session with a customer egress proxy never runs from
+			// Gregale's own addresses: an older schedd or vmmd that dropped
+			// the proxy boots without saying so (fails closed).
+			if ss.claim.EgressProxyID != "" && !ev.GetBooted().GetEgressProxy() {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.
@@ -657,7 +690,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			ss.mu.Unlock()
 			s.log.Info("agentd: sandbox ready", "sandbox_id", ss.claim.ID, "node", placed.GetNodeId(),
 				"method", ev.GetBooted().GetMethod(), "boot_ms", ev.GetBooted().GetBootMs())
-			if ev.GetBooted().GetActions() && ss.claim.Browser && ss.claim.Task == nil {
+			if ev.GetBooted().GetActions() && takesActions(ss.claim) {
 				s.actions.add(ss, send)
 			}
 		case ev.GetActivity() != nil:
@@ -1055,12 +1088,13 @@ func (s *Sandboxes) startTimes(ss *session, bootMs int64) sandboxStartTimes {
 }
 
 // sandboxBase is the platform base a session boots in place of the agent
-// base: "ubuntu" for an Ubuntu preset session, empty otherwise
-// (ADR-20261128180407 amendment 2). An Ubuntu session admitted through the
-// image path records preset "image" and boots its image instead.
+// base: "ubuntu" for an Ubuntu preset session (ADR-20261128180407
+// amendment 2), "desktop" for a desktop (ADR-20261124075005 amendment 2),
+// empty otherwise. An Ubuntu session admitted through the image path records
+// preset "image" and boots its image instead.
 func sandboxBase(c agentstore.SandboxClaim) string {
-	if c.Preset == api.SandboxPresetUbuntu && c.ImageKey == "" {
-		return api.SandboxPresetUbuntu
+	if (c.Preset == api.SandboxPresetUbuntu || c.Preset == api.SandboxPresetDesktop) && c.ImageKey == "" {
+		return c.Preset
 	}
 	return ""
 }

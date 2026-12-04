@@ -136,11 +136,16 @@ func projectWorkloadSelected(workload reposcan.Workload, selected []reposcan.Wor
 }
 
 func projectAppMatchesWorkload(app state.App, workload reposcan.Workload) bool {
-	name := app.WorkloadName
-	if name == "" {
-		name = app.Slug
+	return projectAppServiceName(app) == workload.Name && app.RootDir == workload.RootDir
+}
+
+// projectAppServiceName is the Compose service a project app deploys: its
+// workload name, or its slug for apps recorded before workload names.
+func projectAppServiceName(app state.App) string {
+	if app.WorkloadName != "" {
+		return app.WorkloadName
 	}
-	return name == workload.Name && app.RootDir == workload.RootDir
+	return app.Slug
 }
 
 func selectedProjectManifestApps(workloads []reposcan.Workload, apps []state.App) []state.App {

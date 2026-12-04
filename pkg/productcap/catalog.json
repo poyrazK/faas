@@ -85,7 +85,10 @@
         "/v1/agents",
         "/v1/browser-profiles",
         "/v1/browser-recordings",
+        "/v1/desktop-profiles",
+        "/v1/sandbox-browser-challenge-channels",
         "/v1/sandbox-egress-policy",
+        "/v1/sandbox-egress-proxies",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
@@ -1788,7 +1791,8 @@
       ],
       "routes": [
         "/dashboard/developers",
-        "/v1/dev/sessions"
+        "/v1/dev/sessions",
+        "=/v1/dev/test-runs/{}"
       ],
       "cli": [
         "dev"
@@ -2852,7 +2856,7 @@
       "plans": [],
       "docs_url": "/docs/gregale-commit",
       "operator_flag": "FAAS_COMMIT_RELAY_ENABLED",
-      "acceptance_test": "cmd/e2e/commit_e2e_test.go::TestE2E_CommitProducerDeathReachesCompletedInvocation",
+      "acceptance_test": "cmd/e2e/commit_e2e_test.go::TestE2E_CommitProducerDeathReachesCompletedOperation",
       "routes": [
         "/dashboard/apps/{}/commit-sources",
         "/v1/apps/{}/commit-sources",
@@ -3371,7 +3375,7 @@
     },
     {
       "id": "managed-redis",
-      "name": "Managed Redis",
+      "name": "Redis-compatible cache (Valkey)",
       "category": "data",
       "description": "Create a Redis-compatible Valkey cache that scales to zero and bind it to an app.",
       "maturity": "preview",
@@ -5765,8 +5769,12 @@
       "name": "Scenario tests",
       "category": "delivery",
       "description": "Run test scenarios against expiring environments, with record, replay and fault injection.",
-      "maturity": "internal",
-      "plans": [],
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/scenario-tests",
       "acceptance_test": "pkg/apid/apidserver/handlers_scenario_test_test.go::TestScenarioTestRegistrationRequiresSameRunAndCleanup",
       "routes": [
@@ -5837,9 +5845,11 @@
         "/v1/apps/{}/secret-requests",
         "/v1/apps/{}/secret-revocations",
         "/v1/apps/{}/secrets",
+        "/v1/secret-groups",
         "/v1/secrets"
       ],
       "cli": [
+        "secret-group",
         "secrets"
       ]
     },

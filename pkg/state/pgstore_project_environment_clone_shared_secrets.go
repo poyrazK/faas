@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -39,6 +40,14 @@ func readCloneSharedSecretsDB(ctx context.Context, db sqlc.DBTX, accountID, proj
 	for _, s := range suppressions {
 		out.Suppressions = append(out.Suppressions, projectCloneSecretSuppression{AppID: uuidString(s.AppID), Key: s.Key})
 	}
+	groups, err := q.ReadProjectEnvironmentCloneSecretGroupLinks(ctx, db, sqlc.ReadProjectEnvironmentCloneSecretGroupLinksParams{
+		AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID), EnvironmentSlug: environment})
+	if err != nil {
+		return out, mapErr(err)
+	}
+	for _, id := range groups {
+		out.GroupLinks = append(out.GroupLinks, uuidString(id))
+	}
 	return normalizeCloneSharedSecrets(out)
 }
 
@@ -68,7 +77,43 @@ func materializeCloneSharedSecretsTx(ctx context.Context, tx pgx.Tx, clone Proje
 			return 0, 0, mapErr(err)
 		}
 	}
+	if err := linkCloneSecretGroupsTx(ctx, tx, q, account, project, clone.TargetSlug, captured.GroupLinks); err != nil {
+		return 0, 0, err
+	}
 	return len(captured.Secrets), refs, nil
+}
+
+// linkCloneSecretGroupsTx links the stage to the captured groups in captured
+// (ID) order. Like LinkSecretGroup it holds the account's group owner lock,
+// so no group value write runs between the conflict check and the insert. A
+// group deleted since capture, or one that would give the stage a key an
+// already linked group gives, is skipped (ADR-20261130214124 amendment 1);
+// the publication proof accepts that subset. The link trigger advances the
+// stage's shared secret generation.
+func linkCloneSecretGroupsTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, account, project pgtype.UUID, slug string, groupIDs []string) error {
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	if err := q.LockSecretGroupOwner(ctx, tx, account); err != nil {
+		return mapErr(err)
+	}
+	for _, groupID := range groupIDs {
+		conflicts, err := q.SecretGroupLinkConflict(ctx, tx, sqlc.SecretGroupLinkConflictParams{
+			TargetKind: SecretGroupTargetEnvironment, ProjectID: project, EnvironmentSlug: pgtype.Text{String: slug, Valid: true},
+			GroupID: mustPgUUID(groupID),
+		})
+		if err != nil {
+			return mapErr(err)
+		}
+		if len(conflicts) > 0 {
+			continue
+		}
+		if _, err := q.InsertProjectEnvironmentCloneSecretGroupLink(ctx, tx, sqlc.InsertProjectEnvironmentCloneSecretGroupLinkParams{AccountID: account, ProjectID: project,
+			EnvironmentSlug: slug, GroupID: mustPgUUID(groupID)}); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
 }
 
 // verifyCloneSharedSecretsPublicationTx proves the stage holds exactly the

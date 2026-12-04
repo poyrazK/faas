@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
@@ -87,6 +88,12 @@ import (
 )
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
+
+var DeploymentChangeSummary = deploymentChangeSummary
+
+var AuditChangeLabel = auditChangeLabel
+
+var HealthConfidenceFlap = healthConfidenceFlap
 
 var ValidateWebhookURL = validateWebhookURL
 
@@ -707,7 +714,7 @@ func (s *server) ConfigureHostingForTest(getenv func(string) string) error {
 }
 
 // EnvExecOpener is the env exec opener (env_exec.go).
-type EnvExecOpener = envExecOpener
+type EnvExecOpener = envvars.Opener
 
 // SetEnvExecForTest installs an env exec opener.
 func (s *server) SetEnvExecForTest(o EnvExecOpener) { s.envExec = o }

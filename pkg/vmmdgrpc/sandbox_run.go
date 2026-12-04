@@ -239,8 +239,13 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		return grpcerr.ToStatus(problem)
 	}
 	profile := first.GetStart().GetBrowserProfile()
-	if err := validBrowserProfile(profile, wake.AccountID); err != nil || profile != nil && (!wake.Browser || task != nil) {
-		detail := "browser_profile goes with a browser session that runs no task"
+	// A browser profile goes with a browser session, a desktop profile with
+	// a desktop (ADR-20261124075005 amendment 10), and neither with a task.
+	desktop := storagekey.IsSandboxDesktopBase(wake.BaseKey)
+	profileTool := profileToolFor(profile.GetKind())
+	if err := validBrowserProfile(profile, wake.AccountID); err != nil ||
+		profile != nil && (task != nil || profileTool.desktop != desktop || !profileTool.desktop && !wake.Browser) {
+		detail := "browser_profile goes with a browser session, and a desktop profile with a desktop session, that runs no task"
 		if err != nil {
 			detail = err.Error()
 		}
@@ -317,18 +322,19 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		}
 	}()
 	// Any browser session takes actions: a web one on public pages, the
-	// others on the pages they serve themselves (ADR-20261128180713 §3).
-	if runner != nil && wake.Browser && task == nil {
+	// others on the pages they serve themselves (ADR-20261128180713 §3). A
+	// desktop takes desktop actions (ADR-20261124075005 amendment 4).
+	if runner != nil && (wake.Browser || desktop) && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
 	}
 	if runner != nil && profile.GetMode() == "read_write" {
 		act.saveProfile = func(ctx context.Context) (sandboxproto.ArchiveResult, error) {
-			return s.saveBrowserProfile(ctx, runner, wake, act)
+			return s.saveBrowserProfile(ctx, runner, wake, act, profileTool)
 		}
 		// Only a live view hands control back; the watcher outlives a
 		// detached stream and ends with the session.
 		if api.SandboxLiveViewersMax[wake.Plan.PlanIndex()] > 0 {
-			go s.watchHandback(context.WithoutCancel(ctx), runner, wake, act)
+			go s.watchHandback(context.WithoutCancel(ctx), runner, wake, act, profileTool)
 		}
 	}
 	if recording != nil {
@@ -337,6 +343,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	}
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
+		EgressProxy: wake.EgressProxyID != "",
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -794,12 +801,17 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		return fcvm.SandboxWakeRequest{}, invalid("image_key must be a job image or sandbox template artifact")
 	}
 	// Commands ride in sandbox.json on the private copy of an image drive;
-	// the platform sandbox layer carries none.
-	if (wake.StartCmd != "" || wake.ReadyCmd != "") && wake.ImageKey == "" {
-		return fcvm.SandboxWakeRequest{}, invalid("start_cmd and ready_cmd need image_key")
+	// the platform sandbox layer carries none. The desktop base's run after
+	// the boot or restore instead (ADR-20261124075005 amendment 2).
+	if (wake.StartCmd != "" || wake.ReadyCmd != "") && wake.ImageKey == "" && !storagekey.IsSandboxDesktopBase(wake.BaseKey) {
+		return fcvm.SandboxWakeRequest{}, invalid("start_cmd and ready_cmd need image_key or the desktop base")
 	}
 	if wake.Browser && wake.ImageKey != "" {
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
+	}
+	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
+		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}
 	if problem := sandboxEgressPolicy(start, &wake, invalid); problem != nil {
 		return fcvm.SandboxWakeRequest{}, problem
@@ -1108,6 +1120,21 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--direction", a.GetDirection())
 	case "back", "snapshot":
+	case api.SandboxBrowserActionMCP:
+		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
+		// arguments are one JSON object after "--", with only the names
+		// the tool's entry allows.
+		if problem := api.ValidateSandboxBrowserMCPCall(a.GetMcpTool(), a.GetMcpArguments(), network); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if a.GetMcpTool() == api.SandboxBrowserMCPScreenshotTool && !a.GetScreenshot() {
+			return nil, 0, 0, api.SandboxBrowserMCPScreenshotTool + " keeps the viewport as the action's screenshot"
+		}
+		args := a.GetMcpArguments()
+		if args == "" {
+			args = "{}"
+		}
+		argv = append(argv, "--tool", a.GetMcpTool(), "--", args)
 	default:
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -1138,15 +1165,17 @@ func (s *Server) runSandboxAction(ctx context.Context, runner sandboxTaskRunner,
 
 func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
 	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
-	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan, wake.Network)
+	argv, timeout, maxOutput, problem := sessionActionCommand(a, wake)
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}
 	// A recorded session's timeline names each action (ADR-20261201081510
-	// §5); only a guest whose recorder started knows the flag.
+	// §5); only a guest whose recorder started knows the flag. It goes after
+	// gregale-browser's action kind, or after gregale-desktop's act
+	// (ADR-20261124075005 amendment 7).
 	if act.uploadRecording != nil {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
-			argv = append(argv[:3:3], append([]string{"--action-id", a.GetActionId()}, argv[3:]...)...)
+			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
 		}
 	}
 	if err := act.lockActions(ctx); err != nil {

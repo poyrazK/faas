@@ -61,6 +61,10 @@ const (
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
+	// PostgresSchemaRuns releases on-demand schema runs
+	// (ADR-20261201151132): `gregale postgres migrate` and the app task
+	// SQL built-in that runs a script with one migration credential.
+	PostgresSchemaRuns = "postgres_schema_runs"
 	// PostgresChanges releases database-change workers (ADR-20261112140000):
 	// the postgres-changes API and the manifest block that captures Postgres
 	// row changes into a worker's queue.
@@ -153,6 +157,12 @@ const (
 	// EdgeWAFGraphQLValues releases ADR-831 amendment 26: checks score a
 	// GraphQL request's values, not its query text.
 	EdgeWAFGraphQLValues = "edge_waf_graphql_values"
+	// OrgResourceMoves releases moving a project or a standalone app into
+	// another organization (ADR-20261129140000).
+	OrgResourceMoves = "org_resource_moves"
+	// OrgMultipleOwners releases adding more owners to an organization
+	// (ADR-20261201201442).
+	OrgMultipleOwners = "org_multiple_owners"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -415,6 +425,15 @@ var catalog = []Spec{
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:         PostgresSchemaRuns,
+		Label:       "Postgres schema runs",
+		Description: "Run a SQL script against a managed database with an app's migration credential, on demand, as a schema app task (gregale postgres migrate). Off, apid refuses the SQL built-in as an invalid app task request, as before.",
+		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
 	},
 	{
 		Key:         PostgresChanges,
@@ -731,6 +750,28 @@ var catalog = []Spec{
 		ADR:       "ADR-570",
 		Consumers: []string{"gatewayd-internal"},
 		Default:   Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:        OrgResourceMoves,
+		Capability: "org-resource-moves",
+		Label:      "Organization moves",
+		Description: "Release moving a project, or an app that is not in a project, into another organization with its apps. " +
+			"Decided by the target organization. Off, the move route answers 404.",
+		ADR:          "ADR-20261129140000",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg, AttributePlan},
+		HealthRoutes: []string{"POST /v1/orgs/{slug}/moves"},
+	},
+	{
+		Key:   OrgMultipleOwners,
+		Label: "Several organization owners",
+		Description: "Let an organization's owner make another member an owner from a signed-in browser (POST /v1/orgs/{slug}/owners, " +
+			"gregale org owner grant). Owners are equal; the last one cannot step down, leave or be removed. Decided per organization. " +
+			"Off, the route answers 404 and organizations keep one owner; owners added while it was on stay owners.",
+		ADR:        "ADR-20261201201442",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 }
 

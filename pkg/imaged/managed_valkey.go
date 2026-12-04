@@ -11,7 +11,7 @@ import (
 
 // errManagedValkeyImage refuses any image but the platform Valkey images
 // (api.ManagedValkeyImages()) on a managed cache app (ADR-20261116192126).
-var errManagedValkeyImage = errors.New("managed Redis caches run only the platform Valkey images")
+var errManagedValkeyImage = errors.New("a Redis-compatible cache runs only the platform Valkey images")
 
 // managedValkeyImageCheck fails a deployment of a managed cache app whose
 // image is not one of api.ManagedValkeyImages(). Apps that are not caches, and stores

@@ -115,6 +115,7 @@ function describe(ev) {
     return (end ? 'done: ' : '') + '#' + ev.action.seq + ' ' + esc(ev.action.kind) + code;
   }
   if (ev.type === 'navigate') return 'navigate ' + esc(f.url || '');
+  if (ev.type === 'window') return 'window ' + esc(f.title || f['class'] || '');
   if (ev.type === 'paused') return 'paused: a person took control';
   if (ev.type === 'resumed') return 'resumed';
   if (ev.type === 'truncated') return 'size reached: frames stop, the timeline goes on';

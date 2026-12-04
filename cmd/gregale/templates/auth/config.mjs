@@ -376,6 +376,9 @@ export function publicSettings({ gotrueEnv: g, redirects, keys, email, app, bran
     .map(chars => Object.keys(characterClasses).find(name => characterClasses[name] === chars) ?? 'custom')
   return {
     app,
+    // The issuer tokens carry, fixed by AUTH_EXTERNAL_URL when the app was
+    // made: `gregale auth status` compares it with the app's current URL.
+    issuer: g.GOTRUE_JWT_ISSUER,
     site_url: g.GOTRUE_SITE_URL,
     redirect_urls: redirects,
     // Allowed domains and the access mode are what a sign-up form may show;

@@ -488,13 +488,13 @@ SELECT count(*)::integer FROM sandbox_sessions WHERE account_id=sqlc.arg(account
 
 -- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb)
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
   sqlc.narg(template_id)::text::uuid,sqlc.arg(browser)::boolean,sqlc.narg(task_kind)::text,sqlc.narg(task_url)::text,
   sqlc.narg(task_max_chars)::integer,sqlc.narg(egress_allow)::text[],sqlc.narg(egress_deny)::text[],
-  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer)
+  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer,sqlc.narg(desktop_resolution)::text,sqlc.narg(egress_proxy_id)::text::uuid)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -509,6 +509,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
+  coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
@@ -526,6 +527,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
+  coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
@@ -615,6 +617,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (sb.image_ref IS NOT NULL)::boolean AS from_image,
   coalesce(st.start_cmd, '')::text AS start_cmd, coalesce(st.ready_cmd, '')::text AS ready_cmd,
   coalesce(st.ready_timeout_s, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
+  coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
   coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url,
   coalesce(sb.task_max_chars, 0)::integer AS task_max_chars,
   coalesce(sb.egress_allow, '{}')::text[] AS egress_allow, coalesce(sb.egress_deny, '{}')::text[] AS egress_deny,
@@ -630,8 +633,11 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.fork_capture_id::text, '')::text AS fork_capture_id,
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
-  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded
+  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
+  coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
+  coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
    OR (sb.fork_capture_id IS NULL AND cap.session_id=sb.id AND cap.state='live' AND cap.purpose='pause')
  LEFT JOIN sandbox_volumes vol ON vol.session_id=sb.id
@@ -1082,10 +1088,11 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- A fork is a new session with its source's machine, network, image and
 -- volume size, queued until its capture is uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id)
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
-  sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser,
-  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid
+  sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
+  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
+  src.egress_proxy_id
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
 
@@ -1464,7 +1471,8 @@ UPDATE sandbox_actions a SET state='done', finished_at=now(),
 -- first action's), its state, and how many actions it has had. A session
 -- the HTTP API drives answers no thread: its endpoint and thread are ''.
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
-  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record,
+  (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
 
@@ -1595,17 +1603,20 @@ SELECT a.id, a.account_id, sqlc.arg(decision)::text, sqlc.arg(note)::text, sqlc.
 ON CONFLICT (approval_id) DO NOTHING;
 
 -- name: CountSandboxBrowserProfiles :one
--- ADR-20261128180713 §2: an account's profiles, against SandboxBrowserProfilesMax.
+-- ADR-20261128180713 §2: an account's profiles of one kind, against
+-- SandboxBrowserProfilesMax or SandboxDesktopProfilesMax (ADR-20261124075005
+-- amendment 10).
 SELECT count(*)::integer FROM sandbox_browser_profiles
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL;
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND kind=sqlc.arg(kind)::text AND delete_requested_at IS NULL;
 
 -- name: LockSandboxBrowserProfile :one
 -- A profile by name, held for the transaction.
-SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting FROM sandbox_browser_profiles
+SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind FROM sandbox_browser_profiles
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text FOR UPDATE;
 
 -- name: InsertSandboxBrowserProfile :one
-INSERT INTO sandbox_browser_profiles (account_id, name) VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text)
+INSERT INTO sandbox_browser_profiles (account_id, name, kind)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(kind)::text)
 RETURNING id::text AS id;
 
 -- name: SandboxBrowserProfileHolders :many
@@ -1625,12 +1636,12 @@ UPDATE sandbox_sessions SET browser_profile_id=sqlc.arg(profile_id)::text::uuid,
  WHERE id=sqlc.arg(session_id)::text::uuid;
 
 -- name: ListSandboxBrowserProfiles :many
--- An account's profiles by name, with the live session writing each.
+-- An account's profiles of one kind by name, with the live session writing each.
 SELECT p.id::text AS id, p.name, p.bytes, p.generation, p.created_at, p.updated_at, p.last_used_at,
   coalesce((SELECT s.id::text FROM sandbox_sessions s WHERE s.id=p.writer_session_id
     AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by
  FROM sandbox_browser_profiles p
- WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.delete_requested_at IS NULL
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.kind=sqlc.arg(kind)::text AND p.delete_requested_at IS NULL
  ORDER BY p.name LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: RequestSandboxBrowserProfileDelete :execrows
@@ -1640,7 +1651,7 @@ UPDATE sandbox_browser_profiles SET delete_requested_at=coalesce(delete_requeste
 
 -- name: SandboxSessionBrowserProfile :one
 -- What agentd boots a session's profile from.
-SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.generation,
+SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
   coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes
  FROM sandbox_sessions sb JOIN sandbox_browser_profiles p ON p.id=sb.browser_profile_id
  WHERE sb.id=sqlc.arg(session_id)::text::uuid;
@@ -1819,3 +1830,95 @@ SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.bytes, r.f
 -- name: RequestSandboxBrowserRecordingDelete :execrows
 UPDATE sandbox_browser_recordings SET delete_requested_at=now()
  WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL;
+
+-- name: RecordSandboxBrowserChallenge :execrows
+-- agentd asks a person to solve a CAPTCHA a session's action reached
+-- (ADR-20261202083459 §3), under the session's lease and at most once per
+-- interval per session.
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin)
+SELECT sb.account_id, sb.id, sqlc.arg(provider)::text, sqlc.arg(page_origin)::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+
+-- name: ClaimSandboxBrowserChallenges :many
+-- meterd leases due challenge notifications.
+UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs => sqlc.arg(lease_sec)::integer)
+ WHERE c.id IN (SELECT d.id FROM sandbox_browser_challenges d
+                 WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
+                 ORDER BY d.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered;
+
+-- name: MarkSandboxBrowserChallengeChannelsNotified :exec
+-- meterd sent the challenge to its channels; a retried email does not again.
+UPDATE sandbox_browser_challenges SET channels_notified_at=now(), channels_delivered=sqlc.arg(delivered)::boolean
+ WHERE id=sqlc.arg(id)::text::uuid AND channels_notified_at IS NULL;
+
+-- name: SandboxBrowserChallengeChannelIDs :many
+-- The channels an account binds to its CAPTCHA alerts (ADR-20261202083459 §3).
+SELECT channel_id::text AS channel_id FROM sandbox_browser_challenge_channels
+ WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY created_at, channel_id;
+
+-- name: ClearSandboxBrowserChallengeChannels :exec
+DELETE FROM sandbox_browser_challenge_channels WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: AddSandboxBrowserChallengeChannel :exec
+-- apid binds a channel of the account's own; the foreign key refuses a
+-- deleted one.
+INSERT INTO sandbox_browser_challenge_channels (account_id, channel_id)
+SELECT sqlc.arg(account_id)::text::uuid, nc.id FROM notification_channels nc
+ WHERE nc.id=sqlc.arg(channel_id)::text::uuid AND nc.account_id=sqlc.arg(account_id)::text::uuid
+ON CONFLICT DO NOTHING;
+
+-- name: FinishSandboxBrowserChallenge :execrows
+UPDATE sandbox_browser_challenges SET state=sqlc.arg(state)::text, finished_at=now(), lease_until=NULL,
+  last_error=sqlc.narg(last_error)::text
+ WHERE id=sqlc.arg(id)::text::uuid AND state='pending';
+
+-- name: RetrySandboxBrowserChallenge :execrows
+-- A failed delivery waits and is tried again, until max_attempts fail.
+UPDATE sandbox_browser_challenges SET attempts=attempts + 1, lease_until=NULL, last_error=sqlc.arg(last_error)::text,
+  available_at=now() + make_interval(secs => sqlc.arg(delay_sec)::integer),
+  state=CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN 'failed' ELSE 'pending' END,
+  finished_at=CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN now() ELSE NULL END
+ WHERE id=sqlc.arg(id)::text::uuid AND state='pending';
+
+-- name: CreateSandboxEgressProxy :one
+-- apid registers an account's egress proxy (ADR-20261202083459 §1), within
+-- the plan's count, in one statement under the account's lock.
+INSERT INTO sandbox_egress_proxies (id, account_id, name, host, port, scheme, sealed_url, aup_accepted_by, aup_accepted_at)
+VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(host)::text,
+  sqlc.arg(port)::integer, sqlc.arg(scheme)::text, sqlc.arg(sealed_url)::bytea, sqlc.arg(aup_accepted_by)::text::uuid, now())
+RETURNING id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at;
+
+-- name: CountSandboxEgressProxies :one
+SELECT count(*)::bigint FROM sandbox_egress_proxies WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxEgressProxies :many
+SELECT id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at
+  FROM sandbox_egress_proxies WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY name;
+
+-- name: SandboxEgressProxyIDByName :one
+SELECT id::text AS id FROM sandbox_egress_proxies
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: SandboxEgressProxyExists :one
+-- Admission re-reads the proxy under the account's lock, which delete also
+-- takes, so a session never names a proxy deleted after apid resolved it.
+SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies
+  WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid)::boolean AS present;
+
+-- name: DeleteSandboxEgressProxy :execrows
+-- A proxy that a session not yet ended names stays: deleting it would end
+-- that session's egress at its next start.
+DELETE FROM sandbox_egress_proxies ep
+ WHERE ep.account_id=sqlc.arg(account_id)::text::uuid AND ep.name=sqlc.arg(name)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.egress_proxy_id=ep.id
+                    AND sb.state NOT IN ('closed','failed','expired'));
+
+-- name: SandboxEgressProxyInUse :one
+SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies ep JOIN sandbox_sessions sb ON sb.egress_proxy_id=ep.id
+  WHERE ep.account_id=sqlc.arg(account_id)::text::uuid AND ep.name=sqlc.arg(name)::text
+    AND sb.state NOT IN ('closed','failed','expired'))::boolean AS in_use;

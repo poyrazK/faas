@@ -161,3 +161,18 @@ func TestSandboxSessionSnapshotKeys(t *testing.T) {
 		t.Fatal("a pause capture must never pass as a warm snapshot")
 	}
 }
+
+// adr: 20261124075005 amendment 2 — the desktop is a platform base named
+// "desktop", and only its drive0 passes as the desktop base.
+func TestSandboxDesktopBase(t *testing.T) {
+	key := storagekey.BaseForArch(storagekey.SandboxBaseRuntimes["desktop"], "amd64")
+	if key != "base/runner-sandbox-desktop-amd64.ext4" || !storagekey.IsSandboxDesktopBase(key) {
+		t.Fatalf("desktop base %q", key)
+	}
+	for _, k := range []string{"", storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"),
+		storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64"), key + ".digest", storagekey.SandboxLayerForArch("amd64")} {
+		if storagekey.IsSandboxDesktopBase(k) {
+			t.Errorf("IsSandboxDesktopBase(%q) = true", k)
+		}
+	}
+}

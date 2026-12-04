@@ -13,11 +13,12 @@ import (
 	"filippo.io/age"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/commitmanaged"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-func startCommitRelay(ctx context.Context, store *state.PgStore, identities []*age.X25519Identity, log *slog.Logger, registry prometheus.Registerer) error {
+func startCommitRelay(ctx context.Context, store *state.PgStore, identities []*age.X25519Identity, log *slog.Logger, registry prometheus.Registerer, capabilityEnabled func(string, platformflags.Subject) bool) error {
 	enabled := os.Getenv("FAAS_COMMIT_RELAY_ENABLED")
 	if enabled == "" || enabled == "false" {
 		return nil
@@ -115,10 +116,11 @@ func startCommitRelay(ctx context.Context, store *state.PgStore, identities []*a
 	}
 	manager := &commitmanaged.Manager{
 		RealtimeEnabled: realtimeEnabled == "1", ReserveHealthyWorker: reserveHealthy == "true",
-		PublicDatabases: publicDatabases, Store: store, Identities: identities, Policy: policy, Report: func(source, code string, n int) {
+		CapabilityEnabled: capabilityEnabled,
+		PublicDatabases:   publicDatabases, Store: store, Identities: identities, Policy: policy, Report: func(source, code string, n int) {
 			cycles.WithLabelValues(code).Inc()
 			accepted.Add(float64(n))
-			if code != "healthy" && code != "reserved_connect_deferred" {
+			if code != "healthy" && code != "reserved_connect_deferred" && code != "capability_paused" {
 				log.Warn("commit relay requires recovery", "source_id", source, "code", code)
 			}
 		}, ReportCleanup: func(rows int64, duration time.Duration, result string) {

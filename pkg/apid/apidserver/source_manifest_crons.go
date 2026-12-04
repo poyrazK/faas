@@ -19,6 +19,13 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 		return sourceRefManifestStaged{}, budgetProblem
 	}
 	ctx := r.Context()
+	deferQueueBindings, problem := s.deferPostgresQueueBindings(ctx, acct, app, m, rollout.Scope)
+	if problem != nil {
+		return sourceRefManifestStaged{}, problem
+	}
+	if deferQueueBindings {
+		ctx = context.WithValue(ctx, deferPostgresQueueBindingsKey{}, true)
+	}
 	var intent *api.DeploymentCronStagingRequest
 	dark := rollout.TrafficPercentExplicit && rollout.TrafficPercent == 0 && rollout.CanaryTotalSteps == 0
 	if dark || rollout.Scope != state.DefaultEnvScope {
@@ -46,6 +53,12 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 	}
 	staged, problem := s.applySourceRefManifest(ctx, acct, app, m, rollout.Scope, applyTriggers)
 	staged.cronIntent = intent
+	// Capture feeds the app-wide queue and is only a production concern.
+	if problem == nil && !dark && applyTriggers {
+		var capture sourceRefManifestStaged
+		capture, problem = s.prepareSourcePostgresChanges(ctx, acct, app, m, rollout.Scope)
+		staged.reconcilePostgresChanges, staged.postgresChanges = capture.reconcilePostgresChanges, capture.postgresChanges
+	}
 	// A single app's access key (ADR-20261124090000 amendment 1) is
 	// app-wide, so only a production deploy that takes traffic applies it.
 	// A source without gregale.yaml declares nothing, which re-locks an app

@@ -65,6 +65,7 @@ from .activate_managed_postgres_migration_request import ActivateManagedPostgres
 from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
+from .add_org_owner_request import AddOrgOwnerRequest
 from .add_tenant_hostname_request import AddTenantHostnameRequest
 from .add_trusted_signer_request import AddTrustedSignerRequest
 from .admin_refund_response import AdminRefundResponse
@@ -559,6 +560,10 @@ from .app_wake_response import AppWakeResponse
 from .app_wake_timeline_response import AppWakeTimelineResponse
 from .app_wake_timeline_response_trigger_class_histogram import AppWakeTimelineResponseTriggerClassHistogram
 from .app_wake_timeline_response_trigger_histogram import AppWakeTimelineResponseTriggerHistogram
+from .app_webhook_data_change import AppWebhookDataChange
+from .app_webhook_data_change_rule import AppWebhookDataChangeRule
+from .app_webhook_data_change_rule_ops_item import AppWebhookDataChangeRuleOpsItem
+from .app_webhook_data_change_rule_when import AppWebhookDataChangeRuleWhen
 from .app_webhook_delivery_attempt_list_response import AppWebhookDeliveryAttemptListResponse
 from .app_webhook_delivery_attempt_response import AppWebhookDeliveryAttemptResponse
 from .app_webhook_delivery_attempt_response_outcome import AppWebhookDeliveryAttemptResponseOutcome
@@ -1263,6 +1268,8 @@ from .create_route_split_request import CreateRouteSplitRequest
 from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
+from .create_secret_group_link_request import CreateSecretGroupLinkRequest
+from .create_secret_group_request import CreateSecretGroupRequest
 from .create_slo_request import CreateSLORequest
 from .create_slo_request_latency_threshold_ms import CreateSLORequestLatencyThresholdMs
 from .create_slo_request_sli import CreateSLORequestSli
@@ -1341,9 +1348,16 @@ from .data_api_change_hook_report_publishing import DataAPIChangeHookReportPubli
 from .data_api_change_hook_report_version import DataAPIChangeHookReportVersion
 from .data_api_change_hook_status import DataAPIChangeHookStatus
 from .data_api_change_hook_status_publishing import DataAPIChangeHookStatusPublishing
+from .data_api_change_webhook_payload import DataAPIChangeWebhookPayload
+from .data_api_change_webhook_test_request import DataAPIChangeWebhookTestRequest
+from .data_api_change_webhook_test_request_op import DataAPIChangeWebhookTestRequestOp
 from .data_api_connection_budgets import DataAPIConnectionBudgets
 from .data_api_connection_budgets_state import DataAPIConnectionBudgetsState
 from .data_api_connection_budgets_version import DataAPIConnectionBudgetsVersion
+from .data_api_embedding_report import DataAPIEmbeddingReport
+from .data_api_embedding_report_version import DataAPIEmbeddingReportVersion
+from .data_api_embedding_status import DataAPIEmbeddingStatus
+from .data_api_embedding_table_report import DataAPIEmbeddingTableReport
 from .data_api_inspection_response import DataAPIInspectionResponse
 from .data_api_inspection_response_binding_identity import DataAPIInspectionResponseBindingIdentity
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
@@ -1375,6 +1389,11 @@ from .data_api_usage_report import DataAPIUsageReport
 from .data_api_usage_report_response import DataAPIUsageReportResponse
 from .data_api_usage_report_version import DataAPIUsageReportVersion
 from .data_api_user_auth import DataAPIUserAuth
+from .data_apimcp_request import DataAPIMCPRequest
+from .data_apimcp_request_operation import DataAPIMCPRequestOperation
+from .data_apimcp_response import DataAPIMCPResponse
+from .data_apimcp_settings_request import DataAPIMCPSettingsRequest
+from .data_apimcp_settings_response import DataAPIMCPSettingsResponse
 from .data_connection import DataConnection
 from .data_connection_check import DataConnectionCheck
 from .data_connection_check_mode import DataConnectionCheckMode
@@ -1700,6 +1719,8 @@ from .dev_patch_preview import DevPatchPreview
 from .dev_patch_preview_reason import DevPatchPreviewReason
 from .dev_patch_status_response import DevPatchStatusResponse
 from .dev_patch_status_response_state import DevPatchStatusResponseState
+from .dev_postgres_local_login_request import DevPostgresLocalLoginRequest
+from .dev_postgres_local_login_response import DevPostgresLocalLoginResponse
 from .dev_postgres_request import DevPostgresRequest
 from .dev_postgres_response import DevPostgresResponse
 from .dev_postgres_response_binding_state import DevPostgresResponseBindingState
@@ -1881,7 +1902,12 @@ from .edge_rule_validate_parameters_path import EdgeRuleValidateParametersPath
 from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
+from .edge_waf_emergency_app_response import EdgeWAFEmergencyAppResponse
+from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
+from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_promotion import EdgeWAFPromotion
+from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
 from .edge_waf_review_group_assessment import EdgeWAFReviewGroupAssessment
 from .edge_waf_review_group_rule_mode import EdgeWAFReviewGroupRuleMode
@@ -2526,6 +2552,11 @@ from .financial_compute_balance import FinancialComputeBalance
 from .financial_compute_balance_basis import FinancialComputeBalanceBasis
 from .financial_compute_balance_scope_kind import FinancialComputeBalanceScopeKind
 from .financial_contract_costs import FinancialContractCosts
+from .financial_cost_breakdown import FinancialCostBreakdown
+from .financial_cost_breakdown_by import FinancialCostBreakdownBy
+from .financial_cost_group import FinancialCostGroup
+from .financial_cost_group_kind import FinancialCostGroupKind
+from .financial_cost_group_meter import FinancialCostGroupMeter
 from .financial_costs_response import FinancialCostsResponse
 from .financial_costs_response_currency import FinancialCostsResponseCurrency
 from .financial_costs_response_invoice_reconciliation import FinancialCostsResponseInvoiceReconciliation
@@ -2682,6 +2713,7 @@ from .get_event_consumer_delivery_health_window import GetEventConsumerDeliveryH
 from .get_event_consumer_execution_health_window import GetEventConsumerExecutionHealthWindow
 from .get_event_consumer_health_window import GetEventConsumerHealthWindow
 from .get_exclusive_operation_trigger_binding_source import GetExclusiveOperationTriggerBindingSource
+from .get_financial_costs_by import GetFinancialCostsBy
 from .get_github_recovery_status_status import GetGithubRecoveryStatusStatus
 from .get_managed_postgres_table_health_sort import GetManagedPostgresTableHealthSort
 from .get_mcp_listing_server_json_response_200 import GetMCPListingServerJSONResponse200
@@ -2694,6 +2726,7 @@ from .get_obs_recording_coverage_expected_set import GetObsRecordingCoverageExpe
 from .get_obs_rule_coverage_expected_set import GetObsRuleCoverageExpectedSet
 from .get_obs_runtime_builds_expected_role import GetObsRuntimeBuildsExpectedRole
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
+from .get_org_financial_costs_by import GetOrgFinancialCostsBy
 from .get_org_managed_postgres_table_health_sort import GetOrgManagedPostgresTableHealthSort
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_profile_capture_view_kind import GetProfileCaptureViewKind
@@ -5099,6 +5132,10 @@ from .org_member_response import OrgMemberResponse
 from .org_member_response_role import OrgMemberResponseRole
 from .org_membership_export_response import OrgMembershipExportResponse
 from .org_membership_export_response_role import OrgMembershipExportResponseRole
+from .org_move_request import OrgMoveRequest
+from .org_move_request_kind import OrgMoveRequestKind
+from .org_move_response import OrgMoveResponse
+from .org_move_response_kind import OrgMoveResponseKind
 from .org_plan_response import OrgPlanResponse
 from .org_plan_response_plan import OrgPlanResponsePlan
 from .org_project_delete_deployment_scope_exclusion_response_200 import (
@@ -5280,6 +5317,7 @@ from .plan_workload_action import PlanWorkloadAction
 from .plan_workload_class import PlanWorkloadClass
 from .plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
 from .plan_workload_depends_on_conditions_additional_property import PlanWorkloadDependsOnConditionsAdditionalProperty
+from .plan_workload_image_source import PlanWorkloadImageSource
 from .plan_workload_tier import PlanWorkloadTier
 from .plan_workload_unset_env_key_reasons import PlanWorkloadUnsetEnvKeyReasons
 from .plan_workload_unset_env_key_reasons_additional_property import PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty
@@ -5431,6 +5469,7 @@ from .post_otlp_metrics_response_200 import PostOTLPMetricsResponse200
 from .post_sweep_stuck_builds_confirm import PostSweepStuckBuildsConfirm
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
 from .postgres_migration_pull_request import PostgresMigrationPullRequest
 from .postgres_migration_pull_request_status import PostgresMigrationPullRequestStatus
@@ -5621,6 +5660,7 @@ from .programmatic_signup_magic_link_response_200_status import ProgrammaticSign
 from .progressive_rollout import ProgressiveRollout
 from .project_apply_request import ProjectApplyRequest
 from .project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+from .project_apply_request_local_images import ProjectApplyRequestLocalImages
 from .project_binding_verification_review import ProjectBindingVerificationReview
 from .project_binding_verification_review_members import ProjectBindingVerificationReviewMembers
 from .project_binding_verification_review_review_digests import ProjectBindingVerificationReviewReviewDigests
@@ -5671,6 +5711,8 @@ from .project_environment_config_change_kind import ProjectEnvironmentConfigChan
 from .project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
 from .project_environment_config_response import ProjectEnvironmentConfigResponse
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
+from .project_environment_config_version import ProjectEnvironmentConfigVersion
+from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
 from .project_environment_diff_response import ProjectEnvironmentDiffResponse
 from .project_environment_domain_diff_response import ProjectEnvironmentDomainDiffResponse
 from .project_environment_domain_diff_response_kind import ProjectEnvironmentDomainDiffResponseKind
@@ -5781,6 +5823,7 @@ from .project_environment_variable_change_response import ProjectEnvironmentVari
 from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
 from .project_environment_variable_response import ProjectEnvironmentVariableResponse
 from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
+from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
 from .project_migration import ProjectMigration
@@ -5799,6 +5842,7 @@ from .project_migration_service_public_build_urls import ProjectMigrationService
 from .project_migration_service_public_service_connections import ProjectMigrationServicePublicServiceConnections
 from .project_migration_service_service_connections import ProjectMigrationServiceServiceConnections
 from .project_migration_status import ProjectMigrationStatus
+from .project_postgres_changes_install import ProjectPostgresChangesInstall
 from .project_promotion_admission import ProjectPromotionAdmission
 from .project_promotion_control import ProjectPromotionControl
 from .project_promotion_control_action import ProjectPromotionControlAction
@@ -5879,6 +5923,7 @@ from .project_safe_release import ProjectSafeRelease
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
+from .project_scan_request_local_images import ProjectScanRequestLocalImages
 from .project_service_connections import ProjectServiceConnections
 from .project_service_connections_additional_property import ProjectServiceConnectionsAdditionalProperty
 from .project_source_ref_scan_request import ProjectSourceRefScanRequest
@@ -6858,6 +6903,20 @@ from .secret_entry_status_status import SecretEntryStatusStatus
 from .secret_file import SecretFile
 from .secret_finding import SecretFinding
 from .secret_finding_severity import SecretFindingSeverity
+from .secret_group import SecretGroup
+from .secret_group_link import SecretGroupLink
+from .secret_group_link_target import SecretGroupLinkTarget
+from .secret_group_links_response import SecretGroupLinksResponse
+from .secret_group_reach_app import SecretGroupReachApp
+from .secret_group_reach_response import SecretGroupReachResponse
+from .secret_group_response import SecretGroupResponse
+from .secret_group_value import SecretGroupValue
+from .secret_group_value_response import SecretGroupValueResponse
+from .secret_group_value_undo_response import SecretGroupValueUndoResponse
+from .secret_group_value_version import SecretGroupValueVersion
+from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
+from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
+from .secret_groups_response import SecretGroupsResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
@@ -7002,6 +7061,7 @@ from .set_route_removal_policy_request import SetRouteRemovalPolicyRequest
 from .set_route_removal_policy_request_mode import SetRouteRemovalPolicyRequestMode
 from .set_run_attribution_binding_request import SetRunAttributionBindingRequest
 from .set_run_budget_request import SetRunBudgetRequest
+from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -7062,6 +7122,8 @@ from .start_durable_entity_retirement_response_200 import StartDurableEntityReti
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
+from .startup_probe_failure import StartupProbeFailure
+from .startup_probe_failure_method import StartupProbeFailureMethod
 from .statement_invoice_export_response import StatementInvoiceExportResponse
 from .statement_invoice_export_response_collection import StatementInvoiceExportResponseCollection
 from .statement_invoice_export_response_payment_status import StatementInvoiceExportResponsePaymentStatus
@@ -7888,6 +7950,7 @@ __all__ = (
     "ActivityActorResponse",
     "ActivityActorResponseType",
     "ActivityResourceResponse",
+    "AddOrgOwnerRequest",
     "AddTenantHostnameRequest",
     "AddTrustedSignerRequest",
     "AdminRefundResponse",
@@ -8486,6 +8549,10 @@ __all__ = (
     "AppWakeTimelineResponse",
     "AppWakeTimelineResponseTriggerClassHistogram",
     "AppWakeTimelineResponseTriggerHistogram",
+    "AppWebhookDataChange",
+    "AppWebhookDataChangeRule",
+    "AppWebhookDataChangeRuleOpsItem",
+    "AppWebhookDataChangeRuleWhen",
     "AppWebhookDeliveryAttemptListResponse",
     "AppWebhookDeliveryAttemptResponse",
     "AppWebhookDeliveryAttemptResponseOutcome",
@@ -9053,6 +9120,8 @@ __all__ = (
     "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
+    "CreateSecretGroupLinkRequest",
+    "CreateSecretGroupRequest",
     "CreateSLORequest",
     "CreateSLORequestLatencyThresholdMs",
     "CreateSLORequestSli",
@@ -9126,14 +9195,26 @@ __all__ = (
     "DataAPIChangeHookReportVersion",
     "DataAPIChangeHookStatus",
     "DataAPIChangeHookStatusPublishing",
+    "DataAPIChangeWebhookPayload",
+    "DataAPIChangeWebhookTestRequest",
+    "DataAPIChangeWebhookTestRequestOp",
     "DataAPIConnectionBudgets",
     "DataAPIConnectionBudgetsState",
     "DataAPIConnectionBudgetsVersion",
+    "DataAPIEmbeddingReport",
+    "DataAPIEmbeddingReportVersion",
+    "DataAPIEmbeddingStatus",
+    "DataAPIEmbeddingTableReport",
     "DataAPIInspectionResponse",
     "DataAPIInspectionResponseBindingIdentity",
     "DataAPIInspectionResponseBindingIdentityStatus",
     "DataAPIInspectionResponseObservation",
     "DataAPIInspectionResponseTaskStatus",
+    "DataAPIMCPRequest",
+    "DataAPIMCPRequestOperation",
+    "DataAPIMCPResponse",
+    "DataAPIMCPSettingsRequest",
+    "DataAPIMCPSettingsResponse",
     "DataAPIPoolEvidence",
     "DataAPIPoolEvidenceCode",
     "DataAPIPoolEvidenceSource",
@@ -9485,6 +9566,8 @@ __all__ = (
     "DevPatchPreviewReason",
     "DevPatchStatusResponse",
     "DevPatchStatusResponseState",
+    "DevPostgresLocalLoginRequest",
+    "DevPostgresLocalLoginResponse",
     "DevPostgresRequest",
     "DevPostgresResponse",
     "DevPostgresResponseBindingState",
@@ -9664,7 +9747,12 @@ __all__ = (
     "EdgeRuleValidateParametersQuery",
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
+    "EdgeWAFEmergencyAppResponse",
+    "EdgeWAFEmergencyAppRule",
+    "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFPromotion",
+    "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
     "EdgeWAFReviewGroupAssessment",
     "EdgeWAFReviewGroupRuleMode",
@@ -10271,6 +10359,11 @@ __all__ = (
     "FinancialComputeBalanceBasis",
     "FinancialComputeBalanceScopeKind",
     "FinancialContractCosts",
+    "FinancialCostBreakdown",
+    "FinancialCostBreakdownBy",
+    "FinancialCostGroup",
+    "FinancialCostGroupKind",
+    "FinancialCostGroupMeter",
     "FinancialCostsResponse",
     "FinancialCostsResponseCurrency",
     "FinancialCostsResponseInvoiceReconciliation",
@@ -10427,6 +10520,7 @@ __all__ = (
     "GetEventConsumerExecutionHealthWindow",
     "GetEventConsumerHealthWindow",
     "GetExclusiveOperationTriggerBindingSource",
+    "GetFinancialCostsBy",
     "GetGithubRecoveryStatusStatus",
     "GetManagedPostgresTableHealthSort",
     "GetMCPListingServerJSONResponse200",
@@ -10437,6 +10531,7 @@ __all__ = (
     "GetObsRuleCoverageExpectedSet",
     "GetObsRuntimeBuildsExpectedRole",
     "GetOpenAPISpecJSONResponse200",
+    "GetOrgFinancialCostsBy",
     "GetOrgManagedPostgresTableHealthSort",
     "GetOutboundAIPriceCatalogProvider",
     "GetProfileCaptureViewKind",
@@ -12669,6 +12764,10 @@ __all__ = (
     "OrgMembershipExportResponse",
     "OrgMembershipExportResponseRole",
     "OrgMeResponse",
+    "OrgMoveRequest",
+    "OrgMoveRequestKind",
+    "OrgMoveResponse",
+    "OrgMoveResponseKind",
     "OrgPlanResponse",
     "OrgPlanResponsePlan",
     "OrgProjectDeleteDeploymentScopeExclusionResponse200",
@@ -12845,6 +12944,7 @@ __all__ = (
     "PlanWorkloadClass",
     "PlanWorkloadDependsOnConditions",
     "PlanWorkloadDependsOnConditionsAdditionalProperty",
+    "PlanWorkloadImageSource",
     "PlanWorkloadTier",
     "PlanWorkloadUnsetEnvKeyReasons",
     "PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty",
@@ -12975,6 +13075,7 @@ __all__ = (
     "PostForceRestartInstanceConfirm",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
     "PostgresMigrationPullRequest",
     "PostgresMigrationPullRequestStatus",
@@ -13164,6 +13265,7 @@ __all__ = (
     "ProgressiveRollout",
     "ProjectApplyRequest",
     "ProjectApplyRequestAppSlugs",
+    "ProjectApplyRequestLocalImages",
     "ProjectBindingVerificationReview",
     "ProjectBindingVerificationReviewMembers",
     "ProjectBindingVerificationReviewReviewDigests",
@@ -13214,6 +13316,8 @@ __all__ = (
     "ProjectEnvironmentConfigDiffResponse",
     "ProjectEnvironmentConfigResponse",
     "ProjectEnvironmentConfigResponseValues",
+    "ProjectEnvironmentConfigVersion",
+    "ProjectEnvironmentConfigVersionsResponse",
     "ProjectEnvironmentDiffResponse",
     "ProjectEnvironmentDomainDiffResponse",
     "ProjectEnvironmentDomainDiffResponseKind",
@@ -13296,6 +13400,7 @@ __all__ = (
     "ProjectEnvironmentVariableChangeResponseKind",
     "ProjectEnvironmentVariableResponse",
     "ProjectEnvironmentWorkloadDiffResponse",
+    "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
     "ProjectMigration",
@@ -13314,6 +13419,7 @@ __all__ = (
     "ProjectMigrationServicePublicServiceConnections",
     "ProjectMigrationServiceServiceConnections",
     "ProjectMigrationStatus",
+    "ProjectPostgresChangesInstall",
     "ProjectPromotionAdmission",
     "ProjectPromotionControl",
     "ProjectPromotionControlAction",
@@ -13392,6 +13498,7 @@ __all__ = (
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",
+    "ProjectScanRequestLocalImages",
     "ProjectServiceConnections",
     "ProjectServiceConnectionsAdditionalProperty",
     "ProjectSourceRefScanRequest",
@@ -14357,6 +14464,20 @@ __all__ = (
     "SecretFile",
     "SecretFinding",
     "SecretFindingSeverity",
+    "SecretGroup",
+    "SecretGroupLink",
+    "SecretGroupLinksResponse",
+    "SecretGroupLinkTarget",
+    "SecretGroupReachApp",
+    "SecretGroupReachResponse",
+    "SecretGroupResponse",
+    "SecretGroupsResponse",
+    "SecretGroupValue",
+    "SecretGroupValueResponse",
+    "SecretGroupValueUndoResponse",
+    "SecretGroupValueVersion",
+    "SecretGroupValueVersionReplacedBy",
+    "SecretGroupValueVersionsResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
@@ -14495,6 +14616,7 @@ __all__ = (
     "SetRouteRemovalPolicyRequestMode",
     "SetRunAttributionBindingRequest",
     "SetRunBudgetRequest",
+    "SetSecretGroupValueRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",
@@ -14553,6 +14675,8 @@ __all__ = (
     "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
+    "StartupProbeFailure",
+    "StartupProbeFailureMethod",
     "StatementInvoiceExportResponse",
     "StatementInvoiceExportResponseCollection",
     "StatementInvoiceExportResponsePaymentStatus",

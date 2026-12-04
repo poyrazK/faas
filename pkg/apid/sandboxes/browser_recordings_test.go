@@ -84,6 +84,23 @@ func TestCreateWithRecord(t *testing.T) {
 	}
 }
 
+// adr: 20261124075005 amendment 7 — a desktop session records like a
+// browser session.
+func TestCreateDesktopWithRecord(t *testing.T) {
+	f := newFixture(t)
+	f.h.DesktopBase, f.h.BrowserRecording = true, true
+	if _, code := f.create(t, pro(), `{"preset":"desktop","record":true}`); code != http.StatusCreated ||
+		!f.store.admitted.Record || f.store.admitted.DesktopResolution == "" {
+		t.Fatalf("desktop record = %d, admitted %+v", code, f.store.admitted)
+	}
+	var p api.Problem
+	free := pro()
+	free.Plan = api.PlanFree
+	if _ = f.call(t, f.h.Create, free, http.MethodPost, "/v1/sandboxes", `{"preset":"desktop","record":true}`, "", &p); p.Code == "" {
+		t.Fatal("a Free desktop recording was admitted")
+	}
+}
+
 // segment is a recording segment as the guest archives it.
 func segment(t *testing.T, events string) []byte {
 	t.Helper()

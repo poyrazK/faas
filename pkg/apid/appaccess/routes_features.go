@@ -195,8 +195,18 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/data-api/runtime":                 authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/data-api/status":                  authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/data-api/usage":                   authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/data-api-inspections":            authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api-inspections/{id}":        authz.OrgActionReadApp,
+	// MCP data tools (ADR-20261129150000): the key is a credential, reads
+	// return customer rows as the owner's server key, so a viewer (who
+	// cannot query managed Postgres either) cannot read through it; writes
+	// change rows.
+	"GET /v1/apps/{slug}/data-api/mcp":              authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/data-api/mcp":              authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/data-api/mcp":           authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/data-api/mcp/read":        authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/data-api/mcp/write":       authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api/mcp/delete":      authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api-inspections":     authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api-inspections/{id}": authz.OrgActionReadApp,
 	// Binding metadata contains no credentials or live database access.
 	"GET /v1/apps/{slug}/postgres-bindings": authz.OrgActionReadApp,
 	// Rehearsal metadata is read-only; starting an attempt provisions a database.

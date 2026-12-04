@@ -240,7 +240,13 @@ test('signs object URLs only after authorize allows the operation', async t => {
   assert.equal((await call('POST', '/storage/sign', { body: { bucket: 'uploads', key } })).status, 403)
   assert.equal((await call('POST', '/storage/sign', { body: { bucket: 'other', key } })).body.code, 'unknown_bucket')
   assert.equal((await call('POST', '/storage/sign', { body: { bucket: 'uploads', key: 'no-org/x' } })).body.code, 'invalid_key')
-  assert.equal((await call('POST', '/storage/sign', { body: { bucket: 'uploads', key, operation: 'delete' } })).body.code, 'invalid_operation')
+  assert.equal((await call('POST', '/storage/sign', { body: { bucket: 'uploads', key, operation: 'move' } })).body.code, 'invalid_operation')
+  assert.equal((await call('POST', '/storage/sign', { body: { bucket: 'uploads', key, operation: 'delete', size: 10 } })).body.code, 'invalid_operation')
+  allowed = true
+  const removal = await call('POST', '/storage/sign', { body: { bucket: 'uploads', key, operation: 'delete' } })
+  assert.equal(removal.body.method, 'DELETE')
+  assert.equal(removal.body.headers, undefined)
+  assert.deepEqual(pool.log.findLast(entry => entry.sql.includes('authorize(')).args, ['storage:delete', `org/${org}/uploads/reports/q3.pdf`])
 })
 
 test('starts workflows only when authorized and configured', async t => {

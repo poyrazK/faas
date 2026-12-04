@@ -19,9 +19,10 @@ func cmdBillingFinancial(command string, args []string) int {
 	fs := newFlagSet("billing "+command, flag.ContinueOnError)
 	month := fs.String("month", "", "UTC usage month (YYYY-MM; default current)")
 	asJSON := fs.Bool("json", false, "print the machine-readable response")
-	var org string
+	var org, by string
 	if command == "costs" {
 		fs.StringVar(&org, "org", "", "organization slug; read the costs of an organization that owns its resources")
+		fs.StringVar(&by, "by", "", "group the costs by project, creator or deployer")
 	}
 	// The global --json is consumed before dispatch and sets jsonOutput,
 	// so `billing costs --json` printed the table (Hunt 12 H12-42).
@@ -40,6 +41,11 @@ func cmdBillingFinancial(command string, args []string) int {
 		if err != nil || parsed.IsZero() || parsed.After(time.Now()) {
 			return printErr("Invalid billing month", errors.New("expected a current or historical month in YYYY-MM format"))
 		}
+	}
+	switch by {
+	case "", api.FinancialCostsByProject, api.FinancialCostsByCreator, api.FinancialCostsByDeployer:
+	default:
+		return printErr("Invalid cost grouping", fmt.Errorf("--by must be %s, %s or %s", api.FinancialCostsByProject, api.FinancialCostsByCreator, api.FinancialCostsByDeployer))
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -61,9 +67,9 @@ func cmdBillingFinancial(command string, args []string) int {
 	}
 	var response api.FinancialCostsResponse
 	if org != "" {
-		response, err = client.GetOrgFinancialCosts(context.Background(), org, *month)
+		response, err = client.GetOrgFinancialCostsBy(context.Background(), org, *month, by)
 	} else {
-		response, err = client.GetFinancialCosts(context.Background(), *month)
+		response, err = client.GetFinancialCostsBy(context.Background(), *month, by)
 	}
 	if err != nil {
 		return printErr("Could not read financial costs", err)
@@ -74,8 +80,45 @@ func cmdBillingFinancial(command string, args []string) int {
 		}
 		return 0
 	}
+	if response.Breakdown != nil {
+		printFinancialBreakdown(osStdout, response)
+		return 0
+	}
 	printFinancialCosts(osStdout, response)
 	return 0
+}
+
+// printFinancialBreakdown prints one row per project or member of a grouped
+// costs report (ADR-20261203075738), with its share of the known usage.
+func printFinancialBreakdown(w io.Writer, response api.FinancialCostsResponse) {
+	_, _ = fmt.Fprintf(w, "Usage period: %s to %s (UTC)\nKnown usage: %s\nAs of: %s\n", response.PeriodStart.Format("2006-01-02"), response.PeriodEnd.Format("2006-01-02"), financialMoney(response.KnownUsageMillicents), response.AsOf.Format(time.RFC3339))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintf(tw, "%s\tNET COST\tSHARE\n", strings.ToUpper(response.Breakdown.By))
+	for _, group := range response.Breakdown.Groups {
+		name := group.Name
+		switch group.Kind {
+		case api.FinancialCostGroupAutomation:
+			name = "(" + name + " deploys)"
+		case api.FinancialCostGroupJob, api.FinancialCostGroupNone, api.FinancialCostGroupDeleted, api.FinancialCostGroupAccount:
+			name = "(" + name + ")"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", name, financialMoney(group.NetMillicents), financialShare(group.NetMillicents, response.KnownUsageMillicents))
+	}
+	_ = tw.Flush()
+	for _, meter := range response.Meters {
+		if !meter.Coverage.Complete {
+			_, _ = fmt.Fprintf(w, "%s coverage: %s\n", meter.Meter, strings.Join(meter.Coverage.Reasons, ", "))
+		}
+	}
+}
+
+// financialShare is part of total as a whole percentage, or "-" without a
+// total.
+func financialShare(part, total int64) string {
+	if total <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d%%", (part*100+total/2)/total)
 }
 
 // financialMoney prints millicents as currency: two decimals, and the
@@ -97,12 +140,25 @@ func printFinancialCosts(w io.Writer, response api.FinancialCostsResponse) {
 	_, _ = fmt.Fprintf(w, "Usage period: %s to %s (UTC)\nKnown usage: %s\nAs of: %s\n", response.PeriodStart.Format("2006-01-02"), response.PeriodEnd.Format("2006-01-02"), financialMoney(response.KnownUsageMillicents), response.AsOf.Format(time.RFC3339))
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "METER\tAPPLICATION / JOB\tQUANTITY\tNET COST")
+	caches := map[string]bool{}
+	for _, id := range response.RedisCacheAppIDs {
+		caches[id] = true
+	}
+	var cacheNet int64
 	for _, meter := range response.Meters {
 		for _, row := range financialCostRows(meter) {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d %s\t%s\n", meter.Meter, row.name, row.quantity, row.unit, financialMoney(row.net))
+			name := row.name
+			if caches[row.appID] {
+				name += " (Redis cache)"
+				cacheNet += row.net
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d %s\t%s\n", meter.Meter, name, row.quantity, row.unit, financialMoney(row.net))
 		}
 	}
 	_ = tw.Flush()
+	if len(caches) > 0 {
+		_, _ = fmt.Fprintf(w, "Redis caches: %s of the known usage (billed as their VMs' running time)\n", financialMoney(cacheNet))
+	}
 	for _, meter := range response.Meters {
 		if !meter.Coverage.Complete {
 			_, _ = fmt.Fprintf(w, "%s coverage: %s\n", meter.Meter, strings.Join(meter.Coverage.Reasons, ", "))
@@ -112,8 +168,8 @@ func printFinancialCosts(w io.Writer, response api.FinancialCostsResponse) {
 }
 
 type financialCostRow struct {
-	key, name, unit string
-	quantity, net   int64
+	key, name, unit, appID string
+	quantity, net          int64
 }
 
 // financialCostRows is one row per application or job and unit. The
@@ -148,7 +204,7 @@ func financialCostRows(meter api.FinancialMeterCosts) []financialCostRow {
 			if !ok {
 				i = len(rows)
 				index[key] = i
-				rows = append(rows, financialCostRow{key: key, name: name, unit: contract.Price.Unit})
+				rows = append(rows, financialCostRow{key: key, name: name, unit: contract.Price.Unit, appID: a.AppID})
 			}
 			rows[i].quantity += allocation.Quantity
 			rows[i].net += allocation.NetMillicents

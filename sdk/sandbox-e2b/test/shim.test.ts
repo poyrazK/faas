@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CommandExitError, NotFoundError, Sandbox, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
+import { CommandExitError, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
 
 const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
@@ -38,6 +38,9 @@ class FakeGregale {
   execs: Exec[] = [];
   files = new Map<string, Uint8Array>();
   ports: Record<string, unknown>[] = [];
+  tcpAnswer: string | undefined;
+  /** An apid of the previous release answers the address even to tcp: false. */
+  keepTcp = false;
   background = new Map<string, { out: string; polls: number; finishAfter: number; exit: number; killed?: boolean }>();
   inputs: { handle: string; data?: string; eof?: boolean; rows?: number; cols?: number }[] = [];
   sessionEnv?: Record<string, string>;
@@ -90,9 +93,17 @@ class FakeGregale {
       if (method === 'POST' && path === `${base}/ports`) {
         const req = JSON.parse(text);
         this.ports.push(req);
-        return json(201, { port: req.port, url: `https://${req.port}-${ID}.preview.test`, ...(req.visibility === 'private' ? { preview_token: 'sbxp1.tok' } : {}) });
+        const tcp = req.tcp === true || (req.tcp === false && this.keepTcp) ? (this.tcpAnswer ?? `tcp.test:${50000 + req.port}`) : '';
+        return json(201, {
+          port: req.port,
+          url: `https://${req.port}-${ID}.preview.test`,
+          ...(req.visibility === 'private' ? { preview_token: 'sbxp1.tok' } : {}),
+          ...(tcp ? { tcp_public_port: Number(tcp.slice(tcp.lastIndexOf(':') + 1)), tcp_address: tcp } : {}),
+        });
       }
-      if (method === 'GET' && path === `${base}/ports`) return json(200, { items: [{ port: 8080, url: `https://8080-${ID}.preview.test` }] });
+      if (method === 'GET' && path === `${base}/ports`) {
+        return json(200, { items: [{ port: 8080, url: `https://8080-${ID}.preview.test` }, { port: 5432, url: `https://5432-${ID}.preview.test`, tcp_public_port: 55432, tcp_address: 'tcp.test:55432' }] });
+      }
       if (method === 'POST' && path === `${base}/file-links`) {
         const req = JSON.parse(text);
         this.links.push(req);
@@ -255,6 +266,14 @@ test('Sandbox.create maps E2B options and waits for the VM', async () => {
   assert.deepEqual(fake.created, { template: 'my-template' });
 });
 
+test('Sandbox.create names an egress proxy on a web session', async () => {
+  // adr: 20261202083459 §1
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, egressProxy: 'office' });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
+  await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', egressProxy: 'office' }), (err) => err instanceof InvalidArgumentError);
+});
+
 test('foreground commands answer results, stream to callbacks and throw on failure', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create(opts);
@@ -321,6 +340,8 @@ test('connect, list, setTimeout and kill', async () => {
   const first = await Sandbox.create(opts);
   const again = await Sandbox.connect(first.sandboxId, opts);
   assert.equal(again.getHost(8080), `8080-${ID}.preview.test`);
+  // A port's public TCP address survives connect from another process.
+  assert.equal(again.getTcpAddress(5432), 'tcp.test:55432');
   const page = await Sandbox.list(opts).nextItems();
   assert.deepEqual(
     page.map((i) => [i.sandboxId, i.state, i.memoryMB, i.metadata.team]),
@@ -335,6 +356,34 @@ test('connect, list, setTimeout and kill', async () => {
   assert.equal(await again.isRunning(), false);
   await assert.rejects(Sandbox.connect('11111111-0000-0000-0000-000000000000', opts), SandboxNotFoundError);
   await assert.rejects(Sandbox.connect('../../v1/keys', opts), /not a Gregale sandbox ID/);
+});
+
+// adr: 20261027090013 item 17 — tcp on exposePort is sent only when set:
+// left out, the server keeps the port's public TCP port.
+test('public TCP ports', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create(opts);
+  assert.throws(() => sbx.getTcpAddress(5432), (err) => err instanceof SandboxError && /tcp: true/.test(err.message));
+  assert.equal(await sbx.exposePort(5432, { tcp: true }), `5432-${ID}.preview.test`);
+  assert.equal(sbx.getTcpAddress(5432), 'tcp.test:55432');
+  await sbx.exposePort(5432, { tcp: false });
+  assert.throws(() => sbx.getTcpAddress(5432), SandboxError);
+  await sbx.exposePort(3000);
+  assert.deepEqual(fake.ports, [
+    { port: 5432, visibility: 'private', tcp: true },
+    { port: 5432, visibility: 'private', tcp: false },
+    { port: 3000, visibility: 'private' },
+  ]);
+  fake.tcpAnswer = '';
+  await assert.rejects(sbx.exposePort(6379, { tcp: true }), (err) => err instanceof SandboxError && /stays exposed/.test(err.message));
+  // An apid that ignores tcp: false still answers the address.
+  fake.tcpAnswer = undefined;
+  await sbx.exposePort(5432, { tcp: true });
+  fake.keepTcp = true;
+  await assert.rejects(sbx.exposePort(5432, { tcp: false }), (err) => err instanceof SandboxError && /did not give up/.test(err.message));
+  // A killed session's addresses may go to another session.
+  await sbx.kill();
+  assert.throws(() => sbx.getTcpAddress(5432), SandboxError);
 });
 
 test('unsupported calls name the call and the alternative', async () => {

@@ -30,6 +30,12 @@ test('server keys are stored as two distinct SHA-256 slots and matched by exact 
   assert.equal(serverKeyConfig({}), null)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: 'ABC' }), /DATA_API_SERVER_KEY_A_SHA256/)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_B_SHA256: hash(keyA) }), /differ/)
+  // Slot m is the key apid holds for MCP data tools (ADR-20261129150000).
+  const keyM = 'gdsk_' + 'M'.repeat(43)
+  const withMCP = serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_M_SHA256: hash(keyM), DATA_API_SERVER_KEY_M_PERMISSIONS: '{"version":1,"access":"read"}' })
+  assert.equal(matchServerKey(withMCP, keyM), 'm')
+  assert.equal(withMCP.find(entry => entry.slot === 'm').permissions.access, 'read')
+  assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_B_SHA256: hash(keyB), DATA_API_SERVER_KEY_M_SHA256: hash(keyB) }), /differ/)
   assert.deepEqual(serverSubject(undefined), { subject: null })
   assert.deepEqual(serverSubject('user-1'), { subject: 'user-1' })
   for (const value of ['', 'a\nb', 'x'.repeat(limits.serverKeySubjectMaxBytes + 1)]) assert.equal(serverSubject(value).invalid, true)
@@ -220,7 +226,7 @@ test('anonymous budgets apply by default when the owner set no rate limit', asyn
 test('server keys sign server claims, may act for a subject and stay out of browsers', async t => {
   const { state, send } = await fixture(t)
   assert.equal((await send('/rest/v1/notes', { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
-  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_server_key', 'role'])
+  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_request_id', 'gregale_server_key', 'role'])
   assert.equal(state.calls[0].claims.gregale_access, 'server')
   assert.equal(state.calls[0].claims.gregale_server_key, 'a')
   assert.equal((await send('/rest/v1/rpc/save_note', { method: 'POST', headers: { Authorization: `Bearer ${keyB}`, 'X-Gregale-Subject': 'user-42' } })).status, 200)

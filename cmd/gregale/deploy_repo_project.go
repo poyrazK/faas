@@ -132,7 +132,7 @@ func deployConnectedRepoProject(ctx context.Context, d connectedRepoProjectDeplo
 	if d.wait && len(apply.Builds) > 0 {
 		apply, timeouts = waitForProjectApplyTimeouts(withProjectWaitProgress(ctx, osStderr, jsonOutput), client, apply, d.waitTimeout)
 	}
-	exit := renderProjectDeployReceiptAfterWait(plan, apply, session, timeouts, d.waitTimeout)
+	exit := finishProjectDeploy(ctx, client, plan, apply, session, timeouts, d.waitTimeout)
 	if !jsonOutput {
 		renderProjectEndpointsFor(ctx, osStdout, client, apply, d.scan.projectSlug, d.scan.environment)
 	}

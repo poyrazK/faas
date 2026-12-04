@@ -1055,6 +1055,9 @@ type AppEdgeRulesData struct {
 	RecipeAlerts bool
 	// Suggestions recommends recipes from the app's own traffic (ADR-20261020105000).
 	Suggestions []EdgeRuleSuggestionView
+	// WAFPromotions offers block for WAF rules whose review is clean
+	// (ADR-20261020105000 amendment 2).
+	WAFPromotions []EdgeWAFPromotionView
 	// Hosts lists the hostnames the app serves and how many enabled rules
 	// apply to each (ADR-1191), so an uncovered custom domain stands out.
 	Hosts []EdgeRuleHostCoverage
@@ -4089,13 +4092,16 @@ type StatelessData struct {
 // scope"); PR-8 ships the table so the customer can navigate to
 // an existing org first.
 type OrgListItem struct {
-	Slug      string
-	Name      string
-	Plan      string
-	Role      string
-	Personal  bool
-	SeatUsed  int
-	SeatLimit int // 0 when the org plan returns "personal org only"
+	Slug     string
+	Name     string
+	Plan     string
+	Role     string
+	Personal bool
+	// OwnsResources is set when the organization pays for its apps
+	// (ADR-202610171903); only then has it a usage report of its own.
+	OwnsResources bool
+	SeatUsed      int
+	SeatLimit     int // 0 when the org plan returns "personal org only"
 }
 
 // OrgListData is the /dashboard/orgs payload. Orgs already
@@ -4159,6 +4165,39 @@ type OrgAppItem struct {
 	CreatedAt string
 }
 
+// OrgUsageData is /dashboard/orgs/{slug}/usage: the month's attributed
+// usage cost by project, and by member for owners, admins and billing
+// members (ADR-20261203075738).
+type OrgUsageData struct {
+	OrgSlug    string
+	OrgName    string
+	Month      string
+	KnownUsage string
+	// Sections are by project, then (when ShowMembers) by creator and by
+	// deployer.
+	Sections []OrgUsageSection
+	// ShowMembers is set for roles that may see members' usage.
+	ShowMembers bool
+	// BilledToMembers is set for an organization that does not own its
+	// resources: its apps bill to the members who created them.
+	BilledToMembers bool
+	Error           string
+}
+
+// OrgUsageSection is one grouping of the usage page.
+type OrgUsageSection struct {
+	Title string
+	Rows  []OrgUsageRow
+}
+
+// OrgUsageRow is one project, member or other bucket of the usage page.
+type OrgUsageRow struct {
+	Name    string
+	Kind    string
+	NetCost string
+	Share   string
+}
+
 // OrgDetailData is the /dashboard/orgs/{slug} payload. The page
 // fetches apps, members, invitations, and activity via the store directly
 // (apid is the dashboard's data layer — no reverse-call needed because the
@@ -4189,7 +4228,13 @@ type OrgDetailData struct {
 	ActivityNextURL    string
 	ActivityError      string
 	CallersRole        string
-	Error              string
+	// MultipleOwners shows Add as owner next to members
+	// (org_multiple_owners, ADR-20261201201442).
+	MultipleOwners bool
+	// RemovableOwners shows Remove as owner next to owners; it needs
+	// MultipleOwners and a second owner, since the last owner stays.
+	RemovableOwners bool
+	Error           string
 	// GitHub is the company's own GitHub installations (ADR-20261110200000).
 	GitHub *OrgGitHubSection
 }
@@ -4233,6 +4278,17 @@ type EdgeRuleSuggestionView struct {
 	// Alternative is a softer recipe for the same observation, such as a
 	// challenge instead of a rate limit (ADR-831 amendment 7).
 	Alternative *EdgeRuleSuggestionView
+}
+
+// EdgeWAFPromotionView offers to switch one WAF rule whose review is clean
+// to block (ADR-20261020105000 amendment 2). LowersParanoia: block runs at
+// paranoia level 1.
+type EdgeWAFPromotionView struct {
+	RuleID         string
+	Name           string
+	Mode           string
+	Reason         string
+	LowersParanoia bool
 }
 
 // EdgeRuleSuggestionField is one pre-filled recipe parameter.

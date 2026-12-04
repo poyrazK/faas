@@ -291,6 +291,18 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20261129150000 Data API MCP keys; projection mirrors its migration-owned table.
+  - engine: "postgresql"
+    queries: "pkg/state/dataapimcp/queries.sql"
+    schema: "pkg/state/dataapimcp/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/dataapimcp/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
   # Disposable SQL workload acceptance through delivered app credentials.
   - engine: "postgresql"
     queries: "pkg/managedpostgres/credentialdelivery/probe_queries.sql"
@@ -405,6 +417,7 @@ sql:
       - "pkg/state/managed_postgres_cap_event_queries.sql"
       - "pkg/state/managed_postgres_egress_queries.sql"
       - "pkg/state/managed_postgres_error_history_queries.sql"
+      - "pkg/state/managed_postgres_local_login_queries.sql"
       - "pkg/state/managed_postgres_overage_queries.sql"
       - "pkg/state/managed_postgres_overage_delivery_queries.sql"
       - "pkg/state/managed_postgres_preflight_queries.sql"
@@ -437,6 +450,7 @@ sql:
       - "pkg/state/operator_restart_queries.sql"
       - "pkg/state/org_object_ownership_queries.sql"
       - "pkg/state/account_billing_queries.sql"
+      - "pkg/state/app_webhook_delivery_queries.sql"
       - "pkg/state/custom_domain_manual_check_queries.sql"
       - "pkg/state/domain_plan_queries.sql"
       - "pkg/state/org_admission_queries.sql"
@@ -459,6 +473,10 @@ sql:
       - "pkg/state/profile_capture_queries.sql"
       - "pkg/state/profile_gate_queries.sql"
       - "pkg/state/project_environment_secret_queries.sql"
+      - "pkg/state/project_environment_clone_pr_branch_queries.sql"
+      - "pkg/state/secret_group_queries.sql"
+      - "pkg/state/waf_emergency_exclusion_queries.sql"
+      - "pkg/state/edge_rule_event_queries.sql"
       - "pkg/state/profile_investigation_queries.sql"
       - "pkg/state/profile_periodic_queries.sql"
       - "pkg/state/project_binding_verification_run_queries.sql"
@@ -755,6 +773,16 @@ sql:
       go:
         package: sqlc
         out: pkg/state/supportgrants/sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/state/orgmoves/queries.sql
+    schema: pkg/state/orgmoves/schema.sql
+    gen:
+      go:
+        package: sqlc
+        out: pkg/state/orgmoves/sqlc
         sql_package: pgx/v5
         emit_methods_with_db_argument: true
         omit_unused_structs: true

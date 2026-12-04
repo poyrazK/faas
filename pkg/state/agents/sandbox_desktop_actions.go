@@ -1,0 +1,192 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// Desktop actions (ADR-20261124075005 amendment 4): gregale_desktop drives
+// a desktop session with the browser's action rows, one desktop_ kind per
+// gregale-desktop command.
+
+var (
+	// desktopKeyChord is a key or chord gregale-desktop key takes: names of
+	// letters, digits and underscores joined by +.
+	desktopKeyChord = regexp.MustCompile(`^[A-Za-z0-9_]{1,32}(\+[A-Za-z0-9_]{1,32}){0,4}$`)
+	// desktopApp is a program name gregale-desktop launch takes.
+	desktopApp = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+)
+
+// IsDesktopAction reports whether kind is a desktop session's action.
+func IsDesktopAction(kind string) bool { return slices.Contains(api.SandboxDesktopActionKinds, kind) }
+
+// ValidateDesktopAction checks a desktop action's fields for kind with the
+// rules vmmd applies, and returns why it is refused, or "". Points must be
+// on the largest screen; gregale-desktop checks the session's own.
+func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
+	point := func(x, y *int, what string) string {
+		if x == nil || y == nil {
+			return kind + " needs " + what
+		}
+		if *x < 0 || *y < 0 || *x >= api.SandboxDesktopWidthMax || *y >= api.SandboxDesktopHeightMax {
+			return what + " must be a pixel on the screen, from 0,0 at its top left"
+		}
+		return ""
+	}
+	text := func(v string, max int) bool {
+		return v != "" && len(v) <= max && utf8.ValidString(v) && !strings.ContainsRune(v, 0)
+	}
+	if a.SettleMS != nil && (*a.SettleMS < 0 || *a.SettleMS > api.SandboxDesktopSettleMaxMS) {
+		return fmt.Sprintf("settle_ms must be 0-%d", api.SandboxDesktopSettleMaxMS)
+	}
+	if a.Button != "" && !slices.Contains(api.SandboxDesktopButtons, a.Button) {
+		return "button must be left, middle or right"
+	}
+	switch kind {
+	case "desktop_screenshot", "desktop_windows":
+	case "desktop_click", "desktop_move":
+		return point(a.X, a.Y, "x and y")
+	case "desktop_drag":
+		if p := point(a.X, a.Y, "x and y"); p != "" {
+			return p
+		}
+		return point(a.ToX, a.ToY, "to_x and to_y")
+	case "desktop_mouse_down", "desktop_mouse_up":
+	case "desktop_scroll":
+		if !slices.Contains([]string{"up", "down", "left", "right"}, a.Direction) {
+			return "scroll needs direction up, down, left or right"
+		}
+		if a.Amount < 0 || a.Amount > api.SandboxDesktopScrollMax {
+			return fmt.Sprintf("amount must be from 1 to %d, or omitted for 3", api.SandboxDesktopScrollMax)
+		}
+		if a.X != nil || a.Y != nil {
+			return point(a.X, a.Y, "both x and y, or neither")
+		}
+	case "desktop_type":
+		if a.Text == "" || !utf8.ValidString(a.Text) || strings.ContainsRune(a.Text, 0) ||
+			utf8.RuneCountInString(a.Text) > api.SandboxDesktopActionTypeMaxChars {
+			return fmt.Sprintf("type needs text of 1-%d characters", api.SandboxDesktopActionTypeMaxChars)
+		}
+	case "desktop_key":
+		if len(a.Keys) == 0 || len(a.Keys) > api.SandboxDesktopActionKeysMax {
+			return fmt.Sprintf("key needs 1-%d keys or chords", api.SandboxDesktopActionKeysMax)
+		}
+		for _, k := range a.Keys {
+			if !desktopKeyChord.MatchString(k) {
+				return "each key must be a key name or a chord like ctrl+shift+t; got " + fmt.Sprintf("%q", k)
+			}
+		}
+	case "desktop_launch":
+		if !desktopApp.MatchString(a.App) {
+			return "launch needs app, a program name like firefox"
+		}
+		if len(a.AppArgs) > api.SandboxDesktopAppArgsMax {
+			return fmt.Sprintf("launch takes at most %d app_args", api.SandboxDesktopAppArgsMax)
+		}
+		for _, arg := range a.AppArgs {
+			if len(arg) > api.SandboxDesktopArgMaxBytes || !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+				return fmt.Sprintf("each app_arg must be at most %d bytes of text", api.SandboxDesktopArgMaxBytes)
+			}
+		}
+	case "desktop_open":
+		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.HasPrefix(a.Target, "-") {
+			return "open needs target, a file path or URL that does not start with -"
+		}
+	case "desktop_tree":
+		if a.Scope != "" && !slices.Contains(api.SandboxDesktopTreeScopes, a.Scope) {
+			return "scope must be window (the focused window, the default) or all"
+		}
+		if a.App != "" && !desktopApp.MatchString(a.App) {
+			return "app must be a program name like chromium"
+		}
+	case "desktop_element":
+		return validateDesktopElement(a)
+	default:
+		return "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
+	}
+	return ""
+}
+
+// validateDesktopElement checks an element action (ADR-20261124075005
+// amendment 9): a ref from the last tree, an action name, and text only for
+// set_text.
+func validateDesktopElement(a SandboxActionArgs) string {
+	switch {
+	case a.Ref < 1 || a.Ref > api.SandboxDesktopTreeMaxElements:
+		return fmt.Sprintf("element needs ref, a number from 1 to %d from the last tree", api.SandboxDesktopTreeMaxElements)
+	case !api.ValidSandboxDesktopElementAction(a.ElementAction):
+		return "element needs element_action: click, mouse_click, focus, set_text or one of the element's actions from the tree"
+	case a.ElementAction != "set_text" && a.Text != "":
+		return "only set_text takes text"
+	case !utf8.ValidString(a.Text) || strings.ContainsRune(a.Text, 0) ||
+		utf8.RuneCountInString(a.Text) > api.SandboxDesktopActionTypeMaxChars:
+		return fmt.Sprintf("set_text takes text of at most %d characters", api.SandboxDesktopActionTypeMaxChars)
+	}
+	return ""
+}
+
+// CreateDesktopSession admits a gregale_desktop session for a tool call
+// with its first action, a screenshot of the desktop once it is ready. A
+// retried call finds the session its first try created.
+func (s *Store) CreateDesktopSession(ctx context.Context, a SandboxAdmission, args SandboxActionArgs, call SandboxTaskCall) (sb Sandbox,
+	existing bool, err error) {
+	if a.DesktopResolution == "" || a.Browser || a.Task != nil {
+		return Sandbox{}, false, errors.New("create desktop session: not a desktop")
+	}
+	return s.createActionSession(ctx, a, "desktop_screenshot", args, call)
+}
+
+// createActionSession inserts a session and its first action, kind, in one
+// transaction, unless the call already did.
+func (s *Store) createActionSession(ctx context.Context, a SandboxAdmission, kind string, args SandboxActionArgs, call SandboxTaskCall) (sb Sandbox,
+	existing bool, err error) {
+	if !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" {
+		return Sandbox{}, false, errors.New("create action session: incomplete call")
+	}
+	labels, err := json.Marshal(nonNilLabels(a.Labels))
+	if err != nil {
+		return Sandbox{}, false, fmt.Errorf("encode labels: %w", err)
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return Sandbox{}, false, fmt.Errorf("encode sandbox action: %w", err)
+	}
+	var id string
+	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		found, err := s.q.SandboxActionByCall(ctx, tx, sqlc.SandboxActionByCallParams{EndpointID: call.EndpointID,
+			ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
+		if err == nil {
+			id, existing = found.SessionID, true
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read sandbox action: %w", err)
+		}
+		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
+			return err
+		}
+		if _, err := s.q.InsertSandboxAction(ctx, tx, sqlc.InsertSandboxActionParams{SessionID: id, AccountID: a.AccountID,
+			Kind: kind, Args: raw, EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
+			IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}}); err != nil {
+			return fmt.Errorf("insert sandbox action: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Sandbox{}, false, err
+	}
+	sb, err = s.Sandbox(ctx, a.AccountID, id)
+	return sb, existing, err
+}

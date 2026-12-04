@@ -2137,6 +2137,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2278,6 +2281,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectTenantPolicy(w, platformTenantRequired); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build tenant policy field: %w", err)
+	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
@@ -2473,6 +2479,13 @@ func (c *Client) DeleteProjectEnvironment(ctx context.Context, projectSlug, envi
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
+// DeleteProjectEnvironmentRetiringDeployments deletes the environment and
+// stops and removes its deployments in the same transaction (prod hunt r89).
+func (c *Client) DeleteProjectEnvironmentRetiringDeployments(ctx context.Context, projectSlug, environmentSlug string) error {
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?retire_deployments=true"
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
 // DeleteProjectsSlugEnvironmentsEnvironment is the route-shaped alias used by
 // the SDK coverage contract. Prefer DeleteProjectEnvironment for new callers.
 func (c *Client) DeleteProjectsSlugEnvironmentsEnvironment(ctx context.Context, projectSlug, environmentSlug string) error {
@@ -2529,6 +2542,14 @@ func (c *Client) PutProjectsSlugEnvironmentsEnvironmentWorkloadsWorkloadPolicies
 func (c *Client) GetProjectEnvironmentConfigDiff(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string) (ProjectEnvironmentConfigDiffResponse, error) {
 	var out ProjectEnvironmentConfigDiffResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/config/diff?from=" + url.QueryEscape(sourceEnvironment)
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// ListProjectEnvironmentConfigVersions lists an environment's configuration
+// versions, newest first, with the keys each changed (at most limit).
+func (c *Client) ListProjectEnvironmentConfigVersions(ctx context.Context, projectSlug, environmentSlug string, limit int) (ProjectEnvironmentConfigVersionsResponse, error) {
+	var out ProjectEnvironmentConfigVersionsResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "/config/versions?limit=" + strconv.Itoa(limit)
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
@@ -6971,6 +6992,22 @@ func (c *Client) TransferOrgOwnership(ctx context.Context, slug string, req Tran
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/transfer_ownership", req, &out)
 }
 
+// MoveIntoOrg moves a project with its apps, or a standalone app, from
+// req.FromOrg into the organization slug. It needs a browser session, so an
+// API key is refused; moving back is the undo.
+func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveRequest) (OrgMoveResponse, error) {
+	var out OrgMoveResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
+}
+
+// AddOrgOwner makes an active member another owner (ADR-20261201201442).
+// The API takes it only from a signed-in browser session, so an API-key
+// client gets browser_session_required.
+func (c *Client) AddOrgOwner(ctx context.Context, slug string, req AddOrgOwnerRequest) (OrgMemberResponse, error) {
+	var out OrgMemberResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/owners", req, &out)
+}
+
 // GetOrgSecurityPolicy returns the organization's security policy, such
 // as whether members must use two-factor authentication.
 func (c *Client) GetOrgSecurityPolicy(ctx context.Context, slug string) (OrgSecurityPolicy, error) {
@@ -7102,6 +7139,13 @@ func (c *Client) CreateAppWebhook(ctx context.Context, slug string, req CreateAp
 func (c *Client) DeliverAppEvent(ctx context.Context, sourceApp string, req DeliverAppEventRequest) (DeliverAppEventResponse, error) {
 	var out DeliverAppEventResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+sourceApp+"/outbox", req, &out)
+}
+
+// TestAppWebhookDataChange queues a sample data_api.change delivery to a
+// webhook with data change rules (ADR-20261130140000).
+func (c *Client) TestAppWebhookDataChange(ctx context.Context, slug, id string, req DataAPIChangeWebhookTestRequest) (DeliverAppEventResponse, error) {
+	var out DeliverAppEventResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/webhooks/"+id+"/data-change-test", req, &out)
 }
 
 // GetAppWebhook returns a single subscription by id.

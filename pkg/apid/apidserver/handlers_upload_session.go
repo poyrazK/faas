@@ -224,6 +224,15 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 			return
 		}
 	}
+	s.openUploadSession(w, r, acct, actor, req.AppSlug, req.TotalSize, req.Sha256Hex, req.DeployOptions, limits, maxBytes)
+}
+
+// openUploadSession applies the open-session cap and spool budget, reserves
+// the spool file and records the session. sessionKey is the app slug, or
+// <project>/<workload> for a session staged for a project apply
+// (ADR-20261130140000).
+func (s *server) openUploadSession(w http.ResponseWriter, r *http.Request, acct, actor state.Account,
+	sessionKey string, totalSize int64, sha256Hex string, opts *api.UploadDeployOptions, limits api.Limits, maxBytes int64) {
 	acctUUID := pgtypeFromUUIDString(acct.ID)
 	// Keep the cap and budget checks together with the INSERT. The
 	// checks are intentionally handler-side because plan limits are
@@ -235,7 +244,7 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 
 	openCount, err := s.store.CountOpenUploadSessionsByAccountApp(r.Context(), sqlc.CountOpenUploadSessionsByAccountAppParams{
 		Column1: acctUUID,
-		AppSlug: req.AppSlug,
+		AppSlug: sessionKey,
 	})
 	if err != nil {
 		writeCustomerInternalProblem(w, r, s.log, "check open upload sessions",
@@ -245,8 +254,8 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	}
 	if openCount >= uploadSessionOpenCap {
 		api.WriteProblem(w, api.ErrUploadSessionTooMany(
-			fmt.Sprintf("Account has %d open upload sessions on app %q (cap %d). Cancel one before opening another.", openCount, req.AppSlug, uploadSessionOpenCap),
-			uploadSpoolBudgetBytes(limits, req.DeployOptions != nil && req.DeployOptions.IsImageArchive()), int64(openCount)*maxBytes))
+			fmt.Sprintf("Account has %d open upload sessions on %s (cap %d). Cancel one before opening another.", openCount, uploadSessionKeyLabel(sessionKey), uploadSessionOpenCap),
+			uploadSpoolBudgetBytes(limits, opts != nil && opts.IsImageArchive()), int64(openCount)*maxBytes))
 		return
 	}
 
@@ -257,11 +266,11 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 			"Retry in a moment; if it continues, contact support.", err)
 		return
 	}
-	budgetBytes := uploadSpoolBudgetBytes(limits, req.DeployOptions != nil && req.DeployOptions.IsImageArchive())
-	if openBytes+req.TotalSize > budgetBytes {
+	budgetBytes := uploadSpoolBudgetBytes(limits, opts != nil && opts.IsImageArchive())
+	if openBytes+totalSize > budgetBytes {
 		api.WriteProblem(w, api.ErrUploadSessionTooMany(
 			fmt.Sprintf("Account has %d bytes in open upload sessions (budget %d). Commit or cancel one before opening another.", openBytes, budgetBytes),
-			budgetBytes, openBytes+req.TotalSize))
+			budgetBytes, openBytes+totalSize))
 		return
 	}
 
@@ -274,8 +283,8 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	// JSON escaping can expand a request that passed the wire-size cap;
 	// without a session row, the reaper cannot reclaim a rejected upload.
 	deployOptions := []byte("{}")
-	if req.DeployOptions != nil {
-		deployOptions, err = json.Marshal(req.DeployOptions)
+	if opts != nil {
+		deployOptions, err = json.Marshal(opts)
 		if err != nil || len(deployOptions) > 1<<20 {
 			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 				"Invalid deploy_options", "deploy_options must be valid JSON smaller than 1 MiB"))
@@ -298,7 +307,7 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 			"Retry in a moment; if it continues, contact support.", err)
 		return
 	}
-	if err := f.Truncate(req.TotalSize); err != nil {
+	if err := f.Truncate(totalSize); err != nil {
 		_ = f.Close()
 		_ = os.Remove(partPath)
 		writeCustomerInternalProblem(w, r, s.log, "reserve upload storage",
@@ -317,10 +326,10 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	row, err := s.store.CreateUploadSession(r.Context(), sqlc.CreateUploadSessionParams{
 		ID:            uploadID,
 		AccountID:     acctUUID,
-		AppSlug:       req.AppSlug,
-		TotalSize:     req.TotalSize,
+		AppSlug:       sessionKey,
+		TotalSize:     totalSize,
 		ChunkSize:     chunkSize,
-		Sha256Hex:     pgtype.Text{String: req.Sha256Hex, Valid: req.Sha256Hex != ""},
+		Sha256Hex:     pgtype.Text{String: sha256Hex, Valid: sha256Hex != ""},
 		PartPath:      partPath,
 		DeployOptions: deployOptions,
 	})
@@ -335,8 +344,8 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	uploadSessionCreatedTotal().WithLabelValues(string(acct.Plan)).Inc()
 
 	s.log.Info("upload session opened",
-		"upload_id", uploadID, "app_slug", logsanitize.Field(req.AppSlug),
-		slog.Int64("total_size", req.TotalSize), "chunk_size", chunkSize,
+		"upload_id", uploadID, "app_slug", logsanitize.Field(sessionKey),
+		slog.Int64("total_size", totalSize), "chunk_size", chunkSize,
 		"plan", acct.Plan, "account", acct.ID, "actor", actor.ID)
 
 	writeJSON(w, http.StatusCreated, startUploadResponse{
@@ -351,7 +360,7 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 // resumable protocol state, never the spool path or persisted deployment
 // metadata. This is the discovery seam for clients resuming after restart.
 func (s *server) handleGetUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	uploadID := r.PathValue("id")
+	uploadID := uploadRequestID(r)
 	row, err := s.store.GetUploadSession(r.Context(), uploadID)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -384,7 +393,7 @@ func (s *server) handleGetUpload(w http.ResponseWriter, r *http.Request, acct st
 // + body bytes, persists the chunk, then acknowledges it with the
 // atomic CAS in AppendUploadBytes.
 func (s *server) handleAppendUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	uploadID := r.PathValue("id")
+	uploadID := uploadRequestID(r)
 	offsetHeader := r.Header.Get("Upload-Offset")
 	if offsetHeader == "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
@@ -851,6 +860,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rolloutReq.Scope, sourceOperationSpecs(manifest)),
 		Activity:                  s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "upload_session", "scope": rolloutReq.Scope}),
@@ -982,7 +992,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 // handleCancelUpload is DELETE /v1/uploads/{id}. Transitions open
 // → cancelled and removes the .part file.
 func (s *server) handleCancelUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	uploadID := r.PathValue("id")
+	uploadID := uploadRequestID(r)
 	unlock := lockUploadSession(uploadID)
 	defer unlock()
 	row, err := s.store.GetUploadSession(r.Context(), uploadID)
@@ -1053,6 +1063,17 @@ func (s *server) authorizeUploadApp(r *http.Request, acct state.Account, app sta
 // that app's resource account. Anything the caller may not see answers the
 // same session-not-found problem as an unknown ID.
 func (s *server) uploadSessionOwner(r *http.Request, acct state.Account, row sqlc.UploadSession) (state.App, state.Account, *api.Problem) {
+	// A session staged for a project apply is reachable only on the project
+	// image upload routes, and an app's session only on the app routes, so
+	// /v1/uploads/{id}/commit can never deploy a staged image on its own
+	// (ADR-20261130140000).
+	if projectImageUploadRoute(r) {
+		owner, prob := stagedUploadOwner(acct, row)
+		return state.App{}, owner, prob
+	}
+	if stagedUploadSession(row) {
+		return state.App{}, state.Account{}, api.ErrUploadSessionNotFound(row.ID)
+	}
 	app, err := s.store.AppBySlug(r.Context(), row.AppSlug)
 	if errors.Is(err, state.ErrNotFound) {
 		return state.App{}, state.Account{}, api.ErrUploadSessionNotFound(row.ID)
