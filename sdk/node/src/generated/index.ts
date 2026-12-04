@@ -956,6 +956,8 @@ export type { DevBucketRequest } from './models/DevBucketRequest.js';
 export type { DevBucketResponse } from './models/DevBucketResponse.js';
 export type { DevPatchPreview } from './models/DevPatchPreview.js';
 export type { DevPatchStatusResponse } from './models/DevPatchStatusResponse.js';
+export type { DevPostgresLocalLoginRequest } from './models/DevPostgresLocalLoginRequest.js';
+export type { DevPostgresLocalLoginResponse } from './models/DevPostgresLocalLoginResponse.js';
 export type { DevPostgresRequest } from './models/DevPostgresRequest.js';
 export type { DevPostgresResponse } from './models/DevPostgresResponse.js';
 export type { DevSessionListResponse } from './models/DevSessionListResponse.js';
@@ -1046,6 +1048,8 @@ export type { EdgeRuleThrottleAction } from './models/EdgeRuleThrottleAction.js'
 export type { EdgeRuleValidateAction } from './models/EdgeRuleValidateAction.js';
 export type { EdgeRuleValidateParameters } from './models/EdgeRuleValidateParameters.js';
 export type { EdgeRuleWAFAction } from './models/EdgeRuleWAFAction.js';
+export type { EdgeWAFEmergencyAppResponse } from './models/EdgeWAFEmergencyAppResponse.js';
+export type { EdgeWAFEmergencyAppRule } from './models/EdgeWAFEmergencyAppRule.js';
 export type { EdgeWAFExclusionsRequest } from './models/EdgeWAFExclusionsRequest.js';
 export type { EdgeWAFPromotion } from './models/EdgeWAFPromotion.js';
 export type { EdgeWAFReviewGroup } from './models/EdgeWAFReviewGroup.js';

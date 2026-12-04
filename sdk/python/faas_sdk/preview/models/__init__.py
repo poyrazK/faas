@@ -1740,6 +1740,8 @@ from .dev_patch_preview import DevPatchPreview
 from .dev_patch_preview_reason import DevPatchPreviewReason
 from .dev_patch_status_response import DevPatchStatusResponse
 from .dev_patch_status_response_state import DevPatchStatusResponseState
+from .dev_postgres_local_login_request import DevPostgresLocalLoginRequest
+from .dev_postgres_local_login_response import DevPostgresLocalLoginResponse
 from .dev_postgres_request import DevPostgresRequest
 from .dev_postgres_response import DevPostgresResponse
 from .dev_postgres_response_binding_state import DevPostgresResponseBindingState
@@ -1922,6 +1924,9 @@ from .edge_rule_validate_parameters_path import EdgeRuleValidateParametersPath
 from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
+from .edge_waf_emergency_app_response import EdgeWAFEmergencyAppResponse
+from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
+from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
 from .edge_waf_promotion import EdgeWAFPromotion
 from .edge_waf_promotion_mode import EdgeWAFPromotionMode
@@ -9604,6 +9609,8 @@ __all__ = (
     "DevPatchPreviewReason",
     "DevPatchStatusResponse",
     "DevPatchStatusResponseState",
+    "DevPostgresLocalLoginRequest",
+    "DevPostgresLocalLoginResponse",
     "DevPostgresRequest",
     "DevPostgresResponse",
     "DevPostgresResponseBindingState",
@@ -9784,6 +9791,9 @@ __all__ = (
     "EdgeRuleValidateParametersQuery",
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
+    "EdgeWAFEmergencyAppResponse",
+    "EdgeWAFEmergencyAppRule",
+    "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
     "EdgeWAFPromotion",
     "EdgeWAFPromotionMode",

@@ -122,3 +122,27 @@ func TestProjectImageSourceOperationsRejectBeforeCreation(t *testing.T) {
 		t.Fatalf("rejected image left claimable work: %v, notifications=%d", err, notifier.callCount())
 	}
 }
+
+func TestProjectImageEnqueuePreservesDarkTrafficAndSubmission(t *testing.T) {
+	store := state.NewMemStore()
+	app := mustSeedApp(t, store)
+	attempt := strings.Repeat("f", 32)
+	ctx := state.ContextWithDeploymentSubmission(t.Context(), attempt)
+	ref := "ghcr.io/example/app@sha256:" + strings.Repeat("c", 64)
+	res, err := Enqueue(ctx, store, &recordingNotifier{}, EnqueueParams{
+		AppID: app.ID, Kind: state.DeploymentKindTarball, ImageRef: ref,
+		Scope: "production", SourcePath: "compose.tar.gz", TrafficPercentExplicit: true,
+		LogSpool: t.TempDir(), Log: quietLogger(),
+	})
+	if err != nil || res.BuildID != "" {
+		t.Fatalf("candidate = %+v %v", res, err)
+	}
+	dep, err := store.DeploymentByID(ctx, res.DeploymentID)
+	if err != nil || dep.ImageDigest != ref || !dep.TrafficPercentExplicit || dep.TrafficPercent != 0 {
+		t.Fatalf("candidate is not pinned and dark: %+v %v", dep, err)
+	}
+	receipt, err := store.DeploymentSubmission(ctx, app.ID, attempt)
+	if err != nil || receipt.DeploymentID != dep.ID {
+		t.Fatalf("candidate was not bound to the release member receipt: %+v %v", receipt, err)
+	}
+}

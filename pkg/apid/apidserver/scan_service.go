@@ -60,6 +60,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/featurehints"
 	"github.com/onebox-faas/faas/pkg/githubd"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -1135,6 +1136,28 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		workload := workloadByName[strings.ToLower(app.WorkloadName)]
+		safeImage := safe && workload.Image != ""
+		if safeImage {
+			image, err := reconcile.PinnedProjectReleaseImage(app, workload, workloads)
+			if err != nil {
+				res.Error = err.Error()
+				out = append(out, res)
+				continue
+			}
+			// Keep the reviewed digest on this candidate copy only. The
+			// organization admission path may have reloaded app settings.
+			app.Manifest.ProjectImage = image
+			if prob := enforceSignatureGate(ctx, s, acct, app, &api.CreateDeploymentRequest{Image: app.Manifest.ProjectImage}); prob != nil {
+				res.Error = prob.Detail
+				out = append(out, res)
+				continue
+			}
+			if prob := s.enforceSecurityPostureGate(ctx, app); prob != nil {
+				res.Error = prob.Detail
+				out = append(out, res)
+				continue
+			}
+		}
 		kind := state.DeploymentKindTarball
 		if app.Manifest.BuildDockerfile != "" {
 			kind = state.DeploymentKindDockerfile
@@ -1217,6 +1240,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			_ = os.Remove(staged)
 			res.Error = "operation or release declaration invalid"
 			s.log.Warn("apid: apply manifest invalid", "app_id", app.ID, "project_id", project.ID, "detail", logsanitize.Field(manifestProblem.Detail))
+			out = append(out, res)
+			continue
+		}
+		if safeImage && manifest != nil {
+			_ = os.Remove(staged)
+			res.Error = api.AtomicImageSourceManifestMessage
 			out = append(out, res)
 			continue
 		}
@@ -2505,6 +2534,18 @@ func (s *server) scanService(
 	}
 
 	if req.SafeRelease != nil {
+		for _, workload := range filteredW {
+			if workload.Image == "" {
+				continue
+			}
+			present, err := gregalemanifest.HasSourceManifest(os.DirFS(req.ScanDir), workload.RootDir)
+			if err != nil {
+				return nil, state.Project{}, nil, nil, nil, nil, api.ErrSourceInvalid("the workload source could not be checked for a Gregale manifest")
+			}
+			if present {
+				return nil, state.Project{}, nil, nil, nil, nil, api.ErrValidation(fmt.Sprintf("workload %q: %s", workload.Name, api.AtomicImageSourceManifestMessage))
+			}
+		}
 		if _, _, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}
@@ -2620,7 +2661,9 @@ func (s *server) scanService(
 		if prob != nil {
 			return resp, state.Project{}, nil, nil, nil, nil, prob
 		}
-		builds := s.applyBuildsForAddedChangedOrdered(r.Context(), r, acct, project, req.ScanDir, filteredW, filteredMc, nil, apps, req.Environment, req.OverrideFreeze, noTriggers, nil)
+		// Local images join the atomic release like built services
+		// (ADR-20261130140000 amendment 1): staged dark, cut over together.
+		builds := s.applyBuildsForAddedChangedOrdered(withProjectLocalImages(r.Context(), req.LocalImages), r, acct, project, req.ScanDir, filteredW, filteredMc, nil, apps, req.Environment, req.OverrideFreeze, noTriggers, nil)
 		added, serving := serviceadditions.Partition(apps, req.SafeRelease)
 		return resp, project, added, serving, nil, builds, nil
 	}

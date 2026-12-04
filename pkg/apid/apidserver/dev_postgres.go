@@ -263,6 +263,10 @@ func (s *server) cleanupDevPostgres(ctx context.Context, app state.App) error {
 	if app.PreviewOfSlug == "" || app.PreviewPrNumber != 0 || s.managedPostgres == nil || s.managedPostgresBindings == nil {
 		return nil
 	}
+	// Local logins (ADR-20261203140817) go before their database.
+	if err := s.revokeDevPostgresLocalLogins(ctx, app); err != nil {
+		return fmt.Errorf("revoke dev postgres local logins: %w", err)
+	}
 	databases, err := s.managedPostgres.List(ctx, app.AccountID)
 	if err != nil {
 		return err
