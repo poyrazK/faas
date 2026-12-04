@@ -19363,6 +19363,7 @@
       "lease_expires_at",
       "lease_owner",
       "lease_token",
+      "max_actions",
       "network_mode",
       "node_id",
       "outcome_code",

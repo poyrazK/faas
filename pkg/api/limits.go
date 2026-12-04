@@ -22051,3 +22051,18 @@ const (
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
 )
+
+// SandboxSessionActionsMax is the actions a session may run: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when lower
+// (ADR-20261203195815 §4). sessionMax 0 is the plan's.
+func SandboxSessionActionsMax(plan Plan, sessionMax int) int {
+	return SessionActionsCap(SandboxBrowserActionsMax[plan.PlanIndex()], sessionMax)
+}
+
+// SessionActionsCap is limit, or sessionMax when it is set and lower.
+func SessionActionsCap(limit, sessionMax int) int {
+	if sessionMax > 0 && sessionMax < limit {
+		return sessionMax
+	}
+	return limit
+}

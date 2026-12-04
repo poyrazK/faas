@@ -18,7 +18,7 @@ func (f *fakeStore) BrowserProfiles(_ context.Context, accountID string, limit i
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if accountID != account {
-		return nil, nil
+		return f.orgProfiles[accountID], nil
 	}
 	return f.profiles[:min(limit, len(f.profiles))], nil
 }
@@ -26,6 +26,12 @@ func (f *fakeStore) BrowserProfiles(_ context.Context, accountID string, limit i
 func (f *fakeStore) DeleteBrowserProfile(_ context.Context, accountID, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for i, p := range f.orgProfiles[accountID] {
+		if p.Name == name {
+			f.orgProfiles[accountID] = append(f.orgProfiles[accountID][:i:i], f.orgProfiles[accountID][i+1:]...)
+			return nil
+		}
+	}
 	for i, p := range f.profiles {
 		if accountID == account && p.Name == name {
 			if p.InUseBy != "" {

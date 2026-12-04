@@ -171,6 +171,23 @@ func TestCreateActionBoundsActionsPerSession(t *testing.T) {
 	}
 }
 
+// A session refused at its own max_actions gets a problem naming that cap,
+// not the plan's (ADR-20261203195815 §4).
+func TestCreateActionPastSessionCapNamesIt(t *testing.T) {
+	f := actionsFixture(t)
+	f.store.actionErr = &agentstore.SandboxActionsFullError{Limit: 20}
+	w, _ := f.act(t, "sbx-web", `{"kind":"snapshot"}`, "")
+	var p struct {
+		Code     string `json:"code"`
+		Limit    int    `json:"limit"`
+		Observed int    `json:"observed"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || w.Code != http.StatusForbidden || p.Code != api.CodeAgentLimit ||
+		p.Limit != 20 || p.Observed != 21 || !strings.Contains(w.Body.String(), "max_actions") {
+		t.Fatalf("an action past the session's cap = %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestCreateActionKeyReusedWithOtherArgs(t *testing.T) {
 	f := actionsFixture(t)
 	f.act(t, "sbx-web", `{"kind":"navigate","url":"https://example.com/a"}`, "k-1")
