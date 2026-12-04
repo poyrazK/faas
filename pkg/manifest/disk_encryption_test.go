@@ -25,6 +25,7 @@ func TestDiskEncryptionValidation(t *testing.T) {
 		{name: "low port", hosts: two, d: &DiskEncryption{TangPort: 80, RecoveryRecipients: []string{testAgeRecipient}}, want: "disk_encryption.tang_port"},
 		{name: "no recipients", hosts: two, d: &DiskEncryption{}, want: "at least one operator age recipient"},
 		{name: "identity not recipient", hosts: two, d: &DiskEncryption{RecoveryRecipients: []string{"AGE-SECRET-KEY-1QQQ"}}, want: "recovery_recipients[0]"},
+		{name: "post-quantum recipient", hosts: two, d: &DiskEncryption{RecoveryRecipients: []string{testAgeRecipient, "age1pq1" + strings.Repeat("q", 1952)}}, want: "recovery_recipients[1]: must be a classic age public key"},
 		{name: "single host", hosts: two[:1], d: &DiskEncryption{RecoveryRecipients: []string{testAgeRecipient}}, want: "at least two control-plane or compute hosts"},
 		{name: "database hosts serve no Tang", hosts: oneAndDB, d: &DiskEncryption{RecoveryRecipients: []string{testAgeRecipient}}, want: "at least two control-plane or compute hosts"},
 		{name: "wireguard overlay", hosts: two, provider: "wireguard", d: &DiskEncryption{RecoveryRecipients: []string{testAgeRecipient}}, want: "needs overlay.provider static"},

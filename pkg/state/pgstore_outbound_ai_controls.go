@@ -81,7 +81,7 @@ func (s *PgStore) ListOutboundCredentialKeys(ctx context.Context, accountID, int
 // CreateOutboundCredentialKey adds a sealed key to a customer-sealed managed
 // integration, serialized on the integration row so the pool ceiling holds.
 func (s *PgStore) CreateOutboundCredentialKey(ctx context.Context, key OutboundCredentialKey) (OutboundCredentialKey, error) {
-	if !api.ValidOutboundCredentialKeyLabel(key.Label) || len(key.AuthorizationSealed) == 0 || len(key.AuthorizationSealed) > 65536+api.SealedHybridOverheadBytes {
+	if !api.ValidOutboundCredentialKeyLabel(key.Label) || len(key.AuthorizationSealed) == 0 || len(key.AuthorizationSealed) > api.OutboundCredentialKeySealedMaxBytes {
 		return OutboundCredentialKey{}, ErrInvalidArgument
 	}
 	tx, err := s.pool.Begin(ctx)

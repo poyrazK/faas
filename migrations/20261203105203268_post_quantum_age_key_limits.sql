@@ -11,7 +11,7 @@
 -- name still find it; re-runnable. The rename makes this a contract
 -- migration: between the drop and the rename the old name is missing, so only
 -- a full release applies it. Plaintext limits do not change.
--- 55 constraints; the two on platform_mail_producer_outbox are in
+-- 56 constraints; the two on platform_mail_producer_outbox are in
 -- 20261203105203269_post_quantum_mail_outbox_limits.sql.
 -- +goose NO TRANSACTION
 
@@ -567,6 +567,16 @@ BEGIN
 END
 $pq55$;
 -- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq56$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_egress_proxies'::regclass AND conname = 'sandbox_egress_proxies_sealed_url_check_pq') THEN
+    ALTER TABLE sandbox_egress_proxies ADD CONSTRAINT sandbox_egress_proxies_sealed_url_check_pq
+      CHECK (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 11264))) NOT VALID;
+  END IF;
+END
+$pq56$;
+-- +goose StatementEnd
 ALTER TABLE agent_execution_workflows VALIDATE CONSTRAINT agent_execution_workflows_payload_kid_check_pq;
 ALTER TABLE application_standard_log_destinations VALIDATE CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq;
 ALTER TABLE crash_captures VALIDATE CONSTRAINT crash_captures_encryption_chk_pq;
@@ -622,6 +632,7 @@ ALTER TABLE sandbox_browser_profiles VALIDATE CONSTRAINT sandbox_browser_profile
 ALTER TABLE secret_group_values VALIDATE CONSTRAINT secret_group_values_kid_shape_pq;
 ALTER TABLE snapshots VALIDATE CONSTRAINT snapshots_sealed_key_check_pq;
 ALTER TABLE tool_oauth_authorizations VALIDATE CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_pq;
+ALTER TABLE sandbox_egress_proxies VALIDATE CONSTRAINT sandbox_egress_proxies_sealed_url_check_pq;
 ALTER TABLE agent_execution_workflows DROP CONSTRAINT IF EXISTS agent_execution_workflows_payload_kid_check;
 ALTER TABLE application_standard_log_destinations DROP CONSTRAINT IF EXISTS application_standard_log_destinations_auth_header_sealed_check;
 ALTER TABLE crash_captures DROP CONSTRAINT IF EXISTS crash_captures_encryption_chk;
@@ -677,6 +688,7 @@ ALTER TABLE sandbox_browser_profiles DROP CONSTRAINT IF EXISTS sandbox_browser_p
 ALTER TABLE secret_group_values DROP CONSTRAINT IF EXISTS secret_group_values_kid_shape;
 ALTER TABLE snapshots DROP CONSTRAINT IF EXISTS snapshots_sealed_key_check;
 ALTER TABLE tool_oauth_authorizations DROP CONSTRAINT IF EXISTS tool_oauth_authorizations_flow_ciphertext_check;
+ALTER TABLE sandbox_egress_proxies DROP CONSTRAINT IF EXISTS sandbox_egress_proxies_sealed_url_check;
 ALTER TABLE agent_execution_workflows RENAME CONSTRAINT agent_execution_workflows_payload_kid_check_pq TO agent_execution_workflows_payload_kid_check;
 ALTER TABLE application_standard_log_destinations RENAME CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq TO application_standard_log_destinations_auth_header_sealed_check;
 ALTER TABLE crash_captures RENAME CONSTRAINT crash_captures_encryption_chk_pq TO crash_captures_encryption_chk;
@@ -732,12 +744,179 @@ ALTER TABLE sandbox_browser_profiles RENAME CONSTRAINT sandbox_browser_profiles_
 ALTER TABLE secret_group_values RENAME CONSTRAINT secret_group_values_kid_shape_pq TO secret_group_values_kid_shape;
 ALTER TABLE snapshots RENAME CONSTRAINT snapshots_sealed_key_check_pq TO snapshots_sealed_key_check;
 ALTER TABLE tool_oauth_authorizations RENAME CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_pq TO tool_oauth_authorizations_flow_ciphertext_check;
+ALTER TABLE sandbox_egress_proxies RENAME CONSTRAINT sandbox_egress_proxies_sealed_url_check_pq TO sandbox_egress_proxies_sealed_url_check;
 
 -- +goose Down
 SET lock_timeout = '5s';
--- Hybrid rows written since stay; the restored narrower CHECKs are NOT VALID
--- so the rollback deletes nothing, and they refuse new hybrid writes again.
--- Each takes its old name back the same way the Up gave it to the wider one.
+-- The rollback runs only while every row still fits the narrower CHECKs
+-- (the guard below), so it deletes nothing and leaves no row that a later
+-- UPDATE would fail. The restored CHECKs stay NOT VALID, so no swap holds a
+-- lock for a scan the guard already made, and they refuse new hybrid writes
+-- again. Each takes its old name back the same way the Up gave it to the
+-- wider one.
+
+-- +goose StatementBegin
+-- Refuse the rollback while any row needs a wider CHECK (a hybrid key id or
+-- envelope): Postgres checks a NOT VALID CHECK on every UPDATE, so a restored
+-- narrow CHECK would fail each later update of such a row. Re-seal those rows
+-- to a classic key first.
+DO $pq_guard$
+DECLARE
+  blocked text[] := '{}';
+BEGIN
+  IF EXISTS (SELECT 1 FROM agent_execution_workflows WHERE NOT ((((payload_kid = ''::text) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text]))) OR (((length(payload_kid) >= 1) AND (length(payload_kid) <= 255)) AND (status = ANY (ARRAY['queued'::text, 'running'::text])))))) THEN
+    blocked := array_append(blocked, 'agent_execution_workflows');
+  END IF;
+  IF EXISTS (SELECT 1 FROM application_standard_log_destinations WHERE NOT ((octet_length(auth_header_sealed) <= 8192))) THEN
+    blocked := array_append(blocked, 'application_standard_log_destinations');
+  END IF;
+  IF EXISTS (SELECT 1 FROM crash_captures WHERE NOT (((plaintext_state = ANY (ARRAY['present'::text, 'purging'::text, 'absent'::text, 'staging'::text, 'staged'::text, 'sealed'::text])) AND ((encrypted_at IS NULL) OR (status = ANY (ARRAY['ready'::text, 'expired'::text]))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (plaintext_state = 'present'::text))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (sealed_key IS NULL))) AND ((status <> 'expired'::text) OR ((sealed_key IS NULL) AND (plaintext_state = 'absent'::text))) AND ((plaintext_state <> 'sealed'::text) OR (status = 'ready'::text)) AND ((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)))))) THEN
+    blocked := array_append(blocked, 'crash_captures');
+  END IF;
+  IF EXISTS (SELECT 1 FROM data_api_mcp_keys WHERE NOT (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192)))) THEN
+    blocked := array_append(blocked, 'data_api_mcp_keys');
+  END IF;
+  IF EXISTS (SELECT 1 FROM data_pipeline_alerts WHERE NOT ((octet_length(ciphertext) <= 16384))) THEN
+    blocked := array_append(blocked, 'data_pipeline_alerts');
+  END IF;
+  IF EXISTS (SELECT 1 FROM data_pipeline_connections WHERE NOT (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 16384)))) THEN
+    blocked := array_append(blocked, 'data_pipeline_connections');
+  END IF;
+  IF EXISTS (SELECT 1 FROM deployment_sidecar_env_reseals WHERE NOT ((kid ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'deployment_sidecar_env_reseals');
+  END IF;
+  IF EXISTS (SELECT 1 FROM edge_rule_header_secrets WHERE NOT (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 16384)))) THEN
+    blocked := array_append(blocked, 'edge_rule_header_secrets');
+  END IF;
+  IF EXISTS (SELECT 1 FROM edge_tls_certificates WHERE NOT (((octet_length(key_kid) >= 1) AND (octet_length(key_kid) <= 256))) OR NOT (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 65536)))) THEN
+    blocked := array_append(blocked, 'edge_tls_certificates');
+  END IF;
+  IF EXISTS (SELECT 1 FROM execution_files WHERE NOT (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192)))) THEN
+    blocked := array_append(blocked, 'execution_files');
+  END IF;
+  IF EXISTS (SELECT 1 FROM execution_payloads WHERE NOT (((length(kid) >= 1) AND (length(kid) <= 255)))) THEN
+    blocked := array_append(blocked, 'execution_payloads');
+  END IF;
+  IF EXISTS (SELECT 1 FROM execution_task_versions WHERE NOT (((length(kid) >= 1) AND (length(kid) <= 200)))) THEN
+    blocked := array_append(blocked, 'execution_task_versions');
+  END IF;
+  IF EXISTS (SELECT 1 FROM github_webhook_secrets WHERE NOT (((secret_sealed IS NULL) OR ((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 4096))))) THEN
+    blocked := array_append(blocked, 'github_webhook_secrets');
+  END IF;
+  IF EXISTS (SELECT 1 FROM issue_slack_installations WHERE NOT ((octet_length(token_sealed) <= 8192))) THEN
+    blocked := array_append(blocked, 'issue_slack_installations');
+  END IF;
+  IF EXISTS (SELECT 1 FROM issue_slack_interaction_policies WHERE NOT (((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 8192)))) THEN
+    blocked := array_append(blocked, 'issue_slack_interaction_policies');
+  END IF;
+  IF EXISTS (SELECT 1 FROM issue_slack_oauth_flows WHERE NOT (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 16384)))) THEN
+    blocked := array_append(blocked, 'issue_slack_oauth_flows');
+  END IF;
+  IF EXISTS (SELECT 1 FROM managed_postgres_live_keys WHERE NOT ((recipient ~ '^age1[0-9a-z]{58}$'::text)) OR NOT (((octet_length(sealed_secret) >= 1) AND (octet_length(sealed_secret) <= 4096)))) THEN
+    blocked := array_append(blocked, 'managed_postgres_live_keys');
+  END IF;
+  IF EXISTS (SELECT 1 FROM managed_postgres_live_logins WHERE NOT ((recipient ~ '^age1[0-9a-z]{58}$'::text)) OR NOT (((octet_length(sealed_login) >= 1) AND (octet_length(sealed_login) <= 8192)))) THEN
+    blocked := array_append(blocked, 'managed_postgres_live_logins');
+  END IF;
+  IF EXISTS (SELECT 1 FROM managed_realtime_endpoints WHERE NOT (((octet_length(callback_auth_token_sealed) <= 4096) AND (octet_length(auth_token_sealed) <= 4096) AND (octet_length(auth_token_previous_sealed) <= 4096)))) THEN
+    blocked := array_append(blocked, 'managed_realtime_endpoints');
+  END IF;
+  IF EXISTS (SELECT 1 FROM mcp_readiness_fallback_policies WHERE NOT ((octet_length(integration_key_sealed) <= 4096))) THEN
+    blocked := array_append(blocked, 'mcp_readiness_fallback_policies');
+  END IF;
+  IF EXISTS (SELECT 1 FROM mcp_readiness_pagerduty_acknowledgements WHERE NOT ((octet_length(signing_secret_sealed) <= 4096))) THEN
+    blocked := array_append(blocked, 'mcp_readiness_pagerduty_acknowledgements');
+  END IF;
+  IF EXISTS (SELECT 1 FROM mcp_readiness_pagerduty_policies WHERE NOT ((octet_length(integration_key_sealed) <= 4096))) THEN
+    blocked := array_append(blocked, 'mcp_readiness_pagerduty_policies');
+  END IF;
+  IF EXISTS (SELECT 1 FROM neon_project_keys WHERE NOT (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192)))) THEN
+    blocked := array_append(blocked, 'neon_project_keys');
+  END IF;
+  IF EXISTS (SELECT 1 FROM object_storage_s3_credentials WHERE NOT (((length(kid) >= 1) AND (length(kid) <= 255)))) THEN
+    blocked := array_append(blocked, 'object_storage_s3_credentials');
+  END IF;
+  IF EXISTS (SELECT 1 FROM object_storage_workload_credentials WHERE NOT (((length(kid) >= 1) AND (length(kid) <= 255)))) THEN
+    blocked := array_append(blocked, 'object_storage_workload_credentials');
+  END IF;
+  IF EXISTS (SELECT 1 FROM outbound_integration_credential_keys WHERE NOT (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 65536)))) THEN
+    blocked := array_append(blocked, 'outbound_integration_credential_keys');
+  END IF;
+  IF EXISTS (SELECT 1 FROM outbound_integration_credentials WHERE NOT (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 65536)))) THEN
+    blocked := array_append(blocked, 'outbound_integration_credentials');
+  END IF;
+  IF EXISTS (SELECT 1 FROM product_control_email_deliveries WHERE NOT ((octet_length(recipient_sealed) <= 4096)) OR NOT ((octet_length(unsubscribe_sealed) <= 4096))) THEN
+    blocked := array_append(blocked, 'product_control_email_deliveries');
+  END IF;
+  IF EXISTS (SELECT 1 FROM product_control_email_subscriptions WHERE NOT ((octet_length(pause_recipient_sealed) <= 4096)) OR NOT ((octet_length(grant_sealed) <= 4096))) THEN
+    blocked := array_append(blocked, 'product_control_email_subscriptions');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_checkpoint_pg_connection_values WHERE NOT (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 4096))) OR NOT (((length(key_id) >= 1) AND (length(key_id) <= 255)))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_checkpoint_pg_connection_values');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_checkpoint_postgres_credentials WHERE NOT (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 4096))) OR NOT (((length(key_id) >= 1) AND (length(key_id) <= 255)))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_checkpoint_postgres_credentials');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_archives WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_archives');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_checkpoint_selections WHERE NOT (((key_id <> ''::text) AND (length(key_id) <= 255)))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_checkpoint_selections');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_contents WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_contents');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_database_plans WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_database_plans');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_database_sql_pins WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_database_sql_pins');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_inventories WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_inventories');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_membership_plans WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_membership_plans');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_role_plans WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_role_plans');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_target_sql_pins WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_target_sql_pins');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_verification_attempts WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_verification_attempts');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_clone_postgres_verifications WHERE NOT ((key_id ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'project_environment_clone_postgres_verifications');
+  END IF;
+  IF EXISTS (SELECT 1 FROM project_environment_secrets WHERE NOT (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128)))) THEN
+    blocked := array_append(blocked, 'project_environment_secrets');
+  END IF;
+  IF EXISTS (SELECT 1 FROM release_secret_key_retirements WHERE NOT ((kid ~ '^age1[0-9a-z]{58}$'::text))) THEN
+    blocked := array_append(blocked, 'release_secret_key_retirements');
+  END IF;
+  IF EXISTS (SELECT 1 FROM sandbox_browser_profiles WHERE NOT (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096))))) THEN
+    blocked := array_append(blocked, 'sandbox_browser_profiles');
+  END IF;
+  IF EXISTS (SELECT 1 FROM secret_group_values WHERE NOT (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128)))) THEN
+    blocked := array_append(blocked, 'secret_group_values');
+  END IF;
+  IF EXISTS (SELECT 1 FROM snapshots WHERE NOT ((((sealed_key IS NULL) AND (sealed_capture_id IS NULL)) OR ((sealed_key IS NOT NULL) AND (sealed_capture_id IS NOT NULL) AND ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)) AND (storage_key ~~ (('%/captures/'::text || (sealed_capture_id)::text) || '/v2/mem'::text)))))) THEN
+    blocked := array_append(blocked, 'snapshots');
+  END IF;
+  IF EXISTS (SELECT 1 FROM tool_oauth_authorizations WHERE NOT (((flow_ciphertext IS NULL) OR ((octet_length(flow_ciphertext) >= 1) AND (octet_length(flow_ciphertext) <= 16384))))) THEN
+    blocked := array_append(blocked, 'tool_oauth_authorizations');
+  END IF;
+  IF EXISTS (SELECT 1 FROM sandbox_egress_proxies WHERE NOT (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 8192)))) THEN
+    blocked := array_append(blocked, 'sandbox_egress_proxies');
+  END IF;
+  IF cardinality(blocked) > 0 THEN
+    RAISE EXCEPTION 'ADR-20261203090749 rollback: rows in % need the hybrid limits; re-seal them to a classic key first', array_to_string(blocked, ', ');
+  END IF;
+END
+$pq_guard$;
+-- +goose StatementEnd
 
 -- +goose StatementBegin
 DO $restore1$
@@ -1399,3 +1578,15 @@ $restore55$;
 -- +goose StatementEnd
 ALTER TABLE tool_oauth_authorizations DROP CONSTRAINT IF EXISTS tool_oauth_authorizations_flow_ciphertext_check;
 ALTER TABLE tool_oauth_authorizations RENAME CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_v0 TO tool_oauth_authorizations_flow_ciphertext_check;
+-- +goose StatementBegin
+DO $restore56$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_egress_proxies'::regclass AND conname = 'sandbox_egress_proxies_sealed_url_check_v0') THEN
+    ALTER TABLE sandbox_egress_proxies ADD CONSTRAINT sandbox_egress_proxies_sealed_url_check_v0
+      CHECK (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 8192))) NOT VALID;
+  END IF;
+END
+$restore56$;
+-- +goose StatementEnd
+ALTER TABLE sandbox_egress_proxies DROP CONSTRAINT IF EXISTS sandbox_egress_proxies_sealed_url_check;
+ALTER TABLE sandbox_egress_proxies RENAME CONSTRAINT sandbox_egress_proxies_sealed_url_check_v0 TO sandbox_egress_proxies_sealed_url_check;
