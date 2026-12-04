@@ -2538,15 +2538,23 @@ func (s *server) scanService(
 		// the deploy with exclude_unknown_slug.
 		StalePersistedExclusions: stalePersistedSlugs,
 	}
-	// The partition above also carries app identity and quota admission.
-	// Narrow only the displayed build set, after that metadata has been
-	// consumed. Other deploy modes have their own selection semantics.
-	if !apply && projectID != "" && reconcileProductionEnvironment(req.Environment) &&
-		req.SafeRelease == nil && !req.Migration && len(req.RetryTargets) == 0 &&
-		len(req.Secrets) == 0 && len(req.LocalImages) == 0 {
+	// Keep admission and inventory based on the full selection; refine only
+	// the operator-facing build and configuration outcomes.
+	ordinaryProduction := reconcileProductionEnvironment(req.Environment) &&
+		req.SafeRelease == nil && !req.Migration && len(req.RetryTargets) == 0 && len(req.LocalImages) == 0
+	var projectConfig map[string][]string
+	if ordinaryProduction && projectID != "" {
+		var err error
+		projectConfig, err = s.projectBuildConfigurations(r.Context(), acct, *req, resp, filteredW, projectApps)
+		if err != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "inspect configuration for project deploy",
+				"Gregale could not check which workload settings would change.", "Retry the project deployment plan.", err)
+		}
+	}
+	if !apply && ordinaryProduction && projectID != "" {
 		scan := reposcan.Result{Workloads: filteredW, Managed: filteredMc, DependencyReferences: dependencyReferences}
 		project := state.Project{ID: projectID, AccountID: acct.ID}
-		if err := s.refineProductionBuildPreview(r.Context(), acct, resp, project, scan, projectApps, reconcileExclusions, noTriggers, desiredCrons); err != nil {
+		if err := s.refineProductionBuildPreview(r.Context(), acct, resp, project, scan, projectApps, reconcileExclusions, noTriggers, desiredCrons, projectConfig); err != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "inspect production builds for project preview",
 				"Gregale could not check which workloads need a deployment.",
 				"Retry the preview in a moment.", err)
@@ -3164,6 +3172,9 @@ func (s *server) scanService(
 	// inside applyActions (pkg/reconcile/apply.go:242-251), already
 	// audited and idempotent — this is just the wire projection.
 	resp.Removed = removedSlugs
+	if ordinaryProduction {
+		recordProductionAcceptedBuilds(resp, builds, rec.Added, projectConfig)
+	}
 	return resp, project, rec.Added, rec.Changed, removedSlugs, builds, nil
 }
 

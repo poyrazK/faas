@@ -43,6 +43,13 @@ type ProjectPreviewAffected struct {
 // CSRF envelope (PreviewFormToken) is minted on every GET so the
 // multipart POST re-submits with a fresh token, mirroring the
 // renderAppNew / bindAppConfirmToken pattern.
+// ProjectPreviewConfigurationNote distinguishes a configuration-only app
+// (which the operator may exclude) from an informational plan caveat.
+type ProjectPreviewConfigurationNote struct {
+	Text string
+	Slug string
+}
+
 type ProjectPreviewView struct {
 	ProjectSlug     string
 	ProjectNotFound bool
@@ -53,10 +60,11 @@ type ProjectPreviewView struct {
 	ObservedApps    int
 	LimitApps       int
 
-	WillDeploy []ProjectPreviewAffected
-	Skipped    []ProjectPreviewAffected
-	Unaffected []ProjectPreviewAffected
-	Removed    []string
+	ConfigurationNotes []ProjectPreviewConfigurationNote
+	WillDeploy         []ProjectPreviewAffected
+	Skipped            []ProjectPreviewAffected
+	Unaffected         []ProjectPreviewAffected
+	Removed            []string
 
 	// AsyncRoutes is the manifest-owned async-route diff shown alongside
 	// the workload plan. Removal count is split out so the template can

@@ -104,7 +104,14 @@
       </section>
     {{else}}
       <section class="card">
-        <p>This commit will affect <strong>{{len .Data.WillDeploy}}</strong> workload(s) and leave <strong>{{len .Data.Unaffected}}</strong> workload(s) untouched in this account.</p>
+        <p>Deployment targets: <strong>{{len .Data.WillDeploy}}</strong>. Workloads with no planned build or listed configuration change: <strong>{{len .Data.Unaffected}}</strong>.</p>
+        {{range .Data.ConfigurationNotes}}
+          <p>{{.Text}}
+            {{if and .Slug (not $.Data.ApplyResult)}}
+              <label><input type="checkbox" name="exclude" value="{{.Slug}}" form="apply-form"> Exclude {{.Slug}}</label>
+            {{end}}
+          </p>
+        {{end}}
         {{if gt (len .Data.Skipped) 0}}
           <p class="muted">{{len .Data.Skipped}} workload(s) excluded by operator — listed below as <em>Skipped</em>.</p>
         {{end}}
@@ -122,7 +129,7 @@
               <td><input type="checkbox" name="exclude" value="{{.Slug}}" form="apply-form"></td>
             </tr>
           {{else}}
-            <tr><td colspan="4" class="muted">No workloads will be created or updated.</td></tr>
+            <tr><td colspan="4" class="muted">No deployments are listed.</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -206,7 +213,7 @@
           <input type="hidden" name="plan_token" value="{{.Data.PlanToken}}">
           {{if not .Data.ApplyResult}}
             <button type="submit" class="btn-cta" {{if not .Data.CanApply}}disabled{{end}}>
-              Apply {{len .Data.WillDeploy}} workload(s){{if gt (len .Data.Skipped) 0}} (excluded: {{range $i, $e := .Data.Skipped}}{{if $i}}, {{end}}{{$e.Slug}}{{end}}){{end}}
+              Apply project changes{{if gt (len .Data.Skipped) 0}} (excluded: {{range $i, $e := .Data.Skipped}}{{if $i}}, {{end}}{{$e.Slug}}{{end}}){{end}}
             </button>
             {{if not .Data.CanApply}}
               <span class="muted">Apply is blocked by quota or plan limits. See the pre-scan message above.</span>

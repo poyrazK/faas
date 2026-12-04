@@ -37,11 +37,27 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/dashboard/views"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+func projectPreviewConfigurationNotes(hints []api.FeatureHint) []views.ProjectPreviewConfigurationNote {
+	var notes []views.ProjectPreviewConfigurationNote
+	for _, hint := range hints {
+		switch hint.ID {
+		case featurehints.IDProjectConfigurationOnly:
+			for _, slug := range hint.Workloads {
+				notes = append(notes, views.ProjectPreviewConfigurationNote{Text: hint.Applied, Slug: slug})
+			}
+		case featurehints.IDProjectApplyOnlySecrets:
+			notes = append(notes, views.ProjectPreviewConfigurationNote{Text: hint.Applied})
+		}
+	}
+	return notes
+}
 
 // projectPreviewAction is the CSRF action binding for the preview
 // form. Same shape as dashboardFireCronAction
@@ -164,6 +180,7 @@ func (s *server) submitProjectPreview(w http.ResponseWriter, r *http.Request, lo
 		return
 	}
 	// Map scanPlanResponse → view.
+	view.ConfigurationNotes = projectPreviewConfigurationNotes(resp.FeatureHints)
 	view.WillDeploy = toProjectPreviewAffected(resp.WillDeploy, false)
 	setProjectPreviewImages(view.WillDeploy, resp.Workloads)
 	view.Skipped = toProjectPreviewAffected(resp.Skipped, true)
@@ -362,6 +379,7 @@ func (s *server) applyProjectPreview(w http.ResponseWriter, r *http.Request, log
 	// Map scanPlanResponse → view (mirror submitProjectPreview
 	// success branch). The partition is the operator's record of
 	// what just changed; rendering it again is the audit trail.
+	view.ConfigurationNotes = projectPreviewConfigurationNotes(resp.FeatureHints)
 	view.WillDeploy = toProjectPreviewAffected(resp.WillDeploy, false)
 	setProjectPreviewImages(view.WillDeploy, resp.Workloads)
 	view.Skipped = toProjectPreviewAffected(resp.Skipped, true)

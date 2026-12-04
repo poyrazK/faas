@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 )
 
 // projectApplyStatus is the CLI's interpretation of the per-workload deployment
@@ -140,8 +141,20 @@ func renderProjectApplyResultWithTimeouts(w io.Writer, plan api.PlanResponse, ap
 			}
 		}
 	}
+	configOnly := make(map[string]bool)
+	for _, hint := range apply.FeatureHints {
+		if hint.ID != featurehints.IDProjectConfigurationOnly {
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "  ~ %s\n", hint.Applied)
+		for _, slug := range hint.Workloads {
+			configOnly[slug] = true
+		}
+	}
 	for _, slug := range apply.Unchanged {
-		_, _ = fmt.Fprintf(w, "  = %s: unchanged; its live release keeps serving\n", slug)
+		if !configOnly[slug] {
+			_, _ = fmt.Fprintf(w, "  = %s: unchanged; its live release keeps serving\n", slug)
+		}
 	}
 	if status.missingBuilds > 0 {
 		_, _ = fmt.Fprintf(w, "  ! missing build results: %d workload(s) were expected but not returned\n", status.missingBuilds)
@@ -153,7 +166,11 @@ func renderProjectApplyResultWithTimeouts(w io.Writer, plan api.PlanResponse, ap
 		_, _ = fmt.Fprintf(w, ", images queued=%d", status.imagesQueued)
 	}
 	if status.unchanged > 0 {
-		_, _ = fmt.Fprintf(w, ", unchanged=%d", status.unchanged)
+		if len(configOnly) > 0 {
+			_, _ = fmt.Fprintf(w, ", no deployment=%d", status.unchanged)
+		} else {
+			_, _ = fmt.Fprintf(w, ", unchanged=%d", status.unchanged)
+		}
 	}
 	if status.waitTimedOut > 0 {
 		_, _ = fmt.Fprintf(w, ", wait timed out=%d", status.waitTimedOut)
@@ -184,7 +201,11 @@ func reportProjectApplyFailure(w io.Writer, status projectApplyStatus) {
 		_, _ = fmt.Fprintf(w, ", images queued=%d", status.imagesQueued)
 	}
 	if status.unchanged > 0 {
-		_, _ = fmt.Fprintf(w, ", unchanged=%d", status.unchanged)
+		if len(configOnly) > 0 {
+			_, _ = fmt.Fprintf(w, ", no deployment=%d", status.unchanged)
+		} else {
+			_, _ = fmt.Fprintf(w, ", unchanged=%d", status.unchanged)
+		}
 	}
 	_, _ = fmt.Fprintln(w)
 }

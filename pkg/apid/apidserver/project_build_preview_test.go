@@ -6,19 +6,21 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	s, store, _, key := projectSecretsTestServer(t, api.ScopesAdminOnly)
-	archive := func(apiContent, webContent string) []byte {
+	archiveWithSettings := func(apiContent, webContent, config string) []byte {
 		const dockerfile = "FROM scratch\nCOPY marker /marker\n"
 		return buildSourceRefTarGzWithEntries(t, map[string]string{
-			"repo/compose.yaml":   "services:\n  api:\n    build: ./api\n    ports: ['8080:8080']\n  web:\n    build: ./web\n    ports: ['8081:8080']\n",
+			"repo/compose.yaml":   "services:\n  api:\n    build: ./api\n    ports: ['8080:8080']\n  web:\n    build: ./web\n    ports: ['8081:8080']\n" + config,
 			"repo/api/Dockerfile": dockerfile, "repo/api/marker": apiContent,
 			"repo/web/Dockerfile": dockerfile, "repo/web/marker": webContent,
 		})
 	}
+	archive := func(apiContent, webContent string) []byte { return archiveWithSettings(apiContent, webContent, "") }
 	request := func(path string, src []byte) []byte {
 		t.Helper()
 		rec := projectSourceTestRequest(t, s, key, path, "", nil, src)
@@ -51,12 +53,9 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	assertPlan := func(src []byte, want, unaffected []string) {
+	assertRows := func(plan api.PlanResponse, want, unaffected []string) {
 		t.Helper()
-		var plan api.PlanResponse
-		if err := json.Unmarshal(request("/v1/projects/scan", src), &plan); err != nil {
-			t.Fatal(err)
-		}
+
 		if len(plan.Workloads) != 2 || len(plan.Removed) != 0 {
 			t.Fatalf("unexpected inventory: workloads=%+v removed=%v", plan.Workloads, plan.Removed)
 		}
@@ -80,6 +79,24 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 		}
 	}
 
+	assertPlan := func(src []byte, want, unaffected []string) api.PlanResponse {
+		t.Helper()
+		var plan api.PlanResponse
+		if err := json.Unmarshal(request("/v1/projects/scan", src), &plan); err != nil {
+			t.Fatal(err)
+		}
+		assertRows(plan, want, unaffected)
+		return plan
+	}
+	hasHint := func(plan api.PlanResponse, id, slug string) bool {
+		for _, h := range plan.FeatureHints {
+			if h.ID == id && (slug == "" || slices.Contains(h.Workloads, slug)) {
+				return true
+			}
+		}
+		return false
+	}
+
 	base := archive("base", "base")
 	initial := apply(base)
 	both := []string{"api", "web"}
@@ -93,7 +110,37 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	}
 	newBuilds := 0
 	store.onBuild = func(state.Deployment) { newBuilds++ }
-	assertPlan(base, nil, both)
+	if !hasHint(assertPlan(base, nil, both), featurehints.IDProjectApplyOnlySecrets, "") {
+		t.Fatal("source-only preview needs the apply-only secrets caveat")
+	}
+	if unchanged := apply(base); len(unchanged.Builds) != 0 || len(unchanged.WillDeploy) != 0 {
+		t.Fatalf("unchanged apply receipt: %+v", unchanged)
+	}
+	configOnly := archiveWithSettings("base", "base", "    x-gregale-wake-ahead: false\n")
+	configPreview := assertPlan(configOnly, nil, []string{"api"})
+	if !hasHint(configPreview, featurehints.IDProjectConfigurationOnly, "web") {
+		t.Fatalf("configuration-only preview missing: %+v", configPreview.FeatureHints)
+	}
+	configApply := apply(configOnly)
+	assertRows(configApply.PlanResponse, nil, []string{"api"})
+	if !hasHint(configApply.PlanResponse, featurehints.IDProjectConfigurationOnly, "web") {
+		t.Fatalf("configuration-only receipt missing: %+v", configApply.FeatureHints)
+	}
+	var webID string
+	for _, app := range configApply.Apps {
+		if app.Slug == "web" {
+			webID = app.ID
+		}
+	}
+	web, err := store.MemStore.AppByID(t.Context(), webID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake, err := store.MemStore.GetServiceWakeAhead(t.Context(), web.AccountID, web.ID)
+	if err != nil || wake.UpdatedAt.IsZero() || wake.Enabled || len(configApply.Builds) != 0 {
+		t.Fatalf("expected persisted config without build, got wake=%+v builds=%+v err=%v", wake, configApply.Builds, err)
+	}
+	assertPlan(configOnly, nil, both)
 	if got := buildSlugs(apply(base)); len(got) != 0 {
 		t.Fatalf("unchanged apply created %v", got)
 	}
@@ -103,7 +150,27 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	if newBuilds != 0 {
 		t.Fatalf("unchanged apply and dry runs created %d builds", newBuilds)
 	}
+	// The API's optional secret bundle is submitted only on apply.
+	secretApply := projectSourceTestRequest(t, s, key, "/v1/projects", `{"DEMO_FIXTURE_SECRET":"fixture-value"}`, nil, base)
+	if secretApply.Code != 200 {
+		t.Fatalf("apply with fixture secret: %d %s", secretApply.Code, secretApply.Body)
+	}
+	var secretReceipt api.ApplyResponse
+	if err := json.Unmarshal(secretApply.Body.Bytes(), &secretReceipt); err != nil {
+		t.Fatal(err)
+	}
+	assertRows(secretReceipt.PlanResponse, both, nil)
+	if got := buildSlugs(secretReceipt); !slices.Equal(got, both) {
+		t.Fatalf("secret-only apply built %v", got)
+	}
+	for _, build := range secretReceipt.Builds {
+		if err := store.MemStore.UpdateDeploymentStatus(t.Context(), build.DeploymentID, state.DeployLive, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	webApply := apply(webOnly)
+	assertRows(webApply.PlanResponse, []string{"web"}, []string{"api"})
 	if got := buildSlugs(webApply); !slices.Equal(got, []string{"web"}) {
 		t.Fatalf("frontend-only apply built %v", got)
 	}
@@ -113,4 +180,5 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	// Source is unchanged after a failed candidate, but a retry must still be
 	// predicted even though the original release remains live.
 	assertPlan(webOnly, []string{"web"}, []string{"api"})
+
 }
