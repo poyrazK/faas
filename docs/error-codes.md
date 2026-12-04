@@ -4114,6 +4114,10 @@ See [Synthetic checks](synthetic-checks.md).
 
 ## T
 
+### `temporarily_unavailable`
+
+HTTP 503 Service Unavailable · Automatic capture is waiting
+
 ### `traffic_change_during_canary`
 
 HTTP 409 Conflict · Canary rollout controls traffic

@@ -18413,6 +18413,8 @@ const (
 	AppHealthMetricsRange           = "5m"
 	AppHealthMetricsWindow          = 5 * time.Minute
 	AppHealthEvidenceMaxAge         = 2 * time.Minute
+	// Health timestamps are recorded by the server and checked by clients.
+	AppHealthClockSkewAllowance     = 5 * time.Second
 	AppHealthCollectionTimeout      = 10 * time.Second
 	AppHealthFindingLimit           = 64
 	AppHealthMetricsDeploymentLimit = 256
