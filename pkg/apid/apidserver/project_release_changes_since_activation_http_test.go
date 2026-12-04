@@ -494,6 +494,34 @@ func TestProjectReleaseChangesSinceOneActivation(t *testing.T) {
 		refreshedDiff.FeatureFlags.ChangeCount != 1 {
 		t.Fatalf("refreshed flag window = %+v", refreshed)
 	}
+
+	// Restoring the base rate leaves a net change in the saved enforcement settings.
+	originalAction := action(100)
+	mode := api.EdgeRuleModeLog
+	expiration := time.Now().UTC().Add(time.Hour)
+	expiry := &expiration
+	edited, err := store.UpdateEdgeRule(ctx, rule.ID, state.UpdateEdgeRuleParams{
+		Action: &originalAction, Mode: &mode, ExpiresAt: &expiry,
+		Match: &api.EdgeRuleMatchExpr{Field: "header:x-segment", Op: "eq", Value: "private-fixture-segment"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.edits = append([]state.EdgeRuleChange{{
+		ID: 11, AppID: app.ID, RuleID: rule.ID, Operation: "updated", MatchHosts: []string{privateHost},
+		CreatedAt: edited.UpdatedAt, PolicyBatchID: 11, PolicyBeforeVersion: 4, PolicyAfterVersion: 5,
+	}}, fixture.edits...)
+	policyDiff := readDiff("&change_kind=gateway")
+	checkGatewayNet(policyDiff.GatewayPolicy, 5, 100)
+	fields := []string{"mode", "expires_at", "match_expression"}
+	if change := policyDiff.GatewayPolicy.Workloads[0].Diff.Changes[0]; !slices.Equal(change.ChangedFields, fields) {
+		t.Fatalf("net gateway enforcement changes = %+v", change)
+	}
+	batches := policyDiff.ChangeTimeline.GatewayPolicies
+	if len(batches) == 0 || len(batches[0].Diff.Changes) != 1 ||
+		!slices.Equal(batches[0].Diff.Changes[0].ChangedFields, append(fields, "action")) {
+		t.Fatalf("gateway edit batch omitted enforcement changes: %+v", batches)
+	}
 	for _, invalid := range []string{olderArg + pinned, olderArg + "&change_kind=gateway", "&change_kind=activation", "&against_activation=" + anchor.ID} {
 		if rec := guardDo(t, e, http.MethodGet, path+invalid, nil, nil); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid window = %d %s", rec.Code, rec.Body)

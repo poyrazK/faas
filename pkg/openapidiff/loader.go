@@ -596,6 +596,13 @@ func (parser schemaParser) parseSchema(raw any) (*Schema, error) {
 		return &Schema{}, nil
 	}
 	sch := &Schema{Raw: cloneOpenAPIMap(m), projection: parser.projection}
+	if parser.projection == releaseSchemaProjection && strings.HasPrefix(parser.version, "3.1.") {
+		if _, conditional := m["if"]; !conditional {
+			// JSON Schema ignores then and else without an adjacent if.
+			delete(sch.Raw, "then")
+			delete(sch.Raw, "else")
+		}
+	}
 	if parser.dialect != "" {
 		if declared := responseDialect(m["$schema"]); declared != "" {
 			if declared == parser.dialect {
@@ -609,7 +616,7 @@ func (parser schemaParser) parseSchema(raw any) (*Schema, error) {
 	// readiness checks and the historical snapshot fingerprint.
 	if ref, ok := m["$ref"].(string); ok {
 		sch.Ref = ref
-	} else if err := parser.parseSchemaFields(sch, m); err != nil {
+	} else if err := parser.parseSchemaFields(sch, sch.Raw); err != nil {
 		return nil, err
 	}
 	opaque, err := json.Marshal(schemaUnsupportedFacets(sch))

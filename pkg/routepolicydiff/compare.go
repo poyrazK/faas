@@ -4,11 +4,14 @@ package routepolicydiff
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -82,6 +85,9 @@ func changedFields(before, after api.EdgeRuleResponse) ([]string, bool) {
 		{"host_match", !strings.EqualFold(before.MatchHost, after.MatchHost)},
 		{"header_conditions", !slices.Equal(headerConditions(before.MatchHeaders), headerConditions(after.MatchHeaders))},
 		{"validation_mode", before.ValidateMode != after.ValidateMode},
+		{"mode", cmp.Or(before.Mode, api.EdgeRuleModeEnforce) != cmp.Or(after.Mode, api.EdgeRuleModeEnforce)},
+		{"expires_at", !equalExpiry(before.ExpiresAt, after.ExpiresAt)},
+		{"match_expression", !reflect.DeepEqual(before.Match, after.Match)},
 		{"action", complete && oldAction != newAction},
 	} {
 		if check.changed {
@@ -89,6 +95,13 @@ func changedFields(before, after api.EdgeRuleResponse) ([]string, bool) {
 		}
 	}
 	return fields, complete
+}
+
+func equalExpiry(before, after *time.Time) bool {
+	if before == nil || after == nil {
+		return before == after
+	}
+	return before.Equal(*after)
 }
 
 func headerConditions(headers map[string]string) []string {

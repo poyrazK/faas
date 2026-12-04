@@ -490,6 +490,70 @@ func TestDeploymentContractHandlesReferenceSiblings(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractReportsUnverifiedReferenceScopes(t *testing.T) {
+	document := func(response, components, textType string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","components":{"schemas":%s},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s},
+				"text/plain":{"schema":{"type":%q}}
+			}}}}}}
+		}`, components, response, textType))
+	}
+	for _, tc := range []struct {
+		name, response, before, after string
+	}{
+		{
+			name:     "fragment within a nested resource",
+			response: `{"$ref":"#/components/schemas/Envelope"}`,
+			before:   `{"Envelope":{"$id":"https://example.invalid/envelope","properties":{"item":{"$ref":"#/components/schemas/Item"}}},"Item":{"type":"string"}}`,
+			after:    `{"Envelope":{"$id":"https://example.invalid/envelope","properties":{"item":{"$ref":"#/components/schemas/Item"}}},"Item":{"type":"integer"}}`,
+		},
+		{
+			name:     "dynamic reference to a bundled resource",
+			response: `{"$dynamicRef":"https://example.invalid/order#shape"}`,
+			before:   `{"Order":{"$id":"https://example.invalid/order","$dynamicAnchor":"shape","type":"object","required":["id"]}}`,
+			after:    `{"Order":{"$id":"https://example.invalid/order","$dynamicAnchor":"shape","type":"object"}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := document(tc.response, tc.before, "string")
+			target := document(tc.response, tc.after, "integer")
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(base, target, true, &out)
+			if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 ||
+				out.Unknowns[0].Kind != "response_comparison_incomplete" || out.Unknowns[0].MediaType != "application/json" ||
+				out.BreakingCount != 1 || out.Breaking[0].Kind != "type_change" || out.Breaking[0].MediaType != "text/plain" ||
+				out.AdditionCount != 0 {
+				t.Fatalf("unverified reference should affect only its media type: %+v", out)
+			}
+		})
+	}
+}
+
+func TestDeploymentContractIgnoresInactiveConditionals(t *testing.T) {
+	document := func(required bool, branch string) *Spec {
+		requiredKeyword := ""
+		if required {
+			requiredKeyword = `,"required":["id"]`
+		}
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0",
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":{"type":"object","properties":{"id":{"type":"string"}}%s%s}}
+			}}}}}}
+		}`, requiredKeyword, branch))
+	}
+	base := document(true, `,"then":{"$ref":"#/components/schemas/Missing"}`)
+	target := document(false, `,"else":{"$ref":"#/components/schemas/AlsoMissing"}`)
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(base, target, true, &out)
+	if out.Status != api.ReleaseDiffContractComplete || out.UnknownCount != 0 || out.AdditionCount != 0 ||
+		out.BreakingCount != 1 || out.Breaking[0].Kind != "required_removed" || out.Breaking[0].Location != "properties.id" {
+		t.Fatalf("inactive branches should not hide a removed response guarantee: %+v", out)
+	}
+}
+
 func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
 	document := func(schema string) *Spec {
 		return deploymentContractFixture(t, fmt.Sprintf(`{

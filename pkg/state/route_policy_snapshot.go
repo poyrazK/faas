@@ -57,7 +57,17 @@ func marshalDeploymentRoutePolicySnapshot(deploymentID, appID, scope string, rul
 
 // RoutePolicyRules projects a rule-set version into the comparison input.
 func (v EdgeRuleSetVersion) RoutePolicyRules() ([]api.EdgeRuleResponse, error) {
-	return routePolicySnapshotRules(v.Rules)
+	rules, err := routePolicySnapshotRules(v.Rules)
+	if err != nil {
+		return nil, err
+	}
+	// Rule-set versions retain settings that the deployment snapshot omits.
+	for i, rule := range v.Rules {
+		rules[i].Mode = rule.Mode
+		rules[i].ExpiresAt = rule.ExpiresAt
+		rules[i].Match = rule.Match
+	}
+	return rules, nil
 }
 
 func routePolicySnapshotRules(rules []EdgeRule) ([]api.EdgeRuleResponse, error) {

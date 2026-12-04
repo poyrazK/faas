@@ -438,25 +438,38 @@ func releaseResponseContent(spec *Spec, response *Response, hasDocuments bool, b
 			return nil, false
 		}
 		normalized[media] = schema
-		if !releaseResponseSchemaReady(spec, schema, 0, budget, make(map[*Schema]bool)) {
+		if !releaseResponseSchemaReady(spec, schema, false, 0, budget, make(map[*Schema]bool)) {
 			opaqueMedia[media] = true
 		}
 	}
 	return normalized, true
 }
 
-func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *int, active map[*Schema]bool) bool {
+func releaseResponseSchemaReady(spec *Spec, schema *Schema, withinSchemaResource bool, depth int, budget *int, active map[*Schema]bool) bool {
 	if schema == nil {
 		return true
 	}
 	if dialect, declared := spec.Raw["jsonSchemaDialect"]; declared && !supportedResponseDialect(dialect) {
 		return false
 	}
+	openAPI31 := strings.HasPrefix(spec.OpenAPIVersion(), "3.1.")
 	resolved := schema
-	for hops := 0; resolved.Ref != ""; hops++ {
+	for hops := 0; ; hops++ {
+		if openAPI31 {
+			// A resource ID changes the base URI for references below it.
+			// Dynamic references require resolution in the evaluation scope.
+			_, hasID := resolved.Raw["$id"]
+			withinSchemaResource = withinSchemaResource || hasID
+			if _, dynamic := resolved.Raw["$dynamicRef"]; dynamic {
+				return false
+			}
+		}
+		if resolved.Ref == "" {
+			break
+		}
 		// OpenAPI 3.1 applies adjacent constraints alongside the reference.
 		// Retained snapshots omit the raw keywords on the referencing schema.
-		if strings.HasPrefix(spec.OpenAPIVersion(), "3.1.") && (resolved.Raw == nil || schemaReferenceHasConstraints(resolved.Raw)) {
+		if openAPI31 && (withinSchemaResource || resolved.Raw == nil || schemaReferenceHasConstraints(resolved.Raw)) {
 			return false
 		}
 		name, local := strings.CutPrefix(resolved.Ref, "#/components/schemas/")
@@ -481,22 +494,22 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 	defer delete(active, resolved)
 	for _, group := range []map[string]*Schema{properties, resolved.patternProperties, resolved.dependentSchemas, resolved.conditionals, resolved.unevaluated} {
 		for _, key := range requestSortedKeys(group) {
-			if !releaseResponseSchemaReady(spec, group[key], depth+1, budget, active) {
+			if !releaseResponseSchemaReady(spec, group[key], withinSchemaResource, depth+1, budget, active) {
 				return false
 			}
 		}
 	}
 	for _, alternatives := range [][]*Schema{resolved.OneOf, resolved.AnyOf, resolved.allOf, resolved.prefixItems} {
 		for _, child := range alternatives {
-			if !releaseResponseSchemaReady(spec, child, depth+1, budget, active) {
+			if !releaseResponseSchemaReady(spec, child, withinSchemaResource, depth+1, budget, active) {
 				return false
 			}
 		}
 	}
-	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget, active) &&
-		releaseResponseSchemaReady(spec, resolved.additionalProperties, depth+1, budget, active) &&
-		releaseResponseSchemaReady(spec, resolved.contains, depth+1, budget, active) &&
-		releaseResponseSchemaReady(spec, resolved.not, depth+1, budget, active)
+	return releaseResponseSchemaReady(spec, resolved.Items, withinSchemaResource, depth+1, budget, active) &&
+		releaseResponseSchemaReady(spec, resolved.additionalProperties, withinSchemaResource, depth+1, budget, active) &&
+		releaseResponseSchemaReady(spec, resolved.contains, withinSchemaResource, depth+1, budget, active) &&
+		releaseResponseSchemaReady(spec, resolved.not, withinSchemaResource, depth+1, budget, active)
 }
 
 const defaultOpenAPIResponseDialect = "https://spec.openapis.org/oas/3.1/dialect/base"
