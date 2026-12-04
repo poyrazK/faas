@@ -246,8 +246,8 @@ var catalog = map[string]Render{
 	api.CodeStatelessOnlyViolation: {
 		Title: "Stateless-only platform",
 		Hint:  "this app shape needs persistent storage we don't provide",
-		Why:   "the deploy shape (or resolved base image) is a stateful one this platform does not support in year one — a Dockerfile with VOLUME, a database file (SQLite, Postgres or Redis data) inside a top-level data/ or db/ directory, or a known stateful base image (postgres/redis/etc.)",
-		Fix:   "• use a managed service (Neon, Upstash, S3, R2, MongoDB Atlas) and wire credentials via `gregale secrets`\n• if you need a quick start, `gregale init --template=s3-uploader` shows the pattern",
+		Why:   "the deploy shape (or resolved base image) is a stateful one: apps park to snapshots and keep no data on local disk between wakes — a Dockerfile with VOLUME, a database file (SQLite, Postgres or Redis data) inside a top-level data/ or db/ directory, or a known stateful base image (postgres/redis/etc.)",
+		Fix:   "• put a Postgres database in Gregale managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up), which sets DATABASE_URL on the app\n• put files in object storage (`gregale add bucket <name> --app <slug>`)\n• for other datastores use a hosted service (Upstash, MongoDB Atlas, PlanetScale) and wire credentials via `gregale secrets`\n• if you need a quick start, `gregale init --template=s3-uploader` shows the pattern",
 	},
 	// ADR-117 §Production-ready follow-on: per-stage failure
 	// codes. The renderer (pkg/dashboard/stages.StageFailureHTML)
@@ -466,7 +466,7 @@ func Codes() []string {
 // rawTCPServerFix is the way out for a server that speaks its own TCP
 // protocol: a directly deployed image is ready once its port accepts
 // connections, with no HTTP probe (ADR-20261112223000 §2).
-const rawTCPServerFix = "• Gregale does not run datastores (Redis, PostgreSQL, MySQL, MongoDB): an app parks to a snapshot and keeps no data. Use managed PostgreSQL (`gregale postgres create <name>`) or a hosted service, and read its URL from the environment (`gregale env set --app <slug> REDIS_URL=<url>`)\n• another raw TCP server (a message broker, memcached) never answers HTTP: deploy its published image with `gregale deploy --image <image>@sha256:<digest> --name <slug>`, which is ready once the port accepts connections, then keep it private with `gregale app <slug> --visibility internal --ports <name>=tcp:<port>:internal`"
+const rawTCPServerFix = "• Gregale does not run datastores (Redis, PostgreSQL, MySQL, MongoDB): an app parks to a snapshot and keeps no data. Use managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up, which sets DATABASE_URL) or a hosted service, and read its URL from the environment (`gregale env set --app <slug> REDIS_URL=<url>`)\n• another raw TCP server (a message broker, memcached) never answers HTTP: deploy its published image with `gregale deploy --image <image>@sha256:<digest> --name <slug>`, which is ready once the port accepts connections, then keep it private with `gregale app <slug> --visibility internal --ports <name>=tcp:<port>:internal`"
 
 // startupFailureGuidance uses only known phase markers emitted by fcvm/schedd.
 // Raw error text can contain guest output; never interpolate it into guidance.

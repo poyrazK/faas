@@ -1282,6 +1282,7 @@ export type { ProjectEnvironmentConfigVersionsResponse } from './ProjectEnvironm
 export type { ProjectEnvironmentSharedSecret } from './ProjectEnvironmentSharedSecret.js';
 export type { ProjectEnvironmentSharedSecretResponse } from './ProjectEnvironmentSharedSecretResponse.js';
 export type { ProjectEnvironmentSharedSecretsResponse } from './ProjectEnvironmentSharedSecretsResponse.js';
+export type { ProjectImagePin } from './ProjectImagePin.js';
 export type { ProjectImageUploadID } from './ProjectImageUploadID.js';
 export type { ProjectImageUploadOffset } from './ProjectImageUploadOffset.js';
 export type { ProjectImageUploadRequest } from './ProjectImageUploadRequest.js';

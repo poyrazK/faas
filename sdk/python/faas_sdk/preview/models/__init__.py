@@ -5698,6 +5698,7 @@ from .project_binding_verification_run_status import ProjectBindingVerificationR
 from .project_delete_preview_response import ProjectDeletePreviewResponse
 from .project_deployment_check import ProjectDeploymentCheck
 from .project_deployment_check_request import ProjectDeploymentCheckRequest
+from .project_deployment_check_request_image_pins import ProjectDeploymentCheckRequestImagePins
 from .project_deployment_check_status import ProjectDeploymentCheckStatus
 from .project_deployment_check_workload import ProjectDeploymentCheckWorkload
 from .project_deployment_readiness import ProjectDeploymentReadiness
@@ -5848,6 +5849,7 @@ from .project_environment_variable_change_response import ProjectEnvironmentVari
 from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
 from .project_environment_variable_response import ProjectEnvironmentVariableResponse
 from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
+from .project_image_pin import ProjectImagePin
 from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
@@ -5945,6 +5947,7 @@ from .project_rollback_traffic_status import ProjectRollbackTrafficStatus
 from .project_rollback_undo_artifacts import ProjectRollbackUndoArtifacts
 from .project_rollback_undo_request import ProjectRollbackUndoRequest
 from .project_safe_release import ProjectSafeRelease
+from .project_safe_release_image_pins import ProjectSafeReleaseImagePins
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
@@ -13328,6 +13331,7 @@ __all__ = (
     "ProjectDeletePreviewResponse",
     "ProjectDeploymentCheck",
     "ProjectDeploymentCheckRequest",
+    "ProjectDeploymentCheckRequestImagePins",
     "ProjectDeploymentCheckStatus",
     "ProjectDeploymentCheckWorkload",
     "ProjectDeploymentReadiness",
@@ -13450,6 +13454,7 @@ __all__ = (
     "ProjectEnvironmentVariableChangeResponseKind",
     "ProjectEnvironmentVariableResponse",
     "ProjectEnvironmentWorkloadDiffResponse",
+    "ProjectImagePin",
     "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
@@ -13545,6 +13550,7 @@ __all__ = (
     "ProjectRollbackUndoArtifacts",
     "ProjectRollbackUndoRequest",
     "ProjectSafeRelease",
+    "ProjectSafeReleaseImagePins",
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",

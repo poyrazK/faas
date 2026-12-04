@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -64,6 +65,19 @@ func TestSweep_ErrStatelessOnlyViolation(t *testing.T) {
 	}
 	if p.Code != CodeStatelessOnlyViolation {
 		t.Errorf("code = %q", p.Code)
+	}
+}
+
+// TestSweep_ErrStatelessDatastore: the datastore refusal keeps the
+// stateless_only_violation code and status, and its Detail carries only the
+// caller's hint, without the generic managed-service suffix that repeated it.
+func TestSweep_ErrStatelessDatastore(t *testing.T) {
+	p := ErrStatelessDatastore("image", "postgres:16 runs a datastore; use Gregale managed PostgreSQL (gregale add postgres --app <slug>)")
+	if p.Status != http.StatusUnprocessableEntity || p.Code != CodeStatelessOnlyViolation {
+		t.Errorf("status, code = %d, %q", p.Status, p.Code)
+	}
+	if n := strings.Count(p.Detail, "gregale add postgres"); n != 1 {
+		t.Errorf("Detail names gregale add postgres %d times, want 1: %q", n, p.Detail)
 	}
 }
 
