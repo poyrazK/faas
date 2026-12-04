@@ -14,6 +14,7 @@ func TestIsCustomerCausedDeploymentFailure(t *testing.T) {
 		{CodeAppStartupCrash, true},
 		{CodeAppNotListening, true},
 		{CodeAppLayerTooBig, true},
+		{CodeFunctionHandlerNotFound, true},
 		{CodeSourceRefStale, true},
 		{CodeSourceRefUnavailable, false},
 		{CodeImageManifestInvalid, false},
