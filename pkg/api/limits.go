@@ -52,6 +52,14 @@ const AsyncHopLimit = 16
 // image still counts against the plan's app layer cap.
 const MaxProjectLocalImages = 32
 
+// MaxProjectImagePins bounds how many Compose image tags one atomic project
+// release may pin to digests, on every plan (ADR-20261019120004 amendment 1),
+// and ProjectImagePinsMaxBytes bounds the image_pins field that carries them.
+const (
+	MaxProjectImagePins      = 64
+	ProjectImagePinsMaxBytes = 32 << 10
+)
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the

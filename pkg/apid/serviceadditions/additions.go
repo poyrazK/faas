@@ -18,7 +18,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func Plan(ctx context.Context, store any, account state.Account, project state.Project, safe *api.ProjectSafeRelease, apps []state.App, scan reposcan.Result) ([]state.App, error) {
+// Plan selects the apps of an atomic project release. localImages names the
+// workloads that deploy a local upload; tag pins come from safe.
+func Plan(ctx context.Context, store any, account state.Account, project state.Project, safe *api.ProjectSafeRelease, apps []state.App, scan reposcan.Result, localImages ...string) ([]state.App, error) {
 	var err error
 	apps, err = state.ProjectAppsForEnvironment(ctx, store, account.ID, project.ID, "production", apps)
 	if err != nil {
@@ -43,7 +45,7 @@ func Plan(ctx context.Context, store any, account state.Account, project state.P
 				serving = append(serving, app)
 			}
 		}
-		return reconcile.ProjectSafeReleaseApps(serving, scan, safe.ReleaseCommand != nil, safe.Worker != nil)
+		return reconcile.ProjectSafeReleaseApps(serving, scan, safe.ReleaseCommand != nil, safe.Worker != nil, reconcile.NewProjectReleaseSources(localImages, safe.ImagePins))
 	}
 	if !available {
 		return nil, fmt.Errorf("service addition reservations are unavailable")

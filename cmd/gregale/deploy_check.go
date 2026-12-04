@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
@@ -55,8 +56,10 @@ func cmdDeployCheck(args []string) int {
 	fs.BoolVar(&request.SyncConfig, "sync-config", false, "check synchronized environment promotion configuration")
 	configFile := fs.String("config-file", "", "proposed paired non-secret release configuration")
 	secretsFile := fs.String("secrets-file", "", "proposed secret file; only key names leave this machine")
+	dockerConfig := fs.String("docker-config", "", "with --atomic, read Compose image tags with this Docker config (default ~/.docker)")
+	localImages := fs.Bool("local-images", false, "with --atomic, check the services `deploy --local-images` would upload from local Docker")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || !*project {
-		PrintUsage(osStderr, "usage: gregale deploy check --project [--project-slug SLUG] [--path DIR] [--atomic --verify] [--from ENV --env ENV --sync-config] [--json]", "deploy")
+		PrintUsage(osStderr, "usage: gregale deploy check --project [--project-slug SLUG] [--path DIR] [--atomic [--verify] [--local-images] [--docker-config DIR]] [--from ENV --env ENV --sync-config] [--json]", "deploy")
 		return 1
 	}
 	if request.FromEnvironment != "" && (*path != "" || *configFile != "" || *secretsFile != "" || *source != "auto" || *worktree) {
@@ -107,6 +110,28 @@ func cmdDeployCheck(args []string) int {
 		defer cleanup()
 		if err = deploymentCheckWorkloads(selected, *secretsFile, func() api.Limits { return deployCheckLimits(client) }, &request); err != nil {
 			return printErr("Cannot inspect project", err)
+		}
+		if *localImages && !request.Atomic {
+			return printErr("Invalid flags", errors.New("--local-images applies to an --atomic check"))
+		}
+		if request.Atomic {
+			// Pin image tags and name the local uploads as the release
+			// would, so the check judges the images the release deploys.
+			local := map[string]bool{}
+			if *localImages {
+				images, imagesErr := previewComposeLocalImages(context.Background(), selected, nil, nil)
+				if imagesErr != nil {
+					return printErr("Could not read local images", imagesErr)
+				}
+				for _, image := range images {
+					request.LocalImages = append(request.LocalImages, image.service)
+					local[strings.ToLower(image.service)] = true
+				}
+			}
+			resolver := oci.NewRegistryClient(oci.WithHTTPClient(oci.NewEgressHTTPClient()))
+			if request.ImagePins, err = resolveAtomicImagePins(context.Background(), selected, local, resolver, dockerConfigImageCredentials(*dockerConfig)); err != nil {
+				return printErr("Could not pin image tags", err)
+			}
 		}
 	}
 	result, err := client.CheckProjectDeployment(context.Background(), *slug, request)
