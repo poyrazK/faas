@@ -2242,6 +2242,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	})
 	if store != nil && pool != nil {
 		startBorrowedBuilderWatcher(ctx, store, pool, borrowedBuilders, log)
+		startSandboxDiskFloorWatcher(ctx, store, pool, jailer, log)
 	}
 	// ADR-20261022184531: Ping tells schedd whether this vmmd can adopt each
 	// configured base generation, so a node that cannot is marked degraded.

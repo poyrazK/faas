@@ -53,7 +53,7 @@ export function createEventPublisher<E>(contract: EventContract<E>, definition: 
     async publish(input, options) {
       const body = prepareEventPublication(contract, scope, input, options);
       if (!token) throw new EventOutboxError('invalid_request');
-      return eventPublicationOutcome(await eventPublicationTransport(scope, token, fetcher)(scope.app_slug, body, false, options), scope, options.key);
+      return eventPublicationOutcome(await eventPublicationTransport(scope, token, fetcher, true)(scope.app_slug, body, false, options), scope, options.key);
     },
   } satisfies TypedEventPublisher<E>);
 }
