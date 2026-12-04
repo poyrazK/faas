@@ -203,7 +203,8 @@
     "compute_only": [
       "deploy/ansible/node_join.yml",
       "deploy/ansible/node_join_accept_release.yml",
-      "deploy/ansible/node_join_contract_probe.yml"
+      "deploy/ansible/node_join_contract_probe.yml",
+      "deploy/ansible/roles/_shared/tasks/node_join_withdraw_edge.yml"
     ],
     "blocking": [
       "deploy/ansible/control_plane_converge.yml",

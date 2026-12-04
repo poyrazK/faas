@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestStaleWhileWaking_ServesAndCounts(t *testing.T) {
@@ -109,7 +108,7 @@ func TestStaleWhileWaking_StartsWakeAndRefreshes(t *testing.T) {
 				t.Fatalf("wake admits = %d, want 1", got)
 			}
 			for _, outcome := range []string{cacheActivityRefreshWake, cacheActivityOriginRequest} {
-				if got := testutil.ToFloat64(h.metrics.responseCacheRuleActivity.WithLabelValues(app.ID, rule.ID, outcome)); got != 1 {
+				if _, got := cacheActivitySample(t, h.metrics, app.ID, rule.ID, outcome); got != 1 {
 					t.Errorf("cache activity %s = %g, want 1", outcome, got)
 				}
 			}

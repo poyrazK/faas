@@ -10,11 +10,10 @@
 //     request here, which frees its pairs. Its next request re-creates
 //     them; the counters restart, which rate() and increase() absorb.
 //
-// The routeLabelSet still admits and keeps each app's route labels, so a
-// re-created series carries the same label, and request telemetry is not
-// affected. Series are deleted by exact label values, never by partial
-// match: a partial match holds the vector's write lock while it scans every
-// series and would stall the hot path.
+// The routeLabelSet retains request route labels. Cache activity uses a
+// new generation label after eviction so sampled counts can distinguish
+// lifetimes. Series are deleted by exact label values to avoid scanning
+// the whole vector while holding its write lock.
 package gateway
 
 import (
@@ -44,9 +43,9 @@ type routeSeriesApp struct {
 	routes   map[string]map[routeSeriesKey]struct{}
 }
 
-// routeSeriesKey is one (plan, code, class) combination a route emitted,
-// enough to delete each of its counter and histogram series exactly.
-type routeSeriesKey struct{ plan, code, class string }
+// routeSeriesKey identifies the emitted labels needed for exact eviction.
+// Cache activity uses generation and request telemetry uses plan, code and class.
+type routeSeriesKey struct{ plan, code, class, generation string }
 
 func newRouteSeriesBudget(maxRoutes int, idleAfter time.Duration) *routeSeriesBudget {
 	b := &routeSeriesBudget{}
@@ -67,6 +66,14 @@ func (b *routeSeriesBudget) configure(maxRoutes int, idleAfter time.Duration) {
 // admit reports whether route's series may be emitted for appID and whether
 // the route is new to this app's live set (the caller pre-instantiates it).
 func (b *routeSeriesBudget) admit(appID string, key routeSeriesKey, route string, now time.Time) (ok, fresh bool) {
+	return b.withRoute(appID, route, now, func(keys map[routeSeriesKey]struct{}, _ bool) {
+		keys[key] = struct{}{}
+	})
+}
+
+// withRoute applies an update to an admitted route while holding the app's
+// lock, so eviction cannot remove its series before the update finishes.
+func (b *routeSeriesBudget) withRoute(appID, route string, now time.Time, update func(map[routeSeriesKey]struct{}, bool)) (ok, fresh bool) {
 	for {
 		e := b.app(appID)
 		// Publish lastSeen before taking mu: a sweeper that already holds mu
@@ -88,7 +95,7 @@ func (b *routeSeriesBudget) admit(appID string, key routeSeriesKey, route string
 			keys = make(map[routeSeriesKey]struct{}, 2)
 			e.routes[route] = keys
 		}
-		keys[key] = struct{}{}
+		update(keys, !known)
 		e.mu.Unlock()
 		return true, !known
 	}

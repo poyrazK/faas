@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -35,6 +36,42 @@ type metricsDiscoveryMetrics struct {
 	targets        *prometheus.GaugeVec
 	invalidTargets *prometheus.GaugeVec
 	lastSuccess    *prometheus.GaugeVec
+	gatewayTargets *gatewayDiscoveryTargetCollector
+}
+
+type gatewayDiscoveryTarget struct {
+	nodeID  string
+	address string
+}
+
+// A scrape must see the complete identity set from one HTTP-SD response.
+type gatewayDiscoveryTargetCollector struct {
+	desc *prometheus.Desc
+	mu   sync.RWMutex
+	rows []gatewayDiscoveryTarget
+}
+
+func (c *gatewayDiscoveryTargetCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.desc
+}
+
+func (c *gatewayDiscoveryTargetCollector) Collect(ch chan<- prometheus.Metric) {
+	c.mu.RLock()
+	rows := c.rows
+	c.mu.RUnlock()
+	for _, row := range rows {
+		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, 1, row.nodeID, row.address)
+	}
+}
+
+func (c *gatewayDiscoveryTargetCollector) snapshot(groups []prometheusTargetGroup) {
+	rows := make([]gatewayDiscoveryTarget, 0, len(groups))
+	for _, group := range groups {
+		rows = append(rows, gatewayDiscoveryTarget{nodeID: group.Labels["node_id"], address: group.Targets[0]})
+	}
+	c.mu.Lock()
+	c.rows = rows
+	c.mu.Unlock()
 }
 
 func newMetricsDiscoveryMetrics(registry *prometheus.Registry, prefix string) *metricsDiscoveryMetrics {
@@ -67,6 +104,22 @@ func newMetricsDiscoveryMetrics(registry *prometheus.Registry, prefix string) *m
 	m.targets = registerMetricsDiscoveryGaugeVec(registry, m.targets)
 	m.invalidTargets = registerMetricsDiscoveryGaugeVec(registry, m.invalidTargets)
 	m.lastSuccess = registerMetricsDiscoveryGaugeVec(registry, m.lastSuccess)
+	m.gatewayTargets = &gatewayDiscoveryTargetCollector{desc: prometheus.NewDesc(
+		prefix+"_metrics_discovery_gateway_target",
+		"Node ID and private scrape address of a gateway in the last successful gateway HTTP-SD response.",
+		[]string{"node_id", "target"}, nil,
+	)}
+	if err := registry.Register(m.gatewayTargets); err != nil {
+		var duplicate prometheus.AlreadyRegisteredError
+		if !errors.As(err, &duplicate) {
+			panic(err)
+		}
+		existing, ok := duplicate.ExistingCollector.(*gatewayDiscoveryTargetCollector)
+		if !ok {
+			panic(err)
+		}
+		m.gatewayTargets = existing
+	}
 	for _, job := range metricsDiscoveryJobs {
 		for _, outcome := range metricsDiscoveryOutcomes {
 			m.requests.WithLabelValues(job, outcome)
@@ -114,12 +167,15 @@ func (m *metricsDiscoveryMetrics) request(job, outcome string) {
 	m.requests.WithLabelValues(job, outcome).Inc()
 }
 
-func (m *metricsDiscoveryMetrics) snapshot(job string, registryNodes, targets, invalidTargets int) {
+func (m *metricsDiscoveryMetrics) snapshot(job string, registryNodes int, groups []prometheusTargetGroup, invalidTargets int) {
 	if m == nil {
 		return
 	}
 	m.registryNodes.WithLabelValues(job).Set(float64(registryNodes))
-	m.targets.WithLabelValues(job).Set(float64(targets))
+	if job == "gatewayd-internal" {
+		m.gatewayTargets.snapshot(groups)
+	}
+	m.targets.WithLabelValues(job).Set(float64(len(groups)))
 	m.invalidTargets.WithLabelValues(job).Set(float64(invalidTargets))
 	m.lastSuccess.WithLabelValues(job).Set(float64(time.Now().Unix()))
 }

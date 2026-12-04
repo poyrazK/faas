@@ -73,6 +73,11 @@ func TestCachePublicationKeepsOldResponseUntilApplied(t *testing.T) {
 		t.Fatalf("prepared publication state = %q, bytes = %d, woke = %v, requests = %d",
 			candidate.Reason, len(candidate.Payload), candidate.WokeApp, requests.Load())
 	}
+	_, publishWakes := cacheActivitySample(t, h.metrics, app.ID, ruleID, cacheActivityPublicationWake)
+	_, automaticWakes := cacheActivitySample(t, h.metrics, app.ID, ruleID, cacheActivityRefreshWake)
+	if publishWakes != 1 || automaticWakes != 0 {
+		t.Fatalf("publication recorded %v publish wakes and %v automatic refresh wakes", publishWakes, automaticWakes)
+	}
 	get(h, "19")
 	get(peer, "19")
 	for _, tier := range []*ResponseCache{cache, peerCache} {

@@ -903,6 +903,10 @@ func init() {
 var dtoExclude = map[string]bool{
 	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
 	"ImageBaseLayer":        true, // declared inline as ImageBase.layers items
+	// Gateway control listener messages are internal.
+	"CacheInspectControlRequest":  true,
+	"CacheInspectControlResponse": true,
+	"CacheInspectFreshnessTiming": true,
 	// Client query builders; their filters are declared on the slow-route and
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
@@ -2293,6 +2297,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
+		filepath.Join(root, "pkg", "api", "cache_inspect.go"),
+		filepath.Join(root, "pkg", "api", "cache_saved_checks.go"),
 		filepath.Join(root, "pkg", "api", "project_rollback_operations.go"),
 		filepath.Join(root, "pkg", "api", "alert_rollbacks.go"),
 		filepath.Join(root, "pkg", "api", "binding_application_adoption.go"),
