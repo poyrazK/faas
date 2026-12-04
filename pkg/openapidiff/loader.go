@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"maps"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/onebox-faas/faas/pkg/apid"
