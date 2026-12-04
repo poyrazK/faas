@@ -588,6 +588,15 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: uploaded image must be a rootless Dockerfile-kind deployment")
 			}
 			profile = frameworkprofile.ForUploadedImage(p.UploadedImage.ManifestDigest, p.UploadedImage.Name, p.UploadedImage.Port)
+			// An image: service's Compose command and entrypoint are frozen
+			// as they are for a pulled image (ADR-20261130140000 amendment 1).
+			if p.ImageCommand != nil || (p.ImageProcess != nil && p.ImageProcess.Entrypoint != nil) {
+				command, err := frameworkprofile.NewImageCommand(p.ImageCommand, p.ImageProcess)
+				if err != nil {
+					return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: Compose command: %w", err)
+				}
+				profile.ImageCommand = command
+			}
 		} else {
 			profile, profileErr = frameworkprofile.AnalyzeTarballAtRoot(p.SourcePath, p.SourceRoot)
 		}
