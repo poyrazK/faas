@@ -489,6 +489,10 @@ func TestIsLongWaitRequest(t *testing.T) {
 		{http.MethodPost, "/v1/invoices/in_1/refresh", true},
 		{http.MethodGet, "/v1/apps/demo/profiles/heap", true},
 		{http.MethodGet, "/v1/apps/demo/health", true},
+		{http.MethodPost, "/v1/apps/demo/deployments/d1/route-review", true},
+		{http.MethodPost, "/v1/apps/demo/routes/verdicts", true},
+		{http.MethodGet, "/v1/apps/demo/deployments/d1/route-review", false},
+		{http.MethodGet, "/v1/apps/demo/routes/verdicts", false},
 		{http.MethodGet, "/oauth/slack/callback", true},
 		{http.MethodPost, "/v1/deployments/d1/promote", true},
 		{http.MethodPost, "/v1/apps/demo/issues/i1/native-tickets", true},
@@ -531,8 +535,10 @@ func TestMiddleware_LongWaitRouteOutlastsTheDefault(t *testing.T) {
 	})
 	handler := cfg.Middleware(waits)
 	for path, want := range map[string]int{
-		"/v1/apps/demo/queues/jobs/leases": http.StatusOK,
-		"/v1/apps/demo/queues/jobs/stats":  http.StatusGatewayTimeout,
+		"/v1/apps/demo/queues/jobs/leases":          http.StatusOK,
+		"/v1/apps/demo/deployments/d1/route-review": http.StatusOK,
+		"/v1/apps/demo/routes/verdicts":             http.StatusOK,
+		"/v1/apps/demo/queues/jobs/stats":           http.StatusGatewayTimeout,
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))

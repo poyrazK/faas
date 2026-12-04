@@ -24862,270 +24862,6 @@ $$;
 
 
 --
--- Name: route_release_measurements_match(uuid, uuid, text, uuid, uuid, uuid, timestamp with time zone, timestamp with time zone, timestamp with time zone, jsonb); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.route_release_measurements_match(p_account_id uuid, p_app_id uuid, p_scope text, p_environment_id uuid, p_baseline_id uuid, p_candidate_id uuid, p_window_from timestamp with time zone, p_admission_until timestamp with time zone, p_completion_until timestamp with time zone, p_expected jsonb) RETURNS boolean
-    LANGUAGE sql STABLE
-    AS $$
-SELECT CASE WHEN p_expected ? 'overlap' THEN
- coalesce((
-  SELECT m.measurement_fingerprint
-  FROM route_release_overlap_measurements(
-   ARRAY(SELECT jsonb_array_elements_text(p_expected #> '{overlap,methods}')),
-   ARRAY(SELECT jsonb_array_elements_text(p_expected #> '{overlap,paths}')),
-   p_scope,p_account_id,p_app_id,p_baseline_id,p_candidate_id,
-   p_window_from,p_completion_until,p_admission_until
-  ) m LIMIT 1
- ),'') = p_expected #>> '{overlap,fingerprint}'
- ELSE true END
- AND CASE WHEN p_expected ? 'traffic' THEN
-  (SELECT m.measurement_fingerprint FROM route_traffic_measurements(
-   p_scope,coalesce(p_environment_id::text,''),p_account_id,p_app_id,p_baseline_id,
-   p_expected #>> '{traffic,method}',p_expected #>> '{traffic,path}',
-   p_window_from,p_admission_until,p_completion_until
-  ) m) = p_expected #>> '{traffic,baseline}'
-  AND (SELECT m.measurement_fingerprint FROM route_traffic_measurements(
-   p_scope,coalesce(p_environment_id::text,''),p_account_id,p_app_id,p_candidate_id,
-   p_expected #>> '{traffic,method}',p_expected #>> '{traffic,path}',
-   p_window_from,p_admission_until,p_completion_until
-  ) m) = p_expected #>> '{traffic,candidate}'
- ELSE true END;
-$$;
-
-
---
--- Name: route_release_overlap_measurements(text[], text[], text, uuid, uuid, uuid, uuid, timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.route_release_overlap_measurements(p_methods text[], p_paths text[], p_scope text, p_account_id uuid, p_app_id uuid, p_baseline_id uuid, p_candidate_id uuid, p_window_from timestamp with time zone, p_completion_until timestamp with time zone, p_window_until timestamp with time zone) RETURNS TABLE(route_ordinal bigint, deployment_id text, requests bigint, weighted_sample_requests bigint, server_error_rate_pct double precision, latency_requests bigint, weighted_latency_sample_requests bigint, p95_ms integer, shared_minutes bigint, latency_shared_minutes bigint, shared_from timestamp with time zone, shared_until timestamp with time zone, unattributed boolean, admission_unknown boolean, route_unknown boolean, ambiguous_scope boolean, latency_unattributed boolean, latency_admission_unknown boolean, latency_route_unknown boolean, latency_ambiguous_scope boolean, measurement_fingerprint text)
-    LANGUAGE sql STABLE
-    AS $$
-WITH routes AS (
-  SELECT m.method, p.path, m.route_ordinal
-  FROM unnest(p_methods::text[]) WITH ORDINALITY AS m(method,route_ordinal)
-  JOIN unnest(p_paths::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
-), scoped_telemetry AS NOT MATERIALIZED (
-  SELECT t.method, t.route, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute, t.received_at, t.long_lived,
-         CASE WHEN p_scope::text='production' AND d.scope='default' THEN
-           CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
-                ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
-           ELSE true END AS in_scope
-  FROM request_telemetry t
-  LEFT JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
-  WHERE t.account_id=p_account_id::uuid AND t.app_id=p_app_id::uuid
-    AND t.deployment_id IN (p_baseline_id::uuid, p_candidate_id::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
-    AND t.received_at>=p_window_from::timestamptz
-    AND t.received_at<p_completion_until::timestamptz AND t.count>0
-    AND (t.admitted_minute IS NULL OR (t.admitted_minute>=p_window_from::timestamptz
-      AND t.admitted_minute<p_window_until::timestamptz))
-    AND NOT t.deployment_pinned AND NOT t.platform_refusal
-), telemetry AS NOT MATERIALIZED (
-  SELECT * FROM scoped_telemetry WHERE in_scope IS DISTINCT FROM false
-), exact AS (
-  -- The gateway stores missing attribution as the zero UUID.
-  SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
-         t.latency_ms, t.status, t.count, t.admitted_minute, t.long_lived, t.in_scope,
-         coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
-  FROM routes r
-  JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
-), attributed AS (
-  SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=p_app_id::uuid
-  WHERE e.in_scope AND e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
-    AND e.bucket<p_window_until::timestamptz
-), shared AS (
-  SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests,
-         sum(count) FILTER (WHERE NOT long_lived)::numeric AS minute_latency_requests,
-         count(DISTINCT deployment_id) FILTER (WHERE NOT long_lived)=2 AS latency_shared
-  FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
-), weighted AS (
-  -- Each signal gives both releases the same traffic mix across its shared
-  -- minutes. Session outcomes count toward the error rate.
-  SELECT a.*, s.minute_requests
-    / sum(a.count) OVER cohort AS request_weight,
-    CASE WHEN s.latency_shared AND NOT a.long_lived THEN
-      s.minute_latency_requests / sum(a.count) FILTER (WHERE NOT a.long_lived) OVER cohort
-    END AS latency_weight
-  FROM attributed a JOIN shared s USING (route_ordinal,bucket)
-  WINDOW cohort AS (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id)
-), latencies AS (
-  SELECT route_ordinal,deployment_id,latency_ms,sum(count)::bigint AS requests,
-         sum(count * request_weight) AS weighted_requests,
-         coalesce(sum(count * request_weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors,
-         max(request_weight) AS max_request_weight,
-         sum(count) FILTER (WHERE latency_weight IS NOT NULL) AS latency_requests,
-         sum(count * latency_weight) AS weighted_latency_requests,
-         max(latency_weight) AS max_latency_weight
-  FROM weighted GROUP BY route_ordinal,deployment_id,latency_ms
-), ranked AS (
-  SELECT *, sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
-            sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS latency_total
-  FROM latencies
-), shared_bounds AS (
-  SELECT s.route_ordinal, count(*)::bigint AS shared_minutes,
-         count(*) FILTER (WHERE s.latency_shared)::bigint AS latency_shared_minutes, min(s.bucket)::timestamptz AS shared_from,
-         (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until
-  FROM shared s GROUP BY s.route_ordinal
-), signals AS (
-  SELECT false AS latency_only UNION ALL SELECT true AS latency_only
-), scope_gaps AS MATERIALIZED (
-  SELECT DISTINCT method, route, long_lived FROM telemetry WHERE in_scope IS NULL
-), fallback_minutes AS (
-  -- Group unclassified traffic once per signal. A missing minute or
-  -- deployment, or traffic from both releases, leaves every route for
-  -- that method uncertain. A known release needs an opposing sample.
-  SELECT t.method, t.admitted_minute AS bucket, signal.latency_only,
-         min(t.deployment_id::text)::uuid AS deployment_id,
-         (t.admitted_minute IS NULL
-           OR bool_or(t.deployment_id='00000000-0000-0000-0000-000000000000'::uuid)
-           OR count(DISTINCT t.deployment_id)>1) AS ambiguous
-  FROM telemetry t CROSS JOIN signals signal
-  WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
-    AND (NOT signal.latency_only OR NOT t.long_lived)
-  GROUP BY t.method, t.admitted_minute, signal.latency_only
-), fallback_route_gaps AS (
-  SELECT r.route_ordinal, f.latency_only
-  FROM routes r JOIN (
-    SELECT DISTINCT method, latency_only FROM fallback_minutes WHERE ambiguous
-  ) f USING (method)
-  UNION
-  SELECT e.route_ordinal, f.latency_only
-  FROM exact e JOIN routes r USING (route_ordinal)
-  JOIN fallback_minutes f ON f.method=r.method AND f.bucket=e.bucket
-  WHERE NOT f.ambiguous AND e.deployment_id IS DISTINCT FROM f.deployment_id
-    AND (NOT f.latency_only OR NOT e.long_lived)
-), coverage AS (
-  SELECT r.route_ordinal, signal.latency_only,
-         -- The cutover minute may contain completions from either lane.
-         EXISTS (
-           SELECT 1 FROM scope_gaps t WHERE t.method=r.method
-             AND t.route IN (r.path,r.method || ' ' || r.path,'__route_other__',r.method || ' __route_other__')
-             AND (NOT signal.latency_only OR NOT t.long_lived)
-         ) AS ambiguous_scope,
-         -- Unattributed requests can make an additional minute shared.
-         EXISTS (
-           SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
-             AND e.deployment_id IS NULL AND e.admitted_minute IS NOT NULL
-             AND (NOT signal.latency_only OR NOT e.long_lived)
-             AND e.bucket >= (
-               SELECT max(date_bin('1 minute',d.created_at,'epoch'::timestamptz))
-               FROM deployments d
-               WHERE d.app_id=p_app_id::uuid AND d.id IN (p_baseline_id::uuid, p_candidate_id::uuid)
-             )
-           GROUP BY e.bucket
-           HAVING sum(e.count)>1 OR EXISTS (
-             SELECT 1 FROM attributed a WHERE a.route_ordinal=r.route_ordinal AND a.bucket=e.bucket
-               AND (NOT signal.latency_only OR NOT a.long_lived)
-           )
-         ) AS unattributed,
-         -- A late row without an admission timestamp can belong to a shared
-         -- minute even if its deployment is also missing.
-         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
-                 AND e.admitted_minute IS NULL AND (NOT signal.latency_only OR NOT e.long_lived)) AS admission_unknown,
-         (f.route_ordinal IS NOT NULL)::boolean AS route_unknown
-  FROM routes r CROSS JOIN signals signal
-  LEFT JOIN fallback_route_gaps f ON f.route_ordinal=r.route_ordinal AND f.latency_only=signal.latency_only
-), measurements AS (
-SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
-       sum(requests)::bigint AS requests,
-       -- Count how many requests would be needed if each carried the largest weight.
-       floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
-       round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
-       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
-       coalesce(floor(round(sum(weighted_latency_requests) / max(max_latency_weight),12)),0)::bigint AS weighted_latency_sample_requests,
-       coalesce(min(latency_ms) FILTER (WHERE weighted_latency_requests>0 AND round(cumulative / latency_total,12) >= 0.95),0)::int AS p95_ms,
-       shared_minutes,latency_shared_minutes,shared_from,shared_until,
-       reliability.unattributed, reliability.admission_unknown, reliability.route_unknown, reliability.ambiguous_scope,
-       latency.unattributed AS latency_unattributed, latency.admission_unknown AS latency_admission_unknown,
-       latency.route_unknown AS latency_route_unknown, latency.ambiguous_scope AS latency_ambiguous_scope
-FROM ranked JOIN shared_bounds USING (route_ordinal)
-JOIN coverage reliability ON reliability.route_ordinal=ranked.route_ordinal AND NOT reliability.latency_only
-JOIN coverage latency ON latency.route_ordinal=ranked.route_ordinal AND latency.latency_only
-GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,latency_shared_minutes,shared_from,shared_until,
-         reliability.unattributed,reliability.admission_unknown,reliability.route_unknown,reliability.ambiguous_scope,
-         latency.unattributed,latency.admission_unknown,latency.route_unknown,latency.ambiguous_scope
-), fingerprint AS (
-  -- Hash the ordered batch once, using epoch values to keep time zone settings out of the digest.
-  SELECT encode(sha256(convert_to((jsonb_agg(to_jsonb(m) || jsonb_build_object(
-    'shared_from',extract(epoch FROM m.shared_from),'shared_until',extract(epoch FROM m.shared_until))
-    ORDER BY m.route_ordinal,m.deployment_id))::text,'UTF8')),'hex') AS value
-  FROM measurements m
-)
-SELECT m.*, f.value FROM measurements m CROSS JOIN fingerprint f;
-$$;
-
-
---
--- Name: route_traffic_measurements(text, text, uuid, uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.route_traffic_measurements(p_scope text, p_environment_id text, p_account_id uuid, p_app_id uuid, p_deployment_id uuid, p_method text, p_path text, p_window_from timestamp with time zone, p_window_until timestamp with time zone, p_cohort_completed_until timestamp with time zone) RETURNS TABLE(requests bigint, error_requests bigint, latency_requests bigint, p95_ms integer, last_observed_at timestamp with time zone, ambiguous_scope boolean, route_unknown boolean, admission_unknown boolean, measurement_fingerprint text)
-    LANGUAGE sql STABLE
-    AS $$
-WITH route_rows AS (
-  SELECT t.latency_ms, t.count, t.status, t.received_at, t.long_lived,
-         t.route IN ('__route_other__', t.method || ' __route_other__') AS fallback_route,
-         (p_cohort_completed_until::timestamptz IS NOT NULL AND t.admitted_minute IS NULL) AS missing_admission,
-         CASE WHEN p_scope::text='' THEN true
-              WHEN d.id IS NULL THEN NULL
-              -- Production used the legacy default scope before named cutover.
-              -- Use deployment creation as the lower bound. Promotion to
-              -- 100% can happen after a release has already served traffic.
-              WHEN p_scope::text='production' AND d.scope='default' THEN
-                CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
-                     ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
-              WHEN d.scope<>p_scope::text THEN false
-              WHEN d.scope='default' THEN true
-              WHEN EXISTS (
-                SELECT 1 FROM project_environment_workload_deployment_specs ds
-                JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
-                WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-                AND spec.environment_id=nullif(p_environment_id::text,'')::uuid
-              ) THEN true
-              ELSE NULL END AS in_scope
-  FROM request_telemetry t
-  LEFT JOIN deployments d ON p_scope::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
-  WHERE t.account_id=p_account_id AND t.app_id=p_app_id
-  AND (p_deployment_id::uuid IS NULL OR t.deployment_id IN (
-    p_deployment_id::uuid, '00000000-0000-0000-0000-000000000000'::uuid
-  ))
-  AND t.method=p_method::text
-  AND t.route IN (p_path::text, t.method || ' ' || p_path::text, '__route_other__', t.method || ' __route_other__')
-  AND t.received_at>=p_window_from
-  AND t.received_at<coalesce(p_cohort_completed_until::timestamptz,p_window_until::timestamptz)
-  AND (p_cohort_completed_until::timestamptz IS NULL OR t.admitted_minute IS NULL
-       OR (t.admitted_minute>=p_window_from AND t.admitted_minute<p_window_until))
-), latencies AS (
-  SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope AND NOT fallback_route),0)::bigint AS requests,
-         coalesce(sum(count) FILTER (WHERE in_scope AND NOT fallback_route AND NOT long_lived),0)::bigint AS latency_requests,
-         sum(count) FILTER (WHERE in_scope AND NOT fallback_route AND status >= 400)::bigint AS errors,
-         max(received_at) FILTER (WHERE in_scope AND NOT fallback_route) AS last_received,
-         bool_or(in_scope IS NULL) AS ambiguous_scope,
-         bool_or(fallback_route AND in_scope IS DISTINCT FROM false) AS route_unknown,
-         bool_or(in_scope AND missing_admission) AS admission_unknown
-  FROM route_rows GROUP BY latency_ms
-), ranked AS (
-  SELECT *, sum(latency_requests) OVER (ORDER BY latency_ms) AS cumulative,
-            sum(latency_requests) OVER () AS total
-  FROM latencies
-), measurements AS (
-SELECT coalesce(sum(requests),0)::bigint AS requests,
-       coalesce(sum(errors),0)::bigint AS error_requests,
-       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
-       coalesce(min(latency_ms) FILTER (WHERE latency_requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
-       max(last_received)::timestamptz AS last_observed_at,
-       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope,
-       coalesce(bool_or(route_unknown),false)::boolean AS route_unknown,
-       coalesce(bool_or(admission_unknown),false)::boolean AS admission_unknown
-FROM ranked
-)
-SELECT m.*, encode(sha256(convert_to((to_jsonb(m) || jsonb_build_object(
- 'last_observed_at',extract(epoch FROM m.last_observed_at)))::text,'UTF8')),'hex')
-FROM measurements m;
-$$;
-
-
---
 -- Name: valid_object_conditional_url_request(jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29447,6 +29183,18 @@ END $$;
 
 
 --
+-- Name: request_analytics_counts_window(text, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.request_analytics_counts_window(node text, window_from timestamp with time zone) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT EXISTS(SELECT 1 FROM request_analytics_node_coverage a JOIN request_telemetry_coverage c ON c.node_name=a.node_name
+  WHERE a.node_name=node AND a.boot_id=c.boot_id AND a.counting_since<=window_from AND a.heartbeat_at>=c.received_at)
+$$;
+
+
+--
 -- Name: request_analytics_coverage_gaps(uuid[], timestamp with time zone, timestamp with time zone, timestamp with time zone, boolean); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29549,18 +29297,6 @@ WITH scope AS (
  AND w.bucket_start<p_window_until::timestamptz AND w.bucket_start+interval '1 minute'>p_window_from::timestamptz
 )
 SELECT DISTINCT gaps.app_id, gaps.reason FROM gaps WHERE gaps.reason IS NOT NULL
-$$;
-
-
---
--- Name: request_analytics_counts_window(text, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.request_analytics_counts_window(node text, window_from timestamp with time zone) RETURNS boolean
-    LANGUAGE sql STABLE
-    AS $$
- SELECT EXISTS(SELECT 1 FROM request_analytics_node_coverage a JOIN request_telemetry_coverage c ON c.node_name=a.node_name
-  WHERE a.node_name=node AND a.boot_id=c.boot_id AND a.counting_since<=window_from AND a.heartbeat_at>=c.received_at)
 $$;
 
 
@@ -30313,6 +30049,200 @@ $$;
 
 
 --
+-- Name: route_release_measurements_match(uuid, uuid, text, uuid, uuid, uuid, timestamp with time zone, timestamp with time zone, timestamp with time zone, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.route_release_measurements_match(p_account_id uuid, p_app_id uuid, p_scope text, p_environment_id uuid, p_baseline_id uuid, p_candidate_id uuid, p_window_from timestamp with time zone, p_admission_until timestamp with time zone, p_completion_until timestamp with time zone, p_expected jsonb) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+SELECT CASE WHEN p_expected ? 'overlap' THEN
+ coalesce((
+  SELECT m.measurement_fingerprint
+  FROM route_release_overlap_measurements(
+   ARRAY(SELECT jsonb_array_elements_text(p_expected #> '{overlap,methods}')),
+   ARRAY(SELECT jsonb_array_elements_text(p_expected #> '{overlap,paths}')),
+   p_scope,p_account_id,p_app_id,p_baseline_id,p_candidate_id,
+   p_window_from,p_completion_until,p_admission_until
+  ) m LIMIT 1
+ ),'') = p_expected #>> '{overlap,fingerprint}'
+ ELSE true END
+ AND CASE WHEN p_expected ? 'traffic' THEN
+  (SELECT m.measurement_fingerprint FROM route_traffic_measurements(
+   p_scope,coalesce(p_environment_id::text,''),p_account_id,p_app_id,p_baseline_id,
+   p_expected #>> '{traffic,method}',p_expected #>> '{traffic,path}',
+   p_window_from,p_admission_until,p_completion_until
+  ) m) = p_expected #>> '{traffic,baseline}'
+  AND (SELECT m.measurement_fingerprint FROM route_traffic_measurements(
+   p_scope,coalesce(p_environment_id::text,''),p_account_id,p_app_id,p_candidate_id,
+   p_expected #>> '{traffic,method}',p_expected #>> '{traffic,path}',
+   p_window_from,p_admission_until,p_completion_until
+  ) m) = p_expected #>> '{traffic,candidate}'
+ ELSE true END;
+$$;
+
+
+--
+-- Name: route_release_overlap_measurements(text[], text[], text, uuid, uuid, uuid, uuid, timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.route_release_overlap_measurements(p_methods text[], p_paths text[], p_scope text, p_account_id uuid, p_app_id uuid, p_baseline_id uuid, p_candidate_id uuid, p_window_from timestamp with time zone, p_completion_until timestamp with time zone, p_window_until timestamp with time zone) RETURNS TABLE(route_ordinal bigint, deployment_id text, requests bigint, weighted_sample_requests bigint, server_error_rate_pct double precision, latency_requests bigint, weighted_latency_sample_requests bigint, p95_ms integer, shared_minutes bigint, latency_shared_minutes bigint, shared_from timestamp with time zone, shared_until timestamp with time zone, unattributed boolean, admission_unknown boolean, route_unknown boolean, ambiguous_scope boolean, latency_unattributed boolean, latency_admission_unknown boolean, latency_route_unknown boolean, latency_ambiguous_scope boolean, measurement_fingerprint text)
+    LANGUAGE sql STABLE
+    AS $$
+WITH routes AS (
+  SELECT m.method, p.path, m.route_ordinal
+  FROM unnest(p_methods::text[]) WITH ORDINALITY AS m(method,route_ordinal)
+  JOIN unnest(p_paths::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
+), scoped_telemetry AS NOT MATERIALIZED (
+  SELECT t.method, t.route, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute, t.received_at, t.long_lived,
+         CASE WHEN p_scope::text='production' AND d.scope='default' THEN
+           CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
+                ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
+           ELSE true END AS in_scope
+  FROM request_telemetry t
+  LEFT JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+  WHERE t.account_id=p_account_id::uuid AND t.app_id=p_app_id::uuid
+    AND t.deployment_id IN (p_baseline_id::uuid, p_candidate_id::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+    AND t.received_at>=p_window_from::timestamptz
+    AND t.received_at<p_completion_until::timestamptz AND t.count>0
+    AND (t.admitted_minute IS NULL OR (t.admitted_minute>=p_window_from::timestamptz
+      AND t.admitted_minute<p_window_until::timestamptz))
+    AND NOT t.deployment_pinned AND NOT t.platform_refusal
+), telemetry AS NOT MATERIALIZED (
+  SELECT * FROM scoped_telemetry WHERE in_scope IS DISTINCT FROM false
+), exact AS (
+  -- The gateway stores missing attribution as the zero UUID.
+  SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
+         t.latency_ms, t.status, t.count, t.admitted_minute, t.long_lived, t.in_scope,
+         coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
+  FROM routes r
+  JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
+), attributed AS (
+  SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=p_app_id::uuid
+  WHERE e.in_scope AND e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+    AND e.bucket<p_window_until::timestamptz
+), shared AS (
+  SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests,
+         sum(count) FILTER (WHERE NOT long_lived)::numeric AS minute_latency_requests,
+         count(DISTINCT deployment_id) FILTER (WHERE NOT long_lived)=2 AS latency_shared
+  FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
+), weighted AS (
+  -- Each signal gives both releases the same traffic mix across its shared
+  -- minutes. Session outcomes count toward the error rate.
+  SELECT a.*, s.minute_requests
+    / sum(a.count) OVER cohort AS request_weight,
+    CASE WHEN s.latency_shared AND NOT a.long_lived THEN
+      s.minute_latency_requests / sum(a.count) FILTER (WHERE NOT a.long_lived) OVER cohort
+    END AS latency_weight
+  FROM attributed a JOIN shared s USING (route_ordinal,bucket)
+  WINDOW cohort AS (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id)
+), latencies AS (
+  SELECT route_ordinal,deployment_id,latency_ms,sum(count)::bigint AS requests,
+         sum(count * request_weight) AS weighted_requests,
+         coalesce(sum(count * request_weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors,
+         max(request_weight) AS max_request_weight,
+         sum(count) FILTER (WHERE latency_weight IS NOT NULL) AS latency_requests,
+         sum(count * latency_weight) AS weighted_latency_requests,
+         max(latency_weight) AS max_latency_weight
+  FROM weighted GROUP BY route_ordinal,deployment_id,latency_ms
+), ranked AS (
+  SELECT *, sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS latency_total
+  FROM latencies
+), shared_bounds AS (
+  SELECT s.route_ordinal, count(*)::bigint AS shared_minutes,
+         count(*) FILTER (WHERE s.latency_shared)::bigint AS latency_shared_minutes, min(s.bucket)::timestamptz AS shared_from,
+         (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until
+  FROM shared s GROUP BY s.route_ordinal
+), signals AS (
+  SELECT false AS latency_only UNION ALL SELECT true AS latency_only
+), scope_gaps AS MATERIALIZED (
+  SELECT DISTINCT method, route, long_lived FROM telemetry WHERE in_scope IS NULL
+), fallback_minutes AS (
+  -- Group unclassified traffic once per signal. A missing minute or
+  -- deployment, or traffic from both releases, leaves every route for
+  -- that method uncertain. A known release needs an opposing sample.
+  SELECT t.method, t.admitted_minute AS bucket, signal.latency_only,
+         min(t.deployment_id::text)::uuid AS deployment_id,
+         (t.admitted_minute IS NULL
+           OR bool_or(t.deployment_id='00000000-0000-0000-0000-000000000000'::uuid)
+           OR count(DISTINCT t.deployment_id)>1) AS ambiguous
+  FROM telemetry t CROSS JOIN signals signal
+  WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
+    AND (NOT signal.latency_only OR NOT t.long_lived)
+  GROUP BY t.method, t.admitted_minute, signal.latency_only
+), fallback_route_gaps AS (
+  SELECT r.route_ordinal, f.latency_only
+  FROM routes r JOIN (
+    SELECT DISTINCT method, latency_only FROM fallback_minutes WHERE ambiguous
+  ) f USING (method)
+  UNION
+  SELECT e.route_ordinal, f.latency_only
+  FROM exact e JOIN routes r USING (route_ordinal)
+  JOIN fallback_minutes f ON f.method=r.method AND f.bucket=e.bucket
+  WHERE NOT f.ambiguous AND e.deployment_id IS DISTINCT FROM f.deployment_id
+    AND (NOT f.latency_only OR NOT e.long_lived)
+), coverage AS (
+  SELECT r.route_ordinal, signal.latency_only,
+         -- The cutover minute may contain completions from either lane.
+         EXISTS (
+           SELECT 1 FROM scope_gaps t WHERE t.method=r.method
+             AND t.route IN (r.path,r.method || ' ' || r.path,'__route_other__',r.method || ' __route_other__')
+             AND (NOT signal.latency_only OR NOT t.long_lived)
+         ) AS ambiguous_scope,
+         -- Unattributed requests can make an additional minute shared.
+         EXISTS (
+           SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
+             AND e.deployment_id IS NULL AND e.admitted_minute IS NOT NULL
+             AND (NOT signal.latency_only OR NOT e.long_lived)
+             AND e.bucket >= (
+               SELECT max(date_bin('1 minute',d.created_at,'epoch'::timestamptz))
+               FROM deployments d
+               WHERE d.app_id=p_app_id::uuid AND d.id IN (p_baseline_id::uuid, p_candidate_id::uuid)
+             )
+           GROUP BY e.bucket
+           HAVING sum(e.count)>1 OR EXISTS (
+             SELECT 1 FROM attributed a WHERE a.route_ordinal=r.route_ordinal AND a.bucket=e.bucket
+               AND (NOT signal.latency_only OR NOT a.long_lived)
+           )
+         ) AS unattributed,
+         -- A late row without an admission timestamp can belong to a shared
+         -- minute even if its deployment is also missing.
+         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
+                 AND e.admitted_minute IS NULL AND (NOT signal.latency_only OR NOT e.long_lived)) AS admission_unknown,
+         (f.route_ordinal IS NOT NULL)::boolean AS route_unknown
+  FROM routes r CROSS JOIN signals signal
+  LEFT JOIN fallback_route_gaps f ON f.route_ordinal=r.route_ordinal AND f.latency_only=signal.latency_only
+), measurements AS (
+SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
+       sum(requests)::bigint AS requests,
+       -- Count how many requests would be needed if each carried the largest weight.
+       floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
+       round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
+       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
+       coalesce(floor(round(sum(weighted_latency_requests) / max(max_latency_weight),12)),0)::bigint AS weighted_latency_sample_requests,
+       coalesce(min(latency_ms) FILTER (WHERE weighted_latency_requests>0 AND round(cumulative / latency_total,12) >= 0.95),0)::int AS p95_ms,
+       shared_minutes,latency_shared_minutes,shared_from,shared_until,
+       reliability.unattributed, reliability.admission_unknown, reliability.route_unknown, reliability.ambiguous_scope,
+       latency.unattributed AS latency_unattributed, latency.admission_unknown AS latency_admission_unknown,
+       latency.route_unknown AS latency_route_unknown, latency.ambiguous_scope AS latency_ambiguous_scope
+FROM ranked JOIN shared_bounds USING (route_ordinal)
+JOIN coverage reliability ON reliability.route_ordinal=ranked.route_ordinal AND NOT reliability.latency_only
+JOIN coverage latency ON latency.route_ordinal=ranked.route_ordinal AND latency.latency_only
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,latency_shared_minutes,shared_from,shared_until,
+         reliability.unattributed,reliability.admission_unknown,reliability.route_unknown,reliability.ambiguous_scope,
+         latency.unattributed,latency.admission_unknown,latency.route_unknown,latency.ambiguous_scope
+), fingerprint AS (
+  -- Hash the ordered batch once, using epoch values to keep time zone settings out of the digest.
+  SELECT encode(sha256(convert_to((jsonb_agg(to_jsonb(m) || jsonb_build_object(
+    'shared_from',extract(epoch FROM m.shared_from),'shared_until',extract(epoch FROM m.shared_until))
+    ORDER BY m.route_ordinal,m.deployment_id))::text,'UTF8')),'hex') AS value
+  FROM measurements m
+)
+SELECT m.*, f.value FROM measurements m CROSS JOIN fingerprint f;
+$$;
+
+
+--
 -- Name: route_removal_check(uuid, text, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30551,6 +30481,76 @@ BEGIN
         ON CONFLICT (event, source_id) DO NOTHING;
     RETURN NEW;
 END;
+$$;
+
+
+--
+-- Name: route_traffic_measurements(text, text, uuid, uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.route_traffic_measurements(p_scope text, p_environment_id text, p_account_id uuid, p_app_id uuid, p_deployment_id uuid, p_method text, p_path text, p_window_from timestamp with time zone, p_window_until timestamp with time zone, p_cohort_completed_until timestamp with time zone) RETURNS TABLE(requests bigint, error_requests bigint, latency_requests bigint, p95_ms integer, last_observed_at timestamp with time zone, ambiguous_scope boolean, route_unknown boolean, admission_unknown boolean, measurement_fingerprint text)
+    LANGUAGE sql STABLE
+    AS $$
+WITH route_rows AS (
+  SELECT t.latency_ms, t.count, t.status, t.received_at, t.long_lived,
+         t.route IN ('__route_other__', t.method || ' __route_other__') AS fallback_route,
+         (p_cohort_completed_until::timestamptz IS NOT NULL AND t.admitted_minute IS NULL) AS missing_admission,
+         CASE WHEN p_scope::text='' THEN true
+              WHEN d.id IS NULL THEN NULL
+              -- Production used the legacy default scope before named cutover.
+              -- Use deployment creation as the lower bound. Promotion to
+              -- 100% can happen after a release has already served traffic.
+              WHEN p_scope::text='production' AND d.scope='default' THEN
+                CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
+                     ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
+              WHEN d.scope<>p_scope::text THEN false
+              WHEN d.scope='default' THEN true
+              WHEN EXISTS (
+                SELECT 1 FROM project_environment_workload_deployment_specs ds
+                JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+                WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+                AND spec.environment_id=nullif(p_environment_id::text,'')::uuid
+              ) THEN true
+              ELSE NULL END AS in_scope
+  FROM request_telemetry t
+  LEFT JOIN deployments d ON p_scope::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
+  WHERE t.account_id=p_account_id AND t.app_id=p_app_id
+  AND (p_deployment_id::uuid IS NULL OR t.deployment_id IN (
+    p_deployment_id::uuid, '00000000-0000-0000-0000-000000000000'::uuid
+  ))
+  AND t.method=p_method::text
+  AND t.route IN (p_path::text, t.method || ' ' || p_path::text, '__route_other__', t.method || ' __route_other__')
+  AND t.received_at>=p_window_from
+  AND t.received_at<coalesce(p_cohort_completed_until::timestamptz,p_window_until::timestamptz)
+  AND (p_cohort_completed_until::timestamptz IS NULL OR t.admitted_minute IS NULL
+       OR (t.admitted_minute>=p_window_from AND t.admitted_minute<p_window_until))
+), latencies AS (
+  SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope AND NOT fallback_route),0)::bigint AS requests,
+         coalesce(sum(count) FILTER (WHERE in_scope AND NOT fallback_route AND NOT long_lived),0)::bigint AS latency_requests,
+         sum(count) FILTER (WHERE in_scope AND NOT fallback_route AND status >= 400)::bigint AS errors,
+         max(received_at) FILTER (WHERE in_scope AND NOT fallback_route) AS last_received,
+         bool_or(in_scope IS NULL) AS ambiguous_scope,
+         bool_or(fallback_route AND in_scope IS DISTINCT FROM false) AS route_unknown,
+         bool_or(in_scope AND missing_admission) AS admission_unknown
+  FROM route_rows GROUP BY latency_ms
+), ranked AS (
+  SELECT *, sum(latency_requests) OVER (ORDER BY latency_ms) AS cumulative,
+            sum(latency_requests) OVER () AS total
+  FROM latencies
+), measurements AS (
+SELECT coalesce(sum(requests),0)::bigint AS requests,
+       coalesce(sum(errors),0)::bigint AS error_requests,
+       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
+       coalesce(min(latency_ms) FILTER (WHERE latency_requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
+       max(last_received)::timestamptz AS last_observed_at,
+       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope,
+       coalesce(bool_or(route_unknown),false)::boolean AS route_unknown,
+       coalesce(bool_or(admission_unknown),false)::boolean AS admission_unknown
+FROM ranked
+)
+SELECT m.*, encode(sha256(convert_to((to_jsonb(m) || jsonb_build_object(
+ 'last_observed_at',extract(epoch FROM m.last_observed_at)))::text,'UTF8')),'hex')
+FROM measurements m;
 $$;
 
 

@@ -39,7 +39,7 @@ func (c *Client) ListDeploymentsAll(ctx context.Context) ([]DeploymentResponse, 
 // ListAppDeploymentsAll walks the cursor on GET /v1/apps/{slug}/deployments
 // until the server returns an empty cursor.
 func (c *Client) ListAppDeploymentsAll(ctx context.Context, slug string) ([]DeploymentResponse, error) {
-	deployments, _, _, err := c.listAppDeploymentsAll(ctx, slug, false)
+	deployments, _, _, err := c.listAppDeploymentHistory(ctx, slug, omitAppDeploymentGraph)
 	return deployments, err
 }
 
@@ -53,14 +53,28 @@ func (c *Client) ListAppDeploymentsWithProductionGraph(ctx context.Context, slug
 // ListAppDeploymentsWithProductionCanary reads the active and candidate graph
 // members from the first page of deployment history.
 func (c *Client) ListAppDeploymentsWithProductionCanary(ctx context.Context, slug string) ([]DeploymentResponse, string, string, error) {
-	return c.listAppDeploymentsAll(ctx, slug, true)
+	return c.listAppDeploymentHistory(ctx, slug, includeAppDeploymentGraph)
 }
 
-func (c *Client) listAppDeploymentsAll(ctx context.Context, slug string, includeProductionGraph bool) ([]DeploymentResponse, string, string, error) {
+// ListAppDeploymentsForProductionRouting returns the first deployment page when
+// it identifies the Production graph. Legacy weighted routing uses the full history.
+func (c *Client) ListAppDeploymentsForProductionRouting(ctx context.Context, slug string) ([]DeploymentResponse, string, string, error) {
+	return c.listAppDeploymentHistory(ctx, slug, preferAppDeploymentGraph)
+}
+
+type appDeploymentGraphMode uint8
+
+const (
+	omitAppDeploymentGraph appDeploymentGraphMode = iota
+	includeAppDeploymentGraph
+	preferAppDeploymentGraph
+)
+
+func (c *Client) listAppDeploymentHistory(ctx context.Context, slug string, graphMode appDeploymentGraphMode) ([]DeploymentResponse, string, string, error) {
 	var out []DeploymentResponse
 	var cursor, graphDeploymentID, candidateDeploymentID string
 	for {
-		page, err := c.listAppDeployments(ctx, slug, cursor, 200, includeProductionGraph && cursor == "")
+		page, err := c.listAppDeployments(ctx, slug, cursor, 200, graphMode != omitAppDeploymentGraph && cursor == "")
 		if err != nil {
 			return out, graphDeploymentID, candidateDeploymentID, err
 		}
@@ -69,7 +83,7 @@ func (c *Client) listAppDeploymentsAll(ctx context.Context, slug string, include
 			candidateDeploymentID = page.ProductionGraphCandidateDeploymentID
 		}
 		out = append(out, page.Items...)
-		if page.NextBefore == "" {
+		if page.NextBefore == "" || (graphMode == preferAppDeploymentGraph && graphDeploymentID != "") {
 			return out, graphDeploymentID, candidateDeploymentID, nil
 		}
 		cursor = page.NextBefore

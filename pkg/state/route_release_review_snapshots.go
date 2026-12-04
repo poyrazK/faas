@@ -108,7 +108,10 @@ func saveRouteReleaseSnapshotWithBudget[T any](ctx context.Context, s *PgStore, 
 	if err != nil {
 		return empty, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := setRouteAnalyticsStatementTimeout(ctx, tx, api.RouteAnalyticsQueryTimeout); err != nil {
+		return empty, mapErr(err)
+	}
 	// Both budget writers take this lock before changing the effective
 	// policy. Read it after acquiring the lock and hold it through the save.
 	if _, err := sqlc.New().LockRoutePolicyAccount(ctx, tx, sqlc.LockRoutePolicyAccountParams{AccountID: accountID, AppID: appID}); err != nil {

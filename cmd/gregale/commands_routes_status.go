@@ -96,16 +96,16 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 		fetchRouteStatusDeploymentEvidence(ctx, client, slug, id, &in, unavailable)
 		graphCtx, cancelGraphRead = context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
 	}
-	deployments, graphDeploymentID, graphCandidateID, graphErr := client.ListAppDeploymentsWithProductionCanary(graphCtx, slug)
+	deployments, graphDeploymentID, graphCandidateID, graphErr := client.ListAppDeploymentsForProductionRouting(graphCtx, slug)
 	cancelGraphRead()
 	if graphErr != nil && (in.SelectedDeploymentID == "" || isNotFound(graphErr) ||
 		isHTTPStatus(graphErr, http.StatusUnauthorized) || isHTTPStatus(graphErr, http.StatusForbidden)) {
 		return in, graphErr
 	}
 	if graphErr == nil {
-		serving, candidate := routeStatusDeployments(deployments)
-		if graphDeploymentID != "" {
-			serving, candidate = graphDeploymentID, graphCandidateID
+		serving, candidate := graphDeploymentID, graphCandidateID
+		if serving == "" {
+			serving, candidate = routeStatusDeployments(deployments)
 		}
 		if in.SelectedDeploymentID == "" {
 			in.ServingDeploymentID, in.CandidateDeployment = serving, candidate

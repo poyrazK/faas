@@ -40,8 +40,7 @@ func routeAnalyticsReadTransaction[T any](ctx context.Context, s *PgStore, timeo
 		return zero, mapErr(err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := tx.Exec(ctx, `select set_config('statement_timeout', $1, true)`,
-		strconv.FormatInt(timeout.Milliseconds(), 10)); err != nil {
+	if err := setRouteAnalyticsStatementTimeout(ctx, tx, timeout); err != nil {
 		return zero, mapErr(err)
 	}
 	out, err := fn(tx)
@@ -53,6 +52,11 @@ func routeAnalyticsReadTransaction[T any](ctx context.Context, s *PgStore, timeo
 		return zero, err
 	}
 	return out, mapErr(tx.Commit(ctx))
+}
+
+func setRouteAnalyticsStatementTimeout(ctx context.Context, db sqlc.DBTX, timeout time.Duration) error {
+	_, err := db.Exec(ctx, `select set_config('statement_timeout', $1, true)`, strconv.FormatInt(timeout.Milliseconds(), 10))
+	return err
 }
 
 func (s *PgStore) RequestTelemetrySlowRoutes(ctx context.Context, arg sqlc.RequestTelemetrySlowRoutesParams) ([]sqlc.RequestTelemetrySlowRoutesRow, error) {

@@ -23,6 +23,7 @@ type routeStatusTestOptions struct {
 	changedMonitorRevision        bool
 	canaryReportRevision          int64
 	pagedIncidents                bool
+	historyUnavailable            bool
 }
 
 func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.Server {
@@ -41,6 +42,11 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 		}
 		switch r.URL.Path {
 		case "/v1/apps/demo/deployments":
+			if opts.historyUnavailable && r.URL.Query().Has("before") {
+				t.Error("route status requested historical deployments after receiving the Production graph")
+				api.WriteProblem(w, api.ErrCapacity("historical page unavailable"))
+				return
+			}
 			graphID := opts.graphDeploymentID
 			if r.URL.Query().Get("include_production_graph") == "true" {
 				if opts.graphUnavailable {
@@ -51,14 +57,18 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 				t.Errorf("deployment list did not request the Production graph: %s", r.URL.RawQuery)
 				graphID = ""
 			}
-			main.WriteJSONTest(w, api.DeploymentListResponse{ProductionGraphDeploymentID: graphID, ProductionGraphCandidateDeploymentID: opts.graphCandidateID, Items: []api.DeploymentResponse{
+			page := api.DeploymentListResponse{ProductionGraphDeploymentID: graphID, ProductionGraphCandidateDeploymentID: opts.graphCandidateID, Items: []api.DeploymentResponse{
 				{ID: "11111111-1111-4111-8111-111111111111", Status: "live", Scope: "production", TrafficPercent: 90},
 				{ID: "22222222-2222-4222-8222-222222222222", Status: "live", Scope: "production", TrafficPercent: 10, CanaryStep: 1, CanaryTotalSteps: 4},
 				{ID: "33333333-3333-4333-8333-333333333333", Status: "superseded", Revision: 3},
 				{ID: "44444444-4444-4444-8444-444444444444", Status: "live", Scope: "default", TrafficPercent: 100},
 				{ID: "55555555-5555-4555-8555-555555555555", Status: "live", Scope: "staging", TrafficPercent: 100},
 				{ID: "66666666-6666-4666-8666-666666666666", Status: "live", Scope: "production", TrafficPercent: 0},
-			}})
+			}}
+			if opts.historyUnavailable {
+				page.NextBefore = "2026-12-03T11:00:00Z"
+			}
+			main.WriteJSONTest(w, page)
 		case "/v1/apps/demo/analytics/route-customers":
 			if r.URL.Query().Get("deployment_id") != serving {
 				t.Errorf("usage read the wrong deployment: %s", r.URL.RawQuery)
@@ -221,7 +231,7 @@ func TestRoutesStatusCLIUsesProductionCanaryGraph(t *testing.T) {
 	const baseline = "66666666-6666-4666-8666-666666666666"
 	const candidate = "77777777-7777-4777-8777-777777777777"
 	for _, selected := range []bool{false, true} {
-		opts := routeStatusTestOptions{graphDeploymentID: baseline, graphCandidateID: candidate, canaryReportRevision: 1}
+		opts := routeStatusTestOptions{graphDeploymentID: baseline, graphCandidateID: candidate, canaryReportRevision: 1, historyUnavailable: true}
 		args := []string{"--json"}
 		if selected {
 			opts.selectedID = candidate
