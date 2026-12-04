@@ -139,3 +139,51 @@ func TestReadOnlyProfileSaveIsRefused(t *testing.T) {
 	}
 	<-done
 }
+
+// agentdTestOrg is an organization's resource namespace on the Scale plan.
+const agentdTestOrg = "99999999-9999-9999-9999-999999999999"
+
+// adr: 20261203195815 §1 — a session holding an organization's profile
+// saves it against the organization: under its namespace's key and within
+// its plan.
+func TestOrgBrowserProfileSavesAgainstTheOrganization(t *testing.T) {
+	_, store := openStore(t)
+	if _, err := store.CreateBrowserProfile(context.Background(), agentdTestOrg, "crm", 5); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(context.Background(), agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "web", IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, Browser: true,
+		BrowserProfile: &agentstore.BrowserProfileClaim{OwnerID: agentdTestOrg, Name: "crm", Mode: agentstore.BrowserProfileReadWrite}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "profile-save"}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "two profile saves", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return len(fake.persists) == 2
+	})
+	prof, err := store.SessionBrowserProfile(context.Background(), sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	grant := fake.persists[0].grant
+	start := fake.starts[0]
+	fake.mu.Unlock()
+	// vmmd checks a saved archive against the owner agentd names.
+	if p := start.GetBrowserProfile(); p == nil || p.GetOwnerId() != agentdTestOrg {
+		t.Fatalf("start's profile %v; want the organization as its owner", p)
+	}
+	scale := api.PlanScale.PlanIndex()
+	if len(grant.GetRefusal()) > 0 || grant.GetStorageKey() != agentstore.BrowserProfileSaveKey(agentdTestOrg, prof.ProfileID, grant.GetSnapshotId()) ||
+		grant.GetMaxBytes() != int64(api.SandboxBrowserProfileMaxMB[scale])<<20 {
+		t.Fatalf("an organization profile's save grant %v", grant)
+	}
+	if _, err := store.CloseSandbox(context.Background(), account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}

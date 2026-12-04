@@ -16494,6 +16494,7 @@ type RequestTelemetry struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202612 struct {
@@ -16539,6 +16540,7 @@ type RequestTelemetry202612 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202701 struct {
@@ -16584,6 +16586,7 @@ type RequestTelemetry202701 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202702 struct {
@@ -16629,6 +16632,7 @@ type RequestTelemetry202702 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetryAppGap struct {
@@ -16701,6 +16705,7 @@ type RequestTelemetryDefault struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type ReservedIpInventory struct {
@@ -17823,6 +17828,7 @@ type SandboxSession struct {
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
 	EgressProxyID pgtype.UUID
+	MaxActions    pgtype.Int4
 }
 
 type SandboxSessionCapture struct {
