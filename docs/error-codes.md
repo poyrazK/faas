@@ -500,6 +500,10 @@ The response's `title` and `detail` describe the failure.
 
 HTTP 409 Conflict · Cache preparation paused promotion
 
+### `cache_saved_check_limit`
+
+HTTP 409 Conflict · Saved cache check limit reached
+
 ### `cache_shrink_needs_evict`
 
 HTTP 409 Conflict · Shrinking needs --evict
@@ -1189,6 +1193,14 @@ HTTP 503 Service Unavailable · Compute admission unavailable
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
+
+### `function_handler_not_found`
+
+HTTP 422 Unprocessable Entity · Function handler not found
+
+This app is a function, and its source has no handler file
+
+See [Functions and runtimes](functions.md), [Errors](errors.md).
 
 ### `function_init_failed`
 

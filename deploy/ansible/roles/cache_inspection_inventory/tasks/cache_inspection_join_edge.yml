@@ -1,0 +1,28 @@
+---
+- name: Resolve the joining app edge's private control listener
+  ansible.builtin.set_fact:
+    faas_join_cache_inspection_address: >-
+      {{ faas_gateway_target_url | default('') | regex_replace('^tcp://', '') | regex_replace(':[0-9]+$', ':9109') }}
+
+- name: Verify that the joining app edge has a private control listener
+  ansible.builtin.assert:
+    that:
+      - faas_join_cache_inspection_address is match('^[^,\s]+:9109$')
+
+- name: Update the cache verification ingress inventory
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/cache_inspection_join_edge.py') }}"
+      - /etc/faas/cache-inspection-edge-targets
+      - "{{ faas_join_edge_action }}"
+      - "{{ inventory_hostname }}"
+      - "{{ faas_join_cache_inspection_address }}"
+    stdin: "{{ lookup('ansible.builtin.template', role_path ~ '/templates/cache-inspection-edge-targets.j2') }}"
+  delegate_to: "{{ faas_join_edge_control_host }}"
+  loop: "{{ faas_join_edge_control_planes }}"
+  loop_control:
+    loop_var: faas_join_edge_control_host
+  register: faas_join_edge_inventory_update
+  changed_when: (faas_join_edge_inventory_update.stdout | default('')) == 'updated'

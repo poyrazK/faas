@@ -1,8 +1,10 @@
 package agents
 
-// Browser profiles (ADR-20261128180713 §2): named, account-scoped copies of
-// a sandbox browser's profile. apid creates a profile the first time a
-// session names it and records the session holding it; at most one live
+// Browser profiles (ADR-20261128180713 §2): named copies of a sandbox
+// browser's profile, owned by an account or by an organization's resource
+// namespace (ADR-20261203195815 §1). apid creates a personal profile the
+// first time a session names it, and an organization's when an owner or
+// admin asks, and records the session holding it; at most one live
 // session holds a profile read_write. agentd reserves each save against
 // SandboxSnapshotBytesPerAccount, and once vmmd has written the sealed
 // archive makes it the profile's current generation; the generation it
@@ -66,6 +68,13 @@ func ValidBrowserProfileName(name string) bool { return browserProfileNameRE.Mat
 // session may hold.
 var ErrBrowserProfileDeleting = errors.New("agents: the browser profile is being deleted")
 
+// ErrBrowserProfileNotFound is an organization's profile a session named
+// that does not exist (ADR-20261203195815 §1).
+var ErrBrowserProfileNotFound = errors.New("agents: no such browser profile")
+
+// ErrBrowserProfileExists is a create of a name the owner already has.
+var ErrBrowserProfileExists = errors.New("agents: the browser profile exists")
+
 // BrowserProfileInUseError is a profile another live session holds: as
 // its writer for a read_write claim, or at all for a delete.
 type BrowserProfileInUseError struct {
@@ -78,8 +87,12 @@ func (e *BrowserProfileInUseError) Error() string {
 
 // BrowserProfileClaim is the profile a new session holds.
 type BrowserProfileClaim struct {
-	Name string
-	Mode string
+	// OwnerID is the organization namespace that owns the profile
+	// (ADR-20261203195815 §2); empty is the session's account. An
+	// organization's profile must exist: a session never creates one.
+	OwnerID string
+	Name    string
+	Mode    string
 	// Kind is ProfileKindBrowser (the default) or ProfileKindDesktop.
 	Kind string
 	// Max is the plan's SandboxBrowserProfilesMax or
@@ -120,6 +133,10 @@ type BrowserProfile struct {
 // StorageKey is a profile never saved: the session starts with an empty
 // one.
 type SessionBrowserProfile struct {
+	// OwnerID and OwnerPlan are the profile's owner, the session's account
+	// or an organization (ADR-20261203195815 §1), whose plan bounds saves.
+	OwnerID    string
+	OwnerPlan  string
 	ProfileID  string
 	Mode       string
 	Kind       string
@@ -135,16 +152,27 @@ func BrowserProfileSaveKey(accountID, profileID, saveID string) string {
 }
 
 // holdBrowserProfile makes session hold the claimed profile, creating it
-// within the plan's profiles, inside the account's lock.
+// within the plan's profiles, inside the account's lock. An organization's
+// profile is held under the organization's lock as well, which its creates,
+// deletes and saves take.
 func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, accountID, sessionID string, c BrowserProfileClaim) error {
 	kind := c.kind()
 	if !ValidBrowserProfileName(c.Name) || (c.Mode != BrowserProfileReadWrite && c.Mode != BrowserProfileReadOnly) ||
 		(kind != ProfileKindBrowser && kind != ProfileKindDesktop) {
 		return fmt.Errorf("hold browser profile: invalid name %q, mode %q or kind %q", c.Name, c.Mode, kind)
 	}
-	row, err := s.q.LockSandboxBrowserProfile(ctx, tx, sqlc.LockSandboxBrowserProfileParams{AccountID: accountID, Name: c.Name})
+	owner := accountID
+	if c.OwnerID != "" && c.OwnerID != accountID {
+		owner = c.OwnerID
+		if err := s.q.LockAccountAgents(ctx, tx, owner); err != nil {
+			return fmt.Errorf("lock browser profile owner: %w", err)
+		}
+	}
+	row, err := s.q.LockSandboxBrowserProfile(ctx, tx, sqlc.LockSandboxBrowserProfileParams{AccountID: owner, Name: c.Name})
 	var id string
 	switch {
+	case errors.Is(err, pgx.ErrNoRows) && c.OwnerID != "":
+		return ErrBrowserProfileNotFound
 	case errors.Is(err, pgx.ErrNoRows):
 		n, err := s.q.CountSandboxBrowserProfiles(ctx, tx, sqlc.CountSandboxBrowserProfilesParams{AccountID: accountID, Kind: kind})
 		if err != nil {
@@ -185,6 +213,43 @@ func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, accountID, se
 		return fmt.Errorf("set session browser profile: %w", err)
 	}
 	return nil
+}
+
+// CreateBrowserProfile creates an empty profile for owner, an
+// organization namespace (ADR-20261203195815 §1), within max profiles.
+// It is a browser profile; desktop profiles stay personal.
+// ErrBrowserProfileExists: the name is taken, or still being deleted;
+// *LimitError: the owner has max.
+func (s *Store) CreateBrowserProfile(ctx context.Context, ownerID, name string, max int) (BrowserProfile, error) {
+	if !isUUID(ownerID) || !ValidBrowserProfileName(name) {
+		return BrowserProfile{}, fmt.Errorf("create browser profile: invalid owner or name %q", name)
+	}
+	var out BrowserProfile
+	err := s.locked(ctx, ownerID, func(tx pgx.Tx) error {
+		_, err := s.q.LockSandboxBrowserProfile(ctx, tx, sqlc.LockSandboxBrowserProfileParams{AccountID: ownerID, Name: name})
+		switch {
+		case err == nil:
+			return ErrBrowserProfileExists
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("lock browser profile: %w", err)
+		}
+		n, err := s.q.CountSandboxBrowserProfiles(ctx, tx, sqlc.CountSandboxBrowserProfilesParams{AccountID: ownerID, Kind: ProfileKindBrowser})
+		if err != nil {
+			return fmt.Errorf("count browser profiles: %w", err)
+		}
+		if int(n) >= max {
+			return &LimitError{Limit: "SandboxBrowserProfilesMax", Max: max, Observed: int(n)}
+		}
+		id, err := s.q.InsertSandboxBrowserProfile(ctx, tx, sqlc.InsertSandboxBrowserProfileParams{AccountID: ownerID, Name: name,
+			Kind: ProfileKindBrowser})
+		if err != nil {
+			return fmt.Errorf("insert browser profile: %w", err)
+		}
+		now := time.Now().UTC()
+		out = BrowserProfile{ID: id, Name: name, CreatedAt: now, UpdatedAt: now, LastUsedAt: now}
+		return nil
+	})
+	return out, err
 }
 
 // BrowserProfiles lists an account's browser profiles by name, at most
@@ -259,7 +324,8 @@ func (s *Store) SessionBrowserProfile(ctx context.Context, sessionID string) (Se
 	if err != nil {
 		return SessionBrowserProfile{}, fmt.Errorf("read session browser profile: %w", err)
 	}
-	return SessionBrowserProfile{ProfileID: r.ProfileID, Mode: r.Mode, Kind: r.Kind, Generation: int(r.Generation), StorageKey: r.StorageKey,
+	return SessionBrowserProfile{OwnerID: r.OwnerID, OwnerPlan: r.OwnerPlan, ProfileID: r.ProfileID, Mode: r.Mode, Kind: r.Kind,
+		Generation: int(r.Generation), StorageKey: r.StorageKey,
 		SealedKey: r.SealedKey, Bytes: r.Bytes}, nil
 }
 

@@ -88,6 +88,8 @@ type fakeStore struct {
 	proxyInUse map[string]bool
 	// challengeChannels are each account's CAPTCHA alert channel IDs.
 	challengeChannels map[string][]string
+	// orgProfiles are each organization namespace's browser profiles.
+	orgProfiles map[string][]agentstore.BrowserProfile
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {

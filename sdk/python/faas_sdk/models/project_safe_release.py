@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.project_release_configuration import ProjectReleaseConfiguration
     from ..models.project_release_verification import ProjectReleaseVerification
     from ..models.project_release_worker import ProjectReleaseWorker
+    from ..models.project_safe_release_image_pins import ProjectSafeReleaseImagePins
 
 
 T = TypeVar("T", bound="ProjectSafeRelease")
@@ -48,6 +49,8 @@ class ProjectSafeRelease:
     worker: ProjectReleaseWorker | Unset = UNSET
     """One graph-owned production push worker, its immutable binding intent and runtime admission evidence."""
     restored_release_id: str | Unset = UNSET
+    image_pins: ProjectSafeReleaseImagePins | Unset = UNSET
+    """Digest each tagged image service deploys, as the CLI resolved its Compose tag when it planned the release."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -90,6 +93,10 @@ class ProjectSafeRelease:
 
         restored_release_id = self.restored_release_id
 
+        image_pins: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.image_pins, Unset):
+            image_pins = self.image_pins.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -118,6 +125,8 @@ class ProjectSafeRelease:
             field_dict["worker"] = worker
         if restored_release_id is not UNSET:
             field_dict["restored_release_id"] = restored_release_id
+        if image_pins is not UNSET:
+            field_dict["image_pins"] = image_pins
 
         return field_dict
 
@@ -128,6 +137,7 @@ class ProjectSafeRelease:
         from ..models.project_release_configuration import ProjectReleaseConfiguration
         from ..models.project_release_verification import ProjectReleaseVerification
         from ..models.project_release_worker import ProjectReleaseWorker
+        from ..models.project_safe_release_image_pins import ProjectSafeReleaseImagePins
 
         d = dict(src_dict)
         status = check_project_safe_release_status(d.pop("status"))
@@ -183,6 +193,13 @@ class ProjectSafeRelease:
 
         restored_release_id = d.pop("restored_release_id", UNSET)
 
+        _image_pins = d.pop("image_pins", UNSET)
+        image_pins: ProjectSafeReleaseImagePins | Unset
+        if isinstance(_image_pins, Unset):
+            image_pins = UNSET
+        else:
+            image_pins = ProjectSafeReleaseImagePins.from_dict(_image_pins)
+
         project_safe_release = cls(
             status=status,
             previous_release_id=previous_release_id,
@@ -197,6 +214,7 @@ class ProjectSafeRelease:
             release_command=release_command,
             worker=worker,
             restored_release_id=restored_release_id,
+            image_pins=image_pins,
         )
 
         project_safe_release.additional_properties = d

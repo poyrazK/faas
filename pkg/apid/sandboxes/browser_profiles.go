@@ -32,7 +32,7 @@ var browserProfilesListMax = api.SandboxBrowserProfilesMax[len(api.SandboxBrowse
 // validBrowserProfile admits browser_profile for a browser session within
 // the plan, where the operator turned profiles on. It runs after
 // validBrowser.
-func (h *Handler) validBrowserProfile(acct state.Account, a *agentstore.SandboxAdmission, in *api.SandboxBrowserProfileRef) *api.Problem {
+func (h *Handler) validBrowserProfile(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, in *api.SandboxBrowserProfileRef) *api.Problem {
 	if in == nil {
 		return nil
 	}
@@ -46,14 +46,20 @@ func (h *Handler) validBrowserProfile(acct state.Account, a *agentstore.SandboxA
 		return api.ErrSandboxUnsupported("browser_profile", "browser profiles are not available on this platform yet")
 	case !a.Browser:
 		return api.ErrValidation("browser_profile goes with browser: true")
-	case max < 1:
+	case max < 1 && in.Org == "":
 		return api.ErrAgentLimit(acct.Plan, "SandboxBrowserProfilesMax", 0, 1)
 	case !agentstore.ValidBrowserProfileName(in.Name):
 		return api.ErrValidation("browser_profile.name must be 1-63 lowercase letters, digits, - or _, starting with a letter or digit")
 	case mode != api.SandboxBrowserProfileReadWrite && mode != api.SandboxBrowserProfileReadOnly:
 		return api.ErrValidation("browser_profile.mode must be read_write or read_only")
 	}
-	a.BrowserProfile = &agentstore.BrowserProfileClaim{Name: in.Name, Mode: mode, Max: max}
+	claim := &agentstore.BrowserProfileClaim{Name: in.Name, Mode: mode, Max: max}
+	if in.Org != "" {
+		if prob := h.orgBrowserProfileClaim(ctx, acct, claim, in.Org); prob != nil {
+			return prob
+		}
+	}
+	a.BrowserProfile = claim
 	return nil
 }
 
@@ -108,12 +114,20 @@ func (h *Handler) ListBrowserProfiles(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, h.problem(acct, "sandbox.browser_profile.list", err))
 		return
 	}
+	httpkit.WriteJSON(w, http.StatusOK, browserProfileList(rows))
+}
+
+func browserProfileList(rows []agentstore.BrowserProfile) api.SandboxBrowserProfileList {
 	out := api.SandboxBrowserProfileList{Items: make([]api.SandboxBrowserProfile, 0, len(rows))}
 	for _, p := range rows {
-		out.Items = append(out.Items, api.SandboxBrowserProfile{Name: p.Name, Bytes: p.Bytes, Generation: p.Generation, CreatedAt: p.CreatedAt,
-			UpdatedAt: p.UpdatedAt, LastUsedAt: p.LastUsedAt, InUseBy: p.InUseBy})
+		out.Items = append(out.Items, browserProfileView(p))
 	}
-	httpkit.WriteJSON(w, http.StatusOK, out)
+	return out
+}
+
+func browserProfileView(p agentstore.BrowserProfile) api.SandboxBrowserProfile {
+	return api.SandboxBrowserProfile{Name: p.Name, Bytes: p.Bytes, Generation: p.Generation, CreatedAt: p.CreatedAt,
+		UpdatedAt: p.UpdatedAt, LastUsedAt: p.LastUsedAt, InUseBy: p.InUseBy}
 }
 
 // DeleteBrowserProfile handles DELETE /v1/browser-profiles/{name}: one no

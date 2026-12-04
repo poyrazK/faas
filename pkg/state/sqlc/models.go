@@ -3247,6 +3247,12 @@ type BuilderVmCleanup struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type CacheInspectionRosterGuard struct {
+	Singleton  bool
+	Generation int64
+	ObservedAt pgtype.Timestamptz
+}
+
 type CanaryCachePreflight struct {
 	DeploymentID  pgtype.UUID
 	PlanUpdatedAt pgtype.Timestamptz
@@ -16494,6 +16500,7 @@ type RequestTelemetry struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202612 struct {
@@ -16539,6 +16546,7 @@ type RequestTelemetry202612 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202701 struct {
@@ -16584,6 +16592,7 @@ type RequestTelemetry202701 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202702 struct {
@@ -16629,6 +16638,7 @@ type RequestTelemetry202702 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetryAppGap struct {
@@ -16701,6 +16711,7 @@ type RequestTelemetryDefault struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type ReservedIpInventory struct {
@@ -16875,6 +16886,18 @@ type ResponseCacheRollbackTarget struct {
 	UpdatedAt           pgtype.Timestamptz
 	ActivatedAt         interface{}
 	RollbackOperationID pgtype.UUID
+}
+
+type ResponseCacheSavedCheck struct {
+	ID                     pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleID                 pgtype.UUID
+	Host                   string
+	Path                   string
+	CreatedAt              pgtype.Timestamptz
+	CheckedAt              pgtype.Timestamptz
+	LastRun                []byte
+	ExpectedContentVersion string
 }
 
 type ResponseCacheWakeRefill struct {
@@ -17823,6 +17846,7 @@ type SandboxSession struct {
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
 	EgressProxyID pgtype.UUID
+	MaxActions    pgtype.Int4
 }
 
 type SandboxSessionCapture struct {

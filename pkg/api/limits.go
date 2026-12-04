@@ -52,6 +52,14 @@ const AsyncHopLimit = 16
 // image still counts against the plan's app layer cap.
 const MaxProjectLocalImages = 32
 
+// MaxProjectImagePins bounds how many Compose image tags one atomic project
+// release may pin to digests, on every plan (ADR-20261019120004 amendment 1),
+// and ProjectImagePinsMaxBytes bounds the image_pins field that carries them.
+const (
+	MaxProjectImagePins      = 64
+	ProjectImagePinsMaxBytes = 32 << 10
+)
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -397,6 +405,26 @@ const (
 	ObsEgressPrometheusBudget = 3 * time.Second
 	ObsEgressLongWindowBudget = 10 * time.Second
 )
+
+// Operator WAF emergency rule report (ADR-20261202210153 amendment 2). The
+// window runs from ObsWAFEmergencyWindowMin to ObsWAFEmergencyWindowMax
+// (default ObsWAFEmergencyWindowDefault). Each rule lists the
+// ObsWAFEmergencyAppsPerRule apps it matched most, and each of those apps'
+// sampled events (at most ObsWAFEmergencyEventsPerApp) give its
+// false-positive hint. Prometheus is read under
+// ObsWAFEmergencyPrometheusBudget.
+const (
+	ObsWAFEmergencyWindowDefault    = 24 * time.Hour
+	ObsWAFEmergencyWindowMin        = 5 * time.Minute
+	ObsWAFEmergencyWindowMax        = 7 * 24 * time.Hour
+	ObsWAFEmergencyAppsPerRule      = 5
+	ObsWAFEmergencyEventsPerApp     = 200
+	ObsWAFEmergencyPrometheusBudget = 5 * time.Second
+)
+
+// ObsWAFEmergencyDocsURL documents the WAF emergency rule report and its
+// window bounds.
+const ObsWAFEmergencyDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/ops/waf-emergency-rules.md"
 
 // ObsEgressDocsURL documents the egress report and its window bounds.
 const ObsEgressDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/adr/20261127100000-operator-egress-denials-report.md"
@@ -17733,6 +17761,7 @@ const (
 	RouteHealthProbeRequestsPerMinute = 10
 	DefaultRouteProbeRequestsPerRound = 20
 	RouteHealthProbeRequestTimeout    = 10 * time.Second
+	CacheSavedChecksMaxPerApp         = 10
 	RouteHealthProbeChallengeTTL      = 2 * time.Minute
 	RouteHealthProbePollInterval      = 15 * time.Second
 	RouteHealthProbeRoundTimeout      = 55 * time.Second
@@ -22057,3 +22086,18 @@ const (
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
 )
+
+// SandboxSessionActionsMax is the actions a session may run: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when lower
+// (ADR-20261203195815 §4). sessionMax 0 is the plan's.
+func SandboxSessionActionsMax(plan Plan, sessionMax int) int {
+	return SessionActionsCap(SandboxBrowserActionsMax[plan.PlanIndex()], sessionMax)
+}
+
+// SessionActionsCap is limit, or sessionMax when it is set and lower.
+func SessionActionsCap(limit, sessionMax int) int {
+	if sessionMax > 0 && sessionMax < limit {
+		return sessionMax
+	}
+	return limit
+}

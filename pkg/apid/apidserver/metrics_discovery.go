@@ -212,7 +212,7 @@ func (s *server) metricsDiscovery(w http.ResponseWriter, r *http.Request, job st
 	}
 
 	s.metricsDiscoveryMetrics.request(job, "success")
-	s.metricsDiscoveryMetrics.snapshot(job, registryNodes, len(groups), invalidTargets)
+	s.metricsDiscoveryMetrics.snapshot(job, registryNodes, groups, invalidTargets)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Faas-Metrics-Discovery", "compute-node-registry")
 	writeJSON(w, http.StatusOK, groups)

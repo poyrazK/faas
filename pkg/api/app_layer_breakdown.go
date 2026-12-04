@@ -15,6 +15,10 @@ type AppLayerBreakdown struct {
 	// (MaxFullRootfsLayerBytes) refused the image, not its filesystem.
 	// CapMB is then that ceiling and RequiredMB the image's file bytes.
 	Ceiling bool
+	// FullRootfs: the layer is a whole image not built on Gregale's
+	// runtime base (a Dockerfile's or registry image's own base), so the
+	// base image's files count toward the cap too.
+	FullRootfs bool
 	// Parts are the largest parts of the layer, largest first.
 	Parts []AppLayerPart
 	// FitsPlan is the smallest plan whose app filesystem holds the layer,

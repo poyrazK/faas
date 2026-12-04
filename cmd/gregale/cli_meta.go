@@ -4636,7 +4636,7 @@ var cliCommands = []cliCommand{
 				"gregale edge rule waf review --app my-api --rule RULE_ID --since 24h",
 			}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
-				{Name: "rule", Short: "only this kind=waf rule id", Value: "ID"},
+				{Name: "rule", Short: "only this kind=waf rule id, or a Gregale emergency rule (GM-NNNN)", Value: "ID"},
 				{Name: "since", Short: "how far back, e.g. 24h or 7d (default 7d, clamped to the plan window)", Value: "DURATION"},
 			}},
 			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{"Keeps the rest of the rule's WAF action and its penalty."}, Positionals: []string{"<rule-id>"}, Examples: []string{
@@ -4649,10 +4649,13 @@ var cliCommands = []cliCommand{
 			{Name: "waf-emergency", Short: "List the Gregale WAF emergency rules that check the app's requests", Notes: []string{
 				"Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.",
 				"Their matches appear in edge rule events as \"Gregale emergency rule GM-NNNN\".",
+				"OBSERVED and BLOCKED count each rule's matches on the app's requests over --window; `gregale edge rule waf review --rule GM-NNNN` shows example requests.",
 			}, Examples: []string{
 				"gregale edge rule emergency list --app my-api",
+				"gregale edge rule emergency list --app my-api --window 7d",
 			}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+				{Name: "window", Short: "count matches over 1h, 24h or 7d (default 24h)", Value: "WINDOW"},
 			}},
 			{Name: "waf-emergency-exclude", Short: "Stop one Gregale WAF emergency rule checking the app's requests", Positionals: []string{"<GM-NNNN>"}, Examples: []string{
 				"gregale edge rule emergency disable GM-0001 --app my-api",
@@ -5260,8 +5263,16 @@ var cliCommands = []cliCommand{
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
+				{Name: "browser", Short: "boot the sandbox browser in the session", Bool: true},
+				{Name: "record", Short: "record the browser session", Bool: true},
+				{Name: "max-actions", Short: "the most browser actions the session runs (default: the plan's)", Value: "N"},
+				{Name: "lifetime", Short: "end the session after this long (default: the plan's longest)", Value: "DURATION"},
+				{Name: "profile", Short: "start the browser with this saved browser profile", Value: "NAME"},
+				{Name: "profile-org", Short: "the organization that owns --profile", Value: "ORG"},
+				{Name: "profile-mode", Short: "read_write (default) or read_only", Value: "MODE", ClosedSet: []string{"read_write", "read_only"}},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
-				"gregale sandbox session create --network web --egress-proxy office"}},
+				"gregale sandbox session create --network web --egress-proxy office",
+				"gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m"}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -5299,9 +5310,14 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
 				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions are refused while they hold it", Bool: true}},
 				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
-			{Name: "profiles", Short: "List or delete saved browser profiles", Subcommands: []cliSub{
-				{Name: subList, Short: "List saved browser profiles and the session holding each"},
-				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			{Name: "profiles", Short: "List, create or delete saved browser profiles, yours or an organization's", Subcommands: []cliSub{
+				{Name: subList, Short: "List saved browser profiles and the session holding each",
+					Flags: []cliFlag{{Name: "org", Short: "an organization's profiles", Value: "ORG"}}},
+				{Name: subCreate, Short: "Create an organization's empty profile (owners and admins)", Positionals: []string{"<name>"},
+					Flags:    []cliFlag{{Name: "org", Short: "the organization (required)", Value: "ORG"}},
+					Examples: []string{"gregale sandbox browser profiles create crm --org acme"}},
+				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"},
+					Flags: []cliFlag{{Name: "org", Short: "an organization's profile", Value: "ORG"}}},
 			}},
 			// ADR-20261201081510: browser session recordings.
 			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
@@ -8429,7 +8445,7 @@ var cliCommands = []cliCommand{
 	{
 		Name:    "cache",
 		DocSlug: "cache",
-		Short:   "Cache, refresh, or purge an app's responses at the edge",
+		Short:   "Cache, refresh, verify, or purge an app's responses at the edge",
 		Subcommands: []cliSub{
 			{Name: "GET", Short: "Cache GET responses for a route", Positionals: []string{"<path>", "for", "<duration>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
@@ -8466,6 +8482,22 @@ var cliCommands = []cliCommand{
 			}, Examples: []string{
 				"gregale edge cache refresh shop --path /api/pricing --path /api/plans --expect-release pricing-42 --retain-previous --wait 2m",
 				"gregale edge cache refresh shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df",
+			}},
+			{Name: "verify", Short: "Check the current cached version against a confirmed refresh receipt", Positionals: []string{"[<slug>]"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
+				{Name: "rule", Short: "cache rule UUID from the receipt", Value: "ID", Req: true},
+				{Name: "receipt", Short: "confirmed cache refresh receipt ID", Value: "UUID", Req: true},
+				{Name: "min-fresh-for", Short: "minimum remaining freshness on every gateway", Value: "DURATION"},
+				{Name: "wait", Short: "time to retry temporary gateway failures (0 for one check)", Value: "DURATION"},
+			}, Examples: []string{
+				"gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --json",
+				"gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --min-fresh-for 30s --json",
+				"gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --wait 45s --json",
+			}, Notes: []string{
+				"Checks every receipt route on the serving gateways using cache metadata, without waking the app.",
+				"Use --min-fresh-for to also require a positive freshness window, rounded up to whole seconds.",
+				"Use --wait to retry temporary gateway failures after reading the receipt. Each retry checks all routes again.",
+				"Exits 0 on success, 10 for a version mismatch, 11 for an incomplete check, or 12 for a freshness failure.",
 			}},
 		},
 	},

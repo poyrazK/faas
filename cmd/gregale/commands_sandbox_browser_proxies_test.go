@@ -25,6 +25,9 @@ type fakeProxyAPI struct {
 	created api.CreateSandboxRequest
 	// captcha is the last PUT of CAPTCHA alert channels.
 	captcha *api.SandboxBrowserChallengeChannels
+	// orgCreated and orgDeleted are organization profile changes, by
+	// "org/name".
+	orgCreated, orgDeleted []string
 }
 
 func (f *fakeProxyAPI) serve(t *testing.T) {
@@ -55,6 +58,17 @@ func (f *fakeProxyAPI) serve(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(out)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-browser-challenge-channels":
 			_ = json.NewEncoder(w).Encode(api.SandboxBrowserChallengeChannelsView{Channels: []api.SandboxBrowserChallengeChannel{{Name: "ops-slack", Kind: "slack"}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/orgs/acme/browser-profiles":
+			var req api.CreateBrowserProfileRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.orgCreated = append(f.orgCreated, "acme/"+req.Name)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.SandboxBrowserProfile{Name: req.Name})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/orgs/acme/browser-profiles":
+			_ = json.NewEncoder(w).Encode(api.SandboxBrowserProfileList{Items: []api.SandboxBrowserProfile{{Name: "crm", LastUsedAt: time.Now()}}})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/orgs/acme/browser-profiles/"):
+			f.orgDeleted = append(f.orgDeleted, "acme/"+strings.TrimPrefix(r.URL.Path, "/v1/orgs/acme/browser-profiles/"))
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes":
 			_ = json.NewDecoder(r.Body).Decode(&f.created)
 			w.WriteHeader(http.StatusCreated)
@@ -137,5 +151,53 @@ func TestSandboxBrowserCaptchaChannels(t *testing.T) {
 	}
 	if code := main.Run([]string{"sandbox-browser", "captcha-channels", "set"}); code == 0 {
 		t.Fatal("set without a channel succeeded")
+	}
+}
+
+// adr: 20261203195815 §3 — profiles --org lists, creates and deletes an
+// organization's profiles; create is only for an organization's.
+func TestSandboxBrowserOrgProfiles(t *testing.T) {
+	f := &fakeProxyAPI{}
+	f.serve(t)
+	if code := main.Run([]string{"sandbox-browser", "profiles", "create", "crm"}); code == 0 || len(f.orgCreated) != 0 {
+		t.Fatalf("create without --org = %d", code)
+	}
+	if code := main.Run([]string{"sandbox-browser", "profiles", "create", "crm", "--org", "acme"}); code != 0 ||
+		strings.Join(f.orgCreated, ",") != "acme/crm" {
+		t.Fatalf("create = %d, created %v", code, f.orgCreated)
+	}
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-browser", "profiles", "list", "--org", "acme"})
+	restore()
+	if code != 0 || !strings.Contains(out.String(), "crm") {
+		t.Fatalf("list = %d:\n%s", code, out)
+	}
+	if code := main.Run([]string{"sandbox-browser", "profiles", "rm", "crm", "--org", "acme"}); code != 0 ||
+		strings.Join(f.orgDeleted, ",") != "acme/crm" {
+		t.Fatalf("rm = %d, deleted %v", code, f.orgDeleted)
+	}
+}
+
+// adr: 20261203195815 §2, §4 — session create asks for a browser with an
+// organization's profile, an action cap and a lifetime.
+func TestSandboxSessionCreateBrowserCaps(t *testing.T) {
+	f := &fakeProxyAPI{}
+	f.serve(t)
+	if code := main.Run([]string{"sandbox-sessions", "create", "--network", "web", "--browser", "--profile", "crm", "--profile-org", "acme",
+		"--profile-mode", "read_only", "--max-actions", "40", "--lifetime", "90s"}); code != 0 {
+		t.Fatalf("create = %d", code)
+	}
+	want := api.SandboxBrowserProfileRef{Name: "crm", Mode: "read_only", Org: "acme"}
+	if c := f.created; !c.Browser || c.MaxActions != 40 || c.LifetimeS != 90 || c.BrowserProfile == nil || *c.BrowserProfile != want {
+		t.Fatalf("request %+v", c)
+	}
+	for _, args := range [][]string{
+		{"--profile", "crm"},
+		{"--browser", "--profile-org", "acme"},
+		{"--browser", "--max-actions", "-1"},
+	} {
+		if code := main.Run(append([]string{"sandbox-sessions", "create"}, args...)); code == 0 {
+			t.Errorf("%v was accepted", args)
+		}
 	}
 }

@@ -549,6 +549,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
 	"GET /v1/sandbox-browser-challenge-channels":                true,
 	"PUT /v1/sandbox-browser-challenge-channels":                true,
+	"GET /v1/orgs/{organization}/browser-profiles":              true,
+	"POST /v1/orgs/{organization}/browser-profiles":             true,
+	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":    true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,
@@ -600,6 +603,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/admin/obs/disk-pressure":                true, // operator disk pressure report (ADR-20261124150000)
 	"GET /v1/admin/obs/control-plane":                true, // operator control-plane health report (ADR-20261126120000)
 	"GET /v1/admin/obs/egress":                       true, // operator egress denials and abuse report (ADR-20261127100000)
+	"GET /v1/admin/obs/waf-emergency":                true, // operator WAF emergency rule report (ADR-20261202210153 amendment 2)
 	"GET /v1/admin/obs/tenants/{id}":                 true, // ADR-091 — operator-only
 	"GET /v1/admin/obs/tenants/{id}/activity":        true, // operator-only tenant activity drill-down
 	"GET /v1/admin/obs/apps/{id}":                    true, // operator-only app workload drill-down
@@ -899,6 +903,10 @@ func init() {
 var dtoExclude = map[string]bool{
 	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
 	"ImageBaseLayer":        true, // declared inline as ImageBase.layers items
+	// Gateway control listener messages are internal.
+	"CacheInspectControlRequest":  true,
+	"CacheInspectControlResponse": true,
+	"CacheInspectFreshnessTiming": true,
 	// Client query builders; their filters are declared on the slow-route and
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
@@ -2283,6 +2291,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
+		filepath.Join(root, "pkg", "api", "cache_inspect.go"),
+		filepath.Join(root, "pkg", "api", "cache_saved_checks.go"),
 		filepath.Join(root, "pkg", "api", "project_rollback_operations.go"),
 		filepath.Join(root, "pkg", "api", "alert_rollbacks.go"),
 		filepath.Join(root, "pkg", "api", "binding_application_adoption.go"),
