@@ -120,7 +120,7 @@ def sync_detailed(
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
 
-    For digest-pinned workloads in an active production project release,
+    For image workloads in an active production project release,
     the active member's digest returns that existing deployment without
     changing it. Other digests must use an atomic project release.
 
@@ -187,7 +187,7 @@ def sync(
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
 
-    For digest-pinned workloads in an active production project release,
+    For image workloads in an active production project release,
     the active member's digest returns that existing deployment without
     changing it. Other digests must use an atomic project release.
 
@@ -249,7 +249,7 @@ async def asyncio_detailed(
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
 
-    For digest-pinned workloads in an active production project release,
+    For image workloads in an active production project release,
     the active member's digest returns that existing deployment without
     changing it. Other digests must use an atomic project release.
 
@@ -314,7 +314,7 @@ async def asyncio(
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
 
-    For digest-pinned workloads in an active production project release,
+    For image workloads in an active production project release,
     the active member's digest returns that existing deployment without
     changing it. Other digests must use an atomic project release.
 

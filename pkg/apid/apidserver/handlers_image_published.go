@@ -52,7 +52,7 @@ func validatePublishedImage(app state.App, image string) (string, *api.Problem) 
 	return published.String(), nil
 }
 
-// A pinned project workload with an active production graph cannot publish
+// An image workload with an active production graph cannot publish
 // one member independently. A retry of the exact active image returns that
 // member without making a deployment or changing its settings.
 func (s *server) replyActiveProjectImagePublication(w http.ResponseWriter, r *http.Request, app state.App, req api.CreateDeploymentRequest) bool {
@@ -61,7 +61,7 @@ func (s *server) replyActiveProjectImagePublication(w http.ResponseWriter, r *ht
 		return false
 	}
 	declared, parseErr := oci.ParseReference(app.Manifest.ProjectImage)
-	if parseErr != nil || declared.Digest == "" || !api.ValidProjectImage(app.Manifest.ProjectImage) {
+	if parseErr != nil || !api.ValidProjectImage(app.Manifest.ProjectImage) {
 		return false
 	}
 	reader, ok := s.store.(state.ProjectReleaseSetReader)

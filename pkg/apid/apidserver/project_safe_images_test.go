@@ -16,8 +16,16 @@ import (
 )
 
 func TestSafeProjectImageReleaseUsesOneAttemptAndNoBuilds(t *testing.T) {
-	for _, bad := range []bool{false, true} {
-		t.Run(fmt.Sprintf("member-fails=%t", bad), func(t *testing.T) {
+	for _, variant := range []struct {
+		name        string
+		bad, tagged bool
+	}{
+		{name: "digest baseline"},
+		{name: "tag baseline", tagged: true},
+		{name: "member fails", bad: true},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			bad := variant.bad
 			s, store, account, key := projectSecretsTestServer(t, api.ScopesAdminOnly)
 			ctx := t.Context()
 			d1, d2 := strings.Repeat("1", 64), strings.Repeat("2", 64)
@@ -30,16 +38,23 @@ func TestSafeProjectImageReleaseUsesOneAttemptAndNoBuilds(t *testing.T) {
 				t.Fatalf("initial apply: %d %s", first.Code, first.Body)
 			}
 			var members []state.ProjectReleaseMember
+			configured := map[string]string{}
+			baselineImage := map[string]string{}
 			for _, b := range original.Builds {
 				a, err := store.MemStore.AppByID(ctx, b.AppID)
 				if err != nil {
 					t.Fatal(err)
 				}
+				baselineImage[a.ID] = a.Manifest.ProjectImage
+				if variant.tagged {
+					a.Manifest.ProjectImage = strings.Split(a.Manifest.ProjectImage, "@")[0] + ":stable"
+				}
+				configured[a.ID] = a.Manifest.ProjectImage
 				a.Manifest.RevisionPinTTLSeconds = 3600
 				if _, err := store.MemStore.UpdateApp(ctx, a.ID, state.UpdateAppParams{Manifest: &a.Manifest}); err != nil {
 					t.Fatal(err)
 				}
-				old, err := store.MemStore.CreateDeployment(ctx, state.Deployment{AppID: a.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: a.Manifest.ProjectImage})
+				old, err := store.MemStore.CreateDeployment(ctx, state.Deployment{AppID: a.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: baselineImage[a.ID]})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -85,7 +100,7 @@ func TestSafeProjectImageReleaseUsesOneAttemptAndNoBuilds(t *testing.T) {
 					t.Fatalf("expected a pinned dark image without a source build: %+v %+v %v", b, dep, err)
 				}
 				a, err := store.MemStore.AppByID(ctx, b.AppID)
-				if err != nil || !strings.HasSuffix(a.Manifest.ProjectImage, "@sha256:"+d1) {
+				if err != nil || a.Manifest.ProjectImage != configured[a.ID] {
 					t.Fatalf("serving image configuration changed: %+v %v", a, err)
 				}
 				if _, err := store.MemStore.BuildByDeployment(ctx, dep.ID); !errors.Is(err, state.ErrNotFound) {
@@ -158,10 +173,10 @@ func TestSafeProjectImageReleaseUsesOneAttemptAndNoBuilds(t *testing.T) {
 
 			current := apply.Builds[0]
 			a, err := store.MemStore.AppByID(ctx, current.AppID)
-			if err != nil || !strings.HasSuffix(a.Manifest.ProjectImage, "@sha256:"+d1) {
+			if err != nil || a.Manifest.ProjectImage != configured[a.ID] {
 				t.Fatalf("cutover must not change the configured pin: %s, %v", a.Manifest.ProjectImage, err)
 			}
-			activeImage := strings.TrimSuffix(a.Manifest.ProjectImage, d1) + d2
+			activeImage := strings.TrimSuffix(baselineImage[a.ID], d1) + d2
 			for _, tc := range []struct {
 				image  string
 				scope  string
@@ -169,7 +184,7 @@ func TestSafeProjectImageReleaseUsesOneAttemptAndNoBuilds(t *testing.T) {
 			}{
 				{activeImage, "", http.StatusOK},
 				{activeImage, "production", http.StatusOK},
-				{a.Manifest.ProjectImage, "", http.StatusConflict},
+				{baselineImage[a.ID], "", http.StatusConflict},
 			} {
 				body, err := json.Marshal(api.CreateDeploymentRequest{Image: tc.image, Scope: tc.scope})
 				if err != nil {
