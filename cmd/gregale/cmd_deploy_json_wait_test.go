@@ -26,7 +26,14 @@ func TestCmdDeploy_JSONDefaultWaitPropagatesTerminalFailure(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: "d1", AppID: "a1", Status: "pending"})
 		case "/v1/deployments/d1":
 			deploymentReads.Add(1)
-			_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: "d1", AppID: "a1", Status: "failed"})
+			_ = json.NewEncoder(w).Encode(api.DeploymentResponse{
+				ID: "d1", AppID: "a1", Status: "failed", ErrorWhy: "Dependency install failed.",
+				FailureEvidence: &api.DeploymentFailureEvidence{
+					Stage: "dependency_restore", ServingReleases: &[]api.DeploymentServingRelease{
+						{DeploymentID: "stable", Revision: 7, TrafficPercent: 100},
+					},
+				},
+			})
 		default:
 			http.Error(w, "no", http.StatusNotFound)
 		}
@@ -47,12 +54,21 @@ func TestCmdDeploy_JSONDefaultWaitPropagatesTerminalFailure(t *testing.T) {
 	if deploymentReads.Load() == 0 {
 		t.Fatal("default JSON deploy returned without reading the terminal deployment")
 	}
-	var receipt api.DeploymentResponse
+	var receipt DeployReceipt
 	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, stdout.String())
 	}
 	if receipt.Status != "failed" {
 		t.Fatalf("receipt status = %q, want failed", receipt.Status)
+	}
+	if receipt.ErrorWhy != "Dependency install failed." || receipt.FailureEvidence == nil || receipt.FailureEvidence.Stage != "dependency_restore" ||
+		receipt.FailureEvidence.ServingReleases == nil || len(*receipt.FailureEvidence.ServingReleases) != 1 || (*receipt.FailureEvidence.ServingReleases)[0].DeploymentID != "stable" {
+		t.Fatalf("failure evidence missing from receipt: %s", stdout.String())
+	}
+	if receipt.Recovery == nil || receipt.Recovery.Next == nil || receipt.Recovery.Next.Tool != "gregale_get_deployment" ||
+		receipt.Recovery.Next.Arguments["deployment_id"] != "d1" || receipt.Recovery.Next.Arguments["include_build_logs"] != true ||
+		!strings.Contains(receipt.Recovery.NextCommand, "logs my-app --deployment d1") {
+		t.Fatalf("failed deployment has no pinned log action: %s", stdout.String())
 	}
 }
 

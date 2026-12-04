@@ -272,6 +272,13 @@ func run(args []string) (status int) {
 	if !cliCommandAvailable(args[0]) {
 		return unknownCommand(args[0])
 	}
+	// Saved incident status can be read even when the connection or its
+	// capability cache is unusable.
+	if len(args) > 2 && args[0] == "debug" && args[1] == "status" && !jsonUsageHelp {
+		if usesSavedDebugIncidentStatus(args[2:]) {
+			return cmdDebugStatus(args[2:])
+		}
+	}
 	// ADR-20261023115741: a command whose capability is off for the account
 	// answers like an unknown one.
 	if args[0] != "help" {
@@ -359,6 +366,14 @@ func run(args []string) (status int) {
 	case "guide":
 		// ADR-20261112223000 §4: the task index; offline, like man.
 		return cmdGuide(args[1:])
+	case "debug":
+		if len(args) > 1 {
+			switch args[1] {
+			case "continue", "handoff", "incidents", "investigate", "evidence", "verify":
+				// Saved incidents can be read before checking the connection.
+				return cmdDebug(args[1:])
+			}
+		}
 	}
 	if err := validateSelectedProfile(); err != nil {
 		return printErr("Invalid connection profile", err)

@@ -33,6 +33,7 @@ func TestReadRetriesTransientResponsesAndRefusals(t *testing.T) {
 	}{
 		{"gateway", 502, `gateway unavailable`, "", true},
 		{"service", 503, `{"status":503,"code":"service_unavailable"}`, "", true},
+		{"briefly at capacity", 503, `{"status":503,"code":"capacity_unavailable"}`, "", true},
 		{"gateway timeout", 504, ``, "", true},
 		{"rate limit", 429, `{"code":"api_rate_limited"}`, "0", true},
 		{"missing rate delay", 429, `{"code":"api_rate_limited"}`, "", false},
@@ -313,5 +314,36 @@ func TestReadRetryAfterAndRoutes(t *testing.T) {
 		if api.RetryableReadRoute("GET", path) {
 			t.Errorf("unsafe route accepted: %s", path)
 		}
+	}
+}
+
+func TestRetryAfterAt(t *testing.T) {
+	now := time.Date(2026, time.November, 13, 13, 0, 0, 0, time.UTC)
+	later := now.Add(2 * time.Minute)
+	problem := api.ErrCapacity("fixture")
+	problem.RetryAfterSeconds = new(int64(120))
+	for _, tc := range []struct {
+		name string
+		p    *api.Problem
+		want time.Time
+	}{
+		{"delta seconds", problem, later},
+		{"HTTP date", api.ErrCapacity("fixture").WithHeader("Retry-After", later.Format(http.TimeFormat)), later},
+		{"invalid hint", api.ErrCapacity("fixture").WithHeader("Retry-After", "later"), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := api.RetryAfterAt(&api.APIError{Problem: *tc.p}, now); !got.Equal(tc.want) {
+				t.Fatalf("retry at %s, want %s", got, tc.want)
+			}
+		})
+	}
+	wrapped := api.WithReadRetryAt(context.DeadlineExceeded, later)
+	if !errors.Is(wrapped, context.DeadlineExceeded) || !api.TransientReadError(wrapped) ||
+		!api.RetryAfterAt(wrapped, now).Equal(later) || !api.RetryAfterAt(wrapped, later).IsZero() {
+		t.Fatalf("deadline lost its retry time or original error: %v", wrapped)
+	}
+	serverErr := &api.APIError{Problem: *problem}
+	if got := api.RetryAfterAt(api.WithReadRetryAt(serverErr, now.Add(time.Second)), now); !got.Equal(later) {
+		t.Fatalf("attached retry time shortened Retry-After: %s, want %s", got, later)
 	}
 }

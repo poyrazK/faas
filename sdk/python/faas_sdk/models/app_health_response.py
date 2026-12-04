@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.app_health_capacity import AppHealthCapacity
     from ..models.app_health_check import AppHealthCheck
     from ..models.app_health_requests import AppHealthRequests
+    from ..models.app_health_triage import AppHealthTriage
 
 
 T = TypeVar("T", bound="AppHealthResponse")
@@ -43,6 +44,8 @@ class AppHealthResponse:
     requests: AppHealthRequests | Unset = UNSET
     """Scoped request evidence; counts are confirmed only when known is true. Covers current serving releases,
     excluding previous releases and other scopes."""
+    triage: AppHealthTriage | Unset = UNSET
+    """Primary finding from the current assessment, with an exact evidence target when available."""
 
     def to_dict(self) -> dict[str, Any]:
         app_id = self.app_id
@@ -82,6 +85,10 @@ class AppHealthResponse:
         if not isinstance(self.requests, Unset):
             requests = self.requests.to_dict()
 
+        triage: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.triage, Unset):
+            triage = self.triage.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -108,6 +115,8 @@ class AppHealthResponse:
             field_dict["latest_deployment_id"] = latest_deployment_id
         if requests is not UNSET:
             field_dict["requests"] = requests
+        if triage is not UNSET:
+            field_dict["triage"] = triage
 
         return field_dict
 
@@ -116,6 +125,7 @@ class AppHealthResponse:
         from ..models.app_health_capacity import AppHealthCapacity
         from ..models.app_health_check import AppHealthCheck
         from ..models.app_health_requests import AppHealthRequests
+        from ..models.app_health_triage import AppHealthTriage
 
         d = dict(src_dict)
         app_id = d.pop("app_id")
@@ -163,6 +173,13 @@ class AppHealthResponse:
         else:
             requests = AppHealthRequests.from_dict(_requests)
 
+        _triage = d.pop("triage", UNSET)
+        triage: AppHealthTriage | Unset
+        if isinstance(_triage, Unset):
+            triage = UNSET
+        else:
+            triage = AppHealthTriage.from_dict(_triage)
+
         app_health_response = cls(
             app_id=app_id,
             status=status,
@@ -179,6 +196,7 @@ class AppHealthResponse:
             metrics_as_of=metrics_as_of,
             latest_deployment_id=latest_deployment_id,
             requests=requests,
+            triage=triage,
         )
 
         return app_health_response

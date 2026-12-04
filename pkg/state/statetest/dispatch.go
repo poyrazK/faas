@@ -3675,6 +3675,7 @@ var storeDispatched = map[string]bool{
 	"ListMirrorRules":                               true,
 	"ListOrphanedAppsPage":                          true,
 	"ListPublicStatusEvents":                        true,
+	"ListRequestTelemetryByApp":                     true,
 	"ListRequestTelemetryByPlatformTenant":          true,
 	"MarkSnapshotStale":                             true,
 	"Ping":                                          true,
@@ -3920,6 +3921,15 @@ func (s *Store) ListPublicStatusEvents(p0 context.Context, p1 state.StatusEventL
 		return o.ListPublicStatusEvents(p0, p1)
 	}
 	return s.Store.ListPublicStatusEvents(p0, p1)
+}
+
+func (s *Store) ListRequestTelemetryByApp(ctx context.Context, query sqlc.ListRequestTelemetryByAppParams) ([]sqlc.ListRequestTelemetryByAppRow, error) {
+	if o, ok := s.over.(interface {
+		ListRequestTelemetryByApp(context.Context, sqlc.ListRequestTelemetryByAppParams) ([]sqlc.ListRequestTelemetryByAppRow, error)
+	}); ok {
+		return o.ListRequestTelemetryByApp(ctx, query)
+	}
+	return s.Store.ListRequestTelemetryByApp(ctx, query)
 }
 
 func (s *Store) ListRequestTelemetryByPlatformTenant(p0 context.Context, p1 sqlc.ListRequestTelemetryByPlatformTenantParams) ([]sqlc.ListRequestTelemetryByPlatformTenantRow, error) {

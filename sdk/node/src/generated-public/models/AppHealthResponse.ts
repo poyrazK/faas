@@ -5,6 +5,7 @@
 import type { AppHealthCapacity } from './AppHealthCapacity.js';
 import type { AppHealthCheck } from './AppHealthCheck.js';
 import type { AppHealthRequests } from './AppHealthRequests.js';
+import type { AppHealthTriage } from './AppHealthTriage.js';
 /**
  * Read-only observed health of selected-scope HTTP serving workloads.
  */
@@ -30,5 +31,6 @@ export type AppHealthResponse = {
   capacity: AppHealthCapacity;
   checks: Array<AppHealthCheck>;
   requests?: AppHealthRequests;
+  triage?: AppHealthTriage;
 };
 

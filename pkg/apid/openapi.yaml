@@ -31798,6 +31798,156 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/debug/requests/route-recovery:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppDebugRouteRecovery
+      summary: Read observed request counts for an exact route.
+      description: |
+        By default, reads a five-minute window of passive request telemetry for
+        the selected app, environment, and currently serving deployments.
+        Extended windows require complete coverage and one release serving
+        at full traffic throughout the interval. Counts include the request
+        weight of retained rows and exclude platform refusals and
+        deployment-pinned traffic. Coverage reports whether the window can be
+        used. The optional example points to a retained 5xx. Failure samples
+        include up to five of the latest retained 5xx rows with weight one.
+        An optional comparison reads the full route windows before and after
+        the current release's recorded rollout within the past hour.
+        The latency signal can include an individual request at or above p95
+        from the same window, preferring HTTP 2xx.
+        It includes warm and cold-start request counts and the weighted p95
+        of each group when at least 100 requests were observed in that group.
+        With startup_group, it can also include an individual request closest
+        to that group's p95, regardless of the group's recovery verdict.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          schema: { type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS] }
+          description: Exact telemetry method.
+        - name: path
+          in: query
+          required: true
+          schema: { type: string, maxLength: 240 }
+          description: Exact normalized telemetry path without a query, fragment, or wildcard.
+        - name: until
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+          description: Exclusive end at a closed minute boundary, at least 30 seconds in the past.
+        - name: window_minutes
+          in: query
+          schema: { type: integer, minimum: 5, maximum: 30, multipleOf: 5 }
+          description: Observation length in minutes. Omit for five minutes.
+        - name: compare_rollout
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include observed rollout windows and any reason they cannot be compared.
+        - name: compare_success
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include a retained 2xx sample from the release of the latest distinct 5xx. Prefers the same cold-boot flag, then the nearest recorded time.
+        - name: signal
+          in: query
+          schema: { type: string, enum: [errors, latency], default: errors }
+          description: Select 5xx evidence or the exact route's count-weighted p95. Latency requires an unambiguous serving release and a window without telemetry gaps.
+        - name: startup_group
+          in: query
+          schema: { $ref: '#/components/schemas/DebugRouteStartupGroup' }
+          description: With signal=latency, select the startup group for the retained request nearest its p95.
+        - name: environment
+          in: query
+          schema: { type: string }
+          description: Registered environment slug. Omit for the default scope.
+      responses:
+        '200':
+          description: Route recovery observation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DebugRouteRecoveryEvidence' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/apps/{slug}/debug/requests/route-discovery:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppDebugRouteDiscovery
+      summary: Find serving routes with recurring 5xx or a latency regression.
+      description: |
+        Reads one closed five-minute window for the selected app, environment
+        and currently serving deployments. Counts use retained request weights
+        and exclude platform refusals and deployment-pinned traffic. Up to ten
+        findings are returned with confirmed failures first, ordered by 5xx
+        count. Sparse or unattributed traffic can make a finding inconclusive.
+        With signal=latency, returns the largest verified count-weighted p95
+        increase across comparable windows and a retained slow request when available.
+        A faster sample, when available, is an individual 2xx below the current
+        p95 with the same route, release, window, and cold-start status.
+        The matched windows include request counts and p95 by cold-start status
+        when enough requests were observed in a group.
+        A cold-start sample can identify one individual request with a recorded
+        wake from the same route, release, and current window.
+        Supply method and path with signal=latency to compare one route across
+        those windows, including when its p95 stayed within the baseline range.
+        Supply startup_group with signal=latency to select a slow sample at or
+        above the group's current p95 and a faster 2xx below it. With method
+        and path, the group applies to that route. Without them, routes rank by
+        the largest p95 increase in the group, with at least 100 group requests
+        in each window. Both overall and startup-group measurements are returned.
+        A verified startup-group regression can also include a retained
+        baseline request closest to that group's baseline p95.
+      parameters:
+        - name: until
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+          description: End of the discovery window at a minute boundary at least 30 seconds ago.
+        - name: environment
+          in: query
+          schema: { type: string }
+          description: Environment whose serving routes are ranked. Omit to rank the default scope.
+        - name: signal
+          in: query
+          schema: { type: string, enum: [errors, latency], default: errors }
+          description: Select recurring 5xx or compare p95 latency.
+        - name: startup_group
+          in: query
+          schema: { $ref: '#/components/schemas/DebugRouteStartupGroup' }
+          description: Use this startup group with signal=latency for request samples and route ranking. Supply method and path to compare an exact route.
+        - name: method
+          in: query
+          schema: { type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS] }
+          description: Exact telemetry method. Supply with path and signal=latency.
+        - name: path
+          in: query
+          schema: { type: string, maxLength: 240 }
+          description: Exact normalized telemetry path without a query, fragment, or wildcard. Supply with method and signal=latency.
+      responses:
+        '200':
+          description: Scoped route findings and evidence coverage.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DebugRouteDiscovery' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/apps/{slug}/profiles/deployment-policy:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -118992,6 +119142,27 @@ components:
         ram_mb: { type: integer, description: "Reserved RAM in MB." }
         primary_ingress: { type: boolean, description: "Whether the companion receives the app's public traffic." }
 
+    DeploymentFailureEvidence:
+      type: object
+      description: Recorded stage and an observation of live traffic in the failed deployment's environment.
+      properties:
+        stage:
+          type: string
+          description: Last recorded failed stage. Omitted for failures without recorded stage history.
+        serving_releases:
+          type: array
+          description: Releases receiving traffic at the time of the read. An empty array means none. Omitted when traffic could not be read.
+          items: { $ref: '#/components/schemas/DeploymentServingRelease' }
+
+    DeploymentServingRelease:
+      type: object
+      description: A release receiving traffic when the failure evidence was read.
+      required: [deployment_id, traffic_percent]
+      properties:
+        deployment_id: { type: string, pattern: '^[a-f0-9]{32}$' }
+        revision: { type: integer, minimum: 1 }
+        traffic_percent: { type: integer, minimum: 1, maximum: 100 }
+
     StartupProbeFailure:
       type: object
       description: A non-2xx HTTP response observed by the deployment's startup probe. This is not a post-start readiness or liveness result.
@@ -119000,6 +119171,7 @@ components:
         method: { type: string, enum: [GET] }
         path: { type: string, maxLength: 256, example: /readyz }
         http_status: { type: integer, minimum: 100, maximum: 599, example: 503 }
+
     DeploymentResponse:
       description: "One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape is non-secret by design."
       type: object
@@ -119010,6 +119182,9 @@ components:
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
           description: Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
+        failure_evidence:
+          $ref: '#/components/schemas/DeploymentFailureEvidence'
+          description: Included by GET /v1/deployments/{id} for failed deployments.
         staged_review:
           $ref: '#/components/schemas/AppReleaseReview'
           description: Intent snapshot committed with a zero-traffic reviewed candidate.
@@ -119304,6 +119479,10 @@ components:
           type: [string, "null"]
           format: date-time
           description: "Wall-clock timestamp at which the rollout reached complete."
+        promoted_at:
+          type: string
+          format: date-time
+          description: "Latest recorded transition to 100% traffic in this environment."
         rollout_aborted_at:
           type: [string, "null"]
           format: date-time
@@ -140327,6 +140506,30 @@ components:
             $ref: '#/components/schemas/AppHealthCheck'
         requests:
           $ref: '#/components/schemas/AppHealthRequests'
+        triage:
+          $ref: '#/components/schemas/AppHealthTriage'
+    AppHealthTriage:
+      description: Primary finding from the current assessment, with an exact evidence target when available.
+      type: object
+      additionalProperties: false
+      required: [code, summary]
+      properties:
+        code:
+          type: string
+          enum: [request_errors, failed_release, health_check_failed, request_evidence_stale, unconfirmed, idle, healthy, health_check_warning, stale, unavailable]
+        summary: { type: string }
+        observed_at: { type: string, format: date-time }
+        next:
+          $ref: '#/components/schemas/AppHealthNextAction'
+    AppHealthNextAction:
+      description: Exact evidence target for a read-only follow-up. Request selectors require debugger access.
+      type: object
+      additionalProperties: false
+      required: [kind, deployment_id]
+      properties:
+        kind: { type: string, enum: [request_evidence, deployment_build_logs] }
+        deployment_id: { type: string }
+        request_id: { type: string, description: Retained telemetry row ID for request evidence. }
     AppHealthCapacity:
       description: Measured serving replica counts, with explicit evidence availability.
       type: object
@@ -153248,6 +153451,212 @@ components:
           maxItems: 6
           items: { $ref: '#/components/schemas/DebugRequestCorrelationStage' }
         complete: { type: boolean, description: "True only when every applicable stage has complete retained evidence." }
+
+    DebugRouteSelector:
+      type: object
+      description: An HTTP method and exact normalized telemetry path.
+      required: [method, path]
+      properties:
+        method: { type: string }
+        path: { type: string }
+
+    DebugRouteRecoveryExample:
+      type: object
+      description: A retained 5xx request record from the route window.
+      required: [request_id, deployment_id, status, received_at]
+      properties:
+        request_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        status: { type: integer, minimum: 500, maximum: 599 }
+        received_at: { type: string, format: date-time }
+
+    DebugRouteRecoveryEvidence:
+      type: object
+      description: Request counts and retained evidence for one route and window.
+      required: [app_id, scope, route, window_start, window_end, serving_deployment_ids, coverage, request_count, server_errors]
+      properties:
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        project_id: { type: string, format: uuid }
+        environment_id: { type: string, format: uuid }
+        route: { $ref: '#/components/schemas/DebugRouteSelector' }
+        window_start: { type: string, format: date-time }
+        window_end: { type: string, format: date-time }
+        serving_deployment_ids:
+          type: array
+          items: { type: string, format: uuid }
+        coverage: { type: string, enum: [observed_only, unavailable] }
+        reason: { type: string, description: Stable explanation when coverage is unavailable. }
+        request_count: { type: integer, format: int64, minimum: 0 }
+        server_errors: { type: integer, format: int64, minimum: 0 }
+        example: { $ref: '#/components/schemas/DebugRouteRecoveryExample' }
+        failure_samples:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/DebugRouteRecoveryExample' }
+        rollout_comparison: { $ref: '#/components/schemas/DebugRouteRolloutComparison' }
+        successful_sample: { $ref: '#/components/schemas/DebugRouteSuccessfulSample' }
+        latency: { $ref: '#/components/schemas/DebugRouteLatencyWindow' }
+        latency_sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
+        startup_breakdown: { $ref: '#/components/schemas/DebugRouteLatencyStartupWindow' }
+        startup_samples: { $ref: '#/components/schemas/DebugRouteLatencyStartupSamples' }
+        startup_group:
+          description: Selected startup group when the window has verified coverage.
+          allOf:
+            - $ref: '#/components/schemas/DebugRouteStartupGroup'
+        startup_comparison_sample:
+          description: An individual retained request from the selected group closest to its weighted p95, when available.
+          allOf:
+            - $ref: '#/components/schemas/DebugRouteLatencySample'
+
+    DebugRouteSuccessfulSample:
+      type: object
+      description: A retained 2xx request paired with a 5xx from the same release.
+      required: [failure_request_id, request_id, deployment_id, status, received_at]
+      properties:
+        failure_request_id: { type: string, format: uuid }
+        request_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        status: { type: integer, minimum: 200, maximum: 299 }
+        received_at: { type: string, format: date-time }
+
+    DebugRouteRolloutComparison:
+      type: object
+      description: Recorded rollout boundaries and available route telemetry for the adjacent full windows.
+      properties:
+        reason: { type: string, description: Stable reason a comparison window is unavailable. }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        deployment_id: { type: string, format: uuid }
+        before: { $ref: '#/components/schemas/DebugRouteRolloutWindow' }
+        after: { $ref: '#/components/schemas/DebugRouteRolloutWindow' }
+
+    DebugRouteRolloutWindow:
+      type: object
+      description: Observed route request and 5xx counts on one side of a rollout.
+      required: [window_start, window_end, request_count, server_errors]
+      properties:
+        window_start: { type: string, format: date-time }
+        window_end: { type: string, format: date-time }
+        deployment_id: { type: string, format: uuid, description: Release associated with the observed route window when known. }
+        request_count: { type: integer, format: int64, minimum: 0 }
+        server_errors: { type: integer, format: int64, minimum: 0 }
+
+    DebugRouteFinding:
+      type: object
+      description: Observed route failures and their confidence classification.
+      required: [route, request_count, server_errors, reason]
+      properties:
+        route: { $ref: '#/components/schemas/DebugRouteSelector' }
+        request_count: { type: integer, format: int64, minimum: 1 }
+        server_errors: { type: integer, format: int64, minimum: 0 }
+        reason: { type: string, enum: [http_5xx_threshold_met, insufficient_traffic, insufficient_error_samples, route_attribution_incomplete] }
+
+    DebugRouteDiscovery:
+      type: object
+      description: Ranked route findings and attribution status for a closed window.
+      required: [app_id, scope, window_start, window_end, serving_deployment_ids, coverage, attribution_incomplete, findings, truncated]
+      properties:
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        project_id: { type: string, format: uuid }
+        environment_id: { type: string, format: uuid }
+        window_start: { type: string, format: date-time }
+        window_end: { type: string, format: date-time }
+        serving_deployment_ids:
+          type: array
+          items: { type: string, format: uuid }
+        coverage: { type: string, enum: [observed_only, unavailable] }
+        reason: { type: string, description: Stable explanation when coverage or attributed traffic is unavailable. }
+        attribution_incomplete: { type: boolean, description: Some observed request traffic lacks an exact route label. }
+        findings:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/DebugRouteFinding' }
+        truncated: { type: boolean, description: More routes had findings than fit in this response. }
+        latency: { $ref: '#/components/schemas/DebugRouteLatencyFinding' }
+        startup_group: { $ref: '#/components/schemas/DebugRouteStartupGroup' }
+
+    DebugRouteStartupGroup:
+      type: string
+      enum: [warm, cold-start]
+      description: Startup group selected for latency samples and route ranking.
+
+    DebugRouteLatencyFinding:
+      type: object
+      description: The baseline and current latency observations for one route.
+      required: [route, baseline_basis, baseline, current]
+      properties:
+        route: { $ref: '#/components/schemas/DebugRouteSelector' }
+        baseline_basis: { type: string, enum: [preceding_window, before_rollout] }
+        baseline: { $ref: '#/components/schemas/DebugRouteLatencyWindow' }
+        current: { $ref: '#/components/schemas/DebugRouteLatencyWindow' }
+        sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
+        faster_sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
+        baseline_sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
+        cold_start_sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
+        startup_breakdown: { $ref: '#/components/schemas/DebugRouteLatencyStartupBreakdown' }
+
+    DebugRouteLatencyStartupBreakdown:
+      type: object
+      description: Baseline and current latency grouped by startup type.
+      required: [warm, cold_start]
+      properties:
+        warm: { $ref: '#/components/schemas/DebugRouteLatencyCohort' }
+        cold_start: { $ref: '#/components/schemas/DebugRouteLatencyCohort' }
+
+    DebugRouteLatencyStartupWindow:
+      type: object
+      description: Warm and cold-start latency measurements in one window.
+      required: [warm, cold_start]
+      properties:
+        warm: { $ref: '#/components/schemas/DebugRouteLatencyCohortWindow' }
+        cold_start: { $ref: '#/components/schemas/DebugRouteLatencyCohortWindow' }
+
+    DebugRouteLatencyStartupSamples:
+      type: object
+      description: Individual retained requests at or above their startup group's p95 in the observed window. An empty object means no eligible individual requests were retained.
+      properties:
+        warm: { $ref: '#/components/schemas/DebugRouteLatencySample' }
+        cold_start: { $ref: '#/components/schemas/DebugRouteLatencySample' }
+
+    DebugRouteLatencyCohort:
+      type: object
+      description: The baseline and current measurements for one startup group.
+      required: [baseline, current]
+      properties:
+        baseline: { $ref: '#/components/schemas/DebugRouteLatencyCohortWindow' }
+        current: { $ref: '#/components/schemas/DebugRouteLatencyCohortWindow' }
+
+    DebugRouteLatencyCohortWindow:
+      type: object
+      description: Request count and available p95 for one startup group and window.
+      required: [request_count]
+      properties:
+        request_count: { type: integer, format: int64, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0, description: Count-weighted p95. Present when the group contains at least 100 observed requests in this window. }
+
+    DebugRouteLatencyWindow:
+      type: object
+      description: Count-weighted latency for a route on one release and window.
+      required: [window_start, window_end, deployment_id, request_count, p95_ms]
+      properties:
+        window_start: { type: string, format: date-time }
+        window_end: { type: string, format: date-time }
+        deployment_id: { type: string, format: uuid }
+        request_count: { type: integer, format: int64, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0, description: Weighted p95 in milliseconds. A zero request count indicates an empty window. }
+
+    DebugRouteLatencySample:
+      type: object
+      description: One retained request with its deployment and measured latency.
+      required: [request_id, deployment_id, status, received_at, latency_ms]
+      properties:
+        request_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        status: { type: integer, minimum: 100, maximum: 599 }
+        received_at: { type: string, format: date-time }
+        latency_ms: { type: integer, minimum: 1 }
 
     DebugRequestEvidenceResponse:
       type: object

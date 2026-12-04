@@ -212,12 +212,16 @@ from .app_health_history_entry_kind import AppHealthHistoryEntryKind
 from .app_health_history_entry_previous_status import AppHealthHistoryEntryPreviousStatus
 from .app_health_history_page import AppHealthHistoryPage
 from .app_health_history_page_scope import AppHealthHistoryPageScope
+from .app_health_next_action import AppHealthNextAction
+from .app_health_next_action_kind import AppHealthNextActionKind
 from .app_health_request_policy import AppHealthRequestPolicy
 from .app_health_requests import AppHealthRequests
 from .app_health_requests_coverage import AppHealthRequestsCoverage
 from .app_health_response import AppHealthResponse
 from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
+from .app_health_triage import AppHealthTriage
+from .app_health_triage_code import AppHealthTriageCode
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -782,6 +786,7 @@ from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
+from .deployment_failure_evidence import DeploymentFailureEvidence
 from .deployment_grpc_healthcheck import DeploymentGRPCHealthcheck
 from .deployment_grpc_liveness_probe import DeploymentGRPCLivenessProbe
 from .deployment_healthcheck import DeploymentHealthcheck
@@ -817,6 +822,7 @@ from .deployment_retry_intent import DeploymentRetryIntent
 from .deployment_retry_intent_version import DeploymentRetryIntentVersion
 from .deployment_runtime_response import DeploymentRuntimeResponse
 from .deployment_runtime_response_status import DeploymentRuntimeResponseStatus
+from .deployment_serving_release import DeploymentServingRelease
 from .deployment_stage_history_entry import DeploymentStageHistoryEntry
 from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
@@ -3718,12 +3724,16 @@ __all__ = (
     "AppHealthHistoryEntryPreviousStatus",
     "AppHealthHistoryPage",
     "AppHealthHistoryPageScope",
+    "AppHealthNextAction",
+    "AppHealthNextActionKind",
     "AppHealthRequestPolicy",
     "AppHealthRequests",
     "AppHealthRequestsCoverage",
     "AppHealthResponse",
     "AppHealthResponsePhase",
     "AppHealthResponseStatus",
+    "AppHealthTriage",
+    "AppHealthTriageCode",
     "AppliedBuild",
     "AppLogDrainAnalyticsBucket",
     "AppLogDrainAnalyticsResponse",
@@ -4275,6 +4285,7 @@ __all__ = (
     "DeploymentDependencyPin",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
+    "DeploymentFailureEvidence",
     "DeploymentGRPCHealthcheck",
     "DeploymentGRPCLivenessProbe",
     "DeploymentHealthcheck",
@@ -4310,6 +4321,7 @@ __all__ = (
     "DeploymentRetryIntentVersion",
     "DeploymentRuntimeResponse",
     "DeploymentRuntimeResponseStatus",
+    "DeploymentServingRelease",
     "DeploymentStageHistoryEntry",
     "DeploymentStageHistoryEntryName",
     "DeploymentStageHistoryEntryStatus",

@@ -4131,8 +4131,23 @@ WHERE app_id = $1
   )
   AND (sqlc.arg('min_latency_ms')::int = 0
        OR latency_ms >= sqlc.arg('min_latency_ms')::int)
+  AND (NOT sqlc.arg('exact_only')::boolean OR count = 1)
 ORDER BY received_at DESC, id DESC
 LIMIT sqlc.arg('limit')::int;
+
+-- name: SetLiveDeploymentTrafficWeight :exec
+UPDATE deployments
+SET traffic_percent = sqlc.arg('weight')::int,
+    promoted_at = CASE WHEN sqlc.arg('weight')::int = 100 AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE id = sqlc.arg('deployment_id')::uuid AND status = 'live';
+
+-- name: RestoreServiceRolloutTraffic :exec
+UPDATE deployments
+SET traffic_percent = CASE WHEN id = sqlc.arg('predecessor_id')::uuid THEN 100 ELSE 0 END,
+    promoted_at = CASE WHEN id = sqlc.arg('predecessor_id')::uuid AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE app_id = sqlc.arg('app_id')::uuid AND scope = sqlc.arg('scope') AND status = 'live';
 
 -- name: ListRequestTelemetryDependencySpans :many
 -- Bounded read path for route-scoped dependency analytics. The
@@ -21039,7 +21054,11 @@ UPDATE deployments d SET status = CASE WHEN sqlc.arg(traffic_percent)::integer>0
     OR EXISTS(SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id=rm.release_id
         WHERE rm.deployment_id=d.id AND (rs.active OR rs.expires_at>now()))
     OR EXISTS(SELECT 1 FROM durable_work_retained_deployment_refs retained WHERE retained.deployment_id=d.id)
-    THEN 'live' ELSE 'superseded' END, traffic_percent=sqlc.arg(traffic_percent)::integer
+    THEN 'live' ELSE 'superseded' END, traffic_percent=sqlc.arg(traffic_percent)::integer,
+    promoted_at=CASE WHEN sqlc.arg(traffic_percent)::integer=100
+        AND (d.traffic_percent<100 OR sqlc.narg('promotion_at')::timestamptz IS NOT NULL)
+        THEN COALESCE(sqlc.narg('promotion_at')::timestamptz, clock_timestamp())
+        ELSE d.promoted_at END
 WHERE d.id=sqlc.arg(deployment_id)::uuid;
 
 
