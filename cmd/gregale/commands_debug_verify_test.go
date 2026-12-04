@@ -592,50 +592,57 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 		})
 	}
 
-	t.Run("first saved report honors the serving cooldown", func(t *testing.T) {
-		var servingReads atomic.Int32
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/v1/apps/checkout":
-				_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
-			case "/v1/apps/checkout/health":
-				_ = json.NewEncoder(w).Encode(health(time.Now().UTC(), "new-release", 100, 0))
-			case "/v1/deployments/new-release":
-				servingReads.Add(1)
-				problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
-				api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
-			default:
-				t.Errorf("unexpected verification request: %s", r.URL)
-				http.NotFound(w, r)
+	for _, tc := range []struct {
+		name, limitedPath, reason string
+	}{
+		{"serving", "/v1/deployments/new-release", "serving_period_unconfirmed"},
+		{"health", "/v1/apps/checkout/health", "health_unavailable"},
+	} {
+		t.Run("first saved report honors the "+tc.name+" cooldown", func(t *testing.T) {
+			var limitedReads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case tc.limitedPath:
+					limitedReads.Add(1)
+					problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+					api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+				case "/v1/apps/checkout":
+					_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
+				case "/v1/apps/checkout/health":
+					_ = json.NewEncoder(w).Encode(health(time.Now().UTC(), "new-release", 100, 0))
+				default:
+					t.Errorf("unexpected verification request: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var stdout bytes.Buffer
+			old := osStdout
+			osStdout = &stdout
+			t.Cleanup(func() { osStdout = old })
+
+			reportPath := filepath.Join(t.TempDir(), "first check.json")
+			args := []string{"--json", "debug", "verify", "--from", filename}
+			start := time.Now()
+			code := Run(append(args, "--after", rollbackCompleted.Format(time.RFC3339Nano), "--output", reportPath))
+			var report debugVerificationReport
+			want := "gregale --json debug verify --from " + recoveryArgument(filename) + " --resume " + recoveryArgument(reportPath) + " --save-next"
+			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || code != 2 || limitedReads.Load() != 1 ||
+				report.Reason != tc.reason || report.RetryAt == nil || report.RetryAt.Sub(start) < 90*time.Second || report.NextCommand != want {
+				t.Fatalf("first verification lost its saved retry command: exit=%d reads=%d decode=%v output=%s", code, limitedReads.Load(), err, &stdout)
 			}
-		}))
-		t.Cleanup(server.Close)
-		t.Setenv("FAAS_API", server.URL)
-		t.Setenv("FAAS_TOKEN", "fp_live_test")
-		var stdout bytes.Buffer
-		old := osStdout
-		osStdout = &stdout
-		t.Cleanup(func() { osStdout = old })
 
-		reportPath := filepath.Join(t.TempDir(), "first check.json")
-		args := []string{"--json", "debug", "verify", "--from", filename}
-		first := append(args, "--after", rollbackCompleted.Format(time.RFC3339Nano), "--output", reportPath)
-		code := Run(first)
-		var report debugVerificationReport
-		want := "gregale --json debug verify --from " + recoveryArgument(filename) + " --resume " + recoveryArgument(reportPath) + " --save-next"
-		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || code != 2 || servingReads.Load() != 1 ||
-			report.Reason != "serving_period_unconfirmed" || report.RetryAt == nil || report.NextCommand != want {
-			t.Fatalf("first verification lost its saved retry command: exit=%d reads=%d decode=%v output=%s", code, servingReads.Load(), err, &stdout)
-		}
-
-		stdout.Reset()
-		code = Run(append(args, "--resume", reportPath, "--save-next"))
-		var deferred debugVerificationReport
-		if err := json.Unmarshal(stdout.Bytes(), &deferred); err != nil || code != 2 || servingReads.Load() != 1 ||
-			deferred.RetryAt == nil || !deferred.RetryAt.Equal(*report.RetryAt) || deferred.SavedReport != "" {
-			t.Fatalf("next command checked before the cooldown: exit=%d reads=%d decode=%v output=%s", code, servingReads.Load(), err, &stdout)
-		}
-	})
+			stdout.Reset()
+			code = Run(append(args, "--resume", reportPath, "--save-next"))
+			var deferred debugVerificationReport
+			if err := json.Unmarshal(stdout.Bytes(), &deferred); err != nil || code != 2 || limitedReads.Load() != 1 ||
+				deferred.RetryAt == nil || !deferred.RetryAt.Equal(*report.RetryAt) || deferred.SavedReport != "" {
+				t.Fatalf("next command checked before the cooldown: exit=%d reads=%d decode=%v output=%s", code, limitedReads.Load(), err, &stdout)
+			}
+		})
+	}
 
 	t.Run("timeout before a check completes", func(t *testing.T) {
 		t.Setenv("FAAS_API", "http://127.0.0.1:1")

@@ -1191,6 +1191,8 @@ gregale debug verify --incident-dir incident --resume-latest --wait 10m
 Use `--for-follow-up` with `--incident-dir` to save verification as progress
 on an open step. Gregale validates the follow-up ID before checking live
 telemetry, then records the verdict and a link to the exact saved report.
+If the step closes during `--wait`, verification stops before the next live
+check.
 The follow-up stays open. A resume that shows an earlier result while
 waiting for the next eligible check adds no progress note.
 
