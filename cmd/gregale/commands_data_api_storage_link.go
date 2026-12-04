@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -95,6 +94,11 @@ func dataAPILinkSeconds(value string) (int64, error) {
 		if err != nil {
 			return 0, fmt.Errorf("--expires %q is not a duration such as 15m, 24h or 7d", value)
 		}
+		// Bound the day count before multiplying, so a huge one cannot wrap
+		// into range.
+		if maxDays := int(api.DataAPIStorageSignedURLMaxTTL / (24 * time.Hour)); n < 1 || n > maxDays {
+			return 0, fmt.Errorf("--expires must be whole seconds from 1s to 7d (limit %s, observed %s)", api.DataAPIStorageSignedURLMaxTTL, value)
+		}
 		d = time.Duration(n) * 24 * time.Hour
 	} else {
 		parsed, err := time.ParseDuration(value)
@@ -138,17 +142,12 @@ func dataAPIStorageLink(ctx context.Context, client *api.Client, slug, bucket, f
 	case answer.Status != 200:
 		return receipt, errors.New(dataAPISearchError(answer))
 	}
-	var signed struct {
-		URL       string `json:"url"`
-		ExpiresAt string `json:"expires_at"`
+	signed, err := api.ParseDataAPISignedLink(answer.Body, options.ExpiresIn)
+	if errors.Is(err, api.ErrDataAPISignedLinkShort) {
+		return receipt, fmt.Errorf("%w; redeploy it with `gregale data-api deploy %s`, then retry", err, slug)
 	}
-	if err := json.Unmarshal(answer.Body, &signed); err != nil || signed.URL == "" {
-		return receipt, errors.New("the Data API's answer has no link")
-	}
-	// A runtime from before amendment 4 ignores the options and signs for
-	// 60 seconds; never hand that out as the link the caller asked for.
-	if link, err := url.Parse(signed.URL); err != nil || link.Query().Get("X-Amz-Expires") != strconv.FormatInt(options.ExpiresIn, 10) {
-		return receipt, fmt.Errorf("the Data API's runtime signs only 60-second links; redeploy it with `gregale data-api deploy %s`, then retry", slug)
+	if err != nil {
+		return receipt, err
 	}
 	receipt.URL, receipt.ExpiresAt = signed.URL, signed.ExpiresAt
 	return receipt, nil

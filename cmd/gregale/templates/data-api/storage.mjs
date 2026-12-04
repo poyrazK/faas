@@ -400,10 +400,15 @@ async function readSignOptions(ctx) {
   try {
     for await (const chunk of req) {
       bytes += chunk.length
-      if (bytes > limits.storageSignBodyBytes) { ctx.problem(res, 413, 'request_too_large', { limit: limits.storageSignBodyBytes, observed: bytes }); return null }
+      if (bytes > limits.storageSignBodyBytes) { ctx.problem(res, 413, 'request_too_large', { limit: limits.storageSignBodyBytes, observed: bytes, docs: signDocs }); return null }
       chunks.push(chunk)
     }
-  } catch { return null }
+  } catch {
+    // A body that broke off mid-stream still gets an answer while the
+    // response can carry one, so the request never waits for its deadline.
+    if (!res.headersSent && !res.destroyed) ctx.problem(res, 400, 'storage_invalid_sign_options')
+    return null
+  }
   const text = Buffer.concat(chunks).toString('utf8').trim()
   if (!text) return { expires: limits.storageSignSeconds, download: false }
   let body
@@ -414,16 +419,19 @@ async function readSignOptions(ctx) {
   }
   const expires = body.expires_in ?? limits.storageSignSeconds
   if (!Number.isSafeInteger(expires) || expires < 1 || expires > limits.storageSignMaxSeconds) {
-    ctx.problem(res, 400, 'storage_invalid_expiry', { limit: limits.storageSignMaxSeconds, observed: body.expires_in, docs: 'https://gregale.dev/docs/data-api#file-storage' })
+    ctx.problem(res, 400, 'storage_invalid_expiry', { limit: limits.storageSignMaxSeconds, observed: body.expires_in, docs: signDocs })
     return null
   }
   const download = body.download ?? false
   if (download !== false && download !== true && !downloadName(download)) {
-    ctx.problem(res, 400, 'storage_invalid_download_name', { limit: limits.storageDownloadNameBytes })
+    const observed = typeof download === 'string' ? Buffer.byteLength(download) : null
+    ctx.problem(res, 400, 'storage_invalid_download_name', { limit: limits.storageDownloadNameBytes, observed, docs: signDocs })
     return null
   }
   return { expires, download }
 }
+
+const signDocs = 'https://gregale.dev/docs/data-api#file-storage'
 
 // downloadName accepts a name a browser may save a file as: 1–255 bytes, no
 // control characters, quotes, slashes or backslashes.
@@ -431,10 +439,24 @@ function downloadName(name) {
   return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && Buffer.byteLength(name) <= limits.storageDownloadNameBytes && !/[\x00-\x1f\x7f"/\\]/.test(name)
 }
 
+// savedName turns a stored name's last segment into a name downloadName
+// accepts: stored names may hold quotes and reach 1024 bytes. Characters a
+// download name refuses become "_", and the name is cut, by whole
+// characters, to the byte limit.
+export function savedName(name) {
+  let saved = ''
+  for (const char of name.split('/').pop().replace(/[\x00-\x1f\x7f"\\]/g, '_')) {
+    if (Buffer.byteLength(saved + char) > limits.storageDownloadNameBytes) break
+    saved += char
+  }
+  return downloadName(saved) ? saved : 'download'
+}
+
 // contentDisposition makes an attachment header with an ASCII fallback name
-// and the exact UTF-8 name (RFC 6266).
+// and the exact UTF-8 name (RFC 6266). The fallback never carries a quote or
+// backslash, which would end or escape the quoted string.
 export function contentDisposition(name) {
-  const fallback = name.replace(/[^\x20-\x7e]|[%;]/g, '_')
+  const fallback = name.replace(/[^\x20-\x7e]|[%;"\\]/g, '_')
   return `attachment; filename="${fallback}"; filename*=UTF-8''${rfc3986(name)}`
 }
 
@@ -446,7 +468,7 @@ async function sign(ctx) {
   const binding = ctx.config.storage.buckets.get(ctx.route.bucket)
   const now = new Date()
   // download: true saves the file under the last segment of its name.
-  const saveAs = options.download === true ? ctx.route.name.split('/').pop() : options.download
+  const saveAs = options.download === true ? savedName(ctx.route.name) : options.download
   const extra = saveAs ? { 'response-content-disposition': contentDisposition(saveAs) } : {}
   const url = presign({ method: 'GET', url: objectURL(binding, storedKey(row)), region: binding.region, accessKeyId: binding.accessKeyId, secretAccessKey: binding.secretAccessKey, expires: options.expires, extra, now })
   sendJSON(ctx.res, 200, { url, expires_at: new Date(now.getTime() + options.expires * 1000).toISOString() })

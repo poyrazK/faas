@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -215,6 +216,31 @@ func (r DataAPIMCPRequest) validateSignFile() error {
 		}
 	}
 	return nil
+}
+
+// DataAPISignedLink is the link a sign_file answer carries.
+type DataAPISignedLink struct {
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// ErrDataAPISignedLinkShort reports a runtime from before amendment 4: it
+// ignores the requested lifetime and signs for 60 seconds.
+var ErrDataAPISignedLinkShort = errors.New("the Data API's runtime signs only 60-second links")
+
+// ParseDataAPISignedLink reads a successful sign_file answer and checks that
+// the runtime signed the link for expiresIn seconds, so a shorter link is
+// never handed out as the one asked for.
+func ParseDataAPISignedLink(body json.RawMessage, expiresIn int64) (DataAPISignedLink, error) {
+	var link DataAPISignedLink
+	if err := json.Unmarshal(body, &link); err != nil || link.URL == "" {
+		return link, errors.New("the Data API's answer has no link")
+	}
+	parsed, err := url.Parse(link.URL)
+	if err != nil || parsed.Query().Get("X-Amz-Expires") != strconv.FormatInt(expiresIn, 10) {
+		return link, ErrDataAPISignedLinkShort
+	}
+	return link, nil
 }
 
 // ValidDataAPIStorageName reports whether name is a file name the Data API's

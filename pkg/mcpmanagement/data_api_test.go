@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -129,14 +130,21 @@ func TestDataFileLinkSignsOnTheReadRoute(t *testing.T) {
 		t.Fatal("data:read catalog lacks gregale_create_data_file_link as a read tool")
 	}
 	ctx := t.Context()
+	signedFor := func(seconds int) {
+		f.mu.Lock()
+		f.body = json.RawMessage(`{"url":"https://s3.example/b/x?X-Amz-Expires=` + strconv.Itoa(seconds) + `&X-Amz-Signature=abc","expires_at":"2026-12-11T00:00:00Z"}`)
+		f.mu.Unlock()
+	}
 	for _, tc := range []struct {
-		args dataFileLinkArgs
-		body string
+		args    dataFileLinkArgs
+		body    string
+		seconds int
 	}{
-		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf"}, `{"expires_in":3600}`},
-		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf", ExpiresInSeconds: 604800, Download: true}, `{"download":true,"expires_in":604800}`},
-		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf", DownloadAs: "Q4.pdf"}, `{"download":"Q4.pdf","expires_in":3600}`},
+		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf"}, `{"expires_in":3600}`, 3600},
+		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf", ExpiresInSeconds: 604800, Download: true}, `{"download":true,"expires_in":604800}`, 604800},
+		{dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf", DownloadAs: "Q4.pdf"}, `{"download":"Q4.pdf","expires_in":3600}`, 3600},
 	} {
+		signedFor(tc.seconds)
 		if _, err := read.createDataFileLink(ctx, tc.args); err != nil {
 			t.Fatal(err)
 		}
@@ -156,6 +164,11 @@ func TestDataFileLinkSignsOnTheReadRoute(t *testing.T) {
 	}
 	if got := strings.Join(f.routes, ","); got != "read,read,read" {
 		t.Fatalf("routes = %s; refused calls must not reach apid", got)
+	}
+	// A runtime from before amendment 4 signs 60 seconds whatever it was asked.
+	signedFor(60)
+	if _, err := read.createDataFileLink(ctx, dataFileLinkArgs{App: "notes-data", Bucket: "uploads", File: "alice/q4.pdf"}); err == nil || !strings.Contains(err.Error(), "data-api deploy notes-data") {
+		t.Fatalf("a 60-second link was handed out as a 1-hour one: %v", err)
 	}
 }
 

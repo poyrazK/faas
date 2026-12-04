@@ -3,6 +3,7 @@ package mcpmanagement
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -227,10 +228,11 @@ func (m *management) createDataFileLink(ctx context.Context, a dataFileLinkArgs)
 	if a.Download && a.DownloadAs != "" {
 		return nil, invalid("invalid_argument", "set download or download_as, not both")
 	}
-	options := map[string]any{"expires_in": a.ExpiresInSeconds}
-	if a.ExpiresInSeconds == 0 {
-		options["expires_in"] = int64(time.Hour / time.Second)
+	expiresIn := a.ExpiresInSeconds
+	if expiresIn == 0 {
+		expiresIn = int64(time.Hour / time.Second)
 	}
+	options := map[string]any{"expires_in": expiresIn}
 	if a.Download {
 		options["download"] = true
 	} else if a.DownloadAs != "" {
@@ -240,7 +242,19 @@ func (m *management) createDataFileLink(ctx context.Context, a dataFileLinkArgs)
 	if err != nil {
 		return nil, err
 	}
-	return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPSignFile, Bucket: a.Bucket, File: a.File, Body: body})
+	out, err := m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPSignFile, Bucket: a.Bucket, File: a.File, Body: body})
+	if err != nil || out.Status != 200 {
+		return out, err
+	}
+	// A runtime from before amendment 4 signs 60 seconds whatever it was
+	// asked; never hand the agent that link as the one it asked for.
+	if _, err := api.ParseDataAPISignedLink(out.Body, expiresIn); err != nil {
+		if errors.Is(err, api.ErrDataAPISignedLinkShort) {
+			return nil, invalid("data_api_runtime_outdated", err.Error()+"; ask the owner to redeploy it with gregale data-api deploy "+a.App)
+		}
+		return nil, invalid("invalid_response", err.Error())
+	}
+	return out, nil
 }
 
 func (m *management) callDataFunction(ctx context.Context, a dataFunctionArgs) (any, error) {

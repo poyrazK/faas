@@ -153,6 +153,37 @@ func TestDataAPIMCPWritesAskForRepresentationAndHonourReadOnly(t *testing.T) {
 	}
 }
 
+func TestDataAPIMCPSignFileIsAuditedOnTheReadRoute(t *testing.T) {
+	h, requests := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"url":"https://s3.example/x?X-Amz-Expires=604800","expires_at":"2026-12-11T00:00:00Z"}`))
+	})
+	// Read-only keys may sign too: a link is a read of the file.
+	enable(t, h, api.DataAPIMCPSettingsRequest{Key: testKey, ReadOnly: true})
+	var audits []map[string]any
+	var kinds []string
+	h.Audit = func(_ context.Context, kind, _ string, data map[string]any) {
+		kinds, audits = append(kinds, kind), append(audits, data)
+	}
+	sign := api.DataAPIMCPRequest{Operation: api.DataAPIMCPSignFile, Bucket: "uploads", File: "alice/q4 report.pdf", Body: json.RawMessage(`{"expires_in":604800}`)}
+	if w, out := call(t, request(h, "read"), http.MethodPost, sign); w.Code != http.StatusOK || out["status"] != float64(200) {
+		t.Fatalf("sign = %d %v", w.Code, out)
+	}
+	got := (*requests)[0]
+	if got.method != http.MethodPost || got.path != "/storage/v1/sign/uploads/alice/q4 report.pdf" || got.body != `{"expires_in":604800}` || got.header.Get("Content-Type") != "application/json" {
+		t.Fatalf("Data API saw %s %s %q %v", got.method, got.path, got.body, got.header)
+	}
+	if len(kinds) != 1 || kinds[0] != "data_api.mcp_sign_file" || audits[0]["bucket"] != "uploads" || audits[0]["file"] != "alice/q4 report.pdf" {
+		t.Fatalf("audits = %v %v", kinds, audits)
+	}
+	if options, _ := json.Marshal(audits[0]["options"]); string(options) != `{"expires_in":604800}` {
+		t.Fatalf("audited options = %s", options)
+	}
+	// Other reads stay unaudited.
+	if w, _ := call(t, request(h, "read"), http.MethodPost, api.DataAPIMCPRequest{Operation: api.DataAPIMCPSelect, Relation: "notes"}); w.Code != http.StatusOK || len(kinds) != 1 {
+		t.Fatalf("select = %d, audits %v", w.Code, kinds)
+	}
+}
+
 func TestDataAPIMCPBoundsRowsAndAnswers(t *testing.T) {
 	big := strings.Repeat("x", api.DataAPIMCPResponseMaxBytes)
 	h, requests := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`"` + big + `"`)) })

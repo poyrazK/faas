@@ -4,7 +4,7 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { createServer } from '../server.mjs'
 import { runtimeConfig, storageConfig, storageBindings, limits, UnsafeConfiguration } from '../config.mjs'
-import { storageRoute, storageContentType, presign, signHeaders, objectURL, unsafeStorageTable, newObjectKey, storedKey, checkStorageTable } from '../storage.mjs'
+import { storageRoute, storageContentType, presign, signHeaders, objectURL, unsafeStorageTable, newObjectKey, storedKey, checkStorageTable, savedName, contentDisposition } from '../storage.mjs'
 import { checkPublicRelations, checkPublicFunctions } from '../access.mjs'
 
 // File storage (ADR-20261021101510).
@@ -440,7 +440,30 @@ test('a signed link takes the caller\'s expiry up to 7 days and a download name'
   }
   const over = JSON.parse((await sign({ expires_in: 604801 })).body)
   assert.equal(over.limit, 604800)
-  assert.equal((await sign('x'.repeat(5000))).status, 413)
+  assert.equal(over.observed, 604801)
+  assert.match(over.docs, /#file-storage$/)
+  const longName = JSON.parse((await sign({ download: 'a'.repeat(300) })).body)
+  assert.deepEqual([longName.limit, longName.observed], [255, 300])
+  assert.match(longName.docs, /#file-storage$/)
+  const tooLarge = await sign('x'.repeat(5000))
+  assert.equal(tooLarge.status, 413)
+  assert.match(JSON.parse(tooLarge.body).docs, /#file-storage$/)
+
+  // A stored name may hold a quote: download: true never puts it in the
+  // header's quoted string.
+  await send('/storage/v1/object/uploads/alice/a%22b.pdf', { method: 'PUT', headers: { ...as('alice'), 'content-type': 'application/pdf' }, body: 'pdf' })
+  const quoted = await send('/storage/v1/sign/uploads/alice/a%22b.pdf', { method: 'POST', headers: { ...as('alice'), 'content-type': 'application/json' }, body: JSON.stringify({ download: true }) })
+  assert.equal(quoted.status, 200)
+  assert.equal(new URL(JSON.parse(quoted.body).url).searchParams.get('response-content-disposition'), 'attachment; filename="a_b.pdf"; filename*=UTF-8\'\'a_b.pdf')
+})
+
+test('a saved name derived from a stored name is always a valid download name', () => {
+  assert.equal(savedName('alice/reports/q4 report.pdf'), 'q4 report.pdf')
+  assert.equal(savedName('alice/a"b\\c.pdf'), 'a_b_c.pdf')
+  const long = savedName('x/' + 'é'.repeat(600))
+  assert.ok(Buffer.byteLength(long) <= 255 && long === 'é'.repeat(127), 'cut by whole characters')
+  assert.equal(savedName('x/..'), 'download')
+  assert.equal(contentDisposition('a"b\\c.pdf'), 'attachment; filename="a_b_c.pdf"; filename*=UTF-8\'\'a%22b%5Cc.pdf')
 })
 
 test('presign signs extra query parameters', () => {

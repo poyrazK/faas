@@ -38,7 +38,7 @@ func TestDataAPIStorageLinkOptions(t *testing.T) {
 		expires    string
 		download   bool
 		downloadAs string
-	}{{"8d", false, ""}, {"0s", false, ""}, {"1500ms", false, ""}, {"soon", false, ""}, {"xd", false, ""}, {"-1h", false, ""}, {"1h", true, "a.pdf"}} {
+	}{{"8d", false, ""}, {"0d", false, ""}, {"9999999999999d", false, ""}, {"106751d", false, ""}, {"0s", false, ""}, {"1500ms", false, ""}, {"soon", false, ""}, {"xd", false, ""}, {"-1h", false, ""}, {"1h", true, "a.pdf"}} {
 		if _, err := main.DataAPIStorageLinkOptions(bad.expires, bad.download, bad.downloadAs); err == nil {
 			t.Fatalf("%+v accepted", bad)
 		}

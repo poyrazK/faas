@@ -217,7 +217,9 @@ backends) are bounded by the instance total only.
     `400 storage_invalid_expiry` with the limit.
   - `download` signs `response-content-disposition` into the URL, so the
     bucket serves the file as an attachment. `true` keeps the last segment of
-    the file's name; a string of 1 to `DataAPIStorageDownloadNameMaxBytes`
+    the file's name, with the characters a download name refuses replaced by
+    `_` and cut to the byte limit (stored names may hold quotes and reach
+    1024 bytes); a string of 1 to `DataAPIStorageDownloadNameMaxBytes`
     (255) bytes without control characters, quotes, slashes or backslashes
     renames it (`400 storage_invalid_download_name` otherwise). The header
     carries an ASCII fallback and the exact UTF-8 name (RFC 6266).
@@ -236,10 +238,15 @@ backends) are bounded by the instance total only.
   toolset `diagnose`, 1 hour by default). The CLI and the tool sign through
   apid's MCP data read route with a new `sign_file` operation, so the
   owner's MCP key and subject decide, as for `history show`.
+- **Audit.** MCP reads are not audited, but a signed link is a bearer share of
+  the file for up to 7 days: apid records `data_api.mcp_sign_file` (app,
+  bucket, file, the sign options and the Data API's status) for every
+  `sign_file`, read-only keys included.
 - **Skew.** A runtime from before this amendment ignores the body and signs
-  for 60 seconds. The CLI compares the link's `X-Amz-Expires` with what it
-  asked for and asks for a redeploy instead of returning a shorter link. apid
-  N-1 refuses the `sign_file` operation, so apid ships before the CLI uses it.
+  for 60 seconds. The CLI and the MCP tool compare the link's
+  `X-Amz-Expires` with what they asked for (`api.ParseDataAPISignedLink`)
+  and ask for a redeploy instead of returning a shorter link. apid N-1
+  refuses the `sign_file` operation, so apid ships before the CLI uses it.
 
 **Rejected.** Links served by the Data API from a links table (revocable, no
 7-day cap): every view would wake a parked API and count against its usage,
