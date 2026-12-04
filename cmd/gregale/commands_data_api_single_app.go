@@ -5,6 +5,8 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -216,7 +218,7 @@ func writeDataAPIArchive(dest string, files []dataAPIArchiveFile) (err error) {
 
 // Attach the release-only migration credential to the Data API app itself.
 func attachDataAPIMigrationBinding(ctx context.Context, client *api.Client, app api.AppResponse, database, scope string) error {
-	binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("data-api-migration", app.ID, database, scope)), database, api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: dataAPIMigrationEnv, Access: "migration"})
+	binding, err := createDataAPIBinding(ctx, client, database, addResourceIdempotencyKey("data-api-migration", app.ID, database, scope), api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: dataAPIMigrationEnv, Access: "migration"})
 	if err != nil {
 		return err
 	}
@@ -263,7 +265,16 @@ func deployDataAPIArchive(ctx context.Context, slug, scope, timeout string, writ
 	if err = write(archive); err != nil {
 		return printErr("Could not build the Data API archive", err)
 	}
-	deployArgs := []string{"--name", slug, "--tarball", archive, "--dockerfile", "--healthcheck-path", "/healthz", "--no-doctor"}
+	// Every invocation is a new deploy. The archive is byte-identical when only
+	// the app's env changed (gregale add ai, then data-api deploy), so the
+	// content-derived key would replay the live deployment for a day and the
+	// runtime would never restart with the new env. Transport retries inside
+	// this invocation still share the key.
+	key, err := randomDataAPIDeployKey()
+	if err != nil {
+		return printErr("Could not prepare the Data API deploy", err)
+	}
+	deployArgs := []string{"--name", slug, "--tarball", archive, "--dockerfile", "--healthcheck-path", "/healthz", "--no-doctor", "--idempotency-key", key}
 	if timeout != "" {
 		deployArgs = append(deployArgs, "--timeout", timeout)
 	}
@@ -278,6 +289,14 @@ func deployDataAPIArchive(ctx context.Context, slug, scope, timeout string, writ
 		execution.onQueued = onQueued[0]
 	}
 	return cmdDeployTarballToExisting(ctx, deployArgs, true, execution)
+}
+
+func randomDataAPIDeployKey() (string, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", fmt.Errorf("create deploy retry identity: %w", err)
+	}
+	return "gregale-data-api-deploy-" + hex.EncodeToString(nonce[:]), nil
 }
 
 func cmdDataAPIDeploy(args []string) int {

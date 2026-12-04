@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -100,6 +101,10 @@ func credentialSQLError(err error) error {
 	case errors.Is(err, managedpostgres.ErrInvalid):
 		return managedpostgres.ErrInvalid
 	default:
+		// Callers only see "unavailable"; keep the cause (a SQLSTATE, or a
+		// compute still starting) for the operator. pgconn never puts the
+		// password in an error.
+		slog.Warn("neon credential SQL failed", "err", err)
 		return managedpostgres.ErrUnavailable
 	}
 }
