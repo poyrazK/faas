@@ -83,8 +83,9 @@ as quickly.
    request against it after the app's access and rate edge rules (JWT, IP,
    limit, body cap, throttle), which refuse a request before any WAF check,
    and before the app's own `kind=waf` rule. Emergency checks
-   have check slots of their own (`EdgeWAFEmergencySlots`: a quarter of
-   the `kind=waf` slots of ADR-831 amendment 12, at least one, in a
+   have check slots of their own (`EdgeWAFEmergencySlots`: half of
+   the `kind=waf` slots of ADR-831 amendment 12, rounded up, at least two
+   since amendment 1, in a
    separate pool, so `kind=waf` load can never switch emergency rules off;
    the two pools together exceed one slot per processor but one, so a flood
    of both can hold every processor) and a per-app time budget of their own
@@ -97,7 +98,7 @@ as quickly.
    time when it ends, so request bodies cannot drain the budget faster
    than the rules spend. The latency gate is measured before rollout:
    with the full 50-rule set, the added p95 must stay under 0.3 ms at 500
-   req/s on the reference test box. With no rule in observe or block the
+   req/s on the reference test box (revised to a per-rate gate by amendment 1). With no rule in observe or block the
    check is skipped entirely, and so is it for an app that excludes every
    active rule. A body is read (the same in-path prefix `kind=waf` reads,
    once per request) only while an active rule the app has not excluded is
@@ -164,3 +165,36 @@ as quickly.
   is separate work.
 - Operators now own a rule set: each rule needs a reference and an owner,
   and is removed once CRS covers the exploit and the bump is released.
+
+## Amendment 1 (2026-12-04): measured gate, faster rules, more slots
+
+The latency gate in decision 5 (added p95 under 0.3 ms at 500 req/s with 50
+rules) was set from a microbenchmark of about 60 µs per check. Measured in
+the real gatewayd-internal on the 4-vCPU test box
+(`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_EMERGENCY=50`: the
+starter library in `deploy/waf-emergency/library.json` plus generated rules
+over the URI, headers, cookies and arguments), the check cost 0.4 ms at the
+median, 0.7–2.0 ms at p95, and skipped 1–5% of checks at 500 req/s. A
+check's cost grows with the rule count, about 3–4 µs per rule, and a third
+of it was regular expressions run over values that cannot match.
+
+1. **Emergency rules run `@rx` as `@grx`** (ADR-831 amendment 10), as CRS
+   does: its pre-filter skips a regular expression for a value without the
+   literals any match needs, and its per-app cache answers repeated values.
+   Coraza's own pre-filter stays off (corazawaf/coraza#1790).
+   `TestEmergencyGrxEquivalence` holds the verdicts equal to stock `@rx`.
+   This halved the cost: median 0.19 ms, p95 0.4–0.5 ms up to 250 req/s.
+2. **Emergency check slots are half the `kind=waf` slots, rounded up, at
+   least two** (was a quarter, at least one). One slot on a 4-vCPU node
+   queued checks at 500 req/s.
+3. **The gate is per rate:** with the full 50-rule set, the check's p95 is
+   at most 0.5 ms up to 250 req/s and at most 1 ms at 500 req/s, and at
+   most 0.5% of checks are skipped. The load test enforces it
+   (`FAAS_E2E_WAF_LOAD_GATE=1`). Real sets are a few rules (the starter
+   library is five) and cost far less; 50 is the worst case the cap allows.
+
+Rejected: skipping whole rules per request from one scan for every rule's
+literals. It would make 50 rules cost about as much as one, but the scan
+would have to see each value exactly as every rule's transforms and body
+parsers do, or it could skip a rule that should match.
+

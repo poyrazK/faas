@@ -12282,16 +12282,17 @@ func EdgeWAFInlineSlots(procs int) int {
 }
 
 // EdgeWAFEmergencySlots is the number of in-path WAF emergency check slots
-// for a gatewayd-internal with procs processors: a quarter of the kind=waf
-// in-path slots (EdgeWAFInlineSlots), at least one, in a pool of their own
-// (ADR-20261202210153 decision 5), so kind=waf load can never switch
-// emergency rules off. The two pools together exceed procs-1: under a flood
-// of both, in-path checks can hold every processor. Emergency checks are
-// short (about 0.06 ms for the full set) and budgeted per app
-// (EdgeWAFEmergencyMsPerAppPerSecond), so that takes a flood across many
-// apps.
+// for a gatewayd-internal with procs processors: half the kind=waf in-path
+// slots (EdgeWAFInlineSlots), rounded up, at least two, in a pool of their
+// own (ADR-20261202210153 decision 5, amendment 1), so kind=waf load can
+// never switch emergency rules off. A single slot queued checks at 500
+// req/s on a 4-vCPU node and skipped up to 1% of them. The two pools
+// together exceed procs-1: under a flood of both, in-path checks can hold
+// every processor. Emergency checks are short (about 0.2 ms for the full
+// set) and budgeted per app (EdgeWAFEmergencyMsPerAppPerSecond), so that
+// takes a flood across many apps.
 func EdgeWAFEmergencySlots(procs int) int {
-	return max(EdgeWAFInlineSlots(procs)/4, 1)
+	return max((EdgeWAFInlineSlots(procs)+1)/2, 2)
 }
 
 // EffectiveRetryMaxAttempts resolves a requested durable-invocation attempt

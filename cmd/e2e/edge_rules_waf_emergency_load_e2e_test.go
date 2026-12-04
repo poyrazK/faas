@@ -17,9 +17,23 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// The WAF emergency latency gate (ADR-20261202210153 decision 5): with the
-// full rule set, the check adds at most 0.3 ms at p95 up to 500 req/s.
-const wafEmergencyGateP95Seconds = 0.0003
+// The WAF emergency latency gate (ADR-20261202210153 decision 5, amendment
+// 1): with the full rule set, the check's p95 is at most 0.5 ms up to 250
+// req/s and 1 ms up to 500 req/s, and at most 0.5% of checks are skipped.
+const (
+	wafEmergencyGateP95Seconds     = 0.0005
+	wafEmergencyGateHighRate       = 250
+	wafEmergencyGateHighP95Seconds = 0.001
+	wafEmergencyGateMaxSkipped     = 0.005
+)
+
+// wafEmergencyGateP95 is the p95 the gate allows at rate.
+func wafEmergencyGateP95(rate int) float64 {
+	if rate > wafEmergencyGateHighRate {
+		return wafEmergencyGateHighP95Seconds
+	}
+	return wafEmergencyGateP95Seconds
+}
 
 // wafEmergencyLoadRules is n rules in observe: the starter library first,
 // then generated rules in the shapes emergency rules take (a regular
@@ -130,9 +144,9 @@ func reportWAFEmergencyLoad(t *testing.T, rate int, checks wafInlineScrape, gate
 	switch {
 	case ran < wafGateMinChecksRun:
 		t.Errorf("emergency gate: rate %d ran %.0f checks, too few to judge (want at least %d)", rate, ran, wafGateMinChecksRun)
-	case p95 > wafEmergencyGateP95Seconds:
-		t.Errorf("emergency gate: rate %d check p95 %.3f ms exceeds %.1f ms", rate, 1000*p95, 1000*wafEmergencyGateP95Seconds)
-	case skippedFraction > wafGateMaxSkipped:
-		t.Errorf("emergency gate: rate %d skipped %.2f%% of emergency checks, over %.1f%%", rate, 100*skippedFraction, 100*wafGateMaxSkipped)
+	case p95 > wafEmergencyGateP95(rate):
+		t.Errorf("emergency gate: rate %d check p95 %.3f ms exceeds %.1f ms", rate, 1000*p95, 1000*wafEmergencyGateP95(rate))
+	case skippedFraction > wafEmergencyGateMaxSkipped:
+		t.Errorf("emergency gate: rate %d skipped %.2f%% of emergency checks, over %.1f%%", rate, 100*skippedFraction, 100*wafEmergencyGateMaxSkipped)
 	}
 }

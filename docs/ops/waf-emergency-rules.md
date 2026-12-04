@@ -61,8 +61,8 @@ with `[running v0]`.
 
 ## Cost
 
-Emergency checks have their own check slots on each gateway (a quarter of the
-`kind=waf` in-path slots, at least one, in a pool of their own; under a flood
+Emergency checks have their own check slots on each gateway (half the
+`kind=waf` in-path slots rounded up, at least two, in a pool of their own; under a flood
 of both kinds the checks can hold every processor) and their own
 budget per app (250 ms of checking a second), apart from the slots and budget
 of apps' `kind=waf` rules, so a flood of emergency checks never takes an app's own

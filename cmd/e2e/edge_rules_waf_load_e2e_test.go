@@ -31,8 +31,9 @@ package e2e_test
 // (wafEmergencyLoadRules: deploy/waf-emergency/library.json, then generated
 // rules of the same shapes) and adds requests that match them; the report
 // then gives gateway_waf_emergency_check_seconds, and with the gate on each
-// rate up to 500 req/s fails unless its p95 is at most 0.3 ms and at most
-// 0.1% of emergency checks were skipped (ADR-20261202210153 decision 5).
+// rate up to 500 req/s fails unless its p95 is at most 0.5 ms (1 ms above
+// 250 req/s) and at most 0.5% of emergency checks were skipped
+// (ADR-20261202210153 decision 5, amendment 1).
 // FAAS_E2E_WAF_LOAD_MODE=none with it measures the emergency check alone.
 
 import (
