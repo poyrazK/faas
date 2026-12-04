@@ -9,7 +9,8 @@ import (
 
 // A completion is one async hop past the invocation it reports on, so a
 // completion handler that sends again with onComplete reaches the hop limit
-// instead of looping at hop 1.
+// instead of looping at hop 1. It is capped at the limit so the last allowed
+// hop's completion is still delivered; what it starts is past the limit.
 func TestInvocationCompletionCountsAsyncHop(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -18,8 +19,9 @@ func TestInvocationCompletionCountsAsyncHop(t *testing.T) {
 	}{
 		{"no hop counts as 1", `{}`, 2},
 		{"forwarded hop", `{"X-Gregale-Async-Hop":"5"}`, 6},
-		{"at the limit", `{"X-Gregale-Async-Hop":"16"}`, 17},
-		{"past the limit stays just past it", `{"X-Gregale-Async-Hop":"17"}`, 17},
+		{"one below the limit", `{"X-Gregale-Async-Hop":"15"}`, 16},
+		{"at the limit is still delivered", `{"X-Gregale-Async-Hop":"16"}`, 16},
+		{"never past the limit", `{"X-Gregale-Async-Hop":"17"}`, 16},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			done := Invocation{ID: "inv-1", AppID: "callee", AccountID: "acct", State: InvocationCompleted, Headers: json.RawMessage(tc.headers)}

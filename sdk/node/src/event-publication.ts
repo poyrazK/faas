@@ -58,7 +58,7 @@ export function eventPublicationOutcome(response: EventOutboxHTTPResult, scope: 
 }
 export async function publishTypedEvent<E>(contract: EventContract<E>, definition: { scope: PipelineScope; token: string; fetch?: typeof fetch }, input: E, options: EventPublicationOptions & EventOutboxOptions): Promise<EventPublicationOutcome> {
   const scope = outboxScope(definition.scope), body = prepareEventPublication(contract, scope, input, options);
-  const send = eventPublicationTransport(scope, definition.token, definition.fetch);
+  const send = eventPublicationTransport(scope, definition.token, definition.fetch, true);
   parseOutboxRequest(body, scope.app_id);
   return eventPublicationOutcome(await send(scope.app_slug, body, false, options), scope, options.key);
 }
