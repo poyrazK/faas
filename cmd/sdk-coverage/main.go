@@ -3456,6 +3456,11 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}":                         "DeliverRunArtifact",
 	"GET /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}":               "GetRunArtifactDelivery",
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}/download-url": "SignRunArtifactDelivery",
+
+	// Literal hyphen; follows operationIds issueDevPostgresLocalLogin and
+	// revokeDevPostgresLocalLogin (ADR-20261203140817).
+	"POST /v1/dev/sessions/{project}/postgres/local-logins":        "IssueDevPostgresLocalLogin",
+	"DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}": "RevokeDevPostgresLocalLogin",
 }
 
 func main() {

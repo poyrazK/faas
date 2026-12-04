@@ -11768,6 +11768,23 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_local_logins",
+    "columns": [
+      "account_id",
+      "actor_user_id",
+      "app_id",
+      "created_at",
+      "database_id",
+      "expires_at",
+      "id",
+      "retry_at",
+      "revoked_at",
+      "state",
+      "workspace_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_migration_rehearsals",
     "columns": [
       "account_id",
