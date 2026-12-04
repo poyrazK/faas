@@ -63,6 +63,7 @@ func (s *server) projectReleaseWorkloadConfig(r *http.Request, acct state.Accoun
 			window.sealed = sealed
 		}
 	}
+	groupReader, _ := s.store.(state.SecretGroupReleasePresenceReader)
 	savedComplete, effectiveComplete, effectiveAvailable := 0, 0, 0
 	for _, app := range apps {
 		identity := api.ProjectReleaseWorkloadConfigDiff{AppID: app.ID, AppSlug: app.Slug,
@@ -99,7 +100,20 @@ func (s *server) projectReleaseWorkloadConfig(r *http.Request, acct state.Accoun
 		if compareEffective {
 			old, _ := releasediff.ConfigAt(revisions, diff.Activation.RecordedAt)
 			current, _ := releasediff.ConfigAt(revisions, through)
-			effective = compareReleaseEffectiveConfig(effective, window, old, current, deployment.OverrideEnvSecrets)
+			var groups state.ProjectEnvironmentSealedPresence
+			if groupReader != nil {
+				presence, err := groupReader.ReadSecretGroupReleasePresence(ctx, window.environment, app.ID, identity.Scope)
+				if err != nil {
+					logCustomerFailure(s.log, "read secret group presence for effective config comparison", err)
+				} else if !presence.KnownFrom.IsZero() {
+					groups = state.ProjectEnvironmentSealedPresence{
+						Before: presence.Keys, After: presence.Keys,
+						BeforeKnown: !diff.Activation.RecordedAt.Before(presence.KnownFrom),
+						AfterKnown:  !through.Before(presence.KnownFrom),
+					}
+				}
+			}
+			effective = compareReleaseEffectiveConfig(effective, window, old, current, deployment.OverrideEnvSecrets, groups)
 			review.effective.Workloads[len(review.effective.Workloads)-1] = effective
 			if effective.Coverage == api.ProjectReleaseImpactComplete {
 				effectiveComplete++

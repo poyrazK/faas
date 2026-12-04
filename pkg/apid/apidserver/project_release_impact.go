@@ -3,8 +3,9 @@ package apidserver
 import (
 	"context"
 	"net/http"
+	"sync"
 
-	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
@@ -77,9 +78,9 @@ func (s *server) loadProjectReleaseImpact(r *http.Request, acct state.Account, p
 		}
 	}
 	actor := actorAccount(r, acct)
-	var group errgroup.Group
+	var group sync.WaitGroup
 	// Bound simultaneous contract decoding across large release graphs.
-	group.SetLimit(4)
+	limit := semaphore.NewWeighted(4)
 	for i, row := range rows {
 		if ctx.Err() != nil {
 			break
@@ -92,15 +93,19 @@ func (s *server) loadProjectReleaseImpact(r *http.Request, acct state.Account, p
 		if !ok || to.AppID != app.ID || to.DeletedAt != nil {
 			continue
 		}
-		group.Go(func() error {
+		if err := limit.Acquire(ctx, 1); err != nil {
+			break
+		}
+		group.Go(func() {
+			defer limit.Release(1)
 			if ctx.Err() != nil {
-				return nil
+				return
 			}
 			appRequest := r.Clone(ctx)
 			appRequest.SetPathValue("id", to.ID)
 			_, problem := appaccess.AuthorizeRoute(appRequest, s.store, loadOrgAuditFrom(s.audit), actor, app, "GET /v1/deployments/{id}/diff")
 			if problem != nil {
-				return nil
+				return
 			}
 			var from *state.Deployment
 			if row.From != nil {
@@ -108,11 +113,10 @@ func (s *server) loadProjectReleaseImpact(r *http.Request, acct state.Account, p
 					from = &dep
 				}
 			}
-			s.readProjectWorkloadImpact(appRequest.Context(), app, from, to, row.From != nil, &workloads[i])
-			return nil
+			s.readProjectWorkloadImpact(ctx, app, from, to, row.From != nil, &workloads[i])
 		})
 	}
-	_ = group.Wait()
+	group.Wait()
 }
 
 func (s *server) readProjectWorkloadImpact(ctx context.Context, app state.App, from *state.Deployment, to state.Deployment, hasBaseline bool, out *api.ProjectReleaseImpactWorkload) {

@@ -77,7 +77,7 @@ func (m *MemStore) linkCloneSecretGroupsLocked(clone ProjectEnvironmentClone, gr
 		}
 		link := SecretGroupLink{ID: newID(), GroupID: groupID, AccountID: clone.AccountID, Target: target, CreatedAt: now}
 		m.secretGroupLinks[link.ID] = link
-		m.secretGroupLinkChangedLocked(link)
+		m.secretGroupLinkChangedLocked(link, true)
 	}
 }
 

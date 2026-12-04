@@ -2235,9 +2235,10 @@ type AppRuntimeConfigChange struct {
 }
 
 type AppRuntimeConfigScopeChange struct {
-	AppID     pgtype.UUID
-	Scope     string
-	ChangedAt pgtype.Timestamptz
+	AppID                        pgtype.UUID
+	Scope                        string
+	ChangedAt                    pgtype.Timestamptz
+	SecretGroupPresenceChangedAt pgtype.Timestamptz
 }
 
 type AppRuntimeGeneration struct {
@@ -14626,14 +14627,15 @@ type ProjectDeployRollbackMember struct {
 }
 
 type ProjectEnvironment struct {
-	ID                     pgtype.UUID
-	AccountID              pgtype.UUID
-	ProjectID              pgtype.UUID
-	Slug                   string
-	Protected              bool
-	CreatedAt              pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	SharedSecretGeneration int64
+	ID                           pgtype.UUID
+	AccountID                    pgtype.UUID
+	ProjectID                    pgtype.UUID
+	Slug                         string
+	Protected                    bool
+	CreatedAt                    pgtype.Timestamptz
+	UpdatedAt                    pgtype.Timestamptz
+	SharedSecretGeneration       int64
+	SecretGroupPresenceChangedAt pgtype.Timestamptz
 }
 
 type ProjectEnvironmentApproval struct {
@@ -15819,8 +15821,9 @@ type ProjectEnvironmentSecretChange struct {
 }
 
 type ProjectEnvironmentSecretHistoryState struct {
-	Singleton          bool
-	RecordingStartedAt pgtype.Timestamptz
+	Singleton                       bool
+	RecordingStartedAt              pgtype.Timestamptz
+	GroupPresenceRecordingStartedAt pgtype.Timestamptz
 }
 
 type ProjectEnvironmentSecretVersion struct {

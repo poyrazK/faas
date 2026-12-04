@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -220,8 +221,22 @@ func TestSharedAppKeyScopesAndTenantBoundaries(t *testing.T) {
 	if err := (*e.Store()).RemoveOrgMember(t.Context(), org.ID, actor.ID); err != nil {
 		t.Fatal(err)
 	}
+	if rec = e.Do(t, "GET", "/v1/apps/team-api", nil, readOnly); rec.Code != 200 {
+		t.Fatalf("organization-owned key after minter removal: %d %s", rec.Code, rec.Body)
+	}
+	keys, err := (*e.Store()).ListOrgAPIKeys(t.Context(), org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := slices.IndexFunc(keys, func(key state.APIKey) bool { return key.AccountID == actor.ID })
+	if key < 0 {
+		t.Fatal("organization-owned key is missing after minter removal")
+	}
+	if _, err := (*e.Store()).RevokeOrgAPIKey(t.Context(), org.ID, keys[key].ID); err != nil {
+		t.Fatal(err)
+	}
 	if rec = e.Do(t, "GET", "/v1/apps/team-api", nil, readOnly); rec.Code != 401 {
-		t.Fatalf("removed member: %d %s", rec.Code, rec.Body)
+		t.Fatalf("revoked organization key: %d %s", rec.Code, rec.Body)
 	}
 }
 

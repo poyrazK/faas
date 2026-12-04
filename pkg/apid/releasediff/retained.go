@@ -21,8 +21,8 @@ func compareRetained(out api.ReleaseDiff, in Inputs) api.ReleaseDiff {
 		UnavailableSections: []string{"dependencies", "api_contract", "route_policy", "feature_flags", "database", "bindings"},
 	}
 	out.Code = retainedCode(prior, in.To)
-	if !(bothRecorded(prior.CommitSHA, in.To.CommitSHA) || bothRecorded(prior.SourceSHA256, in.To.SourceSHA256) ||
-		bothRecorded(prior.ImageDigest, in.To.ImageDigest)) {
+	if !bothRecorded(prior.CommitSHA, in.To.CommitSHA) && !bothRecorded(prior.SourceSHA256, in.To.SourceSHA256) &&
+		!bothRecorded(prior.ImageDigest, in.To.ImageDigest) {
 		out.RetainedBaseline.UnavailableSections = append(out.RetainedBaseline.UnavailableSections, "code")
 	}
 	out.Config = config(in)

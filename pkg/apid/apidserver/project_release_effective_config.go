@@ -32,7 +32,7 @@ func resolveReleasePlainInput(key string, shared, own map[string]string) resolve
 }
 
 func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, window *projectReleasePlainConfigWindow,
-	before, after *state.ConfigRevision, secretOverrides json.RawMessage,
+	before, after *state.ConfigRevision, secretOverrides json.RawMessage, groups state.ProjectEnvironmentSealedPresence,
 ) api.ProjectReleaseEffectiveConfigDiff {
 	if window == nil || before == nil || after == nil {
 		return diff
@@ -61,8 +61,8 @@ func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, w
 		_, ownBefore := before.Variables[key]
 		_, ownAfter := after.Variables[key]
 		inheritedOpaque := len(refs) == 0 &&
-			(!ownBefore && (!window.sealed.BeforeKnown || window.sealed.Before[key]) ||
-				!ownAfter && (!window.sealed.AfterKnown || window.sealed.After[key]))
+			(!ownBefore && (!window.sealed.BeforeKnown || !groups.BeforeKnown || window.sealed.Before[key] || groups.Before[key]) ||
+				!ownAfter && (!window.sealed.AfterKnown || !groups.AfterKnown || window.sealed.After[key] || groups.After[key]))
 		if sealedBefore || sealedAfter || ref || inheritedOpaque {
 			row.Kind = api.ProjectEffectiveConfigUnknown
 			diff.UnknownCount++

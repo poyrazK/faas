@@ -35,10 +35,6 @@ func TestPgRouteReleaseMarkersKeepActiveProjectGraph(t *testing.T) {
 	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "graph-release-marker",
 		Status: state.AppActive, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
 	check(err)
-	settings, err := state.WorkloadSettingsFromApp(app)
-	check(err)
-	_, err = store.PutProjectEnvironmentWorkloadSpec(ctx, account.ID, project.ID, env.Slug, app.ID, 0, settings)
-	check(err)
 	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
 		Scope: env.Slug, ImageDigest: "sha256:graph", TrafficPercentExplicit: true})
 	check(err)
@@ -63,6 +59,29 @@ func TestPgRouteReleaseMarkersKeepActiveProjectGraph(t *testing.T) {
 	check(err)
 	if len(rows) != 51 || rows[0].ID != dep.ID || rows[0].MarkerKind != "promoted" || !rows[0].MarkerAt.Time.Equal(events[0].RecordedAt) {
 		t.Fatalf("first route release among %d results = %+v", len(rows), rows[:min(1, len(rows))])
+	}
+	accountID, appID, deploymentID := mustPgUUID(t, account.ID), mustPgUUID(t, app.ID), mustPgUUID(t, dep.ID)
+	receivedAt := events[0].RecordedAt.Add(time.Second)
+	check(sqlc.New().InsertRequestTelemetry(ctx, pool, sqlc.InsertRequestTelemetryParams{
+		AccountID: accountID, AppID: appID, DeploymentID: deploymentID, Route: "GET /checkout", Method: "GET",
+		Status: 200, Count: 12, LatencyMs: 10, ReceivedAt: state.NewPgtypeTime(receivedAt),
+		UaFamily: "__unknown__", ReferrerHost: "__none__", Country: "__unknown__", GuestRuntime: "__unknown__", GuestOutcome: "missing", FlagEvidenceJson: "[]",
+	}))
+	args := sqlc.ReadRouteTrafficParams{
+		AccountID: accountID, AppID: appID, DeploymentID: deploymentID, Scope: env.Slug, EnvironmentID: env.ID,
+		Method: "GET", Path: "/checkout", WindowFrom: state.NewPgtypeTime(events[0].RecordedAt),
+		WindowUntil: state.NewPgtypeTime(receivedAt.Add(time.Minute)),
+	}
+	traffic, err := store.ReadRouteTraffic(ctx, args)
+	check(err)
+	if traffic.AmbiguousScope || traffic.Requests != 12 {
+		t.Fatalf("legacy graph telemetry = %+v", traffic)
+	}
+	args.EnvironmentID = uuid.NewString()
+	traffic, err = store.ReadRouteTraffic(ctx, args)
+	check(err)
+	if !traffic.AmbiguousScope || traffic.Requests != 0 {
+		t.Fatalf("graph telemetry for a different environment = %+v", traffic)
 	}
 }
 

@@ -29020,6 +29020,38 @@ END $$;
 
 
 --
+-- Name: record_secret_group_release_presence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_secret_group_release_presence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    link secret_group_links;
+    at timestamptz := clock_timestamp();
+    before_group uuid;
+    after_group uuid;
+BEGIN
+    IF TG_TABLE_NAME = 'secret_group_links' THEN
+        IF TG_OP <> 'INSERT' THEN
+            PERFORM stamp_secret_group_release_presence(OLD, at);
+        END IF;
+        IF TG_OP <> 'DELETE' THEN
+            PERFORM stamp_secret_group_release_presence(NEW, at);
+        END IF;
+    ELSE
+        IF TG_OP <> 'INSERT' THEN before_group := OLD.group_id; END IF;
+        IF TG_OP <> 'DELETE' THEN after_group := NEW.group_id; END IF;
+        FOR link IN SELECT * FROM secret_group_links WHERE group_id IN (before_group, after_group) ORDER BY id LOOP
+            PERFORM stamp_secret_group_release_presence(link, at);
+        END LOOP;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: record_secret_group_value_version(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -32632,6 +32664,29 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: stamp_secret_group_release_presence(public.secret_group_links, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.stamp_secret_group_release_presence(link public.secret_group_links, at timestamp with time zone) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF link.target_kind = 'environment' THEN
+        UPDATE project_environments
+        SET secret_group_presence_changed_at = greatest(secret_group_presence_changed_at, at)
+        WHERE project_id = link.project_id AND slug = link.environment_slug;
+    ELSE
+        INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at, secret_group_presence_changed_at)
+        SELECT id, CASE WHEN link.scope = 'production' THEN 'default' ELSE link.scope END, at, at
+        FROM apps WHERE id = link.app_id AND status <> 'deleted'
+        ON CONFLICT (app_id, scope) DO UPDATE SET secret_group_presence_changed_at =
+            greatest(app_runtime_config_scope_changes.secret_group_presence_changed_at, excluded.secret_group_presence_changed_at);
+    END IF;
+END;
+$$;
 
 
 --
@@ -37572,6 +37627,7 @@ CREATE TABLE public.app_runtime_config_scope_changes (
     app_id uuid NOT NULL,
     scope text NOT NULL,
     changed_at timestamp with time zone NOT NULL,
+    secret_group_presence_changed_at timestamp with time zone,
     CONSTRAINT app_runtime_config_scope_changes_changed_at_check CHECK ((changed_at >= '1970-01-01 00:00:00+00'::timestamp with time zone)),
     CONSTRAINT app_runtime_config_scope_changes_scope_check CHECK (((scope <> ''::text) AND (length(scope) <= 64)))
 );
@@ -44647,6 +44703,7 @@ CREATE TABLE public.project_environments (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     shared_secret_generation bigint DEFAULT 0 NOT NULL,
+    secret_group_presence_changed_at timestamp with time zone,
     CONSTRAINT project_environments_shared_secret_generation_check CHECK ((shared_secret_generation >= 0)),
     CONSTRAINT project_environments_slug_shape CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$'::text))
 );
@@ -62479,6 +62536,7 @@ CREATE TABLE public.project_environment_secret_changes (
 CREATE TABLE public.project_environment_secret_history_state (
     singleton boolean DEFAULT true NOT NULL,
     recording_started_at timestamp with time zone NOT NULL,
+    group_presence_recording_started_at timestamp with time zone,
     CONSTRAINT project_environment_secret_history_state_singleton_check CHECK (singleton)
 );
 
@@ -107112,6 +107170,13 @@ CREATE TRIGGER scenario_worker_fault_guard BEFORE DELETE OR UPDATE ON public.sce
 
 
 --
+-- Name: secret_group_links secret_group_link_release_presence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_link_release_presence AFTER INSERT OR DELETE OR UPDATE OF account_id, group_id, target_kind, project_id, environment_slug, app_id, scope ON public.secret_group_links FOR EACH ROW EXECUTE FUNCTION public.record_secret_group_release_presence();
+
+
+--
 -- Name: secret_group_links secret_group_link_runtime_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -107137,6 +107202,13 @@ CREATE TRIGGER secret_group_links_follow_environment AFTER DELETE ON public.proj
 --
 
 CREATE TRIGGER secret_group_value_change AFTER UPDATE ON public.secret_group_values FOR EACH ROW WHEN (((old.secret_version IS DISTINCT FROM new.secret_version) OR (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.secret_group_value_runtime_change();
+
+
+--
+-- Name: secret_group_values secret_group_value_release_presence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_release_presence AFTER INSERT OR DELETE OR UPDATE OF account_id, group_id, key ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.record_secret_group_release_presence();
 
 
 --

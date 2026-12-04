@@ -1666,6 +1666,7 @@ type MemStore struct {
 	secretGroupValues                         map[string]SecretGroupValue
 	secretGroupVersions                       map[string][]SecretGroupValueVersion
 	secretGroupLinks                          map[string]SecretGroupLink
+	secretGroupPresenceChangedAt              map[SecretGroupLinkTarget]time.Time
 	projectEnvironmentSecretChanges           map[string][]api.ProjectReleaseSealedVariableChange
 	projectSharedSecretGenerations            map[string]int64
 	projectAppStageAdmissions                 map[string]string

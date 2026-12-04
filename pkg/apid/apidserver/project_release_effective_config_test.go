@@ -17,7 +17,8 @@ func TestProjectReleaseEffectiveConfigComparison(t *testing.T) {
 		Keys: []api.ProjectReleaseEffectiveConfigKey{}}
 	old := &state.ConfigRevision{Variables: map[string]string{"MODE": "safe"}}
 	current := &state.ConfigRevision{}
-	worker := compareReleaseEffectiveConfig(identity, window, old, current, json.RawMessage(`{"OPAQUE":"secret:SOURCE"}`))
+	noGroups := state.ProjectEnvironmentSealedPresence{BeforeKnown: true, AfterKnown: true}
+	worker := compareReleaseEffectiveConfig(identity, window, old, current, json.RawMessage(`{"OPAQUE":"secret:SOURCE"}`), noGroups)
 	if worker.Coverage != api.ProjectReleaseImpactPartial || worker.ChangedCount != 3 || worker.SourceChangeCount != 1 || worker.UnknownCount != 1 || worker.MaskedCount != 0 {
 		t.Fatalf("workload comparison = %+v", worker)
 	}
@@ -39,22 +40,38 @@ func TestProjectReleaseEffectiveConfigComparison(t *testing.T) {
 	}
 	unchanged := &state.ConfigRevision{Variables: map[string]string{"REQUEST_TIMEOUT_MS": "500"},
 		Secrets: map[string]state.ConfigSecretFingerprint{"OPAQUE": {Version: 1}}}
-	masked := compareReleaseEffectiveConfig(identity, window, unchanged, unchanged, nil)
+	masked := compareReleaseEffectiveConfig(identity, window, unchanged, unchanged, nil, noGroups)
 	if masked.MaskedCount != 1 || masked.ChangedCount != 2 || masked.UnknownCount != 1 || len(masked.Keys) != 4 || masked.Keys[3].Kind != api.ProjectEffectiveConfigMasked ||
 		masked.Keys[3].FromOrigin != api.ReleaseDiffAppConfig || masked.Keys[3].ToOrigin != api.ReleaseDiffAppConfig {
 		t.Fatalf("masked shared change = %+v", masked)
 	}
-	if missing := compareReleaseEffectiveConfig(identity, window, nil, current, nil); missing.Coverage != api.ProjectReleaseImpactUnavailable || len(missing.Keys) != 0 {
+	if missing := compareReleaseEffectiveConfig(identity, window, nil, current, nil, noGroups); missing.Coverage != api.ProjectReleaseImpactUnavailable || len(missing.Keys) != 0 {
 		t.Fatalf("missing app snapshot = %+v", missing)
 	}
 	window.sealed.Before = map[string]bool{"REQUEST_TIMEOUT_MS": true}
-	inherited := compareReleaseEffectiveConfig(identity, window, old, current, nil)
+	inherited := compareReleaseEffectiveConfig(identity, window, old, current, nil, noGroups)
 	if inherited.Coverage != api.ProjectReleaseImpactPartial || inherited.UnknownCount != 1 || inherited.ChangedCount != 3 {
 		t.Fatalf("inherited sealed value at baseline = %+v", inherited)
 	}
 	window.sealed.BeforeKnown = false
-	unknown := compareReleaseEffectiveConfig(identity, window, old, current, nil)
+	unknown := compareReleaseEffectiveConfig(identity, window, old, current, nil, noGroups)
 	if unknown.Coverage != api.ProjectReleaseImpactPartial || unknown.UnknownCount != 4 {
 		t.Fatalf("unrecorded inherited inputs = %+v", unknown)
+	}
+	window.sealed = noGroups
+	groupKeys := map[string]bool{"REQUEST_TIMEOUT_MS": true}
+	groups := state.ProjectEnvironmentSealedPresence{Before: groupKeys, After: groupKeys, BeforeKnown: true, AfterKnown: true}
+	inherited = compareReleaseEffectiveConfig(identity, window, old, current, nil, groups)
+	if inherited.Coverage != api.ProjectReleaseImpactPartial || inherited.UnknownCount != 1 || inherited.ChangedCount != 3 {
+		t.Fatalf("inherited group key = %+v", inherited)
+	}
+	masked = compareReleaseEffectiveConfig(identity, window, unchanged, unchanged, nil, groups)
+	if masked.MaskedCount != 1 || masked.UnknownCount != 1 {
+		t.Fatalf("app override of a group key = %+v", masked)
+	}
+	unknownGroupHistory := state.ProjectEnvironmentSealedPresence{AfterKnown: true}
+	unknown = compareReleaseEffectiveConfig(identity, window, old, current, nil, unknownGroupHistory)
+	if unknown.Coverage != api.ProjectReleaseImpactPartial || unknown.UnknownCount != 4 {
+		t.Fatalf("unrecorded group presence = %+v", unknown)
 	}
 }

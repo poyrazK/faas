@@ -25,11 +25,7 @@ WITH releases AS (
                WHEN d.promoted_at<$1::timestamptz THEN 'promoted'
                ELSE 'created' END)::text AS marker_kind,
          (d.id IN ($2::uuid, $3::uuid)) AS selected,
-         EXISTS (
-           SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
-           WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
-             AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
-         ) AS graph_serving
+         active_graph.serving AS graph_serving
   FROM deployments d JOIN apps a ON a.id=d.app_id
   LEFT JOIN deployment_first_traffic f ON f.deployment_id=d.id
   LEFT JOIN project_environments e ON e.project_id=a.project_id AND e.account_id=a.account_id
@@ -40,12 +36,19 @@ WITH releases AS (
     FROM project_release_activation_receipts r
     WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
   ) graph ON true
+  CROSS JOIN LATERAL (
+    SELECT EXISTS (
+      SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
+      WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
+        AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
+    ) AS serving
+  ) active_graph
   WHERE a.id=$6::uuid AND a.account_id=$7::uuid AND a.status<>'deleted'
   AND d.deleted_at IS NULL
   AND (f.deployment_id IS NOT NULL OR graph.recorded_at IS NOT NULL OR d.status IN ('live', 'superseded')
        OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
   AND (d.scope=$4::text OR ($4::text='production' AND d.scope='default'))
-  AND (d.scope='default' OR EXISTS (
+  AND (d.scope='default' OR graph.recorded_at IS NOT NULL OR active_graph.serving OR EXISTS (
     SELECT 1 FROM project_environment_workload_deployment_specs ds
     JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
     WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
@@ -508,6 +511,19 @@ WITH route_rows AS (
                 JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
                 WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
                 AND spec.environment_id=nullif($2::text,'')::uuid
+              ) THEN true
+              WHEN EXISTS (
+                SELECT 1 FROM project_environments e
+                JOIN apps a ON a.id=d.app_id AND a.project_id=e.project_id AND a.account_id=e.account_id
+                WHERE e.id=nullif($2::text,'')::uuid AND e.slug=d.scope AND e.account_id=t.account_id
+                AND (EXISTS (
+                  SELECT 1 FROM project_release_activation_receipts r
+                  WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
+                ) OR EXISTS (
+                  SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
+                  WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
+                    AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
+                ))
               ) THEN true
               ELSE NULL END AS in_scope
   FROM request_telemetry t
