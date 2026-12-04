@@ -71,3 +71,26 @@ func TestWaitExecutionAnswersWaitsForBackgroundWrites(t *testing.T) {
 		t.Fatalf("answer recorded = %q, want dep-1", got)
 	}
 }
+
+func TestRecordExecutionAnswerRecordsInlineOnceShutdownWaits(t *testing.T) {
+	store := blockingAnswerStore{release: make(chan struct{}), done: make(chan string, 1)}
+	a := &synthAdapter{answerWriters: make(chan struct{}, 1)}
+	if !a.waitExecutionAnswers(time.Second) {
+		t.Fatal("wait with no writes timed out")
+	}
+	close(store.release)
+	// After shutdown began waiting, a write runs inline: it has finished
+	// when recordExecutionAnswer returns, and nothing is left in the background.
+	a.recordExecutionAnswer(t.Context(), store, state.Invocation{ID: "inv-1"}, "dep-1")
+	select {
+	case got := <-store.done:
+		if got != "dep-1" {
+			t.Fatalf("answer recorded = %q, want dep-1", got)
+		}
+	default:
+		t.Fatal("write after shutdown began did not run inline")
+	}
+	if len(a.answerWriters) != 0 {
+		t.Fatalf("writer slots in use after shutdown = %d, want 0", len(a.answerWriters))
+	}
+}

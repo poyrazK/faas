@@ -208,8 +208,13 @@ func (h Handler) RetryRoutingRecoveryItem(w http.ResponseWriter, r *http.Request
 		h.writeRoutingRecoveryProblem(w, r, err)
 	default:
 		kind := "deployment.event_routing_recovery.item_retried"
-		if out.WaitingForCapacity {
+		switch {
+		case out.WaitingForCapacity:
 			kind = "deployment.event_routing_recovery.retry_waiting"
+		case request.DeferOnCapacity && out.RetriedCount == 0:
+			// The defer found the retry already queued by an earlier attempt:
+			// this request started nothing.
+			kind = "deployment.event_routing_recovery.retry_already_queued"
 		}
 		h.Audit.Emit(r.Context(), kind, &acct.ID, map[string]any{
 			"deployment_id": d.ID, "app_id": d.AppID, "routing_incident_id": scope.incident, "backfill_job_id": out.Job.ID,

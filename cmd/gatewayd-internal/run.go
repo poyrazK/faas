@@ -516,9 +516,13 @@ type synthAdapter struct {
 	requestObserver *invocationRequestObserver
 	// answerWriters bounds the background writes that record which
 	// deployment answered an event delivery; nil records inline. answers
-	// tracks them so shutdown can wait for them (waitExecutionAnswers).
+	// tracks them so shutdown can wait for them (waitExecutionAnswers);
+	// answersClosed, set under answersMu before that wait, makes every later
+	// write inline, so no write starts in the background once it begins.
 	answerWriters chan struct{}
 	answers       sync.WaitGroup
+	answersMu     sync.Mutex
+	answersClosed bool
 }
 
 func (a *synthAdapter) Wake(ctx context.Context, appID string) error { return a.wake(ctx, appID) }
@@ -536,19 +540,34 @@ func (a *synthAdapter) recordExecutionAnswer(ctx context.Context, store state.Re
 			a.log.Warn("record release event handler response", "invocation", inv.ID, "err", err)
 		}
 	}
+	if !a.startBackgroundAnswer() {
+		record(ctx)
+		return
+	}
+	// The delivery finishes before the write; keep its values, not its
+	// cancellation.
+	background := context.WithoutCancel(ctx)
+	go func() {
+		defer a.answers.Done()
+		defer func() { <-a.answerWriters }()
+		record(background)
+	}()
+}
+
+// startBackgroundAnswer takes a writer slot and counts the write in answers,
+// unless shutdown has begun waiting or every slot is busy.
+func (a *synthAdapter) startBackgroundAnswer() bool {
+	a.answersMu.Lock()
+	defer a.answersMu.Unlock()
+	if a.answersClosed {
+		return false
+	}
 	select {
 	case a.answerWriters <- struct{}{}:
-		// The delivery finishes before the write; keep its values, not its
-		// cancellation.
-		background := context.WithoutCancel(ctx)
 		a.answers.Add(1)
-		go func() {
-			defer a.answers.Done()
-			defer func() { <-a.answerWriters }()
-			record(background)
-		}()
+		return true
 	default:
-		record(ctx)
+		return false
 	}
 }
 
@@ -556,6 +575,9 @@ func (a *synthAdapter) recordExecutionAnswer(ctx context.Context, store state.Re
 // so they finish before the daemon closes its database pool. It reports
 // whether they all finished.
 func (a *synthAdapter) waitExecutionAnswers(bound time.Duration) bool {
+	a.answersMu.Lock()
+	a.answersClosed = true
+	a.answersMu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		a.answers.Wait()

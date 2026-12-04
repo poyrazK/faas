@@ -157,14 +157,16 @@ SELECT l.failed_attempts,l.contended_attempts,l.attempt_trigger,l.capacity_reche
 FROM locked l;
 
 -- name: ReadReleaseEventRoutingHandlerRetryWakeHealth :one
--- A wake's age runs from when it was recorded: a postponed attempt moves
--- pending_wake_at with the follow-up but keeps pending_wake_recorded_at.
+-- A wake is ready once its follow-up is due (pending_wake_at, the index
+-- range). Its age runs from when it was recorded: a postponed attempt moves
+-- pending_wake_at with the follow-up but keeps pending_wake_recorded_at, and is
+-- not ready again until the postponed follow-up is due.
 SELECT count(*)::bigint AS ready_wakes,
     coalesce(extract(epoch FROM statement_timestamp()-min(coalesce(pending_wake_recorded_at,pending_wake_at))),0)::double precision AS oldest_ready_wake_seconds
 FROM release_event_routing_handler_retry_selection_items
 WHERE state='waiting' AND wait_reason='delivery_capacity'
     AND pending_wake_trigger IN ('slot_release','consumer_limit_increase','account_plan_upgrade')
-    AND pending_wake_at=followup_due_at AND coalesce(pending_wake_recorded_at,pending_wake_at)<=statement_timestamp();
+    AND pending_wake_at=followup_due_at AND pending_wake_at<=statement_timestamp();
 
 -- name: ReadReleaseEventRoutingHandlerRetrySlotReleaseWakeHealth :one
 SELECT count(*)::bigint AS wakes_awaiting_reconciliation,
