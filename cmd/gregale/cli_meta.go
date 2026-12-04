@@ -4636,7 +4636,7 @@ var cliCommands = []cliCommand{
 				"gregale edge rule waf review --app my-api --rule RULE_ID --since 24h",
 			}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
-				{Name: "rule", Short: "only this kind=waf rule id", Value: "ID"},
+				{Name: "rule", Short: "only this kind=waf rule id, or a Gregale emergency rule (GM-NNNN)", Value: "ID"},
 				{Name: "since", Short: "how far back, e.g. 24h or 7d (default 7d, clamped to the plan window)", Value: "DURATION"},
 			}},
 			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{"Keeps the rest of the rule's WAF action and its penalty."}, Positionals: []string{"<rule-id>"}, Examples: []string{
@@ -4649,10 +4649,13 @@ var cliCommands = []cliCommand{
 			{Name: "waf-emergency", Short: "List the Gregale WAF emergency rules that check the app's requests", Notes: []string{
 				"Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.",
 				"Their matches appear in edge rule events as \"Gregale emergency rule GM-NNNN\".",
+				"OBSERVED and BLOCKED count each rule's matches on the app's requests over --window; `gregale edge rule waf review --rule GM-NNNN` shows example requests.",
 			}, Examples: []string{
 				"gregale edge rule emergency list --app my-api",
+				"gregale edge rule emergency list --app my-api --window 7d",
 			}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+				{Name: "window", Short: "count matches over 1h, 24h or 7d (default 24h)", Value: "WINDOW"},
 			}},
 			{Name: "waf-emergency-exclude", Short: "Stop one Gregale WAF emergency rule checking the app's requests", Positionals: []string{"<GM-NNNN>"}, Examples: []string{
 				"gregale edge rule emergency disable GM-0001 --app my-api",

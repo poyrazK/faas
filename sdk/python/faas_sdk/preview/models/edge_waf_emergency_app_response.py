@@ -7,6 +7,16 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.edge_waf_emergency_app_response_matches import (
+    EdgeWAFEmergencyAppResponseMatches,
+    check_edge_waf_emergency_app_response_matches,
+)
+from ..models.edge_waf_emergency_app_response_window import (
+    EdgeWAFEmergencyAppResponseWindow,
+    check_edge_waf_emergency_app_response_window,
+)
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 
@@ -25,6 +35,11 @@ class EdgeWAFEmergencyAppResponse:
     """Every rule the app excludes, including rules Gregale has since retired."""
     max_exclusions: int
     """Most rules one app can exclude."""
+    window: EdgeWAFEmergencyAppResponseWindow | Unset = UNSET
+    """Window of the match counts; set on GET only."""
+    matches: EdgeWAFEmergencyAppResponseMatches | Unset = UNSET
+    """Whether the match counts were read: unavailable when the metrics store did not answer, not_configured when
+    none is set up. Set on GET only."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +54,14 @@ class EdgeWAFEmergencyAppResponse:
 
         max_exclusions = self.max_exclusions
 
+        window: str | Unset = UNSET
+        if not isinstance(self.window, Unset):
+            window = self.window
+
+        matches: str | Unset = UNSET
+        if not isinstance(self.matches, Unset):
+            matches = self.matches
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -49,6 +72,10 @@ class EdgeWAFEmergencyAppResponse:
                 "max_exclusions": max_exclusions,
             }
         )
+        if window is not UNSET:
+            field_dict["window"] = window
+        if matches is not UNSET:
+            field_dict["matches"] = matches
 
         return field_dict
 
@@ -70,11 +97,27 @@ class EdgeWAFEmergencyAppResponse:
 
         max_exclusions = d.pop("max_exclusions")
 
+        _window = d.pop("window", UNSET)
+        window: EdgeWAFEmergencyAppResponseWindow | Unset
+        if isinstance(_window, Unset):
+            window = UNSET
+        else:
+            window = check_edge_waf_emergency_app_response_window(_window)
+
+        _matches = d.pop("matches", UNSET)
+        matches: EdgeWAFEmergencyAppResponseMatches | Unset
+        if isinstance(_matches, Unset):
+            matches = UNSET
+        else:
+            matches = check_edge_waf_emergency_app_response_matches(_matches)
+
         edge_waf_emergency_app_response = cls(
             app_id=app_id,
             rules=rules,
             exclusions=exclusions,
             max_exclusions=max_exclusions,
+            window=window,
+            matches=matches,
         )
 
         edge_waf_emergency_app_response.additional_properties = d
