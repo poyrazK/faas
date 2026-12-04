@@ -494,14 +494,14 @@ func (s *PgStore) ProcessNextReleaseEventRoutingHandlerRetrySelectionItem(ctx co
 }
 
 func (s *PgStore) ProcessNextReleaseEventRoutingHandlerRetrySelectionWithPriority(ctx context.Context, now time.Time, priority HandlerRetrySelectionPriority, wakes *HandlerRetryWakeRotation) (bool, error) {
-	return processRoutingRetryClaims(ctx, func() (bool, error) {
-		return s.processNextRoutingHandlerRetrySelectionItem(ctx, now, priority, wakes)
+	return processRoutingRetryClaims(ctx, func(skip []string) (bool, error) {
+		return s.processNextRoutingHandlerRetrySelectionItem(ctx, now, priority, wakes, skip)
 	})
 }
 
 // processNextRoutingHandlerRetrySelectionItem follows the routing retry worker
 // locking scheme (see lockBeforeRoutingRetryItem): claim, grant, then item.
-func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Context, now time.Time, priority HandlerRetrySelectionPriority, wakes *HandlerRetryWakeRotation) (bool, error) {
+func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Context, now time.Time, priority HandlerRetrySelectionPriority, wakes *HandlerRetryWakeRotation, skip []string) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -525,7 +525,7 @@ func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Contex
 		eventWakeFirst = pgtype.Bool{Valid: true}
 	}
 	item, err := q.ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx, tx, sqlc.ClaimReleaseEventRoutingHandlerRetrySelectionItemParams{
-		NowAt: pgtypeFromTime(now), EventWakeFirst: eventWakeFirst, ClaimWindow: api.RoutingRetryClaimWindow,
+		NowAt: pgtypeFromTime(now), EventWakeFirst: eventWakeFirst, ClaimWindow: api.RoutingRetryClaimWindow, SkipKeys: skip,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if priority == HandlerRetryReconcileFirst {
@@ -559,7 +559,7 @@ func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Contex
 		SelectionID: item.SelectionID, Position: item.Position, NowAt: pgtypeFromTime(now),
 	})
 	if err != nil {
-		if err = lockRoutingRetryItem(err); errors.Is(err, errRoutingRetryTaken) {
+		if err = lockRoutingRetryItem(err, item.ClaimKey); errors.Is(err, errRoutingRetryTaken) {
 			return false, err
 		}
 		return false, fmt.Errorf("lock handler retry selection item: %w", err)

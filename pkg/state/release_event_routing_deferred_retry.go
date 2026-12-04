@@ -133,23 +133,34 @@ type ReleaseEventRoutingDeferredRetryStore interface {
 // errRoutingRetryTaken reports that a claimed retry is not the worker's to
 // run: a request changed it (cancelled, re-armed or rescheduled it) between the
 // claim and its row lock, or holds that row lock past the worker lock timeout.
+// Workers return it as a routingRetryTaken naming the retry's claim key.
 var errRoutingRetryTaken = errors.New("routing retry changed after its claim")
 
+// routingRetryTaken is errRoutingRetryTaken for the retry with claim key key.
+type routingRetryTaken struct{ key string }
+
+func (e routingRetryTaken) Error() string        { return errRoutingRetryTaken.Error() }
+func (e routingRetryTaken) Is(target error) bool { return target == errRoutingRetryTaken }
+
 // processRoutingRetryClaims runs process until it claims a retry that stays
-// claimable, so a taken retry does not end a worker's sweep early. It starts
+// claimable. Each attempt skips the retries earlier attempts found taken, so
+// a retry a request holds does not hold up the ones due after it. It starts
 // an attempt only while ctx has api.RoutingRetryAttemptBudget left, so the
 // attempt's bounded lock waits end before ctx does and it records its outcome.
-// When every attempt found its retry taken, due retries may remain, so it
-// reports work and the sweep goes on to claim again.
-func processRoutingRetryClaims(ctx context.Context, process func() (bool, error)) (bool, error) {
+// Once an attempt found its retry taken, others may still be due, so it then
+// reports work when it stops, and the sweep goes on to claim again.
+func processRoutingRetryClaims(ctx context.Context, process func(skip []string) (bool, error)) (bool, error) {
+	skip := []string{}
 	for range api.RoutingRetryClaimAttempts {
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < api.RoutingRetryAttemptBudget {
-			return false, nil
+			return len(skip) > 0, nil
 		}
-		worked, err := process()
-		if !errors.Is(err, errRoutingRetryTaken) {
+		worked, err := process(skip)
+		var taken routingRetryTaken
+		if !errors.As(err, &taken) {
 			return worked, err
 		}
+		skip = append(skip, taken.key)
 	}
 	return true, nil
 }
@@ -163,7 +174,8 @@ func processRoutingRetryClaims(ctx context.Context, process func() (bool, error)
 //     skip each other's items instead of queueing on the earliest one.
 //  3. lockBeforeRoutingRetryItem takes the grant (then the replay job) locks.
 //  4. The item row is locked last and rechecked; a request that changed it
-//     since the claim, or still holds it, makes it errRoutingRetryTaken.
+//     since the claim, or still holds it, makes it errRoutingRetryTaken, and
+//     the worker's next claim in the same call skips it.
 //
 // Requests take the grant before the job and before items too, so a worker and
 // a request cannot wait on each other's rows. A lock wait that times out is
@@ -190,11 +202,13 @@ func routingRetryLockContended(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == pgerrcode.LockNotAvailable
 }
 
-// lockRoutingRetryItem maps a claimed item's row lock: a row a request changed
-// since the claim (no rows) or still holds (lock timeout) is taken.
-func lockRoutingRetryItem(err error) error {
+// lockRoutingRetryItem maps the row lock of the claimed item with claim key
+// key: a row a request changed since the claim (no rows) or still holds (lock
+// timeout) is taken. The worker cannot record anything on a row a request
+// holds; that request is about to change the row itself.
+func lockRoutingRetryItem(err error, key string) error {
 	if errors.Is(err, pgx.ErrNoRows) || routingRetryLockContended(err) {
-		return errRoutingRetryTaken
+		return routingRetryTaken{key}
 	}
 	return err
 }
@@ -237,10 +251,10 @@ func lockRoutingRetryGrantAndJob(ctx context.Context, q *sqlc.Queries, confirmed
 }
 
 func (s *PgStore) ProcessNextReleaseEventRoutingDeferredRetry(ctx context.Context, now time.Time) (bool, error) {
-	return processRoutingRetryClaims(ctx, func() (bool, error) { return s.processNextDeferredRoutingRetry(ctx, now) })
+	return processRoutingRetryClaims(ctx, func(skip []string) (bool, error) { return s.processNextDeferredRoutingRetry(ctx, now, skip) })
 }
 
-func (s *PgStore) processNextDeferredRoutingRetry(ctx context.Context, now time.Time) (bool, error) {
+func (s *PgStore) processNextDeferredRoutingRetry(ctx context.Context, now time.Time, skip []string) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -251,7 +265,7 @@ func (s *PgStore) processNextDeferredRoutingRetry(ctx context.Context, now time.
 		return false, err
 	}
 	item, err := q.NextReleaseEventRoutingDeferredRetry(ctx, tx, sqlc.NextReleaseEventRoutingDeferredRetryParams{
-		NowAt: pgtypeFromTime(now), ClaimWindow: api.RoutingRetryClaimWindow,
+		NowAt: pgtypeFromTime(now), ClaimWindow: api.RoutingRetryClaimWindow, SkipKeys: skip,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -267,12 +281,12 @@ func (s *PgStore) processNextDeferredRoutingRetry(ctx context.Context, now time.
 		JobID: item.JobID, OutboxID: item.OutboxID, Generation: item.Generation, NowAt: pgtypeFromTime(now),
 	})
 	if err != nil {
-		return false, lockRoutingRetryItem(err)
+		return false, lockRoutingRetryItem(err, item.ClaimKey)
 	}
 	// A request that re-armed the retry with a new grant after the claim made
 	// the grant locks above the wrong ones: claim it again.
 	if !bytes.Equal(locked.ConfirmedAccess, item.ConfirmedAccess) || !locked.AcceptedAt.Time.Equal(item.AcceptedAt.Time) {
-		return false, errRoutingRetryTaken
+		return false, routingRetryTaken{item.ClaimKey}
 	}
 	err = attemptErr
 	if err == nil {
@@ -321,9 +335,10 @@ type routingRetryAttempts struct {
 // unexpected part (retryErr). Each unexpected failure doubles the wait, up to
 // api.RoutingRetryBackoffMax, so a retry that cannot succeed stops costing a
 // claim and a warning every interval. Lock contention keeps the failure count
-// and is not reported, until api.RoutingRetryContentionLimit attempts in a
-// row contended: from then on each one counts and is reported as a failure.
-// Any other outcome resets both counts.
+// and the backoff it reached, and is not reported, until
+// api.RoutingRetryContentionLimit attempts in a row contended: from then on
+// each one counts and is reported as a failure. Any other outcome resets both
+// counts.
 func routingRetryNextAttempt(now time.Time, prior routingRetryAttempts, err, retryErr error) (time.Time, routingRetryAttempts, error) {
 	interval := api.PostReleaseWatchCheckIntervalSeconds * time.Second
 	next := prior
@@ -331,7 +346,7 @@ func routingRetryNextAttempt(now time.Time, prior routingRetryAttempts, err, ret
 	case routingRetryLockContended(err):
 		next.contended++
 		if next.contended < api.RoutingRetryContentionLimit {
-			return now.Add(interval), next, nil
+			return now.Add(routingRetryBackoff(next.failed)), next, nil
 		}
 		retryErr = fmt.Errorf("routing retry waited on locks %d attempts in a row: %w", next.contended, err)
 	case retryErr == nil:
@@ -340,8 +355,14 @@ func routingRetryNextAttempt(now time.Time, prior routingRetryAttempts, err, ret
 		next.contended = 0
 	}
 	next.failed++
-	delay := interval << min(next.failed, api.RoutingRetryBackoffMaxDoublings)
-	return now.Add(min(delay, api.RoutingRetryBackoffMax)), next, retryErr
+	return now.Add(routingRetryBackoff(next.failed)), next, retryErr
+}
+
+// routingRetryBackoff is the wait after failed unexpected failures in a row:
+// the check interval, doubled per failure, at most api.RoutingRetryBackoffMax.
+func routingRetryBackoff(failed int32) time.Duration {
+	delay := api.PostReleaseWatchCheckIntervalSeconds * time.Second << min(failed, api.RoutingRetryBackoffMaxDoublings)
+	return min(delay, api.RoutingRetryBackoffMax)
 }
 
 func (s *PgStore) applyConfirmedRoutingRetry(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, jobID pgtype.UUID, confirmedAccess []byte, retry routingRecoveryRetry) error {

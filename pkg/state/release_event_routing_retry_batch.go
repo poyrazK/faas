@@ -364,12 +364,12 @@ type ReleaseEventRoutingRetryBatchWorkerStore interface {
 }
 
 func (s *PgStore) ProcessNextReleaseEventRoutingRetryBatchItem(ctx context.Context, now time.Time) (bool, error) {
-	return processRoutingRetryClaims(ctx, func() (bool, error) { return s.processNextRoutingRetryBatchItem(ctx, now) })
+	return processRoutingRetryClaims(ctx, func(skip []string) (bool, error) { return s.processNextRoutingRetryBatchItem(ctx, now, skip) })
 }
 
 // processNextRoutingRetryBatchItem follows the routing retry worker locking
 // scheme (see lockBeforeRoutingRetryItem): claim, grant, job, then item.
-func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time.Time) (bool, error) {
+func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time.Time, skip []string) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -380,7 +380,7 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 		return false, err
 	}
 	item, err := q.ClaimReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.ClaimReleaseEventRoutingRetryBatchItemParams{
-		NowAt: pgtypeFromTime(now), ClaimWindow: api.RoutingRetryClaimWindow,
+		NowAt: pgtypeFromTime(now), ClaimWindow: api.RoutingRetryClaimWindow, SkipKeys: skip,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -398,7 +398,7 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 		BatchID: item.BatchID, Position: item.Position, NowAt: pgtypeFromTime(now),
 	})
 	if err != nil {
-		return false, lockRoutingRetryItem(err)
+		return false, lockRoutingRetryItem(err, item.ClaimKey)
 	}
 	err = attemptErr
 	if err == nil {

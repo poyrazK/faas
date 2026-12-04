@@ -82,6 +82,8 @@ JOIN event_fanout_outbox o ON o.id=i.outbox_id AND o.account_id=sqlc.arg(account
 WHERE i.job_id=sqlc.arg(job_id)::uuid AND i.outbox_id=sqlc.arg(outbox_id)::bigint
 FOR UPDATE OF o;
 
+-- A request re-arms a stopped retry, and makes a waiting one due now with the
+-- new grant and fresh counts, so a retry that backed off runs again at once.
 -- name: RecordReleaseEventRoutingDeferredRetry :exec
 INSERT INTO release_event_routing_deferred_retries AS d (job_id,outbox_id,generation,accepted_at,confirmed_access)
 SELECT i.job_id,i.outbox_id,sqlc.arg(generation)::bigint,i.accepted_at,sqlc.arg(confirmed_access)::jsonb
@@ -92,7 +94,7 @@ WHERE i.job_id=sqlc.arg(job_id)::uuid AND i.outbox_id=sqlc.arg(outbox_id)::bigin
     AND i.accepted_at=sqlc.arg(accepted_at)::timestamptz AND i.state='failed' AND i.retryable
 ON CONFLICT (job_id,outbox_id,generation) DO UPDATE
     SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0,contended_attempts=0
-    WHERE d.state='stopped';
+    WHERE d.state IN ('stopped','waiting');
 
 -- name: ReadReleaseEventRoutingDeferredRetry :one
 SELECT state FROM release_event_routing_deferred_retries WHERE job_id=$1 AND outbox_id=$2 AND generation=$3;
@@ -116,19 +118,20 @@ SELECT set_config('lock_timeout',(SELECT reset_val FROM pg_catalog.pg_settings W
 -- it gets.
 -- name: NextReleaseEventRoutingDeferredRetry :one
 WITH due AS MATERIALIZED (
-    SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
+    SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id,
+           ('gregale.routing-retry.deferred.'||d.job_id::text||'.'||d.outbox_id::text||'.'||d.generation::text)::text AS claim_key
     FROM release_event_routing_deferred_retries d
     JOIN event_replay_jobs j ON j.id=d.job_id
     JOIN release_event_routing_recoveries r ON r.job_id=j.id
     JOIN release_event_routing_incidents i ON i.id=r.incident_id
     JOIN release_event_windows w ON w.id=i.window_id
     WHERE d.state='waiting' AND d.next_attempt_at<=sqlc.arg(now_at)::timestamptz
+        AND NOT ('gregale.routing-retry.deferred.'||d.job_id::text||'.'||d.outbox_id::text||'.'||d.generation::text)=ANY(coalesce(sqlc.arg(skip_keys)::text[],'{}'::text[]))
     ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
     LIMIT sqlc.arg(claim_window)::int
 )
 SELECT due.* FROM due
-WHERE pg_try_advisory_xact_lock(hashtextextended(
-    'gregale.routing-retry.deferred.'||due.job_id::text||'.'||due.outbox_id::text||'.'||due.generation::text,0))
+WHERE pg_try_advisory_xact_lock(hashtextextended(due.claim_key,0))
 LIMIT 1;
 
 -- Returns what the worker acts on, so it can tell whether a request re-armed

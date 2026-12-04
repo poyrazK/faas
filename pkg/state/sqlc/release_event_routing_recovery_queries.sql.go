@@ -338,24 +338,26 @@ func (q *Queries) LockReleaseEventRoutingRetryReceipt(ctx context.Context, db DB
 
 const nextReleaseEventRoutingDeferredRetry = `-- name: NextReleaseEventRoutingDeferredRetry :one
 WITH due AS MATERIALIZED (
-    SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
+    SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id,
+           ('gregale.routing-retry.deferred.'||d.job_id::text||'.'||d.outbox_id::text||'.'||d.generation::text)::text AS claim_key
     FROM release_event_routing_deferred_retries d
     JOIN event_replay_jobs j ON j.id=d.job_id
     JOIN release_event_routing_recoveries r ON r.job_id=j.id
     JOIN release_event_routing_incidents i ON i.id=r.incident_id
     JOIN release_event_windows w ON w.id=i.window_id
     WHERE d.state='waiting' AND d.next_attempt_at<=$1::timestamptz
+        AND NOT ('gregale.routing-retry.deferred.'||d.job_id::text||'.'||d.outbox_id::text||'.'||d.generation::text)=ANY(coalesce($2::text[],'{}'::text[]))
     ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
-    LIMIT $2::int
+    LIMIT $3::int
 )
-SELECT due.job_id, due.outbox_id, due.generation, due.accepted_at, due.confirmed_access, due.account_id, due.app_id, due.deployment_id, due.incident_id FROM due
-WHERE pg_try_advisory_xact_lock(hashtextextended(
-    'gregale.routing-retry.deferred.'||due.job_id::text||'.'||due.outbox_id::text||'.'||due.generation::text,0))
+SELECT due.job_id, due.outbox_id, due.generation, due.accepted_at, due.confirmed_access, due.account_id, due.app_id, due.deployment_id, due.incident_id, due.claim_key FROM due
+WHERE pg_try_advisory_xact_lock(hashtextextended(due.claim_key,0))
 LIMIT 1
 `
 
 type NextReleaseEventRoutingDeferredRetryParams struct {
 	NowAt       pgtype.Timestamptz
+	SkipKeys    []string
 	ClaimWindow int32
 }
 
@@ -369,6 +371,7 @@ type NextReleaseEventRoutingDeferredRetryRow struct {
 	AppID           pgtype.UUID
 	DeploymentID    pgtype.UUID
 	IncidentID      pgtype.UUID
+	ClaimKey        string
 }
 
 // Claims the next due retry with a transaction advisory lock, skipping ones
@@ -378,7 +381,7 @@ type NextReleaseEventRoutingDeferredRetryRow struct {
 // outer LIMIT tries the lock on rows earliest-due first and stops at the first
 // it gets.
 func (q *Queries) NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg NextReleaseEventRoutingDeferredRetryParams) (NextReleaseEventRoutingDeferredRetryRow, error) {
-	row := db.QueryRow(ctx, nextReleaseEventRoutingDeferredRetry, arg.NowAt, arg.ClaimWindow)
+	row := db.QueryRow(ctx, nextReleaseEventRoutingDeferredRetry, arg.NowAt, arg.SkipKeys, arg.ClaimWindow)
 	var i NextReleaseEventRoutingDeferredRetryRow
 	err := row.Scan(
 		&i.JobID,
@@ -390,6 +393,7 @@ func (q *Queries) NextReleaseEventRoutingDeferredRetry(ctx context.Context, db D
 		&i.AppID,
 		&i.DeploymentID,
 		&i.IncidentID,
+		&i.ClaimKey,
 	)
 	return i, err
 }
@@ -801,7 +805,7 @@ WHERE i.job_id=$3::uuid AND i.outbox_id=$4::bigint
     AND i.accepted_at=$5::timestamptz AND i.state='failed' AND i.retryable
 ON CONFLICT (job_id,outbox_id,generation) DO UPDATE
     SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0,contended_attempts=0
-    WHERE d.state='stopped'
+    WHERE d.state IN ('stopped','waiting')
 `
 
 type RecordReleaseEventRoutingDeferredRetryParams struct {
@@ -812,6 +816,8 @@ type RecordReleaseEventRoutingDeferredRetryParams struct {
 	AcceptedAt      pgtype.Timestamptz
 }
 
+// A request re-arms a stopped retry, and makes a waiting one due now with the
+// new grant and fresh counts, so a retry that backed off runs again at once.
 func (q *Queries) RecordReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg RecordReleaseEventRoutingDeferredRetryParams) error {
 	_, err := db.Exec(ctx, recordReleaseEventRoutingDeferredRetry,
 		arg.Generation,

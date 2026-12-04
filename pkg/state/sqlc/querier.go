@@ -6759,7 +6759,9 @@ type Querier interface {
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
 	// Records an attempt that waited on a lock too long. The item keeps its state,
 	// wait reason and capacity wait, so a capacity wait stays on the slot-release
-	// wake path; only when it is next tried changes.
+	// wake path; only when it is next tried changes. A recorded event wake moves
+	// with the follow-up, so the next attempt still runs as that wake (wake-first
+	// order, trigger and wake-to-claim latency from the original wake time).
 	PostponeReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg PostponeReleaseEventRoutingHandlerRetrySelectionItemParams) error
 	PrepareCheckedRollbackTarget(ctx context.Context, db DBTX, arg PrepareCheckedRollbackTargetParams) error
 	PrepareEnvironmentWorkloadRetirementGateways(ctx context.Context, db DBTX, arg PrepareEnvironmentWorkloadRetirementGatewaysParams) (EnvironmentWorkloadRetirement, error)
@@ -8295,6 +8297,8 @@ type Querier interface {
 	// node's watermark only moves forward. The caller sends each pause once.
 	RecordQuietPauses(ctx context.Context, db DBTX, arg RecordQuietPausesParams) error
 	RecordReleaseEventExecutionAnswer(ctx context.Context, db DBTX, arg RecordReleaseEventExecutionAnswerParams) error
+	// A request re-arms a stopped retry, and makes a waiting one due now with the
+	// new grant and fresh counts, so a retry that backed off runs again at once.
 	RecordReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg RecordReleaseEventRoutingDeferredRetryParams) error
 	RecordReleaseEventRoutingHandlerRetrySelectionCancellation(ctx context.Context, db DBTX, arg RecordReleaseEventRoutingHandlerRetrySelectionCancellationParams) error
 	RecordReleaseEventRoutingRecoveryApproval(ctx context.Context, db DBTX, arg RecordReleaseEventRoutingRecoveryApprovalParams) error

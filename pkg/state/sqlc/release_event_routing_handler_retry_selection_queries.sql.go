@@ -67,24 +67,25 @@ func (q *Queries) CheckReleaseEventRoutingHandlerRetryHistory(ctx context.Contex
 
 const claimReleaseEventRoutingHandlerRetrySelectionItem = `-- name: ClaimReleaseEventRoutingHandlerRetrySelectionItem :one
 WITH due AS MATERIALIZED (
-    SELECT i.selection_id,i.position
+    SELECT i.selection_id,i.position,
+           ('gregale.routing-retry.handler.'||i.selection_id::text||'.'||i.position::text)::text AS claim_key
     FROM release_event_routing_handler_retry_selection_items i
     WHERE i.state IN ('pending','waiting') AND (i.next_attempt_at<=$1::timestamptz
         OR i.followup_due_at<=$1::timestamptz)
+        AND NOT ('gregale.routing-retry.handler.'||i.selection_id::text||'.'||i.position::text)=ANY(coalesce($2::text[],'{}'::text[]))
     ORDER BY coalesce(
         coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
-            <> $2::boolean,false),
+            <> $3::boolean,false),
         coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
-    LIMIT $3::int
+    LIMIT $4::int
 ), picked AS MATERIALIZED (
-    SELECT due.selection_id,due.position FROM due
-    WHERE pg_try_advisory_xact_lock(hashtextextended(
-        'gregale.routing-retry.handler.'||due.selection_id::text||'.'||due.position::text,0))
+    SELECT due.selection_id,due.position,due.claim_key FROM due
+    WHERE pg_try_advisory_xact_lock(hashtextextended(due.claim_key,0))
     LIMIT 1
 ), claimed AS (
     SELECT i.selection_id,i.position,i.accepted_at,i.routing_generation,i.invocation_id,i.invocation_created_at,i.replay_generation,
            s.batch_id,s.account_id,s.confirmed_access,s.parent_selection_id,s.target_window_id,s.target_deployment_id,b.incident_id,w.app_id,w.deployment_id,
-           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at
+           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at,p.claim_key
     FROM picked p
     JOIN release_event_routing_handler_retry_selection_items i ON i.selection_id=p.selection_id AND i.position=p.position
     JOIN release_event_routing_handler_retry_selections s ON s.id=i.selection_id
@@ -92,11 +93,12 @@ WITH due AS MATERIALIZED (
     JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
     JOIN release_event_windows w ON w.id=incident.window_id
 )
-SELECT c.selection_id, c.position, c.accepted_at, c.routing_generation, c.invocation_id, c.invocation_created_at, c.replay_generation, c.batch_id, c.account_id, c.confirmed_access, c.parent_selection_id, c.target_window_id, c.target_deployment_id, c.incident_id, c.app_id, c.deployment_id, c.claim_snapshot, c.attempt_at FROM claimed c
+SELECT c.selection_id, c.position, c.accepted_at, c.routing_generation, c.invocation_id, c.invocation_created_at, c.replay_generation, c.batch_id, c.account_id, c.confirmed_access, c.parent_selection_id, c.target_window_id, c.target_deployment_id, c.incident_id, c.app_id, c.deployment_id, c.claim_snapshot, c.attempt_at, c.claim_key FROM claimed c
 `
 
 type ClaimReleaseEventRoutingHandlerRetrySelectionItemParams struct {
 	NowAt          pgtype.Timestamptz
+	SkipKeys       []string
 	EventWakeFirst pgtype.Bool
 	ClaimWindow    int32
 }
@@ -120,13 +122,19 @@ type ClaimReleaseEventRoutingHandlerRetrySelectionItemRow struct {
 	DeploymentID        pgtype.UUID
 	ClaimSnapshot       string
 	AttemptAt           pgtype.Timestamptz
+	ClaimKey            string
 }
 
 // Claims with a transaction advisory lock and no row lock, like
 // NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
 // item (LockReleaseEventRoutingHandlerRetrySelectionItem), as cancellation does.
 func (q *Queries) ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingHandlerRetrySelectionItemParams) (ClaimReleaseEventRoutingHandlerRetrySelectionItemRow, error) {
-	row := db.QueryRow(ctx, claimReleaseEventRoutingHandlerRetrySelectionItem, arg.NowAt, arg.EventWakeFirst, arg.ClaimWindow)
+	row := db.QueryRow(ctx, claimReleaseEventRoutingHandlerRetrySelectionItem,
+		arg.NowAt,
+		arg.SkipKeys,
+		arg.EventWakeFirst,
+		arg.ClaimWindow,
+	)
 	var i ClaimReleaseEventRoutingHandlerRetrySelectionItemRow
 	err := row.Scan(
 		&i.SelectionID,
@@ -147,6 +155,7 @@ func (q *Queries) ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx context.
 		&i.DeploymentID,
 		&i.ClaimSnapshot,
 		&i.AttemptAt,
+		&i.ClaimKey,
 	)
 	return i, err
 }
@@ -468,7 +477,10 @@ SET next_attempt_at=CASE WHEN followup_due_at IS NULL THEN $1::timestamptz ELSE 
     followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN $1::timestamptz END,
     failed_attempts=$2::integer,contended_attempts=$3::integer,
     last_attempt_at=$4::timestamptz,last_attempt_trigger=$5::text,
-    pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL
+    pending_wake_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
+        THEN $1::timestamptz ELSE pending_wake_at END,
+    pending_wake_recorded_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
+        THEN coalesce(pending_wake_recorded_at,pending_wake_at) ELSE pending_wake_recorded_at END
 WHERE selection_id=$6::uuid AND position=$7::integer
 `
 
@@ -484,7 +496,9 @@ type PostponeReleaseEventRoutingHandlerRetrySelectionItemParams struct {
 
 // Records an attempt that waited on a lock too long. The item keeps its state,
 // wait reason and capacity wait, so a capacity wait stays on the slot-release
-// wake path; only when it is next tried changes.
+// wake path; only when it is next tried changes. A recorded event wake moves
+// with the follow-up, so the next attempt still runs as that wake (wake-first
+// order, trigger and wake-to-claim latency from the original wake time).
 func (q *Queries) PostponeReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg PostponeReleaseEventRoutingHandlerRetrySelectionItemParams) error {
 	_, err := db.Exec(ctx, postponeReleaseEventRoutingHandlerRetrySelectionItem,
 		arg.NextAttemptAt,

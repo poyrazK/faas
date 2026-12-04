@@ -169,19 +169,20 @@ WHERE id=sqlc.arg(batch_id)::uuid;
 -- name: ClaimReleaseEventRoutingRetryBatchItem :one
 WITH due AS MATERIALIZED (
     SELECT i.batch_id,i.position,i.job_id,i.outbox_id,i.generation,i.accepted_at,b.confirmed_access,
-           b.incident_id,w.app_id,w.deployment_id,a.account_id
+           b.incident_id,w.app_id,w.deployment_id,a.account_id,
+           ('gregale.routing-retry.batch.'||i.batch_id::text||'.'||i.position::text)::text AS claim_key
     FROM release_event_routing_retry_batch_items i
     JOIN release_event_routing_retry_batches b ON b.id=i.batch_id
     JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
     JOIN release_event_windows w ON w.id=incident.window_id
     JOIN apps a ON a.id=w.app_id
     WHERE i.state IN ('pending','waiting') AND i.next_attempt_at<=sqlc.arg(now_at)::timestamptz
+        AND NOT ('gregale.routing-retry.batch.'||i.batch_id::text||'.'||i.position::text)=ANY(coalesce(sqlc.arg(skip_keys)::text[],'{}'::text[]))
     ORDER BY i.next_attempt_at,i.batch_id,i.position
     LIMIT sqlc.arg(claim_window)::int
 )
 SELECT due.* FROM due
-WHERE pg_try_advisory_xact_lock(hashtextextended(
-    'gregale.routing-retry.batch.'||due.batch_id::text||'.'||due.position::text,0))
+WHERE pg_try_advisory_xact_lock(hashtextextended(due.claim_key,0))
 LIMIT 1;
 
 -- name: LockReleaseEventRoutingRetryBatchItem :one

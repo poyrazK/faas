@@ -107,24 +107,25 @@ WHERE id=sqlc.arg(selection_id)::uuid;
 -- item (LockReleaseEventRoutingHandlerRetrySelectionItem), as cancellation does.
 -- name: ClaimReleaseEventRoutingHandlerRetrySelectionItem :one
 WITH due AS MATERIALIZED (
-    SELECT i.selection_id,i.position
+    SELECT i.selection_id,i.position,
+           ('gregale.routing-retry.handler.'||i.selection_id::text||'.'||i.position::text)::text AS claim_key
     FROM release_event_routing_handler_retry_selection_items i
     WHERE i.state IN ('pending','waiting') AND (i.next_attempt_at<=sqlc.arg(now_at)::timestamptz
         OR i.followup_due_at<=sqlc.arg(now_at)::timestamptz)
+        AND NOT ('gregale.routing-retry.handler.'||i.selection_id::text||'.'||i.position::text)=ANY(coalesce(sqlc.arg(skip_keys)::text[],'{}'::text[]))
     ORDER BY coalesce(
         coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
             <> sqlc.narg(event_wake_first)::boolean,false),
         coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
     LIMIT sqlc.arg(claim_window)::int
 ), picked AS MATERIALIZED (
-    SELECT due.selection_id,due.position FROM due
-    WHERE pg_try_advisory_xact_lock(hashtextextended(
-        'gregale.routing-retry.handler.'||due.selection_id::text||'.'||due.position::text,0))
+    SELECT due.selection_id,due.position,due.claim_key FROM due
+    WHERE pg_try_advisory_xact_lock(hashtextextended(due.claim_key,0))
     LIMIT 1
 ), claimed AS (
     SELECT i.selection_id,i.position,i.accepted_at,i.routing_generation,i.invocation_id,i.invocation_created_at,i.replay_generation,
            s.batch_id,s.account_id,s.confirmed_access,s.parent_selection_id,s.target_window_id,s.target_deployment_id,b.incident_id,w.app_id,w.deployment_id,
-           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at
+           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at,p.claim_key
     FROM picked p
     JOIN release_event_routing_handler_retry_selection_items i ON i.selection_id=p.selection_id AND i.position=p.position
     JOIN release_event_routing_handler_retry_selections s ON s.id=i.selection_id
@@ -441,14 +442,19 @@ SELECT pg_notify(sqlc.arg(channel)::text, '') WHERE EXISTS (SELECT 1 FROM saved 
 
 -- Records an attempt that waited on a lock too long. The item keeps its state,
 -- wait reason and capacity wait, so a capacity wait stays on the slot-release
--- wake path; only when it is next tried changes.
+-- wake path; only when it is next tried changes. A recorded event wake moves
+-- with the follow-up, so the next attempt still runs as that wake (wake-first
+-- order, trigger and wake-to-claim latency from the original wake time).
 -- name: PostponeReleaseEventRoutingHandlerRetrySelectionItem :exec
 UPDATE release_event_routing_handler_retry_selection_items
 SET next_attempt_at=CASE WHEN followup_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
     followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
     failed_attempts=sqlc.arg(failed_attempts)::integer,contended_attempts=sqlc.arg(contended_attempts)::integer,
     last_attempt_at=sqlc.arg(last_attempt_at)::timestamptz,last_attempt_trigger=sqlc.arg(last_attempt_trigger)::text,
-    pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL
+    pending_wake_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
+        THEN sqlc.arg(next_attempt_at)::timestamptz ELSE pending_wake_at END,
+    pending_wake_recorded_at=CASE WHEN followup_due_at IS NOT NULL AND pending_wake_at=followup_due_at
+        THEN coalesce(pending_wake_recorded_at,pending_wake_at) ELSE pending_wake_recorded_at END
 WHERE selection_id=sqlc.arg(selection_id)::uuid AND position=sqlc.arg(position)::integer;
 
 -- name: ScheduleReleaseEventRoutingHandlerRetrySelectionNotice :exec
